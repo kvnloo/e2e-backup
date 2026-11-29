@@ -267,7 +267,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         if (probe.value !== set) return refused;
       }
       element.focus();
-      // A focus handler that rendered a new input leaves this one detached: it is stale, as selectOption's select is.
+      // A focus handler that rendered a new input leaves this one detached, and no value is set: the action fails as
+      // selectOption's does for a replaced select.
       stillThere(element);
       element.value = set;
       fire(element);
@@ -315,7 +316,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const element = live();
       if (!(element instanceof HTMLSelectElement)) return { ok: false, reason: 'it is not a <select>' };
       // Focused first: a focus handler can reorder the options, and the option is the one there after it. One that replaced
-      // the select leaves this one detached: it is stale, and the harness finds the new one.
+      // the select leaves this one detached, and nothing is selected: the focus already went out, so the action fails as
+      // ACTION_MAY_HAVE_COMMITTED, which the harness does not retry.
       element.focus();
       live();
       const found = findOption(element, wanted);
