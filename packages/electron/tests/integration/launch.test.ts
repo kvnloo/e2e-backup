@@ -15,7 +15,7 @@ import { Budget } from '../../src/budget.ts';
 import { screenshotFile, withPixels } from '../../src/capture.ts';
 import { DevTools } from '../../src/devtools.ts';
 import { ensureFfmpeg } from '../../src/ffmpeg.ts';
-import { projectRead, readWindow } from '../../src/locate.ts';
+import { locateIn, projectRead, readWindow } from '../../src/locate.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { Recorder } from '../../src/video.ts';
 import { DialogRouter } from '../../src/dialogs.ts';
@@ -429,6 +429,19 @@ describe('a modal dialog', () => {
     expect(nodes.filter((node) => node.text === 'Behind modal').map((node) => node.role)).toEqual(['generic']);
     expect(nodes.some((node) => node.role === 'button')).toBe(false);
     expect(nodes.some((node) => node.role === 'dialog')).toBe(true);
+  });
+});
+
+describe('a display: contents wrapper', () => {
+  it('holds the controls in it for a query scoped to it', async () => {
+    // With no id or other attribute of note, Chromium's tree leaves the wrapper out.
+    const page = `<body><span style="display:contents"><button>Inside</button></span><button>Outside</button></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const devtools = new DevTools();
+    const found = await locateIn(devtools, await readWindow(devtools, window), { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } }, scope: { kind: 'selector', selector: 'span[style="display:contents"]' } }, { testIdAttribute: 'data-testid', open: [window] });
+    expect(found.map((node) => node.name)).toEqual(['Inside']);
   });
 });
 
