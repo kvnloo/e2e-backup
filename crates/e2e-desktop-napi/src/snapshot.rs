@@ -523,16 +523,12 @@ impl Walk {
                     0
                 }
             };
-            let children = if count == 0 {
-                Vec::new()
-            } else {
-                element.elements("AXChildren", MAX_CHILDREN).unwrap_or_else(|error| {
-                    if missed(error) {
-                        self.lose();
-                    }
-                    Vec::new()
-                })
-            };
+            let children = if count == 0 { Vec::new() } else { element.elements("AXChildren", MAX_CHILDREN).unwrap_or_default() };
+            // Fewer children than the count: the list changed between the two reads, or the second failed. That hole is
+            // not where every read of the window stops, so the read is incomplete rather than cut at a limit.
+            if children.len() < count.min(MAX_CHILDREN) {
+                self.lose();
+            }
             return (children, count);
         }
         let children = match element.attribute("AXChildren") {
