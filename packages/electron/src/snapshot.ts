@@ -33,13 +33,13 @@ export interface SnapshotDocument {
   readonly layout: {
     readonly nodeIndex: readonly number[];
     readonly bounds: readonly (readonly number[])[];
-    /** Per layout node, the computed styles the read asked for, as string indexes: `visibility` alone. */
+    /** Per layout node, the computed styles the read asked for, as string indexes: `visibility`, then `display`. */
     readonly styles?: readonly (readonly number[])[];
   };
 }
 
 /** The computed styles a snapshot is captured with, in the order `layout.styles` lists them. */
-export const SNAPSHOT_STYLES: readonly string[] = ['visibility'];
+export const SNAPSHOT_STYLES: readonly string[] = ['visibility', 'display'];
 
 /** Elements a screenshot paints over besides a secure field's value: the nested documents the engine does not read. */
 export const MASKED_TAGS: readonly string[] = ['IFRAME', 'FRAME', 'WEBVIEW', 'EMBED', 'OBJECT'];
@@ -101,6 +101,8 @@ export class DomSnapshot {
   private readonly blanks: number[] = [];
   /** Per node, its nearest table cell, or -1. */
   private readonly cells: number[] = [];
+  /** Per node with a layout box, its computed `display`, when the snapshot holds it. */
+  private readonly displays = new Map<number, string>();
 
   constructor(document: SnapshotDocument, strings: readonly string[]) {
     const { nodes, layout } = document;
@@ -140,6 +142,27 @@ export class DomSnapshot {
   /** Whether the source has white space (a text node of nothing else) between two nodes, which reads as a space, as it renders. */
   gap(from: number, to: number): boolean {
     return from >= 0 && to > from && (this.blanks[to - 1] ?? 0) - (this.blanks[from] ?? 0) > 0;
+  }
+
+  /**
+   * Whether a line break falls between the nodes at `from` and `to`, as the
+   * rendered text reads it: a `<br>` between them, or a block-level box
+   * holding one and not the other. Undefined when the snapshot holds no
+   * `display` to tell by.
+   */
+  breaksBetween(from: number, to: number): boolean | undefined {
+    if (this.displays.size === 0) return undefined;
+    for (let at = from + 1; at < to; at += 1) if (this.nameAt(at) === 'BR') return true;
+    return this.blockOf(from) !== this.blockOf(to);
+  }
+
+  /** The nearest ancestor of a node, itself included, laid out as a block (an inline-block is inline), or -1. */
+  private blockOf(index: number): number {
+    for (let at = index; at >= 0; at = this.parents[at] ?? -1) {
+      const display = this.displays.get(at);
+      if (display !== undefined && !display.startsWith('inline') && display !== 'contents' && this.types[at] !== TEXT_NODE) return at;
+    }
+    return -1;
   }
 
   /** The snapshot index of the node's parent, or -1 for the document. */
@@ -254,6 +277,8 @@ export class DomSnapshot {
     layout.nodeIndex.forEach((node, at) => {
       if (!bounds.has(node)) bounds.set(node, layout.bounds[at]!);
       const visibility = this.strings[layout.styles?.[at]?.[0] ?? -1];
+      const display = this.strings[layout.styles?.[at]?.[1] ?? -1];
+      if (display !== undefined) this.displays.set(node, display);
       if (visibility === 'hidden' || visibility === 'collapse') invisible.add(node);
     });
     this.backendIds.forEach((backendNodeId, index) => {
