@@ -1347,7 +1347,8 @@ export class DesktopSurface {
     const attempt = this.attempt;
     if (attempt === undefined) throw invalidState('screenshot outside an attempt');
     const screen = await this.capture(operation);
-    if (screen === undefined) throw invalidState('the app has no window to capture; open it with app.open()');
+    if (screen === undefined && (this.pid === undefined || !(await this.running(this.pid)))) throw invalidState('the app has no window to capture; open it with app.open()');
+    if (screen === undefined) throw notActionable(`${this.appName ?? 'the app'} runs but has no window to capture`);
     const { pixels } = await this.pixelsFor(screen, operation);
     attempt.screenshots += 1;
     const relative = path.join('screenshots', `${String(attempt.screenshots).padStart(3, '0')}-${sanitizeFilename(label ?? 'screenshot')}.png`);

@@ -1918,11 +1918,11 @@ describe('DesktopSurface: pixels', () => {
     expect(after.root.children?.[0]?.ref.id).toBe(before.root.children?.[0]?.ref.id);
   });
 
-  it('refuses a screenshot outside an attempt, and of an app with no window', async () => {
+  it('refuses a screenshot outside an attempt, and of an app that runs on with no window, naming no quit', async () => {
     const { surface } = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), ok([])] }, { observe: false });
     await expect(surface.screenshot('outside', operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await startAttempt(surface);
-    await expect(surface.screenshot('none', operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/no window/) });
+    await expect(surface.screenshot('none', operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/runs but has no window to capture/) });
   });
 });
 
