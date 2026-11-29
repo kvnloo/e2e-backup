@@ -1380,9 +1380,11 @@ export class DesktopSurface {
     // A snapshot cut short can leave out a secure field, which would then go unmasked.
     if (screen.truncated) {
       // One that ran out of time and saw no secure field may read whole next time: a capture that failed, not a refusal.
-      if (screen.cutShort && secure.length === 0) throw new EngineError('ENGINE_FAILURE', 'the window was read only in part, as the read ran out of time, so it cannot be shown to hold no secure field', { retryable: false });
+      // The node budget cuts the same window the same way every time: that is a refusal, as the depth limit is.
+      const transient = screen.cutShort && !screen.capped;
+      if (transient && secure.length === 0) throw new EngineError('ENGINE_FAILURE', 'the window was read only in part, as the read ran out of time, so it cannot be shown to hold no secure field', { retryable: false });
       throw unmasked(
-        screen.cutShort
+        transient
           ? 'the snapshot did not read the whole window, so a secure field may be missing from it'
           : `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), or holds more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads, so a secure field may be missing from the read`,
       );
@@ -1403,7 +1405,7 @@ export class DesktopSurface {
       });
       if (after === undefined || after.windowId !== windowId || after.truncated || !sameRects(after.secureRects, secure) || after.viewport.width !== screen.viewport.width || after.viewport.height !== screen.viewport.height) {
         // Only a secure field, seen in either read or possibly below the depth a read stops at, makes this a matter of masking; a read that ran out of time is tried again.
-        if (secure.length > 0 || (after !== undefined && ((after.truncated && !after.cutShort) || after.secureRects?.length !== 0))) throw unmasked('the window changed while it was captured, so its secure fields cannot be placed');
+        if (secure.length > 0 || (after !== undefined && ((after.truncated && (!after.cutShort || after.capped)) || after.secureRects?.length !== 0))) throw unmasked('the window changed while it was captured, so its secure fields cannot be placed');
         throw new EngineError('ENGINE_FAILURE', 'the window closed or changed size while it was captured', { retryable: false });
       }
       const scale = typeof shot.scale_factor === 'number' && shot.scale_factor > 0 ? shot.scale_factor : 1;

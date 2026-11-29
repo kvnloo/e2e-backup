@@ -1811,6 +1811,11 @@ describe('DesktopSurface: pixels', () => {
     await startAttempt(surface);
     await expect(surface.screenshot('deep', operation())).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringMatching(/deeper than desktop\(\{ maxDepth \}\) reads \(24 levels\)/) });
     expect((await surface.observe(operation(), { pixels: true })).maskedRegionCount).toBe(0);
+    // A window with more elements than a read takes is cut the same way every time: refused as masking not proven.
+    const capped = { ...window, data: { ...window.data, truncated: true } };
+    const big = await launched({ screenshot: [capture(window)], snapshot: [window, capped] }, { observe: false });
+    await startAttempt(big.surface);
+    await expect(big.surface.screenshot('big', operation())).rejects.toMatchObject({ code: 'POLICY_DENIED', message: expect.stringMatching(/more than the 8,000 elements/) });
   });
 
   it('reports a capture that failed as no screenshot, not as masking it could not prove', async () => {
