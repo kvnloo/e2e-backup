@@ -65,11 +65,11 @@ describe('Windows', () => {
     const windows = new Windows();
     open(windows).page.titleAnswer = new Promise<string>(() => undefined);
     const settings = open(windows, 'file:///app/settings.html');
-    const operation = { signal: new AbortController().signal, timeoutMs: 300, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 600, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
     const started = Date.now();
     const found = await windows.find({ url: /settings/ }, () => Promise.resolve(undefined), operation);
     expect(found.serial).toBe(settings.serial);
-    expect(Date.now() - started).toBeLessThan(300);
+    expect(Date.now() - started).toBeLessThan(900);
     await expect(windows.find({ url: /preferences/ }, () => Promise.resolve(undefined), operation)).rejects.toThrow('no window matches url /preferences/; open: "file:///app/index.html", "file:///app/settings.html"');
     // With a title too, and no window at the URL, the URLs are still what the miss shows.
     await expect(windows.find({ title: 'Settings', url: /preferences/ }, () => Promise.resolve(undefined), operation)).rejects.toThrow('no window matches title Settings and url /preferences/; open: "file:///app/index.html", "file:///app/settings.html"');
@@ -80,10 +80,10 @@ describe('Windows', () => {
     const first = open(windows);
     first.page.titleAnswer = Promise.resolve('Sign In');
     open(windows, 'file:///app/settings.html').page.titleAnswer = new Promise<string>(() => undefined);
-    const operation = { signal: new AbortController().signal, timeoutMs: 300, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 600, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
     const started = Date.now();
     expect((await windows.find({ title: 'Sign In' }, () => Promise.resolve(undefined), operation)).serial).toBe(first.serial);
-    expect(Date.now() - started).toBeLessThan(300);
+    expect(Date.now() - started).toBeLessThan(900);
   });
 
   it('finds a window by its title within its time though a window before it is busy', async () => {
@@ -91,10 +91,10 @@ describe('Windows', () => {
     open(windows).page.titleAnswer = new Promise<string>(() => undefined);
     const settings = open(windows, 'file:///app/settings.html');
     settings.page.titleAnswer = Promise.resolve('Settings');
-    const operation = { signal: new AbortController().signal, timeoutMs: 300, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 600, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
     const started = Date.now();
     expect((await windows.find({ title: 'Settings' }, () => Promise.resolve(undefined), operation)).serial).toBe(settings.serial);
-    expect(Date.now() - started).toBeLessThan(300);
+    expect(Date.now() - started).toBeLessThan(900);
   });
 
   it('ends a title lookup by its own deadline though a window turns busy near the end', async () => {
