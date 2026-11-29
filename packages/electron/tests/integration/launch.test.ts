@@ -488,6 +488,22 @@ describe('a display: contents wrapper', () => {
     const found = await locateIn(devtools, await readWindow(devtools, window), { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } }, scope: { kind: 'selector', selector: 'span[style="display:contents"]' } }, { testIdAttribute: 'data-testid', open: [window] });
     expect(found.map((node) => node.name)).toEqual(['Inside']);
   });
+
+  it('keeps the text of hidden content in it beside the controls it holds', async () => {
+    const page = `<body><span style="display:contents" data-testid="wrapper"><button>Go</button><span aria-hidden="true">Note</span></span></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    const wrapper = nodes.find((node) => node.testId === 'wrapper');
+    expect(wrapper?.children?.some((child) => child.role === 'button')).toBe(true);
+    expect(wrapper?.text).toContain('Note');
+  });
 });
 
 describe('pixels', () => {

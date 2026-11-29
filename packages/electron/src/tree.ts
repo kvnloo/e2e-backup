@@ -383,22 +383,23 @@ class TreeProjector {
   /**
    * The content of an element the tree left out. The text runs and elements
    * the tree already holds for it move under it, so its text is not read
-   * twice and a query scoped to it finds them; with none (nothing rendered),
-   * the text comes from the DOM.
+   * twice and a query scoped to it finds them. With no text run among them,
+   * the text comes from the DOM: the elements it adopted may hold only part
+   * of it, and hidden content placed under it later has its text there.
    */
   private adoptText(draft: Draft, siblings: Draft[]): void {
     const inside = this.snapshot.subtree(draft.order);
     // Its text runs, and the elements in it the tree kept (a button in a display: contents wrapper), so a query scoped
     // to it finds them.
     const adopted = siblings.filter((sibling) => inside.has(sibling.order));
-    if (adopted.length === 0) {
-      const text = this.snapshot.textContent(draft.order);
-      if (text !== '') draft.text = cut(text, this.policy.textLimit);
-      return;
-    }
     for (const child of adopted) siblings.splice(siblings.indexOf(child), 1);
     draft.children = adopted;
-    this.foldText(draft);
+    if (adopted.some((child) => child.isText)) {
+      this.foldText(draft);
+      return;
+    }
+    const text = this.snapshot.textContent(draft.order);
+    if (text !== '') draft.text = cut(text, this.policy.textLimit);
   }
 
   /** The nearest DOM ancestor of the node at `index` that is an element in the tree; undefined when it sits under the root. */
