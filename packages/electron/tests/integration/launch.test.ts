@@ -344,6 +344,29 @@ describe('app.back()', () => {
     expect((await surface.observe(operation)).location).toMatch(/a\.html$/);
   });
 
+  it('ends once the page before has fired its load event, not as its document commits', async () => {
+    // The page before holds its load on an image the server answers late, every time it is asked.
+    const { app, windows, dialogs, launch } = appWith(`const server = require('node:http').createServer((request, response) => {
+      if (request.url === '/slow.svg') {
+        setTimeout(() => { response.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-store' }); response.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>'); }, 1500);
+        return;
+      }
+      response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+      response.end(request.url === '/b' ? '<title>B</title><h1>B</h1>' : '<title>A</title><h1>A</h1><img src="/slow.svg">');
+    });
+    server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
+    await launch();
+    const shown = windows.require().page;
+    await shown.evaluateInPage('() => { location.href = "/b"; }', undefined);
+    await expect.poll(() => shown.url()).toMatch(/\/b$/);
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 10_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(shown.url()).toMatch(/\/a$/);
+    expect(await shown.evaluateInPage('() => document.readyState', undefined)).toBe('complete');
+  });
+
   it('ends at the page before, not at a navigation a frame of the page it leaves makes on its own', async () => {
     // The page before answers late, and the page it leaves holds a frame that keeps going to another fragment in place.
     const { app, windows, dialogs, launch } = appWith(`const server = require('node:http').createServer((request, response) => {
