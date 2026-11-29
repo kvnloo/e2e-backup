@@ -94,14 +94,21 @@ fn never_reads_a_zero_size_node_as_outside() {
 }
 
 mod walk {
-    use super::super::{RawNode, Settings, Tree, read_tree};
+    use super::super::{RawNode, Rect, Settings, Tree, read_tree};
     use crate::ax::{self, Value};
     use crate::failure::{Outcome, codes};
     use crate::fake::Fake;
     use std::time::{Duration, Instant};
 
     fn read(window: &Fake, app: &Fake, max_depth: usize, interactive: bool, deadline: Instant) -> Outcome<Tree<Fake>> {
-        read_tree(window, app, Settings { snapshot: "s".into(), window: 7, max_depth, interactive, deadline })
+        read_tree(window, app, Settings { snapshot: "s".into(), window: 7, max_depth, interactive, deadline, drawn: Vec::new() })
+    }
+
+    /// A whole read of `window` while macOS draws `drawn` over its title bar as windows of the app's own.
+    fn whole_drawn(window: &Fake, drawn: Vec<Rect>) -> Tree<Fake> {
+        let settings =
+            Settings { snapshot: "s".into(), window: 7, max_depth: 30, interactive: false, deadline: Instant::now() + Duration::from_secs(60), drawn };
+        read_tree(window, &Fake::default(), settings).unwrap_or_else(|failure| panic!("{}", failure.message))
     }
 
     /// The whole window read, as a snapshot reads it by default.
@@ -234,21 +241,31 @@ mod walk {
         let toolbar_menu = Fake::new("AXMenuButton").title("Filter").frame(400.0, 3.0, 30.0, 16.0).actions(&["AXPress"]);
         let toolbar = Fake::new("AXToolbar").frame(80.0, 0.0, 600.0, 22.0).children(vec![toolbar_menu]);
         let named_window = window(vec![close.clone(), sharing, app_menu, toolbar]).with("AXCloseButton", Value::Element(close));
-        let tree = whole(&named_window);
+        // macOS draws the button as a small window of the app's own over the title bar.
+        let tree = whole_drawn(&named_window, vec![Rect { x: 298.0, y: 1.0, width: 34.0, height: 20.0 }]);
         assert!(!has(&tree, "Window sharing"), "the title bar's menu button is window chrome");
         assert!(has(&tree, "Sort"), "a menu button of the app's content stays");
         assert!(has(&tree, "Filter"), "a menu button in the toolbar stays, in the title bar's band too");
-        assert!(crate::snapshot::system_title_bar_control(
-            "AXMenuButton",
-            Some(crate::snapshot::Rect { x: 0.0, y: 3.0, width: 10.0, height: 16.0 }),
-            Some((5.0, 17.0))
-        ));
-        assert!(!crate::snapshot::system_title_bar_control(
-            "AXButton",
-            Some(crate::snapshot::Rect { x: 0.0, y: 3.0, width: 10.0, height: 16.0 }),
-            Some((5.0, 17.0))
-        ));
-        assert!(!crate::snapshot::system_title_bar_control("AXMenuButton", Some(crate::snapshot::Rect { x: 0.0, y: 3.0, width: 10.0, height: 16.0 }), None));
+        let at = Some(Rect { x: 0.0, y: 3.0, width: 10.0, height: 16.0 });
+        let drawn = [Rect { x: 0.0, y: 0.0, width: 12.0, height: 20.0 }];
+        assert!(crate::snapshot::system_title_bar_control("AXMenuButton", at, Some((5.0, 17.0)), &drawn));
+        assert!(!crate::snapshot::system_title_bar_control("AXButton", at, Some((5.0, 17.0)), &drawn));
+        assert!(!crate::snapshot::system_title_bar_control("AXMenuButton", at, None, &drawn));
+        assert!(!crate::snapshot::system_title_bar_control("AXMenuButton", at, Some((5.0, 17.0)), &[]));
+    }
+
+    #[test]
+    fn keeps_an_apps_own_menu_button_in_the_title_bar_band_with_no_window_drawn_over_it() {
+        let close = Fake::new("AXButton").subrole("AXCloseButton").frame(5.0, 5.0, 12.0, 12.0).actions(&["AXPress"]);
+        // An app can make any element a direct child of the window, at the close button's height too.
+        let menu = Fake::new("AXMenu").children(vec![Fake::new("AXMenuItem").title("By Title").actions(&["AXPress"])]);
+        let own = Fake::new("AXMenuButton").title("Sort").frame(300.0, 3.0, 30.0, 16.0).actions(&["AXPress"]).children(vec![menu]);
+        let named_window = window(vec![close.clone(), own]).with("AXCloseButton", Value::Element(close));
+        let tree = whole(&named_window);
+        assert!(has(&tree, "Sort") && has(&tree, "By Title"), "the app's menu button and its menu stay");
+        // A window macOS draws elsewhere in the title bar says nothing about this one.
+        let tree = whole_drawn(&named_window, vec![Rect { x: 600.0, y: 1.0, width: 34.0, height: 20.0 }]);
+        assert!(has(&tree, "Sort") && has(&tree, "By Title"));
     }
 
     #[test]

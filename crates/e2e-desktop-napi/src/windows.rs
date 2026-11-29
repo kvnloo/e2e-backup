@@ -319,6 +319,19 @@ pub fn find(pid: i32, id: u32) -> Outcome<Element> {
     Err(Failure::refused(codes::WINDOW_NOT_FOUND, format!("the app has no window {id}")))
 }
 
+/// The windows of `pid` on screen that lie in the title bar of its window `window`: what macOS draws there as a window
+/// of the app's own, such as the Window sharing button while the window is recorded. A control of the app's own is part
+/// of its window and never has one.
+pub fn drawn_over_title_bar(pid: i32, window: u32) -> Vec<Rect> {
+    let all = server_windows();
+    let Some(outer) = all.iter().find(|candidate| candidate.id == window).and_then(|candidate| candidate.bounds) else { return Vec::new() };
+    all.iter()
+        .filter(|candidate| candidate.pid == pid && candidate.id != window && candidate.onscreen)
+        .filter_map(|candidate| candidate.bounds)
+        .filter(|bounds| in_title_bar(*bounds, outer))
+        .collect()
+}
+
 /// The window server's bounds of one window.
 pub fn server_bounds(id: u32) -> Option<Rect> {
     server_windows().into_iter().find(|window| window.id == id).and_then(|window| window.bounds)

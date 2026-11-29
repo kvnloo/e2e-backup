@@ -165,6 +165,8 @@ struct Settings {
     max_depth: usize,
     interactive: bool,
     deadline: Instant,
+    /// What macOS draws over the window's title bar as windows of the app's own (`windows::drawn_over_title_bar`).
+    drawn: Vec<Rect>,
 }
 
 /// One window's tree as the walk read it, before its refs are registered: `snapshot` names them for the process.
@@ -190,6 +192,8 @@ struct Walk<E> {
     chrome: Option<Vec<E>>,
     /// The band of the screen, top to bottom, the window's title-bar buttons sit in; `None` when it names none.
     title_bar: Option<(f64, f64)>,
+    /// What macOS draws over the title bar as windows of the app's own (see `Settings::drawn`).
+    drawn: Vec<Rect>,
     nodes: usize,
     complete: bool,
     /// Whether the deadline stopped the read.
@@ -673,7 +677,7 @@ impl<E: Accessible> Walk<E> {
         let chrome = match &self.chrome {
             Some(chrome) => chrome.contains(element),
             None => roles::window_control_name(read.subrole.as_deref()).is_some(),
-        } || (level == 2 && system_title_bar_control(&read.ax_role, read.bounds, self.title_bar));
+        } || (level == 2 && system_title_bar_control(&read.ax_role, read.bounds, self.title_bar, &self.drawn));
         if !root && chrome {
             return None;
         }
@@ -891,12 +895,16 @@ fn title_bar_band<E: Accessible>(buttons: &[E]) -> Option<(f64, f64)> {
 }
 
 /// Whether a direct child of the window is a control macOS put in its title bar, beside the close button: a menu button
-/// whose middle lies in the band the title-bar buttons sit in. macOS 27 adds a "Window sharing" one while the window is
-/// recorded or shared; the app's own toolbar controls sit in the window's toolbar, never directly in the window.
-fn system_title_bar_control(ax_role: &str, bounds: Option<Rect>, band: Option<(f64, f64)>) -> bool {
+/// whose middle lies in the band the title-bar buttons sit in, under one of the windows macOS draws there (`drawn`).
+/// macOS 27 adds a "Window sharing" one while the window is recorded or shared, drawn as a small window of the app's
+/// own; its title is localized and it carries no identifier. A menu button of the app's own has no window of its own,
+/// so it stays wherever it sits.
+fn system_title_bar_control(ax_role: &str, bounds: Option<Rect>, band: Option<(f64, f64)>, drawn: &[Rect]) -> bool {
     let (Some(bounds), Some((top, bottom))) = (bounds, band) else { return false };
-    let middle = bounds.y + bounds.height / 2.0;
-    ax_role == "AXMenuButton" && middle >= top && middle <= bottom
+    let (center_x, middle) = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+    let under_drawn =
+        drawn.iter().any(|window| center_x >= window.x && center_x <= window.x + window.width && middle >= window.y && middle <= window.y + window.height);
+    ax_role == "AXMenuButton" && middle >= top && middle <= bottom && under_drawn
 }
 
 /// `element` and every element above it, up to `window` or as far as the app answers, and whether the app stalled
@@ -937,6 +945,7 @@ fn read_tree<E: Accessible>(window: &E, app: &E, settings: Settings) -> Outcome<
         focus_unknown,
         title_bar: chrome.as_deref().and_then(title_bar_band),
         chrome,
+        drawn: settings.drawn,
         nodes: 0,
         complete: !focus_unknown && !focus_stalled,
         timed_out: false,
@@ -975,6 +984,7 @@ pub fn snapshot(request: Request) -> Outcome<RawSnapshot> {
         max_depth: request.max_depth,
         interactive: request.interactive,
         deadline: request.deadline,
+        drawn: windows::drawn_over_title_bar(request.pid, request.window),
     };
     let snapshot_id = settings.snapshot.clone();
     let read = read_tree(&window, &app, settings);
