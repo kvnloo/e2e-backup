@@ -207,7 +207,8 @@ export class Windows {
         return found !== undefined;
       },
       onTimeout: () => {
-        const open = which.title === undefined ? this.open().map((window) => window.page.url()) : described.map(({ title }) => title);
+        // The titles of the windows at a URL the matcher takes; with no title asked for, or no window at such a URL, the URLs say why.
+        const open = which.title === undefined || described.length === 0 ? this.open().map((window) => window.page.url()) : described.map(({ title }) => title);
         return notActionable(`no window matches ${describeMatcher(which)}; open: ${open.map((each) => JSON.stringify(each)).join(', ') || 'none'}`);
       },
     });

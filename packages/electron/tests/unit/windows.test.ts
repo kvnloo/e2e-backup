@@ -71,6 +71,8 @@ describe('Windows', () => {
     expect(found.serial).toBe(settings.serial);
     expect(Date.now() - started).toBeLessThan(300);
     await expect(windows.find({ url: /preferences/ }, () => Promise.resolve(undefined), operation)).rejects.toThrow('no window matches url /preferences/; open: "file:///app/index.html", "file:///app/settings.html"');
+    // With a title too, and no window at the URL, the URLs are still what the miss shows.
+    await expect(windows.find({ title: 'Settings', url: /preferences/ }, () => Promise.resolve(undefined), operation)).rejects.toThrow('no window matches title Settings and url /preferences/; open: "file:///app/index.html", "file:///app/settings.html"');
   });
 
   it('goes back to the window shown before when the shown one closes, else to the newest', () => {

@@ -454,7 +454,7 @@ const docs = await electron.window({ url: /\/docs\// });
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | `which` has neither `title` nor `url`. |
-| `ACTION_FAILED` | No window matched in time. The message lists the titles of the open windows. |
+| `ACTION_FAILED` | No window matched in time. The message lists the titles of the open windows at a URL `url` takes, or the URLs of the open windows when `which` has no `title` or no window is at such a URL. |
 
 #### `waitForDownload`
 
