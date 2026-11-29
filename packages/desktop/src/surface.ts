@@ -1826,7 +1826,6 @@ function holds(rect: Rect, point: { readonly x: number; readonly y: number }): b
   return point.x >= rect.x && point.y >= rect.y && point.x < rect.x + rect.width && point.y < rect.y + rect.height;
 }
 
-/** The window a screen was read from, and the sheet that held its focus then: where a point taken in it was taken. */
 /** The window a point was taken in; see `DesktopSurface.pointWindow`. */
 interface PointWindow {
   readonly id: string;
@@ -1834,6 +1833,7 @@ interface PointWindow {
   readonly step?: string;
 }
 
+/** The window a screen was read from, and the sheet that held its focus then: where a point taken in it was taken. */
 function pointIn(screen: ProjectedScreen): PointWindow | undefined {
   return screen.windowId === undefined ? undefined : { id: screen.windowId, sheet: screen.sheet };
 }
