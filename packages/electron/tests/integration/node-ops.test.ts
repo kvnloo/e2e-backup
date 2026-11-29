@@ -145,6 +145,14 @@ describe('nodeOp', () => {
     expect(await window.inputValue('#pick')).toBe('b');
     expect(await run(pick, 'selectOption', { index: 0 })).toEqual({ ok: true });
     expect(await window.inputValue('#pick')).toBe('a');
+    // An app that sorts its options when the select takes focus: the option is found where it is after that.
+    await window.setContent(`<select id="sorted"><option value="original">Original</option><option value="wanted">Wanted</option></select>`);
+    await window.inPage(() => {
+      const sorted = document.querySelector('#sorted')!;
+      sorted.addEventListener('focus', () => sorted.prepend(sorted.querySelector('[value="wanted"]')!), { once: true });
+    });
+    expect(await run(await element('#sorted'), 'selectOption', { value: 'wanted' })).toEqual({ ok: true });
+    expect(await window.inputValue('#sorted')).toBe('wanted');
   });
 
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
