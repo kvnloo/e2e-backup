@@ -146,24 +146,27 @@ export class DomSnapshot {
 
   /**
    * Whether a line break falls between the nodes at `from` and `to`, as the
-   * rendered text reads it: a shown `<br>` between them, or a block-level box
-   * holding one and not the other. Undefined when the snapshot holds no
-   * `display` to tell by.
+   * rendered text reads it: a shown `<br>` or block-level box between them
+   * (an empty one too), or a block-level box holding one and not the other.
+   * Undefined when the snapshot holds no `display` to tell by.
    */
   breaksBetween(from: number, to: number): boolean | undefined {
     if (this.displays.size === 0) return undefined;
-    // A <br> the page hides (display: none) has no box and breaks no line.
-    for (let at = from + 1; at < to; at += 1) if (this.nameAt(at) === 'BR' && this.rendered.has(at)) return true;
+    // A <br> or block the page hides (display: none) has no box and breaks no line.
+    for (let at = from + 1; at < to; at += 1) if ((this.nameAt(at) === 'BR' && this.rendered.has(at)) || this.isBlock(at)) return true;
     return this.blockOf(from) !== this.blockOf(to);
   }
 
   /** The nearest ancestor of a node, itself included, laid out as a block (an inline-block is inline), or -1. */
   private blockOf(index: number): number {
-    for (let at = index; at >= 0; at = this.parents[at] ?? -1) {
-      const display = this.displays.get(at);
-      if (display !== undefined && !display.startsWith('inline') && display !== 'contents' && this.types[at] !== TEXT_NODE) return at;
-    }
+    for (let at = index; at >= 0; at = this.parents[at] ?? -1) if (this.isBlock(at)) return at;
     return -1;
+  }
+
+  /** Whether the node is an element with a block-level box: not inline, inline-block, or `display: contents`. */
+  private isBlock(index: number): boolean {
+    const display = this.displays.get(index);
+    return display !== undefined && !display.startsWith('inline') && display !== 'contents' && this.types[index] !== TEXT_NODE;
   }
 
   /** The snapshot index of the node's parent, or -1 for the document. */

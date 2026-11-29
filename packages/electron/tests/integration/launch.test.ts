@@ -463,7 +463,7 @@ describe('a link', () => {
 
 describe('rendered text', () => {
   it('joins a word the layout wraps with no space, and keeps one at a line break the layout puts', async () => {
-    const page = `<body><button style="width:40px">Pre<span style="display:inline-block">viewing</span></button><button>One<br>Two</button><button><span style="display:block">Top</span><span style="display:block">Bottom</span></button><button style="width:40px">Pre<br style="display:none"><span style="display:inline-block">viewing</span></button></body>`;
+    const page = `<body><button style="width:40px">Pre<span style="display:inline-block">viewing</span></button><button>One<br>Two</button><button><span style="display:block">Top</span><span style="display:block">Bottom</span></button><button style="width:40px">Pre<br style="display:none"><span style="display:inline-block">viewing</span></button><button>Left<span style="display:block"></span>Right</button></body>`;
     const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
     await launch();
     const window = windows.require();
@@ -473,7 +473,7 @@ describe('rendered text', () => {
       for (const child of node.children ?? []) walk(child);
     };
     walk(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
-    expect(nodes.filter((node) => node.role === 'button').map((node) => node.text)).toEqual(['Previewing', 'One Two', 'Top Bottom', 'Previewing']);
+    expect(nodes.filter((node) => node.role === 'button').map((node) => node.text)).toEqual(['Previewing', 'One Two', 'Top Bottom', 'Previewing', 'Left Right']);
   });
 });
 
