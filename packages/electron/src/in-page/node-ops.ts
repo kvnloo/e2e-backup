@@ -280,6 +280,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (target instanceof HTMLElement && target.isContentEditable) while (host.parentElement?.isContentEditable === true) host = host.parentElement;
       if (host instanceof HTMLElement) host.focus();
       if (!holdsFocus(host)) return false;
+      // A focus handler that replaced the element leaves nothing of it to select: the host's own selection would be edited.
+      stillThere(target);
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         target.select();
         return true;

@@ -178,6 +178,11 @@ describe('nodeOp', () => {
     expect(await window.inPage(() => [document.activeElement?.id, document.getSelection()?.toString()])).toEqual(['editor', 'Old']);
   });
 
+  it('selects nothing in an editing host whose focus handler replaced the element', async () => {
+    await window.setContent(`<div id="editor" contenteditable onfocus="this.innerHTML = 'Before <span>New</span> after'">Before <span id="part">Old</span> after</div>`);
+    await expect(run(await element('#part'), 'selectContents')).rejects.toThrow(/Node is detached/);
+  });
+
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
     await window.setContent(`<div id="open"></div><div id="closed"></div>`);
     await window.inPage(() => {
