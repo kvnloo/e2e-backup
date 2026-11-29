@@ -292,8 +292,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     selectOption(wanted) {
       const element = live();
       if (!(element instanceof HTMLSelectElement)) return { ok: false, reason: 'it is not a <select>' };
-      // Focused first: a focus handler can fill in or reorder the options, and the option is the one there after it.
+      // Focused first: a focus handler can reorder the options, and the option is the one there after it. One that replaced
+      // the select leaves this one detached: it is stale, and the harness finds the new one.
       element.focus();
+      live();
       const found = findOption(element, wanted);
       if (!('index' in found)) return found;
       element.selectedIndex = found.index;

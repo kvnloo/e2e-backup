@@ -153,6 +153,15 @@ describe('nodeOp', () => {
     });
     expect(await run(await element('#sorted'), 'selectOption', { value: 'wanted' })).toEqual({ ok: true });
     expect(await window.inputValue('#sorted')).toBe('wanted');
+    // An app that renders a new select when this one takes focus: this one is stale, and nothing is set on it.
+    await window.setContent(`<select id="replaced"><option value="a">A</option><option value="b">B</option></select>`);
+    await window.inPage(() => {
+      const replaced = document.querySelector('#replaced')!;
+      replaced.addEventListener('focus', () => replaced.replaceWith(replaced.cloneNode(true)), { once: true });
+    });
+    const replaced = await element('#replaced');
+    await expect(run(replaced, 'selectOption', { value: 'b' })).rejects.toThrow(/Node is detached/);
+    expect(await window.inputValue('#replaced')).toBe('a');
   });
 
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
