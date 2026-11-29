@@ -119,7 +119,7 @@ export class Windows {
     return this.shown?.page === page;
   }
 
-  /** The open windows, in the order they opened. A `WebContentsView` is a page of its own and counts as a window. */
+  /** The open windows, in the order each first loaded a page. A `WebContentsView` is a page of its own and counts as a window. */
   open(): AppWindow[] {
     return [...this.byPage.values()].filter(isOpen).toSorted((a, b) => a.serial - b.serial);
   }

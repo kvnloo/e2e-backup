@@ -437,7 +437,7 @@ export class ElectronSurface {
 
   // --- what the fixture asks ---
 
-  /** The app's open windows, in the order they opened. */
+  /** The app's open windows, in the order each first loaded a page. */
   openWindows(): readonly AppWindow[] {
     return this.windowList.open();
   }
