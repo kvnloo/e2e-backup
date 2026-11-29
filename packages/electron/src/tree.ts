@@ -243,7 +243,7 @@ class TreeProjector {
     for (const { backend, facts } of absent.toSorted((a, b) => a.facts.index - b.facts.index)) {
       const draft = this.element(backend, undefined, facts, 'generic');
       const siblings = this.parentOf(facts.index)?.children ?? roots;
-      if (!isSecure(facts) && !isTextField(facts)) this.adoptText(draft, siblings);
+      if (!isSecure(facts) && !isTextField(facts)) this.adoptContent(draft, siblings);
       const at = siblings.findIndex((sibling) => sibling.order > draft.order);
       siblings.splice(at < 0 ? siblings.length : at, 0, draft);
     }
@@ -385,7 +385,7 @@ class TreeProjector {
    * the text comes from the DOM: the elements it adopted may hold only part
    * of it, and hidden content placed under it later has its text there.
    */
-  private adoptText(draft: Draft, siblings: Draft[]): void {
+  private adoptContent(draft: Draft, siblings: Draft[]): void {
     const inside = this.snapshot.subtree(draft.order);
     // Its text runs, and the elements in it the tree kept (a button in a display: contents wrapper), so a query scoped
     // to it finds them.
