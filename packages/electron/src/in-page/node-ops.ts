@@ -261,8 +261,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     },
     selectContents() {
       const target = live();
-      if (target instanceof HTMLElement) target.focus();
-      if (!holdsFocus(target)) return false;
+      // An element inside an editing host takes no focus of its own: the host does, and the target's contents are selected in it.
+      let host = target;
+      if (target instanceof HTMLElement && target.isContentEditable) while (host.parentElement?.isContentEditable === true) host = host.parentElement;
+      if (host instanceof HTMLElement) host.focus();
+      if (!holdsFocus(host)) return false;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         target.select();
         return true;

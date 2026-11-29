@@ -172,6 +172,12 @@ describe('nodeOp', () => {
     expect(await window.inputValue('#date')).toBe('2026-01-02');
   });
 
+  it('selects the contents of an element inside an editing host, focusing the host', async () => {
+    await window.setContent(`<div id="editor" contenteditable>Before <span id="part">Old</span> after</div>`);
+    expect(await run(await element('#part'), 'selectContents')).toBe(true);
+    expect(await window.inPage(() => [document.activeElement?.id, document.getSelection()?.toString()])).toEqual(['editor', 'Old']);
+  });
+
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
     await window.setContent(`<div id="open"></div><div id="closed"></div>`);
     await window.inPage(() => {
