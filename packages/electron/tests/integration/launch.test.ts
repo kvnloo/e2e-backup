@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EngineAttemptContext, OperationContext } from '@e2e-dev/core/engine';
+import type { EngineAttemptContext, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
 import { AppProcess, type LaunchSetup } from '../../src/app-process.ts';
 import { Budget } from '../../src/budget.ts';
 import { screenshotFile, withPixels } from '../../src/capture.ts';
@@ -17,6 +17,7 @@ import { DevTools } from '../../src/devtools.ts';
 import { ensureFfmpeg } from '../../src/ffmpeg.ts';
 import { readWindow } from '../../src/locate.ts';
 import { resolveOptions } from '../../src/options.ts';
+import { ElectronSurface } from '../../src/surface.ts';
 import { Recorder } from '../../src/video.ts';
 import { DialogRouter } from '../../src/dialogs.ts';
 import { Windows, type AppWindow } from '../../src/windows.ts';
@@ -410,6 +411,39 @@ describe('an app with no inspector', () => {
     await launched.app.launch(setup, { signal: new AbortController().signal, timeoutMs: 20_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext);
     expect(await launched.windows.require().page.title()).toBe('ui');
     expect(launched.app.appDirectory).toBe(realpathSync(path.join(launched.directory, 'bundle', 'ui')));
+  });
+});
+
+describe('check()', () => {
+  it('reads a switch Chromium knows by ElementInternals, a role list, or an upper-case aria-checked', async () => {
+    const page = `<body>
+      <x-switch tabindex="0" style="display:block;width:40px;height:20px">Internal</x-switch>
+      <div role="switch checkbox" aria-checked="false" tabindex="0" style="width:40px;height:20px" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))">Listed</div>
+      <div role="checkbox" aria-checked="TRUE" tabindex="0" style="width:40px;height:20px" onclick="document.title = 'clicked'">Upper</div>
+      <script>
+        customElements.define('x-switch', class extends HTMLElement {
+          constructor() {
+            super();
+            this.internals = this.attachInternals();
+            this.internals.role = 'switch';
+            this.internals.ariaChecked = 'false';
+            this.addEventListener('click', () => { this.internals.ariaChecked = String(this.internals.ariaChecked !== 'true'); });
+          }
+        });
+      </script></body>`;
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 3000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const named = async (role: string, name: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: role, exact: true }, name: { kind: 'string', value: name, exact: true } } }, operation))[0]!;
+    await surface.perform((await named('switch', 'Internal')).ref, { kind: 'check' }, operation);
+    expect((await named('switch', 'Internal')).states?.checked).toBe(true);
+    await surface.perform((await named('switch', 'Listed')).ref, { kind: 'check' }, operation);
+    expect((await named('switch', 'Listed')).states?.checked).toBe(true);
+    // Already checked: nothing is clicked.
+    await surface.perform((await named('checkbox', 'Upper')).ref, { kind: 'check' }, operation);
+    expect(await windows.require().page.title()).not.toBe('clicked');
   });
 });
 
