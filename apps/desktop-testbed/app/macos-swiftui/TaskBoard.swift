@@ -118,7 +118,7 @@ struct ContentView: View {
             HStack {
               Toggle(task.title, isOn: binding(task).done).toggleStyle(.checkbox)
               Spacer()
-              Text(task.priority).foregroundStyle(.secondary).accessibilityIdentifier("priority")
+              Text(task.priority).foregroundStyle(.secondary).accessibilityIdentifier("priority-\(task.title)")
               Button("Delete") { deleting = task }.buttonStyle(.borderless).accessibilityLabel("Delete \(task.title)")
             }
             .tag(task.id)
