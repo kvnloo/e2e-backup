@@ -5,7 +5,7 @@
  * makes there.
  */
 
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
 import {
@@ -266,9 +266,13 @@ async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promi
 
 async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Promise<void> {
   const files = action.paths.map((file) => path.resolve(step.context.projectRoot, file));
-  // The DevTools call takes a path that names nothing and attaches nothing, reporting success.
-  const missing = files.find((file) => !existsSync(file));
-  if (missing !== undefined) throw new TestError('INVALID_ARGUMENT', `setInputFiles: no file at ${missing}`);
+  // The DevTools call takes a path that names nothing and attaches nothing, reporting success; it attaches a directory as
+  // a file named after it.
+  for (const file of files) {
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (stat === undefined) throw new TestError('INVALID_ARGUMENT', `setInputFiles: no file at ${file}`);
+    if (!stat.isFile()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is ${stat.isDirectory() ? 'a directory' : 'not a regular file'}; pass the files themselves`);
+  }
   await attachFiles(step, files.length, (backendNodeId) => step.window.page.session.send('DOM.setFileInputFiles', { files, backendNodeId }));
 }
 

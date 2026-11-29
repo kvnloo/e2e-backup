@@ -196,6 +196,10 @@ test.describe('sign-in window', () => {
     await expect(screen.getByTestId('attachment-name')).toHaveText('settings.html');
     const missing = await attachment.setInputFiles('app/no-such-file.txt').then(() => undefined, (error: unknown) => error);
     expect(missing).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    // A directory is no file, though the DevTools protocol would attach it as one named after it.
+    const directory = await attachment.setInputFiles('app').then(() => undefined, (error: unknown) => error);
+    expect(directory).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/app is a directory/) });
+    await expect(screen.getByTestId('attachment-name')).toHaveText('settings.html');
   });
 
   test('passes the launch arguments to the app', async ({ screen }) => {
