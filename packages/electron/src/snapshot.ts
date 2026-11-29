@@ -146,13 +146,14 @@ export class DomSnapshot {
 
   /**
    * Whether a line break falls between the nodes at `from` and `to`, as the
-   * rendered text reads it: a `<br>` between them, or a block-level box
+   * rendered text reads it: a shown `<br>` between them, or a block-level box
    * holding one and not the other. Undefined when the snapshot holds no
    * `display` to tell by.
    */
   breaksBetween(from: number, to: number): boolean | undefined {
     if (this.displays.size === 0) return undefined;
-    for (let at = from + 1; at < to; at += 1) if (this.nameAt(at) === 'BR') return true;
+    // A <br> the page hides (display: none) has no box and breaks no line.
+    for (let at = from + 1; at < to; at += 1) if (this.nameAt(at) === 'BR' && this.rendered.has(at)) return true;
     return this.blockOf(from) !== this.blockOf(to);
   }
 
