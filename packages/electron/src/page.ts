@@ -105,6 +105,11 @@ export class PageTarget implements InputTarget {
     return this.documents;
   }
 
+  /** Whether the current document has fired its load event. */
+  get hasLoaded(): boolean {
+    return this.loaded;
+  }
+
   /** The current document fired its load event. */
   markLoaded(): void {
     this.loaded = true;

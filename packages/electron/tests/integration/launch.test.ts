@@ -17,6 +17,7 @@ import { DevTools } from '../../src/devtools.ts';
 import { ensureFfmpeg } from '../../src/ffmpeg.ts';
 import { readWindow } from '../../src/locate.ts';
 import { resolveOptions } from '../../src/options.ts';
+import { ElectronSurface } from '../../src/surface.ts';
 import { Recorder } from '../../src/video.ts';
 import { DialogRouter } from '../../src/dialogs.ts';
 import { Windows, type AppWindow } from '../../src/windows.ts';
@@ -324,6 +325,23 @@ describe('dialogs', () => {
     await windows.require().page.session.send('Runtime.evaluate', { expression: 'document.title = String(confirm("Again?"))' });
     expect(await windows.require().page.title()).toBe('false');
     expect(dialogs.take()).toMatchObject({ code: 'ENGINE_FAILURE', message: 'dialog handler failed: boom' });
+  });
+});
+
+describe('app.back()', () => {
+  it('ends once the window shows the page before, loaded', async () => {
+    const { app, windows, dialogs, directory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'a.html')));`);
+    writeFileSync(path.join(directory, 'a.html'), '<title>A</title><h1>A</h1>');
+    writeFileSync(path.join(directory, 'b.html'), '<title>B</title><h1>B</h1>');
+    await launch();
+    await app.evaluate(({ BrowserWindow }, file) => BrowserWindow.getAllWindows()[0]?.loadFile(file), path.join(directory, 'b.html'));
+    await expect.poll(() => windows.require().page.url()).toMatch(/b\.html$/);
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(windows.require().page.url()).toMatch(/a\.html$/);
+    expect((await surface.observe(operation)).location).toMatch(/a\.html$/);
   });
 });
 
