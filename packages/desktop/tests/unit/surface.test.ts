@@ -754,6 +754,26 @@ describe('DesktopSurface: reading', () => {
       expect(read(fake)).toBe('w-main');
     });
 
+    it('follows a window the step opened without focus once it takes focus, and never one that was there before', async () => {
+      const list = { current: [{ ...main, is_focused: true }, { id: 'w-old', title: 'Old' }] as readonly Record<string, unknown>[] };
+      const fake = app(list);
+      const { surface } = await launched(fake, { observe: false });
+      await surface.activateWindow('w-main', { signal, timeoutMs: 5_000 });
+      await surface.observe(step('1'), undefined);
+      // macOS lists Preferences a read before it becomes the key window.
+      list.current = [{ ...main, is_focused: true }, { id: 'w-old', title: 'Old' }, { id: 'w-prefs', title: 'Preferences' }];
+      await surface.observe(step('1'), undefined);
+      expect(read(fake)).toBe('w-main');
+      list.current = [main, { id: 'w-old', title: 'Old' }, { id: 'w-prefs', title: 'Preferences', is_focused: true }];
+      await surface.observe(step('1'), undefined);
+      expect(read(fake)).toBe('w-prefs');
+      // A window that was there when the step began is not one it opened, whenever it takes focus.
+      await surface.observe(step('2'), undefined);
+      list.current = [main, { id: 'w-old', title: 'Old', is_focused: true }, { id: 'w-prefs', title: 'Preferences' }];
+      await surface.observe(step('2'), undefined);
+      expect(read(fake)).toBe('w-main');
+    });
+
     it('goes back to the active window once the one it followed closes, and follows nothing without an active window', async () => {
       const list = { current: [{ ...main, is_focused: true }] as readonly Record<string, unknown>[] };
       const fake = app(list);

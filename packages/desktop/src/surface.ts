@@ -269,7 +269,7 @@ export class DesktopSurface {
   private followed: string | undefined;
   /** The agent step `followed` and `agentSeen` belong to: another step starts from the chosen window again. */
   private followStep: string | undefined;
-  /** The windows the agent's newest read listed while a window was chosen; none before its first read, and after a read of the test's own. */
+  /** The windows the agent step's first read listed while a window was chosen; none before that read, and after a read of the test's own. */
   private agentSeen: ReadonlySet<string> | undefined;
   /**
    * The window of the newest screen handed to the harness, by observe or locate: the one a point is measured in, the
@@ -615,9 +615,10 @@ export class DesktopSurface {
    * The window a read or command with none named goes to: the active one
    * (`activeChoice`), else none, which reads the windows `byPreference`.
    * While a window is active, the agent follows a window its own step opened
-   * (Preferences, from a button it pressed): one its previous read did not
-   * list, that is the app's key window now, and that is not a dialog macOS
-   * put over the app. It reads and acts there while that window is open, for
+   * (Preferences, from a button it pressed): one the step's first read did
+   * not list, that is the app's key window now, and that is not a dialog
+   * macOS put over the app. A window that opened without focus is followed
+   * once it takes it. It reads and acts there while that window is open, for
    * the rest of that step: an operation's `agentStep` names the step,
    * replayed from the cache too, where `origin` is the test's. The test's own
    * steps stay on the active window, and the next agent step starts from it
@@ -635,7 +636,8 @@ export class DesktopSurface {
     const listed = new Set(windows.map((window) => window.id));
     if (this.followed !== undefined && !listed.has(this.followed)) this.followed = undefined;
     const seen = this.agentSeen;
-    this.agentSeen = listed;
+    // The step's first read is what was there before it: a window it opened can take focus a read or two later.
+    this.agentSeen ??= listed;
     const opened = seen === undefined ? undefined : windows.find((window) => !seen.has(window.id) && window.is_focused === true && window.system !== true && window.accessible !== false && window.minimized !== true);
     if (opened !== undefined) this.followed = opened.id;
     return this.followed ?? active;
