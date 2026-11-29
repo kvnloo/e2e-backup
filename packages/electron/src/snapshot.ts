@@ -163,10 +163,14 @@ export class DomSnapshot {
     return -1;
   }
 
-  /** Whether the node is an element with a block-level box: not inline, inline-block, or `display: contents`. */
+  /**
+   * Whether the node is an element with a block-level box: not inline,
+   * inline-block, `display: contents`, or ruby (`ruby`, `ruby-text`), which
+   * lays out inline though its name does not say so.
+   */
   private isBlock(index: number): boolean {
     const display = this.displays.get(index);
-    return display !== undefined && !display.startsWith('inline') && display !== 'contents' && this.types[index] !== TEXT_NODE;
+    return display !== undefined && !display.startsWith('inline') && !display.startsWith('ruby') && display !== 'contents' && this.types[index] !== TEXT_NODE;
   }
 
   /** The snapshot index of the node's parent, or -1 for the document. */
