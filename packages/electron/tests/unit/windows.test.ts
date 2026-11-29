@@ -86,6 +86,17 @@ describe('Windows', () => {
     expect(Date.now() - started).toBeLessThan(300);
   });
 
+  it('finds a window by its title within its time though a window before it is busy', async () => {
+    const windows = new Windows();
+    open(windows).page.titleAnswer = new Promise<string>(() => undefined);
+    const settings = open(windows, 'file:///app/settings.html');
+    settings.page.titleAnswer = Promise.resolve('Settings');
+    const operation = { signal: new AbortController().signal, timeoutMs: 300, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const started = Date.now();
+    expect((await windows.find({ title: 'Settings' }, () => Promise.resolve(undefined), operation)).serial).toBe(settings.serial);
+    expect(Date.now() - started).toBeLessThan(300);
+  });
+
   it('goes back to the window shown before when the shown one closes, else to the newest', () => {
     const windows = new Windows();
     const first = open(windows);

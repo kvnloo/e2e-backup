@@ -182,10 +182,11 @@ export class Windows {
    * windows' order, so a window that closes while the titles are read cannot
    * shift a match onto another. Never rejects.
    */
-  private describe(windowTitle: WindowTitle, windows: readonly AppWindow[]): Promise<Described>[] {
+  private describe(windowTitle: WindowTitle, windows: readonly AppWindow[], withinMs: number): Promise<Described>[] {
     return windows.map(async (window) => {
-      // A window whose renderer crashed, or is busy, never answers: it is listed without a title rather than not at all.
-      const [title = '', own] = await Promise.all([answerWithin(window.page.title(), TITLE_MS), windowTitle(window.page)]);
+      // A window whose renderer crashed, or is busy, never answers: it is listed without a title rather than not at all,
+      // and by the lookup's own time, so a busy window before a match never holds the match past it.
+      const [title = '', own] = await Promise.all([answerWithin(window.page.title(), withinMs), answerWithin(windowTitle(window.page), withinMs)]);
       return { window, title, ...(own === undefined || own === title ? {} : { windowTitle: own }), url: window.page.url() };
     });
   }
@@ -203,7 +204,7 @@ export class Windows {
         // Titles are read only when the matcher names one, and only of the windows at a URL it takes: a busy renderer
         // elsewhere answers late, and its title decides nothing.
         const candidates = this.open().filter((window) => matches(which.url, window.page.url()));
-        const reads = which.title === undefined ? candidates.map((window) => Promise.resolve({ window, title: '', url: window.page.url() })) : this.describe(windowTitle, candidates);
+        const reads = which.title === undefined ? candidates.map((window) => Promise.resolve({ window, title: '', url: window.page.url() })) : this.describe(windowTitle, candidates, Math.max(1, Math.min(TITLE_MS, budget.waits.remaining())));
         const read: Described[] = [];
         found = undefined;
         // In the windows' order: the first open window that matches wins, without waiting on a busy one after it.
