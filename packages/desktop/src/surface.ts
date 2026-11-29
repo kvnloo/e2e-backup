@@ -901,13 +901,12 @@ export class DesktopSurface {
     }
     // A read the deadline stopped is the locator's time running out: it answers as the timeout it is, so the wait ends on what its last whole read found (core never takes a cut read for an answer).
     if (screen.timedOut) throw new EngineError('OPERATION_TIMEOUT', 'the window could not be read whole before the deadline', { retryable: false });
-    // A read cut short (by a stall, or at the depth limit) can leave out a match: no match would not prove a control absent, and one would not prove it the only one. The locator reads again until its deadline.
+    // A read cut short can leave out a match: no match would not prove a control absent, and one would not prove it the
+    // only one. One the app did not answer for in part is read again until the deadline; one stopped at the depth limit or
+    // the node budget stops there on every read, so it fails at once, naming the limit.
     if (screen.truncated) {
-      throw new EngineError(
-        'NODE_STALE',
-        `the window was read only in part (the app did not answer for part of it, it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or it holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so the matches cannot be counted`,
-        { retryable: true },
-      );
+      if (!screen.cutShort || screen.capped) throw this.unreached(screen, 'its matches') ?? notActionable('the window was read only in part');
+      throw new EngineError('NODE_STALE', 'the window was read only in part, as the app did not answer for part of it, so the matches cannot be counted', { retryable: true });
     }
     const matches = resolveExpression(expression, [screen.root]);
     this.pointWindow = pointIn(screen);

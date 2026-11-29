@@ -1518,6 +1518,13 @@ describe('DesktopSurface: typing', () => {
     expect(last(physical.fake, 'act')).toMatchObject({ action: 'type', physical: true });
   });
 
+  it('fails a locator at once on a window deeper than maxDepth, and reads again one the app answered in part', async () => {
+    const deep = await launched({ snapshot: [screen('w-mine', { name: 'Form', children_count: 40 })] }, { observe: false });
+    await expect(deep.surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/deeper than desktop\(\{ maxDepth \}\) reads/) });
+    const stalled = await launched({ snapshot: [screen('w-mine', { name: 'Form', subtree_truncated: true }, { complete: false })] }, { observe: false });
+    await expect(stalled.surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+  });
+
   it('names the depth limit, not a missing focus, when the read stopped above the focused field', async () => {
     const { surface, fake } = await launched({ snapshot: [screen('w-mine', { name: 'Form', children_count: 40 })] }, { observe: false });
     await expect(surface.typeText('ada', { replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/deeper than desktop\(\{ maxDepth \}\) reads/) });

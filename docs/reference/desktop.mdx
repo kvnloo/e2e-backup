@@ -487,10 +487,13 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   read never reads as empty, so `not.toBeVisible()` can't pass on it.
 - A read goes down [`maxDepth`](#maxdepth) levels and takes at most 8,000
   elements.
-- If the screen is locked, the window tree is deeper than `maxDepth`, or the
-  window holds more than 8,000 elements, locators keep retrying until their
-  timeout instead of returning false negatives, and screenshots of that
-  window are refused.
+- If the screen is locked, or the app does not answer for part of the window,
+  locators keep retrying until their timeout instead of returning false
+  negatives.
+- If the window tree is deeper than `maxDepth`, or the window holds more than
+  8,000 elements, every read stops at the same place: a locator fails at once
+  with `ACTION_FAILED` naming the limit, and screenshots of that window are
+  refused. Raise `maxDepth` for a deep window.
 - The app's menu bar isn't readable yet. Trigger a menu item with a key
   shortcut (`press`).
 - Browser windows, Electron apps, and web views aren't supported. Use
