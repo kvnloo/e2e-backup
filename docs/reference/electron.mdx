@@ -366,7 +366,10 @@ await electron.evaluate(({ dialog }, filePath) => {
   pass them as `arg`.
 - `require` is not in scope inside `fn`. Use the `electron` argument or
   `process.getBuiltinModule('node:fs')`.
-- `arg` must be plain JSON.
+- `arg` must be plain JSON: strings, finite numbers, booleans, `null`, and
+  arrays and plain objects of them. An `undefined` property, a non-finite
+  number, a function, a `Date`, or a class instance is refused rather than
+  changed on the way, as in the web engine's `evaluate`.
 - A promise is awaited. The result comes back as plain data: a function or a
   symbol is left out, as is a reference back to an object that holds it and
   anything nested more than 32 levels deep. A `bigint` comes back as a string
