@@ -360,7 +360,9 @@ export class AppProcess {
       navigatedTo(frame.url + (frame.urlFragment ?? ''));
     });
     session.on('Page.navigatedWithinDocument', ({ frameId, url }) => {
-      if (frameId === mainFrame) navigatedTo(url);
+      if (frameId !== mainFrame) return;
+      page.navigatedWithinDocument();
+      navigatedTo(url);
     });
     const enabled = session.send('Page.enable');
     for (const start of [

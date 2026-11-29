@@ -343,6 +343,27 @@ describe('app.back()', () => {
     expect(windows.require().page.url()).toMatch(/a\.html$/);
     expect((await surface.observe(operation)).location).toMatch(/a\.html$/);
   });
+
+  it('ends once the window has gone back to an entry of the same document at the same URL', async () => {
+    const page = `<title>Steps</title><h1 id="step">one</h1><script>
+      history.pushState({ step: 'two' }, '');
+      document.getElementById('step').textContent = 'two';
+      addEventListener('popstate', (event) => { document.getElementById('step').textContent = event.state?.step ?? 'one'; });
+    </script>`;
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    // The renderer is busy as the step starts, so the navigation commits well after the command answers.
+    const shown = windows.require().page;
+    const navigations = shown.sameDocumentNavigations;
+    void shown.evaluateInPage('() => { const until = Date.now() + 300; while (Date.now() < until); }', undefined).catch(() => undefined);
+    await surface.back(operation);
+    // The window has gone back by the time back() returns, not only been told to.
+    expect(shown.sameDocumentNavigations).toBe(navigations + 1);
+    expect(await shown.evaluateInPage('() => document.getElementById("step").textContent', undefined)).toBe('one');
+  });
 });
 
 describe('electron.evaluate', () => {

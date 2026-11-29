@@ -572,15 +572,17 @@ export class ElectronSurface {
       const { currentIndex, entries } = await session.send('Page.getNavigationHistory');
       const previous = entries[currentIndex - 1];
       if (previous === undefined) throw notActionable('the window has no page to go back to');
-      const before = window.page.generation;
+      const { page } = window;
+      const before = { document: page.generation, withinDocument: page.sameDocumentNavigations };
       await budget.send(() => session.send('Page.navigateToHistoryEntry', { entryId: previous.id }));
       // The command answers as the navigation starts: the step ends once the window shows the entry, a document that
-      // loaded or, for an entry of the same document (a fragment, pushState), its URL, as web()'s back waits for load.
+      // loaded or, for an entry of the same document (a fragment, pushState, at the same URL too), the navigation to it,
+      // as web()'s back waits for load.
       await pollCondition({
         deadline: budget.waits,
         signal: operation.signal,
         negated: false,
-        evaluate: () => Promise.resolve(window.page.generation === before ? window.page.url() === previous.url : window.page.hasLoaded),
+        evaluate: () => Promise.resolve(page.generation === before.document ? page.sameDocumentNavigations !== before.withinDocument : page.hasLoaded),
         onTimeout: () => notActionable('the window did not show its previous page in time'),
       });
     });

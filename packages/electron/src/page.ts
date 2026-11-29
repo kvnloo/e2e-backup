@@ -29,6 +29,7 @@ export class PageTarget implements InputTarget {
   private closed = false;
   private isolated: Promise<number> | undefined;
   private documents = 0;
+  private withinDocument = 0;
   /** Whether the current document fired its load event. */
   private loaded = false;
   private gestures: Promise<unknown> = Promise.resolve();
@@ -103,6 +104,16 @@ export class PageTarget implements InputTarget {
    */
   get generation(): number {
     return this.documents;
+  }
+
+  /** How many times the page went to another history entry of the same document (a fragment, pushState, back to one). */
+  get sameDocumentNavigations(): number {
+    return this.withinDocument;
+  }
+
+  /** The page went to another entry of its document. */
+  navigatedWithinDocument(): void {
+    this.withinDocument += 1;
   }
 
   /** Whether the current document has fired its load event. */
