@@ -450,6 +450,17 @@ describe('node boxes', () => {
   });
 });
 
+describe('a link', () => {
+  it('reads as the page resolves it, against its <base href>', async () => {
+    const page = `<head><base href="https://example.com/help/"></head><body><a href="faq">FAQ</a></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const tree = JSON.stringify(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
+    expect(tree).toContain('https://example.com/help/faq');
+  });
+});
+
 describe('rendered text', () => {
   it('joins a word the layout wraps with no space, and keeps one at a line break the layout puts', async () => {
     const page = `<body><button style="width:40px">Pre<span style="display:inline-block">viewing</span></button><button>One<br>Two</button><button><span style="display:block">Top</span><span style="display:block">Bottom</span></button></body>`;
