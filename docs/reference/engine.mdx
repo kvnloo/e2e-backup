@@ -246,9 +246,12 @@ export interface OperationContext {
   readonly origin: 'test' | 'agent';
   /**
    * The agent step this operation belongs to, an id unique within the
-   * attempt, on every operation of an `agent.act` step, replayed from the
-   * cache as well as live. Absent outside one. An engine may scope state to
-   * one agent step with it, since `origin` is `test` while a step replays.
+   * attempt, on every operation of a step the harness dispatches to an
+   * executor: `agent.act`, `agent.assert` on a custom executor, and the live
+   * session of `e2e mcp`, replayed from the cache as well as live. Absent on
+   * a test's own operations and on a judgment (`waitFor`, `extract`, and the
+   * built-in agent's `agent.assert`). An engine may scope state to one agent
+   * step with it, since `origin` is `test` while a step replays.
    */
   readonly agentStep?: string;
 }
