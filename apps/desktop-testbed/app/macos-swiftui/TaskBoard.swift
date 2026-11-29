@@ -220,7 +220,7 @@ struct KeypadView: View {
         guard keypad else { return event }
         if event.keyCode == 51 {
           display = String(display.dropLast())
-        } else if event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty, let characters = event.charactersIgnoringModifiers, !characters.isEmpty, characters.allSatisfy(\.isNumber) {
+        } else if event.modifierFlags.isDisjoint(with: [.command, .control, .option]), let characters = event.charactersIgnoringModifiers, !characters.isEmpty, characters.allSatisfy(\.isNumber) {
           display += characters
         } else {
           return event
