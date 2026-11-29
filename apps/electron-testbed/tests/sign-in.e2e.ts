@@ -383,6 +383,8 @@ test.describe('windows', () => {
     await expect(screen.getByTestId('status')).toHaveText('Not signed in');
     const missing = await electron.window({ title: 'Preferences' }, { timeout: 1000 }).then(() => undefined, (error: unknown) => error);
     expect(String(missing)).toContain('no window matches title Preferences; open: "Sign In", "Settings"');
+    // No matcher at all is the test's mistake, said as such, not a crash while the step is named.
+    expect(await electron.window(null as never).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
     const none = await electron.waitForWindow(() => Promise.resolve(), { timeout: 500 }).then(() => undefined, (error: unknown) => error);
     expect(none).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringMatching(/no window opened within 500ms/) });
     expect(await electron.evaluate(() => (globalThis as unknown as { testbedState: { settingsOpened: number } }).testbedState.settingsOpened)).toBe(1);

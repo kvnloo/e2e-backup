@@ -150,7 +150,7 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
     mouse: { move: input, down: input, up: input, wheel: input },
     evaluate: { kind: 'resource' },
     waitForWindow: { kind: 'resource', timeout: false },
-    window: { kind: 'resource', timeout: (_which, options) => options?.timeout, label: (which) => JSON.stringify({ title: which.title?.toString(), url: which.url?.toString() }) },
+    window: { kind: 'resource', timeout: (_which, options) => options?.timeout, label: (which) => (typeof which === 'object' && which !== null ? JSON.stringify({ title: which.title?.toString(), url: which.url?.toString() }) : '') },
     waitForDownload: { kind: 'resource', timeout: false },
     onDialog: { kind: 'resource' },
   });
