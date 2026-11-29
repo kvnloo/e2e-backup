@@ -212,13 +212,15 @@ struct KeypadView: View {
     }
     .frame(width: 240, height: 120)
     .onAppear {
+      // SwiftUI can call onAppear again before onDisappear: one monitor at a time, or the first would stay installed.
+      if let monitor { NSEvent.removeMonitor(monitor) }
       monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
         // An app in the background has no key window: a key posted to it is the keypad's while the keypad is up.
         let keypad = event.window?.title == "Keypad" || (event.window == nil && NSApp.windows.contains { $0.title == "Keypad" && $0.isVisible })
         guard keypad else { return event }
         if event.keyCode == 51 {
           display = String(display.dropLast())
-        } else if let characters = event.charactersIgnoringModifiers, !characters.isEmpty, characters.allSatisfy(\.isNumber) {
+        } else if event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty, let characters = event.charactersIgnoringModifiers, !characters.isEmpty, characters.allSatisfy(\.isNumber) {
           display += characters
         } else {
           return event
@@ -228,6 +230,7 @@ struct KeypadView: View {
     }
     .onDisappear {
       if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
     }
   }
 }
