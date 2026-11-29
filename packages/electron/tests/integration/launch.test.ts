@@ -9,13 +9,13 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EngineAttemptContext, OperationContext } from '@e2e-dev/core/engine';
+import type { EngineAttemptContext, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
 import { AppProcess, type LaunchSetup } from '../../src/app-process.ts';
 import { Budget } from '../../src/budget.ts';
 import { screenshotFile, withPixels } from '../../src/capture.ts';
 import { DevTools } from '../../src/devtools.ts';
 import { ensureFfmpeg } from '../../src/ffmpeg.ts';
-import { readWindow } from '../../src/locate.ts';
+import { projectRead, readWindow } from '../../src/locate.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { Recorder } from '../../src/video.ts';
 import { DialogRouter } from '../../src/dialogs.ts';
@@ -410,6 +410,25 @@ describe('an app with no inspector', () => {
     await launched.app.launch(setup, { signal: new AbortController().signal, timeoutMs: 20_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext);
     expect(await launched.windows.require().page.title()).toBe('ui');
     expect(launched.app.appDirectory).toBe(realpathSync(path.join(launched.directory, 'bundle', 'ui')));
+  });
+});
+
+describe('a modal dialog', () => {
+  it('leaves the page behind it to a text query, with no role, as inert content is', async () => {
+    const page = `<body><button>Behind modal</button><dialog id="modal"><p>In modal</p></dialog><script>document.getElementById('modal').showModal()</script></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const raw = await readWindow(new DevTools(), window);
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(raw, 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    expect(nodes.filter((node) => node.text === 'Behind modal').map((node) => node.role)).toEqual(['generic']);
+    expect(nodes.some((node) => node.role === 'button')).toBe(false);
+    expect(nodes.some((node) => node.role === 'dialog')).toBe(true);
   });
 });
 

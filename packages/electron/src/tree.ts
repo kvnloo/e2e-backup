@@ -212,12 +212,17 @@ class TreeProjector {
   placeAbsent(roots: Draft[]): void {
     const wanted = new Set(this.options.keep ?? []);
     if (this.policy.hiddenTestIds) {
-      // Content under aria-hidden or inert is out of the accessibility tree and on screen all the same: a text query
+      // Content under aria-hidden or inert, or behind a modal dialog, is out of the accessibility tree and on screen all the same: a text query
       // finds it, as on the web, on the element that holds the text, each one under the element that hides them. It
       // has no role, so a role query still does not.
       const hides = (facts: DomFacts): boolean => facts.attributes['aria-hidden']?.toLowerCase() === 'true' || facts.attributes['inert'] !== undefined;
       const hiding = new Set<number>();
       for (const [backend, facts] of this.snapshot.elements()) if (hides(facts)) hiding.add(backend);
+      // A modal dialog showModal() opened holds the rest of the page inert with no attribute: Chromium's tree has the
+      // elements it blocks, with none of their content, as ignored for the dialog.
+      for (const node of this.nodes.values()) {
+        if (node.backendDOMNodeId !== undefined && node.ignored && node.ignoredReasons?.some((reason) => reason.name === 'activeModalDialog') === true) hiding.add(node.backendDOMNodeId);
+      }
       /** Whether the element hides itself or sits under one that does; a page that hides nothing is not walked. */
       const hidden = (backend: number, index: number): boolean => {
         if (hiding.size === 0) return false;
