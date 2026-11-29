@@ -461,36 +461,6 @@ describe('a link', () => {
   });
 });
 
-describe('rendered text', () => {
-  it('joins a word the layout wraps with no space, and keeps one at a line break the layout puts', async () => {
-    const page = `<body><button style="width:40px">Pre<span style="display:inline-block">viewing</span></button><button>One<br>Two</button><button><span style="display:block">Top</span><span style="display:block">Bottom</span></button><button style="width:40px">Pre<br style="display:none"><span style="display:inline-block">viewing</span></button><button>Left<span style="display:block"></span>Right</button><button>Pre<ruby>view<rt>v</rt></ruby>ing</button></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
-    await launch();
-    const window = windows.require();
-    const nodes: SemanticNode[] = [];
-    const walk = (node: SemanticNode): void => {
-      nodes.push(node);
-      for (const child of node.children ?? []) walk(child);
-    };
-    walk(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
-    expect(nodes.filter((node) => node.role === 'button').map((node) => node.text)).toEqual(['Previewing', 'One Two', 'Top Bottom', 'Previewing', 'Left Right', 'Previewving']);
-  });
-
-  it('breaks no line after a link at a block that comes before its text', async () => {
-    const page = `<body><div data-testid="row"><a href="#"><span style="display:block"></span>Home</a>Next</div></body>`;
-    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
-    await launch();
-    const window = windows.require();
-    const nodes: SemanticNode[] = [];
-    const walk = (node: SemanticNode): void => {
-      nodes.push(node);
-      for (const child of node.children ?? []) walk(child);
-    };
-    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
-    expect(nodes.find((node) => node.testId === 'row')?.text).toBe('HomeNext');
-  });
-});
-
 describe('a display: contents wrapper', () => {
   it('holds the controls in it for a query scoped to it', async () => {
     // With no id or other attribute of note, Chromium's tree leaves the wrapper out.

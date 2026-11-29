@@ -169,9 +169,7 @@ function textOf(draft: Draft, deep: boolean, snapshot: DomSnapshot): string {
 function separated(previous: Draft, part: Draft, snapshot: DomSnapshot): boolean {
   if (previous.spaceAfter === true || part.spaceBefore === true) return true;
   if (snapshot.cellOf(previous.order) !== snapshot.cellOf(part.order)) return true;
-  // A line break the layout puts between them is white space; a soft wrap of one word is none. With no display to tell
-  // by, a run that starts below the one before it is taken as past a break.
-  return snapshot.gap(previous.order, part.order) || (snapshot.breaksBetween(previous.order, part.order) ?? startsNewLine(previous, part));
+  return snapshot.gap(previous.order, part.order) || startsNewLine(previous, part);
 }
 
 /** One projection: the walk over the accessibility tree, and the state it keeps (the node count, the drafts by backend id). */

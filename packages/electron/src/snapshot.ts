@@ -33,13 +33,13 @@ export interface SnapshotDocument {
   readonly layout: {
     readonly nodeIndex: readonly number[];
     readonly bounds: readonly (readonly number[])[];
-    /** Per layout node, the computed styles the read asked for, as string indexes: `visibility`, then `display`. */
+    /** Per layout node, the computed styles the read asked for, as string indexes: `visibility` alone. */
     readonly styles?: readonly (readonly number[])[];
   };
 }
 
 /** The computed styles a snapshot is captured with, in the order `layout.styles` lists them. */
-export const SNAPSHOT_STYLES: readonly string[] = ['visibility', 'display'];
+export const SNAPSHOT_STYLES: readonly string[] = ['visibility'];
 
 /** Elements a screenshot paints over besides a secure field's value: the nested documents the engine does not read. */
 export const MASKED_TAGS: readonly string[] = ['IFRAME', 'FRAME', 'WEBVIEW', 'EMBED', 'OBJECT'];
@@ -101,8 +101,6 @@ export class DomSnapshot {
   private readonly blanks: number[] = [];
   /** Per node, its nearest table cell, or -1. */
   private readonly cells: number[] = [];
-  /** Per node with a layout box, its computed `display`, when the snapshot holds it. */
-  private readonly displays = new Map<number, string>();
 
   constructor(document: SnapshotDocument, strings: readonly string[]) {
     const { nodes, layout } = document;
@@ -142,44 +140,6 @@ export class DomSnapshot {
   /** Whether the source has white space (a text node of nothing else) between two nodes, which reads as a space, as it renders. */
   gap(from: number, to: number): boolean {
     return from >= 0 && to > from && (this.blanks[to - 1] ?? 0) - (this.blanks[from] ?? 0) > 0;
-  }
-
-  /**
-   * Whether a line break falls between the nodes at `from` and `to`, as the
-   * rendered text reads it: a shown `<br>` or block-level box between them
-   * (an empty one too), or a block-level box holding one and not the other.
-   * Undefined when the snapshot holds no `display` to tell by.
-   */
-  breaksBetween(from: number, to: number): boolean | undefined {
-    if (this.displays.size === 0) return undefined;
-    // An element whose text folded into it reads from its last text on: a block before that text inside it (an icon
-    // before a link's label) breaks no line after it. A <br> or block the page hides (display: none) has no box and
-    // breaks no line.
-    for (let at = this.lastTextIn(from) + 1; at < to; at += 1) if ((this.nameAt(at) === 'BR' && this.rendered.has(at)) || this.isBlock(at)) return true;
-    return this.blockOf(from) !== this.blockOf(to);
-  }
-
-  /** The last text node in the node's subtree that holds more than white space, or the node itself when it has none. */
-  private lastTextIn(index: number): number {
-    let last = index;
-    for (const at of this.subtree(index)) if (this.types[at] === TEXT_NODE && /\S/.test(this.sourceText(at) ?? '')) last = at;
-    return last;
-  }
-
-  /** The nearest ancestor of a node, itself included, laid out as a block (an inline-block is inline), or -1. */
-  private blockOf(index: number): number {
-    for (let at = index; at >= 0; at = this.parents[at] ?? -1) if (this.isBlock(at)) return at;
-    return -1;
-  }
-
-  /**
-   * Whether the node is an element with a block-level box: not inline,
-   * inline-block, `display: contents`, or ruby (`ruby`, `ruby-text`), which
-   * lays out inline though its name does not say so.
-   */
-  private isBlock(index: number): boolean {
-    const display = this.displays.get(index);
-    return display !== undefined && !display.startsWith('inline') && !display.startsWith('ruby') && display !== 'contents' && this.types[index] !== TEXT_NODE;
   }
 
   /** The snapshot index of the node's parent, or -1 for the document. */
@@ -294,8 +254,6 @@ export class DomSnapshot {
     layout.nodeIndex.forEach((node, at) => {
       if (!bounds.has(node)) bounds.set(node, layout.bounds[at]!);
       const visibility = this.strings[layout.styles?.[at]?.[0] ?? -1];
-      const display = this.strings[layout.styles?.[at]?.[1] ?? -1];
-      if (display !== undefined) this.displays.set(node, display);
       if (visibility === 'hidden' || visibility === 'collapse') invisible.add(node);
     });
     this.backendIds.forEach((backendNodeId, index) => {
