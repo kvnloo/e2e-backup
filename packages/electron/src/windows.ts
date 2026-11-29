@@ -177,15 +177,17 @@ export class Windows {
     this.showWindow(window);
   }
 
-  /** The open windows with what a matcher reads of each, so a window that closes while the titles are read cannot shift a match onto another. */
-  private async describe(windowTitle: WindowTitle, windows: readonly AppWindow[]): Promise<readonly Described[]> {
-    return await Promise.all(
-      windows.map(async (window) => {
-        // A window whose renderer crashed, or is busy, never answers: it is listed without a title rather than not at all.
-        const [title = '', own] = await Promise.all([answerWithin(window.page.title(), TITLE_MS), windowTitle(window.page)]);
-        return { window, title, ...(own === undefined || own === title ? {} : { windowTitle: own }), url: window.page.url() };
-      }),
-    );
+  /**
+   * What a matcher reads of each window, read at once and answered in the
+   * windows' order, so a window that closes while the titles are read cannot
+   * shift a match onto another. Never rejects.
+   */
+  private describe(windowTitle: WindowTitle, windows: readonly AppWindow[]): Promise<Described>[] {
+    return windows.map(async (window) => {
+      // A window whose renderer crashed, or is busy, never answers: it is listed without a title rather than not at all.
+      const [title = '', own] = await Promise.all([answerWithin(window.page.title(), TITLE_MS), windowTitle(window.page)]);
+      return { window, title, ...(own === undefined || own === title ? {} : { windowTitle: own }), url: window.page.url() };
+    });
   }
 
   /** The first open window `which` matches, waiting for it to open until a little before the operation's deadline. It is not shown: the caller activates it. */
@@ -201,9 +203,20 @@ export class Windows {
         // Titles are read only when the matcher names one, and only of the windows at a URL it takes: a busy renderer
         // elsewhere answers late, and its title decides nothing.
         const candidates = this.open().filter((window) => matches(which.url, window.page.url()));
-        described = which.title === undefined ? candidates.map((window) => ({ window, title: '', url: window.page.url() })) : await this.describe(windowTitle, candidates);
-        // A match that closed while the titles were read is no match; the next read looks again.
-        found = described.find((each) => matchesWindow(each, which) && this.open().includes(each.window))?.window;
+        const reads = which.title === undefined ? candidates.map((window) => Promise.resolve({ window, title: '', url: window.page.url() })) : this.describe(windowTitle, candidates);
+        const read: Described[] = [];
+        found = undefined;
+        // In the windows' order: the first open window that matches wins, without waiting on a busy one after it.
+        for (const pending of reads) {
+          const each = await pending;
+          read.push(each);
+          // A match that closed while the titles were read is no match; the next read looks again.
+          if (matchesWindow(each, which) && this.open().includes(each.window)) {
+            found = each.window;
+            break;
+          }
+        }
+        described = read;
         return found !== undefined;
       },
       onTimeout: () => {

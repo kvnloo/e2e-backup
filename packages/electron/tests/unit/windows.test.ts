@@ -75,6 +75,17 @@ describe('Windows', () => {
     await expect(windows.find({ title: 'Settings', url: /preferences/ }, () => Promise.resolve(undefined), operation)).rejects.toThrow('no window matches title Settings and url /preferences/; open: "file:///app/index.html", "file:///app/settings.html"');
   });
 
+  it('finds the first window by its title without waiting on a busy one after it', async () => {
+    const windows = new Windows();
+    const first = open(windows);
+    first.page.titleAnswer = Promise.resolve('Sign In');
+    open(windows, 'file:///app/settings.html').page.titleAnswer = new Promise<string>(() => undefined);
+    const operation = { signal: new AbortController().signal, timeoutMs: 300, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const started = Date.now();
+    expect((await windows.find({ title: 'Sign In' }, () => Promise.resolve(undefined), operation)).serial).toBe(first.serial);
+    expect(Date.now() - started).toBeLessThan(300);
+  });
+
   it('goes back to the window shown before when the shown one closes, else to the newest', () => {
     const windows = new Windows();
     const first = open(windows);
