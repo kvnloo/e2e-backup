@@ -1302,7 +1302,9 @@ export class DesktopSurface {
     const operation = withDeadline(context);
     const combo = toCombo(key);
     const window = await this.ownWindow(operation);
-    if (window === undefined) throw invalidState('the app is not running; open it with app.open()');
+    if (window === undefined && (this.pid === undefined || !(await this.running(this.pid)))) throw invalidState('the app is not running; open it with app.open()');
+    // Most apps run on with their last window closed: a key goes to a window, so none can be sent.
+    if (window === undefined) throw notActionable(`${this.appName ?? 'the app'} runs but has no window, so no key can reach it; nothing was sent`);
     await this.sendKey(combo, window.id, `press ${key}`, operation);
     // As after every other agent action: the app reacts to the key before the agent reads the screen again.
     await this.settle(operation);

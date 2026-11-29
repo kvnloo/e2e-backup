@@ -1954,6 +1954,12 @@ describe('DesktopSurface: quitting', () => {
     expect(await gone(fake.pid)).toBe(true);
   });
 
+  it('refuses a key, naming no quit, when the app runs on with no window', async () => {
+    const { surface, fake } = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), ok([])] }, { observe: false });
+    await expect(surface.pressKey('ControlOrMeta+n', operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/has no window/) });
+    expect(fake.of('press')).toHaveLength(0);
+  });
+
   it("presses a key into the app's window through desktop.keyboard.press(), for an app with no control that takes focus", async () => {
     const { surface, fake } = await launched({});
     await createDesktopFixture(surface, fixtureContext()).keyboard.press('ControlOrMeta+2');
