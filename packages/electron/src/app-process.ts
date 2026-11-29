@@ -354,13 +354,19 @@ export class AppProcess {
       page.markLoaded();
     });
     session.on('Page.frameNavigated', ({ frame }) => {
-      if (frame.parentId !== undefined) return;
+      if (frame.parentId !== undefined) {
+        page.navigatedInChildFrame();
+        return;
+      }
       mainFrame = frame.id;
       page.documentChanged();
       navigatedTo(frame.url + (frame.urlFragment ?? ''));
     });
     session.on('Page.navigatedWithinDocument', ({ frameId, url }) => {
-      if (frameId !== mainFrame) return;
+      if (frameId !== mainFrame) {
+        if (mainFrame !== undefined) page.navigatedInChildFrame();
+        return;
+      }
       page.navigatedWithinDocument();
       navigatedTo(url);
     });

@@ -30,6 +30,7 @@ export class PageTarget implements InputTarget {
   private isolated: Promise<number> | undefined;
   private documents = 0;
   private withinDocument = 0;
+  private inChildFrames = 0;
   /** Whether the current document fired its load event. */
   private loaded = false;
   private gestures: Promise<unknown> = Promise.resolve();
@@ -114,6 +115,16 @@ export class PageTarget implements InputTarget {
   /** The page went to another entry of its document. */
   navigatedWithinDocument(): void {
     this.withinDocument += 1;
+  }
+
+  /** How many times a frame inside the page navigated, to another document or within its own. */
+  get childFrameNavigations(): number {
+    return this.inChildFrames;
+  }
+
+  /** A frame inside the page navigated. */
+  navigatedInChildFrame(): void {
+    this.inChildFrames += 1;
   }
 
   /** Whether the current document has fired its load event. */

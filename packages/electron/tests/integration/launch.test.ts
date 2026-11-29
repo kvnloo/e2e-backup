@@ -364,6 +364,24 @@ describe('app.back()', () => {
     expect(shown.sameDocumentNavigations).toBe(navigations + 1);
     expect(await shown.evaluateInPage('() => document.getElementById("step").textContent', undefined)).toBe('one');
   });
+
+  it('ends once the window has gone back to an entry only a frame inside the page made', async () => {
+    const { app, windows, dialogs, directory, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'outer.html')));`);
+    writeFileSync(path.join(directory, 'outer.html'), '<title>Outer</title><iframe src="inner.html"></iframe>');
+    writeFileSync(path.join(directory, 'inner.html'), '<title>Inner</title><h1>Inner</h1>');
+    await launch();
+    const shown = windows.require().page;
+    const innerHash = (): Promise<unknown> => shown.evaluateInPage('() => document.querySelector("iframe").contentWindow.location.hash', undefined);
+    await expect.poll(() => shown.evaluateInPage('() => document.querySelector("iframe").contentDocument?.readyState', undefined)).toBe('complete');
+    // A fragment the frame goes to is an entry of the window's history the page's own document never sees.
+    await shown.evaluateInPage('() => { document.querySelector("iframe").contentWindow.location.hash = "two"; }', undefined);
+    await expect.poll(innerHash).toBe('#two');
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await surface.back(operation);
+    expect(await innerHash()).toBe('');
+  });
 });
 
 describe('electron.evaluate', () => {
