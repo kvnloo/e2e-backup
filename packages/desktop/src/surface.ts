@@ -126,10 +126,6 @@ interface Attempt {
 }
 
 /** A read that ran out of time, which proves nothing absent: a retryable `NODE_STALE` that says what it could not tell. */
-function partialRead(what: string): EngineError {
-  return new EngineError('NODE_STALE', `the window was read only in part, as the read ran out of time, so ${what} cannot be told`, { retryable: true, cause: UNREADABLE });
-}
-
 function notActionable(text: string): EngineError {
   return new EngineError('NOT_ACTIONABLE', text, { retryable: false });
 }
@@ -445,13 +441,14 @@ export class DesktopSurface {
   }
 
   /**
-   * Why a read that found nothing cannot show it is not there: a read cut short by time or a stall is a retryable
-   * `NODE_STALE`, as the next read may be whole, and one stopped at `maxDepth` or the node budget, which every read of
-   * the window stops at, is `NOT_ACTIONABLE` naming the limit. Undefined for a read that was whole.
+   * Why a read cut short cannot tell `what`: a read cut by time or a stall is a retryable `NODE_STALE`, as the next read
+   * may be whole, and one stopped at `maxDepth` or the node budget, which every read of the window stops at, is
+   * `NOT_ACTIONABLE` naming the limit.
    */
-  private unreached(screen: ProjectedScreen | undefined, what: string): EngineError | undefined {
-    if (screen?.truncated !== true) return undefined;
-    if (screen.cutShort && !screen.capped) return partialRead(what);
+  private cutRead(screen: ProjectedScreen, what: string): EngineError {
+    if (screen.cutShort && !screen.capped) {
+      return new EngineError('NODE_STALE', `the window was read only in part, as the read ran out of time or the app did not answer for all of it, so ${what} cannot be told`, { retryable: true, cause: UNREADABLE });
+    }
     return notActionable(
       `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), or holds more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads, so ${what} cannot be told; raise desktop({ maxDepth }) for a deep window`,
     );
@@ -904,10 +901,7 @@ export class DesktopSurface {
     // A read cut short can leave out a match: no match would not prove a control absent, and one would not prove it the
     // only one. One the app did not answer for in part is read again until the deadline; one stopped at the depth limit or
     // the node budget stops there on every read, so it fails at once, naming the limit.
-    if (screen.truncated) {
-      if (!screen.cutShort || screen.capped) throw this.unreached(screen, 'its matches') ?? notActionable('the window was read only in part');
-      throw new EngineError('NODE_STALE', 'the window was read only in part, as the app did not answer for part of it, so the matches cannot be counted', { retryable: true });
-    }
+    if (screen.truncated) throw this.cutRead(screen, 'its matches');
     const matches = resolveExpression(expression, [screen.root]);
     this.pointWindow = pointIn(screen);
     this.remember(matches.flatMap((match) => screen.bindings.get(match.ref.id) ?? []));
@@ -966,8 +960,7 @@ export class DesktopSurface {
       if (screen !== undefined) this.remember(screen.bindings.values());
       const axis = action.direction === 'left' || action.direction === 'right' ? 'horizontal' : 'vertical';
       const target = screen?.scrollTargets?.[axis];
-      const cut = target === undefined ? this.unreached(screen, `what in it scrolls ${axis === 'vertical' ? 'up and down' : 'sideways'}`) : undefined;
-      if (cut !== undefined) throw cut;
+      if (target === undefined && screen?.truncated === true) throw this.cutRead(screen, `what in it scrolls ${axis === 'vertical' ? 'up and down' : 'sideways'}`);
       if (target === undefined) throw notActionable(`the window has nothing that scrolls ${axis === 'vertical' ? 'up and down' : 'sideways'}`);
       await this.scroll(this.binding({ id: target, revision: '' }), action.direction, action.momentum, operation);
       return this.settle(operation);
@@ -1160,11 +1153,9 @@ export class DesktopSurface {
     // With no ref, the driver cannot check the node is still there: the pointer goes where a fresh read of its window finds it now, or nowhere.
     // The box it was read with could hold what replaced it, and a node with a stable id may have moved.
     const now = await this.capture(operation, binding.windowId, false, !binding.interactive);
-    if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`);
+    if (now?.cutShort === true) throw this.cutRead(now, `whether node ${binding.id} is still on screen`);
     // A read stopped at the depth limit left out what is below some nodes: a control at the center may be one of them.
-    if (kind === 'doubleTap' && now?.truncated === true) {
-      throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${binding.id} cannot be told`, { retryable: true });
-    }
+    if (kind === 'doubleTap' && now?.truncated === true) throw this.cutRead(now, `what is at the center of node ${binding.id}`);
     const fresh = [...(now?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, binding));
     if (fresh === undefined) throw new EngineError('NODE_STALE', `node ${binding.id} (${binding.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
     if (fresh.states?.hidden === true) throw notActionable(`node ${binding.id} is not on screen; scroll it into view first`);
@@ -1270,8 +1261,7 @@ export class DesktopSurface {
     const screen = await this.capture(operation);
     const focused = screen === undefined ? undefined : [...screen.bindings.values()].find((binding) => binding.ref !== undefined && binding.states?.focused === true);
     // A read that ran out of time may stop short of the focused field: no proof that none has focus.
-    const cut = focused === undefined ? this.unreached(screen, 'which field has keyboard focus') : undefined;
-    if (cut !== undefined) throw cut;
+    if (focused === undefined && screen?.truncated === true) throw this.cutRead(screen, 'which field has keyboard focus');
     if (focused === undefined) throw notActionable('no field has keyboard focus; tap or focus the field first');
     // Text goes only into a control that takes it; a list or button with focus would take the select-all and delete as commands.
     if (!focused.actions.includes('TypeText')) {

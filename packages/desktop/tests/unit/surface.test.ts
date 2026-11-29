@@ -1207,8 +1207,14 @@ describe('DesktopSurface: acting', () => {
     });
     const cut = await launched({ snapshot: [deep], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
     const shallow = every((await cut.surface.observe(operation(), undefined)).root).find((node) => node.name === 'Row');
-    await expect(cut.surface.perform(shallow!.ref, { kind: 'doubleTap' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE', message: expect.stringMatching(/read only in part/) });
+    await expect(cut.surface.perform(shallow!.ref, { kind: 'doubleTap' }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/deeper than desktop\(\{ maxDepth \}\) reads/) });
     expect(inputs(cut.fake)).toEqual([]);
+    // The node budget stops every read of the window at the same place: a hover there names the limit at once.
+    const full = screen('w-mine', { name: 'Form', bounds: { x: 0, y: 0, width: 200, height: 200 }, children: [{ role: 'group', name: 'Row', bounds: { x: 10, y: 10, width: 100, height: 50 } }] }, { truncated: true });
+    const capped = await launched({ snapshot: [full], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const budgeted = every((await capped.surface.observe(operation(), undefined)).root).find((node) => node.name === 'Row');
+    await expect(capped.surface.perform(budgeted!.ref, { kind: 'hover' }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/more than the 8,000 elements/) });
+    expect(inputs(capped.fake)).toEqual([]);
     // Text inside a button is the button's: a double-click there presses it. Text in a selectable row is not.
     const labelled = (role: string, actions: string[]) =>
       screen('w-mine', {
@@ -1525,9 +1531,10 @@ describe('DesktopSurface: typing', () => {
     await expect(stalled.surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
   });
 
-  it('names the depth limit, not a missing focus, when the read stopped above the focused field', async () => {
+  it('names the depth limit, not a missing focus or nothing to scroll, when the read stopped above the target', async () => {
     const { surface, fake } = await launched({ snapshot: [screen('w-mine', { name: 'Form', children_count: 40 })] }, { observe: false });
     await expect(surface.typeText('ada', { replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/deeper than desktop\(\{ maxDepth \}\) reads/) });
+    await expect(surface.perform({ id: 'root', revision: '' }, { kind: 'swipe', direction: 'down' }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/deeper than desktop\(\{ maxDepth \}\) reads/) });
     expect(fake.of('act')).toHaveLength(0);
   });
 
