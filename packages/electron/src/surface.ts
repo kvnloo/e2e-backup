@@ -79,7 +79,6 @@ export class ElectronSurface {
   private userDataDir: string | undefined;
   /** What `electron.launch()` added to this attempt's launches. */
   private launchExtra: LaunchExtra = NO_EXTRA;
-  private uploadsDir: string | undefined;
   private artifactCounter = 0;
   private recorder: Recorder | undefined;
   /** Recordings started this attempt, for their file names. */
@@ -139,8 +138,6 @@ export class ElectronSurface {
     // Retried: Chromium's helper processes can still be closing their files in it.
     if (this.userDataDir !== undefined) rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     this.userDataDir = undefined;
-    if (this.uploadsDir !== undefined) rmSync(this.uploadsDir, { recursive: true, force: true });
-    this.uploadsDir = undefined;
     this.attempt = undefined;
     // settleAttempt reported what the attempt's dialogs left; its handlers go with it.
     this.dialogs.reset();
@@ -343,10 +340,6 @@ export class ElectronSurface {
       devtools: this.devtools,
       windows: this.windowList,
       projectRoot: this.projectRoot,
-      uploads: () => {
-        this.uploadsDir ??= mkdtempSync(path.join(tmpdir(), 'e2e-electron-uploads-'));
-        return this.uploadsDir;
-      },
     };
   }
 

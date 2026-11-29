@@ -5,7 +5,7 @@
  * makes there.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
 import {
@@ -49,8 +49,6 @@ export interface ActionContext {
   readonly devtools: DevTools;
   readonly windows: Windows;
   readonly projectRoot: string;
-  /** The attempt's directory for files the engine writes for the app to read, made on first use and removed with the attempt. */
-  uploads(): string;
 }
 
 /** One action on one node: the node it waits on, and the budget its input goes through. */
@@ -271,35 +269,31 @@ async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Pro
   // The DevTools call takes a path that names nothing and attaches nothing, reporting success.
   const missing = files.find((file) => !existsSync(file));
   if (missing !== undefined) throw new TestError('INVALID_ARGUMENT', `setInputFiles: no file at ${missing}`);
-  if (!(await step.devtools.callOn(step.window.page, step.backendNodeId, 'isFileInput'))) return await chooseFiles(step, files);
-  await waitReady(step, 'checkFileInput');
-  const takes = await step.devtools.callOn(step.window.page, step.backendNodeId, 'takesFiles', files.length);
-  if (!takes.ok) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${takes.reason}`);
-  // The DevTools call leaves the input as it was for an empty list; `[]` clears it.
-  if (files.length === 0) {
-    await step.budget.send(() => step.devtools.callOn(step.window.page, step.backendNodeId, 'clearFiles'));
-    return;
-  }
-  await step.budget.send(() => step.window.page.session.send('DOM.setFileInputFiles', { files, backendNodeId: step.backendNodeId }));
+  await attachFiles(step, files.length, (backendNodeId) => step.window.page.session.send('DOM.setFileInputFiles', { files, backendNodeId }));
 }
 
 /**
- * In-memory files. The DevTools protocol sets a file input from paths only,
- * so each file is written to the attempt's upload directory, which lasts as
- * long as the app may read it: a page reads a chosen file when it sends it,
- * not when it is chosen.
+ * In-memory files, made in the page with the name and MIME type the test
+ * gave: the DevTools protocol sets a file input from paths only, and the
+ * type of a file read from disk is the one its name implies.
  */
 async function setInputFilePayloads(step: Step, action: ActionOf<'setInputFilePayloads'>): Promise<void> {
-  const directory = mkdtempSync(path.join(step.context.uploads(), 'files-'));
-  const paths = action.files.map((file, index) => {
-    // A directory per file: two files may share a name, and a name is the page's to read, never a path to follow.
-    const own = path.join(directory, String(index));
-    mkdirSync(own);
-    const written = path.join(own, path.basename(file.name) || 'file');
-    writeFileSync(written, file.buffer);
-    return written;
-  });
-  await setInputFiles(step, { kind: 'setInputFiles', paths });
+  const files = action.files.map((file) => ({ name: file.name, mimeType: file.mimeType, base64: Buffer.from(file.buffer).toString('base64') }));
+  await attachFiles(step, files.length, (backendNodeId) => step.devtools.callOn(step.window.page, backendNodeId, 'setFiles', files));
+}
+
+/**
+ * Gives `count` files, through `attach`, to the file input the node is, or
+ * to the one the file chooser it opens belongs to. `[]` clears the input:
+ * the DevTools call leaves it as it was for an empty list.
+ */
+async function attachFiles(step: Step, count: number, attach: (backendNodeId: number) => Promise<unknown>): Promise<void> {
+  if (!(await step.devtools.callOn(step.window.page, step.backendNodeId, 'isFileInput'))) return await chooseFiles(step, count, attach);
+  await waitReady(step, 'checkFileInput');
+  const takes = await step.devtools.callOn(step.window.page, step.backendNodeId, 'takesFiles', count);
+  if (!takes.ok) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${takes.reason}`);
+  if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, step.backendNodeId, 'clearFiles'));
+  else await step.budget.send(() => attach(step.backendNodeId));
 }
 
 /**
@@ -307,7 +301,7 @@ async function setInputFilePayloads(step: Step, action: ActionOf<'setInputFilePa
  * opens a file chooser. The chooser is held back from the screen, the control
  * clicked, and the files given to the input the chooser belongs to.
  */
-async function chooseFiles(step: Step, files: readonly string[]): Promise<void> {
+async function chooseFiles(step: Step, count: number, attach: (backendNodeId: number) => Promise<unknown>): Promise<void> {
   const { session } = step.window.page;
   let opened: (event: Protocol.Page.FileChooserOpenedEvent) => void = () => undefined;
   const chooser = new Promise<Protocol.Page.FileChooserOpenedEvent>((resolve) => {
@@ -319,10 +313,9 @@ async function chooseFiles(step: Step, files: readonly string[]): Promise<void> 
     await click(step.budget, step.window, await actionablePoint(step, true), {});
     const { backendNodeId, mode } = await withTimeout(chooser, Math.max(1, step.deadline.remaining()), () => notActionable('the element is not a file input, and clicking it opened no file chooser'));
     if (backendNodeId === undefined) throw notActionable('the file chooser the element opened belongs to no input in the window');
-    if (files.length > 1 && mode !== 'selectMultiple') throw new TestError('INVALID_ARGUMENT', `setInputFiles: the file chooser takes one file, not ${files.length}`);
-    // The DevTools call leaves the input as it was for an empty list, as on the input itself.
-    if (files.length === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, backendNodeId, 'clearFiles'));
-    else await step.budget.send(() => session.send('DOM.setFileInputFiles', { files: [...files], backendNodeId }));
+    if (count > 1 && mode !== 'selectMultiple') throw new TestError('INVALID_ARGUMENT', `setInputFiles: the file chooser takes one file, not ${count}`);
+    if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, backendNodeId, 'clearFiles'));
+    else await step.budget.send(() => attach(backendNodeId));
   } finally {
     stopListening();
     await session.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => undefined);
