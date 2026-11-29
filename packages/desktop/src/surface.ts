@@ -1797,7 +1797,9 @@ const CLICKED_BY_SELECTION = new Set(['row', 'treeitem']);
 function pressTarget(binding: NodeBinding, kind: 'tap' | 'secondaryTap'): NodeBinding {
   const takes = (node: NodeBinding): boolean =>
     node.ref !== undefined && (kind === 'tap' ? node.actions.includes('Click') || CLICKED_BY_SELECTION.has(node.role ?? '') : node.actions.includes('RightClick'));
-  if (binding.ref !== undefined && (takes(binding) || !CONTENT_ROLES.has(binding.role ?? ''))) return binding;
+  // A secondary tap on a cell with no menu of its own goes on to its row's, as one on the text in it does.
+  const passesOn = CONTENT_ROLES.has(binding.role ?? '') || (kind === 'secondaryTap' && binding.role === 'cell');
+  if (binding.ref !== undefined && (takes(binding) || !passesOn)) return binding;
   return binding.around?.find(takes) ?? binding;
 }
 

@@ -1536,6 +1536,14 @@ describe('DesktopSurface: acting', () => {
       const [again] = await surface.locate(testId('High'), operation());
       await surface.perform(again!.ref, { kind: 'secondaryTap' }, operation());
       expect(last(fake, 'act')).toMatchObject({ ref: '@s:row2', action: 'rightClick' });
+      // A secondary tap on the cell itself, which has no menu of its own, opens its row's too.
+      const cells = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'cell', exact: true } } }, operation());
+      const cell = cells.find((node) => node.text === 'High');
+      await surface.perform(cell!.ref, { kind: 'secondaryTap' }, operation());
+      expect(last(fake, 'act')).toMatchObject({ ref: '@s:row2', action: 'rightClick' });
+      // A tap on it is still the cell's own click.
+      await surface.perform(cell!.ref, { kind: 'tap' }, operation());
+      expect(last(fake, 'act')).toMatchObject({ ref: '@s:cell2', action: 'click' });
     });
 
     it('refuses text with no row or button around it, never the list, the window, or past three levels, and taps the field a hint is in', async () => {
