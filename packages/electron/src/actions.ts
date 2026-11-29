@@ -5,7 +5,7 @@
  * makes there.
  */
 
-import { statSync } from 'node:fs';
+import { statSync, type Stats } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
 import {
@@ -284,11 +284,25 @@ async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Pro
   // The DevTools call takes a path that names nothing and attaches nothing, reporting success; it attaches a directory as
   // a file named after it.
   for (const file of files) {
-    const stat = statSync(file, { throwIfNoEntry: false });
+    const stat = statOf(file);
     if (stat === undefined) throw new TestError('INVALID_ARGUMENT', `setInputFiles: no file at ${file}`);
     if (!stat.isFile()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is ${stat.isDirectory() ? 'a directory' : 'not a regular file'}; pass the files themselves`);
   }
   await attachFiles(step, files.length, (backendNodeId) => step.window.page.session.send('DOM.setFileInputFiles', { files, backendNodeId }));
+}
+
+/**
+ * What is at a path to upload, or undefined when nothing is. A path the file
+ * system refuses to read (too long, a link loop, no permission) is the test's
+ * argument to fix, as a missing file is.
+ */
+function statOf(file: string): Stats | undefined {
+  try {
+    return statSync(file, { throwIfNoEntry: false });
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    throw new TestError('INVALID_ARGUMENT', `setInputFiles: cannot read ${file}${code === undefined ? '' : ` (${code})`}`, { cause });
+  }
 }
 
 /**
