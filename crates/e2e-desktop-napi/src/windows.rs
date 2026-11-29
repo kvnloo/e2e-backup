@@ -335,9 +335,13 @@ fn drawn_in_title_bar(bounds: Rect, listed: &[WindowInfo]) -> bool {
 /// How far below a window's top edge its title bar and a toolbar unified with it reach, in points.
 const TITLE_BAR_POINTS: f64 = 60.0;
 
-/// Whether `inner` lies wholly in the title bar band of `outer`: inside its frame and within `TITLE_BAR_POINTS` of its top.
+/// Whether `inner` lies wholly in the title bar band of `outer`: inside its frame and within `TITLE_BAR_POINTS` of its
+/// top, so a window shorter than the band holds nothing below its own bottom edge.
 fn in_title_bar(inner: Rect, outer: Rect) -> bool {
-    inner.x >= outer.x && inner.x + inner.width <= outer.x + outer.width && inner.y >= outer.y && inner.y + inner.height <= outer.y + TITLE_BAR_POINTS
+    inner.x >= outer.x
+        && inner.x + inner.width <= outer.x + outer.width
+        && inner.y >= outer.y
+        && inner.y + inner.height <= outer.y + outer.height.min(TITLE_BAR_POINTS)
 }
 
 /// How many menus `pid` has open on screen: windows at the menu level.
@@ -359,6 +363,10 @@ mod tests {
         assert!(!in_title_bar(Rect { x: 500.0, y: 400.0, width: 468.0, height: 101.0 }, window));
         assert!(!in_title_bar(Rect { x: 430.0, y: 345.0, width: 66.0, height: 60.0 }, window));
         assert!(!in_title_bar(Rect { x: 1300.0, y: 345.0, width: 66.0, height: 20.0 }, window));
+        // A window shorter than the band, such as a 30-point panel, holds nothing below its own bottom edge.
+        let short = Rect { height: 30.0, ..window };
+        assert!(!in_title_bar(Rect { x: 430.0, y: 365.0, width: 66.0, height: 20.0 }, short));
+        assert!(in_title_bar(Rect { x: 430.0, y: 333.0, width: 66.0, height: 20.0 }, short));
     }
 
     #[test]
