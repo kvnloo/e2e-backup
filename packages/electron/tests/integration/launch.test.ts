@@ -106,8 +106,8 @@ describe('launch', () => {
     const page = `<title>Host</title><webview src="data:text/html,<title>Guest</title>"></webview>`;
     const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, webPreferences: { webviewTag: true } }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
     await launch();
-    await expect.poll(() => windows.open().length).toBe(2);
-    expect(await Promise.all(windows.open().map((window) => window.page.title()))).toEqual(['Host', 'Guest']);
+    // A window is listed once it starts loading, before its document has a title.
+    await expect.poll(() => Promise.all(windows.open().map((window) => window.page.title()))).toEqual(['Host', 'Guest']);
   });
 
   it('opens an app with a view that loads nothing', async () => {
