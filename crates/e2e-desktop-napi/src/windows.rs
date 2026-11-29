@@ -326,8 +326,17 @@ pub fn drawn_over_title_bar(pid: i32, window: u32) -> Vec<Rect> {
     // A window accessibility lists is one of the app's own, such as a utility panel: when the list cannot be read,
     // nothing counts as drawn by macOS, and no control is left out on a guess.
     let Ok(listed) = ax_windows(&Element::application(pid)) else { return Vec::new() };
-    let listed: Vec<u32> = listed.into_iter().filter_map(|(_, id)| id).collect();
-    drawn_over(pid, window, &server_windows(), &listed)
+    match known_windows(listed.into_iter().map(|(_, id)| id)) {
+        Some(listed) => drawn_over(pid, window, &server_windows(), &listed),
+        None => Vec::new(),
+    }
+}
+
+/// The ids of every window accessibility lists, or `None` when the list cannot be trusted whole: the window being read
+/// is one of them, so an empty list was not read, and a window whose id is unknown could be any.
+fn known_windows(ids: impl IntoIterator<Item = Option<u32>>) -> Option<Vec<u32>> {
+    let ids: Vec<u32> = ids.into_iter().collect::<Option<_>>()?;
+    (!ids.is_empty()).then_some(ids)
 }
 
 /// `drawn_over_title_bar` over a window list: only while `window` is on screen, as for `drawn_in_title_bar`, only
@@ -376,7 +385,9 @@ pub fn open_menus(pid: i32) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{MENU_LAYER, Rect, ServerWindow, WindowInfo, complete, drawn_in_title_bar, drawn_over, in_title_bar, may_be_window, system_dialog};
+    use super::{
+        MENU_LAYER, Rect, ServerWindow, WindowInfo, complete, drawn_in_title_bar, drawn_over, in_title_bar, known_windows, may_be_window, system_dialog,
+    };
     use crate::ax;
 
     #[test]
@@ -406,6 +417,10 @@ mod tests {
         assert!(drawn_over(7, 1, &[server(1, 0, false, frame), server(2, 0, true, sharing)], &[1]).is_empty());
         // Another app's window is not this app's.
         assert!(drawn_over(7, 1, &[server(1, 0, true, frame), ServerWindow { pid: 8, ..server(2, 0, true, sharing) }], &[1]).is_empty());
+        // An accessibility list that was not read, or that names a window it gives no id, says nothing.
+        assert_eq!(known_windows([Some(1), Some(2)]), Some(vec![1, 2]));
+        assert_eq!(known_windows([]), None);
+        assert_eq!(known_windows([Some(1), None]), None);
         // A utility panel of the app's own in the band is one accessibility lists: it is not macOS's.
         assert!(drawn_over(7, 1, &[server(1, 0, true, frame), server(2, 0, true, sharing)], &[1, 2]).is_empty());
     }
