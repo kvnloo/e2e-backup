@@ -394,6 +394,11 @@ expect(await main.isActive()).toBe(true);
   stays open to ask about unsaved changes. Closing a window that already
   closed does nothing.
 - When the active window closes, `screen` reads the focused window again.
+- With a window made active, an agent step that opens a window which takes
+  focus (Preferences, from a button it pressed) reads and acts there for the
+  rest of that step, replayed from the cache too, while that window is open.
+  The test's own steps, its coordinate taps included, stay on the active
+  window, and the next agent step starts from it again.
 - The Siri dialog macOS 27 can put over an app is read only when a test makes
   it active.
 - Windows on another macOS Space stay readable.
@@ -417,6 +422,10 @@ background, like document-based apps, need `--headed` or
   sent.
 - A box that already shows the state `check` or `uncheck` asks for is left
   alone.
+- A tap or `secondaryTap` on static text or an image goes to the row or
+  button it sits in, as a click on text does on the web: up to three levels
+  up, never past a list, a scroll area, another control, or the window. Text
+  with no such row or button around it is refused with `ACTION_FAILED`.
 - A tap, secondary tap, `check`, or `uncheck` on a hidden node scrolls it
   into view first, or is refused. A failure after that scroll fails with
   `ACTION_FAILED` as an action that may have taken effect, and is never
@@ -437,6 +446,9 @@ real pointer. Keys and typing then use the real keyboard.
   there.
 - Once a double-click's first click goes, the second follows at once,
   whatever the first opened.
+- In the foreground, `app.open()` also waits up to 2 seconds for the app to
+  have a key window, so the first keys of a `pressSequentially` right after
+  it reach the app.
 - Two desktop targets run at the same time. With `physicalInput: true` they
   would share the pointer and keyboard, so set `workers: 1`.
 
@@ -513,6 +525,11 @@ A read is one snapshot of the active window. Sheets and open context,
 pop-up, and toolbar menus are included, so `getByRole('menuitem', 'Copy')`
 finds a menu's items. Window chrome (Close, Minimize, Zoom) is left out.
 
+- `textContent()`, `toHaveText`, and `toContainText` on a list, a tree, a
+  group, or a row read the text its rows and labels show, and the names of
+  the controls in it (a button's name is its text, even an icon's label), one
+  line each, leaving out what is hidden. A text field's value is not part of
+  it, as on the web.
 - An element accessibility lists under two parents is read once, where it is
   first found. A SwiftUI toolbar `Menu` lists its open menu under the button
   and beside it, so its items match once.
@@ -545,6 +562,7 @@ Roles use the names the web uses: `textbox`, `checkbox`, `combobox`,
 | Text field | `textbox` |
 | Radio button | `radio` |
 | Disclosure control, menu button | `button` |
+| Tab of a SwiftUI `TabView` or an AppKit tab view | `tab`, in a `tablist`, so `getByRole('tab', 'Advanced').tap()` switches to it |
 | Sheet, popover | `dialog` |
 | Outline | `tree` |
 | Stepper (incrementor) | `spinbutton` |
@@ -605,6 +623,10 @@ its own, such as a `.e2e` suffix.
   containers, or the Keychain.
 - A session saves the defaults domain only. A test that uses it starts from
   a cleared app with those defaults.
+- An installed app keeps its data between runs. A document app such as
+  TextEdit keeps the unsaved documents of a run that was killed, so a new
+  document's title (`Untitled 3`) can change from run to run: don't match a
+  window by that title.
 
 | Throws | When |
 | --- | --- |
