@@ -97,6 +97,17 @@ describe('Windows', () => {
     expect(Date.now() - started).toBeLessThan(300);
   });
 
+  it('ends a title lookup by its own deadline though a window turns busy near the end', async () => {
+    const windows = new Windows();
+    const { page } = open(windows);
+    const started = Date.now();
+    // Answers at first, then never: the last read starts with less than the title floor left.
+    page.title = () => (Date.now() - started < 50 ? Promise.resolve('Sign In') : new Promise<string>(() => undefined));
+    const operation = { signal: new AbortController().signal, timeoutMs: 100, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    await expect(windows.find({ title: 'Settings' }, () => Promise.resolve(undefined), operation)).rejects.toThrow('no window matches title Settings');
+    expect(Date.now() - started).toBeLessThan(140);
+  });
+
   it('goes back to the window shown before when the shown one closes, else to the newest', () => {
     const windows = new Windows();
     const first = open(windows);
