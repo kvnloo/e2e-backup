@@ -475,6 +475,20 @@ describe('rendered text', () => {
     walk(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
     expect(nodes.filter((node) => node.role === 'button').map((node) => node.text)).toEqual(['Previewing', 'One Two', 'Top Bottom', 'Previewing', 'Left Right', 'Previewving']);
   });
+
+  it('breaks no line after a link at a block that comes before its text', async () => {
+    const page = `<body><div data-testid="row"><a href="#"><span style="display:block"></span>Home</a>Next</div></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(await readWindow(new DevTools(), window), 'node', { testIdAttribute: 'data-testid', open: [window] }).root);
+    expect(nodes.find((node) => node.testId === 'row')?.text).toBe('HomeNext');
+  });
 });
 
 describe('a display: contents wrapper', () => {

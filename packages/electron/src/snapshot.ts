@@ -152,9 +152,18 @@ export class DomSnapshot {
    */
   breaksBetween(from: number, to: number): boolean | undefined {
     if (this.displays.size === 0) return undefined;
-    // A <br> or block the page hides (display: none) has no box and breaks no line.
-    for (let at = from + 1; at < to; at += 1) if ((this.nameAt(at) === 'BR' && this.rendered.has(at)) || this.isBlock(at)) return true;
+    // An element whose text folded into it reads from its last text on: a block before that text inside it (an icon
+    // before a link's label) breaks no line after it. A <br> or block the page hides (display: none) has no box and
+    // breaks no line.
+    for (let at = this.lastTextIn(from) + 1; at < to; at += 1) if ((this.nameAt(at) === 'BR' && this.rendered.has(at)) || this.isBlock(at)) return true;
     return this.blockOf(from) !== this.blockOf(to);
+  }
+
+  /** The last text node in the node's subtree that holds more than white space, or the node itself when it has none. */
+  private lastTextIn(index: number): number {
+    let last = index;
+    for (const at of this.subtree(index)) if (this.types[at] === TEXT_NODE && /\S/.test(this.sourceText(at) ?? '')) last = at;
+    return last;
   }
 
   /** The nearest ancestor of a node, itself included, laid out as a block (an inline-block is inline), or -1. */
