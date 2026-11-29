@@ -53,6 +53,8 @@ export interface NodeOps {
   takesFiles(count: number): Readiness;
   /** Empties a file input, with its input and change events. */
   clearFiles(): void;
+  /** Sets a file input's files, made here from their bytes, with its input and change events. */
+  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string }[]): void;
   /** A native radio: one a click never clears. A custom one clears if its app says so. */
   isNativeRadio(): boolean;
   /** Whether the node is a file input, which takes files itself. */
@@ -313,6 +315,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const input = live();
       if (!(input instanceof HTMLInputElement) || input.files === null || input.files.length === 0) return;
       input.value = '';
+      fire(input);
+    },
+    setFiles(files) {
+      const input = live();
+      if (!(input instanceof HTMLInputElement)) return;
+      const transfer = new DataTransfer();
+      for (const file of files) transfer.items.add(new File([Uint8Array.from(atob(file.base64), (character) => character.charCodeAt(0))], file.name, { type: file.mimeType }));
+      input.files = transfer.files;
       fire(input);
     },
     isNativeRadio() {
