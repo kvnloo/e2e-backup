@@ -89,6 +89,27 @@ afterEach(() => {
 });
 
 describe('screen.scrollUntilVisible', () => {
+  it("keeps the engine's reason when every read of the target stayed stale, and swipes nothing", async () => {
+    const swipes: string[] = [];
+    const { screen } = screenOver({
+      observe: () => ({ root: { ref: ROOT, role: 'root' }, viewport: VIEWPORT }),
+      locate: () => {
+        throw new EngineError('NODE_STALE', 'the screen is locked, so the window cannot be read', { retryable: true });
+      },
+      actions: ['swipe'],
+      perform: async (ref) => {
+        swipes.push(ref.id);
+      },
+      timeoutMs: 300,
+    });
+    const failure = await screen.scrollUntilVisible(screen.getByText('Accept')).then(
+      () => undefined,
+      (error: Error) => error,
+    );
+    expect(failure).toMatchObject({ code: 'LOCATOR_NOT_FOUND', cause: { code: 'NODE_STALE', message: expect.stringMatching(/screen is locked/) } });
+    expect(swipes).toEqual([]);
+  });
+
   it('on a locator, swipes that node instead of the viewport, so a scroll container pages', async () => {
     const { screen, swipes } = scrollScreen({ screens: [[feed()], [feed()], [feed(TARGET)]] });
     await screen.getByRole('list', { name: 'Feed' }).scrollUntilVisible(screen.getByText('Accept'));

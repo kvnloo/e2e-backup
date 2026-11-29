@@ -43,7 +43,7 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
   const shown = request.subject === undefined ? 'screen' : describeExpression(request.subject);
   let box: ImageBox | undefined;
   if (request.subject !== undefined) {
-    let { node } = await engine.tryRead(request.subject, reads);
+    let node = await engine.readNode(request.subject, reads);
     if (node !== null && !state.scrolled) {
       try {
         await engine.performUntil(request.subject, { kind: 'scrollIntoView' }, reads.deadline);
@@ -51,7 +51,7 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
         if (!isE2EError(cause) || cause.code !== 'LOCATOR_NOT_FOUND') throw cause;
       }
       state.scrolled = true;
-      ({ node } = await engine.tryRead(request.subject, reads));
+      node = await engine.readNode(request.subject, reads);
     }
     if (node === null) return { missing: `no node matches ${shown}` };
     if (!isNodeVisible(node) || node.rect === undefined) return { missing: `${shown} is not visible` };

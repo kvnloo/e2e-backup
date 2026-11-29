@@ -461,6 +461,15 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
   }
 
   /**
+   * The one current match, for a caller that reads only the node: a read the
+   * engine found stale until the window's deadline throws its error, unlike
+   * `tryRead`, so the caller's poll keeps it as the cause of its timeout.
+   */
+  async readNode(expression: LocatorExpression, reads: ReadWindow, missingFrame: MissingFrame = 'wait'): Promise<SemanticNode | null> {
+    return (await this.readOne(expression, reads, missingFrame)).node;
+  }
+
+  /**
    * Reads the one current match and measures how much of it is inside the
    * viewport, for `toBeInViewport`: one resolve, one read from it, and one
    * measure of the same ref, all inside `reads`, never a second observation.
@@ -696,7 +705,7 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
       evaluate: async (reads) => {
         // A box read at the deadline could never be tapped: skip the read so the wait ends as LOCATOR_NOT_FOUND.
         if (deadline.expired()) return false;
-        const { node } = await this.tryRead(expression, reads);
+        const node = await this.readNode(expression, reads);
         if (!isNodeVisible(node) || node.rect === undefined) return false;
         origin = node.origin ?? node.rect;
         return true;

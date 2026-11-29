@@ -37,7 +37,7 @@ export async function captureMatch(
   let kept: string | undefined;
   let missing = `locator did not become visible with a box to capture: ${shown}`;
   const boxOf = async (reads: ReadWindow): Promise<Box | undefined> => {
-    const { node } = await engine.tryRead(expression, reads);
+    const node = await engine.readNode(expression, reads);
     return isNodeVisible(node) ? node.rect : undefined;
   };
   const viewportOf = async (reads: ReadWindow): Promise<ViewportSize> =>

@@ -297,7 +297,7 @@ class ScreenImpl implements Screen {
       for (;;) {
         let node: SemanticNode | null;
         try {
-          ({ node } = await engine.tryRead(internals.expression, reads));
+          node = await engine.readNode(internals.expression, reads);
         } catch (cause) {
           if (sampled && reads.cutOff(cause)) throw notVisible(cause);
           throw cause;
