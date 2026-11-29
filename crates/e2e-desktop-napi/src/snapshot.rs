@@ -11,6 +11,9 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::time::Instant;
 
+mod chrome;
+use chrome::{system_title_bar_control, title_bar_band, window_chrome};
+
 /// The most nodes one snapshot reads; a window with more is read in part (`truncated`).
 const MAX_NODES: usize = 8_000;
 
@@ -878,33 +881,6 @@ impl<E: Accessible> Walk<E> {
 /// reading order, joined by spaces.
 pub(crate) fn content_name(texts: &[String]) -> Option<String> {
     label(Some(texts.iter().map(|text| text.trim()).filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ")))
-}
-
-/// The title-bar buttons a window names as its own; `None` when it names none, so the walk falls back to their subrole.
-fn window_chrome<E: Accessible>(window: &E) -> Option<Vec<E>> {
-    let buttons: Vec<E> = ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].iter().filter_map(|name| window.element(name)).collect();
-    (!buttons.is_empty()).then_some(buttons)
-}
-
-/// The band of the screen the title-bar buttons sit in, from the top of the highest to the bottom of the lowest.
-fn title_bar_band<E: Accessible>(buttons: &[E]) -> Option<(f64, f64)> {
-    let frames: Vec<_> = buttons.iter().filter_map(Accessible::frame).collect();
-    let top = frames.iter().map(|(_, y, _, _)| *y).reduce(f64::min)?;
-    let bottom = frames.iter().map(|(_, y, _, height)| y + height).reduce(f64::max)?;
-    Some((top, bottom))
-}
-
-/// Whether a direct child of the window is a control macOS put in its title bar, beside the close button: a menu button
-/// whose middle lies in the band the title-bar buttons sit in, under one of the windows macOS draws there (`drawn`).
-/// macOS 27 adds a "Window sharing" one while the window is recorded or shared, drawn as a small window of the app's
-/// own; its title is localized and it carries no identifier. A menu button of the app's own has no window of its own,
-/// so it stays wherever it sits.
-fn system_title_bar_control(ax_role: &str, bounds: Option<Rect>, band: Option<(f64, f64)>, drawn: &[Rect]) -> bool {
-    let (Some(bounds), Some((top, bottom))) = (bounds, band) else { return false };
-    let (center_x, middle) = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
-    let under_drawn =
-        drawn.iter().any(|window| center_x >= window.x && center_x <= window.x + window.width && middle >= window.y && middle <= window.y + window.height);
-    ax_role == "AXMenuButton" && middle >= top && middle <= bottom && under_drawn
 }
 
 /// `element` and every element above it, up to `window` or as far as the app answers, and whether the app stalled
