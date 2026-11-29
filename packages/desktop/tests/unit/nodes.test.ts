@@ -621,6 +621,11 @@ describe('projectSnapshot', () => {
     // A heading with text of its own is read once, not again through the text inside it.
     expect(find('Billing New')).toEqual(['cell Billing New']);
     expect(find('Settings Badge Billing New')).toEqual(['row Settings Badge Billing New']);
+    // Located, the cell and the row read the text under the heading too, as its own text is none.
+    const located = (value: string) =>
+      resolveExpression({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact: true } } }, [root]).map((node) => withContainerText(node).text);
+    expect(located('Settings Badge')).toEqual(['Settings\nBadge']);
+    expect(located('Settings Badge Billing New')).toEqual(['Settings\nBadge\nBilling\nNew']);
   });
 
   it('withholds masking when a secure field has no bounds, and measures rects from the window', () => {

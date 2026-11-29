@@ -540,10 +540,11 @@ export function withContainerText(node: SemanticNode): SemanticNode {
   return text === node.text || text === undefined ? node : { ...node, text };
 }
 
-/** The text a node shows: its descendants', a line each, else its own. */
+/** The text a node shows: its descendants', a line each, else its own. Text and a heading keep their own text when they have some. */
 function containerText(node: SemanticNode): string | undefined {
   const children = (node.children ?? []).filter((child) => child.states?.hidden !== true);
-  if (children.length === 0 || OWN_TEXT_ROLES.has(node.role ?? '') || FIELD_ROLES.has(node.role ?? '')) return node.text;
+  const ownText = OWN_TEXT_ROLES.has(node.role ?? '') && node.text !== undefined;
+  if (children.length === 0 || ownText || FIELD_ROLES.has(node.role ?? '')) return node.text;
   const lines = children.map(containerText).filter((line): line is string => line !== undefined && line.trim() !== '');
   return lines.length === 0 ? node.text : lines.join('\n');
 }
