@@ -86,6 +86,20 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (owner?.isConnected !== true) throw new Error('Node is detached: it is no longer in the document');
     return owner;
   };
+  /**
+   * The element a field action works on: the node, or, for a node inside a
+   * label that is no control itself (the label's own text), the label's
+   * control, as Playwright's follow-label retargeting does for web().
+   */
+  const labelled = (): Element => {
+    const element = live();
+    if (element.matches('a, input, textarea, button, select, [role=link], [role=button], [role=checkbox], [role=switch], [role=radio]') || (element instanceof HTMLElement && element.isContentEditable)) return element;
+    return element.closest('label')?.control ?? element;
+  };
+  /** Fails as `live` does for an element a handler took out of the document while the action ran. */
+  const stillThere = (element: Element): void => {
+    if (!element.isConnected) throw new Error('Node is detached: it is no longer in the document');
+  };
   /** An input's type as the browser reads it (an unknown type is `text`); another element's type attribute. */
   const typeOf = (target: Element): string => (target instanceof HTMLInputElement ? target.type : (target.getAttribute('type') ?? '').toLowerCase());
   /**
@@ -224,7 +238,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (target instanceof HTMLElement || target instanceof SVGElement) target.blur();
     },
     checkEditable() {
-      const element = live();
+      const element = labelled();
       const type = typeOf(element);
       const field = element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && (TEXT_INPUT_TYPES.has(type) || SET_VALUE_TYPES.has(type))) ? element : undefined;
       if (field === undefined && !(element instanceof HTMLElement && element.isContentEditable)) return { ok: false, reason: 'it is not a text field' };
@@ -237,7 +251,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return { ok: true };
     },
     setValue(value) {
-      const element = live();
+      const element = labelled();
       if (!(element instanceof HTMLInputElement)) return null;
       const type = typeOf(element);
       const refused: Readiness = { ok: false, reason: `the ${type} input does not take ${JSON.stringify(value)}` };
@@ -254,13 +268,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       }
       element.focus();
       // A focus handler that rendered a new input leaves this one detached: it is stale, as selectOption's select is.
-      live();
+      stillThere(element);
       element.value = set;
       fire(element);
       return { ok: true };
     },
     selectContents() {
-      const target = live();
+      const target = labelled();
       // An element inside an editing host takes no focus of its own: the host does, and the target's contents are selected in it.
       let host = target;
       if (target instanceof HTMLElement && target.isContentEditable) while (host.parentElement?.isContentEditable === true) host = host.parentElement;
@@ -278,7 +292,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return true;
     },
     readChecked() {
-      const target = live();
+      const target = labelled();
       if (target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio')) return target.checked;
       if (!CHECKED_ROLES.has(target.getAttribute('role') ?? '')) return null;
       const aria = target.getAttribute('aria-checked');
@@ -334,7 +348,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       fire(input);
     },
     isNativeRadio() {
-      const target = live();
+      const target = labelled();
       return target instanceof HTMLInputElement && target.type === 'radio';
     },
     isFileInput() {

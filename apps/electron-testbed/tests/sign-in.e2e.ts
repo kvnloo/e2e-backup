@@ -107,6 +107,15 @@ test.describe('sign-in window', () => {
     await expect(screen.getByTestId('username')).toHaveValue('');
   });
 
+  test('fills and checks the control a label\'s text names, as web() does', async ({ screen }) => {
+    await screen.getByText('Invite code').fill('XYZ-1');
+    await expect(screen.getByTestId('invite')).toHaveValue('XYZ-1');
+    await screen.getByText('Remember me').check();
+    await expect(screen.getByRole('checkbox', 'Remember me')).toBeChecked();
+    await screen.getByText('Remember me').uncheck();
+    await expect(screen.getByRole('checkbox', 'Remember me')).not.toBeChecked();
+  });
+
   test('fills a field that swallows key presses, since fill sends none, and clears it with a Delete key, as web() does', async ({ screen }) => {
     const invite = screen.getByTestId('invite');
     await invite.fill('ABC-123');
