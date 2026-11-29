@@ -344,6 +344,31 @@ describe('app.back()', () => {
     expect((await surface.observe(operation)).location).toMatch(/a\.html$/);
   });
 
+  it('ends at the page before, not at a navigation a frame of the page it leaves makes on its own', async () => {
+    // The page before answers late, and the page it leaves holds a frame that keeps going to another fragment in place.
+    const { app, windows, dialogs, launch } = appWith(`const server = require('node:http').createServer((request, response) => {
+      const send = (html) => { response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); response.end(html); };
+      if (request.url === '/b') return send('<title>B</title><iframe src="/frame"></iframe>');
+      if (request.url === '/frame') return send('<script>let n = 0; setInterval(() => location.replace("#" + (n += 1)), 20);</script>');
+      setTimeout(() => send('<title>A</title><h1>A</h1>'), 1000);
+    });
+    server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
+    await launch();
+    const shown = windows.require().page;
+    await shown.evaluateInPage('() => { location.href = "/b"; }', undefined);
+    await expect.poll(() => shown.url()).toMatch(/\/b$/);
+    await expect.poll(() => shown.evaluateInPage('() => document.querySelector("iframe")?.contentWindow.location.hash ?? ""', undefined)).not.toBe('');
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 10_000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const framed = shown.childFrameNavigations;
+    await surface.back(operation);
+    // The frame navigated while the page before was on its way, and none of that ended the step.
+    expect(shown.childFrameNavigations).toBeGreaterThan(framed);
+    expect(shown.url()).toMatch(/\/a$/);
+    expect(await shown.evaluateInPage('() => document.title', undefined)).toBe('A');
+  });
+
   it('ends once the window has gone back to an entry of the same document at the same URL', async () => {
     const page = `<title>Steps</title><h1 id="step">one</h1><script>
       history.pushState({ step: 'two' }, '');

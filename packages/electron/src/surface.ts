@@ -578,18 +578,17 @@ export class ElectronSurface {
       // The command answers as the navigation starts: the step ends once the window shows the entry, a document that
       // loaded or, for an entry of the same document (a fragment, pushState, at the same URL too), the navigation to it,
       // as web()'s back waits for load. An entry only a frame inside the page made moves no part of the page's own
-      // document: a frame's navigation ends it once the window's history has committed that entry, so a frame that
-      // navigates on its own while the page goes back does not.
+      // document, and is at the URL the window shows: a frame's navigation ends the step only while the window shows
+      // the entry's URL, so a frame of the page being left that navigates on its own does not end a back to another
+      // URL. The history's current entry cannot tell: it names the pending entry as soon as the command answers.
       await pollCondition({
         deadline: budget.waits,
         signal: operation.signal,
         negated: false,
-        evaluate: async () => {
-          if (page.generation !== before.document) return page.hasLoaded;
-          if (page.sameDocumentNavigations !== before.withinDocument) return true;
-          if (page.childFrameNavigations === before.inChildFrames) return false;
-          const history = await session.send('Page.getNavigationHistory');
-          return history.entries[history.currentIndex]?.id === previous.id;
+        evaluate: () => {
+          if (page.generation !== before.document) return Promise.resolve(page.hasLoaded);
+          if (page.sameDocumentNavigations !== before.withinDocument) return Promise.resolve(true);
+          return Promise.resolve(page.childFrameNavigations !== before.inChildFrames && page.url() === previous.url);
         },
         onTimeout: () => notActionable('the window did not show its previous page in time'),
       });
