@@ -391,8 +391,9 @@ const [main] = electron.windows();
 await main.activate();
 ```
 
-- Windows are listed in the order they became windows: when each first
-  loaded a page, so a window that loads late follows one opened after it.
+- Windows are listed in the order they became windows: when each started
+  loading its first page, not when that page finished loading. A window that
+  starts loading late follows one opened after it.
 - A window is a `BrowserWindow`, a `WebContentsView`, or a `<webview>` guest.
   A DevTools window the app opens is not listed.
 - The same window is the same object for as long as the app runs.
