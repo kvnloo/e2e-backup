@@ -22,10 +22,12 @@ pub(super) fn title_bar_band<E: Accessible>(buttons: &[E]) -> Option<(f64, f64)>
 /// macOS 27 adds a "Window sharing" one while the window is recorded or shared, drawn as a small window of the app's
 /// own; its title is localized and it carries no identifier. A menu button of the app's own has no window of its own,
 /// so it stays wherever it sits.
-pub(super) fn system_title_bar_control(ax_role: &str, bounds: Option<Rect>, band: Option<(f64, f64)>, drawn: &[Rect]) -> bool {
+/// `drawn` is asked only for a menu button in the band.
+pub(super) fn system_title_bar_control(ax_role: &str, bounds: Option<Rect>, band: Option<(f64, f64)>, drawn: impl FnOnce() -> Vec<Rect>) -> bool {
     let (Some(bounds), Some((top, bottom))) = (bounds, band) else { return false };
     let (center_x, middle) = (bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
-    let under_drawn =
-        drawn.iter().any(|window| center_x >= window.x && center_x <= window.x + window.width && middle >= window.y && middle <= window.y + window.height);
-    ax_role == "AXMenuButton" && middle >= top && middle <= bottom && under_drawn
+    if ax_role != "AXMenuButton" || middle < top || middle > bottom {
+        return false;
+    }
+    drawn().iter().any(|window| center_x >= window.x && center_x <= window.x + window.width && middle >= window.y && middle <= window.y + window.height)
 }
