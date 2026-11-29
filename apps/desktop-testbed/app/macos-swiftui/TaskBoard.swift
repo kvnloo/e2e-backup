@@ -85,16 +85,19 @@ struct ContentView: View {
   @State var showNew = false
   @State var deleting: TaskItem?
   @State var selected: TaskItem.ID?
-  @State var sortByPriority = false
+  /// The order the Sort menu chose: nil keeps the order the tasks were added in.
+  @State var sortBy: String? = nil
   @State var showInfo = false
 
   var visible: [TaskItem] {
     var list = store.tasks.filter { $0.project == project }
     if !store.showCompleted { list = list.filter { !$0.done } }
     if !query.isEmpty { list = list.filter { $0.title.localizedCaseInsensitiveContains(query) } }
-    if sortByPriority {
+    if sortBy == "priority" {
       let rank = ["High": 0, "Medium": 1, "Low": 2]
       list.sort { rank[$0.priority]! < rank[$1.priority]! }
+    } else if sortBy == "title" {
+      list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
     return list
   }
@@ -147,8 +150,8 @@ struct ContentView: View {
         Button("New Task") { showNew = true }.keyboardShortcut("n")
         Button("Sync") { store.sync() }.disabled(store.syncing)
         Menu("Sort") {
-          Button("By Title") { sortByPriority = false; store.status = "Sorted by title" }
-          Button("By Priority") { sortByPriority = true; store.status = "Sorted by priority" }
+          Button("By Title") { sortBy = "title"; store.status = "Sorted by title" }
+          Button("By Priority") { sortBy = "priority"; store.status = "Sorted by priority" }
         }
         Button("Info") { showInfo = true }
           .popover(isPresented: $showInfo) { Text("TaskBoard 1.0, a desktop engine sample").padding().accessibilityIdentifier("info-text") }

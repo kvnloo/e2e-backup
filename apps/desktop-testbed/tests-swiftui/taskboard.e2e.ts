@@ -123,9 +123,17 @@ test.describe('TaskBoard (SwiftUI)', () => {
   });
 
   test('chooses from a toolbar menu button', async ({ screen }) => {
+    // Work lists "Write release notes" (High) before "Review pull request" (Medium), the order they were added in.
+    await screen.getByRole('tree', 'Sidebar').selectOption('Work, 2');
+    const tasks = screen.getByTestId('tasks');
+    await screen.getByRole('button', 'Sort').tap();
+    await screen.getByRole('menuitem', 'By Title').tap();
+    await expect(screen.getByTestId('status')).toHaveText('Sorted by title');
+    await expect(tasks).toHaveText(/^Review pull request\b[\s\S]*\bWrite release notes\b/);
     await screen.getByRole('button', 'Sort').tap();
     await screen.getByRole('menuitem', 'By Priority').tap();
     await expect(screen.getByTestId('status')).toHaveText('Sorted by priority');
+    await expect(tasks).toHaveText(/^Write release notes\b[\s\S]*\bReview pull request\b/);
   });
 
   test('opens a popover and reads its content as visible', async ({ screen }) => {
