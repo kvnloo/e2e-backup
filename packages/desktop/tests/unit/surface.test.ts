@@ -786,6 +786,44 @@ describe('DesktopSurface: reading', () => {
       expect(read(fake)).toBe('w-prefs');
     });
 
+    it("measures a test's point from the active window after an agent step followed another", async () => {
+      const bounds: Record<string, { x: number; y: number; width: number; height: number }> = { 'w-main': { x: 0, y: 0, width: 400, height: 300 }, 'w-prefs': { x: 500, y: 0, width: 300, height: 200 } };
+      const state = { ids: ['w-main'], focused: 'w-main' };
+      const fake = fakeDriver({
+        listWindows: [(driver) => ok(state.ids.map((id) => ({ pid: driver.pid, id, title: id, bounds: bounds[id], is_focused: id === state.focused })))],
+        snapshot: [(_driver, args) => screen((args[0] as { windowId: string }).windowId, { name: (args[0] as { windowId: string }).windowId, children: [{ role: 'button', name: 'OK', ref_id: `@s:${(args[0] as { windowId: string }).windowId}` }] })],
+        focusWindow: [(_driver, args) => {
+          state.focused = args[1] as string;
+          return ok({});
+        }],
+      });
+      const { surface } = await launched(fake, { observe: false, options: { physicalInput: true } });
+      await surface.activateWindow('w-main', { signal, timeoutMs: 5_000 });
+      const reachPrefs = async () => {
+        await surface.observe(step('1'), undefined);
+        state.ids = ['w-main', 'w-prefs'];
+        state.focused = 'w-prefs';
+        await surface.observe(step('1'), undefined);
+      };
+      const tapped = () => [fake.of('focusWindow').at(-1)?.args[1], fake.of('pointer').at(-1)?.args[0]];
+      await reachPrefs();
+      // Inside the step, a point is measured in the window the step followed.
+      await surface.performAt({ x: 10, y: 10 }, { kind: 'tap' }, step('1'));
+      expect(tapped()).toEqual(['w-prefs', 510]);
+      // The test's tap right after it is measured in the active window.
+      state.focused = 'w-prefs';
+      await surface.performAt({ x: 10, y: 10 }, { kind: 'tap' }, operation('test'));
+      expect(tapped()).toEqual(['w-main', 10]);
+      // And so is one after a key the test pressed.
+      state.ids = ['w-main'];
+      state.focused = 'w-main';
+      await reachPrefs();
+      await surface.pressKey('Enter', operation('test'));
+      state.focused = 'w-prefs';
+      await surface.performAt({ x: 10, y: 10 }, { kind: 'hover' }, operation('test'));
+      expect(tapped()).toEqual(['w-main', 10]);
+    });
+
     it('starts each agent step from the active window, with no test read between them', async () => {
       const list = { current: [{ ...main, is_focused: true }] as readonly Record<string, unknown>[] };
       const fake = app(list);

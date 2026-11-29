@@ -274,9 +274,10 @@ export class DesktopSurface {
   /**
    * The window of the newest screen handed to the harness, by observe or locate: the one a point is measured in, the
    * agent's as core hit-tests it, against the newest observation. `sheet` says whether a sheet held its focus then: one
-   * that opened since was not where the point was taken.
+   * that opened since was not where the point was taken. `step` names the agent step that followed the window, when it
+   * was one: the point is that step's alone (see `pointTaken`).
    */
-  private pointWindow: { readonly id: string; readonly sheet: string | undefined } | undefined;
+  private pointWindow: PointWindow | undefined;
   /** The newest binding of every node id an observation or a locate handed out, newest last. */
   private readonly bindings = new Map<string, NodeBinding>();
   /** The id handed out for each node identity since the app launched; see `projectSnapshot`. */
@@ -640,6 +641,15 @@ export class DesktopSurface {
     return this.followed ?? active;
   }
 
+  /**
+   * Where a point is measured from after a read of `at` by `operation`: in a window the operation's agent step
+   * followed, the point carries that step, since outside it the test's own taps measure from the active window.
+   */
+  private pointTaken(at: PointWindow | undefined, operation: Pick<OperationContext, 'agentStep'>): PointWindow | undefined {
+    if (at === undefined || operation.agentStep === undefined || at.id !== this.followed) return at;
+    return { ...at, step: operation.agentStep };
+  }
+
   /** The window `follow` answers for an operation, from the windows listed now. */
   private inUse(windows: readonly RawWindow[], operation: OperationContext): RawWindow | undefined {
     const id = this.follow(windows, operation);
@@ -973,7 +983,7 @@ export class DesktopSurface {
       withheld = cause instanceof Error && cause.cause === UNMASKED;
       return undefined;
     }) : undefined;
-    this.pointWindow = pointIn(screen);
+    this.pointWindow = this.pointTaken(pointIn(screen), operation);
     await this.video.follow(this.pointWindow?.id, operation);
     // Pixels withheld for their secure fields still report the regions masked, none, so the harness reads masking it could not prove (MASKING_UNPROVEN), not a missing screenshot.
     return {
@@ -1024,7 +1034,7 @@ export class DesktopSurface {
       );
     }
     const matches = resolveExpression(expression, [locatable(screen)]);
-    this.pointWindow = pointIn(screen);
+    this.pointWindow = this.pointTaken(pointIn(screen), operation);
     await this.video.follow(this.pointWindow?.id, operation);
     this.remember(matches.flatMap((match) => screen.bindings.get(match.ref.id) ?? []));
     // A container's text is what the rows and labels in it show, for textContent() and toHaveText; the matching above read each node's own.
@@ -1307,7 +1317,7 @@ export class DesktopSurface {
       );
       if (other !== undefined) throw notActionable(`a ${other.role ?? 'control'} is at the center of node ${binding.id}, so a double-click there would press it; act on that control instead`);
     }
-    this.pointWindow = binding.windowId === undefined ? undefined : { id: binding.windowId, sheet: now?.sheet };
+    this.pointWindow = binding.windowId === undefined ? undefined : this.pointTaken({ id: binding.windowId, sheet: now?.sheet }, operation);
     // Coming forward can reveal a control over the node: the driver checks after the move that none is under a double-click.
     await this.pointerAt(center, { kind }, operation, kind === 'doubleTap');
   }
@@ -1327,7 +1337,9 @@ export class DesktopSurface {
       throw unsupported(`the desktop engine cannot perform ${action.kind} at a point`);
     }
     // The point is in the observed window's coordinates: find that window where it is now (it may have moved), or the app's own window before any observation.
-    const observed = this.pointWindow;
+    // A point taken in a window an agent step followed is that step's: the test's own tap after it measures from the window it acts in.
+    const taken = this.pointWindow;
+    const observed = taken?.step !== undefined && taken.step !== operation.agentStep ? undefined : taken;
     const target = observed === undefined ? await this.ownWindow(operation) : (await this.ownWindows(operation)).find((candidate) => candidate.id === observed.id);
     const window = target?.bounds;
     if (target === undefined || window === undefined) throw notActionable('the window the point was taken from is no longer on screen; observe again');
@@ -1811,7 +1823,14 @@ function holds(rect: Rect, point: { readonly x: number; readonly y: number }): b
 }
 
 /** The window a screen was read from, and the sheet that held its focus then: where a point taken in it was taken. */
-function pointIn(screen: ProjectedScreen): { readonly id: string; readonly sheet: string | undefined } | undefined {
+/** The window a point was taken in; see `DesktopSurface.pointWindow`. */
+interface PointWindow {
+  readonly id: string;
+  readonly sheet: string | undefined;
+  readonly step?: string;
+}
+
+function pointIn(screen: ProjectedScreen): PointWindow | undefined {
   return screen.windowId === undefined ? undefined : { id: screen.windowId, sheet: screen.sheet };
 }
 
