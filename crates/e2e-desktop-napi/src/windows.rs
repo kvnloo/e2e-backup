@@ -323,10 +323,17 @@ pub fn find(pid: i32, id: u32) -> Outcome<Element> {
 /// of the app's own, such as the Window sharing button while the window is recorded. A control of the app's own is part
 /// of its window and never has one.
 pub fn drawn_over_title_bar(pid: i32, window: u32) -> Vec<Rect> {
-    let all = server_windows();
-    let Some(outer) = all.iter().find(|candidate| candidate.id == window).and_then(|candidate| candidate.bounds) else { return Vec::new() };
+    drawn_over(pid, window, &server_windows())
+}
+
+/// `drawn_over_title_bar` over a window list: only while `window` is on screen, as for `drawn_in_title_bar`, and only
+/// windows at the normal level, where macOS draws the Window sharing button; a menu the app opened there sits higher.
+fn drawn_over(pid: i32, window: u32, all: &[ServerWindow]) -> Vec<Rect> {
+    let Some(outer) = all.iter().find(|candidate| candidate.id == window && candidate.onscreen).and_then(|candidate| candidate.bounds) else {
+        return Vec::new();
+    };
     all.iter()
-        .filter(|candidate| candidate.pid == pid && candidate.id != window && candidate.onscreen)
+        .filter(|candidate| candidate.pid == pid && candidate.id != window && candidate.onscreen && candidate.layer == 0)
         .filter_map(|candidate| candidate.bounds)
         .filter(|bounds| in_title_bar(*bounds, outer))
         .collect()
@@ -364,7 +371,7 @@ pub fn open_menus(pid: i32) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rect, WindowInfo, complete, drawn_in_title_bar, in_title_bar, may_be_window, system_dialog};
+    use super::{MENU_LAYER, Rect, ServerWindow, WindowInfo, complete, drawn_in_title_bar, drawn_over, in_title_bar, may_be_window, system_dialog};
     use crate::ax;
 
     #[test]
@@ -380,6 +387,20 @@ mod tests {
         let short = Rect { height: 30.0, ..window };
         assert!(!in_title_bar(Rect { x: 430.0, y: 365.0, width: 66.0, height: 20.0 }, short));
         assert!(in_title_bar(Rect { x: 430.0, y: 333.0, width: 66.0, height: 20.0 }, short));
+    }
+
+    #[test]
+    fn counts_only_a_normal_window_over_the_title_bar_of_a_window_on_screen_as_drawn_there() {
+        let server = |id: u32, layer: i64, onscreen: bool, bounds: Rect| ServerWindow { id, pid: 7, layer, bounds: Some(bounds), onscreen, title: None };
+        let frame = Rect { x: 414.0, y: 329.0, width: 900.0, height: 512.0 };
+        let sharing = Rect { x: 430.0, y: 345.0, width: 66.0, height: 20.0 };
+        assert_eq!(drawn_over(7, 1, &[server(1, 0, true, frame), server(2, 0, true, sharing)]), [sharing]);
+        // A menu the app opened in the band sits at the menu level, above the windows.
+        assert!(drawn_over(7, 1, &[server(1, 0, true, frame), server(2, MENU_LAYER, true, sharing)]).is_empty());
+        // A minimized window's remembered frame has no title bar on screen.
+        assert!(drawn_over(7, 1, &[server(1, 0, false, frame), server(2, 0, true, sharing)]).is_empty());
+        // Another app's window is not this app's.
+        assert!(drawn_over(7, 1, &[server(1, 0, true, frame), ServerWindow { pid: 8, ..server(2, 0, true, sharing) }]).is_empty());
     }
 
     #[test]
