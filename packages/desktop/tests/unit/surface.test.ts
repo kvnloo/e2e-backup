@@ -1518,6 +1518,12 @@ describe('DesktopSurface: typing', () => {
     expect(last(physical.fake, 'act')).toMatchObject({ action: 'type', physical: true });
   });
 
+  it('names the depth limit, not a missing focus, when the read stopped above the focused field', async () => {
+    const { surface, fake } = await launched({ snapshot: [screen('w-mine', { name: 'Form', children_count: 40 })] }, { observe: false });
+    await expect(surface.typeText('ada', { replace: false }, operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/deeper than desktop\(\{ maxDepth \}\) reads/) });
+    expect(fake.of('act')).toHaveLength(0);
+  });
+
   it('stops the text still to type once the call is cut off, so no key lands after the step gave up', async () => {
     const { surface, fake } = await launched({ act: [{ ok: true, data: {}, sleepMs: 2_000 }] });
     const controller = new AbortController();

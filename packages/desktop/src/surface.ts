@@ -444,6 +444,19 @@ export class DesktopSurface {
     });
   }
 
+  /**
+   * Why a read that found nothing cannot show it is not there: a read cut short by time or a stall is a retryable
+   * `NODE_STALE`, as the next read may be whole, and one stopped at `maxDepth` or the node budget, which every read of
+   * the window stops at, is `NOT_ACTIONABLE` naming the limit. Undefined for a read that was whole.
+   */
+  private unreached(screen: ProjectedScreen | undefined, what: string): EngineError | undefined {
+    if (screen?.truncated !== true) return undefined;
+    if (screen.cutShort && !screen.capped) return partialRead(what);
+    return notActionable(
+      `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), or holds more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads, so ${what} cannot be told; raise desktop({ maxDepth }) for a deep window`,
+    );
+  }
+
   /** The engine error for a failed launch, naming what to fix where the driver says what went wrong. */
   private launchFailure(cause: unknown, target: LaunchTarget): Error {
     if (cause instanceof DriverFailure && cause.notDelivered) {
@@ -954,7 +967,8 @@ export class DesktopSurface {
       if (screen !== undefined) this.remember(screen.bindings.values());
       const axis = action.direction === 'left' || action.direction === 'right' ? 'horizontal' : 'vertical';
       const target = screen?.scrollTargets?.[axis];
-      if (target === undefined && screen?.cutShort === true) throw partialRead(`what in it scrolls ${axis === 'vertical' ? 'up and down' : 'sideways'}`);
+      const cut = target === undefined ? this.unreached(screen, `what in it scrolls ${axis === 'vertical' ? 'up and down' : 'sideways'}`) : undefined;
+      if (cut !== undefined) throw cut;
       if (target === undefined) throw notActionable(`the window has nothing that scrolls ${axis === 'vertical' ? 'up and down' : 'sideways'}`);
       await this.scroll(this.binding({ id: target, revision: '' }), action.direction, action.momentum, operation);
       return this.settle(operation);
@@ -1257,7 +1271,8 @@ export class DesktopSurface {
     const screen = await this.capture(operation);
     const focused = screen === undefined ? undefined : [...screen.bindings.values()].find((binding) => binding.ref !== undefined && binding.states?.focused === true);
     // A read that ran out of time may stop short of the focused field: no proof that none has focus.
-    if (focused === undefined && screen?.cutShort === true) throw partialRead('which field has keyboard focus');
+    const cut = focused === undefined ? this.unreached(screen, 'which field has keyboard focus') : undefined;
+    if (cut !== undefined) throw cut;
     if (focused === undefined) throw notActionable('no field has keyboard focus; tap or focus the field first');
     // Text goes only into a control that takes it; a list or button with focus would take the select-all and delete as commands.
     if (!focused.actions.includes('TypeText')) {

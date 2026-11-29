@@ -105,7 +105,7 @@ export interface ProjectedScreen {
   readonly truncated: boolean;
   /** The read was cut short by its deadline, a stall, or the node budget (`complete: false`, `truncated`), which the next read may not be; a tree cut only at its depth limit is cut the same way every time. */
   readonly cutShort: boolean;
-  /** The read stopped at the node budget, which a read of the same window stops at again. */
+  /** The read stopped at the node budget and nothing else, which a read of the same window stops at again. */
   readonly capped: boolean;
   /** The deadline stopped the read: the caller's time ran out before the window was read whole. */
   readonly timedOut: boolean;
@@ -448,7 +448,7 @@ export function projectSnapshot(
     secureRects: unmaskable ? undefined : secureRects,
     truncated: raw.complete === false || raw.truncated === true || hasTruncatedSubtree(raw.tree),
     cutShort: raw.complete === false || raw.truncated === true,
-    capped: raw.truncated === true,
+    capped: raw.truncated === true && raw.complete !== false,
     timedOut: raw.timed_out === true,
     rootUnread: raw.root_unread === true,
     ...(raw.window === undefined ? {} : { windowId: raw.window.id }),
