@@ -432,6 +432,24 @@ describe('a modal dialog', () => {
   });
 });
 
+describe('node boxes', () => {
+  it('are where the page draws them under a page zoom, far down the document', async () => {
+    const page = `<body style="margin:0"><div style="height:30000px"></div><button id="far" style="height:12px">Far</button></body>`;
+    const { windows, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { zoomFactor: 1.5 } }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const window = windows.require();
+    const drawn = (await window.page.evaluateInPage(`() => { const far = document.getElementById('far'); far.scrollIntoView(); return far.getBoundingClientRect().y; }`, undefined)) as number;
+    const nodes: SemanticNode[] = [];
+    const walk = (node: SemanticNode): void => {
+      nodes.push(node);
+      for (const child of node.children ?? []) walk(child);
+    };
+    walk(projectRead(await readWindow(new DevTools(), window), 'tree', { testIdAttribute: 'data-testid', open: [window] }).root);
+    const far = nodes.find((node) => node.role === 'button');
+    expect(Math.abs((far?.rect?.y ?? Number.NaN) - drawn)).toBeLessThan(1);
+  });
+});
+
 describe('rendered text', () => {
   it('joins a word the layout wraps with no space, and keeps one at a line break the layout puts', async () => {
     const page = `<body><button style="width:40px">Pre<span style="display:inline-block">viewing</span></button><button>One<br>Two</button><button><span style="display:block">Top</span><span style="display:block">Bottom</span></button></body>`;
