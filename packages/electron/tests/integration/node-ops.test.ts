@@ -162,6 +162,14 @@ describe('nodeOp', () => {
     const replaced = await element('#replaced');
     await expect(run(replaced, 'selectOption', { value: 'b' })).rejects.toThrow(/Node is detached/);
     expect(await window.inputValue('#replaced')).toBe('a');
+    // The same for a picker input whose value fill sets.
+    await window.setContent(`<input id="date" type="date" value="2026-01-02">`);
+    await window.inPage(() => {
+      const date = document.querySelector('#date')!;
+      date.addEventListener('focus', () => date.replaceWith(date.cloneNode(true)), { once: true });
+    });
+    await expect(run(await element('#date'), 'setValue', '2026-03-04')).rejects.toThrow(/Node is detached/);
+    expect(await window.inputValue('#date')).toBe('2026-01-02');
   });
 
   it('follows focus through open shadow roots, and stops at a closed one', async () => {

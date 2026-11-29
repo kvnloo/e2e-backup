@@ -253,6 +253,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         if (probe.value !== set) return refused;
       }
       element.focus();
+      // A focus handler that rendered a new input leaves this one detached: it is stale, as selectOption's select is.
+      live();
       element.value = set;
       fire(element);
       return { ok: true };
