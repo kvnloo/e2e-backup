@@ -81,6 +81,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const TYPED_PICKER_TYPES = new Set(['date', 'time', 'datetime-local', 'month', 'week']);
   /** What a click inside a label presses instead of the label's own control. */
   const INTERACTIVE = 'a,button,input,select,textarea,summary,[contenteditable],[role="button"],[role="link"]';
+  /**
+   * What a field action on a node inside a label acts on itself, not
+   * retargeted to the label's control: Playwright's follow-label list, which
+   * differs from `INTERACTIVE` on purpose (a contenteditable is checked by
+   * `isContentEditable`, which covers its descendants too).
+   */
+  const FOLLOW_LABEL_STOPS = 'a, input, textarea, button, select, [role=link], [role=button], [role=checkbox], [role=switch], [role=radio]';
   /** The node's element. A node the document dropped fails as one: the harness locates it again, where a reason would only wait out the deadline. */
   const live = (): Element => {
     if (owner?.isConnected !== true) throw new Error('Node is detached: it is no longer in the document');
@@ -93,7 +100,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
    */
   const labelled = (): Element => {
     const element = live();
-    if (element.matches('a, input, textarea, button, select, [role=link], [role=button], [role=checkbox], [role=switch], [role=radio]') || (element instanceof HTMLElement && element.isContentEditable)) return element;
+    if (element.matches(FOLLOW_LABEL_STOPS) || (element instanceof HTMLElement && element.isContentEditable)) return element;
     return element.closest('label')?.control ?? element;
   };
   /** Fails as `live` does for an element a handler took out of the document while the action ran. */
