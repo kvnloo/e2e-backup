@@ -243,7 +243,9 @@ mod walk {
         let toolbar = Fake::new("AXToolbar").frame(80.0, 0.0, 600.0, 22.0).children(vec![toolbar_menu]);
         let named_window = window(vec![close.clone(), sharing, app_menu, toolbar]).with("AXCloseButton", Value::Element(close));
         // macOS draws the button as a small window of the app's own over the title bar.
-        let tree = whole_drawn(&named_window, vec![Rect { x: 298.0, y: 1.0, width: 34.0, height: 20.0 }]);
+        // A window drawn over the toolbar's menu button too: it stays, since it sits in the toolbar, not in the window.
+        let drawn = vec![Rect { x: 298.0, y: 1.0, width: 34.0, height: 20.0 }, Rect { x: 398.0, y: 1.0, width: 34.0, height: 20.0 }];
+        let tree = whole_drawn(&named_window, drawn);
         assert!(!has(&tree, "Window sharing"), "the title bar's menu button is window chrome");
         assert!(has(&tree, "Sort"), "a menu button of the app's content stays");
         assert!(has(&tree, "Filter"), "a menu button in the toolbar stays, in the title bar's band too");
