@@ -294,8 +294,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     readChecked() {
       const target = labelled();
       if (target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio')) return target.checked;
-      if (!CHECKED_ROLES.has(target.getAttribute('role') ?? '')) return null;
-      const aria = target.getAttribute('aria-checked');
+      // A role list names the role first and a fallback after it; ARIA's values are read in any case.
+      if (!CHECKED_ROLES.has(target.getAttribute('role')?.trim().split(/\s+/)[0]?.toLowerCase() ?? '')) return null;
+      const aria = target.getAttribute('aria-checked')?.toLowerCase();
       // A mixed checkbox is not checked: check() clicks it.
       return aria === 'true' ? true : aria === 'false' || aria === 'mixed' ? false : null;
     },

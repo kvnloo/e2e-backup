@@ -214,10 +214,25 @@ async function fill(step: Step, value: string): Promise<void> {
   else await budget.send(() => window.page.keyboard.insertText(value));
 }
 
+/**
+ * The checked state of a node, as the page reads it, else as Chromium's tree
+ * does: a custom element can give itself a role and a state through its
+ * ElementInternals, which no attribute shows. Null when it has none.
+ */
+async function readChecked(step: Step): Promise<boolean | null> {
+  const { devtools, window, backendNodeId } = step;
+  const own = await devtools.callOn(window.page, backendNodeId, 'readChecked');
+  if (own !== null) return own;
+  const { nodes } = await window.page.session.send('Accessibility.getPartialAXTree', { backendNodeId, fetchRelatives: false });
+  const checked = nodes[0]?.properties?.find((property) => property.name === 'checked')?.value.value;
+  // A mixed checkbox is not checked: check() clicks it.
+  return checked === undefined ? null : checked === true || checked === 'true';
+}
+
 async function setChecked(step: Step, want: boolean): Promise<void> {
   const { devtools, window, backendNodeId } = step;
   const kind = want ? 'check' : 'uncheck';
-  const now = await devtools.callOn(window.page, backendNodeId, 'readChecked');
+  const now = await readChecked(step);
   if (now === null) throw notActionable(`the element has no checked state to ${kind}: it is no checkbox, radio, or switch`);
   if (now === want) return;
   // A click on a checked native radio leaves it checked: only another radio of its group clears it. A custom radio
@@ -233,7 +248,7 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
     evaluate: async () => {
       let state: boolean | null;
       try {
-        state = await devtools.callOn(window.page, backendNodeId, 'readChecked');
+        state = await readChecked(step);
       } catch (cause) {
         // The app answered the click by replacing the control (a "Saved" in its place): the click did its work. One
         // that goes away after it was read unchanged did not take it.

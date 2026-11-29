@@ -1165,6 +1165,39 @@ describe('a display: contents wrapper', () => {
   });
 });
 
+describe('check()', () => {
+  it('reads a switch Chromium knows by ElementInternals, a role list, or an upper-case aria-checked', async () => {
+    const page = `<body>
+      <x-switch tabindex="0" style="display:block;width:40px;height:20px">Internal</x-switch>
+      <div role="switch checkbox" aria-checked="false" tabindex="0" style="width:40px;height:20px" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true'))">Listed</div>
+      <div role="checkbox" aria-checked="TRUE" tabindex="0" style="width:40px;height:20px" onclick="document.title = 'clicked'">Upper</div>
+      <script>
+        customElements.define('x-switch', class extends HTMLElement {
+          constructor() {
+            super();
+            this.internals = this.attachInternals();
+            this.internals.role = 'switch';
+            this.internals.ariaChecked = 'false';
+            this.addEventListener('click', () => { this.internals.ariaChecked = String(this.internals.ariaChecked !== 'true'); });
+          }
+        });
+      </script></body>`;
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+    await launch();
+    const surface = new ElectronSurface(resolveOptions({}));
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 3000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const named = async (role: string, name: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: role, exact: true }, name: { kind: 'string', value: name, exact: true } } }, operation))[0]!;
+    await surface.perform((await named('switch', 'Internal')).ref, { kind: 'check' }, operation);
+    expect((await named('switch', 'Internal')).states?.checked).toBe(true);
+    await surface.perform((await named('switch', 'Listed')).ref, { kind: 'check' }, operation);
+    expect((await named('switch', 'Listed')).states?.checked).toBe(true);
+    // Already checked: nothing is clicked.
+    await surface.perform((await named('checkbox', 'Upper')).ref, { kind: 'check' }, operation);
+    expect(await windows.require().page.title()).not.toBe('clicked');
+  });
+});
+
 describe('pixels', () => {
   it('withholds the pixels when the page takes the masks away', async () => {
     const page = `<body style="margin:0"><iframe style="border:0;width:300px;height:200px" srcdoc="<body style=margin:0;background:red>"></iframe><script>new MutationObserver((records) => { for (const record of records) for (const node of record.addedNodes) if (node.popover) node.remove(); }).observe(document.documentElement, { childList: true });</script></body>`;
