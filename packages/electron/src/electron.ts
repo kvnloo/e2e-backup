@@ -113,6 +113,9 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
       if (typeof which !== 'object' || which === null || (which.title === undefined && which.url === undefined)) {
         throw new TestError('INVALID_ARGUMENT', 'electron.window() takes { title } or { url }; electron.windows() lists every window');
       }
+      // Anything else would read as an empty pattern and match every window.
+      const pattern = (value: unknown): boolean => value === undefined || typeof value === 'string' || value instanceof RegExp;
+      if (!pattern(which.title) || !pattern(which.url)) throw new TestError('INVALID_ARGUMENT', 'electron.window() takes a string or a RegExp for title and url');
       return handle(await surface.findWindow(which, context.operation(stepTimeout(options?.timeout, 'electron.window'))));
     },
     async waitForDownload(trigger, options) {

@@ -387,6 +387,8 @@ test.describe('windows', () => {
     // The test's own mistake, which fails the test, not the run's configuration.
     expect(await electron.window(null as never).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT', category: 'test' });
     expect(await electron.waitForWindow(5 as never).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT', category: 'test' });
+    // A title that is no string or RegExp matches nothing rather than every window.
+    expect(await electron.window({ title: 123 as never }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT', category: 'test' });
     const none = await electron.waitForWindow(() => Promise.resolve(), { timeout: 500 }).then(() => undefined, (error: unknown) => error);
     expect(none).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringMatching(/no window opened within 500ms/) });
     expect(await electron.evaluate(() => (globalThis as unknown as { testbedState: { settingsOpened: number } }).testbedState.settingsOpened)).toBe(1);
