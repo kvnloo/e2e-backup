@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import type { OperationContext } from '@e2e-dev/core/engine';
 import { describe, expect, it } from 'vitest';
 import type { PageTarget } from '../../src/page.ts';
 import { inDocument } from '../../src/locate.ts';
@@ -9,6 +10,8 @@ class FakePage extends EventEmitter {
   private closed = false;
   readonly address: string;
   generation = 0;
+  /** What the document says its title is: a busy renderer never answers. */
+  titleAnswer: Promise<string> = Promise.resolve('');
 
   constructor(address = 'file:///app/index.html') {
     super();
@@ -17,6 +20,10 @@ class FakePage extends EventEmitter {
 
   url(): string {
     return this.address;
+  }
+
+  title(): Promise<string> {
+    return this.titleAnswer;
   }
 
   isClosed(): boolean {
@@ -52,6 +59,18 @@ describe('Windows', () => {
     const closed = new FakePage();
     closed.close();
     expect(windows.add(closed as unknown as PageTarget)).toBeUndefined();
+  });
+
+  it('finds a window by its URL without waiting on the title of a busy one elsewhere', async () => {
+    const windows = new Windows();
+    open(windows).page.titleAnswer = new Promise<string>(() => undefined);
+    const settings = open(windows, 'file:///app/settings.html');
+    const operation = { signal: new AbortController().signal, timeoutMs: 300, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const started = Date.now();
+    const found = await windows.find({ url: /settings/ }, () => Promise.resolve(undefined), operation);
+    expect(found.serial).toBe(settings.serial);
+    expect(Date.now() - started).toBeLessThan(300);
+    await expect(windows.find({ url: /preferences/ }, () => Promise.resolve(undefined), operation)).rejects.toThrow('no window matches url /preferences/; open: "file:///app/index.html", "file:///app/settings.html"');
   });
 
   it('goes back to the window shown before when the shown one closes, else to the newest', () => {

@@ -178,9 +178,9 @@ export class Windows {
   }
 
   /** The open windows with what a matcher reads of each, so a window that closes while the titles are read cannot shift a match onto another. */
-  private async describe(windowTitle: WindowTitle): Promise<readonly Described[]> {
+  private async describe(windowTitle: WindowTitle, windows: readonly AppWindow[]): Promise<readonly Described[]> {
     return await Promise.all(
-      this.open().map(async (window) => {
+      windows.map(async (window) => {
         // A window whose renderer crashed, or is busy, never answers: it is listed without a title rather than not at all.
         const [title = '', own] = await Promise.all([answerWithin(window.page.title(), TITLE_MS), windowTitle(window.page)]);
         return { window, title, ...(own === undefined || own === title ? {} : { windowTitle: own }), url: window.page.url() };
@@ -198,12 +198,18 @@ export class Windows {
       signal: operation.signal,
       negated: false,
       evaluate: async () => {
-        described = await this.describe(windowTitle);
+        // Titles are read only when the matcher names one, and only of the windows at a URL it takes: a busy renderer
+        // elsewhere answers late, and its title decides nothing.
+        const candidates = this.open().filter((window) => matches(which.url, window.page.url()));
+        described = which.title === undefined ? candidates.map((window) => ({ window, title: '', url: window.page.url() })) : await this.describe(windowTitle, candidates);
         // A match that closed while the titles were read is no match; the next read looks again.
         found = described.find((each) => matchesWindow(each, which) && this.open().includes(each.window))?.window;
         return found !== undefined;
       },
-      onTimeout: () => notActionable(`no window matches ${describeMatcher(which)}; open: ${described.map(({ title }) => JSON.stringify(title)).join(', ') || 'none'}`),
+      onTimeout: () => {
+        const open = which.title === undefined ? this.open().map((window) => window.page.url()) : described.map(({ title }) => title);
+        return notActionable(`no window matches ${describeMatcher(which)}; open: ${open.map((each) => JSON.stringify(each)).join(', ') || 'none'}`);
+      },
     });
     if (found === undefined) throw notActionable(`no window matches ${describeMatcher(which)}`);
     return found;
@@ -227,10 +233,13 @@ function isOpen(window: AppWindow): boolean {
   return !window.page.isClosed() && !window.page.url().startsWith('devtools://');
 }
 
+/** Whether a matcher's pattern takes a value: equal to a string, or matched by a pattern; no pattern takes any value. */
+function matches(pattern: string | RegExp | undefined, value: string): boolean {
+  return pattern === undefined || (typeof pattern === 'string' ? value === pattern : new RegExp(pattern.source, pattern.flags).test(value));
+}
+
 function matchesWindow(window: Described, which: WindowMatcher): boolean {
-  const test = (pattern: string | RegExp | undefined, value: string): boolean =>
-    pattern === undefined || (typeof pattern === 'string' ? value === pattern : new RegExp(pattern.source, pattern.flags).test(value));
-  return (test(which.title, window.title) || (window.windowTitle !== undefined && test(which.title, window.windowTitle))) && test(which.url, window.url);
+  return (matches(which.title, window.title) || (window.windowTitle !== undefined && matches(which.title, window.windowTitle))) && matches(which.url, window.url);
 }
 
 function describeMatcher(which: WindowMatcher): string {
