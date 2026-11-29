@@ -12,6 +12,9 @@ import type { PageTarget } from './page.ts';
 /** How long a window gets to say its document's title. */
 const TITLE_MS = 1_000;
 
+/** The least a lookup gives each title read: one near its deadline still names the windows its miss lists. */
+const TITLE_FLOOR_MS = 100;
+
 /** The observation root's id: one surface, one root, whichever window it reads. */
 export const ROOT_ID = 'window';
 
@@ -204,7 +207,7 @@ export class Windows {
         // Titles are read only when the matcher names one, and only of the windows at a URL it takes: a busy renderer
         // elsewhere answers late, and its title decides nothing.
         const candidates = this.open().filter((window) => matches(which.url, window.page.url()));
-        const reads = which.title === undefined ? candidates.map((window) => Promise.resolve({ window, title: '', url: window.page.url() })) : this.describe(windowTitle, candidates, Math.max(1, Math.min(TITLE_MS, budget.waits.remaining())));
+        const reads = which.title === undefined ? candidates.map((window) => Promise.resolve({ window, title: '', url: window.page.url() })) : this.describe(windowTitle, candidates, Math.min(TITLE_MS, Math.max(TITLE_FLOOR_MS, budget.waits.remaining())));
         const read: Described[] = [];
         found = undefined;
         // In the windows' order: the first open window that matches wins, without waiting on a busy one after it.
