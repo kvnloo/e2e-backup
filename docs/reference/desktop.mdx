@@ -563,6 +563,7 @@ Roles use the names the web uses: `textbox`, `checkbox`, `combobox`,
 | Radio button | `radio` |
 | Disclosure control, menu button | `button` |
 | Tab of a SwiftUI `TabView` or an AppKit tab view | `tab`, in a `tablist`, so `getByRole('tab', 'Advanced').tap()` switches to it |
+| Toolbar search field with no room to show | `button` named Search: tap it to open the `textbox` |
 | Sheet, popover | `dialog` |
 | Outline | `tree` |
 | Stepper (incrementor) | `spinbutton` |
@@ -651,8 +652,9 @@ needs macOS 15 or later and the Screen Recording permission.
 - A window that can't be recorded leaves a gap, and so does a file that broke
   off or didn't finish in time, which is dropped. A recording that got no
   file at all fails when it stops, with the reason.
-- While a window is recorded, macOS 27 shows a Window sharing button in its
-  title bar.
+- While a window is recorded, macOS 27 puts a Window sharing button, and a
+  small window of its own, in its title bar. Neither is read: the button is
+  window chrome, and the window isn't in `desktop.windows()`.
 
 | Throws | When |
 | --- | --- |
