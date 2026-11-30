@@ -19,7 +19,11 @@ const farm = {
 ({ platform: 'ios', device: farm }) satisfies MobileOptions;
 ({ id: 'lease-1', daemon: { baseUrl: 'http://10.0.0.7:4700' } }) satisfies DeviceLease;
 
-({ platform: 'harmonyos' }) satisfies MobileOptions;
+({ platform: 'harmonyos', device: 'HDC-A' }) satisfies MobileOptions<'harmonyos'>;
+// @ts-expect-error HarmonyOS accepts one local phone per target.
+({ platform: 'harmonyos', device: ['HDC-A'] }) satisfies MobileOptions<'harmonyos'>;
+// @ts-expect-error a hosted provider cannot lease a local HarmonyOS target.
+({ platform: 'harmonyos', device: farm }) satisfies MobileOptions<'harmonyos'>;
 // @ts-expect-error web belongs to the browser engine.
 ({ platform: 'web' }) satisfies MobileOptions;
 // @ts-expect-error the snapshot mode is full or interactive.

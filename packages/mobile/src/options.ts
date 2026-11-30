@@ -83,7 +83,7 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * held until run end. At run end, the engine closes its sessions and the
    * provider releases its leases.
    */
-  readonly device?: string | readonly string[] | DeviceProvider | undefined;
+  readonly device?: string | (Platform extends 'harmonyos' ? never : readonly string[] | DeviceProvider) | undefined;
   /**
    * agent-device session name, before the worker slot: slot `n` drives its
    * device under `<session>-<n>`, `e2e-<target name>-<n>` by default. One run

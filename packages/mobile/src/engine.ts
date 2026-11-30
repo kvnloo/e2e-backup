@@ -8,7 +8,7 @@
 
 import { createRequire } from 'node:module';
 import { createAgentDeviceClient } from 'agent-device';
-import { ConfigurationError, defineEngine, obj, type EngineAppCheckInfo, type EngineAppDeclaration, type EngineHandle, type EngineIsolation } from '@e2e-dev/core/engine';
+import { ConfigurationError, defineEngine, obj, type Engine, type EngineAppCheckInfo, type EngineAppDeclaration, type EngineHandle, type EngineIsolation } from '@e2e-dev/core/engine';
 import { createDeviceFixture } from './device.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
 import { assertLaunchArgumentsFor } from './launch-arguments.ts';
@@ -27,9 +27,42 @@ const surfaces = new WeakMap<EngineHandle, AgentDeviceSurface>();
 export interface MobileEngine<Platform extends string = string, Isolation extends EngineIsolation = EngineIsolation>
   extends EngineHandle<MobileFixtures, Platform, Isolation> {}
 
+type MobileCapabilities = Pick<Engine, 'actions' | 'pointerActions' | 'keyboard' | 'session' | 'artifacts' | 'grantsAllPermissions' | 'launchArgumentValues'>;
+
+function platformCapabilities(surface: AgentDeviceSurface): MobileCapabilities {
+  const session: NonNullable<Engine['session']> = { restart: (operation) => surface.restart(operation) };
+  const artifacts: NonNullable<Engine['artifacts']> = {
+    screenshot: (label, operation) => surface.screenshot(label, operation, surface.inputBudget('screenshot', operation)),
+  };
+  if (surface.options.platform === 'harmonyos') {
+    return { actions: ['tap'], pointerActions: ['tap'], session, artifacts };
+  }
+  return {
+    actions: DEVICE_ACTIONS,
+    pointerActions: DEVICE_POINTER_ACTIONS,
+    grantsAllPermissions: true,
+    launchArgumentValues: true,
+    keyboard: {
+      type: (text, options, operation) => surface.typeText(text, options, operation, surface.inputBudget('type', operation)),
+      press: (key, operation) => surface.pressFocusedKey(key, operation, surface.inputBudget('press', operation)),
+      dismiss: (operation) => surface.dismissKeyboard(operation.signal, surface.inputBudget('keyboard dismiss', operation)),
+    },
+    session: {
+      ...session,
+      back: (operation) => surface.back(operation, surface.inputBudget('back', operation)),
+      reset: (operation) => surface.reset(operation),
+      openLink: async (url, operation) => surface.openLink(linkTarget(url), undefined, operation.signal, surface.inputBudget('open link', operation)),
+    },
+    artifacts: {
+      ...artifacts,
+      startVideo: (operation) => surface.startVideo(operation),
+      stopVideo: (operation) => surface.stopVideo(operation),
+    },
+  };
+}
+
 /** Assembles the manifest for one surface. Exported for tests that script the client. */
 export function buildEngine<Platform extends MobilePlatform>(surface: AgentDeviceSurface<Platform>): MobileEngine<Platform, 'worker'> {
-  const harmony = surface.options.platform === 'harmonyos';
   const handle = defineEngine<MobileFixtures, Platform, 'worker'>({
     name: 'mobile',
     version: ownVersion(),
@@ -38,9 +71,7 @@ export function buildEngine<Platform extends MobilePlatform>(surface: AgentDevic
     ...(surface.pool.size === undefined ? {} : { workers: surface.pool.size }),
     // `e2e run --device` names the device `prepare` binds; see DevicePool.prepare.
     ...(surface.pool.selectsDevice ? { selectsDevice: true } : {}),
-    // `app.permissions: 'all'` is one agent-device `all` grant; see AgentDeviceSurface.presetPermissions.
-    grantsAllPermissions: !harmony,
-    launchArgumentValues: !harmony,
+    ...platformCapabilities(surface),
     prepare: (info) => surface.pool.prepare(info),
     finish: (info) => surface.pool.finish(info),
     doctor: (info) => surface.doctor(info),
@@ -54,34 +85,8 @@ export function buildEngine<Platform extends MobilePlatform>(surface: AgentDevic
     locate: (expression, operation) => surface.locate(expression, operation, surface.inputBudget('locate', operation)),
     viewportIntersection: (ref, operation) => surface.viewportIntersection(ref, operation, surface.inputBudget('viewport intersection', operation)),
     perform: (ref, action, operation) => surface.perform(ref, action, operation, surface.inputBudget(action.kind, operation)),
-    actions: harmony ? ['tap'] : DEVICE_ACTIONS,
     performAt: (point, action, operation) => surface.performAt(point, action, operation, surface.inputBudget(action.kind, operation)),
-    pointerActions: harmony ? ['tap'] : DEVICE_POINTER_ACTIONS,
-    ...(!harmony && { keyboard: {
-      type: (text, keyboardOptions, operation) => surface.typeText(text, keyboardOptions, operation, surface.inputBudget('type', operation)),
-      press: (key, operation) => surface.pressFocusedKey(key, operation, surface.inputBudget('press', operation)),
-      dismiss: (operation) => surface.dismissKeyboard(operation.signal, surface.inputBudget('keyboard dismiss', operation)),
-    } }),
     validateApp: (app, info) => validateApp(app, info, surface.options.platform),
-    // No `open`: a device app has no URL to open, so the runner serves
-    // `app.open()` with `restart`, the fresh launch of the pinned app, which
-    // is also the device's "recreate the context".
-    session: {
-      restart: (operation) => surface.restart(operation),
-      ...(!harmony && {
-        back: (operation) => surface.back(operation, surface.inputBudget('back', operation)),
-        reset: (operation) => surface.reset(operation),
-        openLink: async (url, operation) =>
-          await surface.openLink(linkTarget(url), undefined, operation.signal, surface.inputBudget('open link', operation)),
-      }),
-    },
-    artifacts: {
-      screenshot: (label, operation) => surface.screenshot(label, operation, surface.inputBudget('screenshot', operation)),
-      ...(!harmony && {
-        startVideo: (operation) => surface.startVideo(operation),
-        stopVideo: (operation) => surface.stopVideo(operation),
-      }),
-    },
     fixtures: {
       device: (context) => createDeviceFixture(surface, context),
     },

@@ -45,7 +45,7 @@ export async function mobileDoctor(options: MobileOptions, createClient: ClientF
     let binding: Pick<SlotBinding, 'device' | 'deviceId'> | undefined = name === undefined ? undefined : { device: name };
     if (options.platform === 'harmonyos') {
       try {
-        const phone = await harmonyPhone(client, name, session, info.signal);
+        const phone = await harmonyPhone(client, binding, session, info.signal);
         binding = { deviceId: phone.id };
       } catch (cause) {
         if (info.signal.aborted) throw cause;

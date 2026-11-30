@@ -13,20 +13,6 @@ phones connected to your machine. It is built on
 [agent-device](https://github.com/callstack/agent-device). Tests use the
 same `agent`, `screen`, and `expect` APIs as browser tests.
 
-## Local HarmonyOS phone
-
-Connect an unlocked phone and check that DevEco's `hdc list targets` shows its serial. Sign and install the ArkUI app on the phone before running the suite. Add a target to your config:
-
-```ts
-{
-  name: 'harmony-phone',
-  engine: mobile({ platform: 'harmonyos' }),
-  app: { bundleId: 'com.example.e2ecounter' },
-}
-```
-
-With several phones connected, set `device` to one HDC serial or pass `--device <serial>` to the run. Each target uses one worker. The counter example in `packages/mobile/examples/harmonyos` uses `app.open()`, finds an ArkUI button by role and name, taps it and checks the updated text by test ID. The engine also exposes screenshots. HAP installation, video recording, hosted devices and emulator provisioning are outside this target's supported operations.
-
 ## Set up
 
 Install Xcode with an iOS simulator runtime, or the Android SDK with an
@@ -76,7 +62,7 @@ Android:
 }
 ```
 
-A device target needs `bundleId`, `appPath`, or both. The engine installs
+An iOS or Android target needs `bundleId`, `appPath`, or both. The engine installs
 nothing on its own. Call `device.installApp()` once per device, in a
 [worker fixture](/fixtures#share-a-fixture-across-a-worker) with
 [`auto: true`](/fixtures#run-a-fixture-for-every-test). With no path, it
@@ -87,7 +73,7 @@ To run the suite in CI, see [Mobile jobs](/ci#mobile-jobs).
 
 ### Launch arguments and permissions
 
-`app.launchArguments` and `app.permissions` apply to every fresh launch.
+On iOS and Android, `app.launchArguments` and `app.permissions` apply to every fresh launch.
 
 ```ts
 app: {
@@ -573,7 +559,7 @@ Then name the phone in `device` as it is listed:
 mobile({ platform: 'ios', device: 'QA iPhone' })
 ```
 
-Use the name, not the id. The engine reads a `device` string as an id only
+For iOS and Android phones, use the name. On those platforms the engine reads a `device` string as an id only
 for a simulator UDID or an `emulator-<port>` serial. The first device with
 a matching name wins, so give each phone a unique name. Without `device`, a
 paired iPhone or iPad that is reachable (USB or network), or a connected
@@ -629,6 +615,47 @@ with agent-device's message.
 - `--video` on an iPhone is built from screenshots at about 15 frames a
   second, and drops frames.
 </Accordion>
+
+### Local HarmonyOS phone
+
+Connect an unlocked physical phone and confirm its serial with `hdc list targets`.
+Sign and install the ArkUI app first. Configure its bundle name:
+
+```ts title="e2e.config.ts"
+import { mobile } from '@e2e-dev/mobile';
+import type { E2EConfig } from 'e2e';
+
+export default {
+  targets: [{
+    name: 'harmony-phone',
+    engine: mobile({ platform: 'harmonyos' }),
+    app: { bundleId: 'com.example.e2ecounter' },
+  }],
+} satisfies E2EConfig;
+```
+
+With several phones connected, set `device` to the HDC serial or pass
+`--device <serial>` to the run. Each target uses one worker. For a counter
+with a text node identified by `counterValue` and a button labelled “加一”:
+
+```ts
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('increments the ArkUI counter', async ({ app, screen }) => {
+  await app.open();
+  const counter = screen.getByTestId('counterValue');
+  await expect(counter).toHaveText('计数：0');
+  await screen.getByRole('button', '加一').tap();
+  await expect(counter).toHaveText('计数：1');
+  await app.screenshot('counter-after-tap');
+});
+```
+
+The local target supports taps and screenshots. Other device operations may
+return `UNSUPPORTED_CAPABILITY`. The target accepts physical phones only.
+HAP installation, launch arguments, permission presets, video recording,
+emulators and hosted devices are outside its supported scope.
 
 ## Hosted devices
 

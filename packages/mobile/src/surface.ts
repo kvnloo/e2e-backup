@@ -691,7 +691,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         ? undefined
         : { provider, lease, runId: info.runId, targetName: info.targetName, env: info.env };
     if (this.options.platform === 'harmonyos') {
-      const phone = await harmonyPhone(this.client, binding?.deviceId ?? binding?.device, session, info.signal);
+      const phone = await harmonyPhone(this.client, binding, session, info.signal);
       this.device = { deviceId: phone.id };
       this.bound = { session, deviceId: phone.id, deviceName: phone.name };
     } else {
@@ -2046,7 +2046,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    */
   async clearKeychain(signal: AbortSignal): Promise<void> {
     if (this.options.platform !== 'ios') {
-      throw unsupported('device.clearKeychain resets an iOS simulator keychain; Android has none to reset');
+      throw unsupported('device.clearKeychain requires an iOS simulator');
     }
     await this.command(
       'device.clearKeychain',
