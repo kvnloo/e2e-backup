@@ -281,8 +281,8 @@ provider packages, not the runner. `CI` switches CI defaults (topic
 
 `@e2e-dev/mobile` drives iOS simulators, Android emulators, and connected
 phones through [agent-device](https://github.com/callstack/agent-device);
-it needs Xcode with a simulator runtime or the Android SDK with an emulator.
-Run `npx e2e doctor` to check. Name a phone in `device` by the name
+iOS needs Xcode, Android needs the Android SDK, and a local HarmonyOS phone needs HDC.
+Run `npx e2e doctor` to check. Name an iOS or Android phone in `device` by the name
 `npx agent-device devices` lists, not its UDID or serial. On an iPhone,
 device settings (permissions, `clearState`, network, location, appearance,
 biometrics, keychain) and the clipboard are simulator-only.

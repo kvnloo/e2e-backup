@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError, formatPinnedRef } from 'agent-device';
+import { Transformer } from '@napi-rs/image';
 import { decodePng, encodePng } from '../helpers/png.ts';
 import type { EngineFixtureContext, EngineSnapshot, FixtureOperations, LocatorExpression, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
 import { describeEngine } from '@e2e-dev/core/engine';
@@ -121,6 +122,7 @@ describe('local HarmonyOS target', () => {
     for (const app of [{}, { appPath: 'signed.hap' }, { bundleId: 'counter', appPath: 'signed.hap' }]) {
       expect(() => engine.validateApp!(app, info)).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     }
+    // @ts-expect-error JavaScript callers can still supply an invalid pool.
     expect(() => mobile({ platform: 'harmonyos', device: ['HDC-A', 'HDC-B'] })).toThrow(/one local phone/);
   });
 
@@ -137,6 +139,32 @@ describe('local HarmonyOS target', () => {
     await boot(h, 'phone', 0, prepared?.env);
     expect(h.surface.selection()).toEqual({ platform: 'harmonyos', serial: 'HDC-A' });
     expect(h.fake.methods()).toEqual(['devices.list', 'apps.open', 'devices.list']);
+  });
+
+  it('fails when the prepared phone disconnects even if another phone has its serial as a name', async () => {
+    const h = harness({ platform: 'harmonyos', device: phone.id });
+    h.fake.respond('devices.list', () => [phone]);
+    const prepared = await h.prepare(info);
+    h.fake.respond('devices.list', () => [{ ...other, name: phone.id }]);
+    await expect(boot(h, 'phone', 0, prepared?.env)).rejects.toThrow(/No connected HarmonyOS phone matches HDC-A/);
+    expect(h.fake.methods()).toEqual(['devices.list', 'apps.open', 'devices.list']);
+  });
+
+  it('saves HDC JPEG captures as PNG artifacts through the engine', async () => {
+    const h = harness({ platform: 'harmonyos', device: phone.id });
+    h.fake.respond('devices.list', () => [phone]);
+    h.fake.respond('capture.snapshot', () => ({ nodes: [], text: '' }));
+    const jpeg = Transformer.fromRgbaPixels(new Uint8Array(16).fill(255), 2, 2).jpegSync();
+    h.fake.respond('capture.screenshot', (args) => {
+      const file = (args as { path: string }).path;
+      writeFileSync(file, jpeg);
+      return { path: file, logicalWidth: 2, logicalHeight: 2 };
+    });
+    await openAttempt(h);
+    const file = await h.engine.artifacts!.screenshot('counter', operation());
+    const bytes = readFileSync(path.join(artifactsDir, file));
+    expect([...bytes.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect(decodePng(bytes)).toMatchObject({ width: 2, height: 2 });
   });
 
   it('lets --device override the configured serial before opening an app', async () => {
