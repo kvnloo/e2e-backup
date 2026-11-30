@@ -113,6 +113,16 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const stillThere = (element: Element): void => {
     if (!element.isConnected) throw new Error('Node is detached: it is no longer in the document');
   };
+  /**
+   * The file input to give files to, read again right before they are given:
+   * the click that opened a file chooser can run a handler that makes the
+   * input a text one, which would take no files and still fire its events.
+   */
+  const fileInput = (): HTMLInputElement => {
+    const input = live();
+    if (!(input instanceof HTMLInputElement) || input.type !== 'file') throw new Error(`the input no longer takes files: it is ${input instanceof HTMLInputElement ? `a ${input.type} input` : `a <${input.tagName.toLowerCase()}>`}`);
+    return input;
+  };
   /** An input's type as the browser reads it (an unknown type is `text`); another element's type attribute. */
   const typeOf = (target: Element): string => (target instanceof HTMLInputElement ? target.type : (target.getAttribute('type') ?? '').toLowerCase());
   /**
@@ -354,14 +364,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return { ok: true };
     },
     clearFiles() {
-      const input = live();
-      if (!(input instanceof HTMLInputElement) || input.files === null || input.files.length === 0) return;
+      const input = fileInput();
+      if (input.files === null || input.files.length === 0) return;
       input.value = '';
       fire(input);
     },
     setFiles(files) {
-      const input = live();
-      if (!(input instanceof HTMLInputElement)) return;
+      const input = fileInput();
       const transfer = new DataTransfer();
       for (const file of files) transfer.items.add(new File([Uint8Array.from(atob(file.base64), (character) => character.charCodeAt(0))], file.name, { type: file.mimeType }));
       input.files = transfer.files;

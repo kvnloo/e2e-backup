@@ -1165,6 +1165,17 @@ describe('a display: contents wrapper', () => {
   });
 });
 
+/** A surface on an app whose one hidden window shows `page`, with a way to find a node by role and name. */
+async function surfaceOn(page: string): Promise<{ surface: ElectronSurface; windows: Windows; operation: OperationContext; named(role: string, name: string): Promise<SemanticNode> }> {
+  const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
+  await launch();
+  const surface = new ElectronSurface(resolveOptions({}));
+  Object.assign(surface, { app, windowList: windows, dialogs });
+  const operation = { signal: new AbortController().signal, timeoutMs: 3000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+  const named = async (role: string, name: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: role, exact: true }, name: { kind: 'string', value: name, exact: true } } }, operation))[0]!;
+  return { surface, windows, operation, named };
+}
+
 describe('check()', () => {
   it('reads a switch Chromium knows by ElementInternals, a role list, or an upper-case aria-checked', async () => {
     const page = `<body>
@@ -1182,12 +1193,7 @@ describe('check()', () => {
           }
         });
       </script></body>`;
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,' + ${JSON.stringify(encodeURIComponent(page))}));`);
-    await launch();
-    const surface = new ElectronSurface(resolveOptions({}));
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const operation = { signal: new AbortController().signal, timeoutMs: 3000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
-    const named = async (role: string, name: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: role, exact: true }, name: { kind: 'string', value: name, exact: true } } }, operation))[0]!;
+    const { surface, windows, operation, named } = await surfaceOn(page);
     await surface.perform((await named('switch', 'Internal')).ref, { kind: 'check' }, operation);
     expect((await named('switch', 'Internal')).states?.checked).toBe(true);
     await surface.perform((await named('switch', 'Listed')).ref, { kind: 'check' }, operation);
@@ -1195,6 +1201,19 @@ describe('check()', () => {
     // Already checked: nothing is clicked.
     await surface.perform((await named('checkbox', 'Upper')).ref, { kind: 'check' }, operation);
     expect(await windows.require().page.title()).not.toBe('clicked');
+  });
+});
+
+describe('setInputFiles', () => {
+  const note = { kind: 'setInputFilePayloads', files: [{ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') }] } as const;
+
+  it('fails through a file chooser whose click handler made its input a text one, and fires no change', async () => {
+    const page = `<body>
+      <input id="picker" type="file" style="display:none" onchange="document.title = 'changed'">
+      <button onclick="const picker = document.getElementById('picker'); picker.click(); picker.type = 'text'">Pick</button></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
+    await expect(surface.perform((await named('button', 'Pick')).ref, note, operation)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', message: expect.stringMatching(/no longer takes files/) });
+    expect(await windows.require().page.title()).not.toBe('changed');
   });
 });
 

@@ -195,6 +195,17 @@ describe('nodeOp', () => {
     expect(await run(await element('#editor'), 'selectContents')).toBe(false);
   });
 
+  it('refuses to set files on an input that no longer takes them', async () => {
+    const files = [{ name: 'note.txt', mimeType: 'text/plain', base64: btoa('note') }];
+    await window.setContent(`<input id="changed" type="file" onchange="document.title = 'changed'">`);
+    const changed = await element('#changed');
+    await window.inPage(() => {
+      (document.querySelector('#changed') as HTMLInputElement).type = 'text';
+    });
+    await expect(run(changed, 'setFiles', files)).rejects.toThrow(/no longer takes files/);
+    expect(await window.inPage(() => document.title)).not.toBe('changed');
+  });
+
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
     await window.setContent(`<div id="open"></div><div id="closed"></div>`);
     await window.inPage(() => {
