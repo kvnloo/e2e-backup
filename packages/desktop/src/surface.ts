@@ -1303,7 +1303,9 @@ export class DesktopSurface {
     const combo = toCombo(key);
     const window = await this.ownWindow(operation);
     if (window === undefined && (this.pid === undefined || !(await this.running(this.pid)))) throw invalidState('the app is not running; open it with app.open()');
-    // Most apps run on with their last window closed: a key goes to a window, so none can be sent.
+    // Most apps run on with their last window closed: a key goes to a window, so none can be sent. A locked screen lists
+    // none of the windows it hides, so it is no proof of that.
+    if (window === undefined) this.unlessLocked();
     if (window === undefined) throw notActionable(`${this.appName ?? 'the app'} runs but has no window, so no key can reach it; nothing was sent`);
     await this.sendKey(combo, window.id, `press ${key}`, operation);
     // As after every other agent action: the app reacts to the key before the agent reads the screen again.
@@ -1348,6 +1350,7 @@ export class DesktopSurface {
     if (attempt === undefined) throw invalidState('screenshot outside an attempt');
     const screen = await this.capture(operation);
     if (screen === undefined && (this.pid === undefined || !(await this.running(this.pid)))) throw invalidState('the app has no window to capture; open it with app.open()');
+    if (screen === undefined) this.unlessLocked();
     if (screen === undefined) throw notActionable(`${this.appName ?? 'the app'} runs but has no window to capture`);
     const { pixels } = await this.pixelsFor(screen, operation);
     attempt.screenshots += 1;
