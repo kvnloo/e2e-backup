@@ -7,6 +7,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { extracted, fakeCalls, installFakeModel, judgment } from '../helpers/fake-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { resultByTitle, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
@@ -87,7 +88,26 @@ test('extract hands the model its instruction in NFC', async ({ app, agent }) =>
   await app.open();
   await agent.extract('the nai\\u0308ve counter', { schema: ${SCHEMA} });
 });
+
+test('assert hands a custom executor its instruction in NFC', async ({ app, agent }) => {
+  await app.open();
+  await agent.assert('the cafe\\u0301 heading', { agent: 'recorder' });
+});
+
+test('assert takes 8 KiB after NFC written longer', async ({ app, agent }) => {
+  await app.open();
+  await agent.assert('e\\u0301'.repeat(4096));
+});
 `;
+
+const recorded: string[] = [];
+const recorder: StepExecutor = {
+  name: 'recorder',
+  async runStep(context) {
+    recorded.push(context.step.instruction);
+    return { status: 'passed', summary: 'recorded' };
+  },
+};
 
 describe('judgment instructions', () => {
   let app: FixtureApp;
@@ -104,7 +124,11 @@ describe('judgment instructions', () => {
       { 'tests/instruction.e2e.ts': SUITE },
       {
         appUrl: app.url,
-        config: { tests: 'tests/**/*.e2e.ts', agents: { default: { model: judge, judge } }, secrets: { probe: SECRET, tail: TAIL } },
+        config: {
+          tests: 'tests/**/*.e2e.ts',
+          agents: { default: { model: judge, judge }, recorder: { executor: recorder } },
+          secrets: { probe: SECRET, tail: TAIL },
+        },
       },
     );
     outcome = result.outcome;
@@ -129,6 +153,7 @@ describe('judgment instructions', () => {
       'assert hands the judge its instruction in NFC',
       'waitFor hands the judge its condition in NFC',
       'extract hands the model its instruction in NFC',
+      'assert takes 8 KiB after NFC written longer',
     ]) {
       expect(resultByTitle(outcome, title).status).toBe('passed');
     }
@@ -142,7 +167,13 @@ describe('judgment instructions', () => {
       'the café heading is visible',
       'the crème banner is visible',
       'the naïve counter',
+      'é'.repeat(4096),
     ]);
+  });
+
+  it('hands a custom executor the assertion in NFC', () => {
+    expect(resultByTitle(outcome, 'assert hands a custom executor its instruction in NFC').status).toBe('passed');
+    expect(recorded).toStrictEqual(['the café heading']);
   });
 
   it('keeps a secret out of the model input and the report however NFC changes it', () => {
