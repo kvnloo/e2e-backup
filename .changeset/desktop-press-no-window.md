@@ -2,4 +2,4 @@
 '@e2e-dev/desktop': patch
 ---
 
-`desktop.keyboard.press()` and a screenshot on an app that runs on with its last window closed now fail with `ACTION_FAILED` saying the app has no window, instead of `APP_NOT_OPEN` telling you to open an app that is still running.
+On an app that runs on with no window, `desktop.keyboard.press()` and a screenshot now fail with `ACTION_FAILED` saying the app runs but has no window. A key, typing, a point action, or a screenshot sent to a window that closed while the app runs now fails with `ACTION_FAILED` too. Before, all of them failed with `APP_NOT_OPEN`, telling you to open an app that was still running.
