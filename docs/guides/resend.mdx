@@ -112,7 +112,9 @@ Here we check `error` after each Resend call because we get `{ data, error }`
 back instead of a thrown error.
 
 To test how our app handles a bounce or a spam report, we can sign up with
-`bounced+<id>@resend.dev` or `complained+<id>@resend.dev` instead.
+`bounced+<id>@resend.dev` or `complained+<id>@resend.dev` instead. Then we
+expect `last_event` to be `'bounced'` or `'complained'` instead of
+`'delivered'`.
 
 <Note>
   Before we verify a domain, our app can still send to these test addresses from
@@ -124,7 +126,9 @@ To test how our app handles a bounce or a spam report, we can sign up with
 If we want to test an email as a recipient sees it, we can send it to an
 address on our team's `<id>.resend.app` domain or another domain that
 [receives email through Resend](https://resend.com/docs/dashboard/receiving/introduction).
-Then we wait for it to arrive and read it with `emails.receiving`:
+Our app needs to send from its verified domain here, since
+`onboarding@resend.dev` only sends to the test addresses. Then we wait for the
+email to arrive and read it with `emails.receiving`:
 
 ```ts
 const address = `${randomUUID()}@<id>.resend.app`;
@@ -144,6 +148,8 @@ await expect(async () => {
 const { data: email, error } = await resend.emails.receiving.get(id);
 
 expect(error).toBeNull();
+expect(email?.subject).toMatch(/welcome/i);
+expect(email?.html).toContain('Confirm your email');
 ```
 
 ## Limits
@@ -153,9 +159,9 @@ expect(error).toBeNull();
   other emails don't push our test email off the first page.
 - All API keys on our team share Resend's
   [rate limit](https://resend.com/docs/api-reference/rate-limit), including
-  the key our app uses. While a test waits for an email, e2e polls about once
-  a second, so our app can hit `429` when sending if we run many email tests
-  in parallel. If that happens, we can lower `workers` or run fewer email
+  the key our app uses. While a test waits for an email, `toPass()` retries
+  about four times in the first second and then once a second, so our app can
+  hit `429` when sending if we run many email tests in parallel. If that happens, we can lower `workers` or run fewer email
   tests.
 - Both test emails and received emails count toward our Resend quota.
 

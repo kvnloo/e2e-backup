@@ -42,10 +42,9 @@ const server = createServer(async (request, response) => {
         subject: 'Welcome to Acme',
         html: '<p>Confirm your email to finish signing up.</p>',
       }),
-    }).then(
-      async (sent) => (sent.ok ? undefined : `Resend refused the email with ${sent.status}: ${await sent.text()}`),
-      (error) => `The request to Resend failed: ${error.message}`,
-    );
+    })
+      .then(async (sent) => (sent.ok ? undefined : `Resend refused the email with ${sent.status}: ${await sent.text()}`))
+      .catch((error) => `The request to Resend failed: ${error.message}`);
 
     if (reason !== undefined) {
       console.error(reason);
