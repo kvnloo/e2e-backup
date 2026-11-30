@@ -27,7 +27,7 @@ import { ConfigurationError } from '../internal/errors.ts';
 import { withAbort, withTimeout } from '../internal/time.ts';
 import type { ActionHook, ActOptions, AssertOptions, BeforeActionHook, ActResult, AgentErrorCode, JsonValue, ModelInstance, Secret, VisionMode } from '../types.ts';
 import { AgentError, CATEGORY_BY_CODE, toAgentError } from './error.ts';
-import { redactParams, validateActOptions, validateInstruction, validateParams, validateVerdict } from './act-validation.ts';
+import { redactParams, validateActOptions, prepareInstruction, validateParams, validateVerdict } from './act-validation.ts';
 import { resolveBoundedBudget, resolveTimeout } from './call-options.ts';
 import { RUNTIME_CODES, type ExecutorPixels, type StepExecutorContext, type StepVerdict } from './executor.ts';
 import type { AgentContext, AgentSelection } from './invocation.ts';
@@ -84,7 +84,7 @@ export async function runActStep(
   options: ActOptions | undefined,
   extraArguments = 0,
 ): Promise<ActResult> {
-  const normalized = validateInstruction(instruction, 'agent.act', runtime.redact);
+  const normalized = prepareInstruction(instruction, 'agent.act', runtime.redact);
   validateActOptions(options, extraArguments);
   const { projected, secrets, templates } = validateParams(options?.params, 'agent.act');
   return dispatchAgentStep(runtime, {
@@ -111,8 +111,8 @@ export async function runActStep(
  * single-judgment tier remains the default-path implementation. `screenshot`
  * is harness evidence taken after the verdict, so it is honored here as on
  * the default path; `vision` is what the executor's model sees, so it reaches
- * only an executor that declares `vision: true`. `assertion` is the NFC
- * instruction `agent.assert` has already validated.
+ * only an executor that declares `vision: true`. `assertion` is the bounded,
+ * redacted NFC instruction `agent.assert` has already prepared.
  */
 export async function runAssertStep(
   runtime: AgentContext,

@@ -30,7 +30,7 @@ const MAX_PARAMS_DEPTH = 32;
  * Provider keys are read again first, as a step does, so one a hook or the
  * test set since the session opened is redacted here too.
  */
-export function validateInstruction(instruction: string, api: string, redact: (text: string) => string): string {
+export function prepareInstruction(instruction: string, api: string, redact: (text: string) => string): string {
   if (typeof instruction !== 'string' || instruction.trim() === '') {
     throw new TestError('INVALID_ARGUMENT', `${api} requires a non-empty instruction`);
   }

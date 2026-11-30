@@ -16,7 +16,7 @@ import { describeIssue, requireStandardSchema } from '../internal/standard-schem
 import { sleep } from '../internal/time.ts';
 import type { StepRunOptions } from '../run/steps.ts';
 import type { Agent, AgentParams, ExtractOptions, JsonValue, StandardSchemaV1, VisionMode } from '../types.ts';
-import { redactParams, validateInstruction, validateParams } from './act-validation.ts';
+import { redactParams, prepareInstruction, validateParams } from './act-validation.ts';
 import { AgentError, isAgentError, toAgentError } from './error.ts';
 import { isUnservedModelError, unservedModelError } from './model/sdk.ts';
 import { resolveBoundedBudget, resolveTimeout } from './call-options.ts';
@@ -242,7 +242,7 @@ export function createAgentFixture(runtime: AgentContext): Agent {
     act: (instruction, options, ...legacy: readonly unknown[]) =>
       runActStep(runtime, instruction, options, legacy.length),
     waitFor(rawCondition, options) {
-      const condition = validateInstruction(rawCondition, 'agent.waitFor', runtime.redact);
+      const condition = prepareInstruction(rawCondition, 'agent.waitFor', runtime.redact);
       rejectUnknownOptions('agent.waitFor', options, WAIT_FOR_KEYS);
       const params = judgmentParams(options?.params, 'agent.waitFor');
       const intervalMs = validateInterval(options?.interval);
@@ -282,10 +282,10 @@ export function createAgentFixture(runtime: AgentContext): Agent {
       );
     },
 
-    extract: (instruction, options) => extractData(validateInstruction(instruction, 'agent.extract', runtime.redact), options),
+    extract: (instruction, options) => extractData(prepareInstruction(instruction, 'agent.extract', runtime.redact), options),
 
     assert(rawAssertion, options) {
-      const assertion = validateInstruction(rawAssertion, 'agent.assert', runtime.redact);
+      const assertion = prepareInstruction(rawAssertion, 'agent.assert', runtime.redact);
       rejectUnknownOptions('agent.assert', options, ASSERT_KEYS);
       if (options?.explore !== undefined && typeof options.explore !== 'boolean') {
         throw new TestError('INVALID_ARGUMENT', 'explore must be a boolean');
