@@ -183,6 +183,11 @@ describe('nodeOp', () => {
     await expect(run(await element('#part'), 'selectContents')).rejects.toThrow(/Node is detached/);
   });
 
+  it('refuses an element inside an editing host that says it is read-only', async () => {
+    await window.setContent(`<div contenteditable aria-readonly="true">Keep <span id="part">original</span></div>`);
+    expect(await run(await element('#part'), 'checkEditable')).toEqual({ ok: false, reason: 'it is read-only' });
+  });
+
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
     await window.setContent(`<div id="open"></div><div id="closed"></div>`);
     await window.inPage(() => {

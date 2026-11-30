@@ -103,6 +103,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (element.matches(FOLLOW_LABEL_STOPS) || (element instanceof HTMLElement && element.isContentEditable)) return element;
     return element.closest('label')?.control ?? element;
   };
+  /** The editing host an element in a contenteditable sits in, which takes focus for it: the element itself otherwise. */
+  const editingHost = (target: Element): Element => {
+    let host = target;
+    if (target instanceof HTMLElement && target.isContentEditable) while (host.parentElement?.isContentEditable === true) host = host.parentElement;
+    return host;
+  };
   /** Fails as `live` does for an element a handler took out of the document while the action ran. */
   const stillThere = (element: Element): void => {
     if (!element.isConnected) throw new Error('Node is detached: it is no longer in the document');
@@ -251,8 +257,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (field === undefined && !(element instanceof HTMLElement && element.isContentEditable)) return { ok: false, reason: 'it is not a text field' };
       if (isDisabled(element)) return { ok: false, reason: 'it is disabled' };
       if (isInert(element)) return { ok: false, reason: 'it is inert (a modal or the app blocks it)' };
-      // An editing host says so itself: it has no readOnly of its own.
-      if (field?.readOnly === true || (field === undefined && element.getAttribute('aria-readonly')?.toLowerCase() === 'true')) return { ok: false, reason: 'it is read-only' };
+      // An editing host says so itself: it has no readOnly of its own. An element inside one is as read-only as its host.
+      const readOnly = (at: Element): boolean => at.getAttribute('aria-readonly')?.toLowerCase() === 'true';
+      if (field?.readOnly === true || (field === undefined && (readOnly(element) || readOnly(editingHost(element))))) return { ok: false, reason: 'it is read-only' };
       // A value can be set on a field no user reaches; typing into one would fail on its own.
       if (!element.checkVisibility({ visibilityProperty: true })) return { ok: false, reason: 'it is not visible' };
       return { ok: true };
@@ -284,8 +291,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     selectContents() {
       const target = labelled();
       // An element inside an editing host takes no focus of its own: the host does, and the target's contents are selected in it.
-      let host = target;
-      if (target instanceof HTMLElement && target.isContentEditable) while (host.parentElement?.isContentEditable === true) host = host.parentElement;
+      const host = editingHost(target);
       if (host instanceof HTMLElement) host.focus();
       if (!holdsFocus(host)) return false;
       // A focus handler that replaced the element leaves nothing of it to select: the host's own selection would be edited.
