@@ -42,6 +42,14 @@ export interface NodeOps {
   setValue(value: string): Readiness | null;
   /** Focuses the element and selects its whole content; false when the app moved focus away. */
   selectContents(): boolean;
+  /**
+   * The element a field action on the node works on: the node, or the
+   * control of the label it is the text of. Returned as an object, never by
+   * value: `DevTools.followLabel` reads its backend id.
+   */
+  followLabel(): Element;
+  /** Not disabled, whether or not it shows: the control a label names can be hidden while the label draws it. */
+  checkControlEnabled(): Readiness;
   /** A checkbox's or radio's checked state, or `aria-checked` on a role that has one; null when it has none (a toggle button's `aria-pressed` is not a checked state, as on the web). */
   readChecked(): boolean | null;
   /** A `<select>` that is enabled and holds the option, enabled. */
@@ -320,8 +328,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       selection?.addRange(range);
       return true;
     },
+    followLabel() {
+      return labelled();
+    },
+    checkControlEnabled() {
+      return isDisabled(live()) ? { ok: false, reason: 'the control its label names is disabled' } : { ok: true };
+    },
     readChecked() {
-      const target = labelled();
+      const target = live();
       if (target instanceof HTMLInputElement && (target.type === 'checkbox' || target.type === 'radio')) return target.checked;
       // A role list names the role first and a fallback after it; ARIA's values are read in any case.
       if (!CHECKED_ROLES.has(target.getAttribute('role')?.trim().split(/\s+/)[0]?.toLowerCase() ?? '')) return null;
@@ -378,7 +392,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       fire(input);
     },
     isNativeRadio() {
-      const target = labelled();
+      const target = live();
       return target instanceof HTMLInputElement && target.type === 'radio';
     },
     isFileInput() {

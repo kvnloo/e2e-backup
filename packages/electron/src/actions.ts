@@ -230,14 +230,20 @@ async function readChecked(step: Step): Promise<boolean | null> {
 }
 
 async function setChecked(step: Step, want: boolean): Promise<void> {
-  const { devtools, window, backendNodeId } = step;
+  const { devtools, window } = step;
   const kind = want ? 'check' : 'uncheck';
-  const now = await readChecked(step);
+  // The text of a label acts on the control the label names, as on the web: the control is the one whose state is read
+  // and that must be enabled, and the label is only what is clicked. A label that replaces itself on the click leaves
+  // the control to read.
+  const control: Step = { ...step, backendNodeId: await devtools.followLabel(window.page, step.backendNodeId) };
+  const now = await readChecked(control);
   if (now === null) throw notActionable(`the element has no checked state to ${kind}: it is no checkbox, radio, or switch`);
   if (now === want) return;
   // A click on a checked native radio leaves it checked: only another radio of its group clears it. A custom radio
   // clears if its app says so, which the read after the click finds out.
-  if (!want && (await devtools.callOn(window.page, backendNodeId, 'isNativeRadio'))) throw notActionable('uncheck cannot clear a radio button; select another radio in its group');
+  if (!want && (await devtools.callOn(window.page, control.backendNodeId, 'isNativeRadio'))) throw notActionable('uncheck cannot clear a radio button; select another radio in its group');
+  // An enabled label still toggles a control marked aria-disabled: the control is waited on to be enabled, as the node clicked is.
+  if (control.backendNodeId !== step.backendNodeId) await waitReady(control, 'checkControlEnabled');
   await click(step.budget, window, await actionablePoint(step, true), {});
   // A custom widget can set its state in a later task: the state is polled until the deadline, as the checks before the click are.
   let read = false;
@@ -248,7 +254,7 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
     evaluate: async () => {
       let state: boolean | null;
       try {
-        state = await readChecked(step);
+        state = await readChecked(control);
       } catch (cause) {
         // The app answered the click by replacing the control (a "Saved" in its place): the click did its work. One
         // that goes away after it was read unchanged did not take it.

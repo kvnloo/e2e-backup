@@ -1202,6 +1202,23 @@ describe('check()', () => {
     await surface.perform((await named('checkbox', 'Upper')).ref, { kind: 'check' }, operation);
     expect(await windows.require().page.title()).not.toBe('clicked');
   });
+
+  it('checks the control a label\'s text names, waits on that control to be enabled, and reads it after the click', async () => {
+    const page = `<body>
+      <label><input type="checkbox">Plain</label>
+      <label><input type="checkbox" aria-disabled="true">Locked</label>
+      <input type="checkbox" id="kept"><label for="kept" onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))">Kept</label></body>`;
+    const { surface, operation, named } = await surfaceOn(page);
+    const text = async (value: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact: true } } }, operation))[0]!;
+    await surface.perform((await text('Plain')).ref, { kind: 'check' }, operation);
+    expect((await named('checkbox', 'Plain')).states?.checked).toBe(true);
+    // The label is enabled; the checkbox it names is not, and a click on the label would toggle it.
+    await expect(surface.perform((await text('Locked')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/the control its label names is disabled/) });
+    expect((await named('checkbox', 'Locked')).states?.checked).not.toBe(true);
+    // The label cancels the click and puts a copy of itself in its place: the checkbox it names is still unchecked.
+    await expect(surface.perform((await text('Kept')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it/) });
+    expect((await named('checkbox', 'Kept')).states?.checked).not.toBe(true);
+  });
 });
 
 describe('setInputFiles', () => {
