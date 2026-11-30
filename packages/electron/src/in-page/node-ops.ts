@@ -293,9 +293,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // An element inside an editing host takes no focus of its own: the host does, and the target's contents are selected in it.
       const host = editingHost(target);
       if (host instanceof HTMLElement) host.focus();
-      if (!holdsFocus(host)) return false;
-      // A focus handler that replaced the element leaves nothing of it to select: the host's own selection would be edited.
+      // A focus handler that replaced the element, or its whole host, leaves nothing of it to select: the focus already
+      // reached the app, so the action fails as detached, not as focus lost. A host still there that handed focus on is
+      // focus lost.
       stillThere(target);
+      if (!holdsFocus(host)) return false;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         target.select();
         return true;

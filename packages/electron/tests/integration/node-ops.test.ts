@@ -188,6 +188,13 @@ describe('nodeOp', () => {
     expect(await run(await element('#part'), 'checkEditable')).toEqual({ ok: false, reason: 'it is read-only' });
   });
 
+  it('fails as detached when the focus handler replaced the editing host, and as lost focus when the host hands focus on', async () => {
+    await window.setContent(`<div id="editor" contenteditable onfocus="this.replaceWith(Object.assign(document.createElement('div'), { contentEditable: 'true', textContent: 'Replaced' }))">Old</div>`);
+    await expect(run(await element('#editor'), 'selectContents')).rejects.toThrow(/Node is detached/);
+    await window.setContent(`<div id="editor" contenteditable onfocus="document.getElementById('other').focus()">Old</div><input id="other">`);
+    expect(await run(await element('#editor'), 'selectContents')).toBe(false);
+  });
+
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
     await window.setContent(`<div id="open"></div><div id="closed"></div>`);
     await window.inPage(() => {
