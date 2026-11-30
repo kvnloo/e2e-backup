@@ -30,6 +30,7 @@ export interface MobileEngine<Platform extends string = string, Isolation extend
 type MobileCapabilities = Pick<Engine, 'actions' | 'pointerActions' | 'keyboard' | 'session' | 'artifacts' | 'grantsAllPermissions' | 'launchArgumentValues'>;
 
 function platformCapabilities(surface: AgentDeviceSurface): MobileCapabilities {
+  // The runner serves app.open() by restarting the pinned app.
   const session: NonNullable<Engine['session']> = { restart: (operation) => surface.restart(operation) };
   const artifacts: NonNullable<Engine['artifacts']> = {
     screenshot: (label, operation) => surface.screenshot(label, operation, surface.inputBudget('screenshot', operation)),
