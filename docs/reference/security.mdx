@@ -305,8 +305,10 @@ Redaction matches strings. These pass through:
 - a value encoded as a whole, such as a hash, or base64 outside a text
   [download](#downloads) and a test filter's `redact`,
 - a value in another Unicode normalization form, such as decomposed accents
-  where the secret has composed ones, except in an agent instruction, which
-  is matched again once normalized to NFC,
+  where the secret has composed ones. An agent instruction is matched again
+  once normalized to NFC, so there a secret stored composed is still matched
+  when the test writes it decomposed, while a secret stored decomposed still
+  passes through when the test writes it composed,
 - text that drops the whitespace inside the value. Text that widens it passes
   through too, except on the observed screen, where a field whose collapsed
   form holds the value stays collapsed and masked,
