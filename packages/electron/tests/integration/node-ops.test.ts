@@ -206,6 +206,20 @@ describe('nodeOp', () => {
     expect(await window.inPage(() => document.title)).not.toBe('changed');
   });
 
+  it('sets files on an input outside the document, as a chooser an app made and never placed reports', async () => {
+    const files = [{ name: 'note.txt', mimeType: 'text/plain', base64: btoa('note') }];
+    await window.setContent(`<input id="off" type="file">`);
+    const off = await element('#off');
+    await window.inPage(() => {
+      const input = document.querySelector('#off') as HTMLInputElement;
+      Object.assign(globalThis, { offInput: input });
+      input.addEventListener('change', () => (document.title = 'off changed'));
+      input.remove();
+    });
+    await run(off, 'setFiles', files);
+    expect(await window.inPage(() => [((globalThis as unknown as { offInput: HTMLInputElement }).offInput.files?.[0])?.name, document.title])).toEqual(['note.txt', 'off changed']);
+  });
+
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
     await window.setContent(`<div id="open"></div><div id="closed"></div>`);
     await window.inPage(() => {

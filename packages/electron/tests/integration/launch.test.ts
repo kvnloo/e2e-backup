@@ -1215,6 +1215,13 @@ describe('setInputFiles', () => {
     await expect(surface.perform((await named('button', 'Pick')).ref, note, operation)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', message: expect.stringMatching(/no longer takes files/) });
     expect(await windows.require().page.title()).not.toBe('changed');
   });
+
+  it('gives the files to a file chooser\'s input the app never put in the document', async () => {
+    const page = `<body><button onclick="const picker = document.createElement('input'); picker.type = 'file'; picker.onchange = () => { document.title = picker.files[0].name + ' ' + picker.files[0].type; }; picker.click()">Pick</button></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
+    await surface.perform((await named('button', 'Pick')).ref, note, operation);
+    expect(await windows.require().page.title()).toBe('note.txt text/plain');
+  });
 });
 
 describe('pixels', () => {

@@ -117,11 +117,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
    * The file input to give files to, read again right before they are given:
    * the click that opened a file chooser can run a handler that makes the
    * input a text one, which would take no files and still fire its events.
+   * It need not be in the document: a chooser's input can be one the app
+   * made and clicked without placing it, as DOM.setFileInputFiles allows.
    */
   const fileInput = (): HTMLInputElement => {
-    const input = live();
-    if (!(input instanceof HTMLInputElement) || input.type !== 'file') throw new Error(`the input no longer takes files: it is ${input instanceof HTMLInputElement ? `a ${input.type} input` : `a <${input.tagName.toLowerCase()}>`}`);
-    return input;
+    if (owner instanceof HTMLInputElement && owner.type === 'file') return owner;
+    throw new Error(`the input no longer takes files: it is ${owner instanceof HTMLInputElement ? `a ${owner.type} input` : owner === null ? 'no element' : `a <${owner.tagName.toLowerCase()}>`}`);
   };
   /** An input's type as the browser reads it (an unknown type is `text`); another element's type attribute. */
   const typeOf = (target: Element): string => (target instanceof HTMLInputElement ? target.type : (target.getAttribute('type') ?? '').toLowerCase());
