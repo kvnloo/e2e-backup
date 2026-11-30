@@ -614,10 +614,11 @@ type LaunchArguments = readonly string[] | Readonly<Record<string, LaunchArgumen
 ```
 
 - Um valor de objeto é uma string, um número finito com magnitude abaixo de
-  2^53, um booleano ou uma lista de strings. Um nome não tem hífen no início,
-  espaço em branco nem caracteres de controle, e nada contém um caractere
-  NUL. Um valor lido do ambiente pode ser `undefined`: essa entrada fica de
-  fora.
+  2^53, um booleano ou uma lista de strings. Um nome não tem hífen no início
+  nem caracteres de controle. Espaços dentro de um nome são aceitos, como em
+  `'NSSplitView Subview Frames Main'`; um espaço em uma das pontas e qualquer
+  outro espaço em branco não são aceitos. Nada contém um caractere NUL. Um
+  valor lido do ambiente pode ser `undefined`: essa entrada fica de fora.
 - A tabela em
   [Argumentos de inicialização e permissões](/reference/mobile#launch-arguments-and-permissions)
   mostra cada tipo de valor no iOS e no Android.
@@ -626,7 +627,7 @@ type LaunchArguments = readonly string[] | Readonly<Record<string, LaunchArgumen
 
 | Lança | Quando |
 | --- | --- |
-| `INVALID_CONFIG` | Um item da lista que não é string. Um objeto com um nome vazio, um nome com espaço em branco ou caractere de controle, um valor de outro tipo, um número além de 2^53 - 1 em magnitude, ou um caractere NUL em qualquer lugar. A engine acrescenta regras próprias: veja [a referência mobile](/reference/mobile#launch-arguments-and-permissions). |
+| `INVALID_CONFIG` | Um item da lista que não é string. Um objeto com um nome vazio, um nome com caractere de controle, com um espaço em uma das pontas ou com espaço em branco que não seja um espaço, um valor de outro tipo, um número além de 2^53 - 1 em magnitude, ou um caractere NUL em qualquer lugar. A engine acrescenta regras próprias: veja [a referência mobile](/reference/mobile#launch-arguments-and-permissions). |
 
 #### `permissions`
 
@@ -1098,7 +1099,7 @@ resolvem todos para `off`, ou para um modo de nova tentativa com
 | --- | --- |
 | Engine de navegador, screencast do Playwright | `video/video.webm`, um segmento por página que a tentativa mostrou, os seguintes como `video/video-part<n>.webm`. [`web({ screencast })`](/reference/web#options) define o tamanho e a qualidade dos quadros |
 | Engine mobile, agent-device | `video/video.mp4` |
-| A gravação do próprio provedor ([`BrowserProvider.record`](/browser#recording-on-the-provider), [`DeviceProvider.record`](/mobile#hosted-devices)) | o arquivo que o provedor escreveu, como `video/<file>`: o do Kernel é `video/replay.mp4`. Ou um link para uma gravação que o serviço mantém, registrado com `url` no lugar de `path`; o runner nunca baixa essa gravação |
+| A gravação do próprio provedor ([`BrowserProvider.record`](/reference/web), [`DeviceProvider.record`](/mobile#hosted-devices)) | o arquivo que o provedor escreveu, como `video/<file>`: o do Kernel é `video/replay.mp4`. Ou um link para uma gravação que o serviço mantém, registrado com `url` no lugar de `path`; o runner nunca baixa essa gravação |
 
 - Cada segmento traz `startedAt`, então `step.startedAt - artifact.startedAt`
   é o deslocamento de um passo dentro dele.
@@ -1268,8 +1269,8 @@ house: { executor: houseBrain, model: gateway('openai/gpt-6-luna-fast'), maxMode
 ```
 
 - `model`, `judge`, `context` e os orçamentos continuam valendo; os
-  julgamentos precisam de um modelo. [`system`](#system) e [`tools`](#tools)
-  ao lado dele são `INVALID_CONFIG`.
+  julgamentos precisam de um modelo, a menos que o executor tenha `answer`.
+  [`system`](#system) e [`tools`](#tools) ao lado dele são `INVALID_CONFIG`.
 - `maxModelCalls` limita os turnos de modelo de um passo.
 - Um `model` ou `judge` diferente do que o executor trouxe é
   `INVALID_CONFIG`.
@@ -1736,7 +1737,8 @@ um segredo, e `CI` troca os padrões abaixo.
 O agente embutido verifica a falta de um modelo uma vez por execução, quando a
 fixture `agent` é adquirida pela primeira vez, e encerra a execução com código
 de saída 2. Um [executor](#executor) personalizado pode implementar `act` e
-`assert` sem um modelo. `waitFor` e `extract` ainda precisam de um.
+`assert` sem um modelo. `waitFor` e `extract` ainda precisam de um, a menos
+que o executor [responda aos julgamentos por conta própria](/executors#what-the-executor-handles).
 
 ### CI
 

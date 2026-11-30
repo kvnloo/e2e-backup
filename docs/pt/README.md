@@ -110,9 +110,25 @@ translation moves or goes with it in the same change.
 | pull request | pull request (keep in English, o pull request, PR) |
 | config, configuration | configuração |
 | screenshot | captura de tela |
+| match (a locator), exactly-one rule | correspondência, regra de correspondência única |
+| actionable, actionability | acionável, acionabilidade |
+| scroll (noun), scroll container | rolagem, contêiner de rolagem |
+| offset | deslocamento |
+| drag (noun) | arrasto |
+| modifier (a key) | modificador |
+| editing host | host de edição |
+| fold (reruns into a report) | incorporar, incorporação |
+| run header, summary rows | cabeçalho da execução, linhas de resumo |
+| trace page | página de trace |
 | semantic tree | árvore semântica |
 | flaky, flaky test | instável, teste instável |
 | harness | harness (keep in English, o harness) |
+| hosted attempt (`openHost`), one-shot attempt | tentativa hospedada, tentativa avulsa |
+| policy denial | negação de política |
+| transport, manifest (engine protocol) | transporte, manifesto |
+| signal (engine protocol) | sinal |
+| outbound connection | conexão de saída |
+| crash reporting | envio de relatórios de crash |
 | simulator, emulator | simulador, emulador (simulador iOS, emulador Android) |
 | real device | dispositivo real |
 | lease (a device or browser) | reserva, reservar (`DeviceLease` in code) |
@@ -129,6 +145,15 @@ translation moves or goes with it in the same change.
 | stop (a recording) | encerrar, encerramento |
 | shorthand (`request.get`) | atalho |
 | trace | trace (keep in English, o trace) |
+| engine protocol, engine server | protocolo de engine, servidor de engine |
+| contributed fixture | fixture contribuída (a engine fornece a fixture) |
+| crash report | relatório de travamento (crash report) |
+| stop reason (a replay) | motivo de interrupção |
+| fleet (telemetry) | frota |
+| main process (Electron) | processo principal |
+| packaged app, unsigned build | app empacotado, build sem assinatura |
+| file chooser | diálogo de escolha de arquivos |
+| splash screen | tela de abertura |
 | artifact | artefato |
 | matcher | matcher (keep in English, o matcher) |
 | soft assertion, soft failure | asserção suave, falha suave |
@@ -326,17 +351,45 @@ translation moves or goes with it in the same change.
 | scope (`'attempt'`, `'worker'`) | escopo por tentativa, escopo por worker (where English names the value in code, keep it: escopo `'attempt'`) |
 | release (a lease or device) | liberar, liberação |
 | live view | visualização ao vivo |
+| registration (an MCP server) | registro (o registro do servidor MCP) |
+| trusted (a Codex project) | marcado como confiável |
+| orphan (a lease a dead worker left) | reserva órfã |
+| consequential action (WebMCP) | ação com consequências |
+| stop at (a closed shadow root) | não atravessar |
+| abort signal | sinal de aborto |
+| factory form (`serveEngine`) | forma de factory |
+| mixed in (agent steps among locator steps) | intercalados |
 | cloud browser | navegador em nuvem |
 | sandbox | sandbox (keep in English, o sandbox) |
 | tunnel | túnel |
 | daemon | daemon (keep in English, o daemon) |
+| user-data directory (Electron) | diretório de dados do usuário |
+| local file boundary | fronteira de arquivos locais |
+| menu accelerator | acelerador de menu |
+| guest page (`<webview>`) | página convidada |
+| window chrome (Close, Minimize, Zoom) | os botões da janela (Fechar, Minimizar, Zoom) |
+| key grammar (`press`) | gramática de teclas |
+| quit (the app on its own; the engine quits it) | se encerrar (o app se encerrou); encerrar (a engine encerra o app) |
+| contract member (a capability table) | membro do contrato |
+| enabled, disabled (a control) | habilitado, desabilitado (`ativo` is for the active window) |
 | crashed, died (a worker or run) | que caiu, cair |
 | killed (the runner) | encerrado à força |
+| override (a fixture, with `test.extend`) | sobrescrita (`substituição` is for a value replaced per run) |
+| held (a device another session holds) | deter (outra sessão detém o dispositivo) |
+| file name stem | radical do nome do arquivo |
+| cover display (a foldable) | tela externa |
+| nearby matches (a failed locator) | correspondências próximas |
+| deprecated | obsoleto |
+| Field, Description (table headers) | Campo, Descrição |
 | idle timeout | tempo limite de inatividade |
 | layout engine | motor de layout (not engine, which names an e2e engine) |
 | below the fold | abaixo da dobra |
 | port reverse | redirecionamento reverso de portas |
 | dashboard | dashboard (keep in English, o dashboard) |
+| step (a numbered how-to step, not a test step) | etapa |
+| slice (of a migration) | fatia |
+| AI model, AI agent | modelo de IA, agente de IA |
+| visual regression testing | testes de regressão visual |
 | merge (reports, `e2e merge-reports`) | mesclar, mesclagem (relatório mesclado) |
 | folded report (`report-with-reruns.json`) | relatório combinado |
 | service (`services`) | serviço |
@@ -346,3 +399,6 @@ translation moves or goes with it in the same change.
 | hide (a model, a key) | esconder (`ocultar` is for redact) |
 | async generator, yield | gerador assíncrono, fazer yield |
 | plain object | objeto simples |
+| query engine (browser) | motor de consultas |
+| display server | servidor gráfico |
+| owner (`aria-owns`) | elemento dono |

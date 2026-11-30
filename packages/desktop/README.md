@@ -33,6 +33,9 @@ import { desktop } from '@e2e-dev/desktop';
 
 export default {
   targets: [{ name: 'mac', engine: desktop(), app: { appPath: 'build/MyApp.app' } }],
+  credentials: {
+    ada: { username: 'ada', password: process.env.ADA_PASSWORD ?? '' },
+  },
 } satisfies E2EConfig;
 ```
 
@@ -45,8 +48,9 @@ import { credentials, expect } from 'e2e';
 
 test('signs in', async ({ app, screen }) => {
   await app.open();
-  await screen.getByRole('textbox', 'Username').fill('ada');
-  await screen.getByRole('textbox', 'Password').fill(credentials.user('ada').password);
+  const ada = credentials.user('ada');
+  await screen.getByRole('textbox', 'Username').fill(ada.username);
+  await screen.getByRole('textbox', 'Password').fill(ada.password);
   await screen.getByRole('button', 'Sign in').tap();
   await expect(screen.getByTestId('status')).toContainText('Signed in');
 });
@@ -91,7 +95,7 @@ In a checkout, `pnpm --filter @e2e-dev/desktop build:native` builds the
 driver (`crates/e2e-desktop-napi`, a Rust crate in the repository's Cargo
 workspace) with `cargo` for this Mac into this package's directory, and the
 engine loads it from there. It needs a Rust toolchain from
-[rustup](https://rustup.rs).
+[rustup](https://rustup.rs) and the workspace installed (`pnpm install`).
 
 ## License
 
