@@ -99,7 +99,7 @@ trust, over a channel you trust: `socketTransport` doesn't encrypt.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | The manifest is malformed: an unknown method, a method listed twice, or members `defineEngine` rejects, such as `keyboard/type` without `keyboard/press`, `engine/perform` without `actions`, or `engine/perform` without `engine/observe`. |
+| `INVALID_CONFIG` | The manifest is malformed: an unknown method, a method listed twice, or members `defineEngine` rejects, such as a missing `platform`, `keyboard/type` without `keyboard/press`, `engine/perform` without `actions`, or `engine/perform` without `engine/observe`. |
 | `ENGINE_FAILURE` | The server's manifest differs, or the connection closes mid-call. The message carries the transport's diagnostics, such as the server's last stderr lines. |
 
 ### `serveEngine`
@@ -117,6 +117,10 @@ export function serveEngine(
 The factory form receives the `initializationOptions` the client sent. See
 [Serve a TypeScript engine](#serve-a-typescript-engine) for a server and its
 config, and for what to keep off stdout.
+
+The server fails `initialize` when the factory returns no `defineEngine`
+handle, or when the engine declares another `spiVersion` or no `platform`, as
+a handle built with an older copy of the package can.
 
 ### `describeEngine`
 
@@ -304,7 +308,7 @@ export interface EngineManifest {
   readonly name: string;
   readonly version: string;
   readonly spiVersion: 1;
-  readonly platform?: string;
+  readonly platform: string;
   readonly workers?: number;
   readonly methods: readonly EngineMethod[];
   readonly actions?: readonly LocatorActionKind[];

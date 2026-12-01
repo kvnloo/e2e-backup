@@ -148,6 +148,10 @@ class EngineServer {
       const engine = isEngineHandle(this.#source) ? this.#source : await this.#source(params.initializationOptions);
       if (!isEngineHandle(engine)) throw new Error('the engine factory must return a defineEngine() handle');
       if (engine.spiVersion !== ENGINE_SPI_VERSION) throw new Error(`engine "${engine.name}" declares an unsupported spiVersion`);
+      // A handle from an older copy of the package may declare none, and a manifest without one is refused by every client.
+      if (typeof engine.platform !== 'string' || engine.platform.trim() === '') {
+        throw new Error(`engine "${engine.name}" declares no platform; every engine declares the platform label it drives`);
+      }
       this.#engine = engine;
       this.#register(engine);
     }

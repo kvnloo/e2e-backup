@@ -90,8 +90,8 @@ export const ENGINE_METHODS = Object.freeze(Object.keys(METHODS)) as readonly En
 export const SERVED_METHODS: ReadonlySet<EngineMethod> = new Set(['lifecycle/startAttempt', 'lifecycle/endAttempt']);
 
 /** An engine member's function, read off a `member` path of `METHODS`; undefined when the engine lacks it. */
-export function engineMember(engine: Engine, member: string): ((...args: unknown[]) => Promise<unknown>) | undefined {
-  const [group, hook] = member.split('.') as [keyof Engine, string | undefined];
+export function engineMember(engine: Omit<Engine, 'platform'>, member: string): ((...args: unknown[]) => Promise<unknown>) | undefined {
+  const [group, hook] = member.split('.') as [Exclude<keyof Engine, 'platform'>, string | undefined];
   const owner: unknown = hook === undefined ? engine : engine[group];
   const fn = typeof owner === 'object' && owner !== null ? (owner as Record<string, unknown>)[hook ?? group] : undefined;
   return typeof fn === 'function' ? (fn as (...args: unknown[]) => Promise<unknown>) : undefined;
@@ -107,7 +107,7 @@ export interface EngineManifest {
   readonly name: string;
   readonly version: string;
   readonly spiVersion: EngineSpiVersion;
-  readonly platform?: string;
+  readonly platform: string;
   readonly workers?: number;
   /** The engine methods the server answers; a method left out is a capability the engine lacks. */
   readonly methods: readonly EngineMethod[];

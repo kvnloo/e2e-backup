@@ -148,8 +148,11 @@ export function connectEngine(options: ConnectEngineOptions): EngineHandle {
 
 declare const engineClientBrand: unique symbol;
 
-/** An engine handle the harness drives over the protocol: one `connectEngine` made. The harness holds no other kind. */
-export type EngineClientHandle = EngineHandle & { readonly [engineClientBrand]: true };
+/**
+ * An engine handle the harness drives over the protocol: one `connectEngine`
+ * made, so `defineEngine` checked its platform. The harness holds no other kind.
+ */
+export type EngineClientHandle = EngineHandle & { readonly [engineClientBrand]: true; readonly platform: string };
 
 /** Handles `connectEngine` made, which already speak the protocol. */
 const clients = new WeakSet<EngineHandle>();

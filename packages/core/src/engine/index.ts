@@ -731,10 +731,10 @@ export interface Engine {
   /**
    * Platform label this engine drives (`web`, `ios`, `android`, or a label of
    * the engine's own). Tests filter on it through `platforms` and tool packs
-   * are scoped by it; the harness attaches no meaning to any value. A target
-   * inherits it; a target that names a platform of its own must agree with it.
+   * are scoped by it; the harness attaches no meaning to any value. Every
+   * target takes its platform from its engine.
    */
-  readonly platform?: string;
+  readonly platform: string;
   /**
    * The most workers this engine can serve at once for one target: one per
    * surface it drives concurrently (a device pool's size; 1 for a single
@@ -976,10 +976,18 @@ export interface EngineHandle<
   Fixtures extends object = {},
   Platform extends string = string,
   Isolation extends EngineIsolation = EngineIsolation,
-> extends Engine {
+> extends Omit<Engine, 'platform'> {
   readonly [engineBrand]: true;
   readonly capabilities: ReadonlySet<EngineCapability>;
   readonly [engineFixtures]?: Fixtures;
+  /**
+   * FIXME: optional on the handle type, though `defineEngine` requires it:
+   * a project that updates `e2e` alone keeps engines typed by its older
+   * installed copy of this package, where the handle's platform is optional,
+   * and a required member here would refuse those handles as `Target.engine`.
+   * At run time `defineEngine` refuses a spec without one, and `protocolEngine`
+   * refuses a handle without one when it serves it, so no target runs without.
+   */
   readonly platform?: Platform;
   readonly isolation?: Isolation;
 }

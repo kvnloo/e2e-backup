@@ -102,6 +102,8 @@ targets: [{ name: 'phone', engine: hyperdrive({ device: 'iPhone 16' }), app: { b
 
 - `version` is required. Reports name it, and a saved session restores only
   under the version that saved it. The replay cache doesn't key on it.
+- `platform` is required. A target gets its platform from the engine, and
+  tests filter on it through `platforms`.
 - `locate` answers `screen` queries. The exported `resolveExpression`
   applies the standard query rules to a semantic tree.
 - The app under test is the target's `app`, not an engine option.

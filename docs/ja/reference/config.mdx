@@ -232,7 +232,6 @@ targets: [
 | オプション | 型 | デフォルト |
 | --- | --- | --- |
 | [`name`](#name) | `string` | プラットフォーム |
-| [`platform`](#platform) | `string` | エンジンのプラットフォーム |
 | [`engine`](#engine) | `EngineHandle` | - |
 | [`app`](#the-app-under-test) | `TargetApp` | - |
 | [`trace`](#trace) | `RecordingMode` | 設定の `trace` |
@@ -253,17 +252,6 @@ name: 'chromium', // default: the platform
 
 - ASCII の英字、数字、`_`、`-`、`.` を使えます。ただしドットだけにはできません（`.` と `..` はパスのセグメントです）。
 - ターゲット間で一意にします。同じプラットフォームに 2 つのターゲットがある場合は、名前が必要です。
-
-#### `platform`
-
-プラットフォームのラベルです。
-
-```ts
-platform: 'web', // default: inherited from the engine
-```
-
-- エンジンのないターゲットでは必須です。
-- ターゲットとエンジンの両方が指定する場合、一致している必要があります。
 
 #### `engine`
 

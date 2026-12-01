@@ -99,6 +99,9 @@ const SESSION_CONTROL_SET: ReadonlySet<string> = new Set(SESSION_CONTROLS);
 
 const FIXTURE_NAME_PATTERN = /^[a-z][A-Za-z0-9]*$/;
 
+/** Why an engine without a platform is refused, by `defineEngine` and by `describeEngine` for a handle an older copy of the package made. */
+export const PLATFORM_REQUIRED = 'platform must be a non-empty string: the platform label the engine drives, such as web, ios, or android';
+
 function invalid(name: string, detail: string): ConfigurationError {
   return new ConfigurationError('INVALID_CONFIG', `engine "${name}": ${detail}`);
 }
@@ -193,13 +196,8 @@ type EngineSpec<Fixtures extends object> = Fixtures extends object
     }
   : never;
 
-/**
- * The spec fields a literal `Platform` or a `'worker'` `Isolation` needs,
- * since an omitted `platform` is `undefined` at runtime and an omitted
- * `isolation` is `'attempt'`.
- */
-type DeclaredLiterals<Platform extends string, Isolation extends EngineIsolation> = (string extends Platform ? {} : { readonly platform: Platform }) &
-  ([Isolation] extends ['worker'] ? { readonly isolation: 'worker' } : {});
+/** The spec field a `'worker'` `Isolation` needs, since an omitted `isolation` is `'attempt'`. */
+type DeclaredIsolation<Isolation extends EngineIsolation> = [Isolation] extends ['worker'] ? { readonly isolation: 'worker' } : {};
 
 /**
  * Validates an engine and computes its capability set.
@@ -215,7 +213,7 @@ export function defineEngine<
   Fixtures extends object = {},
   Platform extends string = string,
   Isolation extends EngineIsolation = EngineIsolation,
->(declared: EngineSpec<Fixtures> & { readonly platform?: Platform; readonly isolation?: Isolation } & DeclaredLiterals<Platform, Isolation>): EngineHandle<Fixtures, Platform, Isolation> {
+>(declared: EngineSpec<Fixtures> & { readonly platform: Platform; readonly isolation?: Isolation } & DeclaredIsolation<Isolation>): EngineHandle<Fixtures, Platform, Isolation> {
   const spec = declared as Engine;
   if (typeof spec !== 'object' || spec === null) {
     throw new ConfigurationError('INVALID_CONFIG', 'defineEngine requires an engine object');
@@ -233,8 +231,8 @@ export function defineEngine<
       `declares spiVersion ${String(spec.spiVersion)}; this runner supports ${ENGINE_SPI_VERSION}`,
     );
   }
-  if (spec.platform !== undefined && (typeof spec.platform !== 'string' || spec.platform.trim() === '')) {
-    throw invalid(name, 'platform must be a non-empty string when declared');
+  if (typeof spec.platform !== 'string' || spec.platform.trim() === '') {
+    throw invalid(name, PLATFORM_REQUIRED);
   }
   // A literal's unknown key is a misspelling or a misplaced tool; a class
   // instance's own fields are its state, so only literals are checked.

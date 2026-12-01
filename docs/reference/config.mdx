@@ -351,9 +351,8 @@ targets: [
 
 | Option | Type | Default |
 | --- | --- | --- |
-| [`name`](#name) | `string` | the platform |
-| [`platform`](#platform) | `string` | the engine's platform |
-| [`engine`](#engine) | `EngineHandle` | - |
+| [`name`](#name) | `string` | the engine's platform |
+| [`engine`](#engine) | `EngineHandle` | required |
 | [`app`](#the-app-under-test) | `TargetApp` | - |
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
@@ -371,36 +370,25 @@ The full declaration is [`Target`](#target).
 The id `--target`, reports, sessions, and artifact paths use.
 
 ```ts
-name: 'chromium', // default: the platform
+name: 'chromium', // default: the engine's platform
 ```
 
 - ASCII letters, digits, `_`, `-`, and `.`, not only dots (`.` and `..` are
   path segments).
 - Unique across targets. Two targets on one platform need names.
 
-#### `platform`
-
-The platform label.
-
-```ts
-platform: 'web', // default: inherited from the engine
-```
-
-- Required for a target without an engine.
-- When the target and its engine both name one, they must agree.
-
 #### `engine`
 
 The engine driving the surface: `web(...)`, `mobile(...)`, or any
-`defineEngine` handle.
+`defineEngine` handle. Required.
 
 ```ts
 engine: web({ browser: 'firefox' }),
 ```
 
-A target without an engine runs through agent tools and
-[`request`](/reference/request) calls to absolute URLs. A target with `app`
-and no engine is `INVALID_CONFIG`.
+- Each target uses the platform its engine declares.
+- A target without an engine or with a `platform` key fails with
+  `INVALID_CONFIG`.
 
 ### The app under test
 
@@ -1850,8 +1838,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
 ```ts
 export interface Target<Services = Readonly<Record<string, unknown>>> {
   name?: string;
-  platform?: string;
-  engine?: EngineHandle;
+  engine: EngineHandle;
   app?: TargetApp<Services>;
   trace?: RecordingMode;
   video?: RecordingMode;

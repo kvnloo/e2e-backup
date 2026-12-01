@@ -73,7 +73,7 @@ export function defineEngine<
   Fixtures extends object = {},
   Platform extends string = string,
   Isolation extends EngineIsolation = EngineIsolation,
->(spec: Engine & { readonly platform?: Platform; readonly isolation?: Isolation }): EngineHandle<Fixtures, Platform, Isolation>;
+>(spec: Engine & { readonly platform: Platform; readonly isolation?: Isolation }): EngineHandle<Fixtures, Platform, Isolation>;
 export function isEngineHandle(value: unknown): value is EngineHandle;
 
 export interface EngineHandle<
@@ -89,6 +89,10 @@ export interface EngineHandle<
 
 Every function on the handle is bound to the spec it came from, so a class
 instance is as valid a body as an object literal.
+
+`platform` is optional on the handle type only, so a handle typed by an older
+installed copy of the package still type-checks. `defineEngine` requires it,
+and a target rejects a handle without it.
 
 `Fixtures` types what the engine's [`fixtures`](#contributed-fixtures) contribute, such as
 `{ browser: Browser }`. The compiler requires a factory in `fixtures` for each
@@ -122,7 +126,7 @@ rules:
 | `name` | Missing or empty. |
 | `version` | Missing or empty. |
 | `spiVersion` | Anything but `1`. |
-| `platform` | Empty. |
+| `platform` | Missing or empty. |
 | `workers` | Not a positive safe integer. |
 | `observe`, `readStyle`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | Not a function. |
 | any other top-level key | On an object literal, `app` included: declare the app on the target and check it in `validateApp`. A class instance's own fields are not checked. |
@@ -184,7 +188,7 @@ export interface Engine {
   readonly name: string;
   readonly version: string;
   readonly spiVersion: EngineSpiVersion;
-  readonly platform?: string;
+  readonly platform: string;
   readonly workers?: number;
   observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
   readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
@@ -228,7 +232,7 @@ The members with no section of their own:
 | `name` | Shown in diagnostics. |
 | `version` | Recorded in reports and sessions. A saved session never restores across engine versions; a cached trace replays across them and re-finds its nodes. |
 | `spiVersion` | The contract version. Additive optional members never bump it; changed required semantics do. |
-| `platform` | The platform label: `web`, `ios`, `android`, or one of the engine's own. Tests filter on it through `platforms`, and tool packs are scoped by it; the harness attaches no meaning to any value. A target inherits it, and a target that names a platform of its own must agree with it. |
+| `platform` | The platform label: `web`, `ios`, `android`, or the engine's own. Tests filter on it through `platforms`, and it scopes tool packs. The harness attaches no meaning to any value. Required because a target gets its platform from the engine. |
 | `workers` | The most workers the target gets, such as the number of devices in a pool. The cap applies even when `config.workers` is higher. Omit it when the engine has no concurrency limit. |
 | `locate` | Resolves one expression to the nodes it matches right now, once. The harness owns polling, strictness, and staleness. |
 
