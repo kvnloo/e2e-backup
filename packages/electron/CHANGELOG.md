@@ -1,5 +1,11 @@
 # @e2e-dev/electron
 
+## 0.1.1
+
+### Patch Changes
+
+- [#2568](https://github.com/e2e-inc/e2e/pull/2568) [`1619883`](https://github.com/e2e-inc/e2e/commit/161988329ee9dca3fb7348cca503464f135f0efc) Thanks [@21prnv](https://github.com/21prnv)! - `dragTo` drops on its target when the target is not next to the source. Before, an HTML drag to a target further away started but never dropped, and the step still passed.
+
 ## 0.1.0
 
 ### Minor Changes
