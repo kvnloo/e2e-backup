@@ -1959,7 +1959,7 @@ export default {
       }
     });
 
-    it('writes no pipeline for a project with neither engine', async () => {
+    it('writes no pipeline for a project whose only engine is Electron', async () => {
       expect(await init(dir, { yes: true, engines: ['electron'], ci: 'github-actions' })).toMatchObject({ exitCode: 0, ci: null });
       expect(existsSync(path.join(dir, '.github'))).toBe(false);
       expect(output()).toContain('Ignoring --ci: init writes a pipeline for web, iOS, and Android targets, and the project has none');

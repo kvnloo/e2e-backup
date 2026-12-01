@@ -1588,6 +1588,8 @@ defineConfig({
 // defineConfig refuses a key a target doesn't have, as satisfies E2EConfig does, and keeps the target's engine type.
 // @ts-expect-error a target's platform is its engine's; the target declares none
 defineConfig({ targets: [{ engine: paneEngine, platform: 'web' }] });
+// @ts-expect-error a target that sets platform on one branch of a condition is refused too
+defineConfig({ targets: [serveApp ? { engine: paneEngine, platform: 'web' } : { engine: paneEngine }] });
 const paneDefined = defineConfig({ targets: [{ name: 'pane', engine: paneEngine }] });
 test.extend<{}, {}, typeof paneDefined>()('keeps the pane through defineConfig', async ({ pane }) => { await pane.goto('/'); });
 // defineConfig takes the config's type as its first type argument.

@@ -78,7 +78,7 @@ export function resolveTargets(
     if ('platform' in entry && target.engine === undefined) {
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `${where} needs an engine, and the engine sets the platform. For tests that do not drive a UI, use engine: defineEngine({ name: 'stub', version: '1.0.0', spiVersion: 1, platform: ${JSON.stringify(entry['platform'])} }) from e2e/engine`,
+        `${where} needs an engine, and the engine sets the platform. For tests that do not drive a UI, use engine: defineEngine({ name: 'stub', version: '1.0.0', spiVersion: 1, platform: ${describeValue(entry['platform'])} }) from e2e/engine`,
       );
     }
     for (const key of Object.keys(target)) {

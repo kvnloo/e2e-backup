@@ -80,7 +80,7 @@ export interface EngineHandle<
   Fixtures extends object = {},
   Platform extends string = string,
   Isolation extends EngineIsolation = EngineIsolation,
-> extends Engine {
+> extends Omit<Engine, 'platform'> {
   readonly capabilities: ReadonlySet<EngineCapability>;
   readonly platform?: Platform;
   readonly isolation?: Isolation;

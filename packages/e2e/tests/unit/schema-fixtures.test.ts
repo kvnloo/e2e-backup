@@ -51,6 +51,7 @@ describe.each(schemas)('%s schema', (name) => {
       expect(validate(readJson('fixtures', 'doctor-v1.invalid.json'))).toBe(false);
       expect(validate.errors).toEqual(
         expect.arrayContaining([
+          expect.objectContaining({ instancePath: '/checks/0/status', keyword: 'enum' }),
           expect.objectContaining({ instancePath: '/checks/1/targets/0', keyword: 'required', params: { missingProperty: 'engine' } }),
         ]),
       );

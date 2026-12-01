@@ -65,11 +65,12 @@ const EMPTY_DECLARED: ResolvedTarget['declaredApp'] = {
   readyUrl: undefined,
 };
 function makeTarget(name: string, index: number, engine: EngineHandle = stubEngine('web')): ResolvedTarget {
+  const client = protocolEngine(engine);
   return {
     name,
     index,
-    platform: 'web',
-    engine: protocolEngine(engine),
+    platform: client.platform,
+    engine: client,
     app: EMPTY_APP,
     declaredApp: EMPTY_DECLARED,
     trace: { mode: 'off', source: 'default' },
@@ -81,7 +82,7 @@ function makeTarget(name: string, index: number, engine: EngineHandle = stubEngi
 
 /** An engine that serves at most `workers` workers per target, like a device pool of that size. */
 function boundedEngine(workers: number): EngineHandle {
-  return defineEngine({ name: 'pool', version: '1.0.0', spiVersion: 1, platform: 'fake', workers });
+  return defineEngine({ name: 'pool', version: '1.0.0', spiVersion: 1, platform: 'web', workers });
 }
 
 function makeTest(file: string, title: string, overrides: Partial<CollectedTest> = {}): CollectedTest {

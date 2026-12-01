@@ -2,7 +2,7 @@
 
 import { z } from 'zod';
 
-export const ATTACH_PROTOCOL = 3;
+export const ATTACH_PROTOCOL = 4;
 
 export const AttachHello = z.object({
   type: z.literal('hello'),

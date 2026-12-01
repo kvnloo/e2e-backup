@@ -395,7 +395,7 @@ describe('buildWorkPlans with parallel scopes', () => {
     ];
     const cut = [['plain'], ['one'], ['two'], ['hooked 1', 'hooked 2']];
     expect(unitsOf(tests, { workers: 1 })).toEqual(cut);
-    const single: ResolvedTarget = { ...target, engine: protocolEngine(defineEngine({ name: 'pool', version: '1.0.0', spiVersion: 1, platform: 'fake', workers: 1 })) };
+    const single: ResolvedTarget = { ...target, engine: protocolEngine(defineEngine({ name: 'pool', version: '1.0.0', spiVersion: 1, platform: 'web', workers: 1 })) };
     expect(unitsOf(tests, { target: single })).toEqual(cut);
   });
 });
