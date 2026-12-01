@@ -59,10 +59,10 @@ export interface NodeOps {
   checkFileInput(): Readiness;
   /** Whether the file input takes `count` files: more than one needs `multiple`. */
   takesFiles(count: number): Readiness;
-  /** Empties a file input, with its input and change events. */
-  clearFiles(): void;
-  /** Sets a file input's files, made here from their bytes, with its input and change events. */
-  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string }[]): void;
+  /** Empties a file input, with its input and change events; `inDocument` fails it as detached once the document dropped it. */
+  clearFiles(inDocument: boolean): void;
+  /** Sets a file input's files, made here from their bytes, with its input and change events; `inDocument` as for `clearFiles`. */
+  setFiles(files: readonly { readonly name: string; readonly mimeType: string; readonly base64: string }[], inDocument: boolean): void;
   /** A native radio: one a click never clears. A custom one clears if its app says so. */
   isNativeRadio(): boolean;
   /** Whether the node is a file input, which takes files itself. */
@@ -125,10 +125,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
    * The file input to give files to, read again right before they are given:
    * the click that opened a file chooser can run a handler that makes the
    * input a text one, which would take no files and still fire its events.
-   * It need not be in the document: a chooser's input can be one the app
-   * made and clicked without placing it, as DOM.setFileInputFiles allows.
+   * An input the test named must still be in the document, as for any other
+   * action. A chooser's input need not be (`inDocument` false): the app can
+   * make one and click it without placing it, as DOM.setFileInputFiles allows.
    */
-  const fileInput = (): HTMLInputElement => {
+  const fileInput = (inDocument: boolean): HTMLInputElement => {
+    if (inDocument) live();
     if (owner instanceof HTMLInputElement && owner.type === 'file') return owner;
     throw new Error(`the input no longer takes files: it is ${owner instanceof HTMLInputElement ? `a ${owner.type} input` : owner === null ? 'no element' : `a <${owner.tagName.toLowerCase()}>`}`);
   };
@@ -378,14 +380,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (count > 1 && input instanceof HTMLInputElement && !input.multiple) return { ok: false, reason: `the file input takes one file, not ${count}: it has no multiple attribute` };
       return { ok: true };
     },
-    clearFiles() {
-      const input = fileInput();
+    clearFiles(inDocument) {
+      const input = fileInput(inDocument);
       if (input.files === null || input.files.length === 0) return;
       input.value = '';
       fire(input);
     },
-    setFiles(files) {
-      const input = fileInput();
+    setFiles(files, inDocument) {
+      const input = fileInput(inDocument);
       const transfer = new DataTransfer();
       for (const file of files) transfer.items.add(new File([Uint8Array.from(atob(file.base64), (character) => character.charCodeAt(0))], file.name, { type: file.mimeType }));
       input.files = transfer.files;

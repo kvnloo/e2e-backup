@@ -318,21 +318,23 @@ function statOf(file: string): Stats | undefined {
  */
 async function setInputFilePayloads(step: Step, action: ActionOf<'setInputFilePayloads'>): Promise<void> {
   const files = action.files.map((file) => ({ name: file.name, mimeType: file.mimeType, base64: Buffer.from(file.buffer).toString('base64') }));
-  await attachFiles(step, files.length, (backendNodeId) => step.devtools.callOn(step.window.page, backendNodeId, 'setFiles', files));
+  await attachFiles(step, files.length, (backendNodeId, inDocument) => step.devtools.callOn(step.window.page, backendNodeId, 'setFiles', files, inDocument));
 }
 
 /**
  * Gives `count` files, through `attach`, to the file input the node is, or
  * to the one the file chooser it opens belongs to. `[]` clears the input:
- * the DevTools call leaves it as it was for an empty list.
+ * the DevTools call leaves it as it was for an empty list. `attach` is told
+ * whether the input must still be in the document: the one the test named
+ * must, a chooser's need not.
  */
-async function attachFiles(step: Step, count: number, attach: (backendNodeId: number) => Promise<unknown>): Promise<void> {
+async function attachFiles(step: Step, count: number, attach: (backendNodeId: number, inDocument: boolean) => Promise<unknown>): Promise<void> {
   if (!(await step.devtools.callOn(step.window.page, step.backendNodeId, 'isFileInput'))) return await chooseFiles(step, count, attach);
   await waitReady(step, 'checkFileInput');
   const takes = await step.devtools.callOn(step.window.page, step.backendNodeId, 'takesFiles', count);
   if (!takes.ok) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${takes.reason}`);
-  if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, step.backendNodeId, 'clearFiles'));
-  else await step.budget.send(() => attach(step.backendNodeId));
+  if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, step.backendNodeId, 'clearFiles', true));
+  else await step.budget.send(() => attach(step.backendNodeId, true));
 }
 
 /**
@@ -340,7 +342,7 @@ async function attachFiles(step: Step, count: number, attach: (backendNodeId: nu
  * opens a file chooser. The chooser is held back from the screen, the control
  * clicked, and the files given to the input the chooser belongs to.
  */
-async function chooseFiles(step: Step, count: number, attach: (backendNodeId: number) => Promise<unknown>): Promise<void> {
+async function chooseFiles(step: Step, count: number, attach: (backendNodeId: number, inDocument: boolean) => Promise<unknown>): Promise<void> {
   const { session } = step.window.page;
   let opened: (event: Protocol.Page.FileChooserOpenedEvent) => void = () => undefined;
   const chooser = new Promise<Protocol.Page.FileChooserOpenedEvent>((resolve) => {
@@ -353,8 +355,8 @@ async function chooseFiles(step: Step, count: number, attach: (backendNodeId: nu
     const { backendNodeId, mode } = await withTimeout(chooser, Math.max(1, step.deadline.remaining()), () => notActionable('the element is not a file input, and clicking it opened no file chooser'));
     if (backendNodeId === undefined) throw notActionable('the file chooser the element opened belongs to no input in the window');
     if (count > 1 && mode !== 'selectMultiple') throw new TestError('INVALID_ARGUMENT', `setInputFiles: the file chooser takes one file, not ${count}`);
-    if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, backendNodeId, 'clearFiles'));
-    else await step.budget.send(() => attach(backendNodeId));
+    if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, backendNodeId, 'clearFiles', false));
+    else await step.budget.send(() => attach(backendNodeId, false));
   } finally {
     stopListening();
     await session.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => undefined);

@@ -115,7 +115,7 @@ describe('nodeOp', () => {
     await window.setContent(`<input id="one" type="file"><input id="many" type="file" multiple><input id="radio" type="radio"><div id="aria" role="radio"></div><input id="box" type="checkbox">`);
     expect(await run(await element('#one'), 'takesFiles', 2)).toEqual({ ok: false, reason: 'the file input takes one file, not 2: it has no multiple attribute' });
     expect(await run(await element('#many'), 'takesFiles', 2)).toEqual({ ok: true });
-    await run(await element('#one'), 'clearFiles');
+    await run(await element('#one'), 'clearFiles', true);
     expect(await run(await element('#radio'), 'isNativeRadio')).toBe(true);
     // A custom radio's click may clear it: uncheck() tries.
     expect(await run(await element('#aria'), 'isNativeRadio')).toBe(false);
@@ -202,7 +202,7 @@ describe('nodeOp', () => {
     await window.inPage(() => {
       (document.querySelector('#changed') as HTMLInputElement).type = 'text';
     });
-    await expect(run(changed, 'setFiles', files)).rejects.toThrow(/no longer takes files/);
+    await expect(run(changed, 'setFiles', files, true)).rejects.toThrow(/no longer takes files/);
     expect(await window.inPage(() => document.title)).not.toBe('changed');
   });
 
@@ -216,8 +216,23 @@ describe('nodeOp', () => {
       input.addEventListener('change', () => (document.title = 'off changed'));
       input.remove();
     });
-    await run(off, 'setFiles', files);
+    await run(off, 'setFiles', files, false);
     expect(await window.inPage(() => [((globalThis as unknown as { offInput: HTMLInputElement }).offInput.files?.[0])?.name, document.title])).toEqual(['note.txt', 'off changed']);
+  });
+
+  it('fails as detached to set files on an input the test named that a handler took out of the document', async () => {
+    const files = [{ name: 'note.txt', mimeType: 'text/plain', base64: btoa('note') }];
+    await window.setContent(`<input id="dropped" type="file">`);
+    const dropped = await element('#dropped');
+    await window.inPage(() => {
+      const input = document.querySelector('#dropped') as HTMLInputElement;
+      Object.assign(globalThis, { droppedInput: input });
+      input.addEventListener('change', () => (document.title = 'dropped changed'));
+      input.remove();
+    });
+    await expect(run(dropped, 'setFiles', files, true)).rejects.toThrow(/Node is detached/);
+    await expect(run(dropped, 'clearFiles', true)).rejects.toThrow(/Node is detached/);
+    expect(await window.inPage(() => [(globalThis as unknown as { droppedInput: HTMLInputElement }).droppedInput.files?.length, document.title === 'dropped changed'])).toEqual([0, false]);
   });
 
   it('follows focus through open shadow roots, and stops at a closed one', async () => {
