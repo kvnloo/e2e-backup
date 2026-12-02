@@ -113,6 +113,7 @@ describe('local HarmonyOS target', () => {
   it('exposes the installed-app session, tap and screenshots', () => {
     const engine = mobile({ platform: 'harmonyos' });
     expect(engine.workers).toBe(1);
+    expect(engine.grantsAllPermissions).not.toBe(true);
     expect(engine.actions).toEqual(['tap']);
     expect(engine.pointerActions).toEqual(['tap']);
     expect(engine.keyboard).toBeUndefined();
