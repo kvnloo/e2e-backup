@@ -264,8 +264,13 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
         state = await readChecked(control);
       } catch (cause) {
         // The app answered the click by replacing the control (a "Saved" in its place): the click did its work. One
-        // that goes away after it was read unchanged did not take it.
-        if (!read && isGone(cause)) return true;
+        // that goes away after it was read unchanged did not take it, and neither did one that went with the label
+        // clicked for it: a label that cancels the click and puts a copy of itself in its place takes a control it
+        // wraps along, unchanged.
+        if (!read && isGone(cause)) {
+          if (control.backendNodeId === step.backendNodeId || (await isConnected(step))) return true;
+          throw notActionable(`clicking the element did not ${kind} it: the label and the control it names left the page`);
+        }
         throw cause;
       }
       read = true;
@@ -367,6 +372,17 @@ async function chooseFiles(step: Step, count: number, attach: (backendNodeId: nu
   } finally {
     stopListening();
     await session.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => undefined);
+  }
+}
+
+/** Whether the step's node is still in the document. */
+async function isConnected(step: Step): Promise<boolean> {
+  try {
+    await step.devtools.callOn(step.window.page, step.backendNodeId, 'checkConnected');
+    return true;
+  } catch (cause) {
+    if (isGone(cause)) return false;
+    throw cause;
   }
 }
 

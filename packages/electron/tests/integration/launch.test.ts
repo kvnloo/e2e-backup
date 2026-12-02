@@ -1207,7 +1207,8 @@ describe('check()', () => {
     const page = `<body>
       <label><input type="checkbox">Plain</label>
       <label><input type="checkbox" aria-disabled="true">Locked</label>
-      <input type="checkbox" id="kept"><label for="kept" onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))">Kept</label></body>`;
+      <input type="checkbox" id="kept"><label for="kept" onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))">Kept</label>
+      <label onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))"><input type="checkbox">Wrapped</label></body>`;
     const { surface, operation, named } = await surfaceOn(page);
     const text = async (value: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact: true } } }, operation))[0]!;
     await surface.perform((await text('Plain')).ref, { kind: 'check' }, operation);
@@ -1218,6 +1219,9 @@ describe('check()', () => {
     // The label cancels the click and puts a copy of itself in its place: the checkbox it names is still unchecked.
     await expect(surface.perform((await text('Kept')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it/) });
     expect((await named('checkbox', 'Kept')).states?.checked).not.toBe(true);
+    // The same with a label that wraps its checkbox: the checkbox leaves the page with the label, and its copy is unchecked.
+    await expect(surface.perform((await text('Wrapped')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it/) });
+    expect((await named('checkbox', 'Wrapped')).states?.checked).not.toBe(true);
   });
 });
 
