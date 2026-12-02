@@ -113,7 +113,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   /**
    * The element a field action works on: the node, or, for a node inside a
    * label that is no control itself (the label's own text), the label's
-   * control, as Playwright's follow-label retargeting does for web().
+   * control, as Playwright's follow-label retargeting does for web(). Read
+   * once, by `followLabel`: the checks and the writes after it take the
+   * control's own node, so a label that comes to name another control in
+   * between cannot send the write past the checks.
    */
   const labelled = (): Element => {
     const element = live();
@@ -281,7 +284,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (target instanceof HTMLElement || target instanceof SVGElement) target.blur();
     },
     checkEditable() {
-      const element = labelled();
+      const element = live();
       const type = typeOf(element);
       const field = element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && (TEXT_INPUT_TYPES.has(type) || SET_VALUE_TYPES.has(type))) ? element : undefined;
       if (field === undefined && !(element instanceof HTMLElement && element.isContentEditable)) return { ok: false, reason: 'it is not a text field' };
@@ -295,7 +298,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return { ok: true };
     },
     setValue(value) {
-      const element = labelled();
+      const element = live();
       if (!(element instanceof HTMLInputElement)) return null;
       const type = typeOf(element);
       const refused: Readiness = { ok: false, reason: `the ${type} input does not take ${JSON.stringify(value)}` };
@@ -319,7 +322,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return { ok: true };
     },
     selectContents() {
-      const target = labelled();
+      const target = live();
       // An element inside an editing host takes no focus of its own: the host does, and the target's contents are selected in it.
       const host = editingHost(target);
       if (host instanceof HTMLElement) host.focus();

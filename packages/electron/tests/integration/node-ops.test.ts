@@ -198,6 +198,19 @@ describe('nodeOp', () => {
     expect(await run(await element('#editor'), 'selectContents')).toBe('moved');
   });
 
+  it('checks and writes the node fill names, never a control a label around it comes to name', async () => {
+    // followLabel reads the label's control once; the text it returned stays the node the checks and writes act on.
+    await window.setContent(`<label><span id="text">Name</span></label>`);
+    const text = await element('#text');
+    expect(await run(text, 'followLabel')).toBeDefined();
+    await window.inPage(() => {
+      document.querySelector('label')!.append(Object.assign(document.createElement('input'), { id: 'late' }));
+    });
+    expect(await run(text, 'checkEditable')).toEqual({ ok: false, reason: 'it is not a text field' });
+    expect(await run(text, 'setValue', 'x')).toBeNull();
+    expect(await window.inPage(() => (document.querySelector('#late') as HTMLInputElement).value)).toBe('');
+  });
+
   it('refuses to set files on an input that no longer takes them', async () => {
     const files = [{ name: 'note.txt', mimeType: 'text/plain', base64: btoa('note') }];
     await window.setContent(`<input id="changed" type="file" onchange="document.title = 'changed'">`);
