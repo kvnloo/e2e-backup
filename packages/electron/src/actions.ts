@@ -38,6 +38,9 @@ const RELEASE_MARGIN_MS = 100;
 /** How long a paced drag (`swipeTo`) takes by default. */
 const SWIPE_TO_MS = 300;
 
+/** Why a directory is refused to a file input that takes files only. */
+const NO_DIRECTORY = 'the file input takes no directory: it has no webkitdirectory attribute; pass the files themselves';
+
 /** The time between two moves of a paced drag: one frame at 60 Hz. */
 const FRAME_MS = 16;
 
@@ -314,14 +317,18 @@ async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promi
 
 async function setInputFiles(step: Step, action: ActionOf<'setInputFiles'>): Promise<void> {
   const files = action.paths.map((file) => path.resolve(step.context.projectRoot, file));
-  // The DevTools call takes a path that names nothing and attaches nothing, reporting success; it attaches a directory as
-  // a file named after it.
+  // The DevTools call takes a path that names nothing and attaches nothing, reporting success. It attaches a directory as
+  // a file named after it, except to an input with webkitdirectory, which takes the files under it: one directory, alone,
+  // as a folder upload is.
+  let directory = false;
   for (const file of files) {
     const stat = statOf(file);
     if (stat === undefined) throw new TestError('INVALID_ARGUMENT', `setInputFiles: no file at ${file}`);
-    if (!stat.isFile()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is ${stat.isDirectory() ? 'a directory' : 'not a regular file'}; pass the files themselves`);
+    if (stat.isDirectory() && files.length === 1) directory = true;
+    else if (stat.isDirectory()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is a directory; pass the files themselves, or one directory alone`);
+    else if (!stat.isFile()) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${file} is not a regular file; pass the files themselves`);
   }
-  await attachFiles(step, files.length, (backendNodeId) => step.window.page.session.send('DOM.setFileInputFiles', { files, backendNodeId }));
+  await attachFiles(step, files.length, (backendNodeId) => step.window.page.session.send('DOM.setFileInputFiles', { files, backendNodeId }), directory);
 }
 
 /**
@@ -355,11 +362,12 @@ async function setInputFilePayloads(step: Step, action: ActionOf<'setInputFilePa
  * whether the input must still be in the document: the one the test named
  * must, a chooser's need not.
  */
-async function attachFiles(step: Step, count: number, attach: (backendNodeId: number, inDocument: boolean) => Promise<unknown>): Promise<void> {
-  if (!(await step.devtools.callOn(step.window.page, step.backendNodeId, 'isFileInput'))) return await chooseFiles(step, count, attach);
+async function attachFiles(step: Step, count: number, attach: (backendNodeId: number, inDocument: boolean) => Promise<unknown>, directory = false): Promise<void> {
+  if (!(await step.devtools.callOn(step.window.page, step.backendNodeId, 'isFileInput'))) return await chooseFiles(step, count, attach, directory);
   await waitReady(step, 'checkFileInput');
   const takes = await step.devtools.callOn(step.window.page, step.backendNodeId, 'takesFiles', count);
   if (!takes.ok) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${takes.reason}`);
+  if (directory && !(await step.devtools.callOn(step.window.page, step.backendNodeId, 'takesDirectory'))) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${NO_DIRECTORY}`);
   if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, step.backendNodeId, 'clearFiles', true));
   else await step.budget.send(() => attach(step.backendNodeId, true));
 }
@@ -369,7 +377,7 @@ async function attachFiles(step: Step, count: number, attach: (backendNodeId: nu
  * opens a file chooser. The chooser is held back from the screen, the control
  * clicked, and the files given to the input the chooser belongs to.
  */
-async function chooseFiles(step: Step, count: number, attach: (backendNodeId: number, inDocument: boolean) => Promise<unknown>): Promise<void> {
+async function chooseFiles(step: Step, count: number, attach: (backendNodeId: number, inDocument: boolean) => Promise<unknown>, directory: boolean): Promise<void> {
   const { session } = step.window.page;
   let opened: (event: Protocol.Page.FileChooserOpenedEvent) => void = () => undefined;
   const chooser = new Promise<Protocol.Page.FileChooserOpenedEvent>((resolve) => {
@@ -382,6 +390,7 @@ async function chooseFiles(step: Step, count: number, attach: (backendNodeId: nu
     const { backendNodeId, mode } = await withTimeout(chooser, Math.max(1, step.deadline.remaining()), () => notActionable('the element is not a file input, and clicking it opened no file chooser'));
     if (backendNodeId === undefined) throw notActionable('the file chooser the element opened belongs to no input in the window');
     if (count > 1 && mode !== 'selectMultiple') throw new TestError('INVALID_ARGUMENT', `setInputFiles: the file chooser takes one file, not ${count}`);
+    if (directory && !(await step.devtools.callOn(step.window.page, backendNodeId, 'takesDirectory'))) throw new TestError('INVALID_ARGUMENT', `setInputFiles: ${NO_DIRECTORY}`);
     if (count === 0) await step.budget.send(() => step.devtools.callOn(step.window.page, backendNodeId, 'clearFiles', false));
     else await step.budget.send(() => attach(backendNodeId, false));
   } finally {

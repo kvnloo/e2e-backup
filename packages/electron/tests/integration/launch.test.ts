@@ -1262,6 +1262,33 @@ describe('setInputFiles', () => {
     expect(await windows.require().page.title()).not.toBe('changed');
   });
 
+  it('gives a directory, the files under it, to an input with webkitdirectory, and refuses it to one without', async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), 'e2e-electron-folder-'));
+    directories.push(folder);
+    mkdirSync(path.join(folder, 'sub'));
+    writeFileSync(path.join(folder, 'a.txt'), 'a');
+    writeFileSync(path.join(folder, 'sub', 'b.txt'), 'b');
+    const listed = "document.title = [...this.files].map((file) => file.webkitRelativePath).sort().join(',')";
+    const page = `<body>
+      <input type="file" webkitdirectory data-testid="folder" onchange="${listed}">
+      <input type="file" data-testid="plain" onchange="document.title = 'plain'">
+      <button onclick="const picker = document.createElement('input'); picker.type = 'file'; picker.webkitdirectory = true; picker.onchange = function () { ${listed} }; picker.click()">Pick folder</button></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
+    const byTestId = async (value: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value, exact: true } } }, operation))[0]!;
+    const base = path.basename(folder);
+    const uploaded = `${base}/a.txt,${base}/sub/b.txt`;
+    // Chromium lists the directory in a later task, and the input's change event fires after it.
+    await surface.perform((await byTestId('folder')).ref, { kind: 'setInputFiles', paths: [folder] }, operation);
+    await expect.poll(() => windows.require().page.title()).toBe(uploaded);
+    await windows.require().page.evaluate(() => (document.title = ''));
+    await surface.perform((await named('button', 'Pick folder')).ref, { kind: 'setInputFiles', paths: [folder] }, operation);
+    await expect.poll(() => windows.require().page.title()).toBe(uploaded);
+    await expect(surface.perform((await byTestId('plain')).ref, { kind: 'setInputFiles', paths: [folder] }, operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/takes no directory/) });
+    // A directory beside another path is no folder upload.
+    await expect(surface.perform((await byTestId('folder')).ref, { kind: 'setInputFiles', paths: [folder, path.join(folder, 'a.txt')] }, operation)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/one directory alone/) });
+    expect(await windows.require().page.title()).toBe(uploaded);
+  });
+
   it('gives the files to a file chooser\'s input the app never put in the document', async () => {
     const page = `<body><button onclick="const picker = document.createElement('input'); picker.type = 'file'; picker.onchange = () => { document.title = picker.files[0].name + ' ' + picker.files[0].type; }; picker.click()">Pick</button></body>`;
     const { surface, windows, operation, named } = await surfaceOn(page);

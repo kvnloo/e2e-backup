@@ -66,6 +66,8 @@ export interface NodeOps {
   checkFileInput(): Readiness;
   /** Whether the file input takes `count` files: more than one needs `multiple`. */
   takesFiles(count: number): Readiness;
+  /** Whether the file input takes a directory, the files under it, as one with `webkitdirectory` does; whether or not it is still in the document, as a chooser's input need not be. */
+  takesDirectory(): boolean;
   /** Empties a file input, with its input and change events; `inDocument` fails it as detached once the document dropped it. */
   clearFiles(inDocument: boolean): void;
   /** Sets a file input's files, made here from their bytes, with its input and change events; `inDocument` as for `clearFiles`. */
@@ -389,6 +391,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const input = live();
       if (count > 1 && input instanceof HTMLInputElement && !input.multiple) return { ok: false, reason: `the file input takes one file, not ${count}: it has no multiple attribute` };
       return { ok: true };
+    },
+    takesDirectory() {
+      return owner instanceof HTMLInputElement && owner.webkitdirectory;
     },
     clearFiles(inDocument) {
       const input = fileInput(inDocument);
