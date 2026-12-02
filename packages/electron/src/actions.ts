@@ -279,15 +279,14 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
       try {
         state = await readChecked(control);
       } catch (cause) {
-        // The app answered the click by replacing the control (a "Saved" in its place): the click did its work. One
-        // that goes away after it was read unchanged did not take it. When the label clicked for it went too, leaving
-        // says nothing either way: a todo list removes a row once its box is checked, and a label that cancels the
-        // click and puts a copy of itself in its place takes the box it wraps along, unchanged. The box is read as
-        // it left the page.
+        // The control left the page before its state was read. Leaving says nothing either way: a todo list removes
+        // a row once its box is checked, and an app can answer the click with a "Saved" in the box's place, but it can
+        // also cancel the click and render an unchecked copy, under a label that stays or one that goes with it. A
+        // native box is read as it left the page; a custom control, whose state no detached node keeps, is taken to
+        // have done its work. One that goes away after it was read unchanged did not take the click.
         if (!read && isGone(cause)) {
-          if (control.backendNodeId === step.backendNodeId || (await isConnected(step))) return true;
           if ((await leftChecked(control)) !== !want) return true;
-          throw notActionable(`clicking the element did not ${kind} it: the control its label names left the page ${want ? 'unchecked' : 'checked'}`);
+          throw notActionable(`clicking the element did not ${kind} it: ${control.backendNodeId === step.backendNodeId ? 'it' : 'the control its label names'} left the page ${want ? 'unchecked' : 'checked'}`);
         }
         throw cause;
       }
@@ -396,17 +395,6 @@ async function chooseFiles(step: Step, count: number, attach: (backendNodeId: nu
   } finally {
     stopListening();
     await session.send('Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => undefined);
-  }
-}
-
-/** Whether the step's node is still in the document. */
-async function isConnected(step: Step): Promise<boolean> {
-  try {
-    await step.devtools.callOn(step.window.page, step.backendNodeId, 'checkConnected');
-    return true;
-  } catch (cause) {
-    if (isGone(cause)) return false;
-    throw cause;
   }
 }
 

@@ -1210,7 +1210,10 @@ describe('check()', () => {
       <input type="checkbox" id="kept"><label for="kept" onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))">Kept</label>
       <label onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))"><input type="checkbox">Wrapped</label>
       <ul><li><label><input type="checkbox" onchange="document.title = 'done ' + this.checked; this.closest('li').remove()">Buy milk</label></li>
-      <li><input type="checkbox" id="eggs" onchange="this.closest('li').remove()"><label for="eggs">Buy eggs</label></li></ul></body>`;
+      <li><input type="checkbox" id="eggs" onchange="this.closest('li').remove()"><label for="eggs">Buy eggs</label></li></ul>
+      <input type="checkbox" id="swap" onclick="event.preventDefault(); this.replaceWith(Object.assign(document.createElement('input'), { type: 'checkbox', id: 'swap' }))"><label for="swap">Swap</label>
+      <input type="checkbox" id="saved" onchange="this.replaceWith(Object.assign(document.createElement('span'), { textContent: 'Saved' }))"><label for="saved">Save</label>
+      <input type="checkbox" aria-label="Reset" onclick="event.preventDefault(); this.replaceWith(Object.assign(document.createElement('input'), { type: 'checkbox', ariaLabel: 'Reset again' }))"></body>`;
     const { surface, windows, operation, named } = await surfaceOn(page);
     const text = async (value: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact: true } } }, operation))[0]!;
     await surface.perform((await text('Plain')).ref, { kind: 'check' }, operation);
@@ -1228,6 +1231,12 @@ describe('check()', () => {
     await surface.perform((await text('Buy milk')).ref, { kind: 'check' }, operation);
     expect(await windows.require().page.title()).toBe('done true');
     await surface.perform((await text('Buy eggs')).ref, { kind: 'check' }, operation);
+    // The label stays and its box is replaced by an unchecked one: the box left the page unchecked, so the click did not take.
+    await expect(surface.perform((await text('Swap')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/the control its label names left the page unchecked/) });
+    // The label stays and its box, checked, gives way to a "Saved": the click took.
+    await surface.perform((await text('Save')).ref, { kind: 'check' }, operation);
+    // The box itself, clicked and replaced by an unchecked one.
+    await expect(surface.perform((await named('checkbox', 'Reset')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it: it left the page unchecked/) });
   });
 });
 
