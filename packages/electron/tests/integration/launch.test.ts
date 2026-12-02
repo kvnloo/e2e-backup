@@ -1208,8 +1208,10 @@ describe('check()', () => {
       <label><input type="checkbox">Plain</label>
       <label><input type="checkbox" aria-disabled="true">Locked</label>
       <input type="checkbox" id="kept"><label for="kept" onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))">Kept</label>
-      <label onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))"><input type="checkbox">Wrapped</label></body>`;
-    const { surface, operation, named } = await surfaceOn(page);
+      <label onclick="event.preventDefault(); this.replaceWith(this.cloneNode(true))"><input type="checkbox">Wrapped</label>
+      <ul><li><label><input type="checkbox" onchange="document.title = 'done ' + this.checked; this.closest('li').remove()">Buy milk</label></li>
+      <li><input type="checkbox" id="eggs" onchange="this.closest('li').remove()"><label for="eggs">Buy eggs</label></li></ul></body>`;
+    const { surface, windows, operation, named } = await surfaceOn(page);
     const text = async (value: string): Promise<SemanticNode> => (await surface.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact: true } } }, operation))[0]!;
     await surface.perform((await text('Plain')).ref, { kind: 'check' }, operation);
     expect((await named('checkbox', 'Plain')).states?.checked).toBe(true);
@@ -1222,6 +1224,10 @@ describe('check()', () => {
     // The same with a label that wraps its checkbox: the checkbox leaves the page with the label, and its copy is unchecked.
     await expect(surface.perform((await text('Wrapped')).ref, { kind: 'check' }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/did not check it/) });
     expect((await named('checkbox', 'Wrapped')).states?.checked).not.toBe(true);
+    // A todo list removes the row, label and box, once the box is checked: the click took.
+    await surface.perform((await text('Buy milk')).ref, { kind: 'check' }, operation);
+    expect(await windows.require().page.title()).toBe('done true');
+    await surface.perform((await text('Buy eggs')).ref, { kind: 'check' }, operation);
   });
 });
 

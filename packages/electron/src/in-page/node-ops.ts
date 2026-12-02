@@ -57,6 +57,8 @@ export interface NodeOps {
   checkControlEnabled(): Readiness;
   /** A checkbox's or radio's checked state, or `aria-checked` on a role that has one; null when it has none (a toggle button's `aria-pressed` is not a checked state, as on the web). */
   readChecked(): boolean | null;
+  /** A native checkbox's or radio's checked state, read whether or not it is still in the document; null for any other node. */
+  readCheckedAsLeft(): boolean | null;
   /** A `<select>` that is enabled and holds the option, enabled. */
   checkSelect(wanted: WantedOption): Readiness;
   selectOption(wanted: WantedOption): Readiness;
@@ -349,6 +351,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const aria = target.getAttribute('aria-checked')?.toLowerCase();
       // A mixed checkbox is not checked: check() clicks it.
       return aria === 'true' ? true : aria === 'false' || aria === 'mixed' ? false : null;
+    },
+    readCheckedAsLeft() {
+      return owner instanceof HTMLInputElement && (owner.type === 'checkbox' || owner.type === 'radio') ? owner.checked : null;
     },
     checkSelect(wanted) {
       const element = live();

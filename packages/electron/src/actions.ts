@@ -236,6 +236,19 @@ async function readChecked(step: Step): Promise<boolean | null> {
   return checked === undefined ? null : checked === true || checked === 'true';
 }
 
+/**
+ * The checked state a native checkbox or radio had when it left the page,
+ * or null when the node is no such input or can no longer be reached.
+ */
+async function leftChecked(control: Step): Promise<boolean | null> {
+  try {
+    return await control.devtools.callOn(control.window.page, control.backendNodeId, 'readCheckedAsLeft');
+  } catch (cause) {
+    if (isGone(cause)) return null;
+    throw cause;
+  }
+}
+
 async function setChecked(step: Step, want: boolean): Promise<void> {
   const { devtools, window } = step;
   const kind = want ? 'check' : 'uncheck';
@@ -264,12 +277,14 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
         state = await readChecked(control);
       } catch (cause) {
         // The app answered the click by replacing the control (a "Saved" in its place): the click did its work. One
-        // that goes away after it was read unchanged did not take it, and neither did one that went with the label
-        // clicked for it: a label that cancels the click and puts a copy of itself in its place takes a control it
-        // wraps along, unchanged.
+        // that goes away after it was read unchanged did not take it. When the label clicked for it went too, leaving
+        // says nothing either way: a todo list removes a row once its box is checked, and a label that cancels the
+        // click and puts a copy of itself in its place takes the box it wraps along, unchanged. The box is read as
+        // it left the page.
         if (!read && isGone(cause)) {
           if (control.backendNodeId === step.backendNodeId || (await isConnected(step))) return true;
-          throw notActionable(`clicking the element did not ${kind} it: the label and the control it names left the page`);
+          if ((await leftChecked(control)) !== !want) return true;
+          throw notActionable(`clicking the element did not ${kind} it: the control its label names left the page ${want ? 'unchecked' : 'checked'}`);
         }
         throw cause;
       }
