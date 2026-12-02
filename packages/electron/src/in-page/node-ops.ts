@@ -40,8 +40,13 @@ export interface NodeOps {
    * change events; null when the value is to be typed instead.
    */
   setValue(value: string): Readiness | null;
-  /** Focuses the element and selects its whole content; false when the app moved focus away. */
-  selectContents(): boolean;
+  /**
+   * Focuses the element and selects its whole content: `selected`, or
+   * `empty` when an element in an editing host has no content and the
+   * selection is a caret (a key that deletes would take what follows it),
+   * or `moved` when the app moved focus away.
+   */
+  selectContents(): 'selected' | 'empty' | 'moved';
   /**
    * The element a field action on the node works on: the node, or the
    * control of the label it is the text of. Returned as an object, never by
@@ -318,17 +323,17 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // reached the app, so the action fails as detached, not as focus lost. A host still there that handed focus on is
       // focus lost.
       stillThere(target);
-      if (!holdsFocus(host)) return false;
+      if (!holdsFocus(host)) return 'moved';
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         target.select();
-        return true;
+        return 'selected';
       }
       const range = target.ownerDocument.createRange();
       range.selectNodeContents(target);
       const selection = target.ownerDocument.getSelection();
       selection?.removeAllRanges();
       selection?.addRange(range);
-      return true;
+      return selection?.isCollapsed === false ? 'selected' : 'empty';
     },
     followLabel() {
       return labelled();

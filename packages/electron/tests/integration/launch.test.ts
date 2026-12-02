@@ -1221,6 +1221,16 @@ describe('check()', () => {
   });
 });
 
+describe('fill()', () => {
+  it('clears an empty element in an editing host without deleting the text after it', async () => {
+    const page = `<body><div id="editor" contenteditable>Before <span data-testid="part"></span> after</div></body>`;
+    const { surface, windows, operation } = await surfaceOn(page);
+    const [part] = await surface.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value: 'part', exact: true } } }, operation);
+    await surface.perform(part!.ref, { kind: 'clear' }, operation);
+    expect(await windows.require().page.evaluate(() => document.getElementById('editor')?.textContent)).toBe('Before  after');
+  });
+});
+
 describe('setInputFiles', () => {
   const note = { kind: 'setInputFilePayloads', files: [{ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') }] } as const;
 

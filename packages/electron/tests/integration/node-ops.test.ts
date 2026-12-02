@@ -174,8 +174,11 @@ describe('nodeOp', () => {
 
   it('selects the contents of an element inside an editing host, focusing the host', async () => {
     await window.setContent(`<div id="editor" contenteditable>Before <span id="part">Old</span> after</div>`);
-    expect(await run(await element('#part'), 'selectContents')).toBe(true);
+    expect(await run(await element('#part'), 'selectContents')).toBe('selected');
     expect(await window.inPage(() => [document.activeElement?.id, document.getSelection()?.toString()])).toEqual(['editor', 'Old']);
+    // An empty element leaves a caret, which a Delete key would take the text after.
+    await window.setContent(`<div id="editor" contenteditable>Before <span id="part"></span> after</div>`);
+    expect(await run(await element('#part'), 'selectContents')).toBe('empty');
   });
 
   it('selects nothing in an editing host whose focus handler replaced the element', async () => {
@@ -192,7 +195,7 @@ describe('nodeOp', () => {
     await window.setContent(`<div id="editor" contenteditable onfocus="this.replaceWith(Object.assign(document.createElement('div'), { contentEditable: 'true', textContent: 'Replaced' }))">Old</div>`);
     await expect(run(await element('#editor'), 'selectContents')).rejects.toThrow(/Node is detached/);
     await window.setContent(`<div id="editor" contenteditable onfocus="document.getElementById('other').focus()">Old</div><input id="other">`);
-    expect(await run(await element('#editor'), 'selectContents')).toBe(false);
+    expect(await run(await element('#editor'), 'selectContents')).toBe('moved');
   });
 
   it('refuses to set files on an input that no longer takes them', async () => {

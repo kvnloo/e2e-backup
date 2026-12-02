@@ -207,11 +207,13 @@ async function fill(step: Step, value: string): Promise<void> {
     return;
   }
   // The app's focus handler can hand focus on; text goes only to the node that still holds it.
-  if (!(await budget.send(() => devtools.callOn(window.page, backendNodeId, 'selectContents')))) throw lostFocus();
+  const selected = await budget.send(() => devtools.callOn(window.page, backendNodeId, 'selectContents'));
+  if (selected === 'moved') throw lostFocus();
   // Text replaces the selection as typing would, with input events and no key events, as fill promises; an empty value
-  // is a Delete key, so an editor that keeps its own model sees beforeinput.
-  if (value === '') await budget.send(() => window.page.keyboard.press('Delete'));
-  else await budget.send(() => window.page.keyboard.insertText(value));
+  // is a Delete key, so an editor that keeps its own model sees beforeinput. An empty element in an editing host leaves
+  // only a caret, and Delete there would take the text after it: there is nothing to clear.
+  if (value !== '') await budget.send(() => window.page.keyboard.insertText(value));
+  else if (selected === 'selected') await budget.send(() => window.page.keyboard.press('Delete'));
 }
 
 /**
