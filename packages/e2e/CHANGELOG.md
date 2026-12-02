@@ -1,5 +1,17 @@
 # e2e
 
+## 0.26.2
+
+### Patch Changes
+
+- [`d25b13c`](https://github.com/e2e-inc/e2e/commit/d25b13c5f9c71984a14ab756b4619bb3c0322003) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `telemetry: false` in `e2e.config.ts` turns anonymous usage telemetry off for the project, on every machine and in CI, without `E2E_TELEMETRY_DISABLED` in each entry point. Every command that loads the config reads it, `run`, `explore`, and `mcp` among them, and `e2e telemetry` names it as the reason. It used to fail with `unknown config key "telemetry"`. The first-run telemetry notice now waits until the config has loaded with telemetry on, so a project that turned it off never prints it. `e2e telemetry --config <path>` exits 2 when that config is missing or does not load. [telemetry](https://e2e.com/docs/reference/config#telemetry)
+
+- [#2405](https://github.com/e2e-inc/e2e/pull/2405) [`31a814a`](https://github.com/e2e-inc/e2e/commit/31a814ad9364f81e4a797531c6ae52b913e75918) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `app.screenshot(label, { fullPage, clip })` captures the whole scrollable page or one rectangle of it, and `expect(screen).toHaveScreenshot({ fullPage, clip })` compares them, as Playwright's `page.screenshot` and `toHaveScreenshot` do. A `clip` of the viewport needs no new capability: e2e cuts it from the engine's screenshot on any engine that observes and writes PNG screenshots. `fullPage` needs an engine that declares the new `fullPageScreenshots` capability: the engine then receives `{ fullPage, clip }` in `artifacts.screenshot` and `fullPage` beside `pixels` in `observe`, and reports where the viewport sits in full-page pixels as `ObservationPixels.scroll`. The web and Electron engines declare it and mask secure fields across the whole page. On any other engine, `fullPage` fails with `UNSUPPORTED_CAPABILITY` before anything is captured. A locator's `toHaveScreenshot` takes neither option.
+
+- [#2314](https://github.com/e2e-inc/e2e/pull/2314) [`a5a9b18`](https://github.com/e2e-inc/e2e/commit/a5a9b18698126ab252c715b58879dd1241be5ecc) Thanks [@KaiSpencer](https://github.com/KaiSpencer)! - `e2e init` detects a Vite app and writes a web target that starts its `dev` script on the `vite` command's `--port`, else 5173, so the first run of a new Vite project passes. When it cannot tell where the app answers, it keeps the placeholder target and says why.
+- Updated dependencies [[`31a814a`](https://github.com/e2e-inc/e2e/commit/31a814ad9364f81e4a797531c6ae52b913e75918)]:
+  - @e2e-dev/core@0.26.2
+
 ## 0.26.1
 
 ### Patch Changes
