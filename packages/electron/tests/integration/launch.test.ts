@@ -1229,6 +1229,15 @@ describe('fill()', () => {
     await surface.perform(part!.ref, { kind: 'clear' }, operation);
     expect(await windows.require().page.evaluate(() => document.getElementById('editor')?.textContent)).toBe('Before  after');
   });
+
+  it('refuses the text of a label inside an open modal dialog when the control it names is behind the modal', async () => {
+    const page = `<body><input id="due" type="date" value="2026-01-02" oninput="document.title = 'written'"><dialog id="modal"><label for="due">Due</label></dialog>
+      <script>document.getElementById('modal').showModal()</script></body>`;
+    const { surface, windows, operation } = await surfaceOn(page);
+    const [label] = await surface.locate({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Due', exact: true } } }, operation);
+    await expect(surface.perform(label!.ref, { kind: 'fill', value: '2026-03-04', sensitive: false }, operation)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/inert/) });
+    expect(await windows.require().page.evaluate(() => [(document.getElementById('due') as HTMLInputElement).value, document.title])).toEqual(['2026-01-02', '']);
+  });
 });
 
 describe('setInputFiles', () => {

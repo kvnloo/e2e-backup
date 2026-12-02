@@ -198,8 +198,13 @@ async function scrollIntoView(step: Step): Promise<void> {
 }
 
 async function fill(step: Step, value: string): Promise<void> {
-  const { devtools, window, backendNodeId, budget } = step;
-  await waitReady(step, 'checkEditable');
+  const { devtools, window, budget } = step;
+  // The text of a label fills the control the label names, as check() acts on it: the control is the one that must be
+  // editable and that no modal dialog blocks, since it is the one written to. A label inside a modal can name a control
+  // behind it.
+  const control: Step = { ...step, backendNodeId: await devtools.followLabel(window.page, step.backendNodeId) };
+  const { backendNodeId } = control;
+  await waitReady(control, 'checkEditable');
   // A date, time, color, or range input takes no typed text: its value is set, as a browser's own picker does.
   const set = await budget.send(() => devtools.callOn(window.page, backendNodeId, 'setValue', value));
   if (set !== null) {
