@@ -39,7 +39,11 @@ export interface WebMcpTool {
 
 /** `browser.webmcp`. */
 export interface WebMcp {
-  /** Returns the tools the page has registered now. */
+  /**
+   * Returns the tools the page has registered now. A listing cut off by the
+   * page loading another document on its own is read again once that
+   * document has loaded.
+   */
   tools(): Promise<readonly WebMcpTool[]>;
   /**
    * Calls one tool with `input`, a JSON object (an empty one when left out or
@@ -246,7 +250,8 @@ export function createWebMcp(surface: PlaywrightSurface, context: EngineFixtureC
   return {
     async tools() {
       const label = 'browser.webmcp.tools';
-      const answer = await surface.guard(context.operation(), label, () => ask(surface.requirePage(), label, null));
+      const answer = await surface.guard(context.operation(), label, (operation) =>
+        surface.readThroughNavigation(operation, label, (page) => ask(page, label, null)));
       return answer.tools;
     },
     async callTool(name, input) {
@@ -266,11 +271,12 @@ export function createWebMcp(surface: PlaywrightSurface, context: EngineFixtureC
         context.operation(),
         label,
         async (operation) => {
-          const page = surface.requirePage();
-          const listed = await ask(page, label, null);
+          // The listing runs no tool, so a document the page replaces under it is listed again once it loads.
+          const listed = await surface.readThroughNavigation(operation, label, (page) => ask(page, label, null));
           if (!listed.tools.some((tool) => tool.name === name)) throw missingTool(label, name, listed.tools);
           // The listing can resolve after the deadline abandoned this call; a tool must not run with nobody waiting.
           operation.signal.throwIfAborted();
+          const page = surface.requirePage();
           called = true;
           // A tool may send the page elsewhere; that document loads before the call fails, so the next step does not race it.
           return surface.throughNavigation(page, operation, () => ask(page, label, call));

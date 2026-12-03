@@ -1018,16 +1018,41 @@ export class PlaywrightSurface {
     try {
       return await work();
     } catch (cause) {
-      if (isNavigationRace(cause) && !isPwTimeout(cause) && !operation.signal.aborted) {
-        // As in `screenshot`: the rejection can arrive before the commit's `framenavigated`.
-        await documents.whenReplaced(Math.min(NAVIGATION_EVENT_GRACE_MS, deadline.remaining()));
-        if (documents.replaced()) {
-          await page.waitForLoadState('load', { timeout: Math.max(1, deadline.remaining()) }).catch(() => undefined);
-        }
-      }
+      if (isNavigationRace(cause) && !isPwTimeout(cause) && !operation.signal.aborted) await settleNavigation(page, documents, deadline);
       throw cause;
     } finally {
       documents.stop();
+    }
+  }
+
+  /**
+   * Runs a read of the active tab that changes nothing, and reads again when
+   * the page's own navigation cut it off: a page can leave its document from
+   * a timer or a tool that answered first, and the read would otherwise fail
+   * on the document being torn down. The new document is left to load before
+   * the next read, within the operation's deadline. A read that ends before
+   * the navigation commits reads the old document. A classified failure is
+   * the page's answer and is thrown unchanged.
+   */
+  async readThroughNavigation<T>(operation: OperationContext, label: string, read: (page: Page) => Promise<T>): Promise<T> {
+    const deadline = new Deadline(operation.timeoutMs);
+    for (;;) {
+      const page = this.requirePage();
+      const documents = watchDocuments(page);
+      try {
+        return await read(page);
+      } catch (cause) {
+        if (isClassified(cause) || !isNavigationRace(cause) || isPwTimeout(cause) || operation.signal.aborted) throw cause;
+        if (!(await settleNavigation(page, documents, deadline))) throw cause;
+        if (deadline.expired()) {
+          throw new EngineError('OPERATION_TIMEOUT', `${label} timed out: the page was still loading a new document after ${operation.timeoutMs}ms`, {
+            retryable: false,
+            cause,
+          });
+        }
+      } finally {
+        documents.stop();
+      }
     }
   }
 
@@ -1615,6 +1640,19 @@ function withTabs(snapshot: EngineSnapshot, session: AttemptSession): EngineSnap
  * that destroyed the context, queued behind the capture's rejection.
  */
 const NAVIGATION_EVENT_GRACE_MS = 250;
+
+/**
+ * After a failure that looks like a navigation race, tells a real navigation
+ * from one that only looks like it, and lets the new document load within
+ * `deadline`. The commit's `framenavigated` can arrive after the rejection,
+ * so it gets a short grace. Returns whether the document was replaced.
+ */
+async function settleNavigation(page: Page, documents: ReturnType<typeof watchDocuments>, deadline: Deadline): Promise<boolean> {
+  await documents.whenReplaced(Math.min(NAVIGATION_EVENT_GRACE_MS, deadline.remaining()));
+  if (!documents.replaced()) return false;
+  await page.waitForLoadState('load', { timeout: Math.max(1, deadline.remaining()) }).catch(() => undefined);
+  return true;
+}
 
 /** Watches `page` until `stop` for a frame that commits a new document or detaches, either of which replaces a document a capture is reading. */
 function watchDocuments(page: Page): {

@@ -108,6 +108,29 @@ const ACTING_PAGE = `<!doctype html>
   });
 </script>`;
 
+/**
+ * A page whose tool answers first and then sends the page to a copy of
+ * itself, which the server is slow to send, as a checkout does when a tool
+ * starts a session and sets its cookie. Both documents register the same
+ * tools, so whichever one a read lands on lists them.
+ */
+const RELOADING_PAGE = `<!doctype html>
+<title>reloading</title>
+<script>
+  const context = document.modelContext ?? navigator.modelContext;
+  context?.registerTool({
+    name: 'restart', description: 'Reloads the page once it has answered', inputSchema: { type: 'object' },
+    execute: async () => { setTimeout(() => { location.href = '/reloading?slow'; }, 0); return { content: [{ type: 'text', text: 'reloading' }] }; },
+  });
+  context?.registerTool({
+    name: 'ping', description: 'Answers pong', inputSchema: { type: 'object' },
+    execute: async () => ({ content: [{ type: 'text', text: 'pong' }] }),
+  });
+</script>`;
+
+/** How long the server takes to send the reloading page's copy. */
+const SLOW_RELOAD_MS = 300;
+
 function cleanup(): EngineCleanupContext {
   return { signal: new AbortController().signal, timeoutMs: 30_000 };
 }
@@ -123,6 +146,10 @@ describe('browser.webmcp', () => {
 
   beforeAll(async () => {
     server = createServer((request, response) => {
+      if (request.url?.startsWith('/reloading') === true) {
+        setTimeout(() => response.writeHead(200, { 'content-type': 'text/html' }).end(RELOADING_PAGE), request.url.endsWith('?slow') ? SLOW_RELOAD_MS : 0);
+        return;
+      }
       response.writeHead(200, { 'content-type': 'text/html' });
       response.end(request.url === '/plain' ? PLAIN_PAGE : request.url === '/acting' ? ACTING_PAGE : request.url === '/odd' ? ODD_PAGE : TOOLS_PAGE);
     });
@@ -337,6 +364,18 @@ describe('browser.webmcp', () => {
       });
       await engine.session!.open!(`${origin}/`, operation());
       expect(await browser.title()).toBe('tools');
+    });
+
+    it.skipIf(!installed)('lists the tools after a tool that answered and then reloaded the page', async () => {
+      await engine.session!.open!(`${origin}/reloading`, operation());
+      expect(await browser.webmcp.callTool('restart')).toEqual({ content: [{ type: 'text', text: 'reloading' }] });
+      expect((await browser.webmcp.tools()).map((tool) => tool.name).toSorted()).toEqual(['ping', 'restart']);
+    });
+
+    it.skipIf(!installed)('calls a tool after a tool that answered and then reloaded the page', async () => {
+      await engine.session!.open!(`${origin}/reloading`, operation());
+      await browser.webmcp.callTool('restart');
+      expect(await browser.webmcp.callTool('ping')).toEqual({ content: [{ type: 'text', text: 'pong' }] });
     });
 
     it.skipIf(!installed)('reports a tool the deadline cut off as possibly committed', async () => {
