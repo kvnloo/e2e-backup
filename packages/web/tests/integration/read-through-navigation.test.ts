@@ -1,11 +1,13 @@
 /**
  * A read the page's own navigation cuts off, such as a WebMCP listing right
  * after a tool that answered and then reloaded the page, is read again on the
- * new document once it has loaded, instead of failing on the document being
- * torn down.
+ * new document instead of failing on the document being torn down. The
+ * screenshot tests in `screenshot-navigation.test.ts` cover the retry itself:
+ * a late navigation event, a race with no new document, and a page that
+ * replaces its document during every read. These cover what a caller can
+ * choose and what the read throws.
  */
 
-import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -61,9 +63,19 @@ describe('surface.readThroughNavigation', () => {
   let page: Page;
 
   /** Sends the page to `pathname` from inside it and returns once the new document has committed, before it loads. */
-  const leaveTo = async (current: Page, pathname: string): Promise<void> => {
-    await current.evaluate((target) => { location.href = target; }, pathname);
-    await current.waitForURL(`${origin}${pathname}`, { waitUntil: 'commit' });
+  const leaveTo = async (pathname: string): Promise<void> => {
+    await page.evaluate((target) => { location.href = target; }, pathname);
+    await page.waitForURL(`${origin}${pathname}`, { waitUntil: 'commit' });
+  };
+
+  /** A read that fails with `failure` after the page left for `pathname` the first time, and reads the title after that. */
+  const cutOffOnce = (pathname: string, failure: Error) => {
+    const read = vi.fn(async () => {
+      if (read.mock.calls.length > 1) return page.title();
+      await leaveTo(pathname);
+      throw failure;
+    });
+    return read;
   };
 
   beforeAll(async () => {
@@ -89,72 +101,37 @@ describe('surface.readThroughNavigation', () => {
     rmSync(projectRoot, { recursive: true, force: true });
   });
 
-  it('reads the new document again once it has loaded', async () => {
-    const read = vi.fn(async (current: Page) => {
-      if (read.mock.calls.length === 1) {
-        await leaveTo(current, '/late-load');
-        throw new Error(RACE);
-      }
-      return current.title();
-    });
-    await expect(surface.readThroughNavigation(operation(), 'read', read)).resolves.toBe('loaded');
+  it('reads the new document once it has loaded, with waitForLoad', async () => {
+    const read = cutOffOnce('/late-load', new Error(RACE));
+    await expect(surface.readThroughNavigation(page, operation(), read, { waitForLoad: true })).resolves.toBe('loaded');
     expect(read).toHaveBeenCalledTimes(2);
   });
 
-  it('reads again when the navigation event arrives after the failure', async () => {
-    const read = vi.fn(async (current: Page) => {
-      if (read.mock.calls.length === 1) {
-        // The rejection reaches the catch as a microtask. Emitting on a timer is a
-        // macrotask, so the event is not visible until the catch is waiting for it.
-        setTimeout(() => {
-          // The published Page type hides EventEmitter.emit. The object still emits.
-          (current as unknown as EventEmitter).emit('framenavigated', current.mainFrame());
-        }, 0);
-        throw new Error(RACE);
-      }
-      return current.title();
-    });
-    await expect(surface.readThroughNavigation(operation(), 'read', read)).resolves.toBe('first');
+  it('reads the new document at once without waitForLoad', async () => {
+    const read = cutOffOnce('/late-load', new Error(RACE));
+    await expect(surface.readThroughNavigation(page, operation(), read)).resolves.toBe('loading');
     expect(read).toHaveBeenCalledTimes(2);
-  });
-
-  it('fails with the race itself when no document was replaced, read once', async () => {
-    const read = vi.fn(() => Promise.reject(new Error(RACE)));
-    await expect(surface.readThroughNavigation(operation(), 'read', read)).rejects.toThrow(RACE);
-    expect(read).toHaveBeenCalledTimes(1);
-  });
-
-  it('times out when the page replaces its document during every read', async () => {
-    const read = vi.fn(async (current: Page) => {
-      await current.goto(`${origin}/page?name=again`);
-      throw new Error(RACE);
-    });
-    await expect(surface.readThroughNavigation(operation(1_000), 'read', read)).rejects.toMatchObject({
-      code: 'OPERATION_TIMEOUT',
-      retryable: false,
-      message: 'read timed out: the page was still loading a new document after 1000ms',
-    });
-    expect(read.mock.calls.length).toBeGreaterThan(1);
   });
 
   it('times out when the new document never finishes loading, read once', async () => {
-    const read = vi.fn(async (current: Page) => {
-      await leaveTo(current, '/hung-load');
-      throw new Error(RACE);
+    const read = cutOffOnce('/hung-load', new Error(RACE));
+    await expect(surface.readThroughNavigation(page, operation(1_000), read, { waitForLoad: true })).rejects.toMatchObject({
+      code: 'OPERATION_TIMEOUT',
+      retryable: false,
     });
-    await expect(surface.readThroughNavigation(operation(1_000), 'read', read)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false });
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ['a classified failure, even one that reads like a navigation race', new EngineError('ACTION_MAY_HAVE_COMMITTED', RACE, { retryable: false })],
-    ['any other failure', new Error('Target page, context or browser has been closed')],
-  ])('throws %s as it is, read once', async (_case, failure) => {
-    const read = vi.fn(async (current: Page) => {
-      await current.goto(`${origin}/page?name=again`);
-      throw failure;
-    });
-    await expect(surface.readThroughNavigation(operation(), 'read', read)).rejects.toBe(failure);
+  it('reads again after any failure while the page replaced its document', async () => {
+    const read = cutOffOnce('/page?name=second', new Error('Protocol error: Cannot find context with specified id'));
+    await expect(surface.readThroughNavigation(page, operation(), read)).resolves.toBe('second');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('throws a classified failure as it is, even when the page replaced its document, read once', async () => {
+    const failure = new EngineError('UNSUPPORTED_CAPABILITY', RACE, { retryable: false });
+    const read = cutOffOnce('/page?name=second', failure);
+    await expect(surface.readThroughNavigation(page, operation(), read)).rejects.toBe(failure);
     expect(read).toHaveBeenCalledTimes(1);
   });
 });

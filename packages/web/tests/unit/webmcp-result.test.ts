@@ -54,7 +54,7 @@ function webmcpOver(modelContext: object): WebMcp {
     requirePage: () => page,
     guard: (operation: unknown, _label: string, run: (operation: unknown) => unknown) => run(operation),
     throughNavigation: (_page: unknown, _operation: unknown, run: () => unknown) => run(),
-    readThroughNavigation: (_operation: unknown, _label: string, read: (page: unknown) => unknown) => read(page),
+    readThroughNavigation: (_page: unknown, _operation: unknown, read: () => unknown) => read(),
   } as unknown as PlaywrightSurface;
   const context = { operation: () => ({ signal: new AbortController().signal, timeoutMs: 1_000 }) } as unknown as EngineFixtureContext;
   return createWebMcp(surface, context);
