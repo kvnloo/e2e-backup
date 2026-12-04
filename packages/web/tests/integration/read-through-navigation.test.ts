@@ -5,9 +5,11 @@
  * screenshot tests in `screenshot-navigation.test.ts` cover the retry itself:
  * a late navigation event, a race with no new document, and a page that
  * replaces its document during every read. These cover what a caller can
- * choose and what the read throws.
+ * choose, what the read throws, and cancellation. The last covers
+ * `throughNavigation`, which shares the rule for a replaced document.
  */
 
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -134,5 +136,42 @@ describe('surface.readThroughNavigation', () => {
     const read = cutOffOnce('/page?name=second', failure);
     await expect(surface.readThroughNavigation(page, operation(), 'read', read)).rejects.toBe(failure);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads no more once the operation is aborted while it waits for the navigation event', async () => {
+    const controller = new AbortController();
+    const read = vi.fn(async () => {
+      // As in the screenshot tests: on a timer, so the event lands while the catch waits for it.
+      setTimeout(() => {
+        controller.abort();
+        (page as unknown as EventEmitter).emit('framenavigated', page.mainFrame());
+      }, 0);
+      throw new Error(RACE);
+    });
+    await expect(surface.readThroughNavigation(page, { ...operation(), signal: controller.signal }, 'read', read)).rejects.toThrow(RACE);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads no more once the operation is aborted while the new document loads', async () => {
+    const controller = new AbortController();
+    const read = vi.fn(async () => {
+      if (read.mock.calls.length > 1) return page.title();
+      await leaveTo('/late-load');
+      setTimeout(() => controller.abort(), SLOW_IMAGE_MS / 3);
+      throw new Error(RACE);
+    });
+    await expect(surface.readThroughNavigation(page, { ...operation(), signal: controller.signal }, 'read', read, { waitForLoad: true })).rejects.toThrow(RACE);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('throughNavigation throws a classified failure without waiting for the new document to load', async () => {
+    const failure = new EngineError('UNSUPPORTED_CAPABILITY', RACE, { retryable: false });
+    const started = Date.now();
+    await expect(surface.throughNavigation(page, operation(5_000), async () => {
+      await leaveTo('/hung-load');
+      throw failure;
+    })).rejects.toBe(failure);
+    // A wait for `/hung-load` to load would last the whole 5s budget.
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 });

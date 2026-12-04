@@ -1047,8 +1047,9 @@ export class PlaywrightSurface {
       try {
         return await read(deadline);
       } catch (cause) {
-        if (isClassified(cause) || !(await documents.replacedUnder(cause, operation, deadline))) throw cause;
+        if (!(await documents.replacedUnder(cause, operation, deadline))) throw cause;
         if (options.waitForLoad === true) await untilLoaded(page, deadline);
+        if (operation.signal.aborted) throw cause;
         if (deadline.expired()) {
           throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms while the page replaced its document`, { retryable: false, cause });
         }
@@ -1635,8 +1636,9 @@ function watchDocuments(page: Page): {
    * Whether `cause` came from the page replacing its document: a frame
    * committed a new document or detached while watched. The commit's event
    * can arrive after the rejection, so a failure that reads like a navigation
-   * race waits a short grace for it. A timeout, or a failure after the
-   * operation was aborted, never counts.
+   * race waits a short grace for it. A classified failure is the page's
+   * answer, and a timeout, or a failure of an aborted operation, never
+   * counts.
    */
   readonly replacedUnder: (cause: unknown, operation: OperationContext, deadline: Deadline) => Promise<boolean>;
   readonly stop: () => void;
@@ -1664,7 +1666,7 @@ function watchDocuments(page: Page): {
   page.on('framedetached', mark);
   return {
     replacedUnder: async (cause, operation, deadline) => {
-      if (isPwTimeout(cause) || operation.signal.aborted) return false;
+      if (isClassified(cause) || isPwTimeout(cause) || operation.signal.aborted) return false;
       if (!replaced && isNavigationRace(cause)) await whenReplaced(Math.min(NAVIGATION_EVENT_GRACE_MS, deadline.remaining()));
       return replaced;
     },
