@@ -103,35 +103,36 @@ describe('surface.readThroughNavigation', () => {
 
   it('reads the new document once it has loaded, with waitForLoad', async () => {
     const read = cutOffOnce('/late-load', new Error(RACE));
-    await expect(surface.readThroughNavigation(page, operation(), read, { waitForLoad: true })).resolves.toBe('loaded');
+    await expect(surface.readThroughNavigation(page, operation(), 'read', read, { waitForLoad: true })).resolves.toBe('loaded');
     expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('reads the new document at once without waitForLoad', async () => {
     const read = cutOffOnce('/late-load', new Error(RACE));
-    await expect(surface.readThroughNavigation(page, operation(), read)).resolves.toBe('loading');
+    await expect(surface.readThroughNavigation(page, operation(), 'read', read)).resolves.toBe('loading');
     expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('times out when the new document never finishes loading, read once', async () => {
     const read = cutOffOnce('/hung-load', new Error(RACE));
-    await expect(surface.readThroughNavigation(page, operation(1_000), read, { waitForLoad: true })).rejects.toMatchObject({
+    await expect(surface.readThroughNavigation(page, operation(1_000), 'read', read, { waitForLoad: true })).rejects.toMatchObject({
       code: 'OPERATION_TIMEOUT',
       retryable: false,
+      message: 'read timed out after 1000ms while the page replaced its document',
     });
     expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('reads again after any failure while the page replaced its document', async () => {
     const read = cutOffOnce('/page?name=second', new Error('Protocol error: Cannot find context with specified id'));
-    await expect(surface.readThroughNavigation(page, operation(), read)).resolves.toBe('second');
+    await expect(surface.readThroughNavigation(page, operation(), 'read', read)).resolves.toBe('second');
     expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('throws a classified failure as it is, even when the page replaced its document, read once', async () => {
     const failure = new EngineError('UNSUPPORTED_CAPABILITY', RACE, { retryable: false });
     const read = cutOffOnce('/page?name=second', failure);
-    await expect(surface.readThroughNavigation(page, operation(), read)).rejects.toBe(failure);
+    await expect(surface.readThroughNavigation(page, operation(), 'read', read)).rejects.toBe(failure);
     expect(read).toHaveBeenCalledTimes(1);
   });
 });

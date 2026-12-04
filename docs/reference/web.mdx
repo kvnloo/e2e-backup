@@ -1361,9 +1361,9 @@ expect(result).toEqual({ content: [{ type: 'text', text: '42' }] });
   such as after a tool that answered and then reloaded the page, is read
   again once the new document has loaded. That covers `tools()` and the
   listing `callTool` runs before it calls a tool. A listing that ends before
-  the new document arrives gives the old document's tools, and tools the new
-  one registers after it loads are not there yet. To wait for the ones you
-  need, poll:
+  the new document arrives gives the old document's tools, and one that
+  starts after it arrives gives the tools it has registered so far, loaded or
+  not. To wait for the ones you need, poll:
   `await expect.poll(async () => (await browser.webmcp.tools()).map((tool) => tool.name)).toContain('add_to_cart')`.
 - Both cover the main frame of the active tab, not the frames inside it.
 - Names, descriptions, schemas, and results come from the page, so treat

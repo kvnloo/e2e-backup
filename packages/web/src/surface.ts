@@ -1037,6 +1037,7 @@ export class PlaywrightSurface {
   async readThroughNavigation<T>(
     page: Page,
     operation: OperationContext,
+    label: string,
     read: (deadline: Deadline) => Promise<T>,
     options: { readonly waitForLoad?: boolean } = {},
   ): Promise<T> {
@@ -1049,7 +1050,7 @@ export class PlaywrightSurface {
         if (isClassified(cause) || !(await documents.replacedUnder(cause, operation, deadline))) throw cause;
         if (options.waitForLoad === true) await untilLoaded(page, deadline);
         if (deadline.expired()) {
-          throw new EngineError('OPERATION_TIMEOUT', `timed out after ${operation.timeoutMs}ms while the page replaced its document`, { retryable: false, cause });
+          throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms while the page replaced its document`, { retryable: false, cause });
         }
       } finally {
         documents.stop();
@@ -1487,7 +1488,7 @@ export class PlaywrightSurface {
       // starts. A capture that fails while the page replaces that document
       // is taken of the replacing one, masked by the same rule, within the
       // step's own deadline.
-      return this.readThroughNavigation(page, currentOperation, async (deadline) => {
+      return this.readThroughNavigation(page, currentOperation, 'screenshot', async (deadline) => {
         try {
           const masks = await secureFieldMasks(page);
           await withHiddenCaret(page, () => page.screenshot({

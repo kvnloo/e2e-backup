@@ -221,7 +221,7 @@ async function ask(page: Page, label: string, call: PageCall | null): Promise<Ex
  * the scripts that register its tools run while it loads.
  */
 function list(surface: PlaywrightSurface, page: Page, operation: OperationContext, label: string): Promise<Extract<PageAnswer, { state: 'ready' }>> {
-  return surface.readThroughNavigation(page, operation, () => ask(page, label, null), { waitForLoad: true });
+  return surface.readThroughNavigation(page, operation, label, () => ask(page, label, null), { waitForLoad: true });
 }
 
 function missingTool(label: string, name: string, tools: readonly WebMcpTool[]): TestError {
