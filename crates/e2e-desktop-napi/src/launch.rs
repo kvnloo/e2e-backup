@@ -137,7 +137,8 @@ pub struct RunningCopy {
 
 /// The copies of an app that run now. For a `.app` path, only copies started from that bundle, so a copy of another
 /// build with the same bundle id is not taken; for a bundle id or a name, every copy of that bundle id. A copy that
-/// is quitting, or whose start time cannot be read, or that quit while it was read, is left out.
+/// is quitting, or whose start time cannot be read, or that quit while it was read, is left out, and so is a copy an e2e
+/// run launched, or one that cannot be told from such a copy.
 pub fn running(path: Option<&str>, target: Option<&str>) -> Outcome<Vec<RunningCopy>> {
     let (bundle, bundle_id) = resolve(path, target)?;
     let wanted = path.map(|_| std::fs::canonicalize(&bundle).unwrap_or_else(|_| bundle.clone().into()));
@@ -154,6 +155,10 @@ pub fn running(path: Option<&str>, target: Option<&str>) -> Outcome<Vec<RunningC
         }
         let pid = app.processIdentifier();
         let Some(started) = crate::process::started(pid) else { continue };
+        // A copy an e2e run launched is that run's, which its end or a later sweep quits; one that cannot be read may be.
+        if crate::process::launched_by_engine(pid) != Some(false) {
+            continue;
+        }
         // The copy may have quit between the listing and the read, and its process id gone to another process: the start time is
         // that copy's only while the id still names a live copy of the bundle.
         let still = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)

@@ -166,6 +166,8 @@ launching a fresh one.
   `INVALID_STATE` when none is.
 - For an `appPath` target, only a copy started from that bundle counts. For a
   `bundleId` target, any copy with that bundle id counts.
+- A copy another e2e run or session launched never counts: that run quits it
+  at its end.
 - A test run (`e2e run`, `openHost`, `open_session {test}`) refuses the
   option: a test starts from a copy the engine launched, so no test reads or
   changes your own copy and its data.
