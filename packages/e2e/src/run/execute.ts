@@ -912,7 +912,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           // poll it left running is not one.
           const notAwaited = await abandonNotAwaited();
           if (isRuntimeSkip(cause)) throw cause;
-          for (const secondary of [...notAwaited, soft.close()]) {
+          for (const secondary of [...notAwaited, soft.close(redact)]) {
             if (secondary !== undefined) {
               secondaryErrors.push(serializeError(secondary, { phase: 'body', projectRoot: this.config.projectRoot, redact }));
             }
@@ -926,7 +926,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         if (notAwaited !== undefined) throw notAwaited;
         // Soft failures fail the attempt once the body has settled, before
         // `afterEach`; a soft matcher in a hook finds collection closed and throws.
-        const softFailure = soft.close();
+        const softFailure = soft.close(redact);
         if (softFailure !== undefined) throw softFailure;
       };
 
@@ -988,7 +988,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       // with the collection closed either way, and a soft matcher in a hook
       // throws. A soft failure is sticky: it fails an attempt that then
       // skipped, and sits beside a timeout or interrupt that came first.
-      const lateSoft = soft.close();
+      const lateSoft = soft.close(redact);
       if (lateSoft !== undefined) {
         recordFailure(lateSoft, 'body');
         await captureEvidence();
