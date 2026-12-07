@@ -9,7 +9,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
-import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawWindow } from '../../src/driver.ts';
+import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawWindow, RunningCopy } from '../../src/driver.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 
 /** One scripted answer: an envelope, with what the fake does before it answers. */
@@ -29,7 +29,7 @@ export interface Answer {
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
 /** The async methods a scenario scripts. */
-type AsyncMethod = 'launch' | 'listWindows' | 'snapshot' | 'act' | 'press' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
+type AsyncMethod = 'launch' | 'runningCopies' | 'listWindows' | 'snapshot' | 'act' | 'press' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -144,6 +144,11 @@ export class FakeDriver implements DesktopDriver {
 
   launch(options: Parameters<DesktopDriver['launch']>[0]): Promise<Envelope<Launched>> {
     return this.answer('launch', [options], spawnApp());
+  }
+
+  /** No copy runs unless the scenario says so. */
+  runningCopies(options: Parameters<DesktopDriver['runningCopies']>[0]): Promise<Envelope<readonly RunningCopy[]>> {
+    return this.answer('runningCopies', [options], ok([]));
   }
 
   listWindows(pid: number): Promise<Envelope<readonly RawWindow[]>> {
