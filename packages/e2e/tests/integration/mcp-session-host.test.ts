@@ -143,6 +143,15 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(fake.stats()).toMatchObject({ attemptsStarted: 2, attemptsEnded: 2, disposes: 2 });
   });
 
+  it('says how the engine opened the pinned app when it logged that, not that it launched it fresh', async () => {
+    const fake = createFakeEngine({ device: true, restartLog: 'attached to the copy of Greeter the user already runs (process 42)' });
+    const device = host(() => fake, { app: { bundleId: 'com.example.greeter' } });
+    const text = await device.open({});
+    expect(text).toContain('App: com.example.greeter; attached to the copy of Greeter the user already runs (process 42).\n');
+    expect(text).not.toContain('launched fresh');
+    await device.close('done');
+  });
+
   it("launches a device target's pinned app before the first observation", async () => {
     const fake = createFakeEngine({ device: true, scene: () => [{ id: 'greet', role: 'button', name: 'Greet' }] });
     const device = host(() => fake, { app: { bundleId: 'com.example.greeter' } });

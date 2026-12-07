@@ -15,9 +15,11 @@ import type { CommandConfig } from '@e2e-dev/core/lib/types';
  * Returns the `App:`, `Services:`, and `Process:` lines for a session on
  * `target`. `ranTest` is true when the session ran a test first and that
  * test launched the pinned app. `services` lists the config's services the
- * session holds.
+ * session holds. `opened` holds what the engine logged while the session
+ * opened the pinned app, which then says how it opened in place of
+ * "launched fresh": an engine that attached to a copy the user runs says so.
  */
-export function appLines(target: ResolvedTarget, ranTest: boolean, services: readonly string[]): string[] {
+export function appLines(target: ResolvedTarget, ranTest: boolean, services: readonly string[], opened: readonly string[] = []): string[] {
   const { app } = target;
   const lines: string[] = [];
 
@@ -28,7 +30,7 @@ export function appLines(target: ResolvedTarget, ranTest: boolean, services: rea
   } else if (launchesPinnedApp(target)) {
     const pinned = app.bundleId ?? app.appPath;
 
-    lines.push(ranTest ? `App: ${pinned}.` : `App: ${pinned}, launched fresh.`);
+    lines.push(ranTest ? `App: ${pinned}.` : opened.length > 0 ? `App: ${pinned}; ${opened.map((line) => (/[.!?]$/.test(line) ? line : `${line}.`)).join(' ')}` : `App: ${pinned}, launched fresh.`);
   }
 
   if (services.length > 0) {

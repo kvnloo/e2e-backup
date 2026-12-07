@@ -159,6 +159,8 @@ export interface FakeEngineBehavior {
   device?: boolean;
   /** With `device`, declares `session.openLink`: every call is a `session` record, and the app opens at the link. */
   links?: boolean;
+  /** With `device`, a line `restart` logs through `init`'s `log`, as an engine says how it opened the app. */
+  restartLog?: string;
   /** Declares the state capability. */
   state?: boolean;
   /** Declares the artifacts capability (screenshot only). */
@@ -270,6 +272,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
   let videoStartedAt: string | undefined;
 
   const { preparedWorkers } = behavior;
+  let workerLog: ((line: string) => void) | undefined;
   const engine = defineEngine({
     name: 'fake',
     version: '1.0.0',
@@ -279,6 +282,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
     async init(info) {
       events.push('init');
       inits.push(info);
+      workerLog = info.log;
       await behavior.onInit?.(info);
     },
     async startAttempt(context) {
@@ -336,6 +340,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
         record('session.restart', operation);
         calls.push({ kind: 'session', attemptId: operation.attemptId, method: 'restart' });
         sceneOf(operation)?.open(location);
+        if (behavior.restartLog !== undefined) workerLog?.(behavior.restartLog);
       },
       ...(behavior.links === true
         ? {
