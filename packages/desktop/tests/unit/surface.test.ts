@@ -473,6 +473,14 @@ describe('DesktopSurface: attaching to a running copy', () => {
     expect(alive(copy)).toBe(true);
   });
 
+  it('neither looks for nor attaches to a running copy once the open has no budget left', async () => {
+    const { surface, fake } = await initialized({ runningCopies: [runningCopy()] }, attach);
+    await expect(surface.restart({ ...operation(), timeoutMs: 0 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false });
+    expect(fake.of('runningCopies')).toEqual([]);
+    expect(fake.of('launch')).toEqual([]);
+    expect((await surface.observe(operation(), undefined)).root.children ?? []).toEqual([]);
+  });
+
   it('launches its own copy when none runs, and quits it at the end as a test does', async () => {
     const { surface, fake, logs } = await launched({}, attach);
     expect(fake.of('runningCopies')).toHaveLength(1);

@@ -198,6 +198,8 @@ export class AppProcess {
   async attach(target: LaunchTarget, operation: OperationContext): Promise<RunningCopy | undefined> {
     const driver = this.host.requireDriver();
     await this.quitNow(operation.signal, operation.timeoutMs, false);
+    // The quit takes time too: a lookup with no budget left could still answer, and attach after the open gave up.
+    if (operation.timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', `look for a running copy of ${target.label}: the operation's budget ran out before it was sent`, { retryable: false, cause: NOT_SENT });
     const copies = await call(() => driver.runningCopies('path' in target ? { path: target.path } : { bundleId: target.bundleId }), {
       label: `look for a running copy of ${target.label}`,
       input: false,
