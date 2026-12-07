@@ -918,15 +918,17 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const { provider, lease, runId, targetName, env } = this.leaseState;
     try {
       await withOperationBudget(cleanupOp, 'clearing restored mobile session state', (budgetSignal) =>
-        clearLeaseState(provider, lease, {
-          platform: this.options.platform,
-          appId: dirtyApp,
-          runId,
-          targetName,
-          env,
-          timeoutMs,
-          signal: budgetSignal,
-        }),
+        this.track(
+          clearLeaseState(provider, lease, {
+            platform: this.options.platform,
+            appId: dirtyApp,
+            runId,
+            targetName,
+            env,
+            timeoutMs,
+            signal: budgetSignal,
+          }),
+        ),
       );
       this.dirtyStateAppId = undefined;
     } finally {
@@ -2251,18 +2253,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const appId = this.requireStateAppId('saving session state');
     const { provider, lease, runId, targetName, env } = this.leaseState;
     const captured = await withOperationBudget(operation, 'capturing mobile session state', (budgetSignal) =>
-      captureLeaseState(provider, lease, {
-        platform: this.options.platform,
-        appId,
-        runId,
-        targetName,
-        env,
-        timeoutMs: operation.timeoutMs,
-        signal: budgetSignal,
-        onMutate: () => {
-          this.dirtyStateAppId = appId;
-        },
-      }),
+      this.track(
+        captureLeaseState(provider, lease, {
+          platform: this.options.platform,
+          appId,
+          runId,
+          targetName,
+          env,
+          timeoutMs: operation.timeoutMs,
+          signal: budgetSignal,
+          onMutate: () => {
+            this.dirtyStateAppId = appId;
+          },
+        }),
+      ),
     );
     this.dirtyStateAppId = appId;
     return captured;
@@ -2283,16 +2287,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     };
     try {
       await withOperationBudget(operation, 'restoring mobile session state', (budgetSignal) =>
-        restoreLeaseState(provider, lease, state, {
-          platform: this.options.platform,
-          appId,
-          runId,
-          targetName,
-          env,
-          timeoutMs: operation.timeoutMs,
-          signal: budgetSignal,
-          onMutate: markMutated,
-        }),
+        this.track(
+          restoreLeaseState(provider, lease, state, {
+            platform: this.options.platform,
+            appId,
+            runId,
+            targetName,
+            env,
+            timeoutMs: operation.timeoutMs,
+            signal: budgetSignal,
+            onMutate: markMutated,
+          }),
+        ),
       );
       markMutated();
     } finally {
