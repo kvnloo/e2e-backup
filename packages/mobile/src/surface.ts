@@ -29,6 +29,7 @@ import {
   type EngineInitInfo,
   type EngineObserveOptions,
   type EngineSnapshot,
+  type EngineState,
   type EngineAppInfo,
   type LaunchArguments,
   type ResolvedLaunchArguments,
@@ -75,8 +76,18 @@ import { deviceLabel, deviceSelection, pinnedApp, type DeviceSelection, type Slo
 import { assertAppId } from './links.ts';
 import { previousLocale, requireLocale } from './locale.ts';
 import { bootRequest, DevicePool } from './pool.ts';
-import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
 import {
+  captureLeaseState,
+  clearLeaseState,
+  recordLease,
+  restoreLeaseState,
+  travelledLease,
+  type DeviceLease,
+  type RecordingDeviceProvider,
+  type StatefulDeviceProvider,
+} from './provider.ts';
+import {
+  cancelled,
   installedIdentity,
   invalidState,
   notActionable,
@@ -90,6 +101,37 @@ import {
   InputBudget,
   type InstallIdentity,
 } from './support.ts';
+
+const SAFE_BUNDLE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function isValidAppId(value: string): boolean {
+  return SAFE_BUNDLE_ID.test(value) && value.includes('.') && !value.includes('..');
+}
+
+/** Bounds a session state operation by its timeout and caller abort signal. */
+async function withOperationBudget<T>(
+  operation: OperationContext,
+  label: string,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (operation.signal.aborted) throw cancelled(`${label} cancelled`);
+  const timeout = new AbortController();
+  let didTimeout = false;
+  const timer = setTimeout(() => {
+    didTimeout = true;
+    timeout.abort();
+  }, Math.max(1, operation.timeoutMs));
+  const combined = AbortSignal.any([operation.signal, timeout.signal]);
+  try {
+    return await run(combined);
+  } catch (cause) {
+    if (didTimeout) throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms`, { retryable: false });
+    if (operation.signal.aborted) throw cancelled(`${label} cancelled`);
+    throw cause;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Hinge poses `device.fold` accepts: `closed` lights the outer display, `half-open` and `open` the inner one. */
 export type FoldPose = 'closed' | 'half-open' | 'open';
@@ -327,6 +369,15 @@ interface LeaseRecorder {
   readonly env: Readonly<Record<string, string | undefined>>;
 }
 
+/** What a worker manages session state through when its provider implements `state`: the provider, and the lease the slot rides. */
+interface LeaseStateHandler {
+  readonly provider: StatefulDeviceProvider;
+  readonly lease: DeviceLease;
+  readonly runId: string;
+  readonly targetName: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+}
+
 /**
  * The Apple runner defers a full snapshot after slow accessibility work and
  * returns a sparse one-node tree. Retrying device-side costs under a second;
@@ -535,8 +586,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private where: string | undefined;
   /** The agent-device session this worker drives and the device `init` booted under it. */
   private bound: BoundDevice | undefined;
+  /** App id whose persisted state was captured or restored during an attempt and must be cleared before reuse. */
+  private dirtyStateAppId: string | undefined;
   /** How this worker's device records through its provider: set in init when the pool's provider records and the slot rides one of its leases. */
   private leaseRecorder: LeaseRecorder | undefined;
+  /** How this worker's device captures/restores session state through its provider: set in init when the pool's provider implements `state`. */
+  private leaseState: LeaseStateHandler | undefined;
   /**
    * The device locale to put back when the attempt ends, from the first
    * `device.setLocale` that changed it: what agent-device reported the
@@ -702,11 +757,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.where = `session ${session}${label === undefined ? '' : ` on ${label}`}`;
     this.client ??= this.createClient(session, binding);
     const provider = this.pool.recorder;
+    const stateProvider = this.pool.stateProvider;
     const lease = travelledLease(binding);
     this.leaseRecorder =
       provider === undefined || lease === undefined
         ? undefined
         : { provider, lease, runId: info.runId, targetName: info.targetName, env: info.env };
+    this.leaseState =
+      stateProvider === undefined || lease === undefined
+        ? undefined
+        : { provider: stateProvider, lease, runId: info.runId, targetName: info.targetName, env: info.env };
     const booted = await this.command('boot', (client) => client.devices.boot(bootRequest(this.selection())), info.signal);
     this.bound = { session, deviceId: booted.id, deviceName: booted.device };
     // Nothing is installed here: a device provider that installed the build
@@ -732,6 +792,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     } else if (recording?.kind === 'lease') {
       await this.stopLeaseRecording(recording, context.signal);
     }
+    // If an earlier attempt's session cleanup failed, scrub the dirty device
+    // before handing it to the next test (failing the launch if cleanup still fails).
+    if (this.dirtyStateAppId !== undefined) {
+      await this.scrubDirtySessionState(context.attemptId, 30_000, context.signal);
+    }
     // Nothing is launched here: the app is where the last test, or the
     // worker's `prepare`, left it, and a test that wants it fresh calls
     // `app.open()`, which is `restart` below. The bindings are forgotten, the
@@ -746,6 +811,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   async endAttempt(context: EngineCleanupContext): Promise<void> {
     const dangling = this.recording;
+    const attemptId = this.attempt?.attemptId ?? 'cleanup';
     this.attempt = undefined;
     this.screenSink = undefined;
     this.generation = new Map();
@@ -761,7 +827,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       await this.settleInflight(context.signal).catch(() => undefined);
       await this.stopScreenRecording(dangling, context.signal).catch(() => undefined);
     }
-    await this.restoreLocale(context.signal);
+    let localeError: unknown;
+    try {
+      await this.restoreLocale(context.signal);
+    } catch (cause) {
+      localeError = cause;
+    }
+    // Captured or restored session state belongs to one attempt: clear it
+    // before the worker runs a later sessionless test, keeping the dirty flag
+    // set if cleanup fails so the next `startAttempt` retries or blocks reuse.
+    if (this.dirtyStateAppId !== undefined) {
+      await this.settleInflight(context.signal).catch(() => undefined);
+      await this.scrubDirtySessionState(attemptId, context.timeoutMs, context.signal);
+    }
+    if (localeError !== undefined) throw localeError;
   }
 
   /**
@@ -809,6 +888,37 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       signal,
     );
     if (this.localeToRestore === restore) this.localeToRestore = undefined;
+  }
+
+  /** Clears dirty session state and resets the marker only after cleanup succeeds. */
+  private async scrubDirtySessionState(attemptId: string, timeoutMs: number, signal: AbortSignal): Promise<void> {
+    const dirtyApp = this.dirtyStateAppId;
+    if (dirtyApp === undefined || this.bound === undefined || this.leaseState === undefined) return;
+    const cleanupOp: OperationContext = {
+      runId: 'cleanup',
+      attemptId,
+      timeoutMs,
+      signal,
+      origin: 'test',
+    };
+    const { provider, lease, runId, targetName, env } = this.leaseState;
+    try {
+      await withOperationBudget(cleanupOp, 'clearing restored mobile session state', (budgetSignal) =>
+        clearLeaseState(provider, lease, {
+          platform: this.options.platform,
+          appId: dirtyApp,
+          runId,
+          targetName,
+          env,
+          timeoutMs,
+          signal: budgetSignal,
+        }),
+      );
+      this.dirtyStateAppId = undefined;
+    } finally {
+      this.launching = false;
+      this.screenReplaced();
+    }
   }
 
   // --- video ---
@@ -942,10 +1052,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         restoreFailure = { cause };
       });
     }
+    let scrubError: unknown;
+    // If an earlier attempt left dirty session state on the device, scrub it
+    // before closing the session so a replacement worker cannot inherit it.
+    if (this.dirtyStateAppId !== undefined && this.bound !== undefined) {
+      try {
+        await this.scrubDirtySessionState('dispose', context.timeoutMs, context.signal);
+      } catch (cause) {
+        scrubError = cause;
+      }
+    }
     const client = this.client;
     const recording = this.recording;
     this.client = undefined;
     this.bound = undefined;
+    this.dirtyStateAppId = undefined;
+    this.leaseState = undefined;
     this.attempt = undefined;
     this.screenSink = undefined;
     this.generation = new Map();
@@ -976,6 +1098,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       reuse?.removeEventListener('abort', close);
     }
     if (restoreFailure !== undefined) throw restoreFailure.cause;
+    if (scrubError !== undefined) throw scrubError;
   }
 
   /**
@@ -2097,6 +2220,80 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       operation.signal,
     );
     await this.openApp(app, { relaunch: true }, operation.signal);
+  }
+
+  /** Captures the pinned app's persisted state through the active device provider. */
+  async captureState(operation: OperationContext): Promise<EngineState> {
+    if (this.attempt === undefined) throw invalidState('state capture outside an attempt');
+    if (this.leaseState === undefined) {
+      throw unsupported('mobile session state requires a device provider that implements `state`');
+    }
+    const appId = this.requireStateAppId('saving session state');
+    const { provider, lease, runId, targetName, env } = this.leaseState;
+    const captured = await withOperationBudget(operation, 'capturing mobile session state', (budgetSignal) =>
+      captureLeaseState(provider, lease, {
+        platform: this.options.platform,
+        appId,
+        runId,
+        targetName,
+        env,
+        timeoutMs: operation.timeoutMs,
+        signal: budgetSignal,
+        onMutate: () => {
+          this.dirtyStateAppId = appId;
+        },
+      }),
+    );
+    this.dirtyStateAppId = appId;
+    return captured;
+  }
+
+  /** Replaces the pinned app's persisted state from a saved snapshot through the active device provider. */
+  async restoreState(state: EngineState, operation: OperationContext): Promise<void> {
+    if (this.attempt === undefined) throw invalidState('state restore outside an attempt');
+    if (this.leaseState === undefined) {
+      throw unsupported('mobile session state requires a device provider that implements `state`');
+    }
+    const appId = this.requireStateAppId('restoring session state');
+    const { provider, lease, runId, targetName, env } = this.leaseState;
+    let mutated = false;
+    const markMutated = (): void => {
+      mutated = true;
+      this.dirtyStateAppId = appId;
+    };
+    try {
+      await withOperationBudget(operation, 'restoring mobile session state', (budgetSignal) =>
+        restoreLeaseState(provider, lease, state, {
+          platform: this.options.platform,
+          appId,
+          runId,
+          targetName,
+          env,
+          timeoutMs: operation.timeoutMs,
+          signal: budgetSignal,
+          onMutate: markMutated,
+        }),
+      );
+      markMutated();
+    } finally {
+      if (mutated) {
+        this.launching = false;
+        this.screenReplaced();
+      }
+    }
+  }
+
+  /** Validates that the engine is initialized and pinned to a valid reverse-DNS bundle id or Android package name. */
+  private requireStateAppId(label: string): string {
+    if (this.bound === undefined) throw invalidState('the agent-device engine is not initialized');
+    const app = this.pinnedApp;
+    if (app === undefined) throw unsupported(`${label} needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
+    if (!isValidAppId(app)) {
+      throw unsupported(
+        `${label} needs a bundle id or Android package name in \`app.bundleId\` (for example, "com.example.app"), not ${JSON.stringify(app)}`,
+      );
+    }
+    return app;
   }
 
   /**
