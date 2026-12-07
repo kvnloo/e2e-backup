@@ -137,7 +137,7 @@ pub struct RunningCopy {
 
 /// The copies of an app that run now. For a `.app` path, only copies started from that bundle, so a copy of another
 /// build with the same bundle id is not taken; for a bundle id or a name, every copy of that bundle id. A copy that
-/// is quitting, or whose start time cannot be read, is left out.
+/// is quitting, or whose start time cannot be read, or that quit while it was read, is left out.
 pub fn running(path: Option<&str>, target: Option<&str>) -> Outcome<Vec<RunningCopy>> {
     let (bundle, bundle_id) = resolve(path, target)?;
     let wanted = path.map(|_| std::fs::canonicalize(&bundle).unwrap_or_else(|_| bundle.clone().into()));
@@ -154,6 +154,13 @@ pub fn running(path: Option<&str>, target: Option<&str>) -> Outcome<Vec<RunningC
         }
         let pid = app.processIdentifier();
         let Some(started) = crate::process::started(pid) else { continue };
+        // The copy may have quit between the listing and the read, and its process id gone to another process: the start time is
+        // that copy's only while the id still names a live copy of the bundle.
+        let still = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .is_some_and(|now| !now.isTerminated() && now.bundleIdentifier().is_some_and(|id| id.to_string() == bundle_id));
+        if !still {
+            continue;
+        }
         let name = app.localizedName().map(|name| name.to_string());
         let app_name = name.unwrap_or_else(|| Path::new(&bundle).file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default());
         copies.push(RunningCopy { pid, app: app_name, bundle_id: bundle_id.clone(), started: Some(started as f64), active: app.isActive() });
