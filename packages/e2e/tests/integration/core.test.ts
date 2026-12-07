@@ -184,9 +184,9 @@ describe('e2e/core', { timeout: 60_000 }, () => {
   });
 
   it('refuses a core host on an engine instance an e2e mcp session already owns', async () => {
-    const attemptModule = new URL('../../dist/mcp/attempt.js', import.meta.url).href;
+    const attemptModule = new URL('../../dist/session/attempt.js', import.meta.url).href;
     const resolveRunModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
-    const { openStandaloneAttempt } = (await import(attemptModule)) as typeof import('../../src/mcp/attempt.ts');
+    const { openStandaloneAttempt } = (await import(attemptModule)) as typeof import('../../src/session/attempt.ts');
     const { resolveConfig } = (await import(resolveRunModule)) as typeof import('../../src/config/resolve-run.ts');
     const fake = createFakeEngine({ platform: 'kiosk' });
     const resolved = resolveConfig({ targets: [{ name: 'kiosk', engine: fake.engine, app: FAKE_APP }] }, { projectRoot: dir, env: {} });
@@ -202,10 +202,10 @@ describe('e2e/core', { timeout: 60_000 }, () => {
   });
 
   it('releases the engine after a clean close even when a beforeAll hook failed in an e2e mcp test', async () => {
-    const attemptModule = new URL('../../dist/mcp/attempt.js', import.meta.url).href;
+    const attemptModule = new URL('../../dist/session/attempt.js', import.meta.url).href;
     const standaloneTestModule = new URL('../../dist/run/standalone-test.js', import.meta.url).href;
     const resolveRunModule = new URL('../../dist/config/resolve-run.js', import.meta.url).href;
-    const { openStandaloneAttempt } = (await import(attemptModule)) as typeof import('../../src/mcp/attempt.ts');
+    const { openStandaloneAttempt } = (await import(attemptModule)) as typeof import('../../src/session/attempt.ts');
     const { selectStandaloneTest } = (await import(standaloneTestModule)) as typeof import('../../src/run/standalone-test.ts');
     const { resolveConfig } = (await import(resolveRunModule)) as typeof import('../../src/config/resolve-run.ts');
     writeFileSync(path.join(dir, 'hooks.e2e.ts'), `import { beforeAll, test } from 'e2e';
