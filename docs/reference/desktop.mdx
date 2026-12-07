@@ -77,7 +77,8 @@ boolean or a number is `INVALID_CONFIG`.
 | `INVALID_CONFIG` | `physicalInput` is not a boolean. |
 | `INVALID_CONFIG` | `settle` is not a non-negative whole number of milliseconds or `false`. |
 | `INVALID_CONFIG` | `maxDepth` is not a whole number from 1 to 50. |
-| `INVALID_CONFIG` | `attach` is not a boolean, or is `true` in a test run: only an `e2e mcp` session that runs no test takes it. Fails when the worker starts. |
+| `INVALID_CONFIG` | `attach` is not a boolean. |
+| `INVALID_CONFIG` | `attach` is `true` in a test run: only an `e2e mcp` session that runs no test takes it. Fails when the worker starts. |
 
 #### `snapshot`
 
@@ -213,7 +214,7 @@ export default {
   drives it, except in an `e2e mcp` session with [`attach`](#attach). An app
   that runs one copy at a time hands the launch to a copy that is already
   running, so `app.open()` fails and names that copy: quit it first, or attach
-  to it from an `e2e mcp` session.
+  to it from an `e2e mcp` session whose target has no `launchArguments`.
 - Every test ends with the app quit, and with it the processes the app
   started that still run, such as a helper tool. An app it opened through
   LaunchServices (`NSWorkspace`, `open`) is not one of them and keeps running.
