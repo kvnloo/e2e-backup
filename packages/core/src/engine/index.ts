@@ -512,8 +512,9 @@ export interface EngineInitInfo extends EngineHostIdentity {
   readonly headed: boolean;
   /**
    * True when the worker serves a live session that a coding agent drives
-   * (`e2e mcp`), and never for a test run (`e2e run`, `openHost`, or a
-   * `launch()` host). An engine can offer a session what a test must not
+   * (`e2e mcp`), and never for a test run (`e2e run`, `openHost`, a
+   * `launch()` host, or an `e2e mcp` session that runs a test first,
+   * `open_session {test}`). An engine can offer a session what a test must not
    * do, such as driving an app the user already has open. Absent from a
    * harness older than this field: treat absent as a test run.
    */

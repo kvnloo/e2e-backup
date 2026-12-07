@@ -472,7 +472,7 @@ session drive a copy of a macOS app that you started. A test run never does.
 
 | Rule | Detail |
 | --- | --- |
-| Who may attach | Only a worker that serves an `e2e mcp` session. In a test run (`e2e run`, `openHost`), the worker fails to start with `INVALID_CONFIG`, so a test always starts from a copy the engine launched. |
+| Who may attach | Only a worker that serves an `e2e mcp` session that runs no test. In a test run (`e2e run`, `openHost`, `open_session {test}`), the worker fails to start with `INVALID_CONFIG`, so a test always starts from a copy the engine launched. |
 | Quitting | The engine never quits an attached copy. Closing the session lets it go, `desktop.closeApp()` refuses with `UNSUPPORTED_CAPABILITY`, and no launch record names it, so no later run's cleanup ends it. |
 | Environment | The copy keeps the environment you started it with. Nothing of the run's environment reaches it, so the [environment rule](/reference/desktop#environment) has nothing to cut. |
 | Launch arguments | A running copy cannot be given the target's `launchArguments`, so `app.open()` fails with `INVALID_STATE` rather than drive a copy set up otherwise. |
