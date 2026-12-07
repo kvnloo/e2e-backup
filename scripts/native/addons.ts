@@ -45,7 +45,7 @@ const ADDONS: Readonly<Record<string, AddonSpec>> = {
     file: 'desktop',
     targets: { 'aarch64-apple-darwin': 'darwin-arm64', 'x86_64-apple-darwin': 'darwin-x64' },
     types: 'src/native.ts',
-    typeImports: ["import type { Envelope, Launched, RawMenuItem, RawWindow } from './driver.ts';", "import type { RawSnapshot } from './nodes.ts';"],
+    typeImports: ["import type { Envelope, Launched, RawMenuItem, RawMenuLevelItem, RawWindow } from './driver.ts';", "import type { RawSnapshot } from './nodes.ts';"],
   },
 };
 
