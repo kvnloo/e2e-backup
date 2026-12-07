@@ -64,6 +64,7 @@ desktop({ physicalInput: true, maxDepth: 32 });
 | [`physicalInput`](#physicalinput) | `boolean` | `false` |
 | [`settle`](#settle) | `number \| false` | `150` |
 | [`maxDepth`](#maxdepth) | `number` | `24` |
+| [`attach`](#attach) | `boolean` | `false` |
 
 Every optional value also accepts `undefined`, so an unset `process.env`
 value needs no conditional spread. Parse a set one first: a string for a
@@ -76,6 +77,7 @@ boolean or a number is `INVALID_CONFIG`.
 | `INVALID_CONFIG` | `physicalInput` is not a boolean. |
 | `INVALID_CONFIG` | `settle` is not a non-negative whole number of milliseconds or `false`. |
 | `INVALID_CONFIG` | `maxDepth` is not a whole number from 1 to 50. |
+| `INVALID_CONFIG` | `attach` is not a boolean, or is `true` in a test run: only an `e2e mcp` session takes it. Fails when the worker starts. |
 
 #### `snapshot`
 
@@ -134,6 +136,48 @@ How many levels of the accessibility tree a read walks. Raise it for an app
 nested deeper.
 [Reading a window](#reading-a-window) has the other limits of a read.
 
+#### `attach`
+
+Available from `@e2e-dev/desktop` 0.1.2 with `e2e` 0.27.0.
+
+```ts
+readonly attach?: boolean | undefined;
+```
+
+```json title="open_session"
+{
+  "engine": { "package": "@e2e-dev/desktop", "options": { "attach": true } },
+  "app": { "bundleId": "com.apple.Notes" }
+}
+```
+
+For an `e2e mcp` session only. `app.open()` attaches to the copy of the app
+you already run, with your documents and signed-in accounts, instead of
+launching a fresh one.
+
+- The copy stays as it is. It is not brought forward, and no launch argument
+  or environment variable reaches it.
+- Closing the session leaves the copy running. `desktop.closeApp()` refuses
+  to quit it, and no later run's cleanup ends it.
+- When no copy runs, `app.open()` launches one as without `attach`, and the
+  session quits that copy when it closes.
+- When several copies run, it attaches to the one in front, and fails with
+  `INVALID_STATE` when none is.
+- For an `appPath` target, only a copy started from that bundle counts. For a
+  `bundleId` target, any copy with that bundle id counts.
+- A test run (`e2e run`, `openHost`) refuses the option: a test starts from a
+  copy the engine launched, so no test reads or changes your own copy and its
+  data. The engine never quits a copy you opened.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_STATE` | `app.open()`: several copies run and none is in front, or a copy runs and the target declares `launchArguments`, which a running copy cannot be given. |
+| `UNSUPPORTED_CAPABILITY` | `desktop.closeApp()` on a copy the session attached to. |
+
+The model reads what the attached copy shows, such as your messages and
+documents, as on any screen the agent observes. See
+[Security](/reference/security#attached-desktop-apps).
+
 #### The app under test
 
 The app is the target's `app`, documented under
@@ -166,9 +210,10 @@ export default {
   app fresh. It leaves the app in the background unless the run is `--headed`
   or [`physicalInput`](#physicalinput) is on.
 - A copy you opened yourself is left alone, and the engine never reads or
-  drives it. An app that runs one copy at a time hands the launch to a copy
-  that is already running, so `app.open()` fails and names that copy: quit it
-  first.
+  drives it, except in an `e2e mcp` session with [`attach`](#attach). An app
+  that runs one copy at a time hands the launch to a copy that is already
+  running, so `app.open()` fails and names that copy: quit it first, or attach
+  to it from an `e2e mcp` session.
 - Every test ends with the app quit, and with it the processes the app
   started that still run, such as a helper tool. An app it opened through
   LaunchServices (`NSWorkspace`, `open`) is not one of them and keeps running.
@@ -279,8 +324,8 @@ windows(): Promise<readonly DesktopWindow[]>;
 const windows = await desktop.windows();
 ```
 
-- It lists the windows of the copy of the app the engine launched, and none
-  while that app is not running.
+- It lists the windows of the copy of the app the engine launched or
+  [attached](#attach) to, and none while that app is not running.
 - The same window is the same object for as long as it stays open.
 - While a window is recorded or shared, macOS 27 puts a Window sharing
   button, and a small window of its own, in its title bar. Neither is read:
@@ -376,7 +421,8 @@ engine cannot list the app's processes, `closeApp()` throws `ENGINE_FAILURE`
 before it ends any of them; call it again. The app's quit handlers do not
 run: it does not save state or ask about unsaved changes as it would on Quit. To test what the app does on Quit,
 trigger Quit from the app's own controls; the engine refuses
-`ControlOrMeta+q`.
+`ControlOrMeta+q`. On a copy an `e2e mcp` session [attached](#attach) to,
+`closeApp()` throws `UNSUPPORTED_CAPABILITY` and the copy keeps running.
 
 #### Windows and the active window
 

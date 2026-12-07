@@ -188,6 +188,8 @@ export class DesktopSurface {
   private driverVersion = 'unknown';
   /** The run's environment cut to `INHERITED_ENV`: all the app is given of it. */
   private appEnv: Readonly<Record<string, string>> = {};
+  /** The worker's progress line, which tells an `e2e mcp` session it attached to the user's copy rather than launched one. */
+  private log: (line: string) => void = () => undefined;
 
   /** `loadDriver` is how the native driver is loaded; tests pass a scripted one. */
   constructor(
@@ -206,8 +208,16 @@ export class DesktopSurface {
   }
 
   async init(info: EngineInitInfo): Promise<void> {
+    // Before anything is touched: a test must start from a copy the engine launched, never from the user's own.
+    if (this.options.attach && info.liveSession !== true) {
+      throw new ConfigurationError(
+        'INVALID_CONFIG',
+        `desktop({ attach: true }) on target "${info.targetName}" attaches to a copy of the app the user already runs, which only an e2e mcp session may do; a test run launches its own copy and quits it at the end. Remove attach from the config`,
+      );
+    }
     this.projectRoot = info.projectRoot;
     this.app = info.app;
+    this.log = info.log;
     // An engine handle can serve one host after another: nothing of the last one's app or screen carries over. Cleared before
     // anything below can throw, so a dispose after a failed init never quits the last host's app.
     this.appProcess.clearLaunch();
@@ -314,6 +324,10 @@ export class DesktopSurface {
    * not launch (the developer's own) is left alone, and never read or
    * driven. A launch that failed after the app started still leaves the
    * engine owning the new process, so the end of the attempt quits it.
+   *
+   * With `desktop({ attach: true })`, which only an `e2e mcp` session
+   * accepts, a copy that runs already is attached to instead, as it is: it
+   * is not brought forward, given launch arguments, or ever quit.
    */
   async restart(context: OperationContext): Promise<void> {
     // The budget counts from the call, so time spent waiting for another launch or quit is part of it.
@@ -325,6 +339,19 @@ export class DesktopSurface {
   private async launchFresh(operation: OperationContext): Promise<void> {
     const target = this.launchTarget;
     if (target === undefined) throw unsupported("launching the app needs the target's app.bundleId or app.appPath");
+    if (this.options.attach) {
+      const copy = await this.appProcess.attach(target, operation);
+      this.forget();
+      if (copy !== undefined) {
+        // The copy runs with the arguments the user started it with: a session that needs its own cannot have them, so it fails rather than drive a copy set up otherwise.
+        if (launchArgumentList(this.app).length > 0) {
+          this.appProcess.drop();
+          throw invalidState(`${copy.app || target.label} is already running (process ${copy.pid}), and desktop({ attach: true }) cannot give a running copy the target's launchArguments; quit the app, or remove launchArguments`);
+        }
+        this.log(`attached to the copy of ${this.appProcess.appName ?? target.label} the user already runs (process ${copy.pid}), with the user's own documents and accounts; closing the session leaves it open`);
+        return;
+      }
+    }
     const launched = await this.appProcess.launch(target, { arguments: launchArgumentList(this.app), environment: this.appEnv, activate: this.foreground }, operation);
     this.forget();
     await windowReadable(operation, {
@@ -407,8 +434,11 @@ export class DesktopSurface {
     return chosen === undefined ? byPreference(windows)[0] : windows.find((window) => window.id === chosen);
   }
 
-  /** `desktop.closeApp()`: the app quit, as at the end of every test. */
+  /** `desktop.closeApp()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
+    if (this.appProcess.attached) {
+      throw unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`);
+    }
     await this.appProcess.quit(signal, timeoutMs);
   }
 

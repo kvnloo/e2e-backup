@@ -59,8 +59,8 @@
     "@e2e-dev/desktop-darwin-x64": "workspace:*"
   },
   "peerDependencies": {
-    "@e2e-dev/core": ">=0.26.0 <1",
-    "e2e": ">=0.26.0 <1"
+    "@e2e-dev/core": ">=0.27.0 <1",
+    "e2e": ">=0.27.0 <1"
   },
   "peerDependenciesMeta": {
     "e2e": {

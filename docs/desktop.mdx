@@ -119,6 +119,10 @@ hands the launch to a copy that is already running, so `app.open()` fails and
 names that copy: quit it first. Every test ends with the app quit, and no
 window the app saved at its last quit comes back.
 
+An `e2e mcp` session can work in the copy you already run instead, with
+[`desktop({ attach: true })`](/reference/desktop#attach). Closing the session
+leaves that copy open. Test runs refuse the option.
+
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/desktop';
 import { credentials, expect } from 'e2e';

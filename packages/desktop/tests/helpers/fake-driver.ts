@@ -242,6 +242,23 @@ export function spawnApp({ token = true, exits = false, sleepMs, answer, running
   };
 }
 
+/**
+ * A copy of the app the user started, before the engine came: a real process
+ * that carries no launch token, which `runningCopies` answers with. Each
+ * `active` flag starts one more copy; the newest is `fake.pid`.
+ */
+export function runningCopy(...active: readonly boolean[]): Scripted {
+  let copies: RunningCopy[] | undefined;
+  return (fake) => {
+    copies ??= (active.length === 0 ? [true] : active).map((front) => {
+      const pid = fake.spawn();
+      const started = fake.processStarted(pid);
+      return { pid, app: 'SpikeForm', bundle_id: 'dev.e2e.spike.form', ...(started === null ? {} : { started }), active: front };
+    });
+    return ok(copies);
+  };
+}
+
 /** A snapshot fixture's `data`, as an answer. */
 export function snapshotAnswer(name: string): Answer {
   return { ok: true, data: JSON.parse(readFileSync(new URL(`../fixtures/snapshots/${name}.json`, import.meta.url), 'utf8')) as unknown };
