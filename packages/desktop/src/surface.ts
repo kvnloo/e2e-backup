@@ -436,10 +436,9 @@ export class DesktopSurface {
 
   /** `desktop.closeApp()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
-    if (this.appProcess.attached) {
-      throw unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`);
-    }
-    await this.appProcess.quit(signal, timeoutMs);
+    await this.appProcess.quitLaunched(signal, timeoutMs, () =>
+      unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
+    );
   }
 
   /** Every binding of the screen before: after a launch or a quit, none names a control that still exists. */

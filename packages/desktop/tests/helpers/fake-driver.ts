@@ -259,6 +259,11 @@ export function runningCopy(...active: readonly boolean[]): Scripted {
   };
 }
 
+/** `scripted`, answered after `sleepMs`. */
+export function slowly(scripted: Scripted, sleepMs: number): Scripted {
+  return (fake, args) => ({ ...(typeof scripted === 'function' ? scripted(fake, args) : scripted), sleepMs });
+}
+
 /** A snapshot fixture's `data`, as an answer. */
 export function snapshotAnswer(name: string): Answer {
   return { ok: true, data: JSON.parse(readFileSync(new URL(`../fixtures/snapshots/${name}.json`, import.meta.url), 'utf8')) as unknown };

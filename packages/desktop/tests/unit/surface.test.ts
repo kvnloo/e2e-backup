@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDesktopFixture } from '../../src/desktop.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
-import { alive, failure, fakeDriver, killSpawned, runningCopy, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
+import { alive, failure, fakeDriver, killSpawned, runningCopy, slowly, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
 
 const signal = new AbortController().signal;
 const surfaces: DesktopSurface[] = [];
@@ -508,6 +508,15 @@ describe('DesktopSurface: attaching to a running copy', () => {
     await surface.restart(operation());
     expect(fake.of('runningCopies')).toHaveLength(2);
     expect(alive(copy)).toBe(true);
+  });
+
+  it('refuses desktop.closeApp() that came while the attach was still looking for the copy', async () => {
+    const { surface, fake } = await initialized({ runningCopies: [slowly(runningCopy(), 200)] }, attach);
+    const opening = surface.restart(operation());
+    const closing = surface.closeApp(signal, 2_000);
+    await opening;
+    await expect(closing).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(alive(fake.pid)).toBe(true);
   });
 
   it('says which app is missing when the bundle id names none', async () => {

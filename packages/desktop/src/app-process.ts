@@ -262,6 +262,19 @@ export class AppProcess {
   }
 
   /**
+   * `quit` for a caller that asked for the app to end: a copy the session
+   * attached to is never quit, so it throws `refusal()`. Decided in the
+   * queue, so an attach still running when the call came cannot turn the
+   * quit into a quiet detach.
+   */
+  quitLaunched(signal: AbortSignal, timeoutMs: number, refusal: () => Error): Promise<void> {
+    return this.serially(async () => {
+      if (this.attached) throw refusal();
+      await this.quitNow(signal, timeoutMs);
+    });
+  }
+
+  /**
    * Quits the app the engine launched, forcefully: a test needs it gone, not
    * asked to save. It is ended by its process id, so another instance of the
    * same app (the developer's own copy) is left alone, and waited for, so the
