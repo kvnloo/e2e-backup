@@ -34,6 +34,8 @@ export interface EngineSessionsOptions {
   readonly hostId?: string | undefined;
   readonly sessionStore: SessionStore;
   readonly headed: boolean;
+  /** Whether the worker serves a live `e2e mcp` session; see `EngineInitInfo.liveSession`. */
+  readonly liveSession?: boolean | undefined;
   /** This worker's slot among the target's workers; see `EngineInitInfo.workerSlot`. */
   readonly workerSlot: number;
   /** This worker's environment; see `EngineInitInfo.env`. */
@@ -145,6 +147,7 @@ export class EngineSessions {
             app: engineAppInfo(this.target.app),
             env: this.options.env,
             headed: this.options.headed,
+            ...(this.options.liveSession === true ? { liveSession: true } : {}),
             workerSlot: this.options.workerSlot,
             signal,
             log: (line) => this.options.events?.onNotice?.(`${this.target.name} worker ${String(this.options.workerSlot)}: ${line}`),

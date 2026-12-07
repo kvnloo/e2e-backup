@@ -511,6 +511,14 @@ export interface EngineInitInfo extends EngineHostIdentity {
   /** Whether the run asked for a visible surface (`--headed`). */
   readonly headed: boolean;
   /**
+   * True when the worker serves a live session that a coding agent drives
+   * (`e2e mcp`), and never for a test run (`e2e run`, `openHost`, or a
+   * `launch()` host). An engine can offer a session what a test must not
+   * do, such as driving an app the user already has open. Absent from a
+   * harness older than this field: treat absent as a test run.
+   */
+  readonly liveSession?: boolean | undefined;
+  /**
    * This worker's 0-based slot among the target's workers: the lowest slot
    * free when the worker was spawned, so a replacement worker takes over the
    * slot of the one that exited. An engine with several devices hands each

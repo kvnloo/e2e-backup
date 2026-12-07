@@ -121,6 +121,14 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('tells the engine it serves a live session, which no test run is', async () => {
+    const fake = createFakeEngine();
+    const session = host(() => fake);
+    await session.open({});
+    expect(fake.inits[0]?.liveSession).toBe(true);
+    await session.close('done');
+  });
+
   it('boots the engine headed when asked and headless otherwise', async () => {
     const fake = createFakeEngine();
     const headed = host(() => fake, { headed: true });

@@ -102,6 +102,7 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
   const host = await openWorker<TargetExecutor, StandaloneTestRun | undefined>(options, {
     claimsEngine: false,
     holdsRegistry: true,
+    liveSession: true,
     sessions: runnerSessions,
     identity: ({ target }, attemptId) => ({ testId: test?.pair.test.id ?? `session:${target.name}`, segments: ['mcp', `${target.name}-${attemptId}`] }),
     launched: ({ worker, attemptId, session, steps, artifacts, fixtureBase, signal, redact }) => {

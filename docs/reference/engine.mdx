@@ -654,6 +654,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
   readonly app: EngineAppInfo;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly headed: boolean;
+  readonly liveSession?: boolean | undefined;
   readonly workerSlot: number;
   readonly signal: AbortSignal;
   readonly log: (line: string) => void;
@@ -666,6 +667,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 | `app` | The app the target declares; see [`EngineAppInfo`](#engineappinfo). |
 | `env` | This worker's environment: the run's, plus what this target's `prepare` returned in its result's `env`. Read what `prepare` provisioned from here, never from `process.env`: an in-process worker shares its process with the runner and every other target. |
 | `headed` | Whether the run asked for a visible surface (`--headed`). |
+| `liveSession` | `true` when the worker serves a live session that a coding agent drives (`e2e mcp`), never for a test run (`e2e run`, `openHost`, or a `launch()` host). An engine can offer a session what a test must not do, such as driving an app the user already has open. An older harness leaves it out: treat absent as a test run. Available from `e2e` 0.27.0. |
 | `workerSlot` | This worker's 0-based slot among the target's workers: the lowest slot free when the worker was spawned, so a replacement worker takes over the slot of the one that exited. An engine with several devices hands each slot its own. `config.workers` bounds the slots a target can reach. |
 | `signal` | Aborts on interrupt and when `init` exceeds the launch timeout; `init` must stop promptly. |
 | `log` | Reports one line of progress. The runner streams it as a `notice` run event, prefixed with the target and worker slot, to the reporter and every host sink. Use it for a fact that only exists once the worker is up, such as the URL a hosted browser can be watched at. A line logged after `init` is delivered while the worker lives and dropped once it has exited. The line is shown as is, so keep tokens and other secrets out of it. |
