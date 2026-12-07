@@ -1,5 +1,13 @@
 # @e2e-dev/acp
 
+## 0.1.6
+
+### Patch Changes
+
+- [#2699](https://github.com/e2e-inc/e2e/pull/2699) [`eefee68`](https://github.com/e2e-inc/e2e/commit/eefee6829b964e9fe0dce7205093fafb02d0b9b8) Thanks [@michal-e2e](https://github.com/michal-e2e)! - A registered secret value in a tool's description, or in a `description`, `title` or `$comment` of its input schema, is now masked as `<secret:name>` in what the built-in agent and executors built on `createToolLoopExecutor` send to the model. The ACP executor masks a tool's own description in the list it gives its coding agent. The same texts in an `agent.extract` schema are masked too, for the built-in model and for a custom executor's `answer`. The rest of a tool's definition (its name, field names, allowed and default values, examples, provider options) is still sent as written. An input schema nested too deep to mask now fails the step with `POLICY_DENIED`, naming the tool, before the request. [Where redaction stops](https://e2e.com/docs/reference/security#where-redaction-stops)
+
+- [#2636](https://github.com/e2e-inc/e2e/pull/2636) [`02191ce`](https://github.com/e2e-inc/e2e/commit/02191ce4dce82e0d5ad72201fb5321a1a5e9897b) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - The `open_session`, `call`, and `close_session` tools of `e2e mcp`, and the step tools `@e2e-dev/acp` serves to a coding agent, now carry `openWorldHint: true`, since they reach the app or run project code that can. `tools` and `complete_step` keep `false`.
+
 ## 0.1.5
 
 ### Patch Changes

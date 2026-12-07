@@ -1,5 +1,25 @@
 # @e2e-dev/web
 
+## 0.17.3
+
+### Patch Changes
+
+- [#2334](https://github.com/e2e-inc/e2e/pull/2334) [`f0a93a4`](https://github.com/e2e-inc/e2e/commit/f0a93a4fa23aaaae430c24c5728f1e179395bdb7) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - `browser.locator(selector, { within })` runs a CSS or XPath selector inside another locator, as Playwright's `within.locator(selector)` does: `browser.locator('td.price', { within: row })`. `within` is any locator from `screen` or `browser` and keeps its frame. Engines get the parts: a `selector` expression takes an optional `scope`, `resolveExpression` and the mobile engine answer it over the scope's descendants, `expressionSelectors` lists the scope's selectors, and a fixture reads a test's locator with `context.expressionOf(api, locator)`. A second argument to `browser.locator` that is not an options object now throws `INVALID_LOCATOR`, so `['td', '.price'].map(browser.locator)`, which passes the index, needs `map((selector) => browser.locator(selector))`. A frame's `locator()` now throws `INVALID_LOCATOR` for any second argument instead of dropping a `within`. `@e2e-dev/web` now needs `@e2e-dev/core` and `e2e` 0.27.0 or newer. [locator](https://e2e.com/docs/reference/web#locator)
+
+- [#2686](https://github.com/e2e-inc/e2e/pull/2686) [`2543b90`](https://github.com/e2e-inc/e2e/commit/2543b901b78afddd79fbb7fff7273b44302fd062) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `@e2e-dev/web` reads a page with `@e2e-dev/dom`, a new package it depends on at an exact version. The package is internal to the browser engines; nothing a test or a config uses changes.
+
+- [#2691](https://github.com/e2e-inc/e2e/pull/2691) [`52dd889`](https://github.com/e2e-inc/e2e/commit/52dd889f73080f7f5f004490d44903b7ce3de193) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `@e2e-dev/web` builds an observation's tree with the implementation in `@e2e-dev/dom`, which `@e2e-dev/bidi` shares. Nothing a test or a config uses changes.
+
+- [#2589](https://github.com/e2e-inc/e2e/pull/2589) [`7951a6b`](https://github.com/e2e-inc/e2e/commit/7951a6b6a0ad3eb641cc0b4d15d54f677e8e12fe) Thanks [@satya164](https://github.com/satya164)! - Released with the engine contract change that requires `platform` on every engine. Each of these engines already declares it.
+
+- [#2405](https://github.com/e2e-inc/e2e/pull/2405) [`31a814a`](https://github.com/e2e-inc/e2e/commit/31a814ad9364f81e4a797531c6ae52b913e75918) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `app.screenshot(label, { fullPage, clip })` captures the whole scrollable page or one rectangle of it, and `expect(screen).toHaveScreenshot({ fullPage, clip })` compares them, as Playwright's `page.screenshot` and `toHaveScreenshot` do. A `clip` of the viewport needs no new capability: e2e cuts it from the engine's screenshot on any engine that observes and writes PNG screenshots. `fullPage` needs an engine that declares the new `fullPageScreenshots` capability: the engine then receives `{ fullPage, clip }` in `artifacts.screenshot` and `fullPage` beside `pixels` in `observe`, and reports where the viewport sits in full-page pixels as `ObservationPixels.scroll`. The web and Electron engines declare it and mask secure fields across the whole page. On any other engine, `fullPage` fails with `UNSUPPORTED_CAPABILITY` before anything is captured. A locator's `toHaveScreenshot` takes neither option.
+
+- [#2334](https://github.com/e2e-inc/e2e/pull/2334) [`f0a93a4`](https://github.com/e2e-inc/e2e/commit/f0a93a4fa23aaaae430c24c5728f1e179395bdb7) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - An exact `getByLabel` locator with a `filter` after `first()`, `last()`, or `nth()` keeps that filter when it scopes another query, serves as `filter({ has })`, or is a `within`. Before, the scope dropped the filter: `screen.getByLabel('Billing').first().filter({ hasText: '19.99' }).getByRole('button')` searched the first Billing group even when it did not hold 19.99.
+
+- [#2697](https://github.com/e2e-inc/e2e/pull/2697) [`fb27038`](https://github.com/e2e-inc/e2e/commit/fb2703875bff1768eb071b300b28094495397815) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Bump `playwright-core` to 1.65.2. `@e2e-dev/smol` boots the matching `mcr.microsoft.com/playwright:v1.65.2-noble` image.
+- Updated dependencies [[`d7091af`](https://github.com/e2e-inc/e2e/commit/d7091af2878c8562d5c416ff85b7bbd47126910f), [`8a91324`](https://github.com/e2e-inc/e2e/commit/8a9132469505fa27e35c905da2b6de782de59086), [`2543b90`](https://github.com/e2e-inc/e2e/commit/2543b901b78afddd79fbb7fff7273b44302fd062), [`52dd889`](https://github.com/e2e-inc/e2e/commit/52dd889f73080f7f5f004490d44903b7ce3de193)]:
+  - @e2e-dev/dom@0.0.1
+
 ## 0.17.2
 
 ### Patch Changes
