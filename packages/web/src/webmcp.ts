@@ -17,6 +17,7 @@ import type { Page } from 'playwright-core';
 import type { JsonValue } from '@e2e-dev/core';
 import { EngineError, TestError, validateJsonValue, type EngineFixtureContext, type OperationContext } from '@e2e-dev/core/engine';
 import type { BrowserLaunchOptions, BrowserName } from './browser-connection.ts';
+import { readThroughNavigation, throughNavigation } from './navigation-reads.ts';
 import { isClassified, isNavigationRace, translatePwError } from './support.ts';
 import type { PlaywrightSurface } from './surface.ts';
 
@@ -221,8 +222,8 @@ async function ask(page: Page, label: string, call: PageCall | null): Promise<Ex
  * the scripts that register its tools run while it loads. It stays on `page`,
  * the tab `callTool` calls the tool in.
  */
-function list(surface: PlaywrightSurface, page: Page, operation: OperationContext, label: string): Promise<Extract<PageAnswer, { state: 'ready' }>> {
-  return surface.readThroughNavigation(() => page, operation, label, (listed) => ask(listed, label, null), { waitForLoad: true });
+function list(page: Page, operation: OperationContext, label: string): Promise<Extract<PageAnswer, { state: 'ready' }>> {
+  return readThroughNavigation(() => page, operation, label, (listed) => ask(listed, label, null), { waitForMainFrameLoad: true });
 }
 
 function missingTool(label: string, name: string, tools: readonly WebMcpTool[]): TestError {
@@ -260,7 +261,7 @@ export function createWebMcp(surface: PlaywrightSurface, context: EngineFixtureC
   return {
     async tools() {
       const label = 'browser.webmcp.tools';
-      const answer = await surface.guard(context.operation(), label, (operation) => list(surface, surface.requirePage(), operation, label));
+      const answer = await surface.guard(context.operation(), label, (operation) => list(surface.requirePage(), operation, label));
       return answer.tools;
     },
     async callTool(name, input) {
@@ -281,13 +282,13 @@ export function createWebMcp(surface: PlaywrightSurface, context: EngineFixtureC
         label,
         async (operation) => {
           const page = surface.requirePage();
-          const listed = await list(surface, page, operation, label);
+          const listed = await list(page, operation, label);
           if (!listed.tools.some((tool) => tool.name === name)) throw missingTool(label, name, listed.tools);
           // The listing can resolve after the deadline abandoned this call; a tool must not run with nobody waiting.
           operation.signal.throwIfAborted();
           called = true;
           // A tool may send the page elsewhere; that document loads before the call fails, so the next step does not race it.
-          return surface.throughNavigation(page, operation, () => ask(page, label, call));
+          return throughNavigation(page, operation, () => ask(page, label, call));
         },
         (cause, operationLabel) => (called ? translateUnanswered(cause, operationLabel, name) : translatePwError(cause, operationLabel)),
       );

@@ -12,7 +12,6 @@ import path from 'node:path';
 import type { Browser, BrowserContext, ElementHandle, Frame, FrameLocator, Locator, Page, Request, Route } from 'playwright-core';
 import {
   ConfigurationError,
-  Deadline,
   EngineError,
   obj,
   raceAbort,
@@ -68,6 +67,7 @@ import { clipOutsidePage, regionOptions } from './screenshot-region.ts';
 import { SHOWN_SELECTOR } from './shown-selector.ts';
 import { withHiddenCaret } from './screenshot-caret.ts';
 import { withOperationDeadline, type OperationBound } from './operation-budget.ts';
+import { readThroughNavigation } from './navigation-reads.ts';
 import { CLOSED_SHADOW_ROOTS_KEY } from './closed-shadow.ts';
 import { installReaderScripts } from './document-scripts.ts';
 import { scrollToEdge } from './scroll-to.ts';
@@ -85,7 +85,6 @@ import {
   ErrorLatch,
   invalidState,
   isClassified,
-  isNavigationRace,
   isPwTimeout,
   message,
   navigationStaleOr,
@@ -1006,64 +1005,6 @@ export class PlaywrightSurface {
     for (const watch of this.navigationAborts) watch.url ??= request.url();
   }
 
-  /**
-   * Runs page code that may send the page to another document. When it fails
-   * because the page replaced its document under it, the new document is left
-   * to load before the failure is thrown, so the step after it does not race
-   * that navigation. The failure itself is thrown unchanged.
-   */
-  async throughNavigation<T>(page: Page, operation: OperationContext, work: () => Promise<T>): Promise<T> {
-    const deadline = new Deadline(operation.timeoutMs);
-    const documents = watchDocuments(page);
-    try {
-      return await work();
-    } catch (cause) {
-      if (await documents.replacedUnder(cause, operation, deadline)) await untilLoaded(page, deadline);
-      throw cause;
-    } finally {
-      documents.stop();
-    }
-  }
-
-  /**
-   * Runs a read that changes nothing, and reads again when the page replaced
-   * the document it read: a page can leave its document from a timer or a
-   * tool that answered first, and the read would otherwise fail on the
-   * document being torn down. Each read runs on the page `currentPage` returns
-   * when it starts. With `waitForLoad`, only a new document in the main frame
-   * counts, and it loads before the next read, within the operation's
-   * deadline: a frame inside the page detaches before the main frame commits,
-   * while the old document still reports itself loaded. A read that ends
-   * before the navigation commits reads the old document. A classified
-   * failure is the page's answer and is thrown unchanged.
-   */
-  async readThroughNavigation<T>(
-    currentPage: () => Page,
-    operation: OperationContext,
-    label: string,
-    read: (page: Page, deadline: Deadline) => Promise<T>,
-    options: { readonly waitForLoad?: boolean } = {},
-  ): Promise<T> {
-    const deadline = new Deadline(operation.timeoutMs);
-    const frames = options.waitForLoad === true ? 'main' : 'every';
-    for (;;) {
-      const page = currentPage();
-      const documents = watchDocuments(page, frames);
-      try {
-        return await read(page, deadline);
-      } catch (cause) {
-        if (!(await documents.replacedUnder(cause, operation, deadline))) throw cause;
-        if (options.waitForLoad === true) await untilLoaded(page, deadline);
-        if (operation.signal.aborted) throw cause;
-        if (deadline.expired()) {
-          throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms while the page replaced its document`, { retryable: false, cause });
-        }
-      } finally {
-        documents.stop();
-      }
-    }
-  }
-
   /** Resolves with what an action resolved with once the trace has the screen it left (`TraceFeed.screenAfterAction`); an action that failed leaves none. */
   private async acted<T>(operation: OperationContext, work: Promise<T>): Promise<T> {
     const result = await work;
@@ -1494,7 +1435,7 @@ export class PlaywrightSurface {
       // is taken again of the page shown then, masked by the same rule,
       // within the step's own deadline: the replacing document, or the
       // opener of a popup that closed.
-      return this.readThroughNavigation(() => this.requirePage(), currentOperation, 'screenshot', async (page, deadline) => {
+      return readThroughNavigation(() => this.requirePage(), currentOperation, 'screenshot', async (page, deadline) => {
         try {
           const masks = await secureFieldMasks(page);
           await withHiddenCaret(page, () => page.screenshot({
@@ -1621,71 +1562,6 @@ function withTabs(snapshot: EngineSnapshot, session: AttemptSession): EngineSnap
   const shown = session.shownTab();
   const active = shown === undefined ? -1 : tabs.indexOf(shown);
   return tabs.length < 2 || active === -1 ? snapshot : { ...snapshot, tabs: { count: tabs.length, active } };
-}
-
-/**
- * How long a failed read waits for the navigation event after Playwright has
- * already reported the document's context destroyed. The event is the commit
- * that destroyed the context, queued behind the read's rejection.
- */
-const NAVIGATION_EVENT_GRACE_MS = 250;
-
-/** Lets the page's new document load within `deadline`. One still loading then is left to the next read or step. */
-async function untilLoaded(page: Page, deadline: Deadline): Promise<void> {
-  await page.waitForLoadState('load', { timeout: Math.max(1, deadline.remaining()) }).catch(() => undefined);
-}
-
-/**
- * Watches `page` until `stop` for a frame that commits a new document or
- * detaches, either of which replaces a document a read is using. With
- * `frames: 'main'`, only the main frame's commit counts, for a read of the
- * main frame's document alone.
- */
-function watchDocuments(page: Page, frames: 'main' | 'every' = 'every'): {
-  /**
-   * Whether `cause` came from the page replacing its document: a frame
-   * committed a new document or detached while watched. The commit's event
-   * can arrive after the rejection, so a failure that reads like a navigation
-   * race waits a short grace for it. A classified failure is the page's
-   * answer, and a timeout, or a failure of an aborted operation, never
-   * counts.
-   */
-  readonly replacedUnder: (cause: unknown, operation: OperationContext, deadline: Deadline) => Promise<boolean>;
-  readonly stop: () => void;
-} {
-  let replaced = false;
-  let notify: (() => void) | undefined;
-  const mark = (frame: Frame): void => {
-    if (frames === 'main' && frame !== page.mainFrame()) return;
-    replaced = true;
-    notify?.();
-  };
-  /** Resolves when a document has been replaced, or after `timeoutMs` if none was. */
-  const whenReplaced = (timeoutMs: number): Promise<void> => {
-    if (replaced || timeoutMs <= 0) return Promise.resolve();
-    return new Promise((resolve) => {
-      const timer = setTimeout(done, timeoutMs);
-      notify = done;
-      function done(): void {
-        clearTimeout(timer);
-        notify = undefined;
-        resolve();
-      }
-    });
-  };
-  page.on('framenavigated', mark);
-  page.on('framedetached', mark);
-  return {
-    replacedUnder: async (cause, operation, deadline) => {
-      if (isClassified(cause) || isPwTimeout(cause) || operation.signal.aborted) return false;
-      if (!replaced && isNavigationRace(cause)) await whenReplaced(Math.min(NAVIGATION_EVENT_GRACE_MS, deadline.remaining()));
-      return replaced;
-    },
-    stop: () => {
-      page.off('framenavigated', mark);
-      page.off('framedetached', mark);
-    },
-  };
 }
 
 /** The frame a request belongs to; undefined for a popup's first navigation, which Playwright issues before the popup's frame exists. */
