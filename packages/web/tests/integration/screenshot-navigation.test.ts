@@ -111,6 +111,22 @@ describe('surface.screenshot while navigating', () => {
     expect(capture).toHaveBeenCalledTimes(2);
   });
 
+  it('takes the capture again of the opener when the popup it started in navigated and closed', async () => {
+    await page.goto(`${origin}/hop?n=40`);
+    const { opened } = surface.nextPopup(signal);
+    await page.evaluate((url) => { window.open(url); }, `${origin}/hop?n=40`);
+    const { page: popup } = await opened;
+    expect(surface.requirePage()).toBe(popup);
+    const capture = vi.spyOn(popup, 'screenshot').mockImplementationOnce(async () => {
+      await popup.goto(`${origin}/hop?n=40`);
+      await popup.close();
+      await vi.waitFor(() => { expect(surface.requirePage()).toBe(page); });
+      throw new Error(RACE);
+    });
+    await expectMaskedShot('closed-popup');
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
   it('fails with the race itself when no document was replaced, tried once', async () => {
     await page.goto(`${origin}/hop?n=40`);
     const capture = vi.spyOn(page, 'screenshot').mockRejectedValueOnce(new Error(RACE));

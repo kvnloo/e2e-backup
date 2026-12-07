@@ -1026,26 +1026,31 @@ export class PlaywrightSurface {
   }
 
   /**
-   * Runs a read of `page` that changes nothing, and reads again when the page
-   * replaced the document it read: a page can leave its document from a timer
-   * or a tool that answered first, and the read would otherwise fail on the
-   * document being torn down. With `waitForLoad`, the new document loads
-   * before the next read, within the operation's deadline. A read that ends
+   * Runs a read that changes nothing, and reads again when the page replaced
+   * the document it read: a page can leave its document from a timer or a
+   * tool that answered first, and the read would otherwise fail on the
+   * document being torn down. Each read runs on the page `currentPage` returns
+   * when it starts. With `waitForLoad`, only a new document in the main frame
+   * counts, and it loads before the next read, within the operation's
+   * deadline: a frame inside the page detaches before the main frame commits,
+   * while the old document still reports itself loaded. A read that ends
    * before the navigation commits reads the old document. A classified
    * failure is the page's answer and is thrown unchanged.
    */
   async readThroughNavigation<T>(
-    page: Page,
+    currentPage: () => Page,
     operation: OperationContext,
     label: string,
-    read: (deadline: Deadline) => Promise<T>,
+    read: (page: Page, deadline: Deadline) => Promise<T>,
     options: { readonly waitForLoad?: boolean } = {},
   ): Promise<T> {
     const deadline = new Deadline(operation.timeoutMs);
+    const frames = options.waitForLoad === true ? 'main' : 'every';
     for (;;) {
-      const documents = watchDocuments(page);
+      const page = currentPage();
+      const documents = watchDocuments(page, frames);
       try {
-        return await read(deadline);
+        return await read(page, deadline);
       } catch (cause) {
         if (!(await documents.replacedUnder(cause, operation, deadline))) throw cause;
         if (options.waitForLoad === true) await untilLoaded(page, deadline);
@@ -1484,12 +1489,12 @@ export class PlaywrightSurface {
   screenshot(label: string | undefined, operation: OperationContext, options?: EngineScreenshotOptions): Promise<string> {
     return this.guard(operation, 'screenshot', (currentOperation) => {
       const { relative, absolute } = this.artifactPath('screenshots', label, '.png');
-      const page = this.requirePage();
       // The masks are resolved in the document showing when the capture
       // starts. A capture that fails while the page replaces that document
-      // is taken of the replacing one, masked by the same rule, within the
-      // step's own deadline.
-      return this.readThroughNavigation(page, currentOperation, 'screenshot', async (deadline) => {
+      // is taken again of the page shown then, masked by the same rule,
+      // within the step's own deadline: the replacing document, or the
+      // opener of a popup that closed.
+      return this.readThroughNavigation(() => this.requirePage(), currentOperation, 'screenshot', async (page, deadline) => {
         try {
           const masks = await secureFieldMasks(page);
           await withHiddenCaret(page, () => page.screenshot({
@@ -1630,8 +1635,13 @@ async function untilLoaded(page: Page, deadline: Deadline): Promise<void> {
   await page.waitForLoadState('load', { timeout: Math.max(1, deadline.remaining()) }).catch(() => undefined);
 }
 
-/** Watches `page` until `stop` for a frame that commits a new document or detaches, either of which replaces a document a read is using. */
-function watchDocuments(page: Page): {
+/**
+ * Watches `page` until `stop` for a frame that commits a new document or
+ * detaches, either of which replaces a document a read is using. With
+ * `frames: 'main'`, only the main frame's commit counts, for a read of the
+ * main frame's document alone.
+ */
+function watchDocuments(page: Page, frames: 'main' | 'every' = 'every'): {
   /**
    * Whether `cause` came from the page replacing its document: a frame
    * committed a new document or detached while watched. The commit's event
@@ -1645,7 +1655,8 @@ function watchDocuments(page: Page): {
 } {
   let replaced = false;
   let notify: (() => void) | undefined;
-  const mark = (): void => {
+  const mark = (frame: Frame): void => {
+    if (frames === 'main' && frame !== page.mainFrame()) return;
     replaced = true;
     notify?.();
   };

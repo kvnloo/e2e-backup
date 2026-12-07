@@ -218,10 +218,11 @@ async function ask(page: Page, label: string, call: PageCall | null): Promise<Ex
 /**
  * Asks `page` for its tools. A listing runs no tool, so one cut off by the
  * page loading another document is read again once that document has loaded:
- * the scripts that register its tools run while it loads.
+ * the scripts that register its tools run while it loads. It stays on `page`,
+ * the tab `callTool` calls the tool in.
  */
 function list(surface: PlaywrightSurface, page: Page, operation: OperationContext, label: string): Promise<Extract<PageAnswer, { state: 'ready' }>> {
-  return surface.readThroughNavigation(page, operation, label, () => ask(page, label, null), { waitForLoad: true });
+  return surface.readThroughNavigation(() => page, operation, label, (listed) => ask(listed, label, null), { waitForLoad: true });
 }
 
 function missingTool(label: string, name: string, tools: readonly WebMcpTool[]): TestError {

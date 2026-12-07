@@ -113,11 +113,13 @@ const ACTING_PAGE = `<!doctype html>
  * itself, which the server is slow to send, as a checkout does when a tool
  * starts a session and sets its cookie. Each copy registers its tools from a
  * script the server is slow to send too, as a page's bundle does, so a copy
- * lists its tools only once it has loaded.
+ * lists its tools only once it has loaded. Its frame, like a checkout's
+ * payment frame, detaches before the main frame commits the copy.
  */
 const RELOADING_PAGE = `<!doctype html>
 <title>reloading</title>
-<script src="/reloading.js"></script>`;
+<script src="/reloading.js"></script>
+<iframe srcdoc="<p>frame</p>"></iframe>`;
 
 /** The reloading page's script, which registers the same tools in each copy. */
 const RELOADING_SCRIPT = `

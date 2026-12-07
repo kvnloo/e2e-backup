@@ -30,7 +30,7 @@ const SLOW_IMAGE_MS = 300;
 /**
  * `/page?name=<name>` is titled `<name>`. `/late-load` is titled `loading`
  * until its `load` event, which a slow image holds back. `/hung-load` never
- * fires `load`: its image never answers.
+ * fires `load`: its image never answers. `/framed` holds a frame.
  */
 function startServer(): Promise<{ server: Server; origin: string }> {
   const server = createServer((request, response) => {
@@ -46,6 +46,8 @@ function startServer(): Promise<{ server: Server; origin: string }> {
         <script>addEventListener('load', () => { document.title = 'loaded'; });</script>`);
     } else if (url.pathname === '/hung-load') {
       response.end('<!doctype html><title>hung</title><img src="/hung-image">');
+    } else if (url.pathname === '/framed') {
+      response.end('<!doctype html><title>framed</title><iframe srcdoc="<p>frame</p>"></iframe>');
     } else {
       response.end(`<!doctype html><title>${url.searchParams.get('name') ?? 'page'}</title>`);
     }
@@ -105,19 +107,29 @@ describe('surface.readThroughNavigation', () => {
 
   it('reads the new document once it has loaded, with waitForLoad', async () => {
     const read = cutOffOnce('/late-load', new Error(RACE));
-    await expect(surface.readThroughNavigation(page, operation(), 'read', read, { waitForLoad: true })).resolves.toBe('loaded');
+    await expect(surface.readThroughNavigation(() => page, operation(), 'read', read, { waitForLoad: true })).resolves.toBe('loaded');
     expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('reads the new document at once without waitForLoad', async () => {
     const read = cutOffOnce('/late-load', new Error(RACE));
-    await expect(surface.readThroughNavigation(page, operation(), 'read', read)).resolves.toBe('loading');
+    await expect(surface.readThroughNavigation(() => page, operation(), 'read', read)).resolves.toBe('loading');
     expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts no frame inside the page as a new document with waitForLoad, read once', async () => {
+    await page.goto(`${origin}/framed`);
+    const read = vi.fn(async () => {
+      await page.evaluate(() => { document.querySelector('iframe')?.remove(); });
+      throw new Error(RACE);
+    });
+    await expect(surface.readThroughNavigation(() => page, operation(), 'read', read, { waitForLoad: true })).rejects.toThrow(RACE);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('times out when the new document never finishes loading, read once', async () => {
     const read = cutOffOnce('/hung-load', new Error(RACE));
-    await expect(surface.readThroughNavigation(page, operation(1_000), 'read', read, { waitForLoad: true })).rejects.toMatchObject({
+    await expect(surface.readThroughNavigation(() => page, operation(1_000), 'read', read, { waitForLoad: true })).rejects.toMatchObject({
       code: 'OPERATION_TIMEOUT',
       retryable: false,
       message: 'read timed out after 1000ms while the page replaced its document',
@@ -127,14 +139,14 @@ describe('surface.readThroughNavigation', () => {
 
   it('reads again after any failure while the page replaced its document', async () => {
     const read = cutOffOnce('/page?name=second', new Error('Protocol error: Cannot find context with specified id'));
-    await expect(surface.readThroughNavigation(page, operation(), 'read', read)).resolves.toBe('second');
+    await expect(surface.readThroughNavigation(() => page, operation(), 'read', read)).resolves.toBe('second');
     expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('throws a classified failure as it is, even when the page replaced its document, read once', async () => {
     const failure = new EngineError('UNSUPPORTED_CAPABILITY', RACE, { retryable: false });
     const read = cutOffOnce('/page?name=second', failure);
-    await expect(surface.readThroughNavigation(page, operation(), 'read', read)).rejects.toBe(failure);
+    await expect(surface.readThroughNavigation(() => page, operation(), 'read', read)).rejects.toBe(failure);
     expect(read).toHaveBeenCalledTimes(1);
   });
 
@@ -148,7 +160,7 @@ describe('surface.readThroughNavigation', () => {
       }, 0);
       throw new Error(RACE);
     });
-    await expect(surface.readThroughNavigation(page, { ...operation(), signal: controller.signal }, 'read', read)).rejects.toThrow(RACE);
+    await expect(surface.readThroughNavigation(() => page, { ...operation(), signal: controller.signal }, 'read', read)).rejects.toThrow(RACE);
     expect(read).toHaveBeenCalledTimes(1);
   });
 
@@ -160,7 +172,7 @@ describe('surface.readThroughNavigation', () => {
       setTimeout(() => controller.abort(), SLOW_IMAGE_MS / 3);
       throw new Error(RACE);
     });
-    await expect(surface.readThroughNavigation(page, { ...operation(), signal: controller.signal }, 'read', read, { waitForLoad: true })).rejects.toThrow(RACE);
+    await expect(surface.readThroughNavigation(() => page, { ...operation(), signal: controller.signal }, 'read', read, { waitForLoad: true })).rejects.toThrow(RACE);
     expect(read).toHaveBeenCalledTimes(1);
   });
 
