@@ -591,7 +591,7 @@ function alignedFor(ledger: SecretLedger, text: string, from: number, ended: boo
     return ended ? text.length : undefined;
   }
   // A sequence the read began inside lost its introducer, so its rest stayed as text, up to its terminator (BEL, ST, or ESC \\):
-  // a payload holds no line break.
+  // on its first line, or within CUT_SEQUENCE_SLACK where its payload runs across lines (`StrippedLines`).
   const lineZero = text.slice(0, firstLine);
   const cutSequence = Math.max(
     CUT_SEQUENCE_SLACK,
@@ -611,7 +611,14 @@ function alignedFor(ledger: SecretLedger, text: string, from: number, ended: boo
   }
 }
 
-/** Text arriving in pieces, as whole lines with terminal controls stripped, each ended by `\n`; an unfinished line waits for its end. */
+/**
+ * Text arriving in pieces, as whole lines with terminal controls stripped,
+ * each ended by `\n`; an unfinished line waits for its end. Lines go out
+ * stripped as one block, never one by one: some Node versions strip an OSC
+ * sequence whose payload holds line breaks, and a value it sits inside reads
+ * whole only once the sequence is gone. So lines an OSC sequence spans wait
+ * for its terminator too, while it stays within `CUT_SEQUENCE_SLACK`.
+ */
 class StrippedLines {
   private partial = '';
 
@@ -619,24 +626,79 @@ class StrippedLines {
     const joined = this.partial + text;
     // A `\r` that ends the piece may be the first half of a `\r\n`, which is one break.
     const whole = joined.endsWith('\r') ? joined.length - 1 : joined.length;
-    const lines = joined.slice(0, whole).split(LINE_BREAK);
-    this.partial = (lines.pop() ?? '') + joined.slice(whole);
-    return lines.map((line) => `${stripVTControlCharacters(line)}\n`).join('');
+    const release = releasable(joined, whole);
+    this.partial = joined.slice(release);
+    if (release === 0) return '';
+    return `${stripped(joined.slice(0, release - lineBreakBefore(joined, release)))}\n`;
   }
 
   /** The unfinished line as it stands, where the read stops partway into the log: no more of it will be read. */
   cut(): string {
-    const rest = stripVTControlCharacters(this.partial);
+    const rest = stripped(this.partial);
     this.partial = '';
     return rest;
   }
 
   /** What is left once nothing more follows, the unfinished line included. */
   end(text: string): string {
-    const rest = (this.partial + text).split(LINE_BREAK).map((line) => stripVTControlCharacters(line)).join('\n');
+    const rest = stripped(this.partial + text);
     this.partial = '';
     return rest;
   }
+}
+
+/** `text` with terminal controls stripped as one string, then every line break written as `\n`. */
+function stripped(text: string): string {
+  return stripVTControlCharacters(text).split(LINE_BREAK).join('\n');
+}
+
+/**
+ * How much of `text`'s first `whole` characters can be stripped now: up to
+ * the last line break, or the start of the line an OSC sequence that runs
+ * past it opens on. The sequence runs from `ESC ]` to its first terminator,
+ * as stripping reads it, or to the end of the text while none has come; one
+ * longer than `CUT_SEQUENCE_SLACK` is stripped where its pieces fall.
+ */
+function releasable(text: string, whole: number): number {
+  let release = Math.max(text.lastIndexOf('\n', whole - 1), text.lastIndexOf('\r', whole - 1)) + 1;
+  const spans: Array<readonly [number, number]> = [];
+  const terminatorEnd = terminatorEnds(text);
+  for (let open = text.indexOf('\u001b]'); open !== -1; ) {
+    const end = terminatorEnd(open + 2);
+    if (end === -1) {
+      if (text.length - open <= CUT_SEQUENCE_SLACK) spans.push([open, Infinity]);
+      break;
+    }
+    if (end - open <= CUT_SEQUENCE_SLACK) spans.push([open, end]);
+    open = text.indexOf('\u001b]', end);
+  }
+  for (const [open, end] of spans.toReversed()) {
+    if (open < release && end > release) release = Math.max(text.lastIndexOf('\n', open - 1), text.lastIndexOf('\r', open - 1)) + 1;
+  }
+  return release;
+}
+
+/**
+ * Finds the end of the first OSC terminator (BEL, ST, or `ESC \\`) at or
+ * after `from` in `text`, or -1 when none has come. Asked with `from` that
+ * only grows, it looks for each terminator again only once passed, so many
+ * sequences in one text cost one scan per terminator.
+ */
+function terminatorEnds(text: string): (from: number) => number {
+  const terminators = ['\u0007', '\u009c', '\u001b\\'].map((terminator) => ({ terminator, at: -2 }));
+  return (from) => {
+    let end = -1;
+    for (const next of terminators) {
+      if (next.at !== -1 && next.at < from) next.at = text.indexOf(next.terminator, from);
+      if (next.at !== -1 && (end === -1 || next.at + next.terminator.length < end)) end = next.at + next.terminator.length;
+    }
+    return end;
+  };
+}
+
+/** The length of the line break that ends `text` at `end`: 2 for `\r\n`, else 1. */
+function lineBreakBefore(text: string, end: number): number {
+  return text[end - 1] === '\n' && text[end - 2] === '\r' ? 2 : 1;
 }
 
 /**

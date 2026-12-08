@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { ManagedProcess, stopsSettled } from '@e2e-dev/core/lib/run/managed-process';
@@ -605,9 +606,9 @@ describe('ManagedProcess stall diagnostics', () => {
     // How util.inspect continues a long string, here far deeper than the 130 spaces maxFormLength counts per break.
     const indent = ' '.repeat(3000);
     const block = keyLines.map((line, i) => `'${line}${i < keyLines.length - 1 ? "\\n' +" : "'"}`).join(`\n${indent}`);
-    // The tail read starts 2800 spaces into the first indentation: the key's lines after it fit the quote, and the
-    // reach maxFormLength alone gives ends inside the indentation before its last line.
-    const offset = block.indexOf(indent) + 2800;
+    // The tail read starts at the first indentation: the key's lines after it fit the quote, and the reach
+    // maxFormLength and the room for a cut terminal sequence give ends inside the indentation before its last line.
+    const offset = block.indexOf(indent);
     const empty = 1_048_576 + offset - block.length - 13;
     // The rest of the output comes from a file: a command.env value would be redacted too.
     fs.writeFileSync(path.join(dir, 'tail.txt'), `${block}\n${'\n'.repeat(empty)}fatal: done\n`);
@@ -643,6 +644,25 @@ describe('ManagedProcess stall diagnostics', () => {
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
+  });
+
+  // Node 26.14 strips an OSC sequence whose payload holds a line break, so the text around it reads as one; earlier versions keep it.
+  it.runIf(stripVTControlCharacters('a\u001b]0;x\ny\u0007b') === 'ab').each([
+    ['inside one read', 0],
+    ['across two reads, the first ending in its payload', 65_490],
+    ['across two reads, the first ending past its terminator', 65_474],
+  ])('redacts a value an OSC sequence holding a line break splits, %s', async (_, filler) => {
+    // With a filler line, the first 64 KiB read ends past the sequence's line break: in its payload, or after it ends.
+    const script = [
+      ...(filler > 0 ? [`process.stdout.write('f'.repeat(${String(filler)}) + '\\n')`] : []),
+      `const token = process.env.TOKEN`,
+      `process.stdout.write('token=' + token.slice(0, 14) + '\\u001b]0;build phase\\nwaiting on fixture\\u0007' + token.slice(14) + '\\nfatal: done\\n')`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done');
+    expect(failure.message.split('\n').slice(-2)).toEqual(['  token=<secret:TOKEN>', '  fatal: done']);
+    expect(failure.message).not.toContain('tokenpart');
   });
 
   it('matches a command.env value whole when it holds the marker text of a secret the run shares, and still redacts that secret', async () => {
