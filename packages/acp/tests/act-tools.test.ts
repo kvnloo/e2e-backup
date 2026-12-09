@@ -9,19 +9,6 @@ function callsOf(log: () => Record<string, unknown>[], name: string): string[] {
 }
 
 describe('acp tools', () => {
-  it('keeps what toModelOutput renders as the step evidence the runner reads', async () => {
-    const lookup = defineTool({ description: 'Looks up', inputSchema: z.object({}), execute: async () => ({ code: 'ab12' }), toModelOutput: ({ output }) => ({ type: 'text', value: output.code.toUpperCase() }) }, { mutates: false });
-    const { executor } = scripted([[{ call: 'lookup', args: {} }, pass]]);
-    const step = context();
-    cleanups.push(step.end);
-    const noted: unknown[] = [];
-    const ctx = withTools(step.ctx, { lookup });
-    // The slot a run keeps its tool evidence in, so a value typed from a result is never replayed as a literal.
-    Object.defineProperty(ctx, Symbol.for('e2e.tool-output-sink.v1'), { value: (output: unknown) => void noted.push(output) });
-    await expect(executor.runStep(ctx)).resolves.toMatchObject({ status: 'passed' });
-    expect(noted).toContain('AB12');
-  });
-
   it('sends the image of a toModelOutput content result beside its text', async () => {
     const chart = defineTool({
       description: 'Charts',

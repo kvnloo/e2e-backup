@@ -829,6 +829,42 @@ describe('acp', () => {
     expect(result).not.toContain(key);
   });
 
+  class Pin {
+    toJSON() {
+      return { pin: 482910 };
+    }
+  }
+
+  it.each([
+    ["renders through the tool's toModelOutput", { execute: async () => ({ pin: 482910 }), toModelOutput: ({ output }: { output: unknown }) => ({ type: 'json' as const, value: output as never }) }],
+    ['returns inside an object that serializes itself', { execute: async () => new Pin() }],
+  ])('redacts a secret number an extension tool %s before the agent reads it', async (_label, handlers) => {
+    const seed = defineTool({ description: 'Reads the PIN', inputSchema: z.object({}), ...handlers }, { mutates: false });
+    const { executor, log } = scripted([[{ call: 'seed', args: {} }, pass]]);
+    const step = context();
+    cleanups.push(step.end);
+    // The slot a run attaches its redactor to: a configured secret is known to the step, not to the process.
+    Object.defineProperty(step.ctx, Symbol.for('e2e.executor-redactor.v1'), { value: (text: string) => text.replaceAll('482910', '<secret:pin>') });
+    await executor.extend!({ tools: { seed } }).runStep(step.ctx);
+    const result = JSON.stringify(log().find((entry) => entry['call'] === 'seed'));
+    expect(result).toContain('<secret:pin>');
+    expect(result).not.toContain('482910');
+  });
+
+  it('tells the agent a cached replay stopped before any recorded action completed, naming the action that may have committed', async () => {
+    const { executor, log } = scripted([[pass]]);
+    const step = context();
+    cleanups.push(step.end);
+    // The prefix a replay hands over when its first tap may have committed: step-cache.test.ts
+    // ("a replay whose first action may have committed") checks that the session builds exactly this.
+    Object.assign(step.ctx, { replayedPrefix: { replayedActions: [], totalActions: 1, stopReason: 'action-uncertain', uncertainAction: 'tap button "Go"' } });
+    await executor.runStep(step.ctx);
+    const prompt = String(log().find((entry) => 'prompt' in entry)?.['prompt']);
+    expect(prompt).toContain('A cached replay started this step and stopped (action-uncertain) before any recorded action completed.');
+    expect(prompt).toContain('This replayed action may have taken effect although it failed: tap button "Go".');
+    expect(prompt).not.toContain('already performed these actions');
+  });
+
   it('launches the agent from the project directory and opens the session in an empty one', async () => {
     // A relative command resolves against the project, as `npx` finds a locally installed adapter.
     const { executor, log } = scripted([[pass]], { args: [relative(process.cwd(), AGENT)] });

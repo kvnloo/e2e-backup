@@ -18,6 +18,7 @@ import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { redacted, redactedNodes } from '../helpers/redacted.ts';
 import type { JsonValue } from '@e2e-dev/core/lib/types';
+import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 
 const savedMarker: SemanticNode = {
@@ -654,6 +655,19 @@ describe('StepTraceSession', () => {
     const recordedWait = stagedTrace(context).endWaitMs ?? 0;
     expect(recordedWait).toBeGreaterThan(END_WAIT_MARGIN_MS);
     expect(recordedWait).toBeLessThan(END_WAIT_MARGIN_MS + SETTLED_READ_MS);
+  });
+
+  it.each([
+    ['a gap', undefined, 'tool'],
+    ['a replayable call', { tool: 'read_status', input: {}, output: { saved: true } }, 'callTool'],
+  ] as const)('keeps the replayed flow and adds the tool call, recorded as %s, when the agent only read a tool after the end screen differed', async (_label, completed, recorded) => {
+    const context = entryContext({ endPath: '/customers', endAnchors: [savedAnchor] });
+    const session = recordingSession(context, ['/pricing', '/customers', '/customers']);
+    await session.begin();
+    expect(session.replayedPrefix?.stopReason).toBe('end-mismatch');
+    session.recordToolCall('read_status', completed);
+    await session.conclude('passed', 'the customers page is open');
+    expect(stagedTrace(context).actions.map((action) => action.name)).toEqual(['navigate', recorded]);
   });
 
   it('evicts instead of re-staging when the executor had to repair after an end-mismatch', async () => {
@@ -1537,5 +1551,79 @@ describe('cache.strict and a step whose key changed under its recording', () => 
     const failure = session.begin();
     await expect(failure).rejects.toMatchObject({ code: 'REPLAY_STALE' });
     await expect(failure).rejects.not.toThrow('hunter2');
+  });
+});
+
+describe('a replay whose first action may have committed', () => {
+  it('hands the step over with no completed action and the action to check before acting again', async () => {
+    const go: SemanticNode = { ref: { id: 'go', revision: 'r1' }, role: 'button', name: 'Go' };
+    const context = entryContext({ startPath: '/start', actions: [{ name: 'tap', summary: 'tap button "Go"', target: { role: 'button', name: 'Go' } }] });
+    const session = makeSession(context, {
+      ...makeHost(['/start'], [[go]]),
+      actions: {
+        tap: async () => {
+          throw new Error('tap failed', { cause: Object.assign(new Error('lost the response'), { code: 'ACTION_MAY_HAVE_COMMITTED' }) });
+        },
+      } as unknown as ExecutorActions,
+    });
+    await session.begin();
+    expect(session.replayedPrefix).toEqual({ replayedActions: [], totalActions: 1, stopReason: 'action-uncertain', uncertainAction: 'tap button "Go"' });
+    expect(session.cacheInfo).toMatchObject({ mode: 'agent-concluded', reason: 'action-uncertain', replayedActions: 0 });
+  });
+});
+
+describe('a replay that runs a tool after its last action', () => {
+  const call = { name: 'callTool', summary: 'tool read_code', tool: 'read_code', input: {}, outputDigest: canonicalDigest({ ok: true }) } as const;
+  const done: SemanticNode = { ref: { id: 'done', revision: 'r1' }, role: 'status', name: 'Status', text: 'Done' };
+  const go: SemanticNode = { ref: { id: 'go', revision: 'r1' }, role: 'button', name: 'Go' };
+
+  it.each<[string, ActionTrace['actions'][number]]>([
+    ['a navigate', { name: 'navigate', summary: 'navigate to "/done"', url: '/done' }],
+    ['a tap', { name: 'tap', summary: 'tap button "Go"', target: { role: 'button', name: 'Go' } }],
+  ])('finishes the step with no model call when %s reached the end screen before a final tool call', async (_label, last) => {
+    let at = '/start';
+    const context = entryContext({ startPath: '/start', endPath: '/done', endAnchors: [{ role: 'status', name: 'Status', text: 'Done' }], actions: [last, call] });
+    const session = makeSession(context, {
+      ...makeHost([]),
+      observe: async () => ({ kind: 'semantic', nodes: nodeMap(at === '/done' ? [done] : [go]), viewport: { width: 1280, height: 720 }, path: at }),
+      actions: {
+        navigate: async () => { at = '/done'; },
+        tap: async () => { at = '/done'; },
+      } as unknown as ExecutorActions,
+      callTool: async () => ({ status: 'ok', output: { ok: true } }),
+    });
+    const verdict = await session.begin();
+    expect(session.cacheInfo).toMatchObject({ mode: 'self-finalized', replayedActions: 2 });
+    expect(verdict?.status).toBe('passed');
+  });
+});
+
+describe('writing a recording', () => {
+  /** A step of `testId` that passed after `record` recorded into it, settled at attempt end with the run's ledger, and the recordings the store wrote. */
+  const settled = async (ledger: SecretLedger, record: (session: StepTraceSession) => void, overrides: Partial<StepCacheOptions> = {}, testId: string = exampleStep.testId) => {
+    const writes: ActionTrace[] = [];
+    const context: AgentCacheContext = {
+      ...fakeContext(async () => ({ status: 'miss' })),
+      claimKey: () => ({ ...claimedKey('a'.repeat(64)), step: { ...exampleStep, testId } }),
+      store: { writable: true, read: async () => ({ status: 'miss' }), write: async (_keyHash, trace) => { writes.push(trace); return { bytes: 1 }; } },
+    };
+    const status: SemanticNode = { ref: { id: 's', revision: 'r1' }, role: 'status', name: 'Status' };
+    const session = makeSession(context, makeHost(['/form', '/form'], [[{ ...status, text: 'Waiting' }], [{ ...status, text: 'Done' }]]), {
+      redact: ledger.redact,
+      redactCut: ledger.redactCut,
+      ...overrides,
+    });
+    await session.begin();
+    record(session);
+    await session.conclude('passed', 'done');
+    return { settle: () => settleStagedTraces(context, { lastVerifiedStepIndex: 2, implicatesUnconfirmed: true }), writes };
+  };
+
+  it('stores no recording when a unique() placeholder makes a tool input too long to keep', async () => {
+    const { settle, writes } = await settled(new SecretLedger(), (session) => {
+      session.recordToolCall('search', { tool: 'search', input: { q: `ab${'x'.repeat(4094)}` }, output: { hits: 1 } });
+    }, { params: { term: 'ab' }, templates: [{ pointer: '/term', value: 'ab' }] });
+    await settle();
+    expect(writes).toEqual([]);
   });
 });

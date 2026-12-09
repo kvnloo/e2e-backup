@@ -47,6 +47,8 @@ describe.each(schemas)('%s schema', (name) => {
           expect.objectContaining({ instancePath: '/run/systemLoad/warning', keyword: 'minLength' }),
           expect.objectContaining({ instancePath: '/run/results/0/skip/otherShard', keyword: 'const' }),
           expect.objectContaining({ keyword: 'minimum', instancePath: expect.stringMatching(/\/steps\/\d+\/parent$/) }),
+          // A tool's output no longer makes a typed value this run's data: a changed output ends the replay instead.
+          expect.objectContaining({ instancePath: '/run/results/0/attempts/0/steps/1/cache/derived', keyword: 'enum', params: { allowedValues: ['pixels', 'whole-node', 'minted-token', 'date'] } }),
         ]),
       );
     }

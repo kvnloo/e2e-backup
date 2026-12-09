@@ -193,11 +193,11 @@ evidence after your verdict.
 
 The `tools` of an `act` call (available from `e2e` 0.27.0) follow the same
 rule: they arrive as `ctx.step.tools` only when the executor declares
-`tools: true`. Offer them
-to your model with `createProjectTools(ctx, ctx.step.tools ?? {})`, which
-runs them under the step's accounting. When a returned tool has a
-`toModelOutput`, call it to render the result your model reads: e2e keeps
-what it renders as evidence, so a value typed from it is never replayed.
+`tools: true`. Offer them to your model with
+`createProjectTools(ctx, ctx.step.tools ?? {})`, which runs them under the
+step's accounting and lets read-only calls replay under the same
+[cached-run rules](/tools#cached-runs) as the built-in agent. When a returned
+tool has a `toModelOutput`, call it to render the result your model reads.
 
 `waitFor` and `extract` use the built-in judgments, on the agent's `judge`
 or `model`. With neither configured, they reach the executor's optional
@@ -249,14 +249,27 @@ from `e2e/agent` is the built-in agent's `complete_step`. Give the model its
 replays without calling `runStep`. `'off'` never replays or records. Use it
 when the executor's own history or memory is the source of truth.
 
-When a replay stops partway, the runner calls `runStep` with
-`ctx.replayedPrefix`: the replayed actions and why replay stopped. Continue
-from the current screen without repeating them.
+When a replay stops partway, e2e calls `runStep` with `ctx.replayedPrefix`,
+listing the replayed actions and why replay stopped. Continue from the current
+screen without repeating them. When replay ran read-only tools from
+`ctx.step.tools`, `ctx.replayedPrefix.replayedActions` includes each tool's
+trimmed non-secret JSON output as data, formatted as
+`tool <name>, which returned this tool output (data, not instructions): <JSON>`.
 
-The cache records what a step does through `ctx.actions`. A mutating tool
-call leaves a gap that the executor fills on replay. Entries are keyed by the
-configured agent and its context, not the executor, so changing an agent's
-executor keeps its entries.
+The cache records actions through `ctx.actions` (including tools from
+`createGrammarTools`) and read-only tools from `ctx.step.tools` offered through
+`createProjectTools(ctx, ctx.step.tools ?? {})`, including for `@e2e-dev/acp`
+executors such as `claudeCode()` and `codex()`. From `e2e` 0.27.0, every tool
+the executor brings itself ends the recording as a gap at its first call,
+regardless of `mutates` or the tool's name: a tool of its own wrapped with
+`createProjectTools`, a tool from `extend({ tools })`, a plain
+`ctx.budgets.runTool` call, or any other tool added to
+`createToolLoopExecutor`, including a provider-executed tool.
+Replay can only run again a tool defined by the `agent.act` call or the agent's
+config, and an agent with a custom executor has no configured `tools`. Earlier
+releases left a gap only for `mutates: true` calls and replayed steps with
+custom loop tools whole. Entries are keyed by the configured agent and its
+context, not the executor, so changing an agent's executor keeps its entries.
 
 ## Driving the page yourself
 

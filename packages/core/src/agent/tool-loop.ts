@@ -12,10 +12,10 @@
  */
 
 import { executorRedactors, redactToolResult } from './redaction.ts';
-import { GRAMMAR_TOOL_NAMES } from './action-names.ts';
 import { redactStepText } from './provider-keys.ts';
 import { maskToolDescriptions } from './tool-definitions.ts';
-import { isPromiseLike, noteModelOutput, toolOutputSinks } from './tool-output.ts';
+import { RECORDED_BY_HARNESS } from './action-names.ts';
+import { toolGaps } from './step-execution.ts';
 import { processSecrets, redactProviderKeys } from '../run/secrecy.ts';
 import type { StepTurn } from '../run/steps.ts';
 import type { AssistantModelMessage, ModelMessage, StepResult, Tool, ToolCallPart, ToolExecutionOptions, ToolSet } from 'ai';
@@ -330,6 +330,10 @@ class LoopRun {
           const result = await doGenerate();
           this.sentCalls = result.content.flatMap((part) =>
             part.type === 'tool-call' && part.providerExecuted !== true ? [{ toolCallId: part.toolCallId, toolName: part.toolName }] : []);
+          // A tool the provider ran returns this run's data that no replay can run again: a gap, before any action of this turn.
+          for (const part of result.content) {
+            if (part.type === 'tool-call' && part.providerExecuted === true) toolGaps.get(context.budgets)?.(part.toolName);
+          }
           // The SDK logs exactly the warnings returned here, so a downgrade the
           // loop handles is taken out before it prints; every other warning,
           // and every call a custom tool makes, reaches the logger as before.
@@ -481,51 +485,31 @@ class LoopRun {
         recorded[name] = tool;
         continue;
       }
-      const convert = tool.toModelOutput;
+      // A tool the executor added to its own loop never reaches `budgets.runTool`, so nothing records its call.
+      // It is recorded here as a gap: a value the tool returned is this run's data, and replay hands over before it.
       recorded[name] = {
         ...tool,
-        // The model reads the converted output, which can spell a value the result does not.
-        ...(convert === undefined || GRAMMAR_TOOL_NAMES.has(name)
-          ? {}
-          : {
-              toModelOutput: (options: Parameters<typeof convert>[0]) => noteModelOutput(this.context, convert(options)),
-            }),
         execute: (input: never, options: ToolExecutionOptions<unknown>) => {
           if (this.callsBefore(options.toolCallId).some((call) => call.toolName === 'complete_step')) {
             return Promise.resolve(`${name} did not run: complete_step came before it in this turn, and nothing after a verdict runs.`);
           }
+          // Read per call, like the handler: one replaced after the tools were built no longer records itself.
+          if ((tool as { readonly [RECORDED_BY_HARNESS]?: unknown })[RECORDED_BY_HARNESS] !== tool.execute) toolGaps.get(this.context.budgets)?.(name);
           let result: unknown;
           try {
             // Read per call: a handler replaced after the tools were built is the one that runs.
             result = tool.execute!(input, options);
           } catch (error) {
             this.ranCalls.set(options.toolCallId, Promise.resolve('failed'));
-            if (!GRAMMAR_TOOL_NAMES.has(name)) this.noteToolFailure(error);
             throw error;
           }
-          // A grammar tool answers with the screen, which the step already keeps; any other tool's result is its own evidence.
-          const note = GRAMMAR_TOOL_NAMES.has(name) ? undefined : toolOutputSinks.get(this.context);
-          if (note !== undefined) this.noteToolOutput(result);
-          const tracked = trackOutcome(name, result, note);
+          const tracked = trackOutcome(name, result);
           this.ranCalls.set(options.toolCallId, tracked.problem);
           return tracked.result;
         },
       } as ToolSet[string];
     }
     return recorded;
-  }
-
-  /** Hands what a tool returned to the step's tool evidence, so the trace cache never replays a value typed from it. */
-  private noteToolOutput(result: unknown): void {
-    const sink = toolOutputSinks.get(this.context);
-    if (sink === undefined || isAsyncIterable(result)) return;
-    if (isPromiseLike(result)) void Promise.resolve(result).then(sink, (error: unknown) => this.noteToolFailure(error));
-    else sink(result);
-  }
-
-  /** The model is told why a tool failed, so the message is read like a result. */
-  private noteToolFailure(error: unknown): void {
-    toolOutputSinks.get(this.context)?.(error instanceof Error ? error.message : error);
   }
 
   /** The calls the model sent before `toolCallId` in the current turn's reply; none when the id is not in it. */
@@ -758,7 +742,8 @@ class LoopRun {
           return 'The step is already concluding; no further actions run.';
         }
         try {
-          return redactToolResult(this.context, await body());
+          // Numbers stay as they are for a tool's `toModelOutput`; the request redacts them in what it renders (`transformParams`).
+          return redactToolResult(this.context, await body(), { numbers: false });
         } catch (cause) {
           if (isAgentError(cause) && RUNTIME_CODES.has(cause.code)) {
             this.hardStop ??= cause;
@@ -972,15 +957,17 @@ class LoopRun {
    */
   private recordTurn(step: StepResult<ToolSet>): void {
     this.turnsUsed += 1;
+    // Redacted before each cut: half a secret is no longer a match for the report's own redaction.
+    const redact = (value: string): string => redactStepText(this.context, value);
     const text = step.text.trim();
     this.turns.push({
       index: this.turnsUsed,
-      calls: step.toolCalls.map((call) => `${call.toolName}(${truncate(safeJson(call.input), MAX_TURN_CALL_CHARS)})`),
+      calls: step.toolCalls.map((call) => `${call.toolName}(${truncate(redact(safeJson(call.input)), MAX_TURN_CALL_CHARS)})`),
       outcome: [
-        ...(text === '' ? [] : [`assistant: ${truncate(text, MAX_TURN_TEXT_CHARS)}`]),
+        ...(text === '' ? [] : [`assistant: ${truncate(redact(text), MAX_TURN_TEXT_CHARS)}`]),
         ...step.content.flatMap((part) => {
-          if (part.type === 'tool-result') return [`[${part.toolName}] ${truncate(describeOutput(part.output), MAX_TURN_RESULT_CHARS)}`];
-          if (part.type === 'tool-error') return [`[${part.toolName}] error: ${truncate(String(part.error), MAX_TURN_RESULT_CHARS)}`];
+          if (part.type === 'tool-result') return [`[${part.toolName}] ${truncate(redact(describeOutput(part.output)), MAX_TURN_RESULT_CHARS)}`];
+          if (part.type === 'tool-error') return [`[${part.toolName}] error: ${truncate(redact(String(part.error)), MAX_TURN_RESULT_CHARS)}`];
           return [];
         }),
       ].join('\n'),
@@ -1034,6 +1021,10 @@ function reportedOutcome(turn: LoopTurn): string {
 /** Why a verdict is refused after an action whose screen did not change though it should have. */
 const NO_EFFECT = 'had no visible effect';
 
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function';
+}
+
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return typeof value === 'object' && value !== null && Symbol.asyncIterator in value;
 }
@@ -1048,7 +1039,6 @@ function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
 function trackOutcome(
   name: string,
   result: unknown,
-  note?: (output: unknown) => void,
 ): { readonly result: unknown; readonly problem: Promise<string | undefined> } {
   if (isPromiseLike(result)) {
     return { result, problem: Promise.resolve(result).then((output) => callProblem(name, output), () => 'failed') };
@@ -1058,19 +1048,17 @@ function trackOutcome(
   const problem = new Promise<string | undefined>((resolve) => {
     settle = resolve;
   });
-  return { result: relayOutputs(name, result, settle, note), problem };
+  return { result: relayOutputs(name, result, settle), problem };
 }
 
 /**
  * Yields every value of a tool's async iterable, settling the call's problem
- * from the last one, or as failed when it throws. `note` gets what the
- * model reads of it: the last value, or the failure's message.
+ * from the last one, or as failed when it throws.
  */
 async function* relayOutputs(
   name: string,
   source: AsyncIterable<unknown>,
   settle: (problem: string | undefined) => void,
-  note?: (output: unknown) => void,
 ): AsyncGenerator<unknown> {
   let last: unknown;
   try {
@@ -1078,10 +1066,8 @@ async function* relayOutputs(
       last = value;
       yield value;
     }
-    note?.(last);
     settle(callProblem(name, last));
   } catch (error) {
-    note?.(error instanceof Error ? error.message : error);
     settle('failed');
     throw error;
   } finally {

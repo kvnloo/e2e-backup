@@ -233,14 +233,6 @@ describe('TraceRecorder', () => {
       expect(recorder.finalize(conclusion)?.actions).toEqual([expect.objectContaining({ name: 'navigate' }), gap]);
     });
 
-    it('keeps recording after the gap', () => {
-      const recorder = makeRecorder();
-      typeDigits(recorder);
-      recorder.gapFrom(0, 'minted-token');
-      recorder.record({ name: 'tap', node: upgradeButton });
-      expect(recorder.finalize(conclusion)?.actions.map((action) => action.name)).toEqual(['tool', 'tap']);
-    });
-
     it('drops the pieces without a new gap when an earlier gap already hands replay off', () => {
       const recorder = makeRecorder();
       recorder.recordGap('seed_cart');
