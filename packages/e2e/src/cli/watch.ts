@@ -6,7 +6,7 @@
  * the keyboard, and the filters the keys set over the command line's.
  */
 
-import { existsSync, readdirSync, statSync, watch as fsWatch } from 'node:fs';
+import { existsSync, readdirSync, realpathSync, statSync, watch as fsWatch } from 'node:fs';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import * as clack from '@clack/prompts';
@@ -193,8 +193,8 @@ export function watchRoots(scope: WatchScope, globs: CompiledGlobList): WatchRoo
     }
   }
   const fixturesDir = path.join(scope.projectRoot, 'fixtures');
-  if (isDirectory(fixturesDir) && !scope.written.some((out) => isInside(out, fixturesDir))) {
-    roots.push({ dir: fixturesDir, recursive: true });
+  if (scope.tests.length > 0 && isDirectory(fixturesDir)) {
+    roots.push(...watchDirectoryExcluding(fixturesDir, scope.written.map(realPathOrSame)));
   }
   if (scope.configPath !== undefined) roots.push({ dir: path.dirname(scope.configPath), recursive: false });
   return roots.filter(
@@ -207,6 +207,30 @@ export function watchRoots(scope: WatchScope, globs: CompiledGlobList): WatchRoo
           (other.dir === root.dir ? otherIndex < index || !root.recursive : root.dir.startsWith(`${other.dir}${path.sep}`)),
       ),
   );
+}
+
+/** Canonicalizes an existing path so symlinks into a run-written directory are excluded; falls back to `target`. */
+function realPathOrSame(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return path.resolve(target);
+  }
+}
+
+/**
+ * Watches `dir` recursively unless a run-written directory (`realWritten`)
+ * covers it or lives underneath it; when a written directory is nested below,
+ * watches `dir` flat and recurses only into non-written subdirectories.
+ */
+function watchDirectoryExcluding(dir: string, realWritten: readonly string[]): WatchRoot[] {
+  const realDir = realPathOrSame(dir);
+  if (realWritten.some((out) => isInside(out, realDir))) return [];
+  if (!realWritten.some((out) => isInside(realDir, out))) return [{ dir, recursive: true }];
+  return [
+    { dir, recursive: false },
+    ...childDirectories(dir, []).flatMap((child) => watchDirectoryExcluding(child, realWritten)),
+  ];
 }
 
 /** The directories under `dir` worth watching, by absolute path: not the skipped names, not where the run writes. */

@@ -719,19 +719,20 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
   });
 
   it('warns and overwrites an existing fixtures/test.ts when creating a new config, and creates none beside an existing config', async () => {
+    const fixtureRel = path.join('fixtures', 'test.ts');
     mkdirSync(path.join(dir, 'fixtures'), { recursive: true });
     writeFileSync(path.join(dir, 'fixtures', 'test.ts'), '// custom fixture\n');
     // Cancelling in interactive mode keeps the existing file intact.
     vi.mocked(clack.confirm).mockResolvedValueOnce(false);
     expect((await init(dir, { engines: ['web'], gateway: 'none', skills: [], mcp: [], ci: 'none', install: false })).result).toBe('cancelled');
-    expect(output()).toContain('Exists, will overwrite: fixtures/test.ts');
-    expect(output()).toContain('Overwrite fixtures/test.ts');
+    expect(output()).toContain(`Exists, will overwrite: ${fixtureRel}`);
+    expect(output()).toContain(`Overwrite ${fixtureRel}`);
     expect(read('fixtures/test.ts')).toBe('// custom fixture\n');
 
     expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
     expect(read('fixtures/test.ts')).toContain('createTest(config)');
-    expect(output()).toContain('Exists, will overwrite: fixtures/test.ts');
-    expect(output()).toContain('Overwrote fixtures/test.ts');
+    expect(output()).toContain(`Exists, will overwrite: ${fixtureRel}`);
+    expect(output()).toContain(`Overwrote ${fixtureRel}`);
 
     rmSync(path.join(dir, 'fixtures'), { recursive: true, force: true });
     expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).result).toBe('already-initialized');

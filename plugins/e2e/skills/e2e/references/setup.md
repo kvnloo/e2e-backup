@@ -62,9 +62,10 @@ plugin gives both.
 
 Init adds dependencies and a `test:e2e` script to `package.json`, writes
 `e2e.config.ts` (using `defineConfig`), `fixtures/test.ts` (using
-`createTest(config)`), and `tests/example.e2e.ts`, updates `.gitignore`, and
-leaves existing configs and tests alone (when writing a new config, an existing
-regular `fixtures/test.ts` is warned and overwritten). Re-running is safe: beside
+`createTest(config)`), and example test file(s) under `tests/`, updates
+`.gitignore`, and leaves existing configs and tests alone (when writing a new
+config, an existing regular `fixtures/test.ts` is warned and overwritten).
+Re-running is safe: beside
 an existing config it writes no fixture or example test and adds the engine and
 model packages the config imports that `package.json` lacks, unless
 `package.json` declares another `e2e` than the one running init (then run the

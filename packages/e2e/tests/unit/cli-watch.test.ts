@@ -151,7 +151,8 @@ describe('classifyChange and watchRoots', () => {
   });
 
   it('watches fixtures/ recursively when it exists and is not written by the run', () => {
-    mkdirSync(path.join(root, 'fixtures'));
+    mkdirSync(path.join(root, 'fixtures', 'helpers'), { recursive: true });
+    mkdirSync(path.join(root, 'fixtures', 'artifacts'), { recursive: true });
     expect(watchRoots(scope, compileGlobList(scope.tests))).toEqual([
       { dir: path.join(root, 'tests'), recursive: true },
       { dir: path.join(root, 'fixtures'), recursive: true },
@@ -160,6 +161,17 @@ describe('classifyChange and watchRoots', () => {
     const writtenFixtures: WatchScope = { ...scope, written: [...scope.written, path.join(root, 'fixtures')] };
     expect(watchRoots(writtenFixtures, compileGlobList(writtenFixtures.tests))).toEqual([
       { dir: path.join(root, 'tests'), recursive: true },
+      { dir: root, recursive: false },
+    ]);
+    const nestedWritten: WatchScope = { ...scope, written: [...scope.written, path.join(root, 'fixtures', 'artifacts')] };
+    expect(watchRoots(nestedWritten, compileGlobList(nestedWritten.tests))).toEqual([
+      { dir: path.join(root, 'tests'), recursive: true },
+      { dir: path.join(root, 'fixtures'), recursive: false },
+      { dir: path.join(root, 'fixtures', 'helpers'), recursive: true },
+      { dir: root, recursive: false },
+    ]);
+    const beforeFirstRun: WatchScope = { ...scope, tests: [] };
+    expect(watchRoots(beforeFirstRun, compileGlobList(beforeFirstRun.tests))).toEqual([
       { dir: root, recursive: false },
     ]);
   });

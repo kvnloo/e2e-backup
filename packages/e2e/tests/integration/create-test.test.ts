@@ -154,7 +154,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'other',
-    engine: defineEngine({ name: 'other', version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: 'other', version: '1.0.0', spiVersion: 1, platform: 'other-test' }),
   }],
 });
 `,
@@ -167,8 +167,8 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
       'tests/example.e2e.ts': `import { expect } from 'e2e';
 import { test } from '../fixtures/test.js';
 
-test('runs under alternate config', () => {
-  expect(true).toBe(true);
+test('runs under alternate config', ({ platform }) => {
+  expect(platform).toBe('other-test');
 });
 `,
     });
@@ -208,7 +208,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'other',
-    engine: defineEngine({ name: 'other', version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: 'other', version: '1.0.0', spiVersion: 1, platform: 'other-test' }),
   }],
 });
 `,
@@ -220,8 +220,8 @@ export const test = createTest(config);
       'tests/example.e2e.ts': `import { expect } from 'e2e';
 import { test } from '../fixtures/test.js';
 
-test('runs under alternate config on Bun', () => {
-  expect(true).toBe(true);
+test('runs under alternate config on Bun', ({ platform }) => {
+  expect(platform).toBe('other-test');
 });
 `,
     });
@@ -259,12 +259,13 @@ export default defineConfig({
       'fixtures/test.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
+export const targetName = config.targets[0]!.name;
 export const test = createTest(config);
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `,
-      'tests/example.e2e.ts': `import { test } from '../fixtures/test.js';
+      'tests/example.e2e.ts': `import { targetName, test } from '../fixtures/test.js';
 
-test('collects', () => {});
+test(\`collects \${targetName}\`, () => {});
 `,
     });
 
@@ -273,7 +274,7 @@ test('collects', () => {});
     const resolved1 = resolveConfig(raw1, { projectRoot: dir, configPath, env: {} });
     setSecretRegistry(resolved1);
     const collected1 = await collect(resolved1, [], 'watch-test-1');
-    expect(collected1.tests.map((entry) => entry.title)).toEqual(['collects']);
+    expect(collected1.tests.map((entry) => entry.title)).toEqual(['collects first']);
 
     write({ 'e2e.config.ts': makeConfig('second') });
     const raw2 = await loadConfigModule(configPath, { graph: 'watch-test-2' });
@@ -281,7 +282,7 @@ test('collects', () => {});
     setSecretRegistry(resolved2);
     const collected2 = await collect(resolved2, [], 'watch-test-2');
     expect(resolved2.targets[0]!.name).toBe('second');
-    expect(collected2.tests.map((entry) => entry.title)).toEqual(['collects']);
+    expect(collected2.tests.map((entry) => entry.title)).toEqual(['collects second']);
   });
 
   it.each([

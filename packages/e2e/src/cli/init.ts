@@ -393,8 +393,8 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   const fixtureParentPath = fixturePath === undefined ? undefined : path.dirname(fixturePath);
   const fixtureParentIsFile = fixtureParentPath !== undefined && fixtureLink === undefined && existsSync(fixtureParentPath) && !statSync(fixtureParentPath).isDirectory();
   const fixtureExists = fixturePath !== undefined && fixtureLink === undefined && !fixtureParentIsFile && existsSync(fixturePath);
-  const fixtureIsDir = fixtureExists && statSync(fixturePath).isDirectory();
-  const plannedFixture: PlannedFile | undefined = fixtureFile !== undefined && fixtureLink === undefined && !fixtureParentIsFile && !fixtureIsDir
+  const fixtureNotRegularFile = fixtureExists && !statSync(fixturePath).isFile();
+  const plannedFixture: PlannedFile | undefined = fixtureFile !== undefined && fixtureLink === undefined && !fixtureParentIsFile && !fixtureNotRegularFile
     ? { ...fixtureFile, action: fixtureExists ? 'overwrite' : 'create' }
     : undefined;
   if (example === undefined && fixtureFile !== undefined) {
@@ -402,8 +402,8 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
       clack.log.warn(`Symlink, not touching: ${fixtureLink.relative} -> ${fixtureLink.target} (${fixtureFile.relative}); example tests expect ${fixtureFile.relative}`);
     } else if (fixtureParentIsFile) {
       clack.log.warn(`Exists (file), not touching: fixtures (${fixtureFile.relative}); example tests expect ${fixtureFile.relative}`);
-    } else if (fixtureIsDir) {
-      clack.log.warn(`Exists (directory), not touching: ${fixtureFile.relative}; example tests expect ${fixtureFile.relative}`);
+    } else if (fixtureNotRegularFile) {
+      clack.log.warn(`Exists (not a regular file), not touching: ${fixtureFile.relative}; example tests expect ${fixtureFile.relative}`);
     } else if (fixtureExists) {
       clack.log.warn(`Exists, will overwrite: ${fixtureFile.relative}`);
     }
