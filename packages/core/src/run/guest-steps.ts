@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { redactSerializedError } from '../internal/errors.ts';
 import { projectRelativePath, type SourceLocation } from '../internal/source.ts';
+import type { AppLogLine } from './log-stream.ts';
 import type { SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from './records.ts';
 import type { StepProgress, StepProgressFact, StepRecord, StepRecorder } from './steps.ts';
 
@@ -24,6 +25,12 @@ export interface GuestSession {
   close(): Promise<void>;
   /** Stops sharing the secrets the session knew. The attempt calls it at its own end, not at the session's: a test may close the context early and go on reading screens that show them. */
   release(): void;
+  /**
+   * What the session's `app.logs` and `app.errors` kept, oldest first, redacted
+   * with what the session knows: the attempt writes it to the session's app
+   * log file once the session is closed.
+   */
+  appLog(): readonly AppLogLine[];
 }
 
 /** Where a joined session's steps, videos, screenshots, and downloads go. */

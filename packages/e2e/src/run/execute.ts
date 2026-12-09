@@ -22,9 +22,10 @@ import { attemptSegments, createAttemptArtifacts, resultSegment } from '@e2e-dev
 import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
 import { planAttemptFixtures, WorkerFixturePool } from './fixture-pool.ts';
 import { captureFailureEvidence } from './failure-evidence.ts';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { createFixtures, DEFAULT_CONTEXT } from '@e2e-dev/core/lib/run/fixtures';
 import { routeDownloads } from '@e2e-dev/core/lib/run/downloads';
 import { MadeContexts } from '@e2e-dev/core/lib/run/made-contexts';
+import { writeAppLogFile } from '@e2e-dev/core/lib/run/log-stream';
 import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
@@ -154,7 +155,8 @@ type AttemptPhase = 'launch' | 'beforeEach' | 'body' | 'afterEach';
 export type AttemptContext =
   | { readonly kind: 'ordinary' }
   | { readonly kind: 'setup'; readonly staging: SessionStaging }
-  | { readonly kind: 'serial'; readonly shared: SharedSerialSession };
+  /** `memberId` is the member's id in the report, which its artifact ids are minted from. */
+  | { readonly kind: 'serial'; readonly shared: SharedSerialSession; readonly memberId: string };
 
 /** Executes every selected pair for one target sequentially. */
 export class TargetExecutor extends WorkerEngine implements SerialHost {
@@ -583,7 +585,8 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           resultSegment({ id: resultId(pair.test.id, this.target.name, pair.agent, pair.repeat), file: pair.test.file, titlePath: pair.test.titlePath }),
           attemptIndex,
         ),
-      attemptId,
+      // A serial member's artifacts land on the group attempt, so their ids name the member they are the part of.
+      attemptId: context.kind === 'serial' ? context.memberId : attemptId,
       currentStepId: () => steps.currentStepId,
       ...(this.config.artifactStore === undefined ? {} : { store: this.config.artifactStore }),
       ledger: () => (openSession === null ? undefined : sessionLedger(openSession, this.config.allSecrets)),
@@ -592,8 +595,10 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       identity: { runId: this.options.runId, testId: pair.test.id, attemptId: shared?.attemptId ?? attemptId },
     });
 
+    // Serial members share one artifact directory, so the files each names after a context start with its own id.
+    const filePrefix = shared === undefined ? '' : `${attemptId}-`;
     /** The contexts the test makes beside its own with `context.create()`. */
-    const guests = new AttemptGuestSessions(steps, artifacts.sink, { keep: video?.keep, videoPrefix: shared === undefined ? '' : `${attemptId}-`, cleanupTimeout: this.config.cleanupTimeout });
+    const guests = new AttemptGuestSessions(steps, artifacts.sink, { keep: video?.keep, filePrefix, cleanupTimeout: this.config.cleanupTimeout });
 
     const record: AttemptRecord = {
       id: attemptId,
@@ -1084,14 +1089,23 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       openSession?.downloads.route(undefined);
       openSession?.screens.route(undefined);
       steps.appLogs.close();
+      // Written with the ledger as the attempt ends, before the contexts stop sharing their secrets with it.
+      try {
+        const file = await writeAppLogFile(artifacts.dir, `${filePrefix}${DEFAULT_CONTEXT}`, steps.appLogs.lines(), redact);
+        if (file !== undefined) artifacts.sink.register('log', file);
+      } catch (cause) {
+        record.cleanup = 'failed';
+        secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
+      }
     }
 
     // Size and digest land asynchronously; the record is read right after.
     await artifacts.settle();
+    // Read while the contexts still share their secrets: a line the test's app logged may hold one a context learned later.
+    const appLog = steps.appLog();
     guests.release();
     record.durationMs = Date.now() - startedMs;
     record.steps = [...steps.all()];
-    const appLog = steps.appLog();
     if (appLog.length > 0) record.appLog = [...appLog];
 
     // Settled only after the status is classified. An interrupted attempt

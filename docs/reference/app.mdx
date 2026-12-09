@@ -303,6 +303,10 @@ Behavior:
   replaced only where it is whole before the cut.
 - Each attempt, retry, serial group member, and
   [`context.create()`](/reference/context#create) context starts with none.
+- When the attempt ends, e2e writes what `logs` and `errors` kept to a
+  file in the test's results directory, one per context. See
+  [App log files](/reference/config#app-log-files). Available from `e2e`
+  0.27.0.
 - Entries arrive asynchronously. Wait for the result on screen, or use
   [`expect.poll`](/reference/expect#polling-a-value), before you read them.
 - What each browser reports is in
