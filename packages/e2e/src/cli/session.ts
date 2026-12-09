@@ -9,6 +9,7 @@ import path from 'node:path';
 import { classifyError, codedMessage, ConfigurationError, E2EError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import { cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
+import { onBun } from '../internal/runtime.ts';
 import {
   ensureDaemon,
   listAllSessions,
@@ -21,6 +22,7 @@ import {
 } from '../session/client.ts';
 import type { OpenSessionOptions } from '../session/host.ts';
 import { ensureSessionDir, resolveSessionScope } from '../session/socket.ts';
+import { OpenSessionSchema } from '../session/wire.ts';
 import type { Telemetry } from '../telemetry/telemetry.ts';
 import {
   formatSavedImageLine,
@@ -121,8 +123,51 @@ function readAllStdin(signal: AbortSignal): Promise<string> {
   });
 }
 
-/** Runs one CLI session subcommand with SIGINT/SIGTERM cancellation and consistent error reporting. */
-async function runSessionCommand(json: boolean, body: (signal: AbortSignal) => Promise<number>): Promise<number> {
+/** A flag by its key in commander's parsed options and as it is typed. */
+type FlagName<F> = readonly [key: keyof F & string, flag: string];
+
+/** Refuses `flag` together with the first of `others` that was passed. */
+function refuseCombined<F extends object>(command: string, flags: F, flag: FlagName<F>, others: readonly FlagName<F>[]): void {
+  if (flags[flag[0]] === undefined) return;
+  const clash = others.find(([key]) => flags[key] !== undefined);
+  if (clash !== undefined) {
+    throw new ConfigurationError('INVALID_ARGUMENT', `e2e session ${command}: ${flag[1]} cannot be combined with ${clash[1]}`);
+  }
+}
+
+const APP_FLAGS: readonly FlagName<SessionOpenFlags>[] = [
+  ['app', '--app'],
+  ['url', '--url'],
+  ['bundleId', '--bundle-id'],
+  ['appPath', '--app-path'],
+];
+
+/** Refuses `e2e session open` flags that cannot go together, before any daemon starts. */
+function checkOpenFlags(flags: SessionOpenFlags): void {
+  refuseCombined('open', flags, ['attach', '--attach'], [
+    ['target', '--target'],
+    ['config', '--config'],
+    ['test', '--test'],
+    ['engine', '--engine'],
+    ...APP_FLAGS,
+    ['path', '--path'],
+    ['headed', '--headed'],
+    ['maxSessions', '--max-sessions'],
+  ]);
+  refuseCombined('open', flags, ['engine', '--engine'], [['config', '--config'], ['target', '--target'], ['test', '--test']]);
+  const appFlag = APP_FLAGS.find(([key]) => flags[key] !== undefined);
+  if (appFlag !== undefined && flags.engine === undefined) {
+    throw new ConfigurationError('INVALID_ARGUMENT', `e2e session open: ${appFlag[1]} requires --engine`);
+  }
+  refuseCombined('open', flags, ['path', '--path'], [['test', '--test']]);
+}
+
+/**
+ * Runs one CLI session subcommand with SIGINT/SIGTERM cancellation. A failure
+ * prints as `CODE: message` on stderr, or as `{ ok: false, code, category,
+ * message }` with `--json`, and names its code in the CLI session's telemetry.
+ */
+async function runSessionCommand(json: boolean, telemetry: Telemetry, body: (signal: AbortSignal) => Promise<number>): Promise<number> {
   const controller = new AbortController();
   const onSignal = (): void => controller.abort();
   process.once('SIGINT', onSignal);
@@ -130,8 +175,9 @@ async function runSessionCommand(json: boolean, body: (signal: AbortSignal) => P
   try {
     return await body(controller.signal);
   } catch (cause) {
-    const effective = controller.signal.aborted ? new E2EError('interrupted', 'CANCELLED', 'interrupted') : cause;
+    const effective = controller.signal.aborted ? new E2EError('interrupted', 'INTERRUPTED', 'interrupted') : cause;
     const error = classifyError(effective);
+    telemetry.failSession(error.code);
     if (json) {
       writeJson({ ok: false, code: error.code, category: error.category, message: redactError(error.message) });
     } else {
@@ -145,9 +191,10 @@ async function runSessionCommand(json: boolean, body: (signal: AbortSignal) => P
 }
 
 /** `e2e session open`: boots or reuses the scope daemon and opens a live session. */
-export function runSessionOpen(version: string, flags: SessionOpenFlags): Promise<number> {
+export function runSessionOpen(version: string, flags: SessionOpenFlags, telemetry: Telemetry): Promise<number> {
   const json = flags.json === true;
-  return runSessionCommand(json, async (signal) => {
+  return runSessionCommand(json, telemetry, async (signal) => {
+    checkOpenFlags(flags);
     const cwd = process.cwd();
     const engine = flags.engine === undefined ? undefined : parseEngineOption(flags.engine);
     const app = parseAppOptions(
@@ -155,25 +202,6 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags): Promis
       cwd,
     );
     const resolvedConfig = flags.config === undefined ? undefined : path.resolve(cwd, flags.config);
-    const scopeInfo = engine !== undefined ? { scope: path.resolve(cwd), configPath: undefined } : resolveSessionScope(cwd, resolvedConfig);
-    const effectiveConfig = resolvedConfig ?? scopeInfo.configPath;
-
-    const { meta, reused } = await ensureDaemon({
-      cwd,
-      scope: scopeInfo.scope,
-      configPath: effectiveConfig,
-      maxSessions: flags.maxSessions,
-      env: process.env,
-      signal,
-    });
-
-    if (reused && !json) {
-      process.stderr.write(`Using running session daemon (pid ${meta.pid}, started with its initial environment).\n`);
-      if (flags.maxSessions !== undefined) {
-        process.stderr.write(`Warning: --max-sessions ${flags.maxSessions} applies only when starting a new daemon; pid ${meta.pid} keeps its existing limit.\n`);
-      }
-    }
-
     const openOptions: OpenSessionOptions = {
       ...(flags.attach === undefined ? {} : { attach: flags.attach, cwd }),
       ...(flags.target === undefined ? {} : { target: flags.target }),
@@ -184,11 +212,38 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags): Promis
       ...(engine === undefined ? {} : { engine }),
       ...(app === undefined ? {} : { app }),
     };
+    const checked = OpenSessionSchema.safeParse(openOptions);
+    if (!checked.success) {
+      const issues = checked.error.issues.map((issue) => `${issue.path.length > 0 ? `${issue.path.join('.')}: ` : ''}${issue.message}`);
+      throw new ConfigurationError('INVALID_ARGUMENT', `e2e session open: ${issues.join('; ')}`);
+    }
+
+    const scopeInfo = engine !== undefined ? { scope: path.resolve(cwd), configPath: undefined } : resolveSessionScope(cwd, resolvedConfig);
+    const { meta, reused } = await ensureDaemon({
+      cwd,
+      scope: scopeInfo.scope,
+      configPath: resolvedConfig ?? scopeInfo.configPath,
+      maxSessions: flags.maxSessions,
+      env: process.env,
+      signal,
+    });
+
+    // On Bun every daemon holds one session, whatever --max-sessions asks.
+    const requestedMax = flags.maxSessions === undefined ? undefined : onBun ? 1 : flags.maxSessions;
+    if (reused && requestedMax !== undefined && requestedMax !== meta.maxSessions) {
+      throw new ConfigurationError(
+        'INVALID_ARGUMENT',
+        `--max-sessions ${flags.maxSessions} conflicts with the running session daemon (limit ${meta.maxSessions}); run e2e session close --all first`,
+      );
+    }
+    if (reused && !json) {
+      process.stderr.write(`Using running session daemon (pid ${meta.pid}, started with its initial environment).\n`);
+    }
 
     const reply = await sendDaemonRequest(
       meta,
       version,
-      { type: 'open', options: openOptions },
+      { type: 'open', options: checked.data },
       {
         signal,
         onNotice: (level, message) => {
@@ -206,8 +261,6 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags): Promis
         ...(reply.engine === undefined ? {} : { engine: reply.engine }),
         headed: reply.headed,
         ...(reply.outputDir === undefined ? {} : { outputDir: reply.outputDir }),
-        pid: meta.pid,
-        reusedDaemon: reused,
         text: reply.text,
       });
     } else {
@@ -218,9 +271,10 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags): Promis
 }
 
 /** `e2e session list`: lists open sessions for the current scope or across all live daemons (`--all`). */
-export function runSessionList(version: string, flags: SessionListFlags): Promise<number> {
+export function runSessionList(version: string, flags: SessionListFlags, telemetry: Telemetry): Promise<number> {
   const json = flags.json === true;
-  return runSessionCommand(json, async (signal) => {
+  return runSessionCommand(json, telemetry, async (signal) => {
+    refuseCombined('list', flags, ['all', '--all'], [['config', '--config']]);
     let sessions: readonly ListedSession[];
     let skipped: readonly SkippedDaemon[] = [];
 
@@ -236,9 +290,9 @@ export function runSessionList(version: string, flags: SessionListFlags): Promis
     if (json) {
       writeJson({ ok: true, sessions, ...(skipped.length > 0 ? { skipped } : {}) });
     } else {
-      process.stdout.write(`${formatSessionTable(sessions, Date.now(), process.stdout.isTTY === true)}\n`);
+      process.stdout.write(`${formatSessionTable(sessions, { color: process.stdout.isTTY === true, scope: flags.all === true })}\n`);
       for (const daemon of skipped) {
-        process.stderr.write(`Warning: skipped daemon pid ${daemon.pid} (e2e ${daemon.version}, ${daemon.scope}): ${daemon.reason}\n`);
+        process.stderr.write(`Warning: skipped the session daemon for ${daemon.scope} (e2e ${daemon.version}): ${daemon.reason}\n`);
       }
     }
     return 0;
@@ -246,9 +300,9 @@ export function runSessionList(version: string, flags: SessionListFlags): Promis
 }
 
 /** `e2e session tools [tool]`: lists tools available in an open session or prints one tool's schema. */
-export function runSessionTools(version: string, tool: string | undefined, flags: SessionToolsFlags): Promise<number> {
+export function runSessionTools(version: string, tool: string | undefined, flags: SessionToolsFlags, telemetry: Telemetry): Promise<number> {
   const json = flags.json === true;
-  return runSessionCommand(json, async (signal) => {
+  return runSessionCommand(json, telemetry, async (signal) => {
     const meta = await requireLiveDaemon({
       cwd: process.cwd(),
       configPath: flags.config,
@@ -267,7 +321,7 @@ export function runSessionTools(version: string, tool: string | undefined, flags
     );
 
     if (json) {
-      const { text: _text, ...structured } = reply.catalog;
+      const { kind: _kind, text: _text, ...structured } = reply.catalog;
       writeJson({ ok: true, ...structured });
     } else {
       process.stdout.write(`${reply.catalog.text}\n`);
@@ -282,9 +336,13 @@ export function runSessionCall(
   tool: string,
   positionalArgs: string | undefined,
   flags: SessionCallFlags,
+  telemetry: Telemetry,
 ): Promise<number> {
   const json = flags.json === true;
-  return runSessionCommand(json, async (signal) => {
+  return runSessionCommand(json, telemetry, async (signal) => {
+    if (flags.inlineImages === true && !json) {
+      throw new ConfigurationError('INVALID_ARGUMENT', 'e2e session call: --inline-images requires --json');
+    }
     const args = await parseCallArgs(positionalArgs, flags.file ?? [], {
       readFile: (filePath) => fs.readFileSync(filePath, 'utf8'),
       readStdin: () => readAllStdin(signal),
@@ -347,30 +405,38 @@ export function runSessionCall(
     }
 
     const failed = reply.result.isError === true;
-    if (json) {
+    if (failed && reply.errorCode !== undefined) telemetry.failSession(reply.errorCode);
+    const shared = {
+      sessionId: reply.sessionId,
+      tool,
+      content: jsonContent,
+      ...(savedImages.length > 0 ? { savedImages } : {}),
+    };
+    if (json && failed) {
       writeJson({
-        ok: !failed,
-        sessionId: reply.sessionId,
-        tool,
-        ...(reply.errorCode === undefined ? {} : { errorCode: reply.errorCode }),
-        ...(reply.errorCategory === undefined ? {} : { errorCategory: reply.errorCategory }),
-        content: jsonContent,
-        ...(savedImages.length > 0 ? { savedImages } : {}),
+        ok: false,
+        code: reply.errorCode ?? 'ERROR',
+        category: reply.errorCategory ?? 'test',
+        message: textLines.join('\n') || `${tool} failed`,
+        ...shared,
       });
+    } else if (json) {
+      writeJson({ ok: true, ...shared });
     } else if (textLines.length > 0) {
       const stream = failed ? process.stderr : process.stdout;
       stream.write(`${textLines.join('\n')}\n`);
     }
 
     if (!failed) return 0;
-    return reply.errorCategory === undefined ? 1 : exitCodeForCategory(reply.errorCategory);
+    return exitCodeForCategory(reply.errorCategory ?? 'test');
   });
 }
 
 /** `e2e session close`: closes one session (or all with `--all`), shutting down the daemon when empty. */
-export function runSessionClose(version: string, flags: SessionCloseFlags): Promise<number> {
+export function runSessionClose(version: string, flags: SessionCloseFlags, telemetry: Telemetry): Promise<number> {
   const json = flags.json === true;
-  return runSessionCommand(json, async (signal) => {
+  return runSessionCommand(json, telemetry, async (signal) => {
+    refuseCombined('close', flags, ['all', '--all'], [['session', '--session']]);
     const meta = await resolveLiveDaemon({
       cwd: process.cwd(),
       configPath: flags.config,
@@ -399,7 +465,7 @@ export function runSessionClose(version: string, flags: SessionCloseFlags): Prom
       { signal },
     );
 
-    if (json) writeJson({ ok: true, closed: true, text: reply.text });
+    if (json) writeJson({ ok: true, closed: reply.closed, text: reply.text });
     else process.stdout.write(`${reply.text}\n`);
     return 0;
   });

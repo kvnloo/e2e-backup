@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import type { SessionHost } from '../session/host.ts';
+import { OpenSessionArgsSchema } from '../session/open-options.ts';
 import { defineMcpTool, redacting, textResult, type McpToolSpec } from '../session-tools/tools.ts';
 
 /** The `session` argument of every tool that takes one. */
@@ -26,56 +27,10 @@ function openSpec(host: SessionHost): McpToolSpec {
       'Pass test to run one test first; the session opens on the screen where it passed or failed, and a failure and its line lead the reply.',
       'To use a held test, pass only attach: {attach: "k3f9"}.',
     ].join(' '),
-    inputSchema: z.object({
-      attach: z.string().min(1).optional().describe('The ID from a pause header; excludes every other argument'),
-      target: z.string().min(1).optional().describe('Target name from the config; required when the config declares several'),
-      config: z.string().min(1).optional().describe("Path to an e2e config file, absolute or relative to the server's working directory; default: the nearest e2e.config.ts, .mts, .js, or .mjs"),
-      headed: z
-        .boolean()
-        .optional()
-        .describe('Show the browser or simulator; pass true when the user wants to watch. Default: headless, unless the server was started with --headed'),
-      path: z
-        .string()
-        .min(1)
-        .optional()
-        .describe('The page of the app URL to open instead of its root: "/settings/members"'),
-      test: z
-        .string()
-        .min(1)
-        .optional()
-        .describe('One test to run first, named as npx e2e run takes it: tests/checkout.e2e.ts:12 (the line of its test( call, not a failing line inside it), or a file or name that selects one test. afterEach hooks and fixture teardown run at close_session. To rerun an edited test, close_session and open_session with test again'),
-      engine: z
-        .union([
-          z.string().min(1),
-          z
-            .object({
-              package: z.string().min(1).describe('The package, with a subpath when the factory lives on one: @e2e-dev/testmu/web'),
-              export: z.string().min(1).optional().describe('The export to call; default: the default export'),
-              options: z
-                .record(z.string(), z.unknown())
-                .optional()
-                .describe('What the factory is called with, as in an e2e.config.ts'),
-            })
-            .strict(),
-        ])
-        .optional()
-        .describe(
-          'Only where the project has no config file: the engine to open on. A package name calls its default export with no options: "@e2e-dev/web". An object passes options, and an option of this same shape is called first and replaced by its result, which is how an engine gets a device or browser provider: {package: "@e2e-dev/mobile", options: {platform: "ios", device: {package: "@e2e-dev/limrun", export: "limrun", options: {region: "eu"}}}}. Excludes target, config, and test',
-        ),
-      app: z
-        .looseObject({
-          url: z.string().min(1).optional().describe('The URL the session opens, and the base of relative navigation'),
-          bundleId: z.string().min(1).optional().describe("An installed app to launch, as the engine names one: a bundle id, a package, an app's name, or an executable's name"),
-          appPath: z.string().min(1).optional().describe("A build, relative to the server's working directory: a desktop .app or .exe the engine launches, or a mobile .app, .ipa, or .apk it installs and launches"),
-        })
-        .optional()
-        .describe(
-          "With engine: the app under test, with any key of a config target's app, such as launchArguments, permissions, or command. @e2e-dev/web needs url; @e2e-dev/mobile and @e2e-dev/desktop need bundleId or appPath",
-        ),
-    }).strict(),
+    inputSchema: OpenSessionArgsSchema,
     readOnly: false,
     openWorld: true,
-    call: async (args, extra) => textResult(await host.open(args, extra.signal)),
+    call: async (args, extra) => textResult((await host.open(args, extra.signal)).text),
   });
 }
 
@@ -89,7 +44,7 @@ function catalogSpec(host: SessionHost): McpToolSpec {
     }).strict(),
     readOnly: true,
     openWorld: false,
-    call: async (args) => textResult(await host.catalog(args.session, args.tool)),
+    call: async (args) => textResult((await host.catalog(args.session, args.tool)).text),
   });
 }
 
@@ -110,7 +65,7 @@ function callSpec(host: SessionHost): McpToolSpec {
       if (args !== undefined && Object.keys(beside).length > 0) {
         throw new ConfigurationError('INVALID_ARGUMENT', `call ${tool}: pass the tool's arguments in args or beside tool, not both (${Object.keys(beside).join(', ')})`);
       }
-      return host.call(session, tool, args ?? beside, extra);
+      return host.call(session, tool, args ?? beside, extra).then((called) => called.result);
     },
   });
 }
@@ -124,6 +79,6 @@ function closeSpec(host: SessionHost): McpToolSpec {
     }).strict(),
     readOnly: false,
     openWorld: true,
-    call: async (args) => textResult(await host.close('closed by the agent', args.session)),
+    call: async (args) => textResult((await host.close('closed by the agent', args.session)).text),
   });
 }

@@ -143,7 +143,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ read
         }
         const detail = spawnError !== undefined ? spawnError.message : log;
         throw new InfrastructureError(
-          'WORKER_INIT_FAILED',
+          'SESSION_DAEMON_FAILED',
           detail === '' ? `session daemon exited with code ${exitCode} before listening` : `session daemon failed to start:\n${detail}`,
         );
       }
@@ -157,7 +157,7 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ read
       }
       const log = readAndRemoveLog(address.log);
       throw new InfrastructureError(
-        'WORKER_INIT_FAILED',
+        'SESSION_DAEMON_FAILED',
         log.trim() === '' ? 'session daemon did not start in time' : `session daemon did not start in time:\n${log.trim()}`,
       );
     }
@@ -285,12 +285,12 @@ export function sendDaemonRequest<K extends RequestKind>(
         finish({ err: new ConfigurationError('NO_SESSION', 'no session daemon is running; run e2e session open first', { cause }) });
         return;
       }
-      finish({ err: new InfrastructureError('WORKER_CRASH', `session daemon connection failed: ${cause.message}`, { cause }) });
+      finish({ err: new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon connection failed: ${cause.message}`, { cause }) });
     });
 
     socket.once('close', () => {
       if (!settled) {
-        finish({ err: new InfrastructureError('WORKER_CRASH', 'session daemon closed the connection before answering') });
+        finish({ err: new InfrastructureError('SESSION_DAEMON_FAILED', 'session daemon closed the connection before answering') });
       }
     });
 
@@ -298,7 +298,7 @@ export function sendDaemonRequest<K extends RequestKind>(
       if (line === '') return true;
       const reply = parseLine(line, DaemonReply);
       if (reply === undefined) {
-        finish({ err: new InfrastructureError('WORKER_PROTOCOL', 'received an invalid reply from the session daemon') });
+        finish({ err: new InfrastructureError('SESSION_DAEMON_PROTOCOL', 'received an invalid reply from the session daemon') });
         return false;
       }
 
@@ -309,7 +309,7 @@ export function sendDaemonRequest<K extends RequestKind>(
 
       if (phase === 'hello') {
         if (reply.type !== 'hello') {
-          finish({ err: new InfrastructureError('WORKER_PROTOCOL', 'expected handshake reply from the session daemon') });
+          finish({ err: new InfrastructureError('SESSION_DAEMON_PROTOCOL', 'expected handshake reply from the session daemon') });
           return false;
         }
         phase = 'request';
@@ -329,7 +329,7 @@ export function sendDaemonRequest<K extends RequestKind>(
         }
         const matched = replySchema.safeParse(reply);
         if (!matched.success) {
-          finish({ err: new InfrastructureError('WORKER_PROTOCOL', `unexpected "${reply.type}" reply for "${body.type}" request`) });
+          finish({ err: new InfrastructureError('SESSION_DAEMON_PROTOCOL', `unexpected "${reply.type}" reply for "${body.type}" request`) });
           return false;
         }
         finish({ ok: matched.data as DaemonReplyMap[K] });
@@ -341,15 +341,13 @@ export function sendDaemonRequest<K extends RequestKind>(
   });
 }
 
-/** Listed session entry with its owning daemon's scope and PID. */
+/** Listed session entry with its owning daemon's scope: the config file, or the working directory without one. */
 export interface ListedSession extends SessionInfo {
-  readonly pid: number;
   readonly scope: string;
 }
 
 /** A live daemon that could not be queried during `list --all` (e.g. protocol mismatch). */
 export interface SkippedDaemon {
-  readonly pid: number;
   readonly version: string;
   readonly scope: string;
   readonly reason: string;
@@ -362,7 +360,7 @@ export async function listDaemonSessions(
   signal?: AbortSignal,
 ): Promise<readonly ListedSession[]> {
   const reply = await sendDaemonRequest(meta, version, { type: 'list' }, { signal });
-  return reply.sessions.map((session) => ({ ...session, pid: reply.pid, scope: reply.scope }));
+  return reply.sessions.map((session) => ({ ...session, scope: reply.scope }));
 }
 
 /** Queries every live daemon in the session directory (pruning dead ones) and returns all live sessions plus any skipped daemons. */
@@ -386,7 +384,6 @@ export async function listAllSessions(
     } catch (cause) {
       if (signal?.aborted) throw cancelledError();
       skipped.push({
-        pid: entry.meta.pid,
         version: entry.meta.version,
         scope: entry.meta.scope,
         reason: errorMessage(cause),

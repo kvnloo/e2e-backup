@@ -11,7 +11,7 @@ import {
   saveImagePart,
 } from '../../src/cli/session-args.ts';
 import { sessionHints } from '../../src/session-tools/surface.ts';
-import { redactJsonValue } from '../../src/session-tools/tools.ts';
+import { redactJsonValue, unavailableSessionTool } from '../../src/session-tools/tools.ts';
 import {
   ensureSessionDir,
   findDaemonBySession,
@@ -124,31 +124,33 @@ describe('saveImagePart & formatSessionTable', () => {
     expect(second.path).toBe(path.join(dir, 'multi-2.jpg'));
   });
 
-  it('renders an empty message and aligned rows for session list', () => {
-    expect(formatSessionTable([], Date.now())).toBe('No sessions open.');
+  it('renders an empty message and aligned rows for session list, with a SCOPE column for --all', () => {
+    expect(formatSessionTable([])).toBe('No sessions open.');
     const now = Date.parse('2026-12-07T12:05:00.000Z');
-    const table = formatSessionTable(
-      [
-        {
-          id: '01a2507a',
-          kind: 'standalone',
-          target: 'web',
-          platform: 'web',
-          headed: false,
-          actions: 3,
-          openedAt: '2026-12-07T12:00:00.000Z',
-          lastActivityAt: '2026-12-07T12:03:00.000Z',
-          pid: 1234,
-          scope: '/repo/e2e.config.ts',
-        },
-      ],
-      now,
-      false,
-    );
+    const sessions = [
+      {
+        id: '01a2507a',
+        kind: 'standalone' as const,
+        target: 'web',
+        platform: 'web',
+        headed: false,
+        actions: 3,
+        openedAt: '2026-12-07T12:00:00.000Z',
+        lastActivityAt: '2026-12-07T12:03:00.000Z',
+        scope: '/repo/e2e.config.ts',
+      },
+    ];
+    const table = formatSessionTable(sessions, { now });
     expect(table).toContain('SESSION');
     expect(table).toContain('01a2507a');
     expect(table).toContain('headless');
     expect(table).toContain('2m');
+    expect(table).not.toContain('SCOPE');
+    expect(table).not.toContain('/repo/e2e.config.ts');
+
+    const all = formatSessionTable(sessions, { now, scope: true }).split('\n');
+    expect(all[0]).toMatch(/IDLE\s+SCOPE$/);
+    expect(all[1]).toMatch(/2m\s+\/repo\/e2e\.config\.ts$/);
   });
 });
 
@@ -166,6 +168,17 @@ describe('sessionHints', () => {
     expect(mcp.closeName).toBe('close_session');
     expect(mcp.callExample('observe')).toBe('call {tool: "observe"}');
     expect(mcp.toolDetailExample('tap')).toBe('tools {tool: "tap"}');
+    expect(mcp.toolsName).toBe('tools');
+    expect(cli.toolsName).toBe('e2e session tools');
+    expect(mcp.servedIn).toBe('over MCP');
+    expect(cli.servedIn).toBe('in e2e session');
+  });
+});
+
+describe('unavailableSessionTool', () => {
+  it("names the gateway's tools command for an action the engine lacks", () => {
+    expect(unavailableSessionTool('web', { tools: {} }, 'tap', 'cli').message).toContain('; e2e session tools lists what it can do');
+    expect(unavailableSessionTool('web', { tools: {} }, 'tap', 'mcp').message).toMatch(/; tools lists what it can do$/);
   });
 });
 
@@ -173,7 +186,15 @@ describe('wire schemas & socket metadata', () => {
   it('validates hello, requests, and typed replies, and redacts structured JSON while preserving image data', () => {
     expect(ClientHello.parse({ type: 'hello', protocol: SESSION_PROTOCOL, version: '0.26.0', token: 'abc' }).type).toBe('hello');
     expect(DaemonRequest.parse({ type: 'call', requestId: 'r1', tool: 'observe', args: {} }).type).toBe('call');
-    expect(DaemonReply.parse({ type: 'closed', requestId: 'r1', text: 'done' }).type).toBe('closed');
+    expect(DaemonReply.parse({ type: 'closed', requestId: 'r1', closed: true, text: 'done' }).type).toBe('closed');
+    expect(DaemonReply.safeParse({ type: 'closed', requestId: 'r1', text: 'done' }).success).toBe(false);
+    const contract = { name: 'tap', description: 'Tap one node.', signature: 'tap {target}', readOnly: false, project: false, inputSchema: { type: 'object' } };
+    expect(DaemonReply.parse({ type: 'catalog', requestId: 'r1', catalog: { kind: 'list', sessionId: 's1', target: 'web', text: '', tools: [contract] } }).type).toBe('catalog');
+    expect(DaemonReply.parse({ type: 'catalog', requestId: 'r1', catalog: { kind: 'detail', sessionId: 's1', target: 'web', text: '', tool: contract } }).type).toBe('catalog');
+    expect(DaemonReply.safeParse({ type: 'catalog', requestId: 'r1', catalog: { kind: 'attached-list', sessionId: 's1', target: 'web', text: '', catalog: [] } }).success).toBe(false);
+    expect(DaemonRequest.safeParse({ type: 'open', requestId: 'r1', options: { attach: 'k3f9', cwd: '/repo' } }).success).toBe(true);
+    expect(DaemonRequest.safeParse({ type: 'open', requestId: 'r1', options: { app: { url: 5 } } }).success).toBe(false);
+    expect(DaemonRequest.safeParse({ type: 'open', requestId: 'r1', options: { pid: 1 } }).success).toBe(false);
     expect(DaemonRequest.safeParse({ type: 'unknown', requestId: 'r1' }).success).toBe(false);
 
     const redacted = redactJsonValue(
@@ -211,6 +232,7 @@ describe('wire schemas & socket metadata', () => {
       scope: base,
       log: path.join(dir, 'abcd1234.log'),
       startedAt: new Date().toISOString(),
+      maxSessions: 4,
       sessions: ['sess-1', 'sess-2'],
     };
     const metaPath = path.join(dir, 'abcd1234.meta.json');

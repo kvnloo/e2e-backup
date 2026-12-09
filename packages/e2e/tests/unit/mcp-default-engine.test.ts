@@ -9,7 +9,7 @@ import { loadEngine } from '../../src/session/default-engine.ts';
 const FACTORY = `export default (options) => ({ [Symbol.for('e2e.engine.v1')]: true, spiVersion: 1, name: 'fake', options });\n`;
 
 let root: string;
-let lookup: { cwd: string; enginesDir: string };
+let lookup: { cwd: string; enginesDir: string; gateway: 'mcp' };
 
 /** Installs `name` under `dir/node_modules` with `source` as its entry, and `subpaths` as further entries, each exported under `condition`. */
 function install(dir: string, name: string, source: string, subpaths: Readonly<Record<string, string>> = {}, condition = 'default'): void {
@@ -23,7 +23,7 @@ function install(dir: string, name: string, source: string, subpaths: Readonly<R
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'e2e-default-engine-')));
-  lookup = { cwd: path.join(root, 'project'), enginesDir: path.join(root, 'engines') };
+  lookup = { cwd: path.join(root, 'project'), enginesDir: path.join(root, 'engines'), gateway: 'mcp' };
   mkdirSync(lookup.cwd);
 });
 
@@ -171,7 +171,7 @@ describe('loadEngine runtime export conditions', () => {
     const program = [
       'const { loadEngine } = await import(process.argv[1]);',
       'const native = (await import("cond")).default({}).name;',
-      'const loaded = (await loadEngine({ package: "cond" }, { cwd: process.cwd(), enginesDir: process.cwd() })).name;',
+      'const loaded = (await loadEngine({ package: "cond" }, { cwd: process.cwd(), enginesDir: process.cwd(), gateway: "mcp" })).name;',
       'console.log(JSON.stringify({ native, loaded }));',
     ].join('\n');
     const loader = new URL('../../src/session/default-engine.ts', import.meta.url).href;
@@ -199,7 +199,7 @@ describe('loadEngine nested export conditions', () => {
   const PROGRAM = [
     'const { loadEngine } = await import(process.argv[1]);',
     'const spec = process.argv[2];',
-    'const lookup = { cwd: process.cwd(), enginesDir: process.cwd() };',
+    'const lookup = { cwd: process.cwd(), enginesDir: process.cwd(), gateway: "mcp" };',
     'const native = await import(spec).then((m) => m.default({}).name, (e) => ({ code: e.code }));',
     'const loaded = await loadEngine({ package: spec }, lookup).then((e) => e.name, (e) => ({ code: e.code, message: e.message }));',
     'console.log(JSON.stringify({ native, loaded }));',

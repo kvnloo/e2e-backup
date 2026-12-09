@@ -145,9 +145,10 @@ describe('a step waiting on the engine at its deadline', () => {
       env: {},
       headed: false,
       log: () => undefined,
+      gateway: 'mcp',
     });
     try {
-      const opened = await sessions.open({ test: 'tests/one.e2e.ts' });
+      const opened = (await sessions.open({ test: 'tests/one.e2e.ts' })).text;
       expect(opened).toMatch(/^Test "waits past its timeout" .* timed out after \S+; 1 step ran\.\nTEST_TIMEOUT: test timed out after 300 ms in phase body\n/);
       for (const budget of locateBudgets(fake)) expect(budget).toBeLessThanOrEqual(300);
     } finally {

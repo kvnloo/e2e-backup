@@ -402,7 +402,7 @@ export default {
           hold: {
             steps: false,
             ask: async (step, { attach }) => {
-              const attached = await attach(step.attachId);
+              const attached = await attach(step.attachId, 'mcp');
               const reply = await attached.call('print_line', {});
               expect(reply).toEqual({ content: [{ type: 'text', text: 'printed' }] });
 

@@ -41,10 +41,11 @@ import {
   type CallResultWithMeta,
   type CatalogInfo,
   type OpenSessionResult,
+  type SessionClose,
   type SessionInfo,
 } from './info.ts';
 import { runCodeApi } from '../session-tools/run-code.ts';
-import { actionResult, catalogLine, catalogTool, toolSignature, errorResult, firstScreenLine, invokeTool, redactResult, sessionScreen, unavailableSessionTool, type McpToolCallExtra, type McpToolResult } from '../session-tools/tools.ts';
+import { actionResult, catalogLine, catalogTool, toolSignature, errorResult, firstScreenLine, invokeTool, redactResult, sessionScreen, unavailableSessionTool, type McpToolCallExtra } from '../session-tools/tools.ts';
 
 /** How long one session may live, whatever happens. */
 const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
@@ -52,6 +53,8 @@ const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 const SESSION_IDLE_MS = 30 * 60 * 1000;
 /** How long the attempt outlives its step, so a step that hit the TTL is still closed in order. */
 const CLOSE_GRACE_MS = 60 * 1000;
+/** What a close says when no session was open. */
+const NOTHING_OPEN = 'No session is open.';
 /** Where an agent reads how to write a test, said in the server's instructions and every session's opening. */
 export const READ_WRITING_GUIDE = sessionHints('mcp').writingGuide;
 
@@ -162,8 +165,8 @@ export interface SessionHostOptions {
   readonly ttlMs?: number | undefined;
   /** How many sessions may be open at once, from `--max-sessions`; default `SESSION_BOUNDS.default`. */
   readonly maxSessions?: number | undefined;
-  /** Gateway surface for reply hints and error phrasing; defaults to `'mcp'`. */
-  readonly gateway?: SessionGateway | undefined;
+  /** Which gateway serves the sessions, for the phrasing of replies and errors. */
+  readonly gateway: SessionGateway;
   /** Told once per `open_session`, when its session closes or its open fails. */
   readonly onSessionEnd?: ((summary: McpSessionSummary) => void) | undefined;
   /** Told whenever the set of live sessions changes. */
@@ -241,16 +244,12 @@ export class SessionHost {
   }
 
   /**
-   * Opens a session and returns its opening text: the summary, the catalog,
-   * and the line that names the first screen. `signal` is the request's: a
-   * client that cancels it, or disconnects, aborts the open and what it started.
+   * Opens a session and returns its metadata and opening text: the summary,
+   * the catalog, and the line that names the first screen. `signal` is the
+   * request's: a client that cancels it, or disconnects, aborts the open and
+   * what it started.
    */
-  async open(options: OpenSessionOptions, signal?: AbortSignal): Promise<string> {
-    return (await this.openWithMeta(options, signal)).text;
-  }
-
-  /** Opens a session and returns both its opening text and metadata. */
-  openWithMeta(options: OpenSessionOptions, signal?: AbortSignal): Promise<OpenSessionResult> {
+  open(options: OpenSessionOptions, signal?: AbortSignal): Promise<OpenSessionResult> {
     const { attach, target, config, test, engine, app } = options;
     const headed = attach === undefined ? options.headed ?? this.options.headed : false;
     const usage = new SessionUsage(this.sessions.liveCount, headed, attach !== undefined);
@@ -275,10 +274,21 @@ export class SessionHost {
   }
 
   /** Closes one session, the only one when `session` is omitted, and returns what happened; a session already closing returns that close. */
-  async close(reason: string, session?: string, endedBy: SessionEndedBy = 'agent'): Promise<string> {
-    if (session === undefined && !this.sessions.hasLive) return 'No session is open.';
+  async close(reason: string, session?: string, endedBy: SessionEndedBy = 'agent'): Promise<SessionClose> {
+    if (session === undefined && !this.sessions.hasLive) return { closed: false, text: NOTHING_OPEN };
     try {
-      return await this.sessions.close(session, reason, (live) => this.teardown(live, reason, endedBy));
+      return { closed: true, text: await this.sessions.close(session, reason, (live) => this.teardown(live, reason, endedBy)) };
+    } finally {
+      this.options.onSessionsChanged?.();
+      if (!this.sessions.hasAny) this.options.onEmpty?.();
+    }
+  }
+
+  /** Closes every open session at the agent's request, and keeps admitting new ones. */
+  async closeOpenSessions(reason: string): Promise<SessionClose> {
+    try {
+      const summaries = await this.sessions.closeEvery(reason, (live) => this.teardown(live, reason, 'agent'));
+      return summaries.length === 0 ? { closed: false, text: NOTHING_OPEN } : { closed: true, text: summaries.join('\n') };
     } finally {
       this.options.onSessionsChanged?.();
       if (!this.sessions.hasAny) this.options.onEmpty?.();
@@ -365,30 +375,15 @@ export class SessionHost {
     return { value: settled.value, cleanupErrors };
   }
 
-  /** The session's catalog, or one tool's full contract. */
-  catalog(session: string | undefined, tool: string | undefined): string | Promise<string> {
-    const info = this.catalogInfoSyncOrAsync(session, tool);
-    return info instanceof Promise ? info.then((resolved) => resolved.text) : info.text;
-  }
-
-  /** Structured catalog or tool contract (including rendered text) for the CLI gateway. */
-  catalogInfo(session: string | undefined, tool: string | undefined): Promise<CatalogInfo> {
-    return Promise.resolve(this.catalogInfoSyncOrAsync(session, tool));
-  }
-
-  private catalogInfoSyncOrAsync(session: string | undefined, tool: string | undefined): CatalogInfo | Promise<CatalogInfo> {
+  /**
+   * The session's catalog, or one tool's full contract, with the text that
+   * renders it. Synchronous for a standalone session, so a name that is no
+   * session or no tool throws at once; an attached session asks its test.
+   */
+  catalog(session: string | undefined, tool: string | undefined): CatalogInfo | Promise<CatalogInfo> {
     const live = this.sessions.resolve(session);
     if (live.kind === 'attached') {
-      return attachedCatalogInfo(
-        {
-          id: live.id,
-          targetName: live.target.name,
-          catalog: live.attachment.opening.catalog,
-          detail: (name) => live.attachment.detail(name),
-        },
-        this.hints,
-        tool,
-      );
+      return attachedCatalogInfo({ id: live.id, targetName: live.target.name, attachment: live.attachment }, this.hints, tool);
     }
     return standaloneCatalogInfo(
       {
@@ -402,13 +397,13 @@ export class SessionHost {
     );
   }
 
-  /** Runs one catalog tool inside the live session's step; what comes back, a result or a failure, passes the attempt's secret ledger. */
-  call(session: string | undefined, name: string, args: Record<string, unknown>, extra: McpToolCallExtra): Promise<McpToolResult> {
-    return this.callWithMeta(session, name, args, extra).then((called) => called.result);
-  }
-
-  /** Runs one catalog tool and returns the result along with session metadata and classified error details. */
-  callWithMeta(
+  /**
+   * Runs one catalog tool inside the live session's step and returns its
+   * result with the session's metadata and, for a failure, its code and
+   * category. What comes back, a result or a failure, passes the attempt's
+   * secret ledger.
+   */
+  call(
     session: string | undefined,
     name: string,
     args: Record<string, unknown>,
@@ -443,7 +438,7 @@ export class SessionHost {
     const tool = catalogTool(live.catalog, name);
     live.usage.called(name, live.catalog.project.has(name));
     if (tool === undefined) {
-      const error = unavailableSessionTool(live.target.name, live.catalog, name);
+      const error = unavailableSessionTool(live.target.name, live.catalog, name, this.hints.gateway);
       live.usage.failed(error.code);
       throw error;
     }
@@ -464,7 +459,7 @@ export class SessionHost {
           live.usage.failed(undefined);
         }
         const errorInfo = failed
-          ? failure ?? (extra.signal.aborted ? { code: 'CANCELLED', category: 'interrupted' as const } : undefined)
+          ? failure ?? (extra.signal.aborted ? { code: 'CANCELLED', category: 'infrastructure' as const } : undefined)
           : undefined;
         return {
           sessionId: live.id,
@@ -674,6 +669,7 @@ export class SessionHost {
       const screen = sessionScreen();
       const recorder = this.recorder(id, config, attempt);
       const catalog = createSessionCatalog({
+        gateway: this.hints.gateway,
         context: step.context,
         screen,
         session: attempt.session,
@@ -869,7 +865,7 @@ export class SessionHost {
     lines.push(
       `Tools (run one with ${this.hints.callSyntax}; ${this.hints.toolDetailExample()} shows a tool's arguments):`,
       ...entries.filter(([name]) => !isAction(name) && name !== 'run_code').map(([name, tool]) => catalogLine(name, tool, live.catalog.readOnly.has(name))),
-      ...(actions.length === 0 ? [] : [`- Single actions, each on a node id (target) or a point of the latest screenshot (x, y); tools lists what each does: ${actions.map(([name, tool]) => toolSignature(name, tool)).join('; ')}.`]),
+      ...(actions.length === 0 ? [] : [`- Single actions, each on a node id (target) or a point of the latest screenshot (x, y); ${this.hints.toolsName} lists what each does: ${actions.map(([name, tool]) => toolSignature(name, tool)).join('; ')}.`]),
     );
     const runCode = live.catalog.tools['run_code'];
     if (runCode !== undefined) {

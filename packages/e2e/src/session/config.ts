@@ -18,7 +18,7 @@ export interface ProjectOptions {
 export type LoadedConfig = ResolvedRunConfig & { readonly configPath: string };
 
 /** The absolute path of a project's config, found without evaluating it. */
-export function locateProjectConfig(options: ProjectOptions & { readonly gateway?: SessionGateway | undefined }): string {
+export function locateProjectConfig(options: ProjectOptions & { readonly gateway: SessionGateway }): string {
   const { configPath } = discoverConfig(options.cwd, options.configPath);
   if (configPath === undefined) {
     throw missingConfigError(options.cwd, sessionHints(options.gateway).missingConfigHint);
@@ -43,7 +43,7 @@ export interface EngineSession extends FactoryRef {
  * since that file is what a session on the project loads.
  */
 export async function loadEngineConfig(
-  options: ProjectOptions & { readonly env: NodeJS.ProcessEnv; readonly gateway?: SessionGateway | undefined } & Pick<EngineLookup, 'enginesDir'>,
+  options: ProjectOptions & { readonly env: NodeJS.ProcessEnv; readonly gateway: SessionGateway } & Pick<EngineLookup, 'enginesDir'>,
   session: EngineSession,
 ): Promise<ResolvedRunConfig> {
   const hints = sessionHints(options.gateway);

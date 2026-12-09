@@ -2,6 +2,7 @@ import { randomInt } from 'node:crypto';
 import { classifyError, ConfigurationError, E2EError, errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
+import type { SessionGateway } from '../session-tools/surface.ts';
 import { errorResult } from '../session-tools/tools.ts';
 import type { HeldTestAttachment } from './step-attachment-wire.ts';
 import type { UnitRunner } from './unit-runner.ts';
@@ -108,7 +109,7 @@ export class StepAttachmentRelay {
   }
 
   /** Opens an attachment to the worker running the test named by the pause ID. */
-  readonly attach = async (attachId: string, openingSignal?: AbortSignal, sessionId?: string): Promise<HeldTestAttachment> => {
+  readonly attach = async (attachId: string, gateway: SessionGateway, openingSignal?: AbortSignal, sessionId?: string): Promise<HeldTestAttachment> => {
     const held = [...this.holds].find(([, { attempt }]) => attempt.attachId === attachId);
 
     if (held === undefined || this.interrupting()) {
@@ -171,6 +172,7 @@ export class StepAttachmentRelay {
           holdId,
           attachId,
           sessionId: sessionId ?? attachmentId,
+          gateway,
         },
         openingSignal === undefined ? signal : AbortSignal.any([signal, openingSignal]),
       );
@@ -187,9 +189,9 @@ export class StepAttachmentRelay {
         opening: opening.opening,
         signal: ended.signal,
         detail: async (name) => {
-          const detail = await this.requestAttachment(worker, uuidv7(), { kind: 'detail', attachmentId, name }, signal);
+          const { text, tool } = await this.requestAttachment(worker, uuidv7(), { kind: 'detail', attachmentId, name }, signal);
 
-          return detail.text;
+          return { text, tool };
         },
         call: async (name, args, cancel) => {
           try {

@@ -1,5 +1,5 @@
 /**
- * The bookkeeping behind `e2e mcp`'s sessions: which exist and in what
+ * The bookkeeping behind the sessions of `e2e mcp` and `e2e session`: which exist and in what
  * phase, what each holds, the limit, and the errors a call that names a
  * session gets. A session is one entry from the moment it is admitted until
  * its attempt has closed, so the limit and the engine and config claims
@@ -54,7 +54,7 @@ export class SessionRegistry<S extends NamedSession> {
 
   constructor(
     private readonly limit: number,
-    gateway: SessionGateway = 'mcp',
+    gateway: SessionGateway,
   ) {
     this.hints = sessionHints(gateway);
   }
@@ -177,8 +177,17 @@ export class SessionRegistry<S extends NamedSession> {
    * admits nothing from then on, so no session starts an app or a browser
    * while the server goes away. Returns what each close it ran reported.
    */
-  async closeAll(reason: string, teardown: (session: S) => Promise<string>): Promise<string[]> {
+  closeAll(reason: string, teardown: (session: S) => Promise<string>): Promise<string[]> {
     this.draining = true;
+    return this.closeEvery(reason, teardown);
+  }
+
+  /**
+   * Closes every session once the opens still running have settled, and
+   * keeps admitting new ones: a user closing all sessions, not a server going
+   * away. Returns what each close it ran reported.
+   */
+  async closeEvery(reason: string, teardown: (session: S) => Promise<string>): Promise<string[]> {
     await Promise.allSettled([...this.entries.values()].map((entry) => entry.opened));
     const closing = [...this.entries.values()].map((entry) => entry.phase).filter((phase) => phase.phase === 'closing');
     const summaries = await Promise.all(this.live().map((session) => this.close(session.id, reason, teardown)));

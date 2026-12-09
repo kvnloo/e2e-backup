@@ -5,6 +5,7 @@
 
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -74,6 +75,13 @@ function runCli(
   });
 }
 
+/** The live daemon's metadata in `sessionDir`; the public JSON output never carries the daemon PID. */
+function daemonMeta(sessionDir: string): { readonly pid: number; readonly socket: string; readonly maxSessions: number } {
+  const files = fs.readdirSync(sessionDir).filter((file) => file.endsWith('.meta.json'));
+  expect(files).toHaveLength(1);
+  return JSON.parse(fs.readFileSync(path.join(sessionDir, files[0]!), 'utf8')) as { pid: number; socket: string; maxSessions: number };
+}
+
 let app: FixtureApp;
 let project: FixtureProject;
 const sessionDirs: string[] = [];
@@ -137,22 +145,34 @@ describe('e2e session CLI gateway', () => {
       sessionId: string;
       target: string;
       platform: string;
-      reusedDaemon: boolean;
       text: string;
     };
     expect(openData.ok).toBe(true);
     expect(openData.target).toBe('web');
     expect(openData.platform).toBe('web');
-    expect(openData.reusedDaemon).toBe(false);
+    expect(openData).not.toHaveProperty('pid');
+    expect(openData).not.toHaveProperty('reusedDaemon');
     expect(openData.text).toContain('e2e session call observe');
     expect(openData.text).not.toContain('open_session');
     expect(openData.text).not.toContain(SECRET_VALUE);
 
     const toolsJson = await runCli(['session', 'tools', '--json'], { cwd: project.dir, env });
     expect(toolsJson.status, toolsJson.stderr).toBe(0);
-    const catalog = JSON.parse(toolsJson.stdout) as { ok: boolean; kind: string; tools: { name: string }[] };
-    expect(catalog.kind).toBe('list');
+    const catalog = JSON.parse(toolsJson.stdout) as { ok: boolean; tools: { name: string }[] };
+    expect(Object.keys(catalog).toSorted()).toEqual(['ok', 'sessionId', 'target', 'tools']);
     expect(catalog.tools.map((t) => t.name)).toEqual(expect.arrayContaining(['observe', 'tap', 'run_code']));
+
+    const tapJson = await runCli(['session', 'tools', 'tap', '--json'], { cwd: project.dir, env });
+    expect(tapJson.status, tapJson.stderr).toBe(0);
+    const tapContract = JSON.parse(tapJson.stdout) as { tool: { name: string; inputSchema: { properties: Record<string, unknown> } } };
+    expect(Object.keys(tapContract).toSorted()).toEqual(['ok', 'sessionId', 'target', 'tool']);
+    expect(tapContract.tool.name).toBe('tap');
+    expect(tapContract.tool.inputSchema.properties).toHaveProperty('target');
+
+    const runCodeDetail = await runCli(['session', 'tools', 'run_code'], { cwd: project.dir, env });
+    expect(runCodeDetail.status, runCodeDetail.stderr).toBe(0);
+    expect(runCodeDetail.stdout).toContain('the ones e2e session open lists');
+    expect(runCodeDetail.stdout).not.toContain('open_session');
 
     const tapDetail = await runCli(['session', 'tools', 'tap'], { cwd: project.dir, env });
     expect(tapDetail.status, tapDetail.stderr).toBe(0);
@@ -175,9 +195,11 @@ describe('e2e session CLI gateway', () => {
     expect(code.stdout).toContain('<secret:apiKey>');
     expect(code.stdout).not.toContain(SECRET_VALUE);
 
-    const closed = await runCli(['session', 'close'], { cwd: project.dir, env });
+    const closed = await runCli(['session', 'close', '--json'], { cwd: project.dir, env });
     expect(closed.status, closed.stderr).toBe(0);
-    expect(closed.stdout).toContain(`Session ${openData.sessionId} closed`);
+    const closeData = JSON.parse(closed.stdout) as { ok: boolean; closed: boolean; text: string };
+    expect(closeData).toMatchObject({ ok: true, closed: true });
+    expect(closeData.text).toContain(`Session ${openData.sessionId} closed`);
 
     let remaining: string[] = [];
     for (let i = 0; i < 40; i += 1) {
@@ -190,6 +212,10 @@ describe('e2e session CLI gateway', () => {
     const afterClose = await runCli(['session', 'call', 'observe'], { cwd: project.dir, env });
     expect(afterClose.status).toBe(2);
     expect(afterClose.stderr).toContain('NO_SESSION');
+
+    const closeAgain = await runCli(['session', 'close', '--all', '--json'], { cwd: project.dir, env });
+    expect(closeAgain.status, closeAgain.stderr).toBe(0);
+    expect(JSON.parse(closeAgain.stdout)).toMatchObject({ ok: true, closed: false });
   });
 
   it('routes subdirectory calls, relative --config paths on a reused daemon, and --session from another directory', async () => {
@@ -199,19 +225,26 @@ describe('e2e session CLI gateway', () => {
 
     const first = await runCli(['session', 'open', '--json'], { cwd: project.dir, env });
     expect(first.status, first.stderr).toBe(0);
-    const firstData = JSON.parse(first.stdout) as { sessionId: string; pid: number };
+    const firstData = JSON.parse(first.stdout) as { sessionId: string };
+    const { pid } = daemonMeta(sessionDir);
 
     // Reusing the daemon from a subdirectory with a relative --config path resolves against the client cwd.
     const second = await runCli(['session', 'open', '--config', '../../e2e.config.ts', '--json'], { cwd: nestedDir, env });
     expect(second.status, second.stderr).toBe(0);
-    const secondData = JSON.parse(second.stdout) as { sessionId: string; pid: number; reusedDaemon: boolean };
-    expect(secondData.reusedDaemon).toBe(true);
-    expect(secondData.pid).toBe(firstData.pid);
+    const secondData = JSON.parse(second.stdout) as { sessionId: string };
+    expect(daemonMeta(sessionDir).pid).toBe(pid);
 
     const listed = await runCli(['session', 'list', '--json'], { cwd: nestedDir, env });
     expect(listed.status, listed.stderr).toBe(0);
-    const listData = JSON.parse(listed.stdout) as { sessions: { id: string }[] };
+    const listData = JSON.parse(listed.stdout) as { sessions: { id: string; scope: string }[] };
     expect(listData.sessions.map((s) => s.id)).toEqual([firstData.sessionId, secondData.sessionId]);
+    expect(listData.sessions[0]).not.toHaveProperty('pid');
+    expect(listData.sessions[0]?.scope).toBe(path.join(project.dir, 'e2e.config.ts'));
+
+    const all = await runCli(['session', 'list', '--all'], { cwd: nestedDir, env });
+    expect(all.status, all.stderr).toBe(0);
+    expect(all.stdout.split('\n')[0]).toMatch(/IDLE\s+SCOPE$/);
+    expect(all.stdout).toContain(path.join(project.dir, 'e2e.config.ts'));
 
     const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-cli-elsewhere-'));
     try {
@@ -250,6 +283,19 @@ describe('e2e session CLI gateway', () => {
       const badNode = await runCli(['session', 'call', 'tap', '{"target":"n99999"}'], { cwd: project.dir, env });
       expect(badNode.status).toBe(1);
       expect(badNode.stderr).toContain('LOCATOR_NOT_FOUND');
+
+      // One --json failure envelope for a failed tool call and a failed command alike.
+      const badNodeJson = await runCli(['session', 'call', 'tap', '{"target":"n99999"}', '--json'], { cwd: project.dir, env });
+      expect(badNodeJson.status).toBe(1);
+      const toolFailure = JSON.parse(badNodeJson.stdout) as Record<string, unknown>;
+      expect(toolFailure).toMatchObject({ ok: false, code: 'LOCATOR_NOT_FOUND', category: 'test', tool: 'tap', message: expect.stringContaining('LOCATOR_NOT_FOUND') });
+      expect(toolFailure).toHaveProperty('sessionId');
+      expect(toolFailure).toHaveProperty('content');
+      expect(toolFailure).not.toHaveProperty('errorCode');
+
+      const unknownJson = await runCli(['session', 'call', 'not_a_real_tool', '--json'], { cwd: project.dir, env });
+      expect(unknownJson.status).toBe(2);
+      expect(JSON.parse(unknownJson.stdout)).toEqual({ ok: false, code: 'UNKNOWN_TOOL', category: 'configuration', message: expect.stringContaining('not_a_real_tool') });
     } finally {
       await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
     }
@@ -285,9 +331,10 @@ describe('e2e session CLI gateway', () => {
     expect(a.status, a.stderr).toBe(0);
     expect(b.status, b.stderr).toBe(0);
 
-    const dataA = JSON.parse(a.stdout) as { sessionId: string; pid: number };
-    const dataB = JSON.parse(b.stdout) as { sessionId: string; pid: number };
-    expect(dataA.pid).toBe(dataB.pid);
+    const dataA = JSON.parse(a.stdout) as { sessionId: string };
+    const dataB = JSON.parse(b.stdout) as { sessionId: string };
+    // One metadata file: both opens landed on the same daemon.
+    daemonMeta(sessionDir);
     expect(dataA.sessionId).not.toBe(dataB.sessionId);
 
     const listed = await runCli(['session', 'list', '--json'], { cwd: project.dir, env });
@@ -350,18 +397,84 @@ describe('e2e session CLI gateway', () => {
 
     const opened = await runCli(['session', 'open', '--json'], { cwd: project.dir, env });
     expect(opened.status, opened.stderr).toBe(0);
-    const { pid } = JSON.parse(opened.stdout) as { pid: number };
+    const { pid } = daemonMeta(sessionDir);
     process.kill(pid, 'SIGKILL');
 
     await sleep(200);
     const reopened = await runCli(['session', 'open', '--json'], { cwd: project.dir, env });
     expect(reopened.status, reopened.stderr).toBe(0);
-    const second = JSON.parse(reopened.stdout) as { ok: boolean; pid: number };
+    const second = JSON.parse(reopened.stdout) as { ok: boolean };
     expect(second.ok).toBe(true);
-    expect(second.pid).not.toBe(pid);
+    expect(daemonMeta(sessionDir).pid).not.toBe(pid);
 
     const closed = await runCli(['session', 'close'], { cwd: project.dir, env });
     expect(closed.status, closed.stderr).toBe(0);
+  });
+
+  it('refuses flag combinations that cannot go together before starting a daemon', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+    const refused: readonly (readonly [args: readonly string[], message: string])[] = [
+      [['open', '--attach', 'k3f9', '--target', 'web'], 'e2e session open: --attach cannot be combined with --target'],
+      [['open', '--attach', 'k3f9', '--max-sessions', '2'], 'e2e session open: --attach cannot be combined with --max-sessions'],
+      [['open', '--attach', 'k3f9', '--headed'], 'e2e session open: --attach cannot be combined with --headed'],
+      [['open', '--engine', '@e2e-dev/web', '--config', 'e2e.config.ts'], 'e2e session open: --engine cannot be combined with --config'],
+      [['open', '--engine', '@e2e-dev/web', '--test', 'tests/a.e2e.ts'], 'e2e session open: --engine cannot be combined with --test'],
+      [['open', '--url', 'http://localhost:3000'], 'e2e session open: --url requires --engine'],
+      [['open', '--bundle-id', 'com.example.app'], 'e2e session open: --bundle-id requires --engine'],
+      [['open', '--path', '/settings', '--test', 'tests/a.e2e.ts'], 'e2e session open: --path cannot be combined with --test'],
+      [['open', '--engine', '@e2e-dev/web', '--app', '{"url":5}'], 'e2e session open: app.url:'],
+      [['list', '--all', '--config', 'e2e.config.ts'], 'e2e session list: --all cannot be combined with --config'],
+      [['close', '--all', '--session', 'abc'], 'e2e session close: --all cannot be combined with --session'],
+    ];
+    for (const [args, message] of refused) {
+      const result = await runCli(['session', ...args, '--json'], { cwd: project.dir, env });
+      expect(result.status, `${args.join(' ')}\n${result.stdout}${result.stderr}`).toBe(2);
+      expect(JSON.parse(result.stdout), args.join(' ')).toEqual({ ok: false, code: 'INVALID_ARGUMENT', category: 'configuration', message: expect.stringContaining(message) });
+    }
+    const inline = await runCli(['session', 'call', 'observe', '--inline-images'], { cwd: project.dir, env });
+    expect(inline.status).toBe(2);
+    expect(inline.stderr).toContain('INVALID_ARGUMENT: e2e session call: --inline-images requires --json');
+    expect(fs.readdirSync(sessionDir)).toEqual([]);
+  });
+
+  it('keeps the daemon admitting sessions after close --all, and refuses a conflicting --max-sessions', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+
+    const opened = await runCli(['session', 'open', '--json'], { cwd: project.dir, env });
+    expect(opened.status, opened.stderr).toBe(0);
+    const meta = daemonMeta(sessionDir);
+    expect(meta.maxSessions).toBe(4);
+
+    const conflict = await runCli(['session', 'open', '--max-sessions', '2', '--json'], { cwd: project.dir, env });
+    expect(conflict.status).toBe(2);
+    expect(JSON.parse(conflict.stdout)).toEqual({
+      ok: false,
+      code: 'INVALID_ARGUMENT',
+      category: 'configuration',
+      message: '--max-sessions 2 conflicts with the running session daemon (limit 4); run e2e session close --all first',
+    });
+
+    // Another client still connected keeps the daemon alive after close --all, so it must still admit sessions.
+    const idle = net.connect(meta.socket);
+    await new Promise<void>((resolve, reject) => idle.once('connect', resolve).once('error', reject));
+    try {
+      const closedAll = await runCli(['session', 'close', '--all', '--json'], { cwd: project.dir, env });
+      expect(closedAll.status, closedAll.stderr).toBe(0);
+      expect(JSON.parse(closedAll.stdout)).toMatchObject({ ok: true, closed: true });
+
+      const closedNone = await runCli(['session', 'close', '--all', '--json'], { cwd: project.dir, env });
+      expect(closedNone.status, closedNone.stderr).toBe(0);
+      expect(JSON.parse(closedNone.stdout)).toMatchObject({ ok: true, closed: false, text: 'No session is open.' });
+
+      const reopened = await runCli(['session', 'open', '--max-sessions', '4', '--json'], { cwd: project.dir, env });
+      expect(reopened.status, reopened.stdout + reopened.stderr).toBe(0);
+      expect(daemonMeta(sessionDir).pid).toBe(meta.pid);
+    } finally {
+      idle.destroy();
+      await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
+    }
   });
 
   it('cancels an in-flight call on SIGINT with exit 130 while keeping the session alive', async () => {
@@ -377,9 +490,13 @@ describe('e2e session CLI gateway', () => {
     try {
       const child = spawn(
         process.execPath,
-        [CLI, 'session', 'call', 'run_code', JSON.stringify({ code, timeout: 30000 })],
+        [CLI, 'session', 'call', 'run_code', JSON.stringify({ code, timeout: 30000 }), '--json'],
         { cwd: project.dir, env, stdio: ['ignore', 'pipe', 'pipe'] },
       );
+      let stdout = '';
+      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+        stdout += chunk;
+      });
 
       for (let i = 0; i < 100 && !fs.existsSync(marker); i += 1) {
         await sleep(50);
@@ -388,8 +505,9 @@ describe('e2e session CLI gateway', () => {
 
       child.kill('SIGINT');
 
-      const exitCode = await new Promise<number | null>((resolve) => child.once('exit', resolve));
+      const exitCode = await new Promise<number | null>((resolve) => child.once('close', resolve));
       expect(exitCode).toBe(130);
+      expect(JSON.parse(stdout)).toEqual({ ok: false, code: 'INTERRUPTED', category: 'interrupted', message: 'interrupted' });
 
       const obs = await runCli(['session', 'call', 'observe'], { cwd: project.dir, env });
       expect(obs.status, obs.stderr).toBe(0);

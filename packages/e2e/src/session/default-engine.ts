@@ -50,8 +50,8 @@ export interface EngineLookup {
   readonly cwd: string;
   /** The directory engines are installed into for every project (`userEnginesDir()`), searched last. */
   readonly enginesDir: string;
-  /** Gateway phrasing for error hints; defaults to MCP. */
-  readonly gateway?: SessionGateway | undefined;
+  /** Which gateway's commands error hints name. */
+  readonly gateway: SessionGateway;
 }
 
 /** `~/.e2e/engines`: where an engine installed once serves every project that has no config. */

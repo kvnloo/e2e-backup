@@ -138,7 +138,7 @@ export function createProjectSessionHost(options: ProjectSessionHostOptions): Se
   return new SessionHost({
     gateway,
     connectAttachment: (id, sessionId, signal, attachCwd) =>
-      connectHeldTest(attachCwd ?? cwd, version, id, sessionId, signal, (text) => log('info', text)),
+      connectHeldTest(attachCwd ?? cwd, version, gateway, id, sessionId, signal, (text) => log('info', text)),
     locateConfig: (configPath) => locateProjectConfig({ cwd, configPath: configPath ?? options.configPath, gateway }),
     loadConfig: (configPath, graph) => loadProjectConfig(configPath, env, graph),
     loadEngineConfig: (session) =>

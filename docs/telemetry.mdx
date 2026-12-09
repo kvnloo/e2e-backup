@@ -72,8 +72,8 @@ sends nothing.
 Each command sends one `e2e_cli_session` event. `run` and `explore` also
 send `e2e_run_completed`, `init` sends `e2e_init_completed` (and so does
 `explore` when it runs the init wizard first), `upgrade` sends
-`e2e_upgrade_completed`, and `mcp` sends one `e2e_mcp_session` per MCP
-session. `--help` and `--version` send
+`e2e_upgrade_completed`, `mcp` sends one `e2e_mcp_session` per MCP
+session, and the `e2e session` daemon sends one `e2e_session` per session. `--help` and `--version` send
 nothing, on any command. `run()` and `explore()` from `e2e/runner` send no
 session event, only one `e2e_run_completed` per call that returns a report.
 
@@ -209,6 +209,18 @@ client kills the server isn't sent.
 | `duration_ms`, `sessions_open` | How long the session lived, and how many other sessions were open when it opened |
 | `calls_total`, `calls_failed`, `calls` | Tool calls, failed calls, and calls by the session's own tool names: `{"observe": 4, "tap": 9, "locate": 2, "screenshot": 1}` |
 | `error_codes` | How often each runner code failed a call: `{"LOCATOR_NOT_FOUND": 2}`, at most 20 codes |
+
+</Accordion>
+<Accordion title="e2e_session, once per CLI session">
+
+Available from `e2e` 0.27.0.
+
+The `e2e session` daemon sends one for each `e2e session open`, when the
+session closes or the open fails. It has the properties of `e2e_mcp_session`
+without `client` and `client_version`; `ended_by` is `agent` for
+`e2e session close`, `close --all` included, and `server` when the daemon
+shut down. The `e2e session` command itself sends `e2e_cli_session` like any
+other command.
 
 </Accordion>
 </AccordionGroup>

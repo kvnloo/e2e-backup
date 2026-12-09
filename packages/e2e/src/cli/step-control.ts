@@ -282,7 +282,7 @@ function attachmentConnection(client: net.Socket, options: AttachmentSocketOptio
             throw new ConfigurationError('NO_SESSION', NO_HELD_TEST);
           }
 
-          const opened = await attach(request.id, connection.signal, request.sessionId);
+          const opened = await attach(request.id, request.gateway, connection.signal, request.sessionId);
 
           if (connection.signal.aborted || client.writableEnded) {
             await opened.detach();
@@ -323,8 +323,8 @@ function attachmentConnection(client: net.Socket, options: AttachmentSocketOptio
           const { requestId, name } = request;
 
           requestIdToClear = requestId;
-          const text = await attached.detail(name);
-          write({ type: 'detail', requestId, text });
+          const { text, tool } = await attached.detail(name);
+          write({ type: 'detail', requestId, text, tool });
 
           return;
         }
@@ -409,8 +409,8 @@ function commandServer(options: CommandServerOptions) {
             category: 'configuration',
             code: 'UNSUPPORTED_CAPABILITY',
             message: 'attachment protocol mismatch between ' +
-              `e2e mcp (e2e ${hello.version}) and e2e run (e2e ${options.version}). ` +
-              'Run the same e2e version for e2e mcp and e2e run.',
+              `the session client (e2e ${hello.version}) and e2e run (e2e ${options.version}). ` +
+              'Run the same e2e version for both.',
           };
         } else if (runEnded) {
           error = {

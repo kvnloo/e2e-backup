@@ -114,7 +114,7 @@ export function sessionScreen(): ScreenPresenter {
 export function firstScreenLine(
   screen: Pick<ScreenPresenter, 'unlisted'>,
   observation: ExecutorObservation,
-  gateway: SessionGateway = 'mcp',
+  gateway: SessionGateway,
 ): string {
   const hints = sessionHints(gateway);
   const named = `Screen: ${screen.unlisted(observation)}`;
@@ -190,11 +190,11 @@ export function catalogTool(catalog: { readonly tools: ToolSet }, name: string):
 }
 
 /** Explains why a name cannot be called on this target. */
-export function unavailableSessionTool(target: string, catalog: { readonly tools: ToolSet }, name: string): ConfigurationError {
+export function unavailableSessionTool(target: string, catalog: { readonly tools: ToolSet }, name: string, gateway: SessionGateway): ConfigurationError {
   if (GRAMMAR_TOOL_NAMES.has(name)) {
     return new ConfigurationError(
       'UNSUPPORTED_CAPABILITY',
-      `tool "${name}" is not available in this session: the engine of target "${target}" declares no such action; tools lists what it can do`,
+      `tool "${name}" is not available in this session: the engine of target "${target}" declares no such action; ${sessionHints(gateway).toolsName} lists what it can do`,
     );
   }
 
@@ -284,7 +284,7 @@ export async function invokeTool(
   tool: ToolSet[string],
   args: Record<string, unknown>,
   extra: McpToolCallExtra,
-  gateway: SessionGateway = 'mcp',
+  gateway: SessionGateway,
 ): Promise<McpToolResult> {
   if (tool.execute === undefined) {
     throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `tool "${name}" has no execute function`);

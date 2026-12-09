@@ -8,13 +8,15 @@
 import { timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
-import { classifyError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets, redactError } from '@e2e-dev/core/lib/run/secrecy';
 import { claimSocket, parseLine, readSocketLines } from '../internal/local-socket.ts';
+import { onBun } from '../internal/runtime.ts';
+import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 import { redactJsonValue } from '../session-tools/tools.ts';
-import { mcpSessionEvent } from '../telemetry/events.ts';
+import { liveSessionEvent } from '../telemetry/events.ts';
 import type { Telemetry } from '../telemetry/telemetry.ts';
-import type { OpenSessionOptions, SessionHost } from './host.ts';
+import type { SessionHost } from './host.ts';
 import { redirectProcessOutput, SessionOutput } from './output.ts';
 import { createProjectSessionHost, guardSessionProcess, readProjectTelemetry } from './process.ts';
 import { generateDaemonToken, sessionAddress, writeDaemonMeta, type DaemonMeta } from './socket.ts';
@@ -104,6 +106,12 @@ function writeReply(socket: net.Socket, reply: DaemonReply): Promise<void> {
   });
 }
 
+/** The error frame for `cause`, answering `requestId` when the failure belongs to one request. */
+function errorReply(cause: unknown, requestId?: string): Extract<DaemonReply, { type: 'error' }> {
+  const { category, code, message } = classifyError(cause);
+  return { type: 'error', ...(requestId === undefined ? {} : { requestId }), category, code, message };
+}
+
 interface DaemonState {
   readonly host: SessionHost;
   readonly options: ServeSessionOptions;
@@ -119,7 +127,7 @@ async function dispatchDaemonRequest(
 ): Promise<DaemonReply> {
   switch (request.type) {
     case 'open': {
-      const opened = await state.host.openWithMeta(request.options as OpenSessionOptions, signal);
+      const opened = await state.host.open(request.options, signal);
       state.updateMeta();
       return {
         type: 'opened',
@@ -137,7 +145,6 @@ async function dispatchDaemonRequest(
       return {
         type: 'sessions',
         requestId: request.requestId,
-        pid: process.pid,
         scope: state.options.scope,
         sessions: state.host.list(),
       };
@@ -145,10 +152,10 @@ async function dispatchDaemonRequest(
       return {
         type: 'catalog',
         requestId: request.requestId,
-        catalog: await state.host.catalogInfo(request.session, request.tool),
+        catalog: await state.host.catalog(request.session, request.tool),
       };
     case 'call': {
-      const called = await state.host.callWithMeta(request.session, request.tool, request.args, { signal });
+      const called = await state.host.call(request.session, request.tool, request.args, { signal });
       return {
         type: 'called',
         requestId: request.requestId,
@@ -163,15 +170,11 @@ async function dispatchDaemonRequest(
       };
     }
     case 'close': {
-      const text = request.all === true
-        ? ((await state.host.closeAll('closed by the user')) ?? 'No session is open.')
+      const { closed, text } = request.all === true
+        ? await state.host.closeOpenSessions('closed by the user')
         : await state.host.close('closed by the user', request.session);
       state.updateMeta();
-      return {
-        type: 'closed',
-        requestId: request.requestId,
-        text,
-      };
+      return { type: 'closed', requestId: request.requestId, closed, text };
     }
   }
 }
@@ -219,6 +222,9 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     }
   };
 
+  // Resolved here so the metadata names the limit the host enforces, and `open` can refuse a conflicting --max-sessions.
+  const maxSessions = onBun ? 1 : (options.maxSessions ?? SESSION_BOUNDS.default);
+
   const buildMeta = (): DaemonMeta => ({
     id: address.id,
     pid: process.pid,
@@ -229,6 +235,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     scope: options.scope,
     log: logPath,
     startedAt,
+    maxSessions,
     sessions: host.list().map((s) => s.id),
   });
 
@@ -256,7 +263,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     gateway: 'cli',
     configPath: options.configPath,
     headed: false,
-    maxSessions: options.maxSessions,
+    maxSessions,
     env: options.env,
     idleMs: options.idleMs,
     ttlMs: options.ttlMs,
@@ -266,7 +273,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     onEmpty: checkAutoExit,
     onSessionEnd: (summary) => {
       if (options.telemetry === undefined) return;
-      options.telemetry.record(mcpSessionEvent(summary, { name: 'cli', version: options.version }));
+      options.telemetry.record(liveSessionEvent(summary));
       void options.telemetry.sendQueued();
     },
   });
@@ -303,25 +310,22 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
       }
 
       if (stopping) {
-        await writeReply(client, {
-          type: 'error',
-          requestId: request.requestId,
-          category: 'configuration',
-          code: 'SESSION_OPEN',
-          message: 'the session daemon is shutting down; run e2e session open to start a new one',
-        });
+        await writeReply(client, errorReply(
+          new ConfigurationError('SESSION_OPEN', 'the session daemon is shutting down; run e2e session open to start a new one'),
+          request.requestId,
+        ));
         return;
       }
 
       // Allow `list` and `close` across CLI upgrades on the same protocol so users are never locked out of running daemons.
       if (clientVersion !== options.version && request.type !== 'list' && request.type !== 'close') {
-        await writeReply(client, {
-          type: 'error',
-          requestId: request.requestId,
-          category: 'configuration',
-          code: 'INVALID_CONFIG',
-          message: `running session daemon is e2e ${options.version}, while this CLI is ${clientVersion}; run e2e session close --all before opening or driving sessions`,
-        });
+        await writeReply(client, errorReply(
+          new ConfigurationError(
+            'SESSION_DAEMON_MISMATCH',
+            `running session daemon is e2e ${options.version}, while this CLI is ${clientVersion}; run e2e session close --all before opening or driving sessions`,
+          ),
+          request.requestId,
+        ));
         return;
       }
 
@@ -340,14 +344,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
         const reply = await output.duringCall(() => dispatchDaemonRequest(state, request, cancel.signal));
         await writeReply(client, reply);
       } catch (cause) {
-        const error = classifyError(cause);
-        await writeReply(client, {
-          type: 'error',
-          requestId: request.requestId,
-          category: error.category,
-          code: error.code,
-          message: error.message,
-        });
+        await writeReply(client, errorReply(cause, request.requestId));
       } finally {
         activeCalls.delete(request.requestId);
         if (waiter !== undefined) openWaiters.delete(waiter);
@@ -365,21 +362,16 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
           return false;
         }
         if (!tokensMatch(token, hello.token)) {
-          void writeReply(client, {
-            type: 'error',
-            category: 'configuration',
-            code: 'POLICY_DENIED',
-            message: 'session daemon rejected an invalid client token',
-          }).then(() => client.destroy());
+          void writeReply(client, errorReply(new ConfigurationError('POLICY_DENIED', 'session daemon rejected an invalid client token')))
+            .then(() => client.destroy());
           return false;
         }
         if (hello.protocol !== SESSION_PROTOCOL) {
-          void writeReply(client, {
-            type: 'error',
-            category: 'configuration',
-            code: 'INVALID_CONFIG',
-            message: `running session daemon speaks protocol ${SESSION_PROTOCOL}, while this CLI speaks ${hello.protocol}; stop pid ${process.pid} and retry`,
-          }).then(() => client.destroy());
+          const mismatch = new ConfigurationError(
+            'SESSION_DAEMON_MISMATCH',
+            `running session daemon speaks protocol ${SESSION_PROTOCOL}, while this CLI speaks ${hello.protocol}; stop pid ${process.pid} and retry`,
+          );
+          void writeReply(client, errorReply(mismatch)).then(() => client.destroy());
           return false;
         }
         clientVersion = hello.version;
@@ -389,12 +381,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
 
       const request = parseLine(line, DaemonRequest);
       if (request === undefined) {
-        void writeReply(client, {
-          type: 'error',
-          category: 'configuration',
-          code: 'INVALID_ARGUMENT',
-          message: 'malformed session request',
-        });
+        void writeReply(client, errorReply(new ConfigurationError('INVALID_ARGUMENT', 'malformed session request')));
         return true;
       }
       void handleRequest(request);

@@ -4,6 +4,7 @@
  */
 
 import type { ErrorCategory } from '@e2e-dev/core/lib/internal/errors';
+import type { HeldTestAttachment } from '../run/step-attachment-wire.ts';
 import type { SessionCatalog } from '../session-tools/catalog.ts';
 import { catalogLine, catalogTool, describeToolDetail, toolContract, unavailableSessionTool, type McpToolResult, type ToolContract } from '../session-tools/tools.ts';
 import type { SessionHints } from '../session-tools/surface.ts';
@@ -22,7 +23,7 @@ export interface SessionInfo {
   readonly outputDir?: string | undefined;
 }
 
-/** Opening response plus session metadata for the CLI gateway. */
+/** A session's opening text and metadata. */
 export interface OpenSessionResult {
   readonly id: string;
   readonly target: string;
@@ -33,7 +34,7 @@ export interface OpenSessionResult {
   readonly text: string;
 }
 
-/** Structured catalog or tool contract (including rendered text) for the CLI gateway. */
+/** A session's catalog or one tool's contract, with the text that renders it. */
 export type CatalogInfo =
   | {
       readonly kind: 'list';
@@ -48,23 +49,15 @@ export type CatalogInfo =
       readonly target: string;
       readonly text: string;
       readonly tool: ToolContract;
-    }
-  | {
-      readonly kind: 'attached-list';
-      readonly sessionId: string;
-      readonly target: string;
-      readonly text: string;
-      readonly catalog: readonly string[];
-    }
-  | {
-      readonly kind: 'attached-detail';
-      readonly sessionId: string;
-      readonly target: string;
-      readonly text: string;
-      readonly name: string;
     };
 
-/** Tool call result plus session metadata and classified error details for the CLI gateway. */
+/** What a close reports: whether a session was open to close, and what happened. */
+export interface SessionClose {
+  readonly closed: boolean;
+  readonly text: string;
+}
+
+/** Tool call result plus session metadata and classified error details. */
 export interface CallResultWithMeta {
   readonly sessionId: string;
   readonly outputDir?: string | undefined;
@@ -103,7 +96,7 @@ export function standaloneCatalogInfo(
     };
   }
   const found = catalogTool(session.catalog, tool);
-  if (found === undefined) throw unavailableSessionTool(session.targetName, session.catalog, tool);
+  if (found === undefined) throw unavailableSessionTool(session.targetName, session.catalog, tool, hints.gateway);
   return {
     kind: 'detail',
     sessionId: session.id,
@@ -118,31 +111,20 @@ export async function attachedCatalogInfo(
   session: {
     readonly id: string;
     readonly targetName: string;
-    readonly catalog: readonly string[];
-    readonly detail: (name: string) => Promise<string>;
+    readonly attachment: Pick<HeldTestAttachment, 'opening' | 'detail'>;
   },
   hints: SessionHints,
   tool: string | undefined,
 ): Promise<CatalogInfo> {
   if (tool !== undefined) {
-    return {
-      kind: 'attached-detail',
-      sessionId: session.id,
-      target: session.targetName,
-      text: await session.detail(tool),
-      name: tool,
-    };
+    const detail = await session.attachment.detail(tool);
+    return { kind: 'detail', sessionId: session.id, target: session.targetName, text: detail.text, tool: detail.tool };
   }
+  const { catalog, tools } = session.attachment.opening;
   const text = [
-    `Session ${session.id} on target "${session.targetName}": ${session.catalog.length} tools. ` +
+    `Session ${session.id} on target "${session.targetName}": ${catalog.length} tools. ` +
       `Run one with ${hints.callSyntax}. Use ${hints.toolDetailExample()} to see a tool's arguments.`,
-    ...session.catalog,
+    ...catalog,
   ].join('\n');
-  return {
-    kind: 'attached-list',
-    sessionId: session.id,
-    target: session.targetName,
-    text,
-    catalog: session.catalog,
-  };
+  return { kind: 'list', sessionId: session.id, target: session.targetName, text, tools };
 }

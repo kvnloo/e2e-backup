@@ -32,7 +32,7 @@ const STATUS_TEXT: Record<StandaloneTestOutcome['status'], string> = {
 const STEP_GLYPH: Record<StepRecord['status'], string> = { passed: '✓', failed: '✗', blocked: '✗', 'timed-out': '✗', cancelled: '\u2013' };
 
 /** The opening lines of a session that ran `test`, before its summary and catalog. */
-export function describeTestOutcome(test: StandaloneTest, outcome: StandaloneTestOutcome, projectRoot: string, gateway: SessionGateway = 'mcp'): string {
+export function describeTestOutcome(test: StandaloneTest, outcome: StandaloneTestOutcome, projectRoot: string, gateway: SessionGateway): string {
   const { steps, failure, expectedFailure } = outcome;
   // A failure the test expected is the story of its pass.
   const error = outcome.error ?? expectedFailure?.error;

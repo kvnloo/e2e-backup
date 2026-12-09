@@ -10,7 +10,7 @@ import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { visibleWidth } from '../report/format.ts';
 import type { ListedSession } from '../session/client.ts';
 import type { FactoryRef } from '../session/default-engine.ts';
-import { FactoryRefSchema } from '../session/wire.ts';
+import { FactoryRefSchema } from '../session/open-options.ts';
 import { formatBytes } from './format-bytes.ts';
 
 /** Parses a JSON string and verifies it is a non-null plain object (never an array or primitive). */
@@ -214,11 +214,16 @@ export function formatSavedImageLine(saved: SavedImage): string {
   return `Saved screenshot: ${saved.path} (${saved.mimeType}, ${formatBytes(saved.bytes)})`;
 }
 
-/** Formats live sessions into an aligned table for `e2e session list`. */
-export function formatSessionTable(sessions: readonly ListedSession[], now = Date.now(), color = false): string {
+/** Formats live sessions into an aligned table for `e2e session list`; `scope` adds the daemon scope each session belongs to (`--all`). */
+export function formatSessionTable(
+  sessions: readonly ListedSession[],
+  options: { readonly now?: number; readonly color?: boolean; readonly scope?: boolean } = {},
+): string {
   if (sessions.length === 0) return 'No sessions open.';
-  const pc = picocolors.createColors(color);
-  const header = ['SESSION', 'TARGET', 'PLATFORM', 'MODE', 'ACTIONS', 'IDLE'];
+  const now = options.now ?? Date.now();
+  const pc = picocolors.createColors(options.color === true);
+  const showScope = options.scope === true;
+  const header = ['SESSION', 'TARGET', 'PLATFORM', 'MODE', 'ACTIONS', 'IDLE', ...(showScope ? ['SCOPE'] : [])];
   const rows = sessions.map((session) => [
     session.id,
     session.target,
@@ -226,6 +231,7 @@ export function formatSessionTable(sessions: readonly ListedSession[], now = Dat
     session.kind === 'attached' ? 'attached' : session.headed ? 'headed' : 'headless',
     String(session.actions),
     formatIdle(session.lastActivityAt, now),
+    ...(showScope ? [session.scope] : []),
   ]);
   const widths = header.map((title, col) =>
     Math.max(visibleWidth(title), ...rows.map((row) => visibleWidth(row[col]!))),

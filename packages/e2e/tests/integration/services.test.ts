@@ -1956,6 +1956,7 @@ for (const source of ['inbox', 'note']) {
         headed: false,
         log: () => undefined,
         maxSessions: 2,
+        gateway: 'mcp',
       });
 
       return { project, host };
@@ -1965,18 +1966,18 @@ for (const source of ['inbox', 'note']) {
     const sessionId = (opening: string): string => /^Session (\S+) open/.exec(opening)?.[1] ?? '';
 
     /** Calls the `record` tool of session `id` with `what`. */
-    const record = (host: InstanceType<typeof SessionHost>, id: string, what: string) => host.call(id, 'record', { what }, { signal: new AbortController().signal });
+    const record = (host: InstanceType<typeof SessionHost>, id: string, what: string) => host.call(id, 'record', { what }, { signal: new AbortController().signal }).then((called) => called.result);
 
     it('lists an agent tool built from the services and calls the services through it', async () => {
       const port = await freePort();
       const { project, host } = mcpProject(port, {}, undefined, () => ({ default: { tools: { record: recordTool } } }));
 
       try {
-        const opening = await host.open({});
+        const opening = (await host.open({})).text;
         const id = sessionId(opening);
 
         expect(opening).toContain('- record {what}: Records a line through the alpha service.');
-        expect(await host.catalog(id, 'record')).toContain('Records a line through the alpha service.');
+        expect((await host.catalog(id, 'record')).text).toContain('Records a line through the alpha service.');
         expect((await record(host, id, 'from mcp')).content).toEqual([{ type: 'text', text: 'http://alpha.test 8' }]);
       } finally {
         await host.closeAll('done');
@@ -2000,7 +2001,7 @@ for (const source of ['inbox', 'note']) {
       }));
 
       try {
-        const id = sessionId(await host.open({}));
+        const id = sessionId((await host.open({})).text);
 
         await expect(host.open({})).rejects.toMatchObject({ code: 'INVALID_CONFIG', cause: expect.objectContaining({ message: 'alpha is not ready' }) });
         expect((await record(host, id, 'after')).content).toEqual([{ type: 'text', text: 'http://alpha.test 5' }]);
@@ -2016,13 +2017,13 @@ for (const source of ['inbox', 'note']) {
       const port = await freePort();
       const { project, host } = mcpProject(port);
 
-      const first = await host.open({});
+      const first = (await host.open({})).text;
       const appStart = `app start ${port} http://alpha.test`;
 
       expect(eventLines(project)).toEqual(['start alpha', 'start beta', 'env', appStart]);
       expect(first).toContain('Services: alpha, beta.');
 
-      const second = await host.open({});
+      const second = (await host.open({})).text;
 
       expect(eventLines(project)).toEqual(['start alpha', 'start beta', 'env', appStart, 'env']);
 
@@ -2050,7 +2051,7 @@ test('reads a service', async ({ services }) => {
 `,
       });
 
-      const opening = await host.open({ test: 'tests/reads.e2e.ts' });
+      const opening = (await host.open({ test: 'tests/reads.e2e.ts' })).text;
 
       expect(opening).toMatch(/passed/);
 
@@ -2072,14 +2073,14 @@ test('reads a service', async ({ services }) => {
       const port = await freePort();
       const { project, host } = mcpProject(port);
 
-      const id = sessionId(await host.open({}));
+      const id = sessionId((await host.open({})).text);
 
-      const result = await host.call(
+      const result = (await host.call(
         id,
         'run_code',
         { code: "return { url: services.alpha.url, recorded: await services.alpha.record('from run_code') };" },
         { signal: new AbortController().signal },
-      );
+      )).result;
 
       await host.closeAll('done');
 
@@ -2120,9 +2121,10 @@ test('reads a service', async ({ services }) => {
         headed: false,
         log: () => undefined,
         maxSessions: 1,
+        gateway: 'mcp',
       });
 
-      await host.close('done', sessionId(await host.open({})));
+      await host.close('done', sessionId((await host.open({})).text));
 
       expect(reads).toEqual(['start ada apiKey', 'stop ada apiKey']);
     });
@@ -2131,10 +2133,10 @@ test('reads a service', async ({ services }) => {
       const port = await freePort();
       const { project, host } = mcpProject(port);
 
-      await host.close('done', sessionId(await host.open({})));
+      await host.close('done', sessionId((await host.open({})).text));
 
-      const id = sessionId(await host.open({}));
-      const result = await host.call(id, 'run_code', { code: "return await services.alpha.record('again');" }, { signal: new AbortController().signal });
+      const id = sessionId((await host.open({})).text);
+      const result = (await host.call(id, 'run_code', { code: "return await services.alpha.record('again');" }, { signal: new AbortController().signal })).result;
 
       await host.closeAll('done');
 

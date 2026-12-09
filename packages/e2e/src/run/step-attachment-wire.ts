@@ -1,8 +1,19 @@
 /** Line-delimited JSON sent on a dedicated attachment connection to the step socket. */
 
+import type { JSONSchema7 } from 'ai';
 import { z } from 'zod';
 
-export const ATTACH_PROTOCOL = 4;
+export const ATTACH_PROTOCOL = 5;
+
+/** The machine-readable contract of one session tool (`ToolContract`), as replies carry it. */
+export const ToolContractSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  signature: z.string(),
+  readOnly: z.boolean(),
+  project: z.boolean(),
+  inputSchema: z.custom<JSONSchema7>((value) => typeof value === 'object' && value !== null && !Array.isArray(value)),
+});
 
 export const AttachHello = z.object({
   type: z.literal('hello'),
@@ -17,6 +28,7 @@ export const AttachRequest = z.discriminatedUnion('type', [
     type: z.literal('attach'),
     id: z.string().min(1),
     sessionId: z.uuidv7(),
+    gateway: z.enum(['mcp', 'cli']),
   }),
   z.object({ type: z.literal('detail'), requestId, name: z.string() }),
   z.object({
@@ -44,10 +56,11 @@ export const AttachReply = z.discriminatedUnion('type', [
       projectTools: z.array(z.string()).readonly(),
       summary: z.string(),
       catalog: z.array(z.string()).readonly(),
+      tools: z.array(ToolContractSchema).readonly(),
       observation: z.string(),
     }),
   }),
-  z.object({ type: z.literal('detail'), requestId, text: z.string() }),
+  z.object({ type: z.literal('detail'), requestId, text: z.string(), tool: ToolContractSchema }),
   z.object({
     type: z.literal('result'),
     requestId,
@@ -90,6 +103,9 @@ type AttachmentResult = Omit<Extract<AttachReply, { type: 'result' }>['result'],
 /** The summary, catalog, and the line naming the first screen for a new attachment. */
 export type HeldTestOpening = Extract<AttachReply, { type: 'opening' }>['opening'];
 
+/** One tool's rendered detail and its contract. */
+export type HeldTestToolDetail = Omit<Extract<AttachReply, { type: 'detail' }>, 'type' | 'requestId'>;
+
 /** One connection to a held attempt. */
 export type HeldTestAttachment = {
   readonly opening: HeldTestOpening;
@@ -98,7 +114,7 @@ export type HeldTestAttachment = {
   readonly signal: AbortSignal;
 
   /** Describes one tool, including its argument schema. */
-  detail(name: string): Promise<string>;
+  detail(name: string): Promise<HeldTestToolDetail>;
 
   /** Calls one tool and returns a redacted MCP result. */
   call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<AttachmentResult>;

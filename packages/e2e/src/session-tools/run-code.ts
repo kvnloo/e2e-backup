@@ -55,6 +55,8 @@ export interface RunCodeSession {
 }
 
 interface RunCodeOptions extends RunCodeSession {
+  /** Which gateway serves the session, for the names the API lines use. */
+  readonly gateway: SessionGateway;
   /** The session step, observed once the code ran. */
   readonly context: Pick<StepExecutorContext, 'observe'>;
   /** The session's presenter, so the screen comes back as changes since the one the agent holds. */
@@ -86,7 +88,7 @@ interface Ended {
 }
 
 /** What `run_code`'s code may call, as the session's opening and the tool's description both spell it. */
-export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'mcp'): readonly string[] {
+export function runCodeApi(session: RunCodeSession, gateway: SessionGateway): readonly string[] {
   const hints = sessionHints(gateway);
   return [
     ...RUN_CODE_API,
@@ -132,7 +134,7 @@ export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
       'It is ordinary JavaScript in Node, so variables, loops, conditionals, try/catch, functions, and await import() of a Node built-in or a file by its absolute path work. Read values, compute on them, and act on what you find in one call:',
       "const rows = screen.getByRole('listitem'); const prices = (await rows.allTextContents()).map((text) => Number(text.match(/\\$([\\d.]+)/)[1])); return { prices, sorted: prices.every((price, i) => i === 0 || prices[i - 1] <= price) };",
       'return a JSON value to get it back; console.log lines come back too. The result lists each test line the code ran, then what changed on screen.',
-      ...runCodeApi(options),
+      ...runCodeApi(options, options.gateway),
       `Actions and matchers wait like a test: on screen each waits timeout ms by default, and a timeout in a line's own options replaces it, so a loop rarely needs a sleep. Without timeout each waits ${String(RUN_CODE_TIMEOUT_MS)} ms, or the config's timeout when that is shorter.`,
       'A line that fails throws the error a test gets, whose code is the runner code (LOCATOR_NOT_FOUND, ASSERTION_FAILED, ...); uncaught, it stops the code and the app stays where it is. Await each line: a failure nothing awaited fails the call.',
       "Lines that pass, except reads, join test_lines' draft in the order they ran.",

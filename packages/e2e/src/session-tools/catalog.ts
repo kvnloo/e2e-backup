@@ -35,6 +35,7 @@ import type { AgentTool, Role } from '@e2e-dev/core/lib/types';
 import { recordingTools, type RecordingControls } from './recording.ts';
 import { SessionTestLines, type TestLineFills } from './test-lines.ts';
 import { runCodeTool, type RunCodeSession } from './run-code.ts';
+import { sessionHints, type SessionGateway } from './surface.ts';
 
 /** How many matching nodes `locate` describes. */
 const MAX_LOCATE_NODES = 10;
@@ -57,6 +58,8 @@ export interface SessionCatalog {
 }
 
 export interface CatalogOptions {
+  /** Which gateway serves the session, for the phrasing of hints and warnings. */
+  readonly gateway: SessionGateway;
   readonly context: StepExecutorContext;
   readonly screen: ScreenPresenter;
   readonly locator: Pick<LocatorEngine, 'resolveNow' | 'operation'>;
@@ -125,7 +128,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     observe: fullObserveTool(context, screen),
     ...lines.wrap(verbs),
     locate: locateTool(locator, options.session, options.redaction),
-    ...(options.runCode === undefined ? {} : { run_code: runCodeTool({ ...options.runCode, context, screen, record: (passed) => lines.ran(passed), onFailed: options.onRunCodeFailed }) }),
+    ...(options.runCode === undefined ? {} : { run_code: runCodeTool({ ...options.runCode, gateway: options.gateway, context, screen, record: (passed) => lines.ran(passed), onFailed: options.onRunCodeFailed }) }),
     test_lines: lines.tool(),
     ...recording,
   };
@@ -134,7 +137,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const project: ToolSet = {};
   for (const [name, tool] of Object.entries(createProjectTools(context, defined))) {
     if (Object.hasOwn(builtIn, name)) {
-      options.warn(`project tool "${name}" is not served over MCP: the name belongs to a built-in session tool`);
+      options.warn(`project tool "${name}" is not served ${sessionHints(options.gateway).servedIn}: the name belongs to a built-in session tool`);
       continue;
     }
     project[name] = tool;

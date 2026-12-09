@@ -5,33 +5,16 @@
  */
 
 import { z } from 'zod';
+import { ToolContractSchema } from '../run/step-attachment-wire.ts';
+import { OpenSessionArgsSchema } from './open-options.ts';
 
 export const SESSION_PROTOCOL = 1;
 
 const requestId = z.string().min(1);
 const ErrorCategorySchema = z.enum(['configuration', 'infrastructure', 'test', 'internal', 'interrupted']);
 
-export const FactoryRefSchema = z
-  .object({
-    package: z.string().min(1),
-    export: z.string().min(1).optional(),
-    options: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict();
-
-const OpenSessionSchema = z
-  .object({
-    attach: z.string().min(1).optional(),
-    cwd: z.string().min(1).optional(),
-    target: z.string().min(1).optional(),
-    config: z.string().min(1).optional(),
-    headed: z.boolean().optional(),
-    path: z.string().min(1).optional(),
-    test: z.string().min(1).optional(),
-    engine: z.union([z.string().min(1), FactoryRefSchema]).optional(),
-    app: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict();
+/** `open_session`'s arguments plus the client's working directory, which `attach` resolves the held test from. */
+export const OpenSessionSchema = OpenSessionArgsSchema.extend({ cwd: z.string().min(1).optional() });
 
 export const ClientHello = z.object({
   type: z.literal('hello'),
@@ -103,15 +86,6 @@ const SessionInfoSchema = z.object({
   outputDir: z.string().optional(),
 });
 
-const ToolContractSchema = z.object({
-  name: z.string(),
-  description: z.string(),
-  signature: z.string(),
-  readOnly: z.boolean(),
-  project: z.boolean(),
-  inputSchema: z.record(z.string(), z.unknown()),
-});
-
 const CatalogPayloadSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('list'),
@@ -126,20 +100,6 @@ const CatalogPayloadSchema = z.discriminatedUnion('kind', [
     target: z.string(),
     text: z.string(),
     tool: ToolContractSchema,
-  }),
-  z.object({
-    kind: z.literal('attached-list'),
-    sessionId: z.string().min(1),
-    target: z.string(),
-    text: z.string(),
-    catalog: z.array(z.string()).readonly(),
-  }),
-  z.object({
-    kind: z.literal('attached-detail'),
-    sessionId: z.string().min(1),
-    target: z.string(),
-    text: z.string(),
-    name: z.string(),
   }),
 ]);
 
@@ -163,7 +123,6 @@ const OpenedReply = z.object({
 const SessionsReply = z.object({
   type: z.literal('sessions'),
   requestId,
-  pid: z.number().int().positive(),
   scope: z.string(),
   sessions: z.array(SessionInfoSchema).readonly(),
 });
@@ -190,6 +149,8 @@ const CalledReply = z.object({
 const ClosedReply = z.object({
   type: z.literal('closed'),
   requestId,
+  /** Whether a session was open to close. */
+  closed: z.boolean(),
   text: z.string(),
 });
 

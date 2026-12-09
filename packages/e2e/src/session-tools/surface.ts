@@ -10,6 +10,10 @@ export interface SessionHints {
   readonly gateway: SessionGateway;
   readonly openName: string;
   readonly closeName: string;
+  /** How the gateway names listing a session's tools. */
+  readonly toolsName: string;
+  /** Where project tools are served, for the shadowed-tool warning. */
+  readonly servedIn: string;
   readonly callExample: (tool: string) => string;
   readonly toolDetailExample: (tool?: string) => string;
   readonly callSyntax: string;
@@ -32,6 +36,8 @@ const MCP_HINTS: SessionHints = {
   gateway: 'mcp',
   openName: 'open_session',
   closeName: 'close_session',
+  toolsName: 'tools',
+  servedIn: 'over MCP',
   callExample: (tool) => `call {tool: ${JSON.stringify(tool)}}`,
   toolDetailExample: (tool) => (tool === undefined ? 'tools {tool}' : `tools {tool: ${JSON.stringify(tool)}}`),
   callSyntax: 'call {tool, args}',
@@ -56,6 +62,8 @@ const CLI_HINTS: SessionHints = {
   gateway: 'cli',
   openName: 'e2e session open',
   closeName: 'e2e session close',
+  toolsName: 'e2e session tools',
+  servedIn: 'in e2e session',
   callExample: (tool) => `e2e session call ${tool}`,
   toolDetailExample: (tool) => (tool === undefined ? 'e2e session tools <tool>' : `e2e session tools ${tool}`),
   callSyntax: 'e2e session call <tool> [args]',
@@ -76,7 +84,7 @@ const CLI_HINTS: SessionHints = {
   sessionInstruction: 'Interactive session: driven through the e2e session CLI.',
 };
 
-/** Returns the command hints for the given gateway; defaults to MCP. */
-export function sessionHints(gateway: SessionGateway = 'mcp'): SessionHints {
+/** Returns the command hints for the given gateway. */
+export function sessionHints(gateway: SessionGateway): SessionHints {
   return gateway === 'cli' ? CLI_HINTS : MCP_HINTS;
 }

@@ -33,8 +33,8 @@ describe('the MCP catalog without the ai package', () => {
   });
 
   it('validates and runs a zod tool', async () => {
-    const result = await invokeTool('tap', tap, { target: 'n1' }, extra);
+    const result = await invokeTool('tap', tap, { target: 'n1' }, extra, 'mcp');
     expect(result.content).toEqual([{ type: 'text', text: 'Tapped #n1.' }]);
-    await expect(invokeTool('tap', tap, { target: '' }, extra)).rejects.toThrow(/call tap: target: .+tools \{tool: "tap"\}/);
+    await expect(invokeTool('tap', tap, { target: '' }, extra, 'mcp')).rejects.toThrow(/call tap: target: .+tools \{tool: "tap"\}/);
   });
 });

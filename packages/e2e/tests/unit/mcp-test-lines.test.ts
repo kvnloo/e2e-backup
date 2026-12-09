@@ -146,7 +146,7 @@ async function harness(options: {
     lines,
     context: watched,
     run: async (tool, args) => {
-      const result = await invokeTool(tool, tools[tool]!, args, extra);
+      const result = await invokeTool(tool, tools[tool]!, args, extra, 'mcp');
       return result.content.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
     },
     show: (screen) => {

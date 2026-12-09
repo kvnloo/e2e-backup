@@ -41,6 +41,8 @@ const DaemonMetaSchema = z.object({
   scope: z.string().min(1),
   log: z.string().min(1),
   startedAt: z.string().min(1),
+  /** How many sessions the daemon holds open at once. */
+  maxSessions: z.number().int().positive(),
   sessions: z.array(z.string()).readonly(),
 });
 

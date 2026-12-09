@@ -453,6 +453,7 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       env: {},
       headed: false,
       log: () => undefined,
+      gateway: 'mcp',
     });
 
   it('tells the engine a session that runs a test first is a test run, not a live session', async () => {
@@ -495,7 +496,7 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       const config = cacheConfig(flowsModel([counter]));
       const sessions = inProcessHost(project, config);
       const before = loopCalls.length;
-      expect(await sessions.open({ test: 'tests/flows.e2e.ts' })).toMatch(/^Test "increments the counter" \(tests\/flows\.e2e\.ts:\d+\) passed/);
+      expect((await sessions.open({ test: 'tests/flows.e2e.ts' })).text).toMatch(/^Test "increments the counter" \(tests\/flows\.e2e\.ts:\d+\) passed/);
       await sessions.close('done');
       const modelCalls = loopCalls.length;
       expect(modelCalls).toBeGreaterThan(before);
@@ -504,7 +505,7 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       expect(entriesFor(project, counter.title)).toHaveLength(1);
 
       // The next session replays what the first recorded, with no model call.
-      expect(await sessions.open({ test: 'tests/flows.e2e.ts' })).toMatch(/^Test "increments the counter" \(tests\/flows\.e2e\.ts:\d+\) passed/);
+      expect((await sessions.open({ test: 'tests/flows.e2e.ts' })).text).toMatch(/^Test "increments the counter" \(tests\/flows\.e2e\.ts:\d+\) passed/);
       await sessions.close('done');
       expect(loopCalls).toHaveLength(modelCalls);
 
@@ -515,10 +516,10 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       expect(loopCalls).toHaveLength(modelCalls);
 
       // A fresh session with a configured model includes agent.act guidance in test_lines.
-      const opened = await sessions.open({});
+      const opened = (await sessions.open({})).text;
       const sessionId = /^Session (\S+) open/.exec(opened)?.[1];
       expect(sessionId, opened).toBeDefined();
-      const drafted = await sessions.call(sessionId!, 'test_lines', {}, { signal: new AbortController().signal });
+      const drafted = (await sessions.call(sessionId!, 'test_lines', {}, { signal: new AbortController().signal })).result;
       await sessions.close('done');
       const draftText = drafted.content.find((part) => part.type === 'text')?.text ?? '';
       expect(drafted.isError, draftText).toBeUndefined();
@@ -533,10 +534,10 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
           },
         },
       });
-      const executorOpened = await executorSessions.open({});
+      const executorOpened = (await executorSessions.open({})).text;
       const executorSessionId = /^Session (\S+) open/.exec(executorOpened)?.[1];
       expect(executorSessionId, executorOpened).toBeDefined();
-      const executorDraft = await executorSessions.call(executorSessionId!, 'test_lines', {}, { signal: new AbortController().signal });
+      const executorDraft = (await executorSessions.call(executorSessionId!, 'test_lines', {}, { signal: new AbortController().signal })).result;
       await executorSessions.close('done');
       const executorDraftText = executorDraft.content.find((part) => part.type === 'text')?.text ?? '';
       expect(executorDraft.isError, executorDraftText).toBeUndefined();
@@ -610,7 +611,7 @@ test('marks', async ({ app }) => {
       cancel.abort();
       await expect(waiting).rejects.toMatchObject({ code: 'CANCELLED' });
       release();
-      expect(await holding).toMatch(/^Test "holds its turn" \(tests\/held\.e2e\.ts:\d+\) passed/);
+      expect((await holding).text).toMatch(/^Test "holds its turn" \(tests\/held\.e2e\.ts:\d+\) passed/);
       await sessions.closeAll('done');
       expect(existsSync(path.join(project.dir, 'marked.txt'))).toBe(false);
     });
@@ -618,8 +619,8 @@ test('marks', async ({ app }) => {
     it('collect and run their tests one at a time, and both pass', async () => {
       const sessions = inProcessHost(project);
       const opened = await Promise.all([sessions.open({ test: 'tests/slow-load.e2e.ts' }), sessions.open({ test: 'tests/quick-load.e2e.ts' })]);
-      expect(opened[0]).toMatch(/^Test "loads slowly" \(tests\/slow-load\.e2e\.ts:\d+\) passed/);
-      expect(opened[1]).toMatch(/^Test "loads quickly" \(tests\/quick-load\.e2e\.ts:\d+\) passed/);
+      expect(opened[0].text).toMatch(/^Test "loads slowly" \(tests\/slow-load\.e2e\.ts:\d+\) passed/);
+      expect(opened[1].text).toMatch(/^Test "loads quickly" \(tests\/quick-load\.e2e\.ts:\d+\) passed/);
       await sessions.closeAll('done');
     });
   });

@@ -2,8 +2,9 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -241,6 +242,48 @@ describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
     expect(await held.exited).toBe(0);
   });
 
+  it('drives a held test through e2e session with CLI wording and the standalone tools --json shape', async () => {
+    const dir = project(`await screen.pause(); ${STEP}`);
+    const held = await pause(dir);
+    const sessionDir = mkdtempSync(path.join(os.tmpdir(), 'e2e-attach-cli-'));
+    chmodSync(sessionDir, 0o700);
+    const env = { ...ENV, E2E_SESSION_DIR: sessionDir, E2E_TELEMETRY_DISABLED: '1', E2E_UPDATE_CHECK_DISABLED: '1' };
+    const session = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [CLI, 'session', ...args], { cwd: dir, env, encoding: 'utf8', timeout: 30_000 });
+      expect(result.status, `${args.join(' ')}\n${result.stdout}${result.stderr}`).toBe(0);
+      return result.stdout;
+    };
+
+    try {
+      const { text } = JSON.parse(session('open', '--attach', held.id, '--json')) as { text: string };
+      expect(text).toContain('Use e2e session close to detach.');
+      expect(text).toContain('e2e session call observe lists its nodes.');
+      expect(text).not.toMatch(/open_session|close_session|call \{tool/);
+
+      const listed = JSON.parse(session('tools', '--json')) as { tools: { name: string; project: boolean; readOnly: boolean }[] };
+      expect(Object.keys(listed).toSorted()).toEqual(['ok', 'sessionId', 'target', 'tools']);
+      expect(listed.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(['observe', 'tap', 'run_code', 'checkout_status']));
+      expect(listed.tools.find((tool) => tool.name === 'checkout_status')).toMatchObject({ project: true, readOnly: true });
+
+      const detail = JSON.parse(session('tools', 'tap', '--json')) as { tool: { name: string; description: string; inputSchema: { properties: Record<string, unknown> } } };
+      expect(Object.keys(detail).toSorted()).toEqual(['ok', 'sessionId', 'target', 'tool']);
+      expect(detail.tool.name).toBe('tap');
+      expect(detail.tool.description).not.toBe('');
+      expect(detail.tool.inputSchema.properties).toHaveProperty('target');
+
+      const runCode = session('tools', 'run_code');
+      expect(runCode).toContain('the ones e2e session open lists');
+      expect(runCode).not.toContain('open_session');
+
+      expect(session('call', 'start_recording')).toContain('e2e session close saves one still running.');
+      expect(JSON.parse(session('close', '--json'))).toMatchObject({ ok: true, closed: true });
+    } finally {
+      rmSync(sessionDir, { recursive: true, force: true });
+    }
+    expect(e2e(dir, 'run', '--step', 'next').status).toBe(0);
+    expect(await held.exited).toBe(0);
+  });
+
   it('redacts a displayed secret from the screen, tool results, and errors', async () => {
     const dir = project(`await app.open('/reset/${PASSWORD}'); await screen.pause();`);
     const held = await pause(dir);
@@ -360,6 +403,7 @@ describe('MCP attachments to held tests', { timeout: 60_000 }, () => {
                 projectTools: [],
                 summary: '',
                 catalog: [],
+                tools: [],
                 observation: '',
               },
             };
@@ -901,9 +945,9 @@ export default {
       expect(JSON.parse(reply)).toMatchObject({
         type: 'error',
         category: 'configuration',
-        message: expect.stringContaining(`e2e mcp (e2e 9.9.9) and e2e run (e2e ${version})`),
+        message: expect.stringContaining(`the session client (e2e 9.9.9) and e2e run (e2e ${version})`),
       });
-      expect(reply).toContain('Run the same e2e version for e2e mcp and e2e run.');
+      expect(reply).toContain('Run the same e2e version for both.');
     } finally {
       socket.destroy();
     }

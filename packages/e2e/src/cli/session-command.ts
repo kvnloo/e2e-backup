@@ -97,7 +97,7 @@ export function registerSessionCommand(
     )
     .action(async (options: SessionOpenFlags) => {
       const { runSessionOpen } = await import('./session.ts');
-      process.exitCode = await runSessionOpen(version, options);
+      process.exitCode = await runSessionOpen(version, options, telemetry);
     });
 
   sessionCommand
@@ -109,7 +109,7 @@ export function registerSessionCommand(
     .option('--json', 'print the session list as JSON')
     .action(async (options: SessionListFlags) => {
       const { runSessionList } = await import('./session.ts');
-      process.exitCode = await runSessionList(version, options);
+      process.exitCode = await runSessionList(version, options, telemetry);
     });
 
   sessionCommand
@@ -122,7 +122,7 @@ export function registerSessionCommand(
     .option('--json', 'print the tool catalog or contract as JSON')
     .action(async (tool: string | undefined, options: SessionToolsFlags) => {
       const { runSessionTools } = await import('./session.ts');
-      process.exitCode = await runSessionTools(version, tool, options);
+      process.exitCode = await runSessionTools(version, tool, options, telemetry);
     });
 
   sessionCommand
@@ -146,7 +146,7 @@ export function registerSessionCommand(
         examples([
           'e2e session call observe',
           'e2e session call tap \'{"target":"n42"}\'',
-          'e2e session call type \'{"target":"n12","text":"hello@example.com"}\'',
+          'e2e session call type \'{"target":"n12","value":"hello@example.com"}\'',
           'e2e session call screenshot --out shot.png',
           'e2e session call run_code --file code=script.js',
           'printf \'await app.open();\' | e2e session call run_code --file code=-',
@@ -157,7 +157,7 @@ export function registerSessionCommand(
     )
     .action(async (tool: string, args: string | undefined, options: SessionCallFlags) => {
       const { runSessionCall } = await import('./session.ts');
-      process.exitCode = await runSessionCall(version, tool, args, options);
+      process.exitCode = await runSessionCall(version, tool, args, options, telemetry);
     });
 
   sessionCommand
@@ -170,7 +170,7 @@ export function registerSessionCommand(
     .option('--json', 'print the close result as JSON')
     .action(async (options: SessionCloseFlags) => {
       const { runSessionClose } = await import('./session.ts');
-      process.exitCode = await runSessionClose(version, options);
+      process.exitCode = await runSessionClose(version, options, telemetry);
     });
 
   const serveCommand = new Command('__serve')
