@@ -197,6 +197,11 @@ export class SessionHost {
     return this.sessions.hasLive;
   }
 
+  /** The ID of the live session `session` names, or of the only one open; throws as `call` would when there is none to pick. */
+  sessionId(session: string | undefined): string {
+    return this.sessions.resolve(session).id;
+  }
+
   /** True while any session is opening, live, or closing. */
   get hasAny(): boolean {
     return this.sessions.hasAny;

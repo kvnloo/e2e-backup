@@ -40,10 +40,8 @@ export interface EngineSession extends FactoryRef {
 export function refuseEngineWithConfig(cwd: string, configPath: string | undefined, gateway: SessionGateway): void {
   const found = discoverConfig(cwd, configPath).configPath;
   if (found === undefined) return;
-  throw new ConfigurationError(
-    'INVALID_ARGUMENT',
-    `${sessionHints(gateway).openName}: engine opens a session where there is no config file, and ${found} exists; leave engine out to open one of its targets, and pass path to open on one page of its app`,
-  );
+  const hints = sessionHints(gateway);
+  throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: ${hints.engineWithConfig(found)}`);
 }
 
 /**

@@ -161,12 +161,24 @@ export function findDaemonBySession(dir: string, sessionId: string): DaemonMetaE
   return listDaemonMetas(dir).find((entry) => entry.meta.sessions.includes(sessionId));
 }
 
+/** Whether a process with `pid` exists; one another user owns still counts. */
+export function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return (cause as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /**
- * Removes `metaPath` ONLY if it still describes the exact dead daemon `expected`
- * (`pid` and `startedAt` unchanged). Runs under the scope's `lockPath`, which a
- * starting daemon holds until it has written its metadata, so a replacement
- * daemon's fresh metadata is never deleted; while a peer holds the lock this
- * leaves the file alone. Clients never unlink socket files: `claimSocket`
+ * Removes `metaPath` and the daemon's log ONLY if it still describes the exact
+ * dead daemon `expected` (`pid` and `startedAt` unchanged, and no process with
+ * that pid). Runs under the scope's `lockPath`, which a starting daemon holds
+ * until it has written its metadata, so a replacement daemon's fresh metadata
+ * is never deleted; while a peer holds the lock this leaves the file alone. A
+ * daemon that is alive but did not answer, such as one stopped in a debugger,
+ * keeps its metadata. Clients never unlink socket files: `claimSocket`
  * reclaims dead sockets under the same lock.
  */
 export function pruneStaleMeta(metaPath: string, lockPath: string, expected: Pick<DaemonMeta, 'pid' | 'startedAt'>): void {
@@ -179,8 +191,9 @@ export function pruneStaleMeta(metaPath: string, lockPath: string, expected: Pic
   }
   try {
     const current = readDaemonMeta(metaPath);
-    if (current !== undefined && current.pid === expected.pid && current.startedAt === expected.startedAt) {
+    if (current !== undefined && current.pid === expected.pid && current.startedAt === expected.startedAt && !isPidAlive(current.pid)) {
       fs.rmSync(metaPath, { force: true });
+      fs.rmSync(current.log, { force: true });
     }
   } finally {
     fs.closeSync(held);

@@ -210,14 +210,52 @@ export function toolContract(
   project: boolean,
   redact: (text: string) => string = (text) => text,
 ): ToolContract {
-  return {
+  const contract = {
     name,
-    description: redact(toolDescription(name, tool)),
-    signature: redact(toolSignature(name, tool)),
+    description: toolDescription(name, tool),
+    signature: toolSignature(name, tool),
     readOnly,
     project,
-    inputSchema: redactJsonValue(toolJsonSchema(tool), redact) as JSONSchema7,
+    inputSchema: toolJsonSchema(tool),
   };
+  return redactToolContract(contract, redact);
+}
+
+/** `contract` with every text it carries redacted: its name, its strings, and the argument names its schema declares. */
+export function redactToolContract(contract: ToolContract, redact: (text: string) => string): ToolContract {
+  return {
+    ...contract,
+    name: redact(contract.name),
+    description: redact(contract.description),
+    signature: redact(contract.signature),
+    inputSchema: redactSchema(contract.inputSchema, redact) as JSONSchema7,
+  };
+}
+
+/** JSON Schema keywords whose object keys are names a project tool chose, such as its argument names. */
+const NAMED_SCHEMA_KEYWORDS: ReadonlySet<string> = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+  'dependentRequired',
+  'dependencies',
+]);
+
+/** Redacts every string in a JSON Schema and every name it declares, leaving its keywords as they are. */
+function redactSchema(value: unknown, redact: (text: string) => string): unknown {
+  if (typeof value === 'string') return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactSchema(item, redact));
+  if (typeof value !== 'object' || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([keyword, child]) => {
+      if (!NAMED_SCHEMA_KEYWORDS.has(keyword) || typeof child !== 'object' || child === null || Array.isArray(child)) {
+        return [keyword, redactSchema(child, redact)];
+      }
+      return [keyword, Object.fromEntries(Object.entries(child).map(([name, schema]) => [redact(name), redactSchema(schema, redact)]))];
+    }),
+  );
 }
 
 /** Recursively redacts every string inside a JSON value, optionally skipping object keys matched by `skipKey`. */

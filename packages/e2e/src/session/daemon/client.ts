@@ -41,6 +41,22 @@ const CANCEL_GRACE_MS = 2_000;
 /** How long a daemon may take to answer `hello`; a tool call after it is never bounded by this. */
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 
+/** Failures from a daemon that went away before it took the request, so asking another daemon cannot run anything twice. */
+const unreached = new WeakSet<Error>();
+
+function unreachedDaemon<T extends Error>(error: T): T {
+  unreached.add(error);
+  return error;
+}
+
+/**
+ * Whether `cause` says the request never reached a live daemon: it exited,
+ * was shutting down, or lost the claim to a peer before it took the request.
+ */
+export function daemonUnreached(cause: unknown): boolean {
+  return cause instanceof Error && unreached.has(cause);
+}
+
 export interface EnsureDaemonOptions {
   /** The CLI's version, sent in the `hello` that checks a running daemon. */
   readonly version: string;
@@ -55,8 +71,6 @@ export interface EnsureDaemonOptions {
 
 export interface RequestOptions {
   readonly onNotice?: ((level: 'info' | 'warning' | 'error', message: string) => void) | undefined;
-  /** Told once the daemon accepted the handshake and the request was sent; a failure before it means the daemon never saw the request. */
-  readonly onDelivered?: (() => void) | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -207,13 +221,17 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ read
       if (!peerBooting) {
         const log = readAndRemoveLog(address.log).trim();
         if (spawnError === undefined && log.includes('RUNNER_BUSY')) {
-          throw new ConfigurationError('RUNNER_BUSY', log);
+          const busy = new ConfigurationError('RUNNER_BUSY', log);
+          // With no lock left behind, it lost the claim to a peer that has since stopped too; a stale lock stays until someone removes it.
+          throw fs.existsSync(address.lock) ? busy : unreachedDaemon(busy);
         }
         const detail = spawnError !== undefined ? spawnError.message : log;
-        throw new InfrastructureError(
-          'SESSION_DAEMON_FAILED',
-          detail === '' ? `session daemon exited with code ${exitCode} before listening` : `session daemon failed to start:\n${detail}`,
-        );
+        if (detail === '') {
+          const quit = new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon exited with code ${exitCode} before listening`);
+          // A clean exit removes its log: it listened and stopped before this client reached it, as when a peer's failed open emptied it.
+          throw exitCode === 0 ? unreachedDaemon(quit) : quit;
+        }
+        throw new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon failed to start:\n${detail}`);
       }
     }
 
@@ -355,15 +373,18 @@ export function sendDaemonRequest<K extends RequestKind>(
     socket.on('error', (cause) => {
       const code = (cause as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' || code === 'ECONNREFUSED') {
-        finish({ err: new ConfigurationError('NO_SESSION', 'no session daemon is running; run e2e session open first', { cause }) });
+        finish({ err: unreachedDaemon(new ConfigurationError('NO_SESSION', 'no session daemon is running; run e2e session open first', { cause })) });
         return;
       }
-      finish({ err: new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon connection failed: ${cause.message}`, { cause }) });
+      const failed = new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon connection failed: ${cause.message}`, { cause });
+      // Before the handshake answered, the request was never written, as when the daemon closed its end mid-hello.
+      finish({ err: phase === 'hello' ? unreachedDaemon(failed) : failed });
     });
 
     socket.once('close', () => {
       if (!settled) {
-        finish({ err: new InfrastructureError('SESSION_DAEMON_FAILED', 'session daemon closed the connection before answering') });
+        const closed = new InfrastructureError('SESSION_DAEMON_FAILED', 'session daemon closed the connection before answering');
+        finish({ err: phase === 'hello' ? unreachedDaemon(closed) : closed });
       }
     });
 
@@ -376,7 +397,9 @@ export function sendDaemonRequest<K extends RequestKind>(
       }
 
       if (reply.type === 'error') {
-        finish({ err: new E2EError(reply.category, reply.code, reply.message) });
+        const refused = new E2EError(reply.category, reply.code, reply.message);
+        // Refused at the handshake because it is shutting down.
+        finish({ err: phase === 'hello' && reply.code === 'SESSION_OPEN' ? unreachedDaemon(refused) : refused });
         return false;
       }
 
@@ -388,7 +411,6 @@ export function sendDaemonRequest<K extends RequestKind>(
         clearTimeout(handshakeTimer);
         phase = 'request';
         socket.write(`${JSON.stringify(request)}\n`);
-        options.onDelivered?.();
         return true;
       }
 

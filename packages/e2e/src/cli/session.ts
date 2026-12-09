@@ -6,11 +6,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { classifyError, codedMessage, ConfigurationError, E2EError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import { cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import { onBun } from '../internal/runtime.ts';
 import {
+  daemonUnreached,
   ensureDaemon,
   listAllSessions,
   listDaemonSessions,
@@ -86,8 +88,10 @@ export interface SessionServeFlags {
   readonly maxSessions?: number | undefined;
 }
 
-/** How often `open` tries again when a reused daemon was shutting down before it took the request. */
-const OPEN_ATTEMPTS = 3;
+/** How often `open` tries again when the daemon it reached went away before it took the request. */
+const OPEN_ATTEMPTS = 5;
+/** The pause before `open` asks again, so a daemon that is shutting down can release its socket. */
+const OPEN_RETRY_MS = 50;
 
 function writeJson(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -225,51 +229,51 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags, telemet
     // Refused here too, so a project with a config file never starts a daemon only to be told so.
     if (engine !== undefined) refuseEngineWithConfig(cwd, undefined, 'cli');
     const scopeInfo = resolveSessionScope(cwd, resolvedConfig);
+    // The canonical path, so a symlink to the config the daemon serves opens on it instead of claiming another config.
+    const options = scopeInfo.configPath === undefined || resolvedConfig === undefined ? checked.data : { ...checked.data, config: scopeInfo.configPath };
     const daemonOptions = {
       version,
       cwd,
       scope: scopeInfo.scope,
-      configPath: resolvedConfig ?? scopeInfo.configPath,
+      configPath: scopeInfo.configPath,
       maxSessions: flags.maxSessions,
       env: process.env,
       signal,
     };
 
+    const closeAll = `e2e session close --all${flags.config === undefined ? '' : ` --config ${flags.config}`}`;
     let reply: DaemonReplyMap['open'] | undefined;
     for (let attempt = 1; reply === undefined; attempt += 1) {
-      const { meta, reused } = await ensureDaemon(daemonOptions);
-
-      // On Bun every daemon holds one session, whatever --max-sessions asks.
-      const requestedMax = flags.maxSessions === undefined ? undefined : onBun ? 1 : flags.maxSessions;
-      if (reused && requestedMax !== undefined && requestedMax !== meta.maxSessions) {
-        throw new ConfigurationError(
-          'INVALID_ARGUMENT',
-          `--max-sessions ${flags.maxSessions} conflicts with the running session daemon (limit ${meta.maxSessions}); run e2e session close --all first`,
-        );
-      }
-      if (reused && !json) {
-        process.stderr.write(`Using running session daemon (pid ${meta.pid}, started with its initial environment).\n`);
-      }
-
-      let delivered = false;
       try {
+        const { meta, reused } = await ensureDaemon(daemonOptions);
+
+        // On Bun every daemon holds one session, whatever --max-sessions asks.
+        const requestedMax = flags.maxSessions === undefined ? undefined : onBun ? 1 : flags.maxSessions;
+        if (reused && requestedMax !== undefined && requestedMax !== meta.maxSessions) {
+          throw new ConfigurationError(
+            'INVALID_ARGUMENT',
+            `--max-sessions ${flags.maxSessions} conflicts with the running session daemon (limit ${meta.maxSessions}); run ${closeAll} first`,
+          );
+        }
+        if (reused && !json) {
+          process.stderr.write(`Using running session daemon (pid ${meta.pid}, started with its initial environment).\n`);
+        }
+
         reply = await sendDaemonRequest(
           meta,
           version,
-          { type: 'open', options: checked.data },
+          { type: 'open', options },
           {
             signal,
-            onDelivered: () => {
-              delivered = true;
-            },
             onNotice: (level, message) => {
               if (!json) process.stderr.write(`[${level}] ${message}\n`);
             },
           },
         );
       } catch (cause) {
-        // A reused daemon that began shutting down after it answered the check never saw the open; the next pass waits for it to go and starts another.
-        if (!reused || delivered || signal.aborted || attempt >= OPEN_ATTEMPTS) throw cause;
+        // A daemon that stopped before it took the open, as one whose only session failed to open does, never ran it; the next pass starts or finds another.
+        if (!daemonUnreached(cause) || signal.aborted || attempt >= OPEN_ATTEMPTS) throw cause;
+        await sleep(OPEN_RETRY_MS, undefined, { signal }).catch(() => undefined);
       }
     }
 

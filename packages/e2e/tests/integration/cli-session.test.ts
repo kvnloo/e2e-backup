@@ -42,6 +42,26 @@ export default {
 } satisfies E2EConfig;
 `;
 
+const TOOL_SECRET = 'zq9toolsecretvalue';
+
+// A project tool whose name and argument name hold a secret.
+const SECRET_TOOL_CONFIG = `import type { E2EConfig } from 'e2e';
+import { defineTool } from 'e2e/agent';
+import { web } from '@e2e-dev/web';
+import { z } from 'zod';
+
+export default {
+  targets: [{ name: 'web', engine: web(), app: { url: process.env.APP_URL! } }],
+  secrets: { toolKey: '${TOOL_SECRET}' },
+  agents: { default: { tools: {
+    lookup_${TOOL_SECRET}: defineTool(
+      { description: 'Look up one record.', inputSchema: z.object({ ${TOOL_SECRET}: z.string() }), execute: async () => 'found' },
+      { mutates: false },
+    ),
+  } } },
+} satisfies E2EConfig;
+`;
+
 interface CliResult {
   readonly status: number;
   readonly stdout: string;
@@ -151,6 +171,7 @@ beforeAll(async () => {
   project = createProject({
     'e2e.config.ts': CONFIG,
     'secret-target.config.ts': SECRET_TARGET_CONFIG,
+    'secret-tool.config.ts': SECRET_TOOL_CONFIG,
     'nested/dir/placeholder.txt': 'ok\n',
   });
 });
@@ -336,9 +357,18 @@ describe('e2e session CLI gateway', () => {
       expect(toolFailure).toHaveProperty('content');
       expect(toolFailure).not.toHaveProperty('errorCode');
 
+      // A tool the session lacks reached the session too, so it reports like a tool that failed there.
       const unknownJson = await runCli(['session', 'call', 'not_a_real_tool', '--json'], { cwd: project.dir, env });
       expect(unknownJson.status).toBe(2);
-      expect(JSON.parse(unknownJson.stdout)).toEqual({ ok: false, code: 'UNKNOWN_TOOL', category: 'configuration', message: expect.stringContaining('not_a_real_tool') });
+      expect(JSON.parse(unknownJson.stdout)).toEqual({
+        ok: false,
+        code: 'UNKNOWN_TOOL',
+        category: 'configuration',
+        message: expect.stringContaining('UNKNOWN_TOOL: tool "not_a_real_tool"'),
+        sessionId: expect.any(String),
+        tool: 'not_a_real_tool',
+        content: [{ type: 'text', text: expect.stringContaining('not_a_real_tool') }],
+      });
     } finally {
       await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
     }
@@ -375,6 +405,31 @@ describe('e2e session CLI gateway', () => {
     await runCli(['session', 'close', '--config', 'secret-target.config.ts', '--all'], { cwd: project.dir, env });
   });
 
+  it('redacts a secret in a project tool\'s name and argument names from tools --json', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+    const config = ['--config', 'secret-tool.config.ts'];
+
+    const opened = await runCli(['session', 'open', ...config, '--json'], { cwd: project.dir, env });
+    expect(opened.status, opened.stderr).toBe(0);
+    try {
+      const listed = await runCli(['session', 'tools', ...config, '--json'], { cwd: project.dir, env });
+      expect(listed.status, listed.stderr).toBe(0);
+      expect(listed.stdout).not.toContain(TOOL_SECRET);
+      const { tools } = JSON.parse(listed.stdout) as { tools: { name: string; project: boolean; inputSchema: { properties: Record<string, unknown> } }[] };
+      const lookup = tools.find((tool) => tool.project);
+      expect(lookup?.name).toBe('lookup_<secret:toolKey>');
+      expect(Object.keys(lookup?.inputSchema.properties ?? {})).toEqual(['<secret:toolKey>']);
+
+      const detail = await runCli(['session', 'tools', `lookup_${TOOL_SECRET}`, ...config, '--json'], { cwd: project.dir, env });
+      expect(detail.status, detail.stderr).toBe(0);
+      expect(detail.stdout).not.toContain(TOOL_SECRET);
+      expect(JSON.parse(detail.stdout)).toMatchObject({ tool: { name: 'lookup_<secret:toolKey>', inputSchema: { properties: { '<secret:toolKey>': { type: 'string' } } } } });
+    } finally {
+      await runCli(['session', 'close', ...config, '--all'], { cwd: project.dir, env });
+    }
+  });
+
   it('handles concurrent e2e session open calls without failing or orphaning the winning daemon', async () => {
     const sessionDir = makeSessionDir();
     const env = baseEnv(sessionDir);
@@ -399,6 +454,55 @@ describe('e2e session CLI gateway', () => {
 
     const closed = await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
     expect(closed.status, closed.stderr).toBe(0);
+  });
+
+  it('opens a valid session every time beside a concurrent open that fails, starting with no daemon', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+
+    // The failed open can empty the only daemon and stop it while the valid open is still reaching it.
+    for (let round = 0; round < 5; round += 1) {
+      const [valid, invalid] = await Promise.all([
+        runCli(['session', 'open', '--target', 'web', '--json'], { cwd: project.dir, env }),
+        runCli(['session', 'open', '--target', 'nope', '--json'], { cwd: project.dir, env }),
+      ]);
+      expect(valid.status, `round ${round}: ${valid.stdout}${valid.stderr}`).toBe(0);
+      expect(JSON.parse(valid.stdout)).toMatchObject({ ok: true, target: 'web' });
+      expect(invalid.status, `round ${round}: ${invalid.stdout}${invalid.stderr}`).toBe(2);
+      expect(JSON.parse(invalid.stdout)).toMatchObject({ ok: false, code: 'UNKNOWN_TARGET' });
+
+      const closed = await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
+      expect(closed.status, closed.stderr).toBe(0);
+      await waitForDaemonExit(sessionDir);
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('opens a config and a symlink to it on one daemon, and names --config in a --max-sessions conflict', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+    const alias = path.join(project.dir, 'alias.config.ts');
+    fs.symlinkSync(path.join(project.dir, 'e2e.config.ts'), alias);
+
+    try {
+      const first = await runCli(['session', 'open', '--config', 'e2e.config.ts', '--json'], { cwd: project.dir, env });
+      expect(first.status, first.stdout + first.stderr).toBe(0);
+      const { pid } = daemonMeta(sessionDir);
+
+      const second = await runCli(['session', 'open', '--config', 'alias.config.ts', '--json'], { cwd: project.dir, env });
+      expect(second.status, second.stdout + second.stderr).toBe(0);
+      expect(second.stdout).not.toContain('CONFIG_IN_USE');
+      expect(daemonMeta(sessionDir).pid).toBe(pid);
+
+      const conflict = await runCli(['session', 'open', '--config', 'alias.config.ts', '--max-sessions', '2', '--json'], { cwd: project.dir, env });
+      expect(conflict.status).toBe(2);
+      expect(JSON.parse(conflict.stdout)).toMatchObject({
+        code: 'INVALID_ARGUMENT',
+        message: '--max-sessions 2 conflicts with the running session daemon (limit 4); run e2e session close --all --config alias.config.ts first',
+      });
+    } finally {
+      await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
+      fs.rmSync(alias, { force: true });
+    }
   });
 
   it('never deletes the winning daemon socket or metadata when a second daemon is refused', async () => {
@@ -479,7 +583,7 @@ describe('e2e session CLI gateway', () => {
       [['open', '--bundle-id', 'com.example.app'], 'e2e session open: --bundle-id requires --engine'],
       [['open', '--path', '/settings', '--test', 'tests/a.e2e.ts'], 'e2e session open: --path cannot be combined with --test'],
       [['open', '--engine', '@e2e-dev/web', '--app', '{"url":5}'], 'e2e session open: app.url:'],
-      [['open', '--engine', '@e2e-dev/web', '--url', 'http://localhost:3000'], 'e2e session open: engine opens a session where there is no config file'],
+      [['open', '--engine', '@e2e-dev/web', '--url', 'http://localhost:3000'], 'e2e session open: --engine opens a session where there is no config file'],
       [['list', '--all', '--config', 'e2e.config.ts'], 'e2e session list: --all cannot be combined with --config'],
       [['close', '--all', '--session', 'abc'], 'e2e session close: --all cannot be combined with --session'],
     ];
@@ -488,6 +592,22 @@ describe('e2e session CLI gateway', () => {
       expect(result.status, `${args.join(' ')}\n${result.stdout}${result.stderr}`).toBe(2);
       expect(JSON.parse(result.stdout), args.join(' ')).toEqual({ ok: false, code: 'INVALID_ARGUMENT', category: 'configuration', message: expect.stringContaining(message) });
     }
+    // Commander's own usage errors print the same envelope on stdout, and nothing on stderr.
+    const usage: readonly (readonly [args: readonly string[], message: string])[] = [
+      [['open', '--max-sessions', '0'], "option '--max-sessions <n>' argument '0' is invalid"],
+      [['call'], "missing required argument 'tool'"],
+      [['call', '--bogus', 'observe'], "unknown option '--bogus'"],
+    ];
+    for (const [args, message] of usage) {
+      const result = await runCli(['session', ...args, '--json'], { cwd: project.dir, env });
+      expect(result.status, `${args.join(' ')}\n${result.stdout}${result.stderr}`).toBe(2);
+      expect(result.stderr, args.join(' ')).toBe('');
+      expect(JSON.parse(result.stdout), args.join(' ')).toEqual({ ok: false, code: 'INVALID_ARGUMENT', category: 'configuration', message: expect.stringContaining(message) });
+    }
+    const plainUsage = await runCli(['session', 'call'], { cwd: project.dir, env });
+    expect(plainUsage.status).toBe(2);
+    expect(plainUsage.stdout).toBe('');
+    expect(plainUsage.stderr).toContain("error: missing required argument 'tool'");
     const inline = await runCli(['session', 'call', 'observe', '--inline-images'], { cwd: project.dir, env });
     expect(inline.status).toBe(2);
     expect(inline.stderr).toContain('INVALID_ARGUMENT: e2e session call: --inline-images requires --json');
@@ -577,6 +697,37 @@ describe('e2e session CLI gateway', () => {
       const obs = await runCli(['session', 'call', 'observe'], { cwd: project.dir, env });
       expect(obs.status, obs.stderr).toBe(0);
       expect(obs.stdout).toContain('Current screen');
+    } finally {
+      await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
+    }
+  });
+
+  // On Windows child.kill('SIGINT') terminates the process without running its signal handlers.
+  it.skipIf(process.platform === 'win32')('cancels a wait run_code started before its first await, so close finds no call left running', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+
+    const opened = await runCli(['session', 'open', '--json'], { cwd: project.dir, env });
+    expect(opened.status, opened.stderr).toBe(0);
+
+    try {
+      const marker = path.join(sessionDir, 'wait-started');
+      // The marker is written without an await, so the wait is the code's first await.
+      const code = `process.getBuiltinModule('node:fs').writeFileSync(${JSON.stringify(marker)}, '1'); await screen.getByText("absent nowhere").waitFor({ timeout: 30000 });`;
+      const child = spawn(process.execPath, [CLI, 'session', 'call', 'run_code', '--file', 'code=-', '--json'], { cwd: project.dir, env, stdio: ['pipe', 'pipe', 'pipe'] });
+      child.stdin.end(code);
+      const exited = new Promise<number | null>((resolve) => child.once('close', resolve));
+      for (let i = 0; i < 100 && !fs.existsSync(marker); i += 1) await sleep(50);
+      expect(fs.existsSync(marker)).toBe(true);
+      child.kill('SIGINT');
+      expect(await exited).toBe(130);
+
+      const obs = await runCli(['session', 'call', 'observe'], { cwd: project.dir, env });
+      expect(obs.status, obs.stderr).toBe(0);
+
+      const closed = await runCli(['session', 'close', '--json'], { cwd: project.dir, env });
+      expect(closed.status, closed.stdout + closed.stderr).toBe(0);
+      expect(closed.stdout).not.toContain('STEP_NOT_AWAITED');
     } finally {
       await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
     }

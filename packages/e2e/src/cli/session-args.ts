@@ -99,47 +99,52 @@ export async function parseCallArgs(
     readonly readStdin: () => Promise<string>;
   },
 ): Promise<Record<string, unknown>> {
-  let stdinUsed = false;
-  let args: Record<string, unknown> = {};
-
-  if (positional !== undefined) {
-    let raw = positional;
-    if (positional === '-') {
-      stdinUsed = true;
-      raw = await io.readStdin();
-    }
-    args = parseJsonObject('tool arguments', raw, `'{"target":"n42"}'`);
-  }
-
-  for (const entry of files) {
+  // Every --file is checked before anything is read, so a mistake in one never consumes stdin first.
+  const fields = new Set<string>();
+  const sources = files.map((entry) => {
     const eq = entry.indexOf('=');
     const field = eq === -1 ? '' : entry.slice(0, eq).trim();
     const filePath = eq === -1 ? '' : entry.slice(eq + 1);
     if (field === '' || filePath === '') {
       throw new ConfigurationError('INVALID_ARGUMENT', `--file must have the form <field>=<path>, got ${JSON.stringify(entry)}`);
     }
-    if (Object.hasOwn(args, field)) {
-      throw new ConfigurationError('INVALID_ARGUMENT', `argument "${field}" was provided in both JSON args and --file`);
+    if (fields.has(field)) {
+      throw new ConfigurationError('INVALID_ARGUMENT', `argument "${field}" was provided more than once via --file`);
     }
+    fields.add(field);
+    return { field, filePath };
+  });
+  const stdinReads = (positional === '-' ? 1 : 0) + sources.filter(({ filePath }) => filePath === '-').length;
+  if (stdinReads > 1) {
+    throw new ConfigurationError('INVALID_ARGUMENT', 'stdin ("-") can only be read once per call');
+  }
+
+  let args: Record<string, unknown> = {};
+  if (positional !== undefined) {
+    const raw = positional === '-' ? await io.readStdin() : positional;
+    args = parseJsonObject('tool arguments', raw, `'{"target":"n42"}'`);
+  }
+  const both = sources.find(({ field }) => Object.hasOwn(args, field));
+  if (both !== undefined) {
+    throw new ConfigurationError('INVALID_ARGUMENT', `argument "${both.field}" was provided in both JSON args and --file`);
+  }
+
+  for (const { field, filePath } of sources) {
     if (filePath === '-') {
-      if (stdinUsed) {
-        throw new ConfigurationError('INVALID_ARGUMENT', 'stdin ("-") can only be read once per call');
-      }
-      stdinUsed = true;
       setOwn(args, field, await io.readStdin());
-    } else {
-      let contents: string;
-      try {
-        contents = io.readFile(filePath);
-      } catch (cause) {
-        throw new ConfigurationError(
-          'INVALID_ARGUMENT',
-          `could not read --file ${field}=${filePath}: ${cause instanceof Error ? cause.message : String(cause)}`,
-          { cause },
-        );
-      }
-      setOwn(args, field, contents);
+      continue;
     }
+    let contents: string;
+    try {
+      contents = io.readFile(filePath);
+    } catch (cause) {
+      throw new ConfigurationError(
+        'INVALID_ARGUMENT',
+        `could not read --file ${field}=${filePath}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        { cause },
+      );
+    }
+    setOwn(args, field, contents);
   }
 
   return args;

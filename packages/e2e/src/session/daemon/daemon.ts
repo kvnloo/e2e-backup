@@ -13,10 +13,12 @@ import { processSecrets, redactError } from '@e2e-dev/core/lib/run/secrecy';
 import { claimSocket, isSocketListening, parseLine, readSocketLines } from '../../internal/local-socket.ts';
 import { onBun } from '../../internal/runtime.ts';
 import { SESSION_BOUNDS } from '../../session-tools/bounds.ts';
-import { redactJsonValue } from '../../session-tools/tools.ts';
+import type { ToolContract } from '../../session-tools/tool-contract.ts';
+import { errorResult, redactJsonValue, redactToolContract } from '../../session-tools/tools.ts';
 import { liveSessionEvent } from '../../telemetry/events.ts';
 import type { Telemetry } from '../../telemetry/telemetry.ts';
 import type { SessionHost } from '../host.ts';
+import type { CallResultWithMeta } from '../info.ts';
 import { redirectProcessOutput, SessionOutput } from '../output.ts';
 import { createProjectSessionHost, guardSessionProcess, readProjectTelemetry } from '../process.ts';
 import { daemonSocketPath, generateDaemonToken, readDaemonMeta, sessionAddress, writeDaemonMeta, type DaemonMeta } from './socket.ts';
@@ -155,14 +157,26 @@ async function dispatchDaemonRequest(
         scope: state.options.scope,
         sessions: state.host.list(),
       };
-    case 'tools':
+    case 'tools': {
+      const catalog = await state.host.catalog(request.session, request.tool);
+      // The reply's own pass redacts strings only; the names a tool's schema declares are object keys.
+      const named = (contract: ToolContract): ToolContract => redactToolContract(contract, redactError);
       return {
         type: 'catalog',
         requestId: request.requestId,
-        catalog: await state.host.catalog(request.session, request.tool),
+        catalog: catalog.kind === 'list' ? { ...catalog, tools: catalog.tools.map(named) } : { ...catalog, tool: named(catalog.tool) },
       };
+    }
     case 'call': {
-      const called = await state.host.call(request.session, request.tool, request.args, { signal });
+      // Resolved first: what fails after it reached a live session, so it reports as a failed tool call does, with the session and the tool's output.
+      const sessionId = state.host.sessionId(request.session);
+      let called: CallResultWithMeta;
+      try {
+        called = await state.host.call(sessionId, request.tool, request.args, { signal });
+      } catch (cause) {
+        const { code, category } = classifyError(cause);
+        called = { sessionId, result: errorResult(cause), errorCode: code, errorCategory: category };
+      }
       // A directory whose path holds a secret is left out, so the client saves images to its private fallback instead of printing the path.
       const outputDir = called.outputDir !== undefined && redactError(called.outputDir) === called.outputDir ? called.outputDir : undefined;
       return {
@@ -332,7 +346,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
         await writeReply(client, errorReply(
           new ConfigurationError(
             'SESSION_DAEMON_MISMATCH',
-            `running session daemon is e2e ${options.version}, while this CLI is ${clientVersion}; run e2e session close --all before opening or driving sessions`,
+            `running session daemon is e2e ${options.version}, while this CLI is ${clientVersion}; run e2e session close --all${options.configPath === undefined ? '' : ` --config ${options.configPath}`} before opening or driving sessions`,
           ),
           request.requestId,
         ));

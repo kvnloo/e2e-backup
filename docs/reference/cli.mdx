@@ -70,6 +70,7 @@ $ npx e2e --version
 | [`e2e models`](#e2e-models) | Lists a stored login's models |
 | [`e2e guide`](#e2e-guide) | Prints the agent skill |
 | [`e2e mcp`](#e2e-mcp) | Serves live sessions over MCP |
+| [`e2e session`](#e2e-session) | Drives live sessions from the CLI |
 | [`e2e run`](#e2e-run) | Runs the tests |
 | [`e2e explore`](#e2e-explore) | Explores the app toward a goal |
 | [`e2e list`](#e2e-list) | Prints the tests a run selects |
@@ -709,7 +710,7 @@ tools and the session rules.
 
 Drives a live app session from the CLI without starting an MCP server. Available from `e2e` 0.27.0.
 
-The first `open` boots a detached background daemon for the project config (or the current directory when there is no config) listening on a user-private Unix socket or Windows named pipe. Subsequent `list`, `tools`, `call`, and `close` commands talk to that daemon, authenticated with a bearer token the daemon writes to its metadata in the user-private session directory. The daemon exits automatically once no sessions, in-flight requests, or client connections remain, and closes a session nobody has used for 30 minutes.
+The first `open` boots a detached background daemon for the project config (or the current directory when there is no config) listening on a user-private Unix socket or Windows named pipe. Subsequent `list`, `tools`, `call`, and `close` commands talk to that daemon, authenticated with a bearer token the daemon writes to its metadata in the user-private session directory. The daemon exits automatically once no sessions, in-flight requests, or client connections remain, and closes a standalone session nobody has used for 30 minutes.
 
 <CodeGroup>
 ```bash npm
@@ -750,7 +751,7 @@ bunx e2e session close [--session <id>] [--all]
 
 The daemon keeps the environment of the `open` that started it, so variables you export later reach it only after `e2e session close --all` stops it. `--max-sessions` sets the daemon's limit when that `open` starts it; an `open` with a different `--max-sessions` while it runs fails with `INVALID_ARGUMENT`. `open` refuses flags that can't go together before it starts a daemon: `--attach` with any other target flag, `--engine` with `--config`, `--target`, or `--test`, `--app`, `--url`, `--bundle-id`, or `--app-path` without `--engine`, and `--path` with `--test`. `E2E_SESSION_DIR` moves the daemon's sockets, metadata, and logs out of the default user-private temp directory.
 
-With `--json`, every subcommand prints one JSON object with `ok`. A failure, from the command or from the tool a `call` ran, is `{ "ok": false, "code", "category", "message" }`, and a failed `call` adds `sessionId`, `tool`, and `content`. `tools --json` prints `{ ok, sessionId, target, tools }`, or `{ ok, sessionId, target, tool }` for one tool, where each tool has `name`, `description`, `signature`, `readOnly`, `project`, and `inputSchema`. `close --json` prints `closed: false` when no session was open.
+With `--json`, every subcommand prints one JSON object with `ok`, on stdout. A failure, from the command, from its flags, or from the tool a `call` ran, is `{ "ok": false, "code", "category", "message" }`; a flag or argument the command rejects is `INVALID_ARGUMENT`. A `call` that failed once it reached an open session, its tool failing or not in the session's catalog, adds `sessionId`, `tool`, and `content`. `tools --json` prints `{ ok, sessionId, target, tools }`, or `{ ok, sessionId, target, tool }` for one tool, where each tool has `name`, `description`, `signature`, `readOnly`, `project`, and `inputSchema`. `close --json` prints `closed: false` when no session was open.
 
 A `SIGINT` during an in-flight `call` cancels only that call and exits `130`, leaving the session open. Tool action failures exit `1`; configuration, validation, or missing-session errors exit `2`; daemon or engine infrastructure failures exit `3`.
 

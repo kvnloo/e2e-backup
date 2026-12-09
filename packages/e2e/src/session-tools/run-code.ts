@@ -182,25 +182,25 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const deadline = setTimeout(() => stop.abort(), PROGRAM_TIMEOUT_MS);
   try {
     const body = compile(args.code, Object.keys(scope));
-    const call = asRunCodeCall(
-      (cause) => {
-        stray.push({ cause });
-        strayed(cause);
-      },
-      () => body(scope),
-    );
-    end = call.end;
-    // The code is left behind at a cancel, the timeout, or a stray error: it may never settle.
-    const run = (): Promise<unknown> => {
-      const result = Promise.race([call.result, firstStray]);
-      return signal === undefined ? result : withAbort(result, signal, cancelledError);
-    };
     const timedOut = (): Error => {
       stop.abort();
       return new TestError('ACTION_FAILED', `run_code: the code did not finish within ${String(PROGRAM_TIMEOUT_MS)} ms`);
     };
     // The cap ends with the race, so the session's budget is its own again whatever the code does.
-    value = await attempt.budget.capped(PROGRAM_TIMEOUT_MS, () => withTimeout(run(), PROGRAM_TIMEOUT_MS, timedOut), cut);
+    value = await attempt.budget.capped(PROGRAM_TIMEOUT_MS, () => {
+      // Started inside the cap: the code's first call on the app runs before its first await, and must follow the cancel too.
+      const call = asRunCodeCall(
+        (cause) => {
+          stray.push({ cause });
+          strayed(cause);
+        },
+        () => body(scope),
+      );
+      end = call.end;
+      // The code is left behind at a cancel, the timeout, or a stray error: it may never settle.
+      const result = Promise.race([call.result, firstStray]);
+      return withTimeout(signal === undefined ? result : withAbort(result, signal, cancelledError), PROGRAM_TIMEOUT_MS, timedOut);
+    }, cut);
   } catch (cause) {
     thrown = { cause };
     if (stray.length > 0 && stray[0]?.cause === cause) stop.abort();

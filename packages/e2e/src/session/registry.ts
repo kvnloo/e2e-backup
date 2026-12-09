@@ -218,7 +218,7 @@ export class SessionRegistry<S extends NamedSession> {
     );
     return new ConfigurationError(
       'SESSION_OPEN',
-      `no session slot is free (${this.hints.maxSessionsFlag(this.limit)}): ${slots.join(', ')}; ${this.hints.closeName} one first`,
+      `no session slot is free (${this.hints.maxSessionsFlag(this.limit)}): ${slots.join(', ')}; ${this.hints.closeOneFirst}`,
     );
   }
 

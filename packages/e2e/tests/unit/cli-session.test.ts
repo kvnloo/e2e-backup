@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,10 +13,11 @@ import {
   saveImagePart,
 } from '../../src/cli/session-args.ts';
 import { sessionHints } from '../../src/session-tools/surface.ts';
-import { redactJsonValue, unavailableSessionTool } from '../../src/session-tools/tools.ts';
+import { redactJsonValue, redactToolContract, unavailableSessionTool } from '../../src/session-tools/tools.ts';
 import {
   ensureSessionDir,
   findDaemonBySession,
+  isPidAlive,
   pruneStaleMeta,
   readDaemonMeta,
   resolveSessionScope,
@@ -25,6 +27,13 @@ import {
 import { ClientHello, DaemonReply, DaemonRequest, SESSION_PROTOCOL } from '../../src/session/daemon/wire.ts';
 
 const temps: string[] = [];
+
+/** The pid of a process that has exited. */
+function deadPid(): number {
+  const { pid } = spawnSync(process.execPath, ['-e', '']);
+  if (pid === undefined) throw new Error('could not start a process');
+  return pid;
+}
 
 function makeTemp(prefix: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -100,6 +109,20 @@ describe('parseCallArgs', () => {
     await expect(parseCallArgs(undefined, ['noequals'], noopIo)).rejects.toThrow(/<field>=<path>/);
     await expect(parseCallArgs('{"code":"x"}', ['code=a.js'], noopIo)).rejects.toThrow(/both JSON args and --file/);
     await expect(parseCallArgs('-', ['code=-'], noopIo)).rejects.toThrow(/only be read once/);
+  });
+
+  it('refuses a second stdin read before reading stdin, and names a field --file gave twice', async () => {
+    let reads = 0;
+    const counting = {
+      readFile: noopIo.readFile,
+      readStdin: async () => {
+        reads += 1;
+        return 'not json';
+      },
+    };
+    await expect(parseCallArgs('-', ['code=-'], counting)).rejects.toThrow('stdin ("-") can only be read once per call');
+    expect(reads).toBe(0);
+    await expect(parseCallArgs(undefined, ['code=a.js', 'code=b.js'], noopIo)).rejects.toThrow('argument "code" was provided more than once via --file');
   });
 
   it('keeps a --file __proto__ field as an own property, as JSON args do', async () => {
@@ -265,7 +288,7 @@ describe('wire schemas & socket metadata', () => {
 
     const meta: DaemonMeta = {
       id: 'abcd1234',
-      pid: process.pid,
+      pid: deadPid(),
       version: '0.26.0',
       socket: path.join(dir, 'abcd1234.sock'),
       token: 'tok',
@@ -294,8 +317,16 @@ describe('wire schemas & socket metadata', () => {
     expect(readDaemonMeta(metaPath)).toEqual(meta);
     expect(fs.existsSync(lockPath)).toBe(true);
     fs.rmSync(lockPath);
+    // A daemon whose process is alive keeps its metadata: it may be busy, or stopped in a debugger.
+    const alive = { ...meta, pid: process.pid };
+    writeDaemonMeta(metaPath, alive);
+    pruneStaleMeta(metaPath, lockPath, alive);
+    expect(readDaemonMeta(metaPath)).toEqual(alive);
+    writeDaemonMeta(metaPath, meta);
+    fs.writeFileSync(meta.log, 'crashed\n');
     pruneStaleMeta(metaPath, lockPath, { pid: meta.pid, startedAt: meta.startedAt });
     expect(readDaemonMeta(metaPath)).toBeUndefined();
+    expect(fs.existsSync(meta.log)).toBe(false);
     expect(fs.existsSync(lockPath)).toBe(false);
 
     if (process.platform !== 'win32') {
@@ -304,6 +335,59 @@ describe('wire schemas & socket metadata', () => {
       fs.chmodSync(insecure, 0o755);
       expect(() => ensureSessionDir({ E2E_SESSION_DIR: insecure })).toThrow(/mode 0700/);
     }
+  });
+
+  it('refuses a session directory path a file stands in, as a policy error', () => {
+    const base = makeTemp('e2e-cli-file-');
+    const file = path.join(base, 'file');
+    fs.writeFileSync(file, '');
+    for (const dir of [file, path.join(file, 'sessions')]) {
+      let thrown: unknown;
+      try {
+        ensureSessionDir({ E2E_SESSION_DIR: dir });
+      } catch (cause) {
+        thrown = cause;
+      }
+      expect(classifyError(thrown)).toMatchObject({ code: 'POLICY_DENIED', category: 'configuration' });
+    }
+  });
+
+  it('tells a live process from a dead one', () => {
+    expect(isPidAlive(process.pid)).toBe(true);
+    expect(isPidAlive(deadPid())).toBe(false);
+  });
+
+  it('redacts a tool contract\'s name and the argument names its schema declares, leaving schema keywords alone', () => {
+    const redact = (text: string): string => text.replaceAll('hunter2', '<secret:key>');
+    const contract = redactToolContract(
+      {
+        name: 'lookup_hunter2',
+        description: 'Looks up hunter2.',
+        signature: 'lookup_hunter2 {hunter2}',
+        readOnly: true,
+        project: true,
+        inputSchema: {
+          type: 'object',
+          properties: { hunter2: { type: 'string', description: 'the hunter2 value' }, properties: { $ref: '#/$defs/hunter2' } },
+          required: ['hunter2'],
+          $defs: { hunter2: { type: 'string' } },
+        },
+      },
+      redact,
+    );
+    expect(contract).toEqual({
+      name: 'lookup_<secret:key>',
+      description: 'Looks up <secret:key>.',
+      signature: 'lookup_<secret:key> {<secret:key>}',
+      readOnly: true,
+      project: true,
+      inputSchema: {
+        type: 'object',
+        properties: { '<secret:key>': { type: 'string', description: 'the <secret:key> value' }, properties: { $ref: '#/$defs/<secret:key>' } },
+        required: ['<secret:key>'],
+        $defs: { '<secret:key>': { type: 'string' } },
+      },
+    });
   });
 
   it.skipIf(process.platform === 'win32')('gives a symlinked config and its target one daemon scope', () => {

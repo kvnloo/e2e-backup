@@ -23,7 +23,13 @@ export function isLockFresh(lockPath: string): boolean {
  * real directory owned by the current user with no group/other permissions.
  */
 export function ensurePrivateDir(dir: string): string {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  try {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  } catch (cause) {
+    const code = (cause as NodeJS.ErrnoException).code;
+    if (code !== 'EEXIST' && code !== 'ENOTDIR') throw cause;
+    throw new ConfigurationError('POLICY_DENIED', `${dir} must be a directory, and a file is in the way; remove it or choose another path and run again`, { cause });
+  }
   const uid = process.getuid?.();
   if (uid !== undefined) {
     const stat = fs.lstatSync(dir);

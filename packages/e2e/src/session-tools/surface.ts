@@ -29,6 +29,10 @@ export interface SessionHints {
   readonly closeWhenDone: string;
   readonly detachHint: string;
   readonly closeSessionFirst: (id: string) => string;
+  /** What to do when every session slot is taken. */
+  readonly closeOneFirst: string;
+  /** Why `engine` is refused where `found` is a config file, and what to pass instead. */
+  readonly engineWithConfig: (found: string) => string;
   readonly missingConfigHint: string;
   readonly rerunTest: (test: string) => string;
   readonly sessionInstruction: string;
@@ -55,6 +59,9 @@ const MCP_HINTS: SessionHints = {
   closeWhenDone: 'Call close_session when you are done.',
   detachHint: 'Use close_session to detach. The test stays held until you press Enter in its terminal or run npx e2e run --step next.',
   closeSessionFirst: (id) => `close_session ${id} first`,
+  closeOneFirst: 'close_session one first',
+  engineWithConfig: (found) =>
+    `engine opens a session where there is no config file, and ${found} exists; leave engine out to open one of its targets, and pass path to open on one page of its app`,
   missingConfigHint:
     'pass engine to open_session to open a session without one: {engine: "@e2e-dev/web", app: {url: "<app URL>"}}, or {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "<app>"}}',
   rerunTest: (test) => `close_session, then open_session {test: "${test}"}`,
@@ -82,6 +89,9 @@ const CLI_HINTS: SessionHints = {
   closeWhenDone: 'Run e2e session close when you are done.',
   detachHint: 'Use e2e session close to detach. The test stays held until you press Enter in its terminal or run npx e2e run --step next.',
   closeSessionFirst: (id) => `e2e session close --session ${id} first`,
+  closeOneFirst: 'run e2e session close --session <id> first',
+  engineWithConfig: (found) =>
+    `--engine opens a session where there is no config file, and ${found} exists; leave --engine out to open one of its targets, and pass --path to open on one page of its app`,
   missingConfigHint:
     'pass --engine to e2e session open to open a session without one: --engine @e2e-dev/web --url <app URL>, or --engine \'{"package":"@e2e-dev/mobile","options":{"platform":"ios"}}\' --bundle-id <app>',
   rerunTest: (test) => `e2e session close, then e2e session open --test ${JSON.stringify(test)}`,

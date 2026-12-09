@@ -21,6 +21,18 @@ function collectFile(value: string, previous: string[] = []): string[] {
   return [...previous, value];
 }
 
+/** Whether the command line asks for `--json`, read raw: a usage error can stop commander before it reaches the flag. */
+function wantsJson(argv: readonly string[]): boolean {
+  const end = argv.indexOf('--');
+  return (end === -1 ? argv : argv.slice(0, end)).includes('--json');
+}
+
+/** Prints commander's usage error as the failure envelope every `e2e session --json` failure prints. */
+function writeUsageError(diagnostic: string): void {
+  const message = diagnostic.trim().replace(/^error: /, '');
+  process.stdout.write(`${JSON.stringify({ ok: false, code: 'INVALID_ARGUMENT', category: 'configuration', message }, null, 2)}\n`);
+}
+
 /** Registers `e2e session` and its subcommands (`open`, `list`, `tools`, `call`, `close`) on `program`. */
 export function registerSessionCommand(
   program: Command,
@@ -52,6 +64,14 @@ export function registerSessionCommand(
         docsLine('/reference/cli#e2e-session'),
       ].join('\n'),
     );
+  // Set before the subcommands are added, so each one inherits it.
+  if (wantsJson(process.argv)) {
+    sessionCommand.configureOutput({
+      outputError: writeUsageError,
+      // Drops the usage hint commander adds on stderr after the error.
+      writeErr: () => undefined,
+    });
+  }
 
   sessionCommand
     .command('open')
