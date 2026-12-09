@@ -252,9 +252,11 @@ class EngineServer {
         this.#handles.delete(handleId);
         this.#forget(handleId);
       }
+      const startedMs = Date.now();
       const { reuseSignal: _reuse, ...handleOptions } = options;
       await Promise.allSettled(owned.map(([, { handle }]) => attempt(() => handle.dispose(handleOptions))));
-      await served?.worker.dispose(options);
+      const remaining = options.timeoutMs === undefined ? {} : { timeoutMs: Math.max(0, options.timeoutMs - (Date.now() - startedMs)) };
+      await served?.worker.dispose({ ...options, ...remaining });
       return null;
     }));
     on<WireDispose & { readonly handle: string }>(LIFECYCLE_METHODS.handleDispose, (params) => this.#disposing(params, async (options) => {

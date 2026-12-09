@@ -317,6 +317,7 @@ describe('engine protocol lifecycle', () => {
         open: async () => ({
           dispose: async ({ timeoutMs }) => {
             budgets.push(timeoutMs);
+            await new Promise((resolve) => setTimeout(resolve, 40));
             order.push('handle');
           },
         }),
@@ -332,7 +333,10 @@ describe('engine protocol lifecycle', () => {
     await worker.open({ signal: new AbortController().signal, onEvent: () => {} });
     await worker.dispose({ signal: new AbortController().signal, timeoutMs: 5_000 });
     expect(order).toEqual(['handle', 'handle', 'worker']);
-    expect(budgets).toEqual([5_000, 5_000, 5_000]);
+    expect(budgets[0]).toBe(5_000);
+    expect(budgets[1]).toBe(5_000);
+    expect(budgets[2]).toBeLessThan(5_000);
+    expect(budgets[2]).toBeGreaterThan(0);
   });
 
   it('bounds worker/open by its signal, and disposes the handle a server still opens after', async () => {

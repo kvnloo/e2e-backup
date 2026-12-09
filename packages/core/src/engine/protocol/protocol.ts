@@ -280,8 +280,28 @@ export interface WireScreenshot {
   readonly mediaType: 'image/png';
 }
 
-/** Standard padded base64. Node decodes anything, skipping what is not base64, so malformed data would read as other bytes. */
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+/** Standard padded base64 check without regex backtracking on multi-megabyte payloads. */
+function isBase64(text: string): boolean {
+  const { length } = text;
+  if (length === 0) return true;
+  if (length % 4 !== 0) return false;
+  let end = length;
+  if (text.charCodeAt(end - 1) === 61) {
+    end -= 1;
+    if (text.charCodeAt(end - 1) === 61) end -= 1;
+  }
+  for (let index = 0; index < end; index += 1) {
+    const code = text.charCodeAt(index);
+    const valid =
+      (code >= 65 && code <= 90) ||
+      (code >= 97 && code <= 122) ||
+      (code >= 48 && code <= 57) ||
+      code === 43 ||
+      code === 47;
+    if (!valid) return false;
+  }
+  return true;
+}
 
 /** Bytes as base64. */
 export function encodeBytes(bytes: Uint8Array): string {
@@ -290,7 +310,7 @@ export function encodeBytes(bytes: Uint8Array): string {
 
 /** Base64 as bytes; anything else fails with `ENGINE_FAILURE`. */
 export function decodeBytes(base64: string): Uint8Array {
-  if (!BASE64.test(base64)) throw new EngineError('ENGINE_FAILURE', 'engine protocol bytes are not base64', { retryable: false });
+  if (!isBase64(base64)) throw new EngineError('ENGINE_FAILURE', 'engine protocol bytes are not base64', { retryable: false });
   return new Uint8Array(Buffer.from(base64, 'base64'));
 }
 

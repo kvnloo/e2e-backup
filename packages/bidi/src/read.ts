@@ -274,7 +274,7 @@ function framesAlong(expression: LocatorExpression): readonly string[] {
       return framesAlong(expression.source);
     case 'custom': {
       const node = bidiNode(expression);
-      return node.kind === 'selector' ? [] : [node.selector, ...framesAlong(node.source)];
+      return node.kind === 'selector' ? (node.scope === undefined ? [] : framesAlong(node.scope)) : [node.selector, ...framesAlong(node.source)];
     }
   }
 }

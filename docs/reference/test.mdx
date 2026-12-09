@@ -1060,7 +1060,7 @@ destructuring their first parameter: `async ({ app, screen }) => {}`. A
 
 | Throws | When |
 | --- | --- |
-| `COLLECTION_ERROR` | A `beforeAll` or `afterAll` hook, or a worker fixture, names a fixture that isn't on any target in the config. No test runs. |
+| `COLLECTION_ERROR` | A `beforeAll` or `afterAll` hook, or a worker fixture, names a test fixture (such as `app`, `screen`, `context`, or an engine member) or a fixture that isn't on any target in the config. No test runs. |
 | `UNSUPPORTED_CAPABILITY` | A test body, a `beforeEach` or `afterEach` hook, or a test fixture names a fixture that is neither a built-in, nor one of [your own](#your-own-fixtures), nor a `context` member of the target's engine. Only the engine knows its members, so this fails the test when its attempt starts, before any fixture is set up. |
 | `COLLECTION_ERROR` | A test body, a hook, or a fixture function takes the whole object (`async (fixtures) => {}`), a rest property (`{ app, ...rest }`), or a computed property, or is a bound function (`fn.bind()`), whose parameters cannot be read. |
 

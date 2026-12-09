@@ -1,5 +1,6 @@
 /** Fixtures set up on demand: what a test, its hooks, and their fixtures name, the `auto` ones, and the rules that fail at collection. */
 
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
@@ -330,23 +331,36 @@ export const test = base.extend<{ gadget: unknown; workspace: string }, { databa
   it.each([
     [
       'a test.for body that names a fixture the target does not have',
-      `${IMPORT}test.for([[1, 2]])('pair %#', async ([a, b], { workspce }: { workspce: unknown }) => void [a, b, workspce]);\n`,
+      `${IMPORT}test.for([[1, 2]])('pair %#', async ([a, b], { workspace, workspce }: { workspace: string; workspce: unknown }) => void [a, b, workspace, workspce]);\n`,
       'test "pair 0" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace; did you mean "workspace"?',
     ],
     [
       'an unknown fixture name',
-      `${IMPORT}test('typo', async ({ workspce }: { workspce: unknown }) => void workspce);\n`,
+      `${IMPORT}test('typo', async ({ workspace, workspce }: { workspace: string; workspce: unknown }) => void [workspace, workspce]);\n`,
       'test "typo" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace; did you mean "workspace"?',
     ],
     [
       "another runner's fixture",
-      `${IMPORT}test.afterEach(async ({ page }: { page: unknown }) => void page);\ntest('ported', () => {});\n`,
+      `${IMPORT}test.afterEach(async ({ workspace, page }: { workspace: string; page: unknown }) => void [workspace, page]);\ntest('ported', () => {});\n`,
       'afterEach hook names "page": target "fake" has no "page" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace; there is no Playwright page: open the app with app.open() and find elements through screen; what only a browser does is on context, as the engine adds it',
     ],
   ])('%s fails the test before any fixture is set up', async (_, source, message) => {
-    const { errors, results } = await collect({ 'tests/a.e2e.ts': source });
-    expect(errors).toEqual([]);
-    expect(results.map((result) => result.attempts[0]?.error)).toEqual([expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message })]);
+    hookLog('unknown-fixture');
+    const logPath = process.env['HOOK_LOG']!;
+    const fake = createFakeEngine({ gadget: true });
+    const support = `import { test as base } from 'e2e';\nimport { log } from './log.ts';\nexport const use = async ({}: object, use: (value: string) => Promise<void>) => { await use('value'); };\nexport const test = base.extend<{ gadget: unknown; workspace: string }, { database: string }>({\n  workspace: async ({}, use) => { log('setup:workspace'); await use('value'); },\n  database: [async ({}, use) => { log('setup:database'); await use('value'); }, { scope: 'worker' }],\n});\n`;
+    const { outcome, project } = await runProject(
+      { 'tests/log.ts': LOG_MODULE, 'tests/support.ts': support, 'tests/a.e2e.ts': source },
+      { config: engineConfig(fake.engine) },
+    );
+    try {
+      assertValidReport(outcome.report);
+      expect(outcome.report.run.errors).toEqual([]);
+      expect(outcome.results.map((result) => result.attempts[0]?.error)).toEqual([expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message })]);
+      expect(existsSync(logPath)).toBe(false);
+    } finally {
+      project.cleanup();
+    }
   }, 120_000);
 
   it('a fixture function, a cycle, and a worker fixture that names a test fixture, at the extend() call in the module that declares them', async () => {
