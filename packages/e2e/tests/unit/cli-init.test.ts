@@ -765,6 +765,15 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(output()).toContain('package.json pins e2e@0.26.0, which predates createTest()');
   });
 
+  it('allows init when package.json already declares ^0.27.0 even if node_modules still holds an older e2e', async () => {
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'stale-app', type: 'module', devDependencies: { e2e: '^0.27.0' } }));
+    mkdirSync(path.join(dir, 'node_modules', 'e2e'), { recursive: true });
+    writeFileSync(path.join(dir, 'node_modules', 'e2e', 'package.json'), JSON.stringify({ name: 'e2e', version: '0.26.0' }));
+    expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 0 });
+    expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(true);
+    expect(existsSync(path.join(dir, 'tests', 'fixtures.ts'))).toBe(true);
+  });
+
   it.each([
     { endpoint: ' https://llm.example/v1 ', written: 'https://llm.example/v1' },
     { endpoint: undefined, written: 'http://127.0.0.1:11434/v1' },

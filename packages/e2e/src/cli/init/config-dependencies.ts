@@ -108,14 +108,18 @@ const CREATE_TEST_SINCE = parseVersion('0.27.0')!;
 export function incompatiblePinnedRunner(cwd: string, manifest: PackageManifest): string | undefined {
   const declared = declaredSpec(manifest, 'e2e');
   if (declared === undefined) return undefined;
-  const running = parseVersion(RUNNER_VERSION);
-  const installed = installedPackage(cwd, 'e2e')?.version;
-  const parsedInstalled = installed === undefined ? undefined : parseVersion(installed);
-  if (parsedInstalled !== undefined && compareVersions(parsedInstalled, CREATE_TEST_SINCE) < 0 && installed !== RUNNER_VERSION) {
-    return installed;
-  }
   const acceptsMin = specAccepts(declared, CREATE_TEST_SINCE);
-  if (acceptsMin !== false) return undefined;
+  if (acceptsMin === true) return undefined;
+  if (acceptsMin === undefined) {
+    // Non-semver specs (workspace:*, latest, file:...) fall back to the installed copy.
+    const installed = installedPackage(cwd, 'e2e')?.version;
+    const parsedInstalled = installed === undefined ? undefined : parseVersion(installed);
+    if (parsedInstalled !== undefined && compareVersions(parsedInstalled, CREATE_TEST_SINCE) < 0 && installed !== RUNNER_VERSION) {
+      return installed;
+    }
+    return undefined;
+  }
+  const running = parseVersion(RUNNER_VERSION);
   if (running !== undefined && specAccepts(declared, running) === true) return undefined;
   // Only reject ranges that are strictly below 0.27.0 (keep pins like `1.2.3` or `>=1.0.0`).
   const versions = [...declared.matchAll(/\b(\d+)\.(\d+)(?:\.\d+)?\b/gu)];

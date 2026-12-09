@@ -491,7 +491,7 @@ export const test = base.extend<MobileFixtures>(); // types only
 
 Available from `e2e` 0.27.0.
 
-Returns the same runtime `test` as `e2e`, typed with the test and worker
+Returns a `test` function tied to `config`, typed with the test and worker
 fixtures of every target and [`services`](/reference/config#services) entry in
 `config`.
 
@@ -509,10 +509,10 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
   `as const satisfies E2EConfig` so the target types stay inferred.
 - Chain `.extend(...)` on the returned `test` to add custom fixtures on top of
   the inferred engine and service fixtures.
-- Ties the fixture module to the config passed to `createTest(config)`: at
-  runtime it returns `e2e`'s `test` when `config` is the active run's config,
-  and throws `COLLECTION_ERROR` naming both files if the suite is collected
-  under a different `--config` file.
+- Ties the fixture module to the config passed to `createTest(config)`:
+  collecting tests or hooks created from it under a different `--config` file
+  throws `COLLECTION_ERROR` (naming both config files when the passed config
+  uses `defineConfig`).
 - `e2e init` generates `tests/fixtures.ts` beside a new config and imports
   `test` from `./fixtures.js` in the scaffolded example tests.
 

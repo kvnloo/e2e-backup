@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createTest, defineConfig, test as baseTest } from '../../src/index.ts';
+import { createTest, defineConfig } from '../../src/index.ts';
 import { defineEngine } from '../../src/engine/index.ts';
 import { linkPackageModules, linkWorkspacePackages } from '../helpers/link-workspace.ts';
 
@@ -50,10 +50,15 @@ afterEach(() => {
 });
 
 describe('createTest', () => {
-  it('returns the same runtime test function as e2e', () => {
+  it('returns a test API tied to the config with chaining helpers', () => {
     const engine = defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' });
     const config = defineConfig({ targets: [{ name: 'local', engine }] });
-    expect(createTest(config)).toBe(baseTest);
+    const created = createTest(config);
+    expect(typeof created).toBe('function');
+    expect(typeof created.describe).toBe('function');
+    expect(typeof created.beforeEach).toBe('function');
+    expect(typeof created.extend).toBe('function');
+    expect(typeof created.extend({ label: async ({}, use) => { await use('ok'); } })).toBe('function');
   });
 
   it.each([1, 2])(
@@ -242,6 +247,65 @@ test(\`collects \${targetName}\`, () => {});
     const collected2 = await collect(resolved2, [], 'watch-test-2');
     expect(resolved2.targets[0]!.name).toBe('second');
     expect(collected2.tests.map((entry) => entry.title)).toEqual(['collects second']);
+  });
+
+  it('re-checks the active config across repeated in-process collections when tests/fixtures.ts is cached', async () => {
+    linkWorkspacePackages(dir, 'e2e', 'core');
+    const makeConfig = (name: string) => `import { defineConfig } from 'e2e';
+import { defineEngine } from 'e2e/engine';
+
+export default defineConfig({
+  targets: [{
+    name: ${JSON.stringify(name)},
+    engine: defineEngine({ name: ${JSON.stringify(name)}, version: '1.0.0', spiVersion: 1, platform: 'test' }),
+  }],
+});
+`;
+    write({
+      'package.json': JSON.stringify({ type: 'module' }),
+      'e2e.config.ts': makeConfig('primary'),
+      'e2e.other.config.ts': makeConfig('other'),
+      'tests/fixtures.ts': `import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config).extend({
+  label: async ({}, use) => {
+    await use('cached');
+  },
+});
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
+`,
+      'tests/example.e2e.ts': `import { test } from './fixtures.js';
+
+test('collects from cached fixture', async ({ label }) => {
+  void label;
+});
+`,
+    });
+
+    const primaryPath = path.join(dir, 'e2e.config.ts');
+    const otherPath = path.join(dir, 'e2e.other.config.ts');
+
+    const raw1 = await loadConfigModule(primaryPath);
+    const resolved1 = resolveConfig(raw1, { projectRoot: dir, configPath: primaryPath, env: {} });
+    setSecretRegistry(resolved1);
+    const collected1 = await collect(resolved1, []);
+    expect(collected1.tests.map((entry) => entry.title)).toEqual(['collects from cached fixture']);
+
+    // Re-collecting the same config file in-process (without a fresh graph) succeeds.
+    const raw1Again = await loadConfigModule(primaryPath);
+    const resolved1Again = resolveConfig(raw1Again, { projectRoot: dir, configPath: primaryPath, env: {} });
+    setSecretRegistry(resolved1Again);
+    const collected1Again = await collect(resolved1Again, []);
+    expect(collected1Again.tests.map((entry) => entry.title)).toEqual(['collects from cached fixture']);
+
+    // Collecting under a different config file in the same process rejects the cached fixture.
+    const rawOther = await loadConfigModule(otherPath);
+    const resolvedOther = resolveConfig(rawOther, { projectRoot: dir, configPath: otherPath, env: {} });
+    setSecretRegistry(resolvedOther);
+    await expect(collect(resolvedOther, [])).rejects.toThrow(
+      /createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/,
+    );
   });
 
   it.each([
