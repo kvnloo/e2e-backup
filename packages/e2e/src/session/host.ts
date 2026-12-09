@@ -55,8 +55,6 @@ const SESSION_IDLE_MS = 30 * 60 * 1000;
 const CLOSE_GRACE_MS = 60 * 1000;
 /** What a close says when no session was open. */
 const NOTHING_OPEN = 'No session is open.';
-/** Where an agent reads how to write a test, said in the server's instructions and every session's opening. */
-export const READ_WRITING_GUIDE = sessionHints('mcp').writingGuide;
 
 interface CallFailureRecord {
   readonly code: string;
@@ -665,6 +663,7 @@ export class SessionHost {
         instruction: this.hints.sessionInstruction,
         ...(params === undefined ? {} : { params }),
         timeout: ttlMs,
+        reopenHint: this.hints.reopenHint,
       });
       const screen = sessionScreen();
       const recorder = this.recorder(id, config, attempt);

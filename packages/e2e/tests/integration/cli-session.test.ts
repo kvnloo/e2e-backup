@@ -38,6 +38,7 @@ import { web } from '@e2e-dev/web';
 export default {
   targets: [{ name: 'target-${SECRET_VALUE}', engine: web(), app: { url: process.env.APP_URL! } }],
   secrets: { apiKey: '${SECRET_VALUE}', protocolWord: 'opened' },
+  output: '.e2e-out-${SECRET_VALUE}',
 } satisfies E2EConfig;
 `;
 
@@ -75,11 +76,53 @@ function runCli(
   });
 }
 
+interface TestDaemonMeta {
+  readonly pid: number;
+  readonly socket: string;
+  readonly token: string;
+  readonly maxSessions: number;
+}
+
 /** The live daemon's metadata in `sessionDir`; the public JSON output never carries the daemon PID. */
-function daemonMeta(sessionDir: string): { readonly pid: number; readonly socket: string; readonly maxSessions: number } {
+function daemonMeta(sessionDir: string): TestDaemonMeta {
   const files = fs.readdirSync(sessionDir).filter((file) => file.endsWith('.meta.json'));
   expect(files).toHaveLength(1);
-  return JSON.parse(fs.readFileSync(path.join(sessionDir, files[0]!), 'utf8')) as { pid: number; socket: string; maxSessions: number };
+  return JSON.parse(fs.readFileSync(path.join(sessionDir, files[0]!), 'utf8')) as TestDaemonMeta;
+}
+
+/** Connects straight to the daemon socket, writes `lines`, and collects what comes back until the daemon closes the socket. */
+function rawExchange(socketPath: string, lines: readonly string[]): Promise<{ readonly received: string; readonly closedByDaemon: boolean }> {
+  return new Promise((resolve, reject) => {
+    let received = '';
+    const socket = net.connect(socketPath, () => {
+      for (const line of lines) socket.write(`${line}\n`);
+    });
+    const timer = setTimeout(() => {
+      socket.destroy();
+      resolve({ received, closedByDaemon: false });
+    }, 3_000);
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      received += chunk;
+    });
+    socket.once('error', (cause) => {
+      clearTimeout(timer);
+      reject(cause);
+    });
+    socket.once('close', () => {
+      clearTimeout(timer);
+      resolve({ received, closedByDaemon: true });
+    });
+  });
+}
+
+/** Waits until `sessionDir` holds no daemon metadata, or fails after `timeoutMs`. */
+async function waitForDaemonExit(sessionDir: string, timeoutMs = 4_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (fs.readdirSync(sessionDir).some((file) => file.endsWith('.meta.json'))) {
+    if (Date.now() >= deadline) throw new Error(`the session daemon did not exit within ${timeoutMs} ms`);
+    await sleep(50);
+  }
 }
 
 let app: FixtureApp;
@@ -312,10 +355,22 @@ describe('e2e session CLI gateway', () => {
     expect(opened.stdout).not.toContain(SECRET_VALUE);
     expect(opened.stdout).toContain('<secret:apiKey>');
 
+    // The config's output directory holds the secret, so both outputDir fields come back redacted.
+    expect((JSON.parse(opened.stdout) as { outputDir?: string }).outputDir).toContain('<secret:apiKey>');
+
     const listed = await runCli(['session', 'list', '--config', 'secret-target.config.ts', '--json'], { cwd: project.dir, env });
     expect(listed.status, listed.stderr).toBe(0);
     expect(listed.stdout).not.toContain(SECRET_VALUE);
     expect(listed.stdout).toContain('<secret:apiKey>');
+    expect((JSON.parse(listed.stdout) as { sessions: { outputDir?: string }[] }).sessions[0]?.outputDir).toContain('<secret:apiKey>');
+
+    // A screenshot is never saved under, or printed with, a path that holds the secret.
+    const shot = await runCli(['session', 'call', 'screenshot', '--config', 'secret-target.config.ts', '--json'], { cwd: project.dir, env });
+    expect(shot.status, shot.stderr).toBe(0);
+    expect(shot.stdout).not.toContain(SECRET_VALUE);
+    const saved = (JSON.parse(shot.stdout) as { savedImages: { path: string }[] }).savedImages[0]!;
+    expect(saved.path.startsWith(sessionDir)).toBe(true);
+    expect(fs.existsSync(saved.path)).toBe(true);
 
     await runCli(['session', 'close', '--config', 'secret-target.config.ts', '--all'], { cwd: project.dir, env });
   });
@@ -424,6 +479,7 @@ describe('e2e session CLI gateway', () => {
       [['open', '--bundle-id', 'com.example.app'], 'e2e session open: --bundle-id requires --engine'],
       [['open', '--path', '/settings', '--test', 'tests/a.e2e.ts'], 'e2e session open: --path cannot be combined with --test'],
       [['open', '--engine', '@e2e-dev/web', '--app', '{"url":5}'], 'e2e session open: app.url:'],
+      [['open', '--engine', '@e2e-dev/web', '--url', 'http://localhost:3000'], 'e2e session open: engine opens a session where there is no config file'],
       [['list', '--all', '--config', 'e2e.config.ts'], 'e2e session list: --all cannot be combined with --config'],
       [['close', '--all', '--session', 'abc'], 'e2e session close: --all cannot be combined with --session'],
     ];
@@ -456,9 +512,11 @@ describe('e2e session CLI gateway', () => {
       message: '--max-sessions 2 conflicts with the running session daemon (limit 4); run e2e session close --all first',
     });
 
-    // Another client still connected keeps the daemon alive after close --all, so it must still admit sessions.
+    // Another authenticated client still connected keeps the daemon alive after close --all, so it must still admit sessions.
     const idle = net.connect(meta.socket);
     await new Promise<void>((resolve, reject) => idle.once('connect', resolve).once('error', reject));
+    idle.write(`${JSON.stringify({ type: 'hello', protocol: 1, version: 'test', token: meta.token })}\n`);
+    await new Promise<void>((resolve) => idle.once('data', () => resolve()));
     try {
       const closedAll = await runCli(['session', 'close', '--all', '--json'], { cwd: project.dir, env });
       expect(closedAll.status, closedAll.stderr).toBe(0);
@@ -477,7 +535,8 @@ describe('e2e session CLI gateway', () => {
     }
   });
 
-  it('cancels an in-flight call on SIGINT with exit 130 while keeping the session alive', async () => {
+  // On Windows child.kill('SIGINT') terminates the process without running its signal handlers.
+  it.skipIf(process.platform === 'win32')('cancels an in-flight call on SIGINT with exit 130 while keeping the session alive', async () => {
     const sessionDir = makeSessionDir();
     const env = baseEnv(sessionDir);
 
@@ -503,10 +562,16 @@ describe('e2e session CLI gateway', () => {
       }
       expect(fs.existsSync(marker)).toBe(true);
 
+      const exited = new Promise<{ readonly status: number | null; readonly at: number }>((resolve) => {
+        child.once('close', (status) => resolve({ status, at: Date.now() }));
+      });
+      const sentAt = Date.now();
       child.kill('SIGINT');
 
-      const exitCode = await new Promise<number | null>((resolve) => child.once('close', resolve));
-      expect(exitCode).toBe(130);
+      const { status, at } = await exited;
+      expect(status).toBe(130);
+      // Well inside the client's 2 s cancel grace: the daemon aborted the call instead of the client dropping the socket.
+      expect(at - sentAt).toBeLessThan(1_500);
       expect(JSON.parse(stdout)).toEqual({ ok: false, code: 'INTERRUPTED', category: 'interrupted', message: 'interrupted' });
 
       const obs = await runCli(['session', 'call', 'observe'], { cwd: project.dir, env });
@@ -515,5 +580,74 @@ describe('e2e session CLI gateway', () => {
     } finally {
       await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
     }
+  });
+
+  it('refuses a wrong token and anything sent before hello without running it', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+
+    const opened = await runCli(['session', 'open', '--json'], { cwd: project.dir, env });
+    expect(opened.status, opened.stderr).toBe(0);
+    const { sessionId } = JSON.parse(opened.stdout) as { sessionId: string };
+    const meta = daemonMeta(sessionDir);
+
+    try {
+      const wrongToken = await rawExchange(meta.socket, [
+        JSON.stringify({ type: 'hello', protocol: 1, version: 'test', token: 'f'.repeat(meta.token.length) }),
+        JSON.stringify({ type: 'close', requestId: 'r1', all: true }),
+      ]);
+      expect(wrongToken.closedByDaemon).toBe(true);
+      const replies = wrongToken.received.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(replies).toEqual([{ type: 'error', category: 'configuration', code: 'POLICY_DENIED', message: expect.any(String) }]);
+
+      const beforeHello = await rawExchange(meta.socket, [JSON.stringify({ type: 'close', requestId: 'r2', all: true })]);
+      expect(beforeHello).toEqual({ received: '', closedByDaemon: true });
+
+      const malformed = await rawExchange(meta.socket, ['not json']);
+      expect(malformed).toEqual({ received: '', closedByDaemon: true });
+
+      const listed = await runCli(['session', 'list', '--json'], { cwd: project.dir, env });
+      expect(listed.status, listed.stderr).toBe(0);
+      expect((JSON.parse(listed.stdout) as { sessions: { id: string }[] }).sessions.map((session) => session.id)).toEqual([sessionId]);
+      expect(daemonMeta(sessionDir).pid).toBe(meta.pid);
+    } finally {
+      await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
+    }
+  });
+
+  it('opens again right after a close, while the old daemon is still shutting down', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+
+    const first = await runCli(['session', 'open', '--json'], { cwd: project.dir, env });
+    expect(first.status, first.stderr).toBe(0);
+    const { pid } = daemonMeta(sessionDir);
+    const closed = await runCli(['session', 'close'], { cwd: project.dir, env });
+    expect(closed.status, closed.stderr).toBe(0);
+
+    const reopened = await runCli(['session', 'open', '--json'], { cwd: project.dir, env });
+    expect(reopened.status, reopened.stdout + reopened.stderr).toBe(0);
+    expect(JSON.parse(reopened.stdout)).toMatchObject({ ok: true });
+    expect(daemonMeta(sessionDir).pid).not.toBe(pid);
+
+    const closedAgain = await runCli(['session', 'close'], { cwd: project.dir, env });
+    expect(closedAgain.status, closedAgain.stderr).toBe(0);
+  });
+
+  it('exits a daemon that never opened a session once close --all disconnects', async () => {
+    const sessionDir = makeSessionDir();
+    const env = baseEnv(sessionDir);
+
+    const serving = runCli(['session', '__serve', '--scope', path.join(project.dir, 'e2e.config.ts')], { cwd: project.dir, env });
+    for (let i = 0; i < 200 && !fs.readdirSync(sessionDir).some((file) => file.endsWith('.meta.json')); i += 1) await sleep(50);
+    daemonMeta(sessionDir);
+
+    const closed = await runCli(['session', 'close', '--all', '--json'], { cwd: project.dir, env });
+    expect(closed.status, closed.stderr).toBe(0);
+    expect(JSON.parse(closed.stdout)).toMatchObject({ ok: true, closed: false });
+
+    // Far sooner than the 30 s startup grace.
+    await waitForDaemonExit(sessionDir);
+    expect((await serving).status).toBe(0);
   });
 });

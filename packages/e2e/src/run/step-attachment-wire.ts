@@ -1,19 +1,9 @@
 /** Line-delimited JSON sent on a dedicated attachment connection to the step socket. */
 
-import type { JSONSchema7 } from 'ai';
 import { z } from 'zod';
+import { ToolContractSchema } from '../session-tools/tool-contract.ts';
 
 export const ATTACH_PROTOCOL = 5;
-
-/** The machine-readable contract of one session tool (`ToolContract`), as replies carry it. */
-export const ToolContractSchema = z.object({
-  name: z.string(),
-  description: z.string(),
-  signature: z.string(),
-  readOnly: z.boolean(),
-  project: z.boolean(),
-  inputSchema: z.custom<JSONSchema7>((value) => typeof value === 'object' && value !== null && !Array.isArray(value)),
-});
 
 export const AttachHello = z.object({
   type: z.literal('hello'),

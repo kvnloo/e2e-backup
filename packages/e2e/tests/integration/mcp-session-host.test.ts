@@ -152,7 +152,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
   it('says how the engine opened the pinned app when it logged that, not that it launched it fresh', async () => {
     const fake = createFakeEngine({ device: true, restartLog: 'attached to the copy of Greeter the user already runs (process 42)' });
     const device = host(() => fake, { app: { bundleId: 'com.example.greeter' } });
-    const text = await device.open({});
+    const { text } = await device.open({});
     expect(text).toContain('App: com.example.greeter; attached to the copy of Greeter the user already runs (process 42).\n');
     expect(text).not.toContain('launched fresh');
     await device.close('done');
@@ -635,6 +635,34 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       await counted.close('done', id);
     }
     expect(summaries[0]).toMatchObject({ projectToolCalls: 2, failedCalls: 1, errorCodes: new Map([['CANCELLED', 1]]) });
+  });
+
+  it('answers a cancelled in-flight call at once and starts the next call only after its body finishes', async () => {
+    const started = gate();
+    const released = gate();
+    let mutated = false;
+    const counted = host(engines().next, { tools: {
+      hold: defineTool({ description: 'Hold the session queue, ignoring cancellation.', inputSchema: z.object({}), execute: async () => { started.open(); await released.promise; return 'released'; } }, { mutates: false }),
+      mutate: defineTool({ description: 'Mark a mutation.', inputSchema: z.object({}), execute: async () => { mutated = true; return 'mutated'; } }, { mutates: true }),
+    } });
+    const id = sessionId((await counted.open({})).text);
+    try {
+      const cancelled = new AbortController();
+      const first = counted.call(id, 'hold', {}, { signal: cancelled.signal });
+      await started.promise;
+      cancelled.abort();
+      expect((await first).result.isError).toBe(true);
+
+      const second = counted.call(id, 'mutate', {}, { signal: new AbortController().signal });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(mutated).toBe(false);
+      released.open();
+      expect((await second).result.isError).not.toBe(true);
+      expect(mutated).toBe(true);
+    } finally {
+      released.open();
+      await counted.close('done', id);
+    }
   });
 
   it('answers UNKNOWN_TOOL for a name every object inherits', async () => {

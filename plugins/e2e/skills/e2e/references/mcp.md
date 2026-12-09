@@ -14,9 +14,10 @@ screen where it failed.
 When you do not want to register or keep a stdio MCP server running, use the
 CLI gateway instead: `npx e2e session open`, `npx e2e session tools [tool]`,
 `npx e2e session call <tool> [args]`, `npx e2e session list`, and
-`npx e2e session close`. It runs the same session host, tool catalog,
-`run_code`, and secret redaction in a detached local daemon that exits when
-the last session closes.
+`npx e2e session close`, through the project's package manager as in Setup
+(`pnpm exec e2e session open`, `bunx e2e session open`). It runs the same
+session host, tool catalog, `run_code`, and secret redaction in a detached
+local daemon that exits when the last session closes.
 
 ## Contents
 

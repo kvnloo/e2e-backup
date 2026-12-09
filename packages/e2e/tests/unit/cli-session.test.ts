@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { classifyError } from '@e2e-dev/core/lib/internal/errors';
 import {
   formatSavedImageLine,
   formatSessionTable,
@@ -17,10 +18,11 @@ import {
   findDaemonBySession,
   pruneStaleMeta,
   readDaemonMeta,
+  resolveSessionScope,
   writeDaemonMeta,
   type DaemonMeta,
-} from '../../src/session/socket.ts';
-import { ClientHello, DaemonReply, DaemonRequest, SESSION_PROTOCOL } from '../../src/session/wire.ts';
+} from '../../src/session/daemon/socket.ts';
+import { ClientHello, DaemonReply, DaemonRequest, SESSION_PROTOCOL } from '../../src/session/daemon/wire.ts';
 
 const temps: string[] = [];
 
@@ -99,6 +101,15 @@ describe('parseCallArgs', () => {
     await expect(parseCallArgs('{"code":"x"}', ['code=a.js'], noopIo)).rejects.toThrow(/both JSON args and --file/);
     await expect(parseCallArgs('-', ['code=-'], noopIo)).rejects.toThrow(/only be read once/);
   });
+
+  it('keeps a --file __proto__ field as an own property, as JSON args do', async () => {
+    const fromFile = await parseCallArgs(undefined, ['__proto__=a.js'], noopIo);
+    expect(Object.hasOwn(fromFile, '__proto__')).toBe(true);
+    expect(Object.getPrototypeOf(fromFile)).toBe(Object.prototype);
+    expect(JSON.stringify(fromFile)).toBe('{"__proto__":"contents:a.js"}');
+    const fromJson = await parseCallArgs('{"__proto__":"x"}', [], noopIo);
+    expect(Object.hasOwn(fromJson, '__proto__')).toBe(true);
+  });
 });
 
 describe('saveImagePart & formatSessionTable', () => {
@@ -122,6 +133,36 @@ describe('saveImagePart & formatSessionTable', () => {
       { out: 'multi.jpg', index: 1, total: 2, sessionId: 's1', fallbackDir: dir, cwd: dir },
     );
     expect(second.path).toBe(path.join(dir, 'multi-2.jpg'));
+  });
+
+  it.skipIf(process.platform === 'win32')('tightens an existing 0o644 file to 0o600 when it saves over it', () => {
+    const dir = makeTemp('e2e-cli-img-');
+    const existing = path.join(dir, 'shot.png');
+    fs.writeFileSync(existing, 'old', { mode: 0o644 });
+    fs.chmodSync(existing, 0o644);
+    const saved = saveImagePart(
+      { data: Buffer.from('new').toString('base64'), mimeType: 'image/png' },
+      { out: existing, index: 0, total: 1, sessionId: 's1', fallbackDir: dir, cwd: dir },
+    );
+    expect(fs.readFileSync(saved.path, 'utf8')).toBe('new');
+    expect(fs.statSync(saved.path).mode & 0o777).toBe(0o600);
+  });
+
+  it('throws an infrastructure ARTIFACT_WRITE_FAILED error when the destination cannot be written', () => {
+    const dir = makeTemp('e2e-cli-img-');
+    const blocker = path.join(dir, 'file');
+    fs.writeFileSync(blocker, '');
+    let thrown: unknown;
+    try {
+      saveImagePart(
+        { data: Buffer.from('x').toString('base64'), mimeType: 'image/png' },
+        { out: path.join(blocker, 'shot.png'), index: 0, total: 1, sessionId: 's1', fallbackDir: dir, cwd: dir },
+      );
+    } catch (cause) {
+      thrown = cause;
+    }
+    expect(classifyError(thrown)).toMatchObject({ code: 'ARTIFACT_WRITE_FAILED', category: 'infrastructure' });
+    expect(classifyError(thrown).message).toContain(path.join(blocker, 'shot.png'));
   });
 
   it('renders an empty message and aligned rows for session list, with a SCOPE column for --all', () => {
@@ -241,11 +282,21 @@ describe('wire schemas & socket metadata', () => {
     expect(findDaemonBySession(dir, 'sess-2')?.meta.id).toBe('abcd1234');
     expect(findDaemonBySession(dir, 'missing')).toBeUndefined();
 
+    expect(findDaemonBySession(dir, 'sess-1')?.lock).toBe(path.join(dir, 'abcd1234.lock'));
+
     // pruneStaleMeta refuses to delete metadata if pid or startedAt changed (replacement daemon won).
-    pruneStaleMeta(metaPath, { pid: meta.pid + 1, startedAt: meta.startedAt });
+    const lockPath = path.join(dir, 'abcd1234.lock');
+    pruneStaleMeta(metaPath, lockPath, { pid: meta.pid + 1, startedAt: meta.startedAt });
     expect(readDaemonMeta(metaPath)).toEqual(meta);
-    pruneStaleMeta(metaPath, { pid: meta.pid, startedAt: meta.startedAt });
+    // A daemon starting for the scope holds the lock until its metadata is written, so pruning leaves the file alone.
+    fs.writeFileSync(lockPath, '', { mode: 0o600 });
+    pruneStaleMeta(metaPath, lockPath, { pid: meta.pid, startedAt: meta.startedAt });
+    expect(readDaemonMeta(metaPath)).toEqual(meta);
+    expect(fs.existsSync(lockPath)).toBe(true);
+    fs.rmSync(lockPath);
+    pruneStaleMeta(metaPath, lockPath, { pid: meta.pid, startedAt: meta.startedAt });
     expect(readDaemonMeta(metaPath)).toBeUndefined();
+    expect(fs.existsSync(lockPath)).toBe(false);
 
     if (process.platform !== 'win32') {
       const insecure = path.join(base, 'insecure');
@@ -253,5 +304,20 @@ describe('wire schemas & socket metadata', () => {
       fs.chmodSync(insecure, 0o755);
       expect(() => ensureSessionDir({ E2E_SESSION_DIR: insecure })).toThrow(/mode 0700/);
     }
+  });
+
+  it.skipIf(process.platform === 'win32')('gives a symlinked config and its target one daemon scope', () => {
+    const dir = fs.realpathSync(makeTemp('e2e-cli-scope-'));
+    const config = path.join(dir, 'e2e.config.ts');
+    fs.writeFileSync(config, 'export default { targets: [] };\n');
+    const alias = path.join(dir, 'alias.config.ts');
+    fs.symlinkSync(config, alias);
+    const linkedDir = `${dir}-link`;
+    fs.symlinkSync(dir, linkedDir, 'dir');
+    temps.push(linkedDir);
+
+    expect(resolveSessionScope(dir, alias)).toEqual({ scope: config, root: dir, configPath: config });
+    expect(resolveSessionScope(linkedDir).scope).toBe(config);
+    expect(resolveSessionScope(dir).scope).toBe(config);
   });
 });

@@ -58,6 +58,14 @@ export interface ClaimSocketMessages {
   readonly staleLock: (lockPath: string) => string;
 }
 
+/** Steps a caller runs while it holds the claim lock. */
+export interface ClaimSocketHooks {
+  /** Whether a peer already serves this address on another socket, which `listen` cannot detect (a per-process named pipe). */
+  readonly occupied?: (() => Promise<boolean>) | undefined;
+  /** Runs once listening, before the lock is released, so peers that wait on the lock see what it records. */
+  readonly claimed?: (() => void) | undefined;
+}
+
 /**
  * Listens on `address.socket` under an exclusive `address.lock` file so two
  * processes starting concurrently over a dead socket cannot race. Removes the
@@ -68,6 +76,7 @@ export async function claimSocket(
   server: net.Server,
   address: { readonly socket: string; readonly lock: string },
   messages: ClaimSocketMessages,
+  hooks: ClaimSocketHooks = {},
 ): Promise<void> {
   const busy = (cause: unknown): ConfigurationError =>
     new ConfigurationError('RUNNER_BUSY', messages.busy, { cause });
@@ -98,12 +107,16 @@ export async function claimSocket(
   }
 
   try {
-    await listen();
-  } catch (cause) {
-    if ((cause as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw cause;
-    if (process.platform === 'win32' || (await isSocketListening(address.socket))) throw busy(cause);
-    removeSocket(address.socket);
-    await listen();
+    if ((await hooks.occupied?.()) === true) throw busy(undefined);
+    try {
+      await listen();
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw cause;
+      if (process.platform === 'win32' || (await isSocketListening(address.socket))) throw busy(cause);
+      removeSocket(address.socket);
+      await listen();
+    }
+    hooks.claimed?.();
   } finally {
     fs.closeSync(held);
     fs.rmSync(address.lock, { force: true });

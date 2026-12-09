@@ -36,6 +36,16 @@ export interface EngineSession extends FactoryRef {
   readonly app?: Readonly<Record<string, unknown>> | undefined;
 }
 
+/** Throws where `cwd` has a config file: a session with `engine` opens only where there is none. */
+export function refuseEngineWithConfig(cwd: string, configPath: string | undefined, gateway: SessionGateway): void {
+  const found = discoverConfig(cwd, configPath).configPath;
+  if (found === undefined) return;
+  throw new ConfigurationError(
+    'INVALID_ARGUMENT',
+    `${sessionHints(gateway).openName}: engine opens a session where there is no config file, and ${found} exists; leave engine out to open one of its targets, and pass path to open on one page of its app`,
+  );
+}
+
 /**
  * The config of a session opened with `engine`: one target on that engine
  * package, with the app the call names and every other setting at its
@@ -46,14 +56,7 @@ export async function loadEngineConfig(
   options: ProjectOptions & { readonly env: NodeJS.ProcessEnv; readonly gateway: SessionGateway } & Pick<EngineLookup, 'enginesDir'>,
   session: EngineSession,
 ): Promise<ResolvedRunConfig> {
-  const hints = sessionHints(options.gateway);
-  const { configPath } = discoverConfig(options.cwd, options.configPath);
-  if (configPath !== undefined) {
-    throw new ConfigurationError(
-      'INVALID_ARGUMENT',
-      `${hints.openName}: engine opens a session where there is no config file, and ${configPath} exists; leave engine out to open one of its targets, and pass path to open on one page of its app`,
-    );
-  }
+  refuseEngineWithConfig(options.cwd, options.configPath, options.gateway);
   const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir, gateway: options.gateway });
   return resolveConfig(
     { targets: [{ engine, ...(session.app === undefined ? {} : { app: session.app as TargetApp }) }] },

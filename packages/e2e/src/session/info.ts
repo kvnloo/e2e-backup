@@ -6,7 +6,8 @@
 import type { ErrorCategory } from '@e2e-dev/core/lib/internal/errors';
 import type { HeldTestAttachment } from '../run/step-attachment-wire.ts';
 import type { SessionCatalog } from '../session-tools/catalog.ts';
-import { catalogLine, catalogTool, describeToolDetail, toolContract, unavailableSessionTool, type McpToolResult, type ToolContract } from '../session-tools/tools.ts';
+import type { ToolContract } from '../session-tools/tool-contract.ts';
+import { catalogLine, catalogTool, describeToolDetail, toolContract, unavailableSessionTool, type McpToolResult } from '../session-tools/tools.ts';
 import type { SessionHints } from '../session-tools/surface.ts';
 
 /** Summary of one live session, for `e2e session list`. */

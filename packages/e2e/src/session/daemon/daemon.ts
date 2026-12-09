@@ -10,22 +10,26 @@ import fs from 'node:fs';
 import net from 'node:net';
 import { classifyError, ConfigurationError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets, redactError } from '@e2e-dev/core/lib/run/secrecy';
-import { claimSocket, parseLine, readSocketLines } from '../internal/local-socket.ts';
-import { onBun } from '../internal/runtime.ts';
-import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
-import { redactJsonValue } from '../session-tools/tools.ts';
-import { liveSessionEvent } from '../telemetry/events.ts';
-import type { Telemetry } from '../telemetry/telemetry.ts';
-import type { SessionHost } from './host.ts';
-import { redirectProcessOutput, SessionOutput } from './output.ts';
-import { createProjectSessionHost, guardSessionProcess, readProjectTelemetry } from './process.ts';
-import { generateDaemonToken, sessionAddress, writeDaemonMeta, type DaemonMeta } from './socket.ts';
+import { claimSocket, isSocketListening, parseLine, readSocketLines } from '../../internal/local-socket.ts';
+import { onBun } from '../../internal/runtime.ts';
+import { SESSION_BOUNDS } from '../../session-tools/bounds.ts';
+import { redactJsonValue } from '../../session-tools/tools.ts';
+import { liveSessionEvent } from '../../telemetry/events.ts';
+import type { Telemetry } from '../../telemetry/telemetry.ts';
+import type { SessionHost } from '../host.ts';
+import { redirectProcessOutput, SessionOutput } from '../output.ts';
+import { createProjectSessionHost, guardSessionProcess, readProjectTelemetry } from '../process.ts';
+import { daemonSocketPath, generateDaemonToken, readDaemonMeta, sessionAddress, writeDaemonMeta, type DaemonMeta } from './socket.ts';
 import { ClientHello, DaemonRequest, SESSION_PROTOCOL, type DaemonReply } from './wire.ts';
+
+const DAEMON_STOPPING = 'the session daemon is shutting down; run e2e session open to start a new one';
 
 /** How long a freshly booted daemon waits for its first `open` before exiting. */
 const DEFAULT_STARTUP_GRACE_MS = 30_000;
 /** How long shutdown waits for open client sockets to finish flushing. */
 const SHUTDOWN_FLUSH_MS = 2_000;
+/** How long a client has to send a valid `hello`, so an idle unauthenticated socket cannot keep the daemon alive. */
+const HANDSHAKE_TIMEOUT_MS = 5_000;
 
 export interface ServeSessionOptions {
   readonly cwd: string;
@@ -89,12 +93,15 @@ const PROTOCOL_KEYS: ReadonlySet<string> = new Set([
   'sessionId',
   'id',
   'mimeType',
-  'outputDir',
 ]);
 
-/** Skips protocol discriminators/IDs and inline base64 image payloads during reply redaction. */
+/**
+ * Skips protocol discriminators/IDs and inline base64 image payloads during
+ * reply redaction. A call's `outputDir` is where the client saves images, and
+ * `call` drops one that holds a secret, so it passes through as written.
+ */
 function skipProtocolField(key: string, parent: Record<string, unknown>): boolean {
-  return PROTOCOL_KEYS.has(key) || (key === 'data' && parent['type'] === 'image');
+  return PROTOCOL_KEYS.has(key) || (key === 'data' && parent['type'] === 'image') || (key === 'outputDir' && parent['type'] === 'called');
 }
 
 /** Redacts every user string in `reply` while preserving protocol discriminators and image bytes. */
@@ -156,11 +163,13 @@ async function dispatchDaemonRequest(
       };
     case 'call': {
       const called = await state.host.call(request.session, request.tool, request.args, { signal });
+      // A directory whose path holds a secret is left out, so the client saves images to its private fallback instead of printing the path.
+      const outputDir = called.outputDir !== undefined && redactError(called.outputDir) === called.outputDir ? called.outputDir : undefined;
       return {
         type: 'called',
         requestId: request.requestId,
         sessionId: called.sessionId,
-        ...(called.outputDir === undefined ? {} : { outputDir: called.outputDir }),
+        ...(outputDir === undefined ? {} : { outputDir }),
         ...(called.errorCode === undefined ? {} : { errorCode: called.errorCode }),
         ...(called.errorCategory === undefined ? {} : { errorCategory: called.errorCategory }),
         result: {
@@ -187,6 +196,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
   const { output } = claimedOutput;
 
   const token = generateDaemonToken();
+  const socketPath = daemonSocketPath(address);
   const startedAt = new Date().toISOString();
   let socketClaimed = false;
   let stopping = false;
@@ -229,7 +239,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     id: address.id,
     pid: process.pid,
     version: options.version,
-    socket: address.socket,
+    socket: socketPath,
     token,
     cwd: options.cwd,
     scope: options.scope,
@@ -294,9 +304,12 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     connections.add(client);
     const activeCalls = new Map<string, AbortController>();
     let clientVersion: string | undefined;
+    const handshake = setTimeout(() => client.destroy(), HANDSHAKE_TIMEOUT_MS);
+    handshake.unref();
 
     client.on('error', () => undefined);
     client.once('close', () => {
+      clearTimeout(handshake);
       connections.delete(client);
       for (const controller of activeCalls.values()) controller.abort();
       activeCalls.clear();
@@ -310,10 +323,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
       }
 
       if (stopping) {
-        await writeReply(client, errorReply(
-          new ConfigurationError('SESSION_OPEN', 'the session daemon is shutting down; run e2e session open to start a new one'),
-          request.requestId,
-        ));
+        await writeReply(client, errorReply(new ConfigurationError('SESSION_OPEN', DAEMON_STOPPING), request.requestId));
         return;
       }
 
@@ -339,6 +349,8 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
         clearTimeout(startupTimer);
         openWaiters.add(waiter);
       }
+      // `close --all` before any open still lets the daemon exit once its clients leave, instead of waiting out the startup grace.
+      if (request.type === 'close' && request.all === true) everOpened = true;
 
       try {
         const reply = await output.duringCall(() => dispatchDaemonRequest(state, request, cancel.signal));
@@ -366,12 +378,18 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
             .then(() => client.destroy());
           return false;
         }
+        clearTimeout(handshake);
         if (hello.protocol !== SESSION_PROTOCOL) {
           const mismatch = new ConfigurationError(
             'SESSION_DAEMON_MISMATCH',
             `running session daemon speaks protocol ${SESSION_PROTOCOL}, while this CLI speaks ${hello.protocol}; stop pid ${process.pid} and retry`,
           );
           void writeReply(client, errorReply(mismatch)).then(() => client.destroy());
+          return false;
+        }
+        // Refused at the handshake, before any request, so `e2e session open` knows to wait for a replacement.
+        if (stopping) {
+          void writeReply(client, errorReply(new ConfigurationError('SESSION_OPEN', DAEMON_STOPPING))).then(() => client.destroy());
           return false;
         }
         clientVersion = hello.version;
@@ -390,15 +408,28 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
   });
 
   try {
-    await claimSocket(server, address, {
-      busy: `a session daemon is already running for ${options.scope}; use e2e session list or e2e session close --all`,
-      staleLock: (lock) => `${lock} was left by a session daemon killed while starting; remove it and run again`,
-    });
-    socketClaimed = true;
-    const initialMeta = buildMeta();
-    writeDaemonMeta(address.meta, initialMeta);
+    await claimSocket(
+      server,
+      { socket: socketPath, lock: address.lock },
+      {
+        busy: `a session daemon is already running for ${options.scope}; use e2e session list or e2e session close --all`,
+        staleLock: (lock) => `${lock} was left by a session daemon killed while starting; remove it and run again`,
+      },
+      {
+        // A Windows daemon's pipe name is its own, so a running peer shows only in the metadata.
+        occupied: async () => {
+          const current = readDaemonMeta(address.meta);
+          return current !== undefined && current.pid !== process.pid && (await isSocketListening(current.socket));
+        },
+        // Written under the lock, so a client pruning stale metadata never removes this daemon's.
+        claimed: () => {
+          socketClaimed = true;
+          writeDaemonMeta(address.meta, buildMeta());
+        },
+      },
+    );
     output.log(`e2e session: [info] daemon ${options.version} listening for ${options.scope}`);
-    options.onReady?.(initialMeta);
+    options.onReady?.(buildMeta());
 
     const reason = await stopped;
     clearTimeout(startupTimer);

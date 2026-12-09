@@ -27,6 +27,7 @@ import { describeIssue } from '@e2e-dev/core/lib/internal/standard-schema';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
 import type { StandardSchemaV1 } from '@e2e-dev/core/lib/types';
 import { sessionHints, type SessionGateway } from './surface.ts';
+import type { ToolContract } from './tool-contract.ts';
 
 /** One MCP content part this server emits. */
 export type McpContent =
@@ -199,16 +200,6 @@ export function unavailableSessionTool(target: string, catalog: { readonly tools
   }
 
   return new ConfigurationError('UNKNOWN_TOOL', `tool "${name}" is not available in this session; tools: ${Object.keys(catalog.tools).join(', ')}`);
-}
-
-/** Machine-readable contract of one catalog tool, for `--json` output. */
-export interface ToolContract {
-  readonly name: string;
-  readonly description: string;
-  readonly signature: string;
-  readonly readOnly: boolean;
-  readonly project: boolean;
-  readonly inputSchema: JSONSchema7;
 }
 
 /** Builds the structured contract of one catalog tool. */

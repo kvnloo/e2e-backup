@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
-import { SessionOutput } from '../../src/session/output.ts';
+import { redirectProcessOutput, SessionOutput } from '../../src/session/output.ts';
 
 const TOKEN = 'mcp-output-token-1';
 
@@ -93,5 +93,32 @@ describe('SessionOutput', () => {
     out.log('e2e mcp: [info] closing');
     out.end();
     expect(text()).toMatch(/^progress\ne2e mcp: \[info\] closing\n$/);
+  });
+});
+
+describe('redirectProcessOutput', () => {
+  it('adds one drain forwarder however many writes the sink refuses, and removes it on restore', () => {
+    const out = new SessionOutput(() => false, new SecretLedger());
+    const before = process.stderr.listenerCount('drain');
+    let drains = 0;
+    const onDrain = (): void => {
+      drains += 1;
+    };
+    process.stdout.on('drain', onDrain);
+    const restore = redirectProcessOutput(out, { forwardDrain: true });
+    try {
+      for (let i = 0; i < 5; i += 1) expect(process.stdout.write(`line ${i}\n`)).toBe(false);
+      expect(process.stderr.listenerCount('drain')).toBe(before + 1);
+      process.stderr.emit('drain');
+      expect(drains).toBe(1);
+      expect(process.stderr.listenerCount('drain')).toBe(before);
+
+      process.stdout.write('again\n');
+      expect(process.stderr.listenerCount('drain')).toBe(before + 1);
+    } finally {
+      restore();
+      process.stdout.off('drain', onDrain);
+    }
+    expect(process.stderr.listenerCount('drain')).toBe(before);
   });
 });

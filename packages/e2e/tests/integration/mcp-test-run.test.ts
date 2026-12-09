@@ -470,8 +470,9 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
         env: {},
         headed: false,
         log: () => undefined,
+        gateway: 'mcp',
       });
-      expect(await sessions.open({ test: 'tests/noop.e2e.ts' })).toMatch(/^Test "does nothing" \(tests\/noop\.e2e\.ts:\d+\) passed/);
+      expect((await sessions.open({ test: 'tests/noop.e2e.ts' })).text).toMatch(/^Test "does nothing" \(tests\/noop\.e2e\.ts:\d+\) passed/);
       await sessions.close('done');
       // The test must not reach what only a live session may, such as an app the user already runs.
       expect(fake.inits[0]?.liveSession).toBeUndefined();

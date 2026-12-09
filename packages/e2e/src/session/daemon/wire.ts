@@ -1,12 +1,13 @@
 /**
  * Line-delimited JSON protocol between the `e2e session` CLI client and the
  * detached session daemon over a local Unix socket or Windows named pipe.
- * Every request has a dedicated, schema-validated reply variant.
+ * Every request except `cancel`, which the daemon does not answer, has a
+ * dedicated, schema-validated reply variant.
  */
 
 import { z } from 'zod';
-import { ToolContractSchema } from '../run/step-attachment-wire.ts';
-import { OpenSessionArgsSchema } from './open-options.ts';
+import { ToolContractSchema } from '../../session-tools/tool-contract.ts';
+import { OpenSessionArgsSchema } from '../open-options.ts';
 
 export const SESSION_PROTOCOL = 1;
 

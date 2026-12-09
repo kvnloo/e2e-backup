@@ -11,8 +11,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { ConfigurationError, E2EError, errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { cancelledError } from '@e2e-dev/core/lib/internal/time';
-import { isLockFresh, isSocketListening, parseLine, readSocketLines } from '../internal/local-socket.ts';
-import type { SessionInfo } from './info.ts';
+import { isLockFresh, isSocketListening, parseLine, readSocketLines } from '../../internal/local-socket.ts';
+import type { SessionInfo } from '../info.ts';
 import {
   ensureSessionDir,
   findDaemonBySession,
@@ -22,6 +22,7 @@ import {
   resolveSessionScope,
   sessionAddress,
   type DaemonMeta,
+  type SessionAddress,
 } from './socket.ts';
 import {
   ClientHello,
@@ -37,8 +38,12 @@ import {
 const CONNECT_POLL_MS = 50;
 const BOOT_TIMEOUT_MS = 30_000;
 const CANCEL_GRACE_MS = 2_000;
+/** How long a daemon may take to answer `hello`; a tool call after it is never bounded by this. */
+const HANDSHAKE_TIMEOUT_MS = 5_000;
 
 export interface EnsureDaemonOptions {
+  /** The CLI's version, sent in the `hello` that checks a running daemon. */
+  readonly version: string;
   readonly cwd: string;
   readonly scope: string;
   readonly configPath?: string | undefined;
@@ -50,7 +55,75 @@ export interface EnsureDaemonOptions {
 
 export interface RequestOptions {
   readonly onNotice?: ((level: 'info' | 'warning' | 'error', message: string) => void) | undefined;
+  /** Told once the daemon accepted the handshake and the request was sent; a failure before it means the daemon never saw the request. */
+  readonly onDelivered?: (() => void) | undefined;
   readonly signal?: AbortSignal | undefined;
+}
+
+/**
+ * What an authenticated `hello` says about a daemon: `ready` answers (or
+ * refuses for a reason its next request reports, such as another protocol),
+ * `denied` refused the metadata's token because another daemon now owns the
+ * socket, `retiring` is shutting down, `gone` refused or dropped the
+ * connection, and `unresponsive` accepted it but never answered.
+ */
+type DaemonProbe = 'ready' | 'denied' | 'retiring' | 'gone' | 'unresponsive';
+
+/** Sends one authenticated `hello` to `meta` and reports what came back, within `HANDSHAKE_TIMEOUT_MS`. */
+function probeDaemon(meta: DaemonMeta, version: string): Promise<DaemonProbe> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (probe: DaemonProbe): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(probe);
+    };
+    const timer = setTimeout(() => finish('unresponsive'), HANDSHAKE_TIMEOUT_MS);
+    const socket = net.connect(meta.socket, () => {
+      const hello: ClientHello = { type: 'hello', protocol: SESSION_PROTOCOL, version, token: meta.token };
+      socket.write(`${JSON.stringify(hello)}\n`);
+    });
+    socket.on('error', () => finish('gone'));
+    socket.once('close', () => finish('gone'));
+    readSocketLines(socket, (line) => {
+      if (line === '') return true;
+      const reply = parseLine(line, DaemonReply);
+      if (reply?.type === 'error' && reply.code === 'POLICY_DENIED') finish('denied');
+      else if (reply?.type === 'error' && reply.code === 'SESSION_OPEN') finish('retiring');
+      else finish('ready');
+      return false;
+    });
+  });
+}
+
+/**
+ * The daemon `address.meta` names once it answers an authenticated `hello`.
+ * Waits out a daemon that is shutting down, and rereads the metadata when the
+ * socket's owner refuses its token (a replacement took the socket after the
+ * metadata was read). Returns undefined, after pruning dead metadata, when no
+ * daemon serves the scope.
+ */
+async function findRunningDaemon(address: SessionAddress, version: string, deadline: number, signal: AbortSignal | undefined): Promise<DaemonMeta | undefined> {
+  for (;;) {
+    if (signal?.aborted === true) throw cancelledError();
+    const meta = readDaemonMeta(address.meta);
+    if (meta === undefined) return undefined;
+    const probe = await probeDaemon(meta, version);
+    if (probe === 'ready') return meta;
+    if (probe === 'unresponsive') {
+      throw new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon (pid ${meta.pid}) did not complete handshake in time`);
+    }
+    if (probe === 'gone') {
+      pruneStaleMeta(address.meta, address.lock, meta);
+      return undefined;
+    }
+    if (Date.now() >= deadline) {
+      throw new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon (pid ${meta.pid}) was shutting down or replaced and did not settle in time`);
+    }
+    await sleep(CONNECT_POLL_MS);
+  }
 }
 
 /**
@@ -60,14 +133,9 @@ export interface RequestOptions {
  */
 export async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ readonly meta: DaemonMeta; readonly reused: boolean }> {
   const address = sessionAddress(options.scope, options.env);
-  const existing = readDaemonMeta(address.meta);
-  if (existing !== undefined) {
-    if (await isSocketListening(existing.socket)) {
-      return { meta: existing, reused: true };
-    }
-    // Remove only if still describing this exact dead daemon; never touch the socket file here.
-    pruneStaleMeta(address.meta, existing);
-  }
+  const deadline = Date.now() + BOOT_TIMEOUT_MS;
+  const existing = await findRunningDaemon(address, options.version, deadline, options.signal);
+  if (existing !== undefined) return { meta: existing, reused: true };
 
   const serveArgs = [
     'session',
@@ -105,7 +173,6 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ read
     });
   });
 
-  const deadline = Date.now() + BOOT_TIMEOUT_MS;
   for (;;) {
     if (options.signal?.aborted === true) {
       try {
@@ -116,8 +183,9 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ read
       throw cancelledError();
     }
 
+    // A daemon writes its metadata only once it listens, under the scope lock.
     const meta = readDaemonMeta(address.meta);
-    if (meta !== undefined && (await isSocketListening(meta.socket))) {
+    if (meta !== undefined && (await probeDaemon(meta, options.version)) === 'ready') {
       child.unref();
       if (meta.pid !== child.pid) {
         // Another concurrent starter won the claim; remove our temporary log once our child exits.
@@ -129,13 +197,13 @@ export async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ read
 
     if (exitCode !== undefined) {
       const winner = readDaemonMeta(address.meta);
-      if (winner !== undefined && (await isSocketListening(winner.socket))) {
+      if (winner !== undefined && (await probeDaemon(winner, options.version)) === 'ready') {
         fs.rmSync(address.log, { force: true });
         return { meta: winner, reused: true };
       }
-      // Keep polling ONLY while a live peer is actively claiming (fresh lock) or listening.
+      // Keep polling ONLY while a live peer is actively claiming (fresh lock) or still serving.
       // A stale lock or genuine crash fails immediately instead of waiting out BOOT_TIMEOUT_MS.
-      const peerBooting = spawnError === undefined && (isLockFresh(address.lock) || (await isSocketListening(address.socket)));
+      const peerBooting = spawnError === undefined && (isLockFresh(address.lock) || (winner !== undefined && (await isSocketListening(winner.socket))));
       if (!peerBooting) {
         const log = readAndRemoveLog(address.log).trim();
         if (spawnError === undefined && log.includes('RUNNER_BUSY')) {
@@ -192,7 +260,7 @@ export async function resolveLiveDaemon(options: {
   const local = readDaemonMeta(address.meta);
   const localAlive = local !== undefined && (await isSocketListening(local.socket));
   if (local !== undefined && !localAlive) {
-    pruneStaleMeta(address.meta, local);
+    pruneStaleMeta(address.meta, address.lock, local);
   }
 
   if (options.session !== undefined) {
@@ -200,7 +268,7 @@ export async function resolveLiveDaemon(options: {
     const match = findDaemonBySession(ensureSessionDir(options.env), options.session);
     if (match !== undefined) {
       if (await isSocketListening(match.meta.socket)) return match.meta;
-      pruneStaleMeta(match.path, match.meta);
+      pruneStaleMeta(match.path, match.lock, match.meta);
     }
     return localAlive ? local : undefined;
   }
@@ -246,6 +314,10 @@ export function sendDaemonRequest<K extends RequestKind>(
     let phase: 'hello' | 'request' = 'hello';
     let settled = false;
     let cancelTimer: NodeJS.Timeout | undefined;
+    const handshakeTimer = setTimeout(() => {
+      finish({ err: new InfrastructureError('SESSION_DAEMON_FAILED', 'session daemon did not complete handshake in time') });
+      socket.destroy();
+    }, HANDSHAKE_TIMEOUT_MS);
 
     const socket = net.connect(meta.socket, () => {
       const hello: ClientHello = { type: 'hello', protocol: SESSION_PROTOCOL, version, token: meta.token };
@@ -255,6 +327,7 @@ export function sendDaemonRequest<K extends RequestKind>(
     const finish = (outcome: { readonly ok: DaemonReplyMap[K] } | { readonly err: Error }): void => {
       if (settled) return;
       settled = true;
+      clearTimeout(handshakeTimer);
       if (cancelTimer !== undefined) clearTimeout(cancelTimer);
       options.signal?.removeEventListener('abort', onAbort);
       socket.end();
@@ -312,8 +385,10 @@ export function sendDaemonRequest<K extends RequestKind>(
           finish({ err: new InfrastructureError('SESSION_DAEMON_PROTOCOL', 'expected handshake reply from the session daemon') });
           return false;
         }
+        clearTimeout(handshakeTimer);
         phase = 'request';
         socket.write(`${JSON.stringify(request)}\n`);
+        options.onDelivered?.();
         return true;
       }
 
@@ -376,7 +451,7 @@ export async function listAllSessions(
   for (const entry of entries) {
     if (signal?.aborted === true) throw cancelledError();
     if (!(await isSocketListening(entry.meta.socket))) {
-      pruneStaleMeta(entry.path, entry.meta);
+      pruneStaleMeta(entry.path, entry.lock, entry.meta);
       continue;
     }
     try {

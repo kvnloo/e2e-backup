@@ -10,6 +10,8 @@ export interface SessionHints {
   readonly gateway: SessionGateway;
   readonly openName: string;
   readonly closeName: string;
+  /** What a call to a session that has ended is told to do. */
+  readonly reopenHint: string;
   /** How the gateway names listing a session's tools. */
   readonly toolsName: string;
   /** Where project tools are served, for the shadowed-tool warning. */
@@ -36,6 +38,7 @@ const MCP_HINTS: SessionHints = {
   gateway: 'mcp',
   openName: 'open_session',
   closeName: 'close_session',
+  reopenHint: 'open_session again',
   toolsName: 'tools',
   servedIn: 'over MCP',
   callExample: (tool) => `call {tool: ${JSON.stringify(tool)}}`,
@@ -62,6 +65,7 @@ const CLI_HINTS: SessionHints = {
   gateway: 'cli',
   openName: 'e2e session open',
   closeName: 'e2e session close',
+  reopenHint: 'run e2e session open again',
   toolsName: 'e2e session tools',
   servedIn: 'in e2e session',
   callExample: (tool) => `e2e session call ${tool}`,

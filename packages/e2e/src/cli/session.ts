@@ -19,10 +19,11 @@ import {
   sendDaemonRequest,
   type ListedSession,
   type SkippedDaemon,
-} from '../session/client.ts';
+} from '../session/daemon/client.ts';
+import { refuseEngineWithConfig } from '../session/config.ts';
 import type { OpenSessionOptions } from '../session/host.ts';
-import { ensureSessionDir, resolveSessionScope } from '../session/socket.ts';
-import { OpenSessionSchema } from '../session/wire.ts';
+import { ensureSessionDir, resolveSessionScope } from '../session/daemon/socket.ts';
+import { OpenSessionSchema, type DaemonReplyMap } from '../session/daemon/wire.ts';
 import type { Telemetry } from '../telemetry/telemetry.ts';
 import {
   formatSavedImageLine,
@@ -84,6 +85,9 @@ export interface SessionServeFlags {
   readonly config?: string | undefined;
   readonly maxSessions?: number | undefined;
 }
+
+/** How often `open` tries again when a reused daemon was shutting down before it took the request. */
+const OPEN_ATTEMPTS = 3;
 
 function writeJson(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -218,39 +222,56 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags, telemet
       throw new ConfigurationError('INVALID_ARGUMENT', `e2e session open: ${issues.join('; ')}`);
     }
 
-    const scopeInfo = engine !== undefined ? { scope: path.resolve(cwd), configPath: undefined } : resolveSessionScope(cwd, resolvedConfig);
-    const { meta, reused } = await ensureDaemon({
+    // Refused here too, so a project with a config file never starts a daemon only to be told so.
+    if (engine !== undefined) refuseEngineWithConfig(cwd, undefined, 'cli');
+    const scopeInfo = resolveSessionScope(cwd, resolvedConfig);
+    const daemonOptions = {
+      version,
       cwd,
       scope: scopeInfo.scope,
       configPath: resolvedConfig ?? scopeInfo.configPath,
       maxSessions: flags.maxSessions,
       env: process.env,
       signal,
-    });
+    };
 
-    // On Bun every daemon holds one session, whatever --max-sessions asks.
-    const requestedMax = flags.maxSessions === undefined ? undefined : onBun ? 1 : flags.maxSessions;
-    if (reused && requestedMax !== undefined && requestedMax !== meta.maxSessions) {
-      throw new ConfigurationError(
-        'INVALID_ARGUMENT',
-        `--max-sessions ${flags.maxSessions} conflicts with the running session daemon (limit ${meta.maxSessions}); run e2e session close --all first`,
-      );
-    }
-    if (reused && !json) {
-      process.stderr.write(`Using running session daemon (pid ${meta.pid}, started with its initial environment).\n`);
-    }
+    let reply: DaemonReplyMap['open'] | undefined;
+    for (let attempt = 1; reply === undefined; attempt += 1) {
+      const { meta, reused } = await ensureDaemon(daemonOptions);
 
-    const reply = await sendDaemonRequest(
-      meta,
-      version,
-      { type: 'open', options: checked.data },
-      {
-        signal,
-        onNotice: (level, message) => {
-          if (!json) process.stderr.write(`[${level}] ${message}\n`);
-        },
-      },
-    );
+      // On Bun every daemon holds one session, whatever --max-sessions asks.
+      const requestedMax = flags.maxSessions === undefined ? undefined : onBun ? 1 : flags.maxSessions;
+      if (reused && requestedMax !== undefined && requestedMax !== meta.maxSessions) {
+        throw new ConfigurationError(
+          'INVALID_ARGUMENT',
+          `--max-sessions ${flags.maxSessions} conflicts with the running session daemon (limit ${meta.maxSessions}); run e2e session close --all first`,
+        );
+      }
+      if (reused && !json) {
+        process.stderr.write(`Using running session daemon (pid ${meta.pid}, started with its initial environment).\n`);
+      }
+
+      let delivered = false;
+      try {
+        reply = await sendDaemonRequest(
+          meta,
+          version,
+          { type: 'open', options: checked.data },
+          {
+            signal,
+            onDelivered: () => {
+              delivered = true;
+            },
+            onNotice: (level, message) => {
+              if (!json) process.stderr.write(`[${level}] ${message}\n`);
+            },
+          },
+        );
+      } catch (cause) {
+        // A reused daemon that began shutting down after it answered the check never saw the open; the next pass waits for it to go and starts another.
+        if (!reused || delivered || signal.aborted || attempt >= OPEN_ATTEMPTS) throw cause;
+      }
+    }
 
     if (json) {
       writeJson({
@@ -475,7 +496,7 @@ export function runSessionClose(version: string, flags: SessionCloseFlags, telem
 export async function runSessionServe(version: string, flags: SessionServeFlags, telemetry: Telemetry): Promise<number> {
   // The detached daemon is not a user CLI invocation; session events report its usage instead.
   telemetry.discardSession();
-  const { serveSessionDaemon } = await import('../session/daemon.ts');
+  const { serveSessionDaemon } = await import('../session/daemon/daemon.ts');
   try {
     return await serveSessionDaemon({
       cwd: process.cwd(),

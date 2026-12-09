@@ -14,8 +14,8 @@ import { readGuide, skillTopics } from '../cli/skill.ts';
 import { ConfigurationError, errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { SessionOutput } from '../session/output.ts';
-import { READ_WRITING_GUIDE } from '../session/host.ts';
 import { createProjectSessionHost } from '../session/process.ts';
+import { sessionHints } from '../session-tools/surface.ts';
 import type { McpSessionSummary } from '../session/usage.ts';
 import { mcpToolSpecs } from './tools.ts';
 
@@ -54,7 +54,7 @@ const INSTRUCTIONS = `e2e is a local-first end-to-end test runner. This server d
 To use a desktop app on this computer for the user (open it, click, type, read a result), no project is needed: open_session {engine: "@e2e-dev/desktop", app: {bundleId: "<app>"}}. The session reads the app's controls as text, so it needs no screenshot, and in most apps it works in the background, leaving the user's pointer and keyboard free.
 open_session returns a session ID and the session's tools. call {tool, args} runs one of those tools; call {tool: "observe"} lists the screen. close_session when done.
 Several sessions can be open at once, so each parallel agent can open its own browser or device. Pass the session ID from open_session to tools, call, and close_session.
-${READ_WRITING_GUIDE} When you write one, write it (tests/*.e2e.ts) while you walk the flow, adding each step to the file as you take it, and run it with npx e2e run tests/x.e2e.ts. To fix a failing test, open_session {test: "tests/x.e2e.ts:12"} runs it in a session and stops on the screen where it failed. Resources e2e://guide and e2e://guide/{topic} hold the guides.`;
+${sessionHints('mcp').writingGuide} When you write one, write it (tests/*.e2e.ts) while you walk the flow, adding each step to the file as you take it, and run it with npx e2e run tests/x.e2e.ts. To fix a failing test, open_session {test: "tests/x.e2e.ts:12"} runs it in a session and stops on the screen where it failed. Resources e2e://guide and e2e://guide/{topic} hold the guides.`;
 
 type LogLevel = 'info' | 'warning' | 'error';
 

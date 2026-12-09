@@ -28,6 +28,8 @@ export interface InteractiveStepOptions {
   readonly params?: AgentParams | undefined;
   /** How long the step may live, in milliseconds. */
   readonly timeout: number;
+  /** What a call after the step ended is told to do, in the host's own commands; default: open a new session. */
+  readonly reopenHint?: string | undefined;
 }
 
 export interface InteractiveStep {
@@ -48,7 +50,7 @@ export interface InteractiveStep {
 export async function openInteractiveStep(runtime: AgentContext, options: InteractiveStepOptions): Promise<InteractiveStep> {
   const { projected, secrets, templates } = validateParams(options.params, 'session', runtime.config);
   const callSignal = new AsyncLocalStorage<AbortSignal>();
-  const executor = new HostExecutor(callSignal);
+  const executor = new HostExecutor(callSignal, options.reopenHint ?? 'open a new session');
   const config: ResolvedAgentConfig = { ...runtime.config.agent, maxSteps: UNBOUNDED, maxModelCalls: UNBOUNDED };
   const agent: DispatchAgent = { name: executor.name, config, executor, agentContext: undefined };
   const done: Promise<{ readonly error?: unknown }> = dispatchAgentStep(
@@ -115,7 +117,10 @@ class HostExecutor implements StepExecutor {
     this.resolveContext = resolve;
   });
 
-  constructor(private readonly callSignal: AsyncLocalStorage<AbortSignal>) {}
+  constructor(
+    private readonly callSignal: AsyncLocalStorage<AbortSignal>,
+    private readonly reopenHint: string,
+  ) {}
 
   async runStep(context: StepExecutorContext): Promise<StepVerdict> {
     this.resolveContext(context);
@@ -155,17 +160,26 @@ class HostExecutor implements StepExecutor {
 
   submit<Value>(run: (context: StepExecutorContext) => Promise<Value>, signal?: AbortSignal): Promise<Value> {
     if (this.verdict !== undefined || this.stopped !== undefined) {
-      return Promise.reject(new ConfigurationError('NO_SESSION', 'the session has ended; open a new session'));
+      return Promise.reject(new ConfigurationError('NO_SESSION', `the session has ended; ${this.reopenHint}`));
     }
     if (signal?.aborted === true) {
       return Promise.reject(abortError(signal, cancelledError));
     }
     return new Promise<Value>((resolve, reject) => {
-      this.jobs.push({
-        run,
-        signal,
-        settle: (outcome) => (outcome.error === undefined ? resolve(outcome.value as Value) : reject(outcome.error)),
-      });
+      let settled = false;
+      const settle = (outcome: { value?: unknown; error?: unknown }): void => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', onAbort);
+        if (outcome.error === undefined) resolve(outcome.value as Value);
+        else reject(outcome.error);
+      };
+      // The caller hears of its cancellation at once; the loop still waits for a running body before the next job starts.
+      const onAbort = (): void => {
+        if (signal !== undefined) settle({ error: abortError(signal, cancelledError) });
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.jobs.push({ run, signal, settle });
       this.wakeUp();
     });
   }

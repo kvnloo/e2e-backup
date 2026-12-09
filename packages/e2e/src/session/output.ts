@@ -150,6 +150,12 @@ export function redirectProcessOutput(
   const stderr = process.stderr;
   const origStdout = stdout.write;
   const origStderr = stderr.write;
+  // One forwarder at a time, however many writes stderr refuses before it drains.
+  let drainPending = false;
+  const forwardDrain = (): void => {
+    drainPending = false;
+    stdout.emit('drain');
+  };
   for (const [stream, name] of [
     [stdout, 'stdout'],
     [stderr, 'stderr'],
@@ -158,8 +164,9 @@ export function redirectProcessOutput(
       const done = typeof encoding === 'function' ? encoding : callback;
       const text = typeof chunk === 'string' && typeof encoding === 'string' ? Buffer.from(chunk, encoding) : chunk;
       const accepted = output.write(name, text, done);
-      if (options.forwardDrain === true && !accepted && stream === stdout) {
-        stderr.once('drain', () => stdout.emit('drain'));
+      if (options.forwardDrain === true && !accepted && stream === stdout && !drainPending) {
+        drainPending = true;
+        stderr.once('drain', forwardDrain);
       }
       return accepted;
     }) as typeof stream.write;
@@ -167,5 +174,7 @@ export function redirectProcessOutput(
   return () => {
     stdout.write = origStdout;
     stderr.write = origStderr;
+    if (drainPending) stderr.off('drain', forwardDrain);
+    drainPending = false;
   };
 }

@@ -6,9 +6,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import picocolors from 'picocolors';
-import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { ConfigurationError, errorMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { visibleWidth } from '../report/format.ts';
-import type { ListedSession } from '../session/client.ts';
+import type { ListedSession } from '../session/daemon/client.ts';
 import type { FactoryRef } from '../session/default-engine.ts';
 import { FactoryRefSchema } from '../session/open-options.ts';
 import { formatBytes } from './format-bytes.ts';
@@ -126,10 +126,11 @@ export async function parseCallArgs(
         throw new ConfigurationError('INVALID_ARGUMENT', 'stdin ("-") can only be read once per call');
       }
       stdinUsed = true;
-      args[field] = await io.readStdin();
+      setOwn(args, field, await io.readStdin());
     } else {
+      let contents: string;
       try {
-        args[field] = io.readFile(filePath);
+        contents = io.readFile(filePath);
       } catch (cause) {
         throw new ConfigurationError(
           'INVALID_ARGUMENT',
@@ -137,10 +138,16 @@ export async function parseCallArgs(
           { cause },
         );
       }
+      setOwn(args, field, contents);
     }
   }
 
   return args;
+}
+
+/** Sets `field` as an own property, as JSON args keep one: assigning `__proto__` would set the prototype instead. */
+function setOwn(args: Record<string, unknown>, field: string, value: string): void {
+  Object.defineProperty(args, field, { value, enumerable: true, writable: true, configurable: true });
 }
 
 function imageExtension(mimeType: string): string {
@@ -204,9 +211,25 @@ export function saveImagePart(
       `${options.sessionId}-${Date.now()}-${options.index + 1}${ext}`,
     );
   }
-  fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
-  fs.writeFileSync(destination, buffer, { mode: 0o600 });
+  writePrivateFile(destination, buffer);
   return { path: destination, mimeType: part.mimeType, bytes: buffer.length };
+}
+
+/** Writes `buffer` to `destination` readable by the user alone, even over a file another mode left there. */
+function writePrivateFile(destination: string, buffer: Buffer): void {
+  try {
+    fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+    const fd = fs.openSync(destination, 'w', 0o600);
+    try {
+      // `open` applies the mode only to a file it creates; tighten an existing one before any byte lands.
+      if (process.platform !== 'win32') fs.fchmodSync(fd, 0o600);
+      fs.writeFileSync(fd, buffer);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (cause) {
+    throw new InfrastructureError('ARTIFACT_WRITE_FAILED', `could not save the screenshot to ${destination}: ${errorMessage(cause)}`, { cause });
+  }
 }
 
 /** Formats one saved image line for terminal text output. */
