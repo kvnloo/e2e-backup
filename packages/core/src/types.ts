@@ -866,8 +866,8 @@ export interface ScreenshotClip {
 export interface AppScreenshotOptions {
   /**
    * The whole scrollable page rather than the viewport. Needs an engine that
-   * declares `fullPageScreenshots`, as the web and Electron engines do; any other fails
-   * with `UNSUPPORTED_CAPABILITY`.
+   * can capture beyond the viewport, as the web, BiDi, and Electron engines
+   * can; any other fails with `UNSUPPORTED_CAPABILITY`.
    */
   fullPage?: boolean;
   /**
@@ -1918,6 +1918,13 @@ export interface TargetApp<Services = Readonly<Record<string, unknown>>> {
    * serve it, so that is `INVALID_CONFIG`.
    */
   url?: string | undefined;
+  /**
+   * HTTP Basic credentials for the origin of `url`. The password is a plain
+   * string or `secrets.get(name)`; a plain string must be at least 6
+   * characters and is redacted as the secret `<target>.basicAuth.password`.
+   * The username takes no `:` (RFC 7617).
+   */
+  basicAuth?: { username: string; password: string | Secret } | undefined;
   /**
    * The installed app a device target launches: a bundle id, an Android
    * package name, or a display name the device resolves (`Settings`).

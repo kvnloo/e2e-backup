@@ -36,7 +36,7 @@ const banner: SemanticNode = {
   attributes: { 'data-kind': 'Error' },
 };
 
-const screen = createScreenFixture([checked, unchecked, disabled, hidden, banner]);
+const screen = await createScreenFixture([checked, unchecked, disabled, hidden, banner]);
 const at = (testId: string): AsyncExpectation => expectFixture(screen.getByTestId(testId));
 const soon = { timeout: 100 };
 

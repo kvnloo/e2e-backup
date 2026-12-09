@@ -8,11 +8,11 @@ import { isProviderRecording, stopProviderRecording, type ProviderRecording, typ
 
 describe('stopProviderRecording', () => {
   const made: string[] = [];
-  let artifactsDir = '';
+  /** A recording directory under a fresh root, not made yet: `stopProviderRecording` makes it. */
   const target = () => {
-    artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-provider-recording-'));
-    made.push(artifactsDir);
-    return { artifactsDir, provider: 'browser provider "cloud"', leaseId: 'lease-7', signal: new AbortController().signal };
+    const root = mkdtempSync(path.join(tmpdir(), 'e2e-provider-recording-'));
+    made.push(root);
+    return { dir: path.join(root, 'video'), provider: 'browser provider "cloud"', leaseId: 'lease-7', signal: new AbortController().signal };
   };
   afterEach(() => {
     for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -23,7 +23,7 @@ describe('stopProviderRecording', () => {
     stop: async ({ dir }) => (await stop(dir)) as ProviderRecordingResult,
   });
 
-  it('turns a file the provider wrote into the attempt video directory into a file segment', async () => {
+  it('turns a file the provider wrote into the recording directory into a file segment by absolute path', async () => {
     const where = target();
     const segment = await stopProviderRecording(
       recording(async (dir) => {
@@ -32,8 +32,8 @@ describe('stopProviderRecording', () => {
       }),
       where,
     );
-    expect(segment).toEqual({ path: 'video/replay.mp4', startedAt: '2026-09-28T10:00:00.000Z' });
-    expect(existsSync(path.join(artifactsDir, 'video', 'replay.mp4'))).toBe(true);
+    expect(segment).toEqual({ path: path.join(where.dir, 'replay.mp4'), startedAt: '2026-09-28T10:00:00.000Z' });
+    expect(existsSync(path.join(where.dir, 'replay.mp4'))).toBe(true);
   });
 
   it('turns an http(s) URL with a media type into a link segment, in the parsed forms the report admits', async () => {
@@ -71,7 +71,7 @@ describe('stopProviderRecording', () => {
 
   it('names the provider and the lease when the video directory cannot be made', async () => {
     const where = target();
-    writeFileSync(path.join(where.artifactsDir, 'video'), 'a file where the directory goes');
+    writeFileSync(where.dir, 'a file where the directory goes');
     await expect(stopProviderRecording(recording(async () => ({ file: 'replay.mp4' })), where)).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringContaining('browser provider "cloud" recording lease lease-7 has no video directory to write into'),

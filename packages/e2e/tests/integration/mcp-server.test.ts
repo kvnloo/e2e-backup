@@ -52,7 +52,7 @@ import { secrets } from 'e2e';
 import { web } from '@e2e-dev/web';
 
 export default {
-  targets: [{ name: 'protected', engine: web({ basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } }), app: { url: process.env.APP_URL! } }],
+  targets: [{ name: 'protected', engine: web(), app: { url: process.env.APP_URL!, basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } } }],
   secrets: { stagingPassword: () => ${JSON.stringify(PROTECTED_PASSWORD)} },
 } satisfies E2EConfig;
 `;
@@ -77,7 +77,7 @@ export default () =>
   createFakeEngine({
     device: true,
     platform: 'kiosk',
-    onInit: (info) => writeFileSync(new URL('./init.json', import.meta.url), JSON.stringify(info.app)),
+    onStart: (options) => writeFileSync(new URL('./init.json', import.meta.url), JSON.stringify(options.app.declared)),
   }).engine;
 `;
 
@@ -686,7 +686,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       const named = await open({ engine: '@e2e-dev/web', app: { url: app.url, launchArguments: { e2e: true, tags: ['a'] } } });
       expect(named.isError).toBe(true);
       expect(named.text).toContain('INVALID_CONFIG');
-      expect(named.text).toContain('app.launchArguments is an object, and engine "web" takes only a list of strings');
+      expect(named.text).toContain('declares app.launchArguments, which describes an installed device app');
       const nested = await open({ engine: '@e2e-dev/web', app: { url: app.url, launchArguments: { e2e: { on: true } } } });
       expect(nested.isError).toBe(true);
       expect(nested.text).toContain('INVALID_CONFIG');

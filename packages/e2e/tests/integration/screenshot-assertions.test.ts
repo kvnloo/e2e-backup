@@ -81,21 +81,24 @@ interface ScreenEngineOptions {
   readonly tree?: SemanticNode;
   /** Runs before every observation: a wait, or a throw. */
   readonly observe?: () => void | Promise<void>;
-  /** Declares `fullPageScreenshots`. */
+  /** Captures the whole page; without it a `fullPage` capture is `UNSUPPORTED_CAPABILITY`. */
   readonly fullPage?: boolean;
+  /** Declares screens, which screen members such as `frame()` need. */
+  readonly screens?: boolean;
 }
 
 /** A fake engine whose screen is `current()`, recording every observe option it was asked for. */
 function screenEngine(
   current: () => ObservationPixels | undefined,
-  { tree = TREE, observe, fullPage = false }: ScreenEngineOptions = {},
+  { tree = TREE, observe, fullPage = false, screens = false }: ScreenEngineOptions = {},
 ): { fake: FakeEngineHandle; asked: EngineObserveOptions[] } {
   const asked: EngineObserveOptions[] = [];
   const fake = createFakeEngine({
     platform: 'web',
     tree,
-    fixtures: true,
-    ...(fullPage ? { fullPageScreenshots: true, artifacts: true } : {}),
+    gadget: true,
+    ...(fullPage ? { fullPage: true } : {}),
+    ...(screens ? { screens: {} } : {}),
     ...(observe === undefined ? {} : { observe }),
     locate: (expression) => {
       if (expression.kind === 'query' && expression.query.kind === 'role') return [tree.children![0]!];
@@ -362,7 +365,6 @@ test('after a fill', async ({ app, screen }) => {
       let captures = 0;
       const withheld = createFakeEngine({
         tree: SECURE_TREE,
-        fixtures: true,
         pixels: () => {
           captures += 1;
           return { maskedRegionCount: 0 };
@@ -386,7 +388,6 @@ test('after a fill', async ({ app, screen }) => {
       let captures = 0;
       const fake = createFakeEngine({
         tree: SECURE_TREE,
-        fixtures: true,
         pixels: () => {
           captures += 1;
           return undefined;
@@ -538,7 +539,7 @@ test('clipped', async ({ app, screen }) => {
   );
 
   it(
-    'compares the whole page on an engine that declares fullPageScreenshots, with masks moved by how far the page is scrolled',
+    'compares the whole page on an engine that captures it, with masks moved by how far the page is scrolled',
     async () => {
       const { fake, asked } = screenEngine(() => pagePng(HEIGHT * 3, 600), { fullPage: true });
       const test = `import { test, expect } from 'e2e';
@@ -570,7 +571,7 @@ test('page', async ({ app, screen }) => {
   );
 
   it(
-    'refuses fullPage on an engine that does not declare fullPageScreenshots and a clip on a locator before it reads the screen, and a clip outside the viewport at once',
+    'refuses fullPage on an engine that captures the viewport only and a clip on a locator before it reads the screen, and a clip outside the viewport at once',
     async () => {
       const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE));
       const test = `import { test, expect } from 'e2e';
@@ -594,7 +595,7 @@ test('clip below the viewport', async ({ app, screen }) => {
       try {
         expect(attemptOf(outcome, 'no full page').error).toMatchObject({
           code: 'UNSUPPORTED_CAPABILITY',
-          message: expect.stringContaining('does not declare fullPageScreenshots'),
+          message: 'the fake engine captures the viewport only',
         });
         expect(attemptOf(outcome, 'locator clip').error).toMatchObject({
           code: 'INVALID_ARGUMENT',
@@ -846,12 +847,12 @@ test('${title}', async ({ app, screen }) => {
   it(
     'refuses a screen scoped to a frame instead of comparing the whole viewport',
     async () => {
-      const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE));
+      const { fake, asked } = screenEngine(() => screenPng(WHITE, BLUE), { screens: true });
       const test = `import { test, expect } from 'e2e';
 
-test('frame', async ({ app, gadget }) => {
+test('frame', async ({ app, screen }) => {
   await app.open('/');
-  await expect(gadget.frame()).toHaveScreenshot('pay.png');
+  await expect((screen as unknown as { frame(): typeof screen }).frame()).toHaveScreenshot('pay.png');
 });
 `;
       const { outcome, project } = await runProject({ 'tests/frame.e2e.ts': test }, { appUrl: FAKE_APP_URL, config: fakeConfig(fake) });

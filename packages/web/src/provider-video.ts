@@ -2,7 +2,7 @@
  * The attempt's video as its browser provider records it: one recording of
  * the browser for the whole attempt, whichever pages open and close in it,
  * ended by `stopProviderRecording` into the attempt's one segment, a file in
- * its `video` directory or a link.
+ * the handle's own video directory or a link.
  */
 
 import type { Page } from 'playwright-core';
@@ -23,7 +23,7 @@ export class ProviderVideo implements AttemptVideo {
 
   constructor(
     private readonly record: (signal: AbortSignal) => Promise<LeaseRecording>,
-    private readonly artifactsDir: string,
+    private readonly dir: string,
   ) {}
 
   /**
@@ -82,7 +82,7 @@ export class ProviderVideo implements AttemptVideo {
   /** Ends one of the provider's recordings as a segment of the attempt. */
   private stopLease(started: LeaseRecording, signal: AbortSignal): Promise<VideoSegment> {
     return stopProviderRecording(started.recording, {
-      artifactsDir: this.artifactsDir,
+      dir: this.dir,
       provider: started.provider,
       leaseId: started.leaseId,
       signal,

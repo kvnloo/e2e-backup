@@ -28,8 +28,9 @@ export default {
       engine: defineEngine({
         name: 'fake',
         version: '1',
-        spiVersion: 1,
+        spiVersion: 2,
         platform: 'custom',
+        start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
         observe: async () => snapshot([]),
       }),
     },

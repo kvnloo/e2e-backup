@@ -51,14 +51,14 @@ the way a user would.
   `src/engine/protocol/`), locators (`src/locator/`), the agent
   (`src/agent/`, the `act` executor socket plus the judgment methods),
   the replay cache (`src/cache/`), secrets, and the session half of a
-  worker: `run/engine-sessions.ts` (engine init and dispose, each attempt's
-  session from launch to close, which the runner's `TargetExecutor`
-  extends), `run/standalone.ts` (the worker an `@e2e-dev/core` host, a runner
+  worker: `run/engine-sessions.ts` (the worker scope `Engine.start` opens
+  and disposes, and each attempt's handle from `worker.open()` to dispose,
+  which the runner's `TargetExecutor` extends), `run/standalone.ts` (the worker an `@e2e-dev/core` host, a runner
   host, or MCP keeps alive, with a `WorkerPolicy` per kind), and
   `run/standalone-attempt.ts` (one attempt: reservation, launch, fixtures,
   deadline, close). `src/core/` is its own surface: `launch` opens a
   `core` attempt (no attempt published to `globalThis`, no trace, no session
-  deadline), `SessionState` the `session-state-1` export, and `createAgent`
+  deadline), `SessionState` the `session-state-2` export, and `createAgent`
   (`@e2e-dev/core/agent`) the agent with a per-`cacheKey` replay cache settled
   at session close. A host shares its static secrets with every session in
   the process while it is open (`run/secrecy.ts`), and inside a test the
@@ -93,7 +93,7 @@ the way a user would.
     standalone worker, `host-trace.ts` a hosted attempt's `trace.md`, and
     `select-target.ts` the target a session names, shared with MCP;
     `open-session.ts` exposes `openHost` on `e2e/runner` for another test
-    runner: worker-lifetime provisioning, app processes, and engine init,
+    runner: worker-lifetime provisioning, app processes, and engine start,
     then `host.openSession({ name })` for each test's fixtures, deadline,
     steps, artifacts, and trace at close. Only one hosted attempt may be
     opening, live, or closing per process; close it before opening another),
@@ -114,8 +114,9 @@ the way a user would.
     are module-private, not a library for other products. `tests/live/` holds hand-run
     checks that need a stored login and are never part of `pnpm test`.
 - `packages/web` — the published `@e2e-dev/web` package: the
-  browser engine, built with the public `defineEngine`, contributing the
-  `browser` fixture and `expect(browser)`. `@e2e-dev/web/engine` (and
+  browser engine, built with the public `defineEngine`, adding
+  `context.browser`, `expect(browser)`, and `locator` and `frameLocator` on
+  each screen through `extend`. `@e2e-dev/web/engine` (and
   `@e2e-dev/mobile/engine`) export the factory and types without `test`, so
   `@e2e-dev/core` programs never import `e2e`'s main entry. It depends on
   `@e2e-dev/core` (peer), never the reverse, and on `e2e` as an optional peer
@@ -127,7 +128,7 @@ the way a user would.
   `@e2e-dev/core/lib/*`.
 - `packages/mobile` — the published `@e2e-dev/mobile` package: the
   iOS/Android engine on agent-device, built with the same public
-  `defineEngine`, contributing the `device` fixture. Like the web engine it
+  `defineEngine`, adding `context.device`. Like the web engine it
   depends on `@e2e-dev/core` (peer) and optionally `e2e`, never the reverse; the
   engine implementation imports from `@e2e-dev/core/engine` only, and a target
   names it as `engine: mobile()`.
@@ -146,7 +147,7 @@ the way a user would.
   it too.
 - `packages/desktop` - the published `@e2e-dev/desktop` package: the
   desktop engine (native apps through the OS accessibility tree), built with
-  the same public `defineEngine`, contributing the `desktop` fixture. It
+  the same public `defineEngine`, adding `context.desktop`. It
   imports from `@e2e-dev/core/engine` only, and a target names it as
   `engine: desktop()`. The engine drives macOS and Windows through its own Rust driver,
   `crates/e2e-desktop-napi` (a NAPI-RS crate), loaded into the worker's process and called
@@ -180,9 +181,9 @@ the way a user would.
   backend, which CI's `native-windows` job builds and tests on Windows), rebuild, and
   run the desktop testbed; after a dependency change, also
   `pnpm --filter @e2e-dev/desktop licenses:native`, which CI checks. Experimental, and runs on macOS
-  and on Windows x64 only: `prepare` and `init` refuse any other OS.
+  and on Windows x64 only: `prepare` and `start` refuse any other OS.
 - `packages/electron` - the published `@e2e-dev/electron` package: the
-  Electron engine, contributing the `electron` fixture, and the reference
+  Electron engine, adding `context.electron`, and the reference
   for an engine built outside this repository (ENG-892): it imports
   `@e2e-dev/core/engine` and the shared reader (`@e2e-dev/dom`), nothing
   else, at run time: it starts the binary
@@ -213,8 +214,8 @@ the way a user would.
   under `dependencies` as `workspace:*` (an exact version once published),
   never as a peer. No docs page; changesets are written for maintainers.
 - `packages/bidi` - the published `@e2e-dev/bidi` package: an experimental
-  browser engine on W3C WebDriver BiDi, contributing a `browser` fixture that
-  is a subset of the web engine's with the same names, and a sibling of
+  browser engine on W3C WebDriver BiDi, adding a `context.browser` that is
+  a subset of the web engine's with the same names, and a sibling of
   `@e2e-dev/web` rather than its replacement. A target names it as
   `engine: bidi({ browser: 'chromium' | 'firefox' })`. It imports
   `@e2e-dev/core/engine` and nothing else at run time: its own BiDi client
@@ -232,12 +233,16 @@ the way a user would.
   `pnpm --filter @e2e-dev/testbed test:bidi` (`E2E_BIDI_BROWSER=firefox` for
   Firefox); no CI job runs it yet.
 - `packages/core/src/engine/protocol/` - the engine protocol: the engine
-  contract as LSP-style JSON-RPC (`connectEngine` client, `serveEngine`
-  server, spawn/socket/loopback transports), so an engine can run in
-  another process, machine, or language. The harness holds only protocol
-  clients (`ResolvedTarget.engine` is an `EngineClientHandle`); a
-  `defineEngine` handle is served over `loopbackTransport`, so a contract
-  change that cannot cross the wire fails in every suite.
+  contract (`spiVersion: 2`) as LSP-style JSON-RPC (`connectEngine` client,
+  `serveEngine` server, spawn/socket/loopback transports), so an engine can
+  run in another process, machine, or language. The harness calls a
+  `defineEngine` engine in its own process directly
+  (`ResolvedTarget.engine` is an `EngineHandle`), and `connectEngine` turns a
+  remote one into the same handle, with `prepare`, `start`, and `open`
+  results as opaque wire ids. `extend` never crosses the wire, so a remote
+  engine adds no `context` members. `loopbackTransport` is for testing an
+  engine server and the protocol only. A contract change updates the
+  protocol's method table and both ends in the same change.
 - `packages/kernel` - the published `@e2e-dev/kernel` package: Kernel hosted
   browsers for the web engine. An official integration with a hosted service
   is one package per service, named after it (`@e2e-dev/<service>`), with the
@@ -1083,10 +1088,10 @@ trees, on both platforms, without a device.
     show a frame of another local file that no tree lists. For the same
     reason no automatic screenshot of a file app is kept: the two
     `captureEvidence` of `agent.assert` and the failure screenshot are
-    second captures nothing places. A video the user turns on is not gated. A test's own reads are trusted and not gated. An engine opens a
-    file app only when it declares `fileApps`, and the harness tells its
-    `validateApp` with `fileApp: true`; the scheme is read once, in core
-    (`namesFile`). The web engine refuses a provider and `connect` there,
+    second captures nothing places. A video the user turns on is not gated. A test's own reads are trusted and not gated. Core accepts a file
+    app for any engine and calls its `validate` with `fileApp: true`, where
+    an engine that cannot read the runner's disk refuses it; the scheme is
+    read once, in core (`namesFile`). The web engine refuses a provider and `connect` there,
     since the bound is checked against the runner's disk. `device.openLink` takes custom app
     schemes, so it refuses a list instead (`packages/mobile/src/links.ts`):
     `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`.

@@ -226,7 +226,7 @@ changed on screen.
 | --- | --- |
 | A node id | From the newest observation. An id only an earlier observation listed is found again on the newest one when exactly one node there reads the same; otherwise the action fails with `LOCATOR_NOT_FOUND`. |
 | The value, key, `checked` state, direction, drop target, project-relative or `sample:` `files`, URL, `width` and `height`, or secret name | What the verb needs. |
-| `modifiers` (optional) | On `tap`, `double_tap`, and `right_click`, when the engine declares `tapModifiers`: a list of `Shift`, `Control`, `Alt`, `Meta`, `ControlOrMeta`, held for the click. |
+| `modifiers` (optional) | On `tap`, `double_tap`, and `right_click`, when the engine's `actions` declare `modifiers`: a list of `Shift`, `Control`, `Alt`, `Meta`, `ControlOrMeta`, held for the click. |
 
 - A verb the engine does not declare is not in the catalog.
 - `upload` refuses a path outside the project, a hidden file, or a file
@@ -279,7 +279,7 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Input | Does |
 | --- | --- |
-| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and the engine's fixture (`browser`, `device`, `desktop`, or `electron`) are in scope, in a session attached to a held test too. |
+| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members (`context.browser`, `context.device`, `context.desktop`, or `context.electron`) are in scope, in a session attached to a held test too. From `e2e` 0.27.0: earlier releases have `browser`, `device`, `desktop`, or `electron` in scope instead. |
 | `timeout` | Optional. How long each action or matcher on `screen` waits by default, in ms, 1 through 120000. |
 
 ```txt
@@ -320,7 +320,7 @@ Test lines: 2, 1 failed.
   code returns nothing and logs nothing. Otherwise `return` the value.
 - The lines that pass, except reads, join the [`test_lines`](#test_lines)
   draft in the order they ran. A read is a call on `screen` or a locator
-  that resolves with a value. A call on `app` or the engine's fixture is
+  that resolves with a value. A call on `app` or an engine member of `context` is
   drafted whatever it returns. An object a call
   resolves with, such as a new tab, gets a `const` line that names it. A
   line that passes a function the server calls, such as a route handler, is
@@ -330,7 +330,7 @@ Test lines: 2, 1 failed.
   in a line's own options replaces it. Without `timeout`, each waits 5000 ms,
   or the config's [`actionTimeout`](/reference/config#actiontimeout) or
   [`assertionTimeout`](/reference/config#assertiontimeout) when that is
-  shorter. `app` and the engine's fixture wait as they do in a test.
+  shorter. `app` and the engine's members wait as they do in a test.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
@@ -741,7 +741,7 @@ attachment right away. Any recording still running saves in the background.
 The runner logs the saved path or the error. The MCP server logs the same
 result if it's still connected.
 
-[`run_code`](#run_code) gets the engine's fixture over the held test's app,
+[`run_code`](#run_code) gets the engine's members over the held test's app,
 as a normal session's code does, so a desktop window's `activate()` there
 changes the window the test reads after it resumes.
 

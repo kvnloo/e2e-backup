@@ -92,6 +92,10 @@ const internalsSlot = realmSlot<LocatorInternals>('e2e.locatorInternals.v1');
 interface ScreenInternals {
   readonly context: ScreenContext;
   readonly scoped: boolean;
+  /** The locator's own expression, when the screen is a locator: what an expression built on it runs within. */
+  readonly scope: LocatorExpression | undefined;
+  /** Passes a query expression through the screen's wrap, as each of its own queries is. */
+  readonly build: (expression: LocatorExpression) => LocatorExpression;
 }
 
 /** A screen's internals, for `expect(screen)`, under the same kind of slot as a locator's. */
@@ -174,7 +178,7 @@ class ScreenImpl implements Screen {
     /** When set, every query expression is passed through it before use. */
     protected readonly wrap: ((expression: LocatorExpression) => LocatorExpression) | undefined = undefined,
   ) {
-    screenSlot.set(this, { context, scoped: wrap !== undefined });
+    screenSlot.set(this, { context, scoped: wrap !== undefined, scope, build: (expression) => this.build(expression) });
   }
 
   private build(expression: LocatorExpression): LocatorExpression {

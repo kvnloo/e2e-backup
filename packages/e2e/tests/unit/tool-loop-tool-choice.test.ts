@@ -9,22 +9,23 @@ import {
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { E2EConfig } from '../../src/run-types.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { installFakeLoopModel, loopCalls, type LoopResponder } from '../helpers/fake-loop-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
 runAgentStepsOnFakeTime();
 
 /** A real fixture graph with an in-memory engine and no runner process or model provider. */
-function runtime(overrides: Partial<E2EConfig> = {}) {
-  const engine = defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([]) });
+async function runtime(overrides: Partial<E2EConfig> = {}) {
+  const engine = defineEngine({ name: 'fake', version: '1', spiVersion: 2, platform: 'custom', start: idleStart, observe: async () => snapshot([]) });
   const config = resolveConfig(
     { targets: [{ name: 'fake', engine }], cache: 'off', ...overrides },
     { projectRoot: process.cwd(), env: {} },
@@ -34,7 +35,7 @@ function runtime(overrides: Partial<E2EConfig> = {}) {
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,
-    session: createEngineSession({ engine, targetName: 'fake' }),
+    session: await openEngineSession(engine),
     steps,
     budget: new AttemptBudget(signal, new Deadline(10_000)),
     runId: 'run',
@@ -73,7 +74,7 @@ describe('tool loop forced tool choice', () => {
     const model = installFakeLoopModel(
       refusingForcedChoice(({ turn }) => (turn === 2 ? [{ toolName: 'peek', input: {} }] : [conclude])),
     );
-    const { fixtures, steps } = runtime({ agents: { default: { tools: { peek }, model } } });
+    const { fixtures, steps } = await runtime({ agents: { default: { tools: { peek }, model } } });
 
     await fixtures.agent.act('look around');
 
@@ -106,7 +107,7 @@ describe('tool loop forced tool choice', () => {
       }
       return [conclude];
     });
-    const { fixtures, steps } = runtime({
+    const { fixtures, steps } = await runtime({
       agents: { default: { model, maxModelCalls, providerOptions: thinking } },
     });
 
@@ -132,7 +133,7 @@ describe('tool loop forced tool choice', () => {
       }
       return [conclude];
     });
-    const { fixtures } = runtime({
+    const { fixtures } = await runtime({
       agents: {
         default: { model, maxModelCalls: 1 },
         deep: { model, providerOptions: thinking },
@@ -168,7 +169,7 @@ describe('tool loop forced tool choice', () => {
       }
       return [conclude];
     });
-    const { fixtures } = runtime({
+    const { fixtures } = await runtime({
       agents: {
         default: { model },
         lean: { model, maxModelCalls: 1, providerOptions: off },
@@ -192,7 +193,7 @@ describe('tool loop forced tool choice', () => {
       }
       return [conclude];
     });
-    const { fixtures } = runtime({
+    const { fixtures } = await runtime({
       agents: { default: { model, providerOptions: { anthropic: { thinking: { type: 'enabled' } }, tracing: { requestId } } } },
     });
 
@@ -216,7 +217,7 @@ describe('tool loop forced tool choice', () => {
       }
       return [conclude];
     });
-    const { fixtures } = runtime({
+    const { fixtures } = await runtime({
       agents: {
         default: { model, providerOptions: thinking('enabled') },
         lean: { model, maxModelCalls: 1, providerOptions: thinking('disabled') },
@@ -231,7 +232,7 @@ describe('tool loop forced tool choice', () => {
 
   it('remembers a refusal that names the model for agents with other providerOptions', async () => {
     const model = installFakeLoopModel(refusingForcedChoice(() => [conclude]));
-    const { fixtures } = runtime({
+    const { fixtures } = await runtime({
       agents: {
         default: { model },
         low: { model, providerOptions: { anthropic: { effort: 'low' } } },
@@ -248,7 +249,7 @@ describe('tool loop forced tool choice', () => {
 
   it('remembers the refusal for later steps on the same model', async () => {
     const model = installFakeLoopModel(refusingForcedChoice(() => [conclude]));
-    const { fixtures } = runtime({ agents: { default: { model } } });
+    const { fixtures } = await runtime({ agents: { default: { model } } });
 
     await fixtures.agent.act('first');
     await fixtures.agent.act('second');
@@ -262,7 +263,7 @@ describe('tool loop forced tool choice', () => {
         toolNames.length === 1 && toolNames[0] === 'complete_step' ? [conclude] : [{ toolName: 'peek', input: {} }],
       ),
     );
-    const { fixtures, steps } = runtime({
+    const { fixtures, steps } = await runtime({
       agents: { default: { tools: { peek }, model, maxModelCalls: 4 } },
     });
 
@@ -276,7 +277,7 @@ describe('tool loop forced tool choice', () => {
 
   it('sends the wind-down notice once when the turn that carried it is asked again', async () => {
     const model = installFakeLoopModel(refusingForcedChoice(() => [conclude]));
-    const { fixtures } = runtime({ agents: { default: { model, maxModelCalls: 5 } } });
+    const { fixtures } = await runtime({ agents: { default: { model, maxModelCalls: 5 } } });
 
     await fixtures.agent.act('do the thing');
 
@@ -292,7 +293,7 @@ describe('tool loop forced tool choice', () => {
     const model = installFakeLoopModel(
       refusingForcedChoice(({ turn }) => (turn === 2 ? { text: 'I will look around first.' } : [conclude])),
     );
-    const { fixtures, steps } = runtime({ agents: { default: { model } } });
+    const { fixtures, steps } = await runtime({ agents: { default: { model } } });
 
     await fixtures.agent.act('do the thing');
 
@@ -307,7 +308,7 @@ describe('tool loop forced tool choice', () => {
 
   it('fails with STEP_NO_CONCLUSION when prose replies use up the turns', async () => {
     const model = installFakeLoopModel(refusingForcedChoice(() => ({ text: 'Thinking about it.' })));
-    const { fixtures } = runtime({ agents: { default: { model, maxModelCalls: 3 } } });
+    const { fixtures } = await runtime({ agents: { default: { model, maxModelCalls: 3 } } });
 
     await expect(fixtures.agent.act('do the thing')).rejects.toMatchObject({ code: 'STEP_NO_CONCLUSION' });
     // One refusal, then three prose turns: the budget, not the loop, ends it.
@@ -318,7 +319,7 @@ describe('tool loop forced tool choice', () => {
     const model = installFakeLoopModel(() => {
       throw Object.assign(new Error('Invalid API key provided'), { statusCode: 400 });
     });
-    const { fixtures } = runtime({ agents: { default: { model } } });
+    const { fixtures } = await runtime({ agents: { default: { model } } });
 
     await expect(fixtures.agent.act('do the thing')).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED' });
     expect(loopCalls).toHaveLength(1);
@@ -353,7 +354,7 @@ describe('tool loop downgraded tool choice', () => {
     const model = installFakeLoopModel(
       downgradingForcedChoice(({ turn }) => (turn === 1 ? [{ toolName: 'peek', input: {} }] : [conclude])),
     );
-    const { fixtures, steps } = runtime({ agents: { default: { tools: { peek }, model } } });
+    const { fixtures, steps } = await runtime({ agents: { default: { tools: { peek }, model } } });
 
     await fixtures.agent.act('look around');
 
@@ -371,7 +372,7 @@ describe('tool loop downgraded tool choice', () => {
     const model = installFakeLoopModel(
       downgradingForcedChoice(({ turn }) => (turn === 1 ? { text: 'Let me look around first.' } : [conclude])),
     );
-    const { fixtures, steps } = runtime({ agents: { default: { model } } });
+    const { fixtures, steps } = await runtime({ agents: { default: { model } } });
 
     await fixtures.agent.act('look around');
 
@@ -386,7 +387,7 @@ describe('tool loop downgraded tool choice', () => {
 
   it('starts later steps on the same model in auto', async () => {
     const model = installFakeLoopModel(downgradingForcedChoice(() => [conclude]));
-    const { fixtures } = runtime({ agents: { default: { model } } });
+    const { fixtures } = await runtime({ agents: { default: { model } } });
 
     await fixtures.agent.act('first');
     await fixtures.agent.act('second');
@@ -401,7 +402,7 @@ describe('tool loop downgraded tool choice', () => {
     const model = installFakeLoopModel(({ toolChoice, providerOptions }) =>
       providerOptions !== undefined && toolChoice !== 'auto' ? { toolCalls: [conclude], warnings: [DOWNGRADE] } : [conclude],
     );
-    const { fixtures } = runtime({
+    const { fixtures } = await runtime({
       agents: {
         default: { model, providerOptions: thinking },
         lean: { model, maxModelCalls: 1 },
@@ -420,7 +421,7 @@ describe('tool loop downgraded tool choice', () => {
     const model = installFakeLoopModel(({ toolChoice, providerOptions }) =>
       providerOptions !== undefined && toolChoice !== 'auto' ? { text: 'Let me look around first.' } : [conclude],
     );
-    const { fixtures } = runtime({
+    const { fixtures } = await runtime({
       agents: {
         default: { model, providerOptions: thinking },
         lean: { model, maxModelCalls: 1 },
@@ -439,7 +440,7 @@ describe('tool loop downgraded tool choice', () => {
       toolCalls: [conclude],
       warnings: [{ type: 'unsupported', feature: 'temperature' }],
     }));
-    const { fixtures } = runtime({ agents: { default: { model } } });
+    const { fixtures } = await runtime({ agents: { default: { model } } });
 
     await fixtures.agent.act('first');
     await fixtures.agent.act('second');
@@ -467,7 +468,7 @@ describe('tool loop warnings the AI SDK logs', () => {
     const model = installFakeLoopModel(
       downgradingForcedChoice(({ turn }) => (turn === 1 ? [{ toolName: 'peek', input: {} }] : [conclude])),
     );
-    const { fixtures } = runtime({ agents: { default: { tools: { peek }, model } } });
+    const { fixtures } = await runtime({ agents: { default: { tools: { peek }, model } } });
 
     await fixtures.agent.act('look around');
 
@@ -481,7 +482,7 @@ describe('tool loop warnings the AI SDK logs', () => {
       toolCalls: [conclude],
       warnings: [DOWNGRADE, { type: 'unsupported', feature: 'temperature' }],
     }));
-    const { fixtures } = runtime({ agents: { default: { model } } });
+    const { fixtures } = await runtime({ agents: { default: { model } } });
 
     await fixtures.agent.act('look around');
 
@@ -496,7 +497,7 @@ describe('tool loop conclusion', () => {
       { toolName: 'complete_step', input: { status: 'failed', summary: 'the total is wrong', errorCode: 'ASSERTION_FAILED' } },
       conclude,
     ]);
-    const { fixtures, steps } = runtime({ agents: { default: { model } } });
+    const { fixtures, steps } = await runtime({ agents: { default: { model } } });
 
     await expect(fixtures.agent.act('check the total')).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
 
@@ -511,7 +512,7 @@ describe('tool loop forced conclusion answered with another tool', () => {
     const model = installFakeLoopModel(({ turn }) =>
       turn === 3 ? [conclude] : [{ toolName: 'peek', input: {}, ...(turn === 2 ? { providerMetadata: signed } : {}) }],
     );
-    const { fixtures, steps } = runtime({ agents: { default: { tools: { peek }, model, maxModelCalls: 3 } } });
+    const { fixtures, steps } = await runtime({ agents: { default: { tools: { peek }, model, maxModelCalls: 3 } } });
 
     await fixtures.agent.act('look until told to stop');
 
@@ -527,7 +528,7 @@ describe('tool loop forced conclusion answered with another tool', () => {
 
   it('fails with STEP_NO_CONCLUSION when the model never calls complete_step', async () => {
     const model = installFakeLoopModel(() => [{ toolName: 'peek', input: {} }]);
-    const { fixtures } = runtime({ agents: { default: { tools: { peek }, model, maxModelCalls: 3 } } });
+    const { fixtures } = await runtime({ agents: { default: { tools: { peek }, model, maxModelCalls: 3 } } });
 
     await expect(fixtures.agent.act('look forever')).rejects.toMatchObject({ code: 'STEP_NO_CONCLUSION' });
     expect(loopCalls).toHaveLength(3);

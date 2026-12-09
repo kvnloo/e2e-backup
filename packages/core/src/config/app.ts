@@ -4,10 +4,11 @@
  * resolved on the port the run assigned when `app.url` asked for a free one.
  */
 
-import type { EngineAppDeclaration, EngineAppInfo, EngineHandle } from '../engine/index.ts';
-import { ConfigurationError } from '../internal/errors.ts';
+import type { EngineApp, EngineAppDeclaration, EngineBasicAuth, EngineHandle } from '../engine/index.ts';
+import { ConfigurationError, errorMessage, isE2EError } from '../internal/errors.ts';
 import { isRecord, obj } from '../internal/objects.ts';
-import { checkLaunchArguments, engineLaunchArguments } from '../internal/launch-arguments.ts';
+import { checkLaunchArguments } from '../internal/launch-arguments.ts';
+import { isSecret } from '../secrets.ts';
 import { isPlainObject, rejectUnknownKeys } from '../internal/options.ts';
 import { didYouMean } from '../internal/suggest.ts';
 import { isFileBase, isImplicitTestHost, namesFile, isRefusedLinkScheme, normalizeBaseUrl, portOf, requestsFreePort, siteOf, withPort, type NormalizedBaseUrl } from '../internal/urls.ts';
@@ -18,6 +19,7 @@ import { describeValue, httpUrl } from './validate.ts';
 /** A target's `app` as checked: every field's shape, nothing resolved yet. */
 export interface TargetAppDeclaration {
   readonly url: string | undefined;
+  readonly basicAuth: EngineBasicAuth | undefined;
   readonly bundleId: string | undefined;
   readonly linkBase: string | undefined;
   readonly appPath: string | undefined;
@@ -27,6 +29,10 @@ export interface TargetAppDeclaration {
   readonly permissions: Readonly<Record<string, AppPermissionState>> | 'all' | undefined;
   readonly command: CommandConfig | undefined;
   readonly readyUrl: string | undefined;
+  /** The identity the engine's `validate` returned for the app, if any. */
+  readonly appIdentity: string | undefined;
+  /** What the engine's `validate` accepted, and what `EngineApp.declared` hands it back. */
+  readonly declared: EngineAppDeclaration;
 }
 
 /**
@@ -60,17 +66,19 @@ export interface ResolvedApp {
   /**
    * Stable identity keying cache and session entries: the declared identity,
    * else the base URL's origin and path as declared (a free port still 0),
-   * else the bundle id, else the build path. Undefined when the target
-   * declares none of them, so entries key on the target and environment
-   * alone.
+   * else the identity the engine's `validate` returned, else the bundle id,
+   * else the build path. Undefined when the target declares none of them, so
+   * entries key on the target and environment alone.
    */
   readonly identity: string | undefined;
+  /** HTTP Basic credentials for the app's origin, as declared: a plain password is registered as a static secret at config load. */
+  readonly basicAuth: EngineBasicAuth | undefined;
   readonly bundleId: string | undefined;
   readonly appPath: string | undefined;
   /** The link base `app.open(path)` joins on a device target; see `TargetApp.linkBase`. */
   readonly linkBase: string | undefined;
-  readonly launchArguments: ResolvedLaunchArguments | undefined;
-  readonly permissions: Readonly<Record<string, AppPermissionState>> | 'all' | undefined;
+  /** What the engine's `validate` accepted, as written; `engineApp` hands it to the engine. */
+  readonly declared: EngineAppDeclaration;
   /** `app.command` with `{port}` expanded to the port the app is served on. */
   readonly command: CommandConfig | undefined;
   /** Readiness probe for `command`; defined whenever `command` is. */
@@ -89,6 +97,7 @@ function isPermissionState(value: unknown): value is AppPermissionState {
 /** Every key a target's `app` takes, kept equal to `TargetApp` by the compiler. */
 const TARGET_APP_KEYS: readonly string[] = Object.keys({
   url: true,
+  basicAuth: true,
   bundleId: true,
   appPath: true,
   linkBase: true,
@@ -128,9 +137,10 @@ function nonEmptyString(value: unknown, label: string): string | undefined {
 }
 
 /**
- * Checks the shape of a target's `app` and hands what the engine reads of it
- * to the engine's `validateApp`. Every field is checked here, where the
- * error can name the target; what each platform needs is the engine's to say.
+ * Checks the shape of a target's `app` and hands the declaration to the
+ * engine's `validate`. Core checks `url` and `basicAuth` and every field's
+ * shape here, where the error can name the target; what each platform needs
+ * is the engine's to say, and its error is prefixed with the target's name.
  */
 export function checkTargetApp(targetName: string, engine: EngineHandle, declared: unknown): TargetAppDeclaration {
   const where = `target "${targetName}" app`;
@@ -142,43 +152,73 @@ export function checkTargetApp(targetName: string, engine: EngineHandle, declare
   if (environment !== undefined && !ENVIRONMENTS.has(environment)) {
     throw new ConfigurationError('INVALID_CONFIG', `${where}.environment must be one of test, staging, production, got ${JSON.stringify(environment)}`);
   }
+  const url = nonEmptyString(app.url, `${where}.url`);
+  const fileApp = url !== undefined && namesFile(url);
+  const basicAuth = checkBasicAuth(app.basicAuth, url, fileApp, where);
+  const bundleId = nonEmptyString(app.bundleId, `${where}.bundleId`);
+  const appPath = nonEmptyString(app.appPath, `${where}.appPath`);
   const launchArguments = checkLaunchArguments(`${where}.launchArguments`, app.launchArguments);
-  if (launchArguments !== undefined && !Array.isArray(launchArguments) && engine.launchArgumentValues !== true) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where}.launchArguments is an object, and engine "${engine.name}" takes only a list of strings: write the arguments as a list, or use an engine version that supports the object syntax`,
-    );
-  }
   const permissions = checkPermissions(app.permissions, where);
-  // An engine that predates 'all' would read the string as a map of names.
-  if (permissions === 'all' && engine.grantsAllPermissions !== true) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where}.permissions is 'all', which engine "${engine.name}" does not take (it declares no grantsAllPermissions)`,
-    );
-  }
-  const checked: TargetAppDeclaration = {
-    url: nonEmptyString(app.url, `${where}.url`),
-    bundleId: nonEmptyString(app.bundleId, `${where}.bundleId`),
-    linkBase: checkLinkBase(app.linkBase, engine, where),
-    appPath: nonEmptyString(app.appPath, `${where}.appPath`),
-    identity: nonEmptyString(app.identity, `${where}.identity`),
+  const linkBase = checkLinkBase(app.linkBase, engine, where);
+  const identity = nonEmptyString(app.identity, `${where}.identity`);
+  // Every field but the app process core runs (`command`, `readyUrl`), whose `env` may be a function.
+  const engineDeclaration: EngineAppDeclaration = obj({ url, basicAuth, bundleId, appPath, linkBase, identity, environment, launchArguments, permissions });
+  return {
+    url,
+    basicAuth,
+    bundleId,
+    linkBase,
+    appPath,
+    identity,
     environment,
     launchArguments,
     permissions,
     command: app.command === undefined ? undefined : normalizeCommand(app.command, `${where}.command`),
     readyUrl: nonEmptyString(app.readyUrl, `${where}.readyUrl`),
+    appIdentity: validateApp(targetName, engine, engineDeclaration, fileApp),
+    declared: engineDeclaration,
   };
-  const { url, bundleId, appPath } = checked;
-  const file = url !== undefined && namesFile(url);
-  if (file && engine.fileApps !== true) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where}.url is a file, and engine "${engine.name}" does not declare that it opens one from this machine's disk: use an engine version that does, or serve the app over http(s)`,
-    );
+}
+
+/**
+ * Runs the engine's `validate` on the declaration and returns the
+ * `appIdentity` it gave. A throw is rethrown as a config error prefixed with
+ * the target's name, keeping a runner error's code.
+ */
+function validateApp(targetName: string, engine: EngineHandle, declared: EngineAppDeclaration, fileApp: boolean): string | undefined {
+  let result: unknown;
+  try {
+    result = engine.validate?.(declared, fileApp ? { fileApp: true } : {});
+  } catch (cause) {
+    throw new ConfigurationError(isE2EError(cause) ? cause.code : 'INVALID_CONFIG', `target "${targetName}": ${errorMessage(cause)}`, { cause });
   }
-  engine.validateApp?.(obj({ url, bundleId, appPath, ...engineLaunchArguments(launchArguments), ...enginePermissions(permissions) }) satisfies EngineAppDeclaration, { targetName, ...(file ? { fileApp: true } : {}) });
-  return checked;
+  const appIdentity = isRecord(result) ? result['appIdentity'] : undefined;
+  if (appIdentity !== undefined && (typeof appIdentity !== 'string' || appIdentity === '')) {
+    throw new ConfigurationError('INVALID_CONFIG', `target "${targetName}": engine "${engine.name}" validate returned an appIdentity that is not a non-empty string`);
+  }
+  return appIdentity;
+}
+
+/**
+ * `app.basicAuth`: a username without `:` (RFC 7617) and a password that is
+ * a non-empty string or a `secrets.get()` handle, for an app whose `url` has
+ * an origin to send them to. Messages never echo either value.
+ */
+function checkBasicAuth(value: unknown, url: string | undefined, fileApp: boolean, where: string): EngineBasicAuth | undefined {
+  if (value === undefined) return undefined;
+  const label = `${where}.basicAuth`;
+  if (!isRecord(value)) throw new ConfigurationError('INVALID_CONFIG', `${label} must be an object of { username, password }, got ${value === null ? 'null' : Array.isArray(value) ? 'an array' : typeof value}`);
+  rejectUnknownKeys(label, value, ['username', 'password']);
+  const { username, password } = value;
+  if (typeof username !== 'string' || username === '') throw new ConfigurationError('INVALID_CONFIG', `${label}.username must be a non-empty string`);
+  if (username.includes(':')) throw new ConfigurationError('INVALID_CONFIG', `${label}.username must not contain ":"`);
+  if (!(typeof password === 'string' && password !== '') && !isSecret(password)) {
+    throw new ConfigurationError('INVALID_CONFIG', `${label}.password must be a non-empty string or secrets.get(name)`);
+  }
+  if (url === undefined || fileApp) {
+    throw new ConfigurationError('INVALID_CONFIG', `${label} goes to the origin of app.url, and ${url === undefined ? 'the target declares no url' : 'a file url has none'}`);
+  }
+  return { username, password };
 }
 
 /**
@@ -219,10 +259,10 @@ function checkPermissions(declared: unknown, where: string): Readonly<Record<str
 function checkLinkBase(value: unknown, engine: EngineHandle, where: string): string | undefined {
   const linkBase = nonEmptyString(value, `${where}.linkBase`);
   if (linkBase === undefined) return undefined;
-  if (engine.session?.openLink === undefined) {
+  if (engine.navigate === undefined) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `${where}.linkBase opens links in a device app, and engine ${engine.name} opens none; a browser target opens paths against app.url`,
+      `${where}.linkBase opens links in a device app, and engine ${engine.name} navigates nowhere; a browser target opens paths against app.url`,
     );
   }
   let url: URL;
@@ -361,12 +401,17 @@ export function resolveTargetApp(targetName: string, app: TargetAppDeclaration, 
     portRequest,
     site: hostname === undefined ? undefined : siteOf(hostname),
     environment: app.environment ?? (hostname !== undefined && !isImplicitTestHost(hostname) ? 'production' : 'test'),
-    identity: app.identity ?? (declaredBase === undefined ? undefined : file ? declaredBase.href : `${declaredBase.origin}${declaredBase.basePath}`) ?? app.bundleId ?? app.appPath,
+    identity:
+      app.identity ??
+      (declaredBase === undefined ? undefined : file ? declaredBase.href : `${declaredBase.origin}${declaredBase.basePath}`) ??
+      app.appIdentity ??
+      app.bundleId ??
+      app.appPath,
+    basicAuth: app.basicAuth,
     bundleId: app.bundleId,
     appPath: app.appPath,
     linkBase: app.linkBase,
-    launchArguments: app.launchArguments,
-    permissions: app.permissions,
+    declared: app.declared,
     command,
     readyUrl: command === undefined ? undefined : readyUrl,
   };
@@ -378,31 +423,34 @@ export function isFileApp(app: Pick<ResolvedApp, 'base'>): boolean {
 }
 
 /**
- * What `prepare` and `init` receive about the target's app: its origin and
- * site policy, and what a device launches. A free port the run has not
- * assigned yet (`e2e doctor` assigns none) leaves the origin out rather than
- * report it on port `0`.
+ * The app as an engine receives it: its origin and site policy, and the
+ * declaration `validate` accepted. A free port the run has not assigned yet
+ * (`e2e doctor` assigns none) leaves the origin out rather than report it on
+ * port `0`.
  */
-export function engineAppInfo(app: ResolvedApp): EngineAppInfo {
-  const { base, portRequest, site, bundleId, appPath, launchArguments, permissions } = app;
+export function engineApp(app: ResolvedApp): EngineApp {
+  const { base, portRequest, site, declared } = app;
   const unassigned = portRequest !== undefined && portRequest.port === undefined;
   // A file has no origin to scope a credential to.
   const origin = unassigned || base === undefined || isFileBase(base) ? undefined : base.origin;
-  return obj({ origin, site, bundleId, appPath, ...engineLaunchArguments(launchArguments), ...enginePermissions(permissions) });
-}
-
-/** `app.permissions` as an engine receives it: a map under `permissions`, or `'all'` as `allPermissions`. */
-function enginePermissions(permissions: ResolvedApp['permissions']): Pick<EngineAppInfo, 'permissions' | 'allPermissions'> {
-  if (permissions === 'all') return { allPermissions: true };
-  return permissions === undefined ? {} : { permissions };
+  return obj({ origin, site, declared });
 }
 
 /**
  * A target's app as it enters the config digest: the declaration, with the
- * command's env values reduced to their names. The run's port never enters
- * it, so a worker handed the port reads the same digest.
+ * command's env values reduced to their names and a basic-auth password to
+ * its secret's name. The run's port never enters it, so a worker handed the
+ * port reads the same digest. `declared` repeats the other fields, and holds
+ * the password, so it stays out.
  */
 export function digestTargetApp(app: TargetAppDeclaration) {
-  const { command, ...facts } = app;
-  return obj({ ...facts, command: command === undefined ? undefined : digestCommand(command) });
+  const { command, basicAuth, declared: _declared, ...facts } = app;
+  return obj({
+    ...facts,
+    basicAuth:
+      basicAuth === undefined
+        ? undefined
+        : { username: basicAuth.username, password: { secretName: typeof basicAuth.password === 'string' ? 'plain' : basicAuth.password.name } },
+    command: command === undefined ? undefined : digestCommand(command),
+  });
 }

@@ -20,6 +20,7 @@ import { createAttemptArtifacts, type AttemptArtifacts } from './artifacts.ts';
 import { AttemptBudget } from './budget.ts';
 import { classifyAttemptStatus, type ClosingRecord, type EngineSessions, type RestoredState } from './engine-sessions.ts';
 import { createFixtures, type AttemptEnvironment } from './fixtures.ts';
+import { routeDownloads } from './downloads.ts';
 import type { AttemptRecord, SessionRecording, SessionScreenshot, SessionVideo } from './records.ts';
 import { redactForSession, sessionLedger } from './secrecy.ts';
 import { StepRecorder, type StepProgress, type StepRecord } from './steps.ts';
@@ -257,19 +258,20 @@ export async function launchAttempt<Sessions extends EngineSessions, Extra>(
   let launchCleanup: AttemptRecord['cleanup'] = 'complete';
   try {
     session = await executor.launchSession(
-      { session: options.state, recordings: { trace: undefined, video } }, attemptId, artifacts.dir, attemptSignal,
+      { session: options.state, recordings: { trace: undefined, video } }, artifacts.dir, attemptSignal,
       (cause) => { launchCleanup = 'failed'; recordFailure(cause, 'cleanup'); },
     );
   } catch (cause) { return failLaunch(cause, launchCleanup); }
   const opened = session;
   const closeOpened = (record: ClosingRecord): Promise<void> =>
-    executor.closeSession(opened, { attemptId, video }, record, artifacts.sink, attemptErrors);
+    executor.closeSession(opened, { video }, record, artifacts.sink, attemptErrors);
   if (attemptSignal.aborted) {
     const record: ClosingRecord = { status: 'interrupted', cleanup: 'complete' };
     await closeOpened(record);
     return failLaunch(new InfrastructureError('CANCELLED', 'opening the e2e session was cancelled'), record.cleanup);
   }
   opened.appLog.route((event, at) => steps.recordAppEvent(event, at));
+  routeDownloads(opened, artifacts.sink, (id) => steps.attachArtifact(id));
   // Launch was the worker's work; the test's deadline starts once its fixtures exist.
   budget.enter(attemptSignal, options.timeoutMs);
   const attempt: ExecutorAttempt = { testId: identity.testId, attemptId, titlePath: [], index: 0, signal: end.signal, memory: new Map<string, unknown>() };
@@ -340,7 +342,7 @@ export async function launchAttempt<Sessions extends EngineSessions, Extra>(
       } catch (cause) { recordFailure(cause, 'cleanup'); }
       try {
         // Settling runs under the worker's signal; an interrupted host still ends its attempt below.
-        if (!worker.signal.aborted) await executor.settleAttempt(opened, attemptId);
+        if (!worker.signal.aborted) await executor.settleAttempt(opened);
       } catch (cause) { recordFailure(cause, 'body'); }
       const record: ClosingRecord = { status: verdict().status, cleanup: 'complete' };
       try {

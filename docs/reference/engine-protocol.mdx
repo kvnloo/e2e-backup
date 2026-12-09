@@ -4,10 +4,12 @@ description: "Reference for the e2e engine protocol, the JSON-RPC messages the r
 ---
 
 The engine protocol is the [engine contract](/reference/engine) as JSON-RPC
-messages. The runner drives every engine over it. An
-[engine server](#engine-servers) answers it outside the runner's process: in
-a child process, on another machine, or on a device, written in any
-language.
+messages. An [engine server](#engine-servers) answers it outside the
+runner's process: in a child process, on another machine, or on a device,
+written in any language. An engine built with `defineEngine` and set on a
+target runs in the runner's process, and the runner calls it directly.
+
+Engine contract v2 and protocol version 2 are available from `e2e` 0.27.0.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -21,10 +23,10 @@ export default {
         manifest: {
           name: 'kiosk',
           version: '1.0.0',
-          spiVersion: 1,
+          spiVersion: 2,
           platform: 'kiosk',
           methods: ['engine/observe', 'engine/perform'],
-          actions: ['tap'],
+          actions: { kinds: ['tap'] },
         },
         transport: spawnTransport({ command: './kiosk-engine' }),
         resolveLocators: true,
@@ -38,7 +40,7 @@ export default {
 
 | Function | Returns |
 | --- | --- |
-| [`connectEngine`](#connectengine) | `EngineHandle` |
+| [`connectEngine`](#connectengine) | `EngineHandle<RemoteHandle, JsonValue>` |
 | [`serveEngine`](#serveengine) | `Promise<void>` |
 | [`describeEngine`](#describeengine) | `EngineManifest` |
 | [`spawnTransport`](#spawntransport) | `EngineTransport` |
@@ -51,58 +53,65 @@ Turns an engine server into an engine handle, the value a target's `engine`
 takes.
 
 ```ts
-export function connectEngine(options: ConnectEngineOptions): EngineHandle;
+export function connectEngine(options: ConnectEngineOptions): EngineHandle<RemoteHandle, JsonValue>;
 
 export interface ConnectEngineOptions {
   readonly manifest: EngineManifest;
   readonly transport: EngineTransport;
   readonly initializationOptions?: JsonValue;
-  readonly secrets?: readonly Secret[];
-  readonly fixtures?: Engine['fixtures'];
-  readonly members?: Engine['members'];
-  readonly sibling?: Engine['sibling'];
-  readonly validateApp?: Engine['validateApp'];
+  readonly validate?: Engine['validate'];
   readonly resolveLocators?: boolean;
-  readonly session?: EngineSession;
+}
+
+/** A handle open on the server: the id the server knows it by, and its teardown. */
+export interface RemoteHandle extends EngineDisposable {
+  readonly id: string;
 }
 ```
 
 The manifest says what the server answers. The runner reads it at config
-load, before any server runs. A server whose manifest differs fails its
-first connection, and the error names each field that differs.
+load, before any server runs, and builds the engine with `defineEngine`, so
+a manifest is held to every rule an engine in the runner's process is. A
+server whose manifest differs fails its first connection, and the error
+names each field that differs.
 
-In the runner, one connection per target lives from `prepare` to `finish`, and
-opens only when the server answers `lifecycle/prepare` or
-`lifecycle/finish`. In each worker, one connection lives from `init` to
-`dispose`. `e2e doctor` opens one `doctor` connection per target for
-`lifecycle/doctor` alone and closes it after. A transport may start the
-server for it, as `spawnTransport` does, but must not provision a machine,
-lease a device, or install the app. At the doctor signal the server gets 5
-seconds to answer before the connection closes. An operation call outside
-`init`..`dispose` fails with `INVALID_STATE`.
-A worker that never ran `init` has no connection, so the server gets no
-`lifecycle/dispose` for it.
-Whether two connections share state is the server's choice: a spawned
-server gets a process per connection, and a loopback or socket server may
-serve them all from one engine.
+The handle opens one connection per place the runner calls the engine, and
+no two share state on the client:
 
-With `resolveLocators`, for a server without `engine/locate`, each `locate` observes and resolves the expression
-with [`resolveExpression`](/reference/engine#resolveexpression), so a server
-only has to produce a tree.
-`fixtures`, `validateApp`, `secrets`, and `session` run on the client; see
+| Connection | Role | Carries | Lives |
+| --- | --- | --- | --- |
+| run | `run` | `lifecycle/prepare` | until the run disposes what `prepare` returned |
+| worker | `worker` | `lifecycle/start`, every handle the worker opens, and every operation | until the worker is disposed |
+| doctor | `doctor` | `lifecycle/doctor` | one call. At its signal the server gets 5 seconds to answer before the connection closes |
+
+A run connection opens only when the manifest lists `lifecycle/prepare`.
+A transport may start the server for a connection, as `spawnTransport`
+does, but must not provision a machine, lease a device, or install the app
+for a doctor connection. Whether two connections share state is the
+server's choice: a spawned server gets a process per connection, and a
+socket server may serve them all from one engine.
+
+An operation on a handle that isn't open, or `worker/open` on a disposed
+worker, fails with `INVALID_STATE`.
+
+With `resolveLocators`, for a server without `engine/locate`, each `locate`
+observes and resolves the expression with
+[`resolveExpression`](/reference/engine#resolveexpression), so a server only
+has to produce a tree. `validate` runs on the client; see
 [Keep host work on the client](#keep-host-work-on-the-client).
 
 <Warning>
-`lifecycle/prepare`, `lifecycle/init`, `lifecycle/finish`, and `lifecycle/doctor` carry the
-run's environment, model keys and `E2E_SECRET_*` values included, and
-`attempt/resolveSecret` answers with plaintext. Connect only to a server you
-trust, over a channel you trust: `socketTransport` doesn't encrypt.
+A `spawnTransport` server inherits the environment of the process that
+opens it, model keys and `E2E_SECRET_*` values included. `worker/open`
+carries the target's resolved `basicAuth` password. Connect only to a
+server you trust, over a channel you trust: `socketTransport` doesn't
+encrypt.
 </Warning>
 
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | The manifest is malformed: an unknown method, a method listed twice, or members `defineEngine` rejects, such as a missing `platform`, `keyboard/type` without `keyboard/press`, `engine/perform` without `actions`, or `engine/perform` without `engine/observe`. |
-| `ENGINE_FAILURE` | The server's manifest differs, or the connection closes mid-call. The message carries the transport's diagnostics, such as the server's last stderr lines. |
+| `ENGINE_FAILURE` | The server speaks another protocol version, its manifest differs, or the connection closes mid-call. The message carries the transport's diagnostics, such as the server's last stderr lines. |
 
 ### `serveEngine`
 
@@ -118,15 +127,14 @@ export function serveEngine(
 
 The factory form receives the `initializationOptions` the client sent. See
 [Serve a TypeScript engine](#serve-a-typescript-engine) for a server and its
-config, and for what to keep off stdout.
+config, and for what to keep off stdout. The engine's `extend` is never
+called: a server has no test to add members to.
 
 ### `describeEngine`
 
 Returns the manifest `serveEngine` announces for an engine handle: its
-static members, the methods its declared members answer, and
-`lifecycle/startAttempt` and `lifecycle/endAttempt`, which `serveEngine`
-always answers. Use it to declare the manifest of a TypeScript engine
-served elsewhere.
+static members and the methods its declared members answer. Use it to
+declare the manifest of a TypeScript engine served elsewhere.
 
 ```ts
 export function describeEngine(engine: EngineHandle): EngineManifest;
@@ -146,11 +154,12 @@ export function spawnTransport(options: {
 }): EngineTransport;
 ```
 
-`env` is added to the worker's environment.
-Closing a connection ends stdin, sends `SIGTERM`, and sends `SIGKILL` when
-the cleanup budget runs out.
-When the server's stdout ends, the connection closes. The error names the
-exit code or signal and the last stderr lines.
+`env` is added to the environment of the process that opens the
+connection: the runner for a run connection, the worker for a worker
+connection. Closing a connection ends stdin, sends `SIGTERM`, and sends
+`SIGKILL` when the cleanup budget runs out. When the server's stdout ends,
+the connection closes. The error names the exit code or signal and the
+last stderr lines.
 
 ### `socketTransport`
 
@@ -164,7 +173,9 @@ export function socketTransport(options: { readonly host: string; readonly port:
 ### `loopbackTransport`
 
 Serves an engine in this process over in-memory streams. Every call still
-crosses the protocol, serialized as on any other transport.
+crosses the protocol, serialized as on any other transport. Use it to test
+an engine server or a protocol change. The runner never wraps an engine in
+it: a `defineEngine` engine on a target is called directly.
 
 ```ts
 export function loopbackTransport(engine: EngineHandle): EngineTransport;
@@ -182,23 +193,12 @@ them to `connectEngine`; they run in the runner's process:
 
 | Option | Runs on the client |
 | --- | --- |
-| `fixtures` | Fixture factories, such as a `device` fixture. They reach the server through the engine's members. |
-| `members` | What the engine adds to `context` and each `screen`. See [Context and screen members](/reference/engine#context-and-screen-members). |
-| `sibling` | A fresh connection of the same engine for `context.create()`. See [`sibling`](/reference/engine#sibling). |
-| `validateApp` | The app check at config load. |
-| `secrets` | The `secrets.get()` handles the server may resolve. |
-| `session` | Session hooks that replace the server's, such as relaunching an app with `simctl`. |
+| `validate` | The app check at config load. See [`validate`](/reference/engine#validate). |
+| `resolveLocators` | `locate`, over the tree `engine/observe` returns. |
 
-```ts
-const engine = connectEngine({
-  manifest,
-  transport,
-  session: { restart: (operation) => relaunch(operation) },
-  fixtures: {
-    device: (context) => context.fixture('device', { back: () => engine.session!.back!(context.operation()) }, { back: { kind: 'resource' } }),
-  },
-});
-```
+An engine across the protocol has no `extend`, so it adds nothing to
+`context` or `screen` and offers the agent no tools of its own. Ship
+platform operations as [project tools](/tools) instead.
 
 ### Serve a TypeScript engine
 
@@ -218,14 +218,17 @@ import type { E2EConfig } from 'e2e';
 import { connectEngine, describeEngine, spawnTransport } from 'e2e/engine';
 import { kiosk } from './src/index.ts';
 
+const engine = kiosk({ host: 'localhost' });
+
 export default {
   targets: [
     {
       name: 'kiosk',
       engine: connectEngine({
-        manifest: describeEngine(kiosk({ host: 'localhost' })),
+        manifest: describeEngine(engine),
         transport: spawnTransport({ command: 'node', args: ['server.ts'] }),
         initializationOptions: { host: 'localhost' },
+        ...(engine.validate === undefined ? {} : { validate: engine.validate }),
       }),
     },
   ],
@@ -242,11 +245,14 @@ during a request, the error
 
 A server reads and writes the [base protocol](#messages) and answers:
 
-1. [`initialize`](#lifecycle), with `{ protocolVersion: 1, manifest }`.
+1. [`initialize`](#lifecycle), with `{ protocolVersion: 2, manifest }`.
    Refuse any other protocol version.
-2. Each [method](#engine-methods) its [manifest](#manifest) lists, such as
+2. The [engine lifecycle](#engine-lifecycle): `lifecycle/start`,
+   `worker/open`, `handle/dispose`, and `worker/dispose`, plus
+   `lifecycle/prepareDispose` when it answers `lifecycle/prepare`.
+3. Each [method](#engine-methods) its [manifest](#manifest) lists, such as
    `engine/observe`.
-3. `shutdown`, then the `exit` notification, after which the server stops.
+4. `shutdown`, then the `exit` notification, after which the server stops.
 
 Ignore notifications you don't know. Report a failure as an
 [error](#errors) the runner can classify as a local engine's.
@@ -255,7 +261,7 @@ Ignore notifications you don't know. Report a failure as an
 
 Write a transport when a server needs setup first, such as an app installed
 on a device and a port forwarded to it. `open` receives the target's app,
-because a server elsewhere can't read the project's files. A `doctor`
+because a server elsewhere can't read the project's files. A doctor
 connection, which `e2e doctor` opens, only checks: skip the install there.
 [Types](#types) has the interfaces.
 
@@ -266,8 +272,9 @@ export function deviceTransport(serial: string): EngineTransport {
   return {
     label: `device ${serial}`,
     async open(context) {
-      if (context.role !== 'doctor' && context.app?.appPath !== undefined) {
-        await install(serial, context.app.appPath);
+      const appPath = context.app?.declared['appPath'];
+      if (context.role !== 'doctor' && typeof appPath === 'string') {
+        await install(serial, appPath);
       }
       const socket = await forward(serial, context.signal);
       return { input: socket, output: socket, close: async () => void socket.destroy() };
@@ -289,14 +296,18 @@ A connection opens and closes as an LSP connection does.
 
 | Message | Direction | Params | Result |
 | --- | --- | --- | --- |
-| `initialize` | request, client to server | `{ protocolVersion: 1, clientInfo, role, initializationOptions? }` | `{ protocolVersion: 1, manifest }` |
+| `initialize` | request, client to server | `{ protocolVersion: 2, clientInfo, role, initializationOptions? }` | `{ protocolVersion: 2, manifest }` |
 | `initialized` | notification, client to server | `{}` | - |
 | `shutdown` | request, client to server | - | `null` |
 | `exit` | notification, client to server | - | - |
 
-Each side refuses any `protocolVersion` but `1`. After `shutdown`, it leaves
-its signals as they are. When a connection closes without `shutdown`, it
-aborts every signal it holds.
+`role` is `run`, `worker`, or `doctor`; see
+[`connectEngine`](#connectengine). Each side refuses any `protocolVersion`
+but `2`. After `shutdown`, the server leaves its signals as they are. When a
+connection closes without `shutdown`, it aborts every signal it holds, then
+disposes every handle, worker, and `prepare` result still open, a handle
+whose `worker/open` answers late included, within 30 seconds, before
+`serveEngine` resolves.
 
 ### Manifest
 
@@ -307,110 +318,114 @@ Its JSON Schema ships in the `e2e` package as
 export interface EngineManifest {
   readonly name: string;
   readonly version: string;
-  readonly spiVersion: 1;
+  readonly spiVersion: 2;
   readonly platform: string;
-  readonly workers?: number;
   readonly methods: readonly EngineMethod[];
-  readonly actions?: readonly LocatorActionKind[];
-  readonly pointerActions?: readonly PointerActionKind[];
-  readonly tapModifiers?: boolean;
-  readonly selectsDevice?: boolean;
-  readonly grantsAllPermissions?: boolean;
-  readonly launchArgumentValues?: boolean;
-  readonly fileApps?: boolean;
-  readonly fullPageScreenshots?: boolean;
-  readonly isolation?: 'worker';
+  readonly actions?: { readonly kinds: readonly LocatorActionKind[]; readonly modifiers?: boolean };
+  readonly pointerActions?: { readonly kinds: readonly PointerActionKind[] };
 }
 ```
 
 | Field | Description |
 | --- | --- |
-| `methods` | The engine methods the server answers. One left out is a capability the engine lacks. |
+| `methods` | The optional engine methods the server answers, `lifecycle/prepare` and `lifecycle/doctor` included. One left out is a capability the engine lacks. |
 | `actions` | Required with `engine/perform`. |
 | `pointerActions` | Required with `engine/performAt`. |
-| `selectsDevice` | Requires `lifecycle/prepare`. |
-| `isolation` | Left out for `'attempt'`. |
 
 The other members mean what they do on
-[`Engine`](/reference/engine#capabilities).
+[`Engine`](/reference/engine#engine).
 
-### Engine methods
+### Engine lifecycle
 
-Each method is one engine member, a request from client to server. Its
-params are the member's arguments by name, with every `OperationContext` as
-`operation`. `ENGINE_METHODS` lists them.
+Every server answers these, whatever its manifest lists. The server mints
+the `prepared` and `worker` ids; the client mints each `handle` id, so the
+events an engine reports while a handle opens reach the right one.
 
 | Method | Params | Result |
 | --- | --- | --- |
-| `engine/observe` | `{ operation, options? }` | `EngineSnapshot` |
-| `engine/readStyle` | `{ ref, properties, operation }` | `ComputedStyleValues` |
-| `engine/viewportIntersection` | `{ ref, operation }` | `ViewportIntersection`; leave `ratio` out, never `null`, when the platform cannot measure it |
-| `engine/locate` | `{ expression, operation }` | `SemanticNode[]` |
-| `engine/perform` | `{ ref, action, operation }` | `null` |
-| `engine/performAt` | `{ point, action, operation }` | `null` |
-| `keyboard/type` | `{ text, options: { replace }, operation }` | `null` |
-| `keyboard/press` | `{ key, operation }` | `null` |
-| `keyboard/dismiss` | `{ operation }` | `null` |
-| `screens/list` | `{ operation }` | `EngineScreen[]` |
-| `screens/activate`, `screens/close` | `{ id, operation }` | `null` |
-| `screens/open` | `{ operation }` | `EngineScreen` |
-| `state/capture` | `{ operation }` | `EngineState` |
-| `state/restore` | `{ state, operation }` | `null` |
-| `artifacts/screenshot` | `{ label?, operation, options? }` | `{ path }` or `{ data, mediaType }` |
-| `artifacts/startVideo` | `{ operation }` | `null` |
-| `artifacts/stopVideo` | `{ operation }` | `VideoSegment[]` |
-| `session/open` | `{ url, operation }` | `null` |
-| `session/openLink` | `{ url, operation }` | `null` |
-| `session/back`, `session/restart`, `session/reset` | `{ operation }` | `null` |
-| `session/resize` | `{ size: { width, height }, operation }` | `null` |
-| `session/switchTab` | `{ index, operation }` | `null` |
-| `session/closeTab` | `{ index, operation }` | `null` |
-| `lifecycle/prepare` | `EnginePrepareInfo` without `log` | `EnginePrepareResult` or `null` |
-| `lifecycle/finish` | `EngineFinishInfo` without `log` | `null` |
-| `lifecycle/doctor` | `EngineDoctorInfo` without `log` | `EngineDoctorCheck[]` |
-| `lifecycle/init` | `EngineInitInfo` without `log` | `null` |
-| `lifecycle/startAttempt` | `{ attemptId, artifactsDir, signal, screens }` | `null` |
-| `lifecycle/settleAttempt`, `lifecycle/endAttempt` | `{ signal, timeoutMs }` | `null` |
-| `lifecycle/dispose` | `{ signal, timeoutMs, reuseSignal? }` | `null` |
+| `lifecycle/prepare` | `{ runId, targetName, app, projectRoot, headed, maxWorkers, signal }` | `{ prepared, workers? }` |
+| `lifecycle/prepareDispose` | `{ prepared, signal, reuseSignal? }` | `null` |
+| `lifecycle/doctor` | `{ app, projectRoot, headed, signal }` | `EngineDoctorCheck[]` |
+| `lifecycle/start` | `{ app, projectRoot, worker?, headed, signal, stagingDir }` | `{ worker }` |
+| `worker/open` | `{ worker, handle, basicAuth?, traced?, signal }` | `null` |
+| `handle/dispose` | `{ handle, signal, reuseSignal? }` | `null` |
+| `worker/dispose` | `{ worker, signal, reuseSignal? }` | `null` |
 
-`artifacts/screenshot` returns `{ data, mediaType: 'image/png' }`, the image
-in base64, when the server cannot write the attempt's artifact directory,
-such as a server on a device. The client writes it under `screenshots/`.
-Bytes that arrive once `lifecycle/endAttempt` has been sent for the attempt
-that asked, or after that attempt has ended, are dropped, and the call fails
-with `INVALID_STATE`.
-Observation pixels cross the same way: `pixels.data` is base64. File payload buffers also cross as base64 in `engine/perform`; engines receive them as `Uint8Array` bytes.
+`lifecycle/prepare` and `lifecycle/doctor` are optional, listed in the
+manifest when the engine has them. `workers` is the JSON array of
+[`WorkerData`](/reference/engine#lifecycle) entries `prepare` returned, and
+`lifecycle/start` carries one of them as `worker`. `app` crosses without
+`basicAuth`: the resolved credentials arrive on `worker/open`.
 
-A `path` a server returns, from `artifacts/screenshot` or in a segment from
-`artifacts/stopVideo`, must name a file under the artifact directory of the
-attempt that asked. One that is absolute, climbs above that directory with
-`..`, or leads out through a symbolic link fails the call with
-`ENGINE_FAILURE`, and so does a `stopVideo` answer that is not a list of
-`{ path, startedAt }` files and `{ url, mediaType, startedAt }` links. A path
-returned with no attempt started fails with `INVALID_STATE`.
+`stagingDir` is a directory the client made for the worker. A file the
+server hands back by path, a video segment or a download, must be in it.
+`serveEngine` moves its engine's files there when the directory is on its
+disk; a server on another machine writes them there itself, through a
+shared mount or a transport that stages them.
 
-`screens` in `lifecycle/startAttempt` says whether the attempt keeps a
-trace, which is when the server may send `attempt/screen`.
+Disposing a worker ends every handle open on it, and the client sends no
+`handle/dispose` for them. Each dispose is bounded by its signal; a server
+that doesn't answer in time fails with `OPERATION_TIMEOUT`.
+
+### Engine methods
+
+Each method is one engine operation, a request from client to server. Its
+params are `handle`, the member's arguments by name, and the `EngineCall`
+as `call`: `{ signal, timeoutMs, origin, screenId? }`. `ENGINE_METHODS`
+lists them, `lifecycle/prepare` and `lifecycle/doctor` first.
+
+| Method | Params besides `handle` and `call` | Result |
+| --- | --- | --- |
+| `engine/observe` | `{ options }` | `EngineSnapshot` |
+| `engine/locate` | `{ expression }` | `SemanticNode[]` |
+| `engine/perform` | `{ ref, action }` | `null` |
+| `engine/performAt` | `{ point, action }` | `null` |
+| `engine/readStyle` | `{ ref, properties }` | `ComputedStyleValues` |
+| `engine/measureViewportIntersection` | `{ ref }` | `ViewportIntersection`; leave `ratio` out, never `null`, when the platform cannot measure it |
+| `engine/info` | - | `{ [fact]: string }` |
+| `engine/navigate` | `{ options: { url } }` | `null` |
+| `engine/back`, `engine/restart`, `engine/reset`, `engine/flush` | - | `null` |
+| `engine/resize` | `{ size: { width, height } }` | `null` |
+| `keyboard/type` | `{ options: { text, replace? } }` | `null` |
+| `keyboard/press` | `{ options: { key, modifiers? } }` | `null` |
+| `keyboard/dismiss` | - | `null` |
+| `screens/list` | - | `EngineScreen[]` |
+| `screens/focus`, `screens/close` | `{ options: { id } }` | `null` |
+| `screens/open` | - | `EngineScreen` |
+| `storage/get` | - | `{ data, expiresAt? }` |
+| `storage/set` | `{ storage: { data, expiresAt? } }` | `null` |
+| `artifacts/screenshot` | `{ options }` | `{ data }` |
+| `artifacts/startVideo` | - | `null` |
+| `artifacts/stopVideo` | - | `VideoSegment[]` |
+
+Bytes cross as base64: observation `pixels.data`, `storage/get` and
+`storage/set` `data`, the PNG `artifacts/screenshot` answers, and the file
+buffers of a `setInputFilePayloads` action in `engine/perform`. The engine
+receives and returns them as `Uint8Array`.
+
+A `path` in a segment from `artifacts/stopVideo` must name a file strictly
+inside the worker's `stagingDir`. One that doesn't, or a `stopVideo` answer
+that is not a list of `{ path, startedAt }` files and
+`{ url, mediaType, startedAt }` links, fails the call with `ENGINE_FAILURE`.
+So does a screenshot or storage answer without base64 `data`.
 
 ### Server to client
 
-What an engine calls back into the harness crosses as server-to-client
-messages. Each `attempt/*` message carries the `attemptId` it belongs to;
-the client drops one for an attempt that already ended.
+What an engine reports unprompted crosses as server-to-client
+notifications.
 
-| Message | Kind | Params |
+| Notification | Params | Reaches |
 | --- | --- | --- |
-| `engine/log` | notification | `{ line }`, from `prepare`, `init`, or `finish` |
-| `attempt/appLog` | notification | `{ attemptId, entry }` |
-| `attempt/navigation` | notification | `{ attemptId, line }` |
-| `attempt/environment` | notification | `{ attemptId, facts }` |
-| `attempt/screen` | notification | `{ attemptId, snapshot }` |
-| `attempt/resolveSecret` | request | `{ attemptId, name, derivation? }`, result `{ value }` |
+| `engine/notice` | `{ line }` | the `onNotice` of the connection's hook: `doctor`, `prepare`, or `start` |
+| `handle/event` | `{ handle, event }` | the handle's `onEvent` |
+| `handle/error` | `{ handle, error }` | the handle's `onError`, `error` encoded as a failed method's [error](#errors) |
 
-With `derivation`, the client asks back with `attempt/deriveSecret`
-`{ derivation, plaintext }` before it answers. The server returns
-`{ values }`, the forms the engine derives from the value, such as a
-basic-auth header, and the client redacts them under the secret's name.
+A server sends a handle's notifications from the moment `worker/open`
+starts until `handle/dispose`. The client delivers them in order, and drops
+one for a handle that is disposed or that this connection never opened. A
+`snapshot` event's `pixels.data` is base64. A `download` event's `path`
+must be inside the worker's `stagingDir`; the client drops one that isn't,
+with a notice.
 
 ### Signals
 
@@ -419,12 +434,16 @@ one id per signal and sends `$/abort` with `{ id, reason? }` when it aborts.
 A signal already aborted when it is sent carries `aborted: true`. `reason`
 is the abort reason as a JSON-RPC error object, encoded like a failed
 method's [error](#errors), when the harness aborted with an error of its
-own, such as a test timeout. A server aborts its signal with that error, so
-an engine that rethrows `signal.reason` raises what it would in process.
-Without `reason`, the signal aborts with the platform's `AbortError`. A
-server forgets an id once its signal aborts, and forgets every id first
-seen during an attempt once `lifecycle/endAttempt` settles. An id sent again
-after that is a new signal.
+own. A `call` whose budget ran out aborts with an `OPERATION_TIMEOUT`
+engine error, so the engine can tell a timeout from a cancellation with
+`isTimeoutReason`. A server aborts its signal with that error, so an engine
+that rethrows `signal.reason` raises what it would in process. Without
+`reason`, the signal aborts with the platform's `AbortError`.
+
+Every `call` gets a fresh id, which the server forgets once the operation
+settles. A lifecycle signal, `reuseSignal` included, keeps its id for the
+life of the connection; the server holds it only while a request that sent
+it is running, and forgets it once the last one settles.
 
 ### Errors
 
@@ -456,10 +475,9 @@ export interface EngineTransport {
 
 export interface TransportContext {
   readonly role: 'run' | 'worker' | 'doctor';
-  readonly env: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
   readonly signal: AbortSignal;
-  readonly app?: EngineAppInfo;
+  readonly app?: EngineApp;
 }
 
 export interface TransportConnection {
@@ -474,7 +492,8 @@ export interface TransportConnection {
 | --- | --- |
 | `label` | Names the transport in error messages: the command, or the address. |
 | `cwd` | The project root. |
-| `app` | The target's app, from `prepare`, `init`, or `doctor`. |
+| `signal` | Aborts while the connection opens; it never aborts once `open` has resolved. |
+| `app` | The target's app, as `prepare`, `start`, and `doctor` receive it. Build paths in `app.declared` are relative to `cwd`. |
 | `close` | Releases the process or socket, within `timeoutMs`. |
 | `diagnostics` | Says what went wrong, for an error message. |
 

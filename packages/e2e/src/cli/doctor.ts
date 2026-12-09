@@ -13,7 +13,7 @@ import { createModelAdapter } from '@e2e-dev/core/lib/agent/model/sdk';
 import { ModelOutputInvalidError } from '@e2e-dev/core/lib/agent/model/adapter';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { AgentError, isAgentError } from '@e2e-dev/core/lib/agent/error';
-import { engineAppInfo } from '@e2e-dev/core/lib/config/app';
+import { engineApp } from '@e2e-dev/core/lib/config/app';
 import { modelLabel, type ResolvedAgentConfig, type ResolvedModel } from '@e2e-dev/core/lib/config/agent';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { type ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
@@ -204,13 +204,11 @@ async function engineChecks(target: ResolvedTarget, config: ResolvedConfig, opti
   const signal = AbortSignal.any([options.signal, deadline.signal]);
   const pending = Promise.resolve().then(() =>
     hook({
-      targetName: target.name,
       projectRoot: config.projectRoot,
-      app: engineAppInfo(target.app),
-      env: options.env,
+      app: engineApp(target.app),
       headed: options.headed,
       signal,
-      log: (line) => options.notice(target.name, line),
+      onNotice: (line) => options.notice(target.name, line),
     }),
   );
   try {

@@ -51,7 +51,7 @@ export interface ActionContext {
   readonly devtools: DevTools;
   readonly windows: Windows;
   readonly projectRoot: string;
-  /** The window the operation names (`OperationContext.screen`), which a ref the action carries is bound in. */
+  /** The window the operation names (`EngineCall.screenId`), which a ref the action carries is bound in. */
   readonly screen: string | undefined;
 }
 

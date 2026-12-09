@@ -192,7 +192,7 @@ console.log(await Promise.all(windows.map((window) => window.title())));
 `launch` に `headed: true` を渡さない限り、`app.open()` はアプリをバックグラウンドで起動します。
 ドキュメントベースアプリのようにバックグラウンドでウィンドウを開かないアプリには、`headed: true`
 または `desktop({ physicalInput: true })` が必要です。ウィンドウとキーボード入力については
-[desktop フィクスチャ](/desktop#the-desktop-fixture) を参照してください。
+[desktop フィクスチャ](/desktop#context-desktop) を参照してください。
 
 ## サインイン済みの状態を保持する
 

@@ -72,7 +72,6 @@ import { boundedInt, describeValue, positiveInt, timerMs } from '@e2e-dev/core/l
 import { detectGit, redactGit, type GitInfo } from '../internal/git-info.ts';
 import { detectCi, redactCi, type CiInfo } from '../internal/ci.ts';
 import { machineInfo, runnerInfo } from '../report/run-context.ts';
-import type { EnginePrepareResult } from '@e2e-dev/core/lib/engine/index';
 import type { AppProcesses } from '@e2e-dev/core/lib/run/managed-process';
 import { PreparedEngines, recordingNotices, startDeclaredProcesses, validateEngine, type EngineGrade, type PrepareScope } from '@e2e-dev/core/lib/run/provision';
 import { changeBase, filterSelection, rankingNotice } from './test-filters.ts';
@@ -156,11 +155,6 @@ export interface RunOptions {
   sinceLastRun?: boolean | undefined;
   targetIds?: readonly string[] | undefined;
   headed?: boolean | undefined;
-  /**
-   * The device the one selected target whose engine selects devices runs on
-   * (`--device`), by name or id, over its configured one.
-   */
-  device?: string | undefined;
   retries?: number | undefined;
   workers?: number | undefined;
   /** Runs the tests of one file in parallel on every target (`--fully-parallel`), over the config's `fullyParallel`. */
@@ -941,7 +935,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   const runJudge = runAgent?.judge?.model === runAgent?.model?.model ? undefined : runAgent?.judge;
   // Settled once, before the header: the header names what --target
   // selected, and an unknown --target fails the run once it begins.
-  const selected = selectRunTargets(config.targets, options.targetIds, options.device);
+  const selected = selectRunTargets(config.targets, options.targetIds);
   emit({
     type: 'run-started',
     runId,
@@ -974,7 +968,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
       recordFailure(selected.error, 'collection');
       return;
     }
-    const { targets, device } = selected;
+    const { targets } = selected;
 
     /**
      * Narrates and times one setup step on the event spine, its `finished`
@@ -1124,7 +1118,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             plans,
             runWorkers,
             engines,
-            { runId, projectRoot: config.projectRoot, env, signal: interrupted, headed: options.headed ?? false, device, notice },
+            { runId, projectRoot: config.projectRoot, signal: interrupted, headed: options.headed ?? false, notice },
             emit,
           ),
         );
@@ -1270,7 +1264,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             debug,
             holdSteps,
             services,
-            envFor: workerEnvFor(plans, env),
+            workerFor: preparedWorkerFor(plans),
           })
         : childProcessSpawner({
             configPath: workerConfigPath,
@@ -1289,7 +1283,8 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
             holdSteps,
             services: services.wire,
             callService: services.call,
-            envFor: workerEnvFor(plans, env),
+            env,
+            workerFor: preparedWorkerFor(plans),
           });
 
     const hold = options.hold;
@@ -1384,7 +1379,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // service that fails to stop is a cleanup error of the run, not a
     // crash.
     for (const teardown of [
-      () => engines.finish({ runId, env, timeoutMs: config.cleanupTimeout, notice, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
+      () => engines.dispose({ timeoutMs: config.cleanupTimeout, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
       () => sessionStore?.cleanup(),
       () => processes?.stop((cause) => recordFailure(cause, 'cleanup')),
       () => services.stop((cause) => recordFailure(cause, 'cleanup')),
@@ -1427,8 +1422,8 @@ async function prepareEngines(
     emit({ type: 'setup', step, state: 'started' });
     const startedMs = Date.now();
     const slots = plannedSlots(plan, runWorkers);
-    const result = await engines.prepare(target, slots, scope);
-    prepared.push(withPreparedWorkers(plan, engine.name, slots, result));
+    const workers = await engines.prepare(target, slots, scope);
+    prepared.push(withPreparedWorkers(plan, slots, workers));
     if (!scope.signal.aborted) {
       emit({ type: 'setup', step, state: 'finished', durationMs: Date.now() - startedMs });
     }
@@ -1437,40 +1432,24 @@ async function prepareEngines(
 }
 
 /**
- * Applies the worker cap `prepare` reported to the plan. The engine may only
- * narrow what the run planned: a cap outside `1..slots` is an engine defect.
+ * Applies what `prepare` handed over to the plan: one worker per entry, at
+ * most the slots it was asked for (`PreparedEngines.prepare` trims the rest).
  */
-function withPreparedWorkers(
-  plan: TargetWorkPlan,
-  engineName: string,
-  slots: number,
-  result: void | EnginePrepareResult,
-): TargetWorkPlan {
-  const workers = result?.workers;
-  if (workers !== undefined && (!Number.isSafeInteger(workers) || workers < 1 || workers > Math.max(1, slots))) {
-    throw new InfrastructureError(
-      'ENGINE_FAILURE',
-      `engine ${engineName} reported ${String(workers)} workers from prepare for target "${plan.target.name}"; it was asked to provision ${slots}`,
-    );
-  }
-  return {
-    // Fewer workers than the files were cut for: cut them again, so no test pays for parallelism the target lacks.
-    ...(workers === undefined ? plan : workers < slots ? withWorkerCap(plan, workers) : { ...plan, workers }),
-    ...(result?.env === undefined ? {} : { env: result.env }),
-  };
+function withPreparedWorkers(plan: TargetWorkPlan, slots: number, prepared: readonly unknown[] | undefined): TargetWorkPlan {
+  if (prepared === undefined) return plan;
+  // Fewer workers than the files were cut for: cut them again, so no test pays for parallelism the target lacks.
+  const capped = prepared.length < slots ? withWorkerCap(plan, prepared.length) : { ...plan, workers: prepared.length };
+  return { ...capped, prepared };
 }
 
 /**
- * The environment one target's workers run with: what its `prepare` handed
- * back, under the run's own variables, which win on a clash. Other targets'
- * additions never enter it.
+ * The entry of what a target's engine prepared that the worker in a slot
+ * starts with: worker `n` gets entry `n`, and a replacement the entry of the
+ * worker it replaces. Other targets' entries never reach it.
  */
-function workerEnvFor(plans: readonly TargetWorkPlan[], env: NodeJS.ProcessEnv): (targetName: string) => NodeJS.ProcessEnv {
-  const additions = new Map(plans.map((plan) => [plan.target.name, plan.env]));
-  return (targetName) => {
-    const added = additions.get(targetName);
-    return added === undefined ? env : { ...added, ...env };
-  };
+function preparedWorkerFor(plans: readonly TargetWorkPlan[]): (targetName: string, workerSlot: number) => unknown {
+  const prepared = new Map(plans.map((plan) => [plan.target.name, plan.prepared]));
+  return (targetName, workerSlot) => prepared.get(targetName)?.[workerSlot];
 }
 
 /** The selection filters the options ask for, and the report `--last-failed` read them from. */
@@ -1616,48 +1595,18 @@ async function loadRunConfig(
 
 /**
  * The targets the run is for, as `--target` selected them in config order,
- * and the one `--device` binds; or the error an unknown target ID or a
- * `--device` no single target can take raised, with the targets `--target`
- * selected when it was `--device` that failed, so the header still names
- * them. The run records the error once it begins, so `run-started` still
- * comes first.
+ * or the error an unknown target ID raised. The run records the error once
+ * it begins, so `run-started` still comes first.
  */
 function selectRunTargets(
   targets: readonly ResolvedTarget[],
   targetIds: readonly string[] | undefined,
-  device: string | undefined,
-):
-  | { readonly targets: readonly ResolvedTarget[]; readonly device: PrepareScope['device'] }
-  | { readonly error: unknown; readonly targets?: readonly ResolvedTarget[] } {
-  let selected: readonly ResolvedTarget[];
+): { readonly targets: readonly ResolvedTarget[] } | { readonly error: unknown; readonly targets?: undefined } {
   try {
-    selected = selectTargets(targets, targetIds);
+    return { targets: selectTargets(targets, targetIds) };
   } catch (error) {
     return { error };
   }
-  try {
-    return { targets: selected, device: device === undefined ? undefined : deviceTarget(selected, device) };
-  } catch (error) {
-    return { error, targets: selected };
-  }
-}
-
-/**
- * The one selected target `--device` binds: the one whose engine selects
- * devices. One name rarely fits two platforms, so with several such targets
- * the run asks for `--target` instead of guessing.
- */
-function deviceTarget(targets: readonly ResolvedTarget[], name: string): NonNullable<PrepareScope['device']> {
-  const takers = targets.filter((target) => target.engine.selectsDevice === true);
-  const quoted = (some: readonly ResolvedTarget[]): string => some.map((target) => `"${target.name}"`).join(', ');
-  if (takers.length === 1) return { target: takers[0]!.name, name };
-  if (takers.length === 0) {
-    throw new ConfigurationError(
-      'UNSUPPORTED_CAPABILITY',
-      `--device names the device a target runs on, and no selected target's engine selects one (${quoted(targets)}); use it with a mobile() target on local devices, not a device provider's`,
-    );
-  }
-  throw new ConfigurationError('TARGET_REQUIRED', `--device names one device, and ${quoted(takers)} each select one; pick a target with --target`);
 }
 
 /**

@@ -15,8 +15,6 @@ function runtime(): AgentContext & { steps: StepRecorder } {
     operation: (timeoutMs?: number): OperationContext => ({
       signal,
       timeoutMs: timeoutMs ?? 1_000,
-      runId: 'run-1',
-      attemptId: 'a1',
       origin: 'test',
     }),
   };

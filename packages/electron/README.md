@@ -8,8 +8,8 @@ implement. A test written against `screen`, `expect`, `app`, and `agent` runs
 on an Electron target unchanged.
 
 > [!NOTE]
-> **Electron support is experimental.** The `electron()` options, the `electron`
-> fixture, and how the engine behaves can change in any release, including a
+> **Electron support is experimental.** The `electron()` options,
+> `context.electron`, and how the engine behaves can change in any release, including a
 > patch, until it's stable. Pin `@e2e-dev/electron` to an exact version in
 > `package.json`, with no `^`, and read the
 > [release notes](https://github.com/e2e-inc/e2e/releases) before you upgrade.
@@ -64,7 +64,7 @@ test('signs in', async ({ app, screen }) => {
   the reader `web()` uses, so a window has the roles and names a web page has.
 - **Act.** Trusted mouse and keyboard input, once the node is enabled, on
   screen, and topmost at its point.
-- **Windows.** The agent sees them as tabs. The `electron` fixture has
+- **Windows.** The agent sees them as tabs. `context.electron` has
   `launch` (per-test arguments and environment), `userDataDir`, `evaluate`
   (main process), `windows`, `activeWindow`, `waitForWindow`, `window`,
   `waitForDownload`, `onDialog`, `locator` (CSS), `keyboard`, `mouse`, and

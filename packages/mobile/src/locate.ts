@@ -62,16 +62,17 @@ export function resolveExpression(
       const picked = source[position];
       return picked === undefined ? [] : [picked];
     }
-    case 'selector': {
-      const matcher = compileSelector(expression.selector, platform);
+    case 'custom': {
+      if (expression.type !== 'selector' || typeof expression.value !== 'string' || expression.source !== undefined) {
+        throw new EngineError('UNSUPPORTED_CAPABILITY', `a device surface resolves agent-device selectors only, not a custom "${expression.type}" node`, {
+          retryable: false,
+        });
+      }
+      const matcher = compileSelector(expression.value, platform);
       return matcher(
         expression.scope === undefined ? index : descendantsOf(resolveExpression(expression.scope, index, platform), index),
       );
     }
-    case 'frame':
-      throw new EngineError('FRAME_NOT_FOUND', 'a device surface has no nested documents to scope a query into', {
-        retryable: false,
-      });
   }
 }
 

@@ -1,7 +1,7 @@
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('opens an order from a link', async ({ app, device, screen }) => {
+test('opens an order from a link', async ({ app, context: { device }, screen }) => {
   await device.setPermission('location', 'grant');
   await app.open();
   await device.openLink('myapp://orders/42');

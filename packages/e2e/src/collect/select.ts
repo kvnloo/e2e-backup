@@ -905,12 +905,12 @@ function applySessionSelection(
         `setup test ${pair.test.id} is required by a session consumer but cannot run on target "${pair.target.name}": ${pair.skip?.reason ?? ''}`,
       );
     }
-    // Saving and restoring a session ride the engine's state capability;
+    // Saving and restoring a session ride the engine's storage capability;
     // refused here, before the setup runs its login only to fail at save.
     const engine = pair.target.engine;
-    if (!engine.capabilities.has('state')) {
+    if (!engine.capabilities.has('storage')) {
       throw new CollectionError(
-        `setup test ${pair.test.id} saves session ${[...sessions].map((name) => `"${name}"`).join(', ')} for a selected test, but target "${pair.target.name}" cannot save or restore a session: engine ${engine.name}, as configured, has no state capability`,
+        `setup test ${pair.test.id} saves session ${[...sessions].map((name) => `"${name}"`).join(', ')} for a selected test, but target "${pair.target.name}" cannot save or restore a session: engine ${engine.name}, as configured, has no storage capability`,
       );
     }
     return { ...pair, disposition: 'run' as const, skip: undefined };

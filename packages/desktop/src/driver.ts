@@ -17,7 +17,9 @@
  * | any failure of an input that may have been delivered          | ACTION_MAY_HAVE_COMMITTED |
  * | an input still running when the operation's budget ran out    | ACTION_MAY_HAVE_COMMITTED |
  * | a read still running when the operation's budget ran out      | OPERATION_TIMEOUT         |
- * | the operation's signal aborted                                | CANCELLED                 |
+ * | an input the operation's timeout cut off (`isTimeoutReason`)  | ACTION_MAY_HAVE_COMMITTED |
+ * | a read the operation's timeout cut off                        | OPERATION_TIMEOUT         |
+ * | the operation's signal aborted for any other reason           | CANCELLED                 |
  * | anything else, `PERM_DENIED` included                         | ENGINE_FAILURE            |
  *
  * The driver states delivery on every failure (`disposition.delivery`), so
@@ -29,7 +31,7 @@
 
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { EngineError } from '@e2e-dev/core/engine';
+import { EngineError, isTimeoutReason } from '@e2e-dev/core/engine';
 import type * as native from './native.ts';
 import type { Rect } from './nodes.ts';
 
@@ -197,7 +199,7 @@ export interface DriverCall {
  * the driver can stop, such as any input an action had yet to send.
  */
 export async function call<T>(start: () => Promise<Envelope<T>>, options: DriverCall): Promise<T> {
-  if (options.signal.aborted) throw new EngineError('CANCELLED', `${options.label} was cancelled`, { retryable: false });
+  if (options.signal.aborted) throw abortError(options.signal, options.label);
   let timer: NodeJS.Timeout | undefined;
   let onAbort: (() => void) | undefined;
   const cutOff = new Promise<'timeout' | 'aborted'>((resolve) => {
@@ -215,7 +217,7 @@ export async function call<T>(start: () => Promise<Envelope<T>>, options: Driver
     if (onAbort !== undefined) options.signal.removeEventListener('abort', onAbort);
   }
   if (outcome === 'aborted' || outcome === 'timeout') options.onCutOff?.();
-  if (outcome === 'aborted') throw new EngineError('CANCELLED', `${options.label} was cancelled`, { retryable: false });
+  if (outcome === 'aborted') throw abortError(options.signal, options.label, options.input);
   if (outcome === 'timeout') {
     throw options.input
       ? new EngineError('ACTION_MAY_HAVE_COMMITTED', `${options.label} timed out before the driver answered; its input may have reached the app`, { retryable: false })
@@ -223,6 +225,18 @@ export async function call<T>(start: () => Promise<Envelope<T>>, options: Driver
   }
   if (!outcome.ok) throw new DriverFailure(outcome.error);
   return outcome.data;
+}
+
+/**
+ * The error for `label` once its signal aborted: `CANCELLED`, unless the
+ * operation's budget ran out (`isTimeoutReason`), which is
+ * `OPERATION_TIMEOUT`, or `ACTION_MAY_HAVE_COMMITTED` when `sent` says
+ * input may already have reached the app.
+ */
+export function abortError(signal: AbortSignal, label: string, sent = false): EngineError {
+  if (!isTimeoutReason(signal.reason)) return new EngineError('CANCELLED', `${label} was cancelled`, { retryable: false });
+  if (sent) return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${label} timed out before the driver answered; its input may have reached the app`, { retryable: false, cause: signal.reason });
+  return new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false, cause: signal.reason });
 }
 
 const STALE_CODES = new Set(['STALE_REF', 'ELEMENT_NOT_FOUND']);

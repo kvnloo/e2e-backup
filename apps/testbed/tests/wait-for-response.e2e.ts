@@ -22,7 +22,7 @@ import { PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page wait for response', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ browser }) => {
+  test('should work', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const [response] = await Promise.all([
       browser.waitForResponse(`${PREFIX}/digits/2.png`),
@@ -35,13 +35,13 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
     expect(response.url).toBe(`${PREFIX}/digits/2.png`);
   });
 
-  test('should respect timeout', async ({ browser }) => {
+  test('should respect timeout', async ({ context: { browser } }) => {
     const error = await browser.waitForResponse(() => false, { timeout: 1 }).then(() => undefined, (caught: Error) => caught);
     expect(error?.message).toContain('waitForResponse');
     expect(error?.message).toMatch(/exceeded its timeout|timed out/);
   });
 
-  test('should log the url', async ({ browser }) => {
+  test('should log the url', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const error1 = await browser.waitForResponse('foo.css', { timeout: 1000 }).catch((caught: Error) => caught);
     expect((error1 as Error).message).toContain('"foo.css"');
@@ -49,7 +49,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
     expect((error2 as Error).message).toContain('/foo.css/i');
   });
 
-  test('should work with no timeout', async ({ browser }) => {
+  test('should work with no timeout', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const [response] = await Promise.all([
       browser.waitForResponse(`${PREFIX}/digits/2.png`, { timeout: 0 }),
@@ -62,7 +62,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
     expect(response.url).toBe(`${PREFIX}/digits/2.png`);
   });
 
-  test('should work with predicate', async ({ browser }) => {
+  test('should work with predicate', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const [response] = await Promise.all([
       browser.waitForResponse((candidate) => candidate.url === `${PREFIX}/digits/2.png`),
@@ -75,7 +75,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
     expect(response.url).toBe(`${PREFIX}/digits/2.png`);
   });
 
-  test('should work with async predicate', async ({ browser }) => {
+  test('should work with async predicate', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const [response1, response2] = await Promise.all([
       browser.waitForResponse(async (candidate) => {
@@ -95,7 +95,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
     expect(response2.url).toBe(`${PREFIX}/simple.json`);
   });
 
-  test('sync predicate should be only called once', async ({ browser }) => {
+  test('sync predicate should be only called once', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     let counter = 0;
     const [response] = await Promise.all([

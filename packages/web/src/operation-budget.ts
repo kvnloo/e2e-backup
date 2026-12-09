@@ -1,16 +1,19 @@
 /** One deadline for connection recovery and the operation it precedes. */
-import { EngineError, raceAbort } from '@e2e-dev/core/engine';
+import { EngineError, isTimeoutReason, raceAbort } from '@e2e-dev/core/engine';
 
 export interface ConnectionBudget {
   readonly timeoutMs: number;
   readonly signal: AbortSignal;
 }
 
-/** Preserves the reason for an engine-owned deadline without relabeling caller cancellation. */
+/**
+ * Preserves the reason for a deadline (the engine's own, or the call's budget
+ * core aborts with an `OPERATION_TIMEOUT`) without relabeling caller
+ * cancellation.
+ */
 export function connectionAbort(signal: AbortSignal, label: string): EngineError {
-  return signal.reason instanceof EngineError && signal.reason.code === 'OPERATION_TIMEOUT'
-    ? signal.reason
-    : new EngineError('CANCELLED', `${label} cancelled`, { retryable: false });
+  if (!isTimeoutReason(signal.reason)) return new EngineError('CANCELLED', `${label} cancelled`, { retryable: false });
+  return signal.reason instanceof EngineError ? signal.reason : new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false });
 }
 
 /**

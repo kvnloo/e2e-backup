@@ -48,7 +48,7 @@ export class Foreground {
     const run = this.inTurn(async () => {
       // A gesture whose step ended while it waited its turn takes the front from no one.
       budget.check();
-      const sendable = (): boolean => !budget.deadline.expired() && !budget.operation.signal.aborted;
+      const sendable = (): boolean => !budget.deadline.expired() && !budget.call.signal.aborted;
       const forward = async (): Promise<void> => {
         if (!(await hidden(tab)) || !sendable()) return;
         fronting = toFront(tab, sendable);

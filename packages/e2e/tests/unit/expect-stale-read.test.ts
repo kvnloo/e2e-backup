@@ -20,11 +20,11 @@ const banner: SemanticNode = { ref: { id: 'banner', revision: '' }, role: 'alert
  * pairs: the second supersedes the first one's ref before it is read. Only
  * the first `racedPairs` pairs race.
  */
-function racedScreen(racedPairs = 1) {
+async function racedScreen(racedPairs = 1) {
   let lookups = 0;
   let release: () => void = () => {};
   let together: Promise<void> | undefined;
-  const { screen } = screenOver({
+  const { screen } = await screenOver({
     locate: async (expression) => {
       lookups += 1;
       if (lookups <= racedPairs * 2) {
@@ -49,17 +49,17 @@ const outcome = (promise: Promise<void>) => promise.then(() => 'passed', (error:
 
 describe('a read superseded by a concurrent lookup', () => {
   it.each([
-    ['not.toBeVisible', (locator: ReturnType<typeof racedScreen>) => expectFixture(locator).not.toBeVisible()],
-    ['not.toBeAttached', (locator: ReturnType<typeof racedScreen>) => expectFixture(locator).not.toBeAttached()],
-    ['toBeHidden', (locator: ReturnType<typeof racedScreen>) => expectFixture(locator).toBeHidden()],
+    ['not.toBeVisible', (locator: Awaited<ReturnType<typeof racedScreen>>) => expectFixture(locator).not.toBeVisible()],
+    ['not.toBeAttached', (locator: Awaited<ReturnType<typeof racedScreen>>) => expectFixture(locator).not.toBeAttached()],
+    ['toBeHidden', (locator: Awaited<ReturnType<typeof racedScreen>>) => expectFixture(locator).toBeHidden()],
   ])('does not pass %s on a node that is still there', async (_name, assert) => {
-    const locator = racedScreen();
+    const locator = await racedScreen();
     const [first, second] = await Promise.all([outcome(assert(locator)), outcome(assert(locator))]);
     expect([first, second]).toEqual(['ASSERTION_FAILED', 'ASSERTION_FAILED']);
   });
 
   it('reports a last read that went stale as stale, not as a hidden or missing node', async () => {
-    const locator = racedScreen(Number.POSITIVE_INFINITY);
+    const locator = await racedScreen(Number.POSITIVE_INFINITY);
     const message = (promise: Promise<void>) => promise.then(() => 'passed', (error: Error) => error.message);
     const [first, second] = await Promise.all([
       message(expectFixture(locator).toBeHidden()),
@@ -71,7 +71,7 @@ describe('a read superseded by a concurrent lookup', () => {
 
   it('does not end waitFor hidden or detached on a node that is still there', async () => {
     for (const state of ['hidden', 'detached'] as const) {
-      const locator = racedScreen();
+      const locator = await racedScreen();
       const wait = () => outcome(locator.waitFor({ state }));
       expect(await Promise.all([wait(), wait()])).toEqual(['LOCATOR_NOT_FOUND', 'LOCATOR_NOT_FOUND']);
     }

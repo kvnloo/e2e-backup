@@ -36,75 +36,75 @@ const giveItAChanceToResolve = '() => new Promise((resolve) => { let frames = 0;
 const addScarlet = "() => { const option = document.createElement('option'); option.value = 'scarlet'; option.textContent = 'Scarlet'; document.querySelector('select').appendChild(option); }";
 
 test.describe('page select option', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should select single option by value', async ({ browser }) => {
+  test('should select single option by value', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
-    await browser.locator('select').selectOption({ value: 'blue' });
+    await screen.locator('select').selectOption({ value: 'blue' });
     expect(await browser.evaluate('() => window.result.onInput')).toEqual(['blue']);
     expect(await browser.evaluate('() => window.result.onChange')).toEqual(['blue']);
   });
 
-  test('should fall back to selecting by label', async ({ browser }) => {
+  test('should fall back to selecting by label', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
-    await browser.locator('select').selectOption('Blue');
+    await screen.locator('select').selectOption('Blue');
     expect(await browser.evaluate('() => window.result.onInput')).toEqual(['blue']);
     expect(await browser.evaluate('() => window.result.onChange')).toEqual(['blue']);
   });
 
-  test('should select single option by label', async ({ browser }) => {
+  test('should select single option by label', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
-    await browser.locator('select').selectOption({ label: 'Indigo' });
+    await screen.locator('select').selectOption({ label: 'Indigo' });
     expect(await browser.evaluate('() => window.result.onInput')).toEqual(['indigo']);
     expect(await browser.evaluate('() => window.result.onChange')).toEqual(['indigo']);
   });
 
-  test('should select single option by label with html whitespace', async ({ browser }) => {
+  test('should select single option by label with html whitespace', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
-    await browser.locator('select').selectOption({ label: 'HTML' });
+    await screen.locator('select').selectOption({ label: 'HTML' });
     expect(await browser.evaluate('() => window.result.onInput')).toEqual(['html']);
     expect(await browser.evaluate('() => window.result.onChange')).toEqual(['html']);
   });
 
-  test('should select single option by index', async ({ browser }) => {
+  test('should select single option by index', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
-    await browser.locator('select').selectOption({ index: 2 });
+    await screen.locator('select').selectOption({ index: 2 });
     expect(await browser.evaluate('() => window.result.onInput')).toEqual(['brown']);
     expect(await browser.evaluate('() => window.result.onChange')).toEqual(['brown']);
   });
 
-  test('should not throw when select causes navigation', async ({ browser }) => {
+  test('should not throw when select causes navigation', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
     await browser.evaluate("() => document.querySelector('select').addEventListener('input', () => window.location.href = '/empty.html')");
     await Promise.all([
-      browser.locator('select').selectOption({ value: 'blue' }),
+      screen.locator('select').selectOption({ value: 'blue' }),
       browser.waitForURL(/empty\.html/),
     ]);
     expect(await browser.url()).toContain('empty.html');
   });
 
-  test('should respect event bubbling', async ({ browser }) => {
+  test('should respect event bubbling', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
-    await browser.locator('select').selectOption({ value: 'blue' });
+    await screen.locator('select').selectOption({ value: 'blue' });
     expect(await browser.evaluate('() => window.result.onBubblingInput')).toEqual(['blue']);
     expect(await browser.evaluate('() => window.result.onBubblingChange')).toEqual(['blue']);
   });
 
-  test('should throw when element is not a <select>', async ({ browser }) => {
+  test('should throw when element is not a <select>', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
-    const error = await browser.locator('body').selectOption('').catch((caught: Error) => caught);
+    const error = await screen.locator('body').selectOption('').catch((caught: Error) => caught);
     expect((error as Error).message).toContain('Element is not a <select> element');
   });
 
-  test('should work when re-defining top-level Event class', async ({ browser }) => {
+  test('should work when re-defining top-level Event class', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
     await browser.evaluate('() => { window.Event = null; }');
-    await browser.locator('select').selectOption({ value: 'blue' });
+    await screen.locator('select').selectOption({ value: 'blue' });
     expect(await browser.evaluate('() => window.result.onInput')).toEqual(['blue']);
     expect(await browser.evaluate('() => window.result.onChange')).toEqual(['blue']);
   });
 
-  test('should wait for option to be present', async ({ browser }) => {
+  test('should wait for option to be present', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
-    const selectPromise = browser.locator('select').selectOption({ value: 'scarlet' }, { timeout: 10_000 });
+    const selectPromise = screen.locator('select').selectOption({ value: 'scarlet' }, { timeout: 10_000 });
     let didSelect = false;
     void selectPromise.then(() => (didSelect = true));
     await browser.evaluate(giveItAChanceToResolve);
@@ -114,10 +114,10 @@ test.describe('page select option', { platforms: ['web'], tags: ['playwright'] }
     expect(await browser.evaluate('() => window.result.onChange')).toEqual(['scarlet']);
   });
 
-  test('should wait for option index to be present', async ({ browser }) => {
+  test('should wait for option index to be present', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/select.html');
     const len = await browser.evaluate<number>("() => document.querySelector('select').options.length");
-    const selectPromise = browser.locator('select').selectOption({ index: len }, { timeout: 10_000 });
+    const selectPromise = screen.locator('select').selectOption({ index: len }, { timeout: 10_000 });
     let didSelect = false;
     void selectPromise.then(() => (didSelect = true));
     await browser.evaluate(giveItAChanceToResolve);
@@ -127,7 +127,7 @@ test.describe('page select option', { platforms: ['web'], tags: ['playwright'] }
     expect(await browser.evaluate('() => window.result.onChange')).toEqual(['scarlet']);
   });
 
-  test('input event.composed should be true and cross shadow dom boundary', async ({ browser }) => {
+  test('input event.composed should be true and cross shadow dom boundary', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto(content(`<body><script>
     const div = document.createElement('div');
@@ -149,12 +149,12 @@ test.describe('page select option', { platforms: ['web'], tags: ['playwright'] }
       for (const event of ['input', 'change'])
         select.addEventListener(event, (e) => window.firedEvents.push(e.type + ':' + e.composed), false);
     }`);
-    await browser.locator('select').selectOption({ value: 'blue' });
+    await screen.locator('select').selectOption({ value: 'blue' });
     expect(await browser.evaluate('firedEvents')).toEqual(['input:true', 'change:false']);
     expect(await browser.evaluate('firedBodyEvents')).toEqual(['input:true']);
   });
 
-  test('should wait for select to be enabled', async ({ browser }) => {
+  test('should wait for select to be enabled', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <select disabled>
         <option>one</option>
@@ -171,15 +171,15 @@ test.describe('page select option', { platforms: ['web'], tags: ['playwright'] }
       }
       </script>
     `));
-    const selectPromise = browser.locator('select').selectOption('two');
+    const selectPromise = screen.locator('select').selectOption('two');
     await new Promise((resolve) => setTimeout(resolve, 1000));
     await browser.evaluate('() => window.hydrate()');
     await selectPromise;
     expect(await browser.evaluate('result')).toEqual('two');
-    await expect(browser.locator('select')).toHaveValue('two');
+    await expect(screen.locator('select')).toHaveValue('two');
   });
 
-  test('should wait for option to be enabled', async ({ browser }) => {
+  test('should wait for option to be enabled', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <select>
         <option>one</option>
@@ -197,18 +197,18 @@ test.describe('page select option', { platforms: ['web'], tags: ['playwright'] }
       }
       </script>
     `));
-    const error = await browser.locator('select').selectOption('two', { timeout: 1000 }).catch((caught: Error) => caught);
+    const error = await screen.locator('select').selectOption('two', { timeout: 1000 }).catch((caught: Error) => caught);
     expect((error as Error).message).toContain('option being selected is not enabled');
 
-    const selectPromise = browser.locator('select').selectOption('two');
+    const selectPromise = screen.locator('select').selectOption('two');
     await new Promise((resolve) => setTimeout(resolve, 1000));
     await browser.evaluate('() => window.hydrate()');
     await selectPromise;
     expect(await browser.evaluate('result')).toEqual('two');
-    await expect(browser.locator('select')).toHaveValue('two');
+    await expect(screen.locator('select')).toHaveValue('two');
   });
 
-  test('should wait for optgroup to be enabled', async ({ browser }) => {
+  test('should wait for optgroup to be enabled', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <select>
         <option>one</option>
@@ -228,18 +228,18 @@ test.describe('page select option', { platforms: ['web'], tags: ['playwright'] }
       }
       </script>
     `));
-    const error = await browser.locator('select').selectOption('two', { timeout: 1000 }).catch((caught: Error) => caught);
+    const error = await screen.locator('select').selectOption('two', { timeout: 1000 }).catch((caught: Error) => caught);
     expect((error as Error).message).toContain('option being selected is not enabled');
 
-    const selectPromise = browser.locator('select').selectOption('two');
+    const selectPromise = screen.locator('select').selectOption('two');
     await new Promise((resolve) => setTimeout(resolve, 1000));
     await browser.evaluate('() => window.hydrate()');
     await selectPromise;
     expect(await browser.evaluate('result')).toEqual('two');
-    await expect(browser.locator('select')).toHaveValue('two');
+    await expect(screen.locator('select')).toHaveValue('two');
   });
 
-  test('should wait for select to be swapped', async ({ browser }) => {
+  test('should wait for select to be swapped', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <select disabled>
         <option>one</option>
@@ -267,11 +267,11 @@ test.describe('page select option', { platforms: ['web'], tags: ['playwright'] }
       }
       </script>
     `));
-    const selectPromise = browser.locator('select').selectOption('two');
+    const selectPromise = screen.locator('select').selectOption('two');
     await new Promise((resolve) => setTimeout(resolve, 1000));
     await browser.evaluate('() => window.hydrate()');
     await selectPromise;
-    await expect(browser.locator('select')).toHaveValue('two');
+    await expect(screen.locator('select')).toHaveValue('two');
     expect(await browser.evaluate('result')).toEqual('two');
   });
 });

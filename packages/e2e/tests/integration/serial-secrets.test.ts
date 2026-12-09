@@ -23,9 +23,16 @@ describe('serial session secrecy', () => {
     let pixelCaptures = 0;
     const engine = defineEngine({
       platform: 'custom',
-      name: 'fake', version: '1', spiVersion: 1,
-      startAttempt: async () => { echo = ''; launches += 1; },
-      observe: async (_operation, options) => {
+      name: 'fake', version: '1', spiVersion: 2,
+      start: async () => ({
+        open: async () => {
+          echo = '';
+          launches += 1;
+          return { dispose: async () => undefined };
+        },
+        dispose: async () => undefined,
+      }),
+      observe: async (_handle, options) => {
         if (options?.pixels) pixelCaptures += 1;
         return snapshot(
           [{ ref: { id: 'echo', revision: '' }, role: 'status', text: echo }],
@@ -33,8 +40,8 @@ describe('serial session secrecy', () => {
         );
       },
       locate: async () => [{ ref: { id: 'field', revision: '' }, role: 'textbox' }],
-      actions: LOCATOR_ACTION_KINDS,
-      perform: async (_ref, action) => { if (action.kind === 'fill') echo = action.value; },
+      actions: { kinds: LOCATOR_ACTION_KINDS },
+      perform: async (_handle, _ref, action) => { if (action.kind === 'fill') echo = action.value; },
     });
     const project = createProject({ 'tests/serial.e2e.ts': suite });
     try {

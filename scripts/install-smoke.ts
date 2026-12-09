@@ -99,7 +99,7 @@ try {
   );
   writeFileSync(
     join(project, 'e2e.config.ts'),
-    "import type { E2EConfig } from 'e2e';\nimport { defineEngine } from 'e2e/engine';\n\nconst engine = defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' });\n\nexport default { targets: [{ name: 'local', engine }] } satisfies E2EConfig;\n",
+    "import type { E2EConfig } from 'e2e';\nimport { defineEngine } from 'e2e/engine';\n\nconst engine = defineEngine({\n  name: 'local',\n  version: '1.0.0',\n  spiVersion: 2,\n  platform: 'test',\n  async start() {\n    return {\n      async open() {\n        return { async dispose() {} };\n      },\n      async dispose() {},\n    };\n  },\n});\n\nexport default { targets: [{ name: 'local', engine }] } satisfies E2EConfig;\n",
   );
   writeFileSync(
     join(project, 'tests', 'smoke.e2e.ts'),

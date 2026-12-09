@@ -3,8 +3,8 @@
  * every navigation, the label a link enters the report under, and the guard
  * that keeps a link out of `device.openApp`.
  *
- * The runner's own rule (`resolveNavigationUrl`, reached by a fixture as
- * `context.app.resolveUrl`) first demands an app URL, which a device engine
+ * The runner's own rule (`resolveNavigationUrl`, which `app.open` and the
+ * agent's navigation apply) first demands an app URL, which a device target
  * never declares, and admits http(s) alone, where a device link is any app's
  * custom scheme. So the check here is a list of refused schemes: the ones
  * that read local content or inline a document, and the browser wrappers

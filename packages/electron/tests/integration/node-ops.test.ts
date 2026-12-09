@@ -4,7 +4,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Deadline, type OperationContext } from '@e2e-dev/core/engine';
+import { Deadline, type EngineCall } from '@e2e-dev/core/engine';
 import { waitReady } from '../../src/actionability.ts';
 import { DevTools } from '../../src/devtools.ts';
 import { placeMasks, removeMasks } from '@e2e-dev/dom';
@@ -375,7 +375,7 @@ describe('waitReady', () => {
   const SELECT = (id: string): string => `<select id="${id}"><option>A</option><option>B</option></select>`;
   /** `'ready'`, or the error `waitReady` gave up with. */
   const ready = async (selector: string, ...[check, ...args]: Parameters<typeof waitReady> extends [unknown, ...infer Rest] ? Rest : never): Promise<unknown> => {
-    const operation = { signal: new AbortController().signal, timeoutMs: 300, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+    const operation = { signal: new AbortController().signal, timeoutMs: 300, origin: 'test' } satisfies EngineCall;
     const target = { devtools, window: { page: window.page } as AppWindow, backendNodeId: await element(selector), operation, deadline: new Deadline(300) };
     return await waitReady(target, check, ...args).then(() => 'ready', (error: unknown) => error);
   };

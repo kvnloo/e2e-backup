@@ -1,7 +1,7 @@
 /**
  * The contexts a test makes beside its own with `context.create()`: each a
- * second host of the test's target, on a fresh handle of its engine
- * (`Engine.sibling`), with one session on it. It joins the attempt the way a
+ * second host of the test's target, with one session on a handle the test's
+ * own engine worker opens beside the test's (`EngineWorker.open`). It joins the attempt the way a
  * `launch()` session does (`guest-steps.ts`): its steps are in the test's
  * record under its name, its video and screenshots among the test's
  * artifacts, and it closes with the test. Unlike one, it is built from the
@@ -9,12 +9,9 @@
  * cache keyed by the context's key (`MadeContexts.take`).
  */
 
-import { randomBytes } from 'node:crypto';
 import type { AgentCacheContext } from '../cache/context.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { ownedGuest, type OwnedGuest } from '../core/internals.ts';
-import { isEngineHandle } from '../engine/manifest.ts';
-import { protocolEngine, type EngineClientHandle } from '../engine/protocol/client.ts';
 import { ConfigurationError, E2EError, TestError, withHint } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { MAX_TIMER_MS } from '../internal/time.ts';
@@ -42,8 +39,8 @@ export interface ContextHosting {
    */
   cache(key: string, placed: (stepIndex: number) => number | undefined): AgentCacheContext | undefined;
   readonly headed: boolean;
-  /** The environment the test's engine was given, which the context's engine gets too. */
-  readonly env: NodeJS.ProcessEnv;
+  /** The test's engine worker: each context opens its handle there, beside the test's. */
+  readonly worker: EngineSessions;
   /** Progress of a context's engine outside operations, such as a provider's session notice. */
   notice?(message: string): void;
 }
@@ -75,10 +72,8 @@ export class MadeContexts implements ContextMaker {
 
   create(options: ContextOptions): Promise<Context> {
     let name: string;
-    let handle: EngineClientHandle;
     try {
       name = this.checkOptions(options);
-      handle = this.siblingEngine();
     } catch (cause) {
       return Promise.reject(cause);
     }
@@ -88,7 +83,7 @@ export class MadeContexts implements ContextMaker {
     // One seat for the host and its session: the context is both, and its close ends both.
     const made = this.take(name);
     const guest = ownedGuest(this.hosting.guests, made);
-    return guest.opening(this.open(made, guest, options.session, handle).catch((cause: unknown) => {
+    return guest.opening(this.open(made, guest, options.session).catch((cause: unknown) => {
       this.names.delete(name.toLowerCase());
       // Nothing was recorded under the key of a context never seated, so the next of its name takes that key: a retry keeps its recordings' keys from run to run.
       if (!guest.attached) this.giveBack(name);
@@ -145,32 +140,12 @@ export class MadeContexts implements ContextMaker {
     return name;
   }
 
-  /** A fresh handle of the test's engine, as the harness drives one. */
-  private siblingEngine(): EngineClientHandle {
-    const { target } = this.environment;
-    const { engine } = target;
-    if (engine.sibling === undefined) {
-      throw new ConfigurationError(
-        'UNSUPPORTED_CAPABILITY',
-        `context.create() is not supported on target "${target.name}": its engine runs one context per test. Open a second host with launch() from @e2e-dev/core.`,
-      );
-    }
-    // What it throws is the engine's own account of why it has none here, and reaches the test as it is.
-    const sibling = engine.sibling();
-    if (!isEngineHandle(sibling)) throw new ConfigurationError('INVALID_CONFIG', `engine "${engine.name}": sibling must return an engine handle`);
-    // A saved session and a recording are keyed by these, and the test's `context` type is this engine's.
-    if (sibling.name !== engine.name || sibling.version !== engine.version || sibling.platform !== engine.platform) {
-      throw new ConfigurationError('INVALID_CONFIG', `engine "${engine.name}": sibling must return a handle of the same engine, version, and platform, got ${sibling.name} ${sibling.version} (${sibling.platform})`);
-    }
-    return protocolEngine(sibling);
-  }
-
-  private async open(made: MadeGuest, guest: OwnedGuest, session: string | undefined, engine: EngineClientHandle): Promise<Context> {
+  private async open(made: MadeGuest, guest: OwnedGuest, session: string | undefined): Promise<Context> {
     const { environment, hosting } = this;
     const { name, key } = made;
     // The app's processes run for the test's own target already; this host only drives the app.
     const target: ResolvedTarget = {
-      ...environment.target, engine, trace: OFF, video: OFF,
+      ...environment.target, trace: OFF, video: OFF,
       app: { ...environment.target.app, command: undefined, readyUrl: undefined },
     };
     const state = session === undefined ? undefined : await hosting.restore(session);
@@ -184,7 +159,8 @@ export class MadeContexts implements ContextMaker {
       };
       const host = await openWorker<EngineSessions, undefined>(
         {
-          config, target, env: hosting.env, headed: hosting.headed, hostId: randomBytes(12).toString('hex'),
+          // It starts no app command, so no environment of one.
+          config, target, env: {}, headed: hosting.headed,
           signal: guest.signal,
           services: environment.services,
           holdSecrets: (each) => held.push(each),
@@ -192,9 +168,8 @@ export class MadeContexts implements ContextMaker {
           ...(notice === undefined ? {} : { notice: (_target: string, message: string) => notice(`context "${name}": ${message}`) }),
         },
         {
-          claimsEngine: true,
           holdsRegistry: false,
-          inheritsEnv: true,
+          borrows: hosting.worker,
           sessions: (options) => new EngineSessions(options),
           identity: () => ({ testId: environment.attempt.testId, segments: ['context', key] }),
         },

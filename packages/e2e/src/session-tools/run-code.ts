@@ -1,8 +1,8 @@
 /**
  * The session's `run_code`: JavaScript run against the live app, in the
  * server's own Node process, on the objects a test body gets. `screen`,
- * `app`, `expect`, `credentials`, `secrets`, `services`, and the engine's
- * fixtures (`browser`, `device`) are the real ones, so a line waits,
+ * `app`, `expect`, `credentials`, `secrets`, `services`, and `context` with
+ * what the engine adds to it are the real ones, so a line waits,
  * matches, and fails as it does in a test, and a line that passes here is
  * one a test can hold. `code-recorder.ts` stands between the code and those
  * objects only to write down the test line each call spells, for the result
@@ -21,8 +21,12 @@ import type { StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import { asEngineError, classifyError, codedMessage, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { cancelledError, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
-import { createScreen } from '@e2e-dev/core/lib/locator/screen';
-import { createScreenContext } from '@e2e-dev/core/lib/run/fixtures';
+import { FIRST_SCREEN } from '@e2e-dev/core/lib/engine/contract';
+import type { EngineScreen } from '@e2e-dev/core/lib/engine/index';
+import { createScreen, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
+import { engineStepFactory } from '@e2e-dev/core/lib/run/engine-steps';
+import { createScreenContext, pinnedScreenContext } from '@e2e-dev/core/lib/run/fixtures';
+import type { Screen } from '@e2e-dev/core/lib/types';
 import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
 import { credentialIn, secretIn } from '@e2e-dev/core/lib/secrets';
 import type { Credentials, Secrets } from '@e2e-dev/core/lib/types';
@@ -42,15 +46,18 @@ const FILENAME = 'run_code';
 
 /** The parts of the attempt the code's objects are built from. */
 type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'session' | 'runId' | 'attemptId'> & {
-  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'services'>;
+  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'services'> & {
+    /** What the engine adds to `context` (`Engine.extend`), read only when `engineContext` is set. */
+    readonly context?: object;
+  };
 };
 
 /** What the session hands `run_code`. */
 export interface RunCodeSession {
   /** The fixtures, runtime, and budget for this call on the session's attempt. */
   readonly attempt: (signal: AbortSignal | undefined) => RunCodeAttempt;
-  /** The fixtures of the target's engine that the attempt's `fixtures` hold, which the code gets by name. */
-  readonly engineFixtures: readonly string[];
+  /** Whether the target's engine adds members to `context` (`Engine.extend`), which the code then gets as `context`. */
+  readonly engineContext: boolean;
 }
 
 interface RunCodeOptions extends RunCodeSession {
@@ -86,20 +93,23 @@ interface Ended {
 
 /** What `run_code`'s code may call, as the session's opening and the tool's description both spell it. */
 export function runCodeApi(session: RunCodeSession): readonly string[] {
-  return [...RUN_CODE_API, ...fixtureNames(session).map((name) => fixtureLine(session, name))];
+  return session.engineContext ? [...RUN_CODE_API, contextLine(session)] : RUN_CODE_API;
 }
 
-/** One engine fixture and the members it has, read off the fixture itself: core names none of them. */
-function fixtureLine(session: RunCodeSession, name: string): string {
+/** The members the engine adds to `context`, read off the context itself: core names none of them. */
+function contextLine(session: RunCodeSession): string {
   let members: readonly string[] = [];
   try {
-    const fixture: unknown = Reflect.get(session.attempt(undefined).fixtures, name);
-    if (typeof fixture === 'object' && fixture !== null) members = Object.keys(fixture);
+    const context: unknown = session.attempt(undefined).fixtures.context;
+    if (typeof context === 'object' && context !== null) members = Object.keys(context).filter((name) => !CONTEXT_OWN.has(name));
   } catch {
-    // A fixture that cannot be built now fails where the code first calls it, with its own error.
+    // Members that cannot be built now fail where the code first calls one, with their own error.
   }
-  return `${name}: the engine's fixture, as a test body gets it${members.length === 0 ? '' : `: ${members.join(', ')}`}.`;
+  return `context: what the engine adds to a test body's context${members.length === 0 ? '' : `: ${members.join(', ')}`}.`;
 }
+
+/** What core puts on `context`, which the engine's members are listed apart from. */
+const CONTEXT_OWN: ReadonlySet<string> = new Set(['name', 'target', 'app', 'agent', 'screen', 'create', 'close', 'screens', 'waitForScreen']);
 
 const RUN_CODE_API: readonly string[] = [
   'These are the objects an e2e test body gets; there is no page.',
@@ -112,7 +122,7 @@ const RUN_CODE_API: readonly string[] = [
 ];
 
 function scopeNames(session: RunCodeSession): string {
-  return [...BUILT_IN, ...fixtureNames(session)].join(', ') + ', and console';
+  return [...BUILT_IN, ...engineNames(session)].join(', ') + ', and console';
 }
 
 /** The `run_code` catalog tool. */
@@ -231,20 +241,21 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
   const wait = (configured: number): number => timeout ?? Math.min(configured, RUN_CODE_TIMEOUT_MS);
   const runtime = attempt.agentRuntime;
   const { config } = runtime;
-  const screen = createScreen(
-    createScreenContext({
-      session: attempt.session,
-      budget: attempt.budget,
-      runId: attempt.runId,
-      attemptId: attempt.attemptId,
-      config: { ...config, actionTimeout: wait(config.actionTimeout), assertionTimeout: wait(config.assertionTimeout) },
-      steps: runtime.steps,
-      secrets: runtime.secrets,
-      artifacts: runtime.artifacts,
-      redaction: { redact: runtime.redact, redactCut: runtime.redactCut },
-      appOrigin: runtime.app.base?.origin,
-    }),
-  );
+  const screenContext = createScreenContext({
+    session: attempt.session,
+    budget: attempt.budget,
+    runId: attempt.runId,
+    attemptId: attempt.attemptId,
+    config: { ...config, actionTimeout: wait(config.actionTimeout), assertionTimeout: wait(config.assertionTimeout) },
+    steps: runtime.steps,
+    secrets: runtime.secrets,
+    artifacts: runtime.artifacts,
+    redaction: { redact: runtime.redact, redactCut: runtime.redactCut },
+    appOrigin: runtime.app.base?.origin,
+  });
+  // On the first screen, as a test's `screen` is, so a line the agent ran and the same line in the test it writes reach one window.
+  const pinned = pinnedScreenContext(screenContext);
+  const screen = withEngineScreenMembers(createScreen(pinned), pinned, attempt);
   // The session's own config, not the registry the process holds: with several sessions open that is the newest one's.
   const credentials: Credentials = { user: (name) => credentialIn(config, name) };
   const secrets: Secrets = { get: (name) => secretIn(config, name) };
@@ -260,9 +271,7 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
     services: attempt.fixtures.services,
   };
 
-  for (const name of fixtureNames(options)) {
-    real[name] = Reflect.get(attempt.fixtures, name);
-  }
+  if (options.engineContext) real['context'] = attempt.fixtures.context;
 
   return Object.fromEntries(
     Object.entries(real).map(([name, value]) => {
@@ -275,6 +284,27 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
       return [name, value];
     }),
   );
+}
+
+/** How `EngineExtension.screen` sees the code's screen: the first one, as it sees a test's `screen`. */
+const CODE_SCREEN: EngineScreen = { id: FIRST_SCREEN, title: '', focused: false, first: true };
+
+/**
+ * `screen` with what the engine adds to a screen (`EngineExtension.screen`),
+ * such as the web engine's `locator` and `frameLocator`, as a test's
+ * `screen` has them where the engine addresses screens. A member never
+ * replaces a core one.
+ */
+function withEngineScreenMembers(screen: Screen, context: ScreenContext, attempt: Pick<RunCodeAttempt, 'session' | 'budget' | 'agentRuntime'>): Screen {
+  const { session } = attempt;
+  if (!session.windows.addressable) return screen;
+  const step = engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget }, context.engine);
+  const members = session.extend(step, createScreen(context))?.screen?.(screen, CODE_SCREEN, step);
+  if (members === undefined) return screen;
+  for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(members))) {
+    if (!(name in screen)) Object.defineProperty(screen, name, descriptor);
+  }
+  return screen;
 }
 
 /**
@@ -307,25 +337,12 @@ function softened<E extends object>(expectation: E, soft: SoftFailures): E {
   });
 }
 
-/** The names the code always has, which an engine's fixture of the same name does not replace. */
+/** The names the code always has. */
 const BUILT_IN = ['screen', 'app', 'expect', 'credentials', 'secrets', 'services'] as const;
 
-/** The globals the code gets the call's own of. */
-const SHADOWED = ['console', 'queueMicrotask'] as const;
-
-/** The engine fixtures the code gets by name: the ones a name can bind, a built-in's aside. */
-function fixtureNames(session: RunCodeSession): readonly string[] {
-  return session.engineFixtures.filter((name) => bindable(name) && !BUILT_IN.some((own) => own === name) && !SHADOWED.some((own) => own === name));
-}
-
-/** Whether a name can be declared in the code's function: the manifest takes any lower-camel identifier, a reserved word such as `default` included. */
-function bindable(name: string): boolean {
-  try {
-    // Compiled, never run: the parser is what knows the reserved words.
-    return new Script(`'use strict'; async (${name}) => 0`) instanceof Script;
-  } catch {
-    return false;
-  }
+/** The names the code has beside the built-ins for what the engine adds: `context`, when it adds members there. */
+export function engineNames(session: Pick<RunCodeSession, 'engineContext'>): readonly string[] {
+  return session.engineContext ? ['context'] : [];
 }
 
 const AsyncFunction = (async () => undefined).constructor as new (...parameters: string[]) => (scope: Record<string, unknown>) => Promise<unknown>;

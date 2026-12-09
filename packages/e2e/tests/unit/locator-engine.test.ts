@@ -18,8 +18,8 @@ import { E2EError } from '@e2e-dev/core/lib/internal/errors';
 import { Deadline, sleep, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { defineEngine, LOCATOR_ACTION_KINDS } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { describeExpression, filterExpression, indexExpression, roleQuery, testIdQuery, textQuery } from '@e2e-dev/core/lib/locator/expression';
+import { openEngineSession } from '../helpers/engine-session.ts';
 import { screenOver } from '../helpers/screen-over.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 import { useFakeTime } from '../helpers/fake-time.ts';
@@ -146,7 +146,7 @@ describe('locator.blur', () => {
   it.each([true, false])('honors the declared capability (supported: %s)', async (supported) => {
     const locate = vi.fn(async () => [NODE]);
     const perform = vi.fn(async () => undefined);
-    const { screen } = screenOver({
+    const { screen } = await screenOver({
       actions: supported ? ['blur'] : ['tap'],
       locate,
       perform,
@@ -712,22 +712,23 @@ describe('LocatorEngine visible queries', () => {
   ];
 
   /** Locator engine over the real session adapter and an engine that answers every locate with the twins. */
-  function makeLocatorEngineOverEngine(nodes: readonly SemanticNode[] = twins) {
+  async function makeLocatorEngineOverEngine(nodes: readonly SemanticNode[] = twins) {
     const expressions: LocatorExpression[] = [];
-    const session = createEngineSession({
-      engine: defineEngine({
+    const session = await openEngineSession(
+      defineEngine({
         name: 'twins',
         version: '1.0.0',
-        spiVersion: 1,
+        spiVersion: 2,
         platform: 'fake',
+        start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
         observe: async () => snapshot([]),
-        locate: async (expression) => {
+        locate: async (_handle, expression) => {
           expressions.push(expression);
           return nodes;
         },
       }),
-      targetName: 'twins',
-    });
+      { targetName: 'twins' },
+    );
     const engine = LocatorEngine.create({
       session,
       budget: new AttemptBudget(new AbortController().signal, new Deadline(30_000)),
@@ -749,14 +750,14 @@ describe('LocatorEngine visible queries', () => {
   ];
 
   it.each(kinds)('%s with visible: true resolves the shown twin and ignores the hidden one', async (_kind, build) => {
-    const { engine } = makeLocatorEngineOverEngine();
+    const { engine } = await makeLocatorEngineOverEngine();
     const ref = await engine.resolveExactlyOne(build(true), new Deadline(5_000));
     expect(ref.id).toBe('shown');
     expect(await engine.resolveNow(build(true), engine.reads(engine.deadline()))).toHaveLength(1);
   });
 
   it.each(kinds)('%s without visible keeps the hidden twin, so the pair is LOCATOR_AMBIGUOUS', async (_kind, build) => {
-    const { engine } = makeLocatorEngineOverEngine();
+    const { engine } = await makeLocatorEngineOverEngine();
     await expect(engine.resolveExactlyOne(build(undefined), new Deadline(5_000))).rejects.toMatchObject({
       code: 'LOCATOR_AMBIGUOUS',
     });
@@ -767,7 +768,7 @@ describe('LocatorEngine visible queries', () => {
   });
 
   it('names the predicate in the ambiguity message when two visible nodes remain', async () => {
-    const { engine } = makeLocatorEngineOverEngine([
+    const { engine } = await makeLocatorEngineOverEngine([
       { ref: { id: 'a', revision: '' }, role: 'button', name: 'Save' },
       { ref: { id: 'b', revision: '' }, role: 'button', name: 'Save' },
     ]);
@@ -778,13 +779,13 @@ describe('LocatorEngine visible queries', () => {
   });
 
   it('keeps nodes whose engine reports no visibility at all', async () => {
-    const { engine } = makeLocatorEngineOverEngine([{ ref: { id: 'unknown', revision: '' }, role: 'button', name: 'Save' }]);
+    const { engine } = await makeLocatorEngineOverEngine([{ ref: { id: 'unknown', revision: '' }, role: 'button', name: 'Save' }]);
     const ref = await engine.resolveExactlyOne(kinds[0]![1](true), new Deadline(5_000));
     expect(ref.id).toBe('unknown');
   });
 
   it('hands a visible query under an index to the engine unchanged: only it can filter before nth', async () => {
-    const { engine, expressions } = makeLocatorEngineOverEngine();
+    const { engine, expressions } = await makeLocatorEngineOverEngine();
     const indexed: LocatorExpression = { kind: 'index', source: kinds[1]![1](true), index: 'first' };
     // The adapter cannot know which of the engine's answers came first, so it
     // must not second-guess them; the engine applied `visible` before `first`.

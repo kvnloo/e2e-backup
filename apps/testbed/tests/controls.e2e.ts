@@ -128,9 +128,9 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(first).toBeFocused();
   });
 
-  test('blur removes focus only from the matched node', async ({ browser }) => {
-    const first = browser.locator('#first');
-    const second = browser.locator('#second');
+  test('blur removes focus only from the matched node', async ({ screen }) => {
+    const first = screen.locator('#first');
+    const second = screen.locator('#second');
 
     await first.focus();
     await expect(first).toBeFocused();
@@ -141,7 +141,7 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(first).not.toBeFocused();
   });
 
-  test('blur works on an input matched by its current value', async ({ browser, screen }) => {
+  test('blur works on an input matched by its current value', async ({ context: { browser }, screen }) => {
     const first = screen.getByLabel('First');
     await first.fill('Find by value');
     await browser.evaluate("() => { document.querySelector('#first').blur = () => {}; }");
@@ -152,7 +152,7 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(first).not.toBeFocused();
   });
 
-  test('blur removes focus from MathML matched by label', async ({ browser, screen }) => {
+  test('blur removes focus from MathML matched by label', async ({ context: { browser }, screen }) => {
     await browser.evaluate(`() => {
       document.body.insertAdjacentHTML('beforeend', '<math><mi tabindex="0" aria-label="Formula" id="term">x</mi></math>');
       document.querySelector('#term').focus();
@@ -180,7 +180,7 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(log).toHaveText('Escape');
   });
 
-  test('a link reads back its attributes, accessible name, classes, and text', async ({ screen, browser }) => {
+  test('a link reads back its attributes, accessible name, classes, and text', async ({ screen, context: { browser } }) => {
     const docs = screen.getByRole('link', 'Documentation');
     await expect(docs).toHaveAttribute('data-kind', 'external');
     await expect(docs).toHaveAttribute('href');

@@ -8,45 +8,39 @@ import { resolveConfig } from '../../src/config/resolve-run.ts';
 import type { StepProgress } from '../../src/runner.ts';
 import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { freePort } from '../helpers/free-port.ts';
-import { ENGINES, gate, hostHarness, openHost, provisioned, sdkExpect } from '../helpers/open-host.ts';
+import { ENGINES, gate, hostHarness, openHost, PREPARED_WORKER, provisioned, sdkExpect } from '../helpers/open-host.ts';
 
 describe('openHost: lifecycle', { timeout: 60_000 }, () => {
   const { host, config, heldGate, dir } = hostHarness();
 
-  it('prepares and initializes once, with fresh fixtures, steps, ids and artifacts per session', async () => {
-    const fake = createFakeEngine({ fixtures: true, artifacts: true, platform: 'kiosk' });
+  it('prepares and starts once, with a fresh handle, fixtures, steps, ids and artifacts per session', async () => {
+    const fake = createFakeEngine({ gadget: true, artifacts: true, platform: 'kiosk' });
     const pool = provisioned(fake);
     const notices: string[] = [];
     const opened = await host(pool.engine, {
       headed: true,
-      env: { OVERRIDE: 'host', FROM_HOST: 'host' },
       onNotice: (target, message) => notices.push(`${target}: ${message}`),
     });
     expect(opened.target).toBe('kiosk');
     expect(pool.prepares).toHaveLength(1);
-    expect(pool.prepares[0]).toMatchObject({ runId: opened.runId, slots: 1, projectRoot: dir(), headed: true });
-    expect(fake.inits[0]).toMatchObject({
-      runId: opened.runId,
-      projectRoot: dir(),
-      headed: true,
-      env: { FROM_PREPARE: 'prepared', OVERRIDE: 'host', FROM_HOST: 'host' },
-    });
+    expect(pool.prepares[0]).toMatchObject({ runId: opened.runId, targetName: 'kiosk', maxWorkers: 1, projectRoot: dir(), headed: true });
+    expect(fake.starts[0]).toMatchObject({ projectRoot: dir(), headed: true, worker: PREPARED_WORKER });
 
     const progress: StepProgress[] = [];
     const first = await opened.openSession({ name: 'first checkout', timeout: 5_000, onStep: (step) => progress.push(step) });
     expect(first.runId).toBe(opened.runId);
     expect(first.target).toBe(opened.target);
     expect(first.fixtures.platform).toBe('kiosk');
-    expect(first.fixtures.gadget.describe()).toContain('kiosk');
+    expect(first.fixtures.context.gadget.describe()).toBe('gadget on handle 0');
     expect(first.steps()).toEqual([]);
-    await first.fixtures.gadget.poke('first');
+    await first.fixtures.context.gadget.poke('first');
     await first.fixtures.app.screenshot('first home');
     expect(progress.filter((step) => step.phase === 'start')).toHaveLength(2);
     expect(progress.filter((step) => step.phase === 'end')).toHaveLength(2);
     expect(await first.close()).toEqual([]);
     expect(await first.close()).toEqual([]);
     expect(fake.stats().disposes).toBe(0);
-    expect(pool.finishes).toHaveLength(0);
+    expect(pool.disposals).toHaveLength(0);
 
     const firstSteps = first.steps();
     const second = await opened.openSession({ name: 'second checkout', timeout: 10_000 });
@@ -56,13 +50,13 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     expect(second.tracePath).not.toBe(first.tracePath);
     expect(second.fixtures === first.fixtures).toBe(false);
     expect(second.steps()).toEqual([]);
-    await second.fixtures.gadget.poke('second');
+    expect(second.fixtures.context.gadget.describe()).toBe('gadget on handle 1');
+    await second.fixtures.context.gadget.poke('second');
     expect(first.steps()).toEqual(firstSteps);
     expect(await second.close()).toEqual([]);
-    expect(fake.callsOf(second.attemptId)).toEqual([]);
-    expect(fake.fixtureCalls).toEqual(['poke:first', 'poke:second']);
-    expect(fake.attempts.map((attempt) => attempt.artifactsDir)).toEqual([first.artifactsDir, second.artifactsDir]);
-    expect(fake.stats()).toMatchObject({ inits: 1, attemptsStarted: 2, attemptsEnded: 2, maxConcurrentAttempts: 1, disposes: 0 });
+    expect(fake.callsOf(1)).toEqual([]);
+    expect(fake.extensionCalls).toEqual(['poke:first', 'poke:second']);
+    expect(fake.stats()).toMatchObject({ starts: 1, opens: 2, closes: 2, maxConcurrentHandles: 1, disposes: 0 });
     for (const session of [first, second]) {
       expect(path.isAbsolute(session.artifactsDir)).toBe(true);
       expect(path.isAbsolute(session.tracePath)).toBe(true);
@@ -73,10 +67,8 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     expect(await opened.close()).toEqual([]);
     expect(await opened.close()).toEqual([]);
     expect(fake.stats().disposes).toBe(1);
-    expect(pool.finishes).toHaveLength(1);
-    expect(pool.finishes[0]?.runId).toBe(opened.runId);
+    expect(pool.disposals).toHaveLength(1);
     expect(notices.join('\n')).toContain('pool ready');
-    expect(notices.join('\n')).toContain('pool released');
   });
 
   it('isolates engine state and step ids between sequential sessions', async () => {
@@ -92,9 +84,9 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     await second.fixtures.app.open();
     await sdkExpect(second.fixtures.screen.getByRole('textbox', 'Name')).toHaveValue('initial');
     expect(second.steps().every((step) => !firstIds.has(step.id))).toBe(true);
-    expect(fake.callsOf(second.attemptId, 'perform')).toEqual([]);
+    expect(fake.callsOf(1, 'perform')).toEqual([]);
     expect(await second.close()).toEqual([]);
-    expect(fake.stats()).toMatchObject({ inits: 1, attemptsStarted: 2, attemptsEnded: 2 });
+    expect(fake.stats()).toMatchObject({ starts: 1, opens: 2, closes: 2 });
   });
 
   it('starts a declared app process once and keeps it alive between sessions until host close', async () => {
@@ -153,9 +145,9 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     const opened = await host(two.engine, { config: 'host.config.ts', target: 'two' });
     await using session = await opened.openSession({ name: 'selected target' });
     expect(session.target).toBe('two');
-    expect(one.stats().inits).toBe(0);
-    expect(two.inits[0]?.projectRoot).toBe(dir());
-    expect(two.stats().inits).toBe(1);
+    expect(one.stats().starts).toBe(0);
+    expect(two.starts[0]?.projectRoot).toBe(dir());
+    expect(two.stats().starts).toBe(1);
   });
 
   it('chooses the session agent without carrying its choice into the next session', async () => {
@@ -179,21 +171,21 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
 
   it('reserves same-host and cross-host opening attempts before any engine start', async () => {
     const release = heldGate();
-    const fake = createFakeEngine({ onStartAttempt: () => release.promise });
+    const fake = createFakeEngine({ onOpen: () => release.promise });
     const other = createFakeEngine();
     const opened = await host(fake.engine);
     const another = await host(other.engine);
     const opening = opened.openSession({ name: 'first proposal' });
     const same = opened.openSession({ name: 'same-host proposal' });
     const cross = another.openSession({ name: 'cross-host proposal' });
-    expect(fake.stats().attemptsStarted).toBe(0);
-    expect(other.stats().attemptsStarted).toBe(0);
+    expect(fake.stats().opens).toBe(0);
+    expect(other.stats().opens).toBe(0);
     await Promise.all([
       expect(same).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' }),
       expect(cross).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' }),
     ]);
-    expect(fake.stats().attemptsStarted).toBe(1);
-    expect(other.stats().attemptsStarted).toBe(0);
+    expect(fake.stats().opens).toBe(1);
+    expect(other.stats().opens).toBe(0);
     release.resolve();
     const session = await opening;
     expect(await session.close()).toEqual([]);
@@ -205,8 +197,8 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     const entered = gate();
     const released = heldGate();
     const fake = createFakeEngine({
-      ...(phase === 'opening' ? { onStartAttempt: async () => { entered.resolve(); await released.promise; } } : {}),
-      ...(phase === 'closing' ? { onEndAttempt: async () => { entered.resolve(); await released.promise; } } : {}),
+      ...(phase === 'opening' ? { onOpen: async () => { entered.resolve(); await released.promise; } } : {}),
+      ...(phase === 'closing' ? { onClose: async () => { entered.resolve(); await released.promise; } } : {}),
     });
     const other = createFakeEngine();
     const opened = await host(fake.engine);
@@ -220,22 +212,22 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     }
     await expect(opened.openSession({ name: 'same-host overlap' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
     await expect(another.openSession({ name: 'cross-host overlap' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(fake.stats().attemptsStarted).toBe(1);
-    expect(other.stats().attemptsStarted).toBe(0);
+    expect(fake.stats().opens).toBe(1);
+    expect(other.stats().opens).toBe(0);
     expect(other.stats().disposes).toBe(0);
     released.resolve();
     const session = await opening;
     await (closing ?? session.close());
-    expect(fake.stats().maxConcurrentAttempts).toBe(1);
+    expect(fake.stats().maxConcurrentHandles).toBe(1);
     const next = await another.openSession({ name: 'after release' });
     expect(await next.close()).toEqual([]);
-    expect(other.stats().attemptsStarted).toBe(1);
+    expect(other.stats().opens).toBe(1);
   });
 
   it('keeps attempt publication through cleanup without leaking soft failures into another host', async () => {
     const ending = gate();
     const release = heldGate();
-    const fake = createFakeEngine({ onEndAttempt: async () => { ending.resolve(); await release.promise; } });
+    const fake = createFakeEngine({ onClose: async () => { ending.resolve(); await release.promise; } });
     const other = createFakeEngine();
     const opened = await host(fake.engine);
     const another = await host(other.engine);
@@ -244,7 +236,7 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     const closing = session.close();
     await ending.promise;
     await expect(another.openSession({ name: 'during cleanup' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(other.stats().attemptsStarted).toBe(0);
+    expect(other.stats().opens).toBe(0);
     release.resolve();
     expect((await closing).map((error) => error.code)).toContain('ASSERTION_FAILED');
     const next = await another.openSession({ name: 'new owner' });
@@ -254,77 +246,39 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
 
   it('keeps the host usable after a launch failure, as a run keeps its worker for the retry', async () => {
     let launches = 0;
-    const failed = createFakeEngine({ onStartAttempt: () => { if (launches++ === 0) throw new Error('launch broke'); } });
+    const failed = createFakeEngine({ onOpen: () => { if (launches++ === 0) throw new Error('launch broke'); } });
     const pool = provisioned(failed);
     const opened = await host(pool.engine);
     await expect(opened.openSession({ name: 'broken start' })).rejects.toThrow('launch broke');
-    expect(failed.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 0 });
-    expect(pool.finishes).toHaveLength(0);
+    expect(failed.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 0 });
+    expect(pool.disposals).toHaveLength(0);
     const session = await opened.openSession({ name: 'next test on the same worker' });
-    expect(failed.stats()).toMatchObject({ inits: 1, attemptsStarted: 2 });
+    expect(failed.stats()).toMatchObject({ starts: 1, opens: 2 });
     expect(await session.close()).toEqual([]);
     expect(await opened.close()).toEqual([]);
     expect(failed.stats().disposes).toBe(1);
-    expect(pool.finishes).toHaveLength(1);
-  });
-
-  it('retires the host when a failed launch cannot end its attempt either', async () => {
-    const fake = createFakeEngine({
-      onStartAttempt: (_context, index) => { if (index === 0) throw new Error('launch broke'); },
-      onEndAttempt: () => { throw new Error('isolation did not close'); },
-    });
-    const pool = provisioned(fake);
-    const opened = await host(pool.engine);
-    await expect(opened.openSession({ name: 'broken start and cleanup' })).rejects.toThrow('launch broke');
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1 });
-    const reuse = await opened.openSession({ name: 'unsafe reuse after failed launch' }).then(() => 'opened', (cause: unknown) => cause);
-    expect(reuse).toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, disposes: 1 });
-    expect(pool.finishes).toHaveLength(1);
-    expect((await opened.close()).map((error) => error.message).join('\n')).toContain('isolation did not close');
-    expect(fake.stats().disposes).toBe(1);
-  });
-
-  it('host close during a failed launch\'s retirement waits for the launch to release publication', async () => {
-    const disposing = gate();
-    const release = heldGate();
-    const fake = createFakeEngine({
-      onStartAttempt: () => { throw new Error('launch broke'); },
-      onEndAttempt: () => { throw new Error('isolation did not close'); },
-      onDispose: async () => { disposing.resolve(); await release.promise; },
-    });
-    const opened = await host(fake.engine);
-    const replacement = await host(createFakeEngine().engine);
-    const opening = opened.openSession({ name: 'retiring launch' }).then(() => 'opened', (cause: unknown) => cause);
-    await disposing.promise;
-    const closing = opened.close();
-    release.resolve();
-    expect((await closing).map((error) => error.message).join('\n')).toContain('isolation did not close');
-    const next = await replacement.openSession({ name: 'after retired host closed' });
-    expect(await next.close()).toEqual([]);
-    expect(await opening).toMatchObject({ message: 'launch broke' });
+    expect(pool.disposals).toHaveLength(1);
   });
 
   it('retires the host when a launch cancelled after it opened cannot end its attempt', async () => {
     const controller = new AbortController();
     const fake = createFakeEngine({
-      onStartAttempt: () => { controller.abort(); },
-      onEndAttempt: () => { throw new Error('isolation did not close'); },
+      onOpen: () => { controller.abort(); },
+      onClose: () => { throw new Error('isolation did not close'); },
     });
     const opened = await host(fake.engine);
     await expect(opened.openSession({ name: 'cancelled after launch', signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1 });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1 });
     const reuse = await opened.openSession({ name: 'unsafe reuse after cancelled launch' }).then(() => 'opened', (cause: unknown) => cause);
     expect(reuse).toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ opens: 1, disposes: 1 });
     expect((await opened.close()).map((error) => error.message).join('\n')).toContain('isolation did not close');
   });
 
   it('retires the worker when a launch whose fixtures failed cannot end its attempt', async () => {
-    const fake = createFakeEngine({ onEndAttempt: () => { throw new Error('isolation did not close'); }, platform: 'kiosk' });
+    const fake = createFakeEngine({ onClose: () => { throw new Error('isolation did not close'); }, platform: 'kiosk' });
     const resolved = resolveConfig({ targets: [{ name: 'kiosk', engine: fake.engine, app: FAKE_APP }] }, { projectRoot: dir(), env: {} });
     const worker = await openWorker({ config: resolved, target: resolved.targets[0]!, headed: false, env: {}, signal: new AbortController().signal }, {
-      claimsEngine: true,
       holdsRegistry: false,
       sessions: (options) => new EngineSessions(options),
       identity: (_worker, attemptId) => ({ testId: `core:${attemptId}`, segments: ['core', attemptId] }),
@@ -333,14 +287,14 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     await expect(worker.openAttempt({ name: 'broken fixtures', signal: new AbortController().signal, timeoutMs: 5_000 })).rejects.toThrow('fixtures broke');
     const reuse = await worker.openAttempt({ name: 'unsafe reuse', signal: new AbortController().signal, timeoutMs: 5_000 }).then(() => 'opened', (cause: unknown) => cause);
     expect(reuse).toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
     expect((await worker.close()).map((error) => error.message).join('\n')).toContain('isolation did not close');
   });
 
   it('keeps the host usable after a session signal cancels its launch', async () => {
     const controller = new AbortController();
     const starting = gate();
-    const fake = createFakeEngine({ onStartAttempt: async (context, index) => {
+    const fake = createFakeEngine({ onOpen: async (context, index) => {
       if (index !== 0) return;
       starting.resolve();
       await new Promise<void>((resolve) => context.signal.addEventListener('abort', () => resolve(), { once: true }));
@@ -350,25 +304,25 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     await starting.promise;
     controller.abort();
     expect(await opening).toMatchObject({ code: 'CANCELLED' });
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 0 });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 0 });
     const next = await opened.openSession({ name: 'after cancelled launch' });
     expect(await next.close()).toEqual([]);
   });
 
   it('releases a failed opening as soon as its launch has ended, so another host can open', async () => {
-    const failed = createFakeEngine({ onStartAttempt: () => { throw new Error('start refused'); } });
+    const failed = createFakeEngine({ onOpen: () => { throw new Error('start refused'); } });
     const opened = await host(failed.engine);
     const other = createFakeEngine();
     const another = await host(other.engine);
     await expect(opened.openSession({ name: 'failed owner' })).rejects.toThrow('start refused');
     const next = await another.openSession({ name: 'after failed launch elsewhere' });
-    expect(other.stats().attemptsStarted).toBe(1);
+    expect(other.stats().opens).toBe(1);
     expect(await next.close()).toEqual([]);
   });
 
   it('host close cancels an opening session and waits for disposal and finish exactly once', async () => {
     const starting = gate();
-    const fake = createFakeEngine({ onStartAttempt: (context) => new Promise<void>((_resolve, reject) => {
+    const fake = createFakeEngine({ onOpen: (context) => new Promise<void>((_resolve, reject) => {
       starting.resolve();
       if (context.signal.aborted) reject(context.signal.reason);
       else context.signal.addEventListener('abort', () => reject(context.signal.reason), { once: true });
@@ -380,8 +334,8 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     const [first, second] = await Promise.all([opened.close(), opened.close()]);
     expect(await opening).toBe('cancelled');
     expect(second).toEqual(first);
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, disposes: 1 });
-    expect(pool.finishes).toHaveLength(1);
+    expect(fake.stats()).toMatchObject({ opens: 1, disposes: 1 });
+    expect(pool.disposals).toHaveLength(1);
     await expect(opened.openSession({ name: 'after close' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
     const nextHost = await host(createFakeEngine().engine);
     const next = await nextHost.openSession({ name: 'released publication' });
@@ -393,12 +347,12 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     const pool = provisioned(fake);
     const opened = await host(pool.engine);
     const opening = opened.openSession({ name: 'close before launch' }).then(() => 'opened', () => 'cancelled');
-    expect(fake.stats().attemptsStarted).toBe(0);
+    expect(fake.stats().opens).toBe(0);
     const closing = opened.close();
     expect(await opening).toBe('cancelled');
     await closing;
     expect(fake.stats().disposes).toBe(1);
-    expect(pool.finishes).toHaveLength(1);
+    expect(pool.disposals).toHaveLength(1);
     await expect(opened.openSession({ name: 'closed owner' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
     const replacement = await host(createFakeEngine().engine);
     const session = await replacement.openSession({ name: 'publication released after immediate close' });
@@ -410,11 +364,11 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     const ending = gate();
     const release = heldGate();
     const fake = createFakeEngine({
-      perform: (_ref, _action, operation) => new Promise<void>((_resolve, reject) => {
+      perform: (_ref, _action, call) => new Promise<void>((_resolve, reject) => {
         performing.resolve();
-        operation.signal.addEventListener('abort', () => reject(operation.signal.reason), { once: true });
+        call.signal.addEventListener('abort', () => reject(call.signal.reason), { once: true });
       }),
-      onEndAttempt: async () => { ending.resolve(); await release.promise; },
+      onClose: async () => { ending.resolve(); await release.promise; },
     });
     const pool = provisioned(fake);
     const opened = await host(pool.engine);
@@ -427,18 +381,18 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     expect(await click).toBe('cancelled');
     expect(closed).toBe(false);
     expect(fake.stats().disposes).toBe(0);
-    expect(pool.finishes).toHaveLength(0);
+    expect(pool.disposals).toHaveLength(0);
     await expect(opened.openSession({ name: 'while host closes' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
     release.resolve();
     const errors = await closing;
     expect(errors.map((error) => error.code)).toContain('STEP_NOT_AWAITED');
-    expect(fake.stats()).toMatchObject({ attemptsEnded: 1, disposes: 1 });
-    expect(pool.finishes).toHaveLength(1);
+    expect(fake.stats()).toMatchObject({ closes: 1, disposes: 1 });
+    expect(pool.disposals).toHaveLength(1);
     expect(await session.close()).toEqual(await session.close());
   });
 
   it('returns both soft assertion and cleanup failures, idempotently, then clears collection', async () => {
-    const fake = createFakeEngine({ onEndAttempt: (index) => {
+    const fake = createFakeEngine({ onClose: (index) => {
       if (index === 0) throw new Error('attempt cleanup broke');
     } });
     const opened = await host(fake.engine);
@@ -452,7 +406,7 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     expect(failures.map((failure) => failure.message).join('\n')).toContain('attempt cleanup broke');
     expect(await session.close()).toEqual(failures);
     expect(session.steps().at(-1)).toMatchObject({ api: 'app.open', status: 'passed' });
-    await expect(opened.openSession({ name: 'unsafe reuse after failed endAttempt' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
+    await expect(opened.openSession({ name: 'unsafe reuse after a failed handle dispose' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
     expect(fake.stats().disposes).toBe(1);
     const replacement = await host(createFakeEngine().engine);
     const clean = await replacement.openSession({ name: 'no inherited soft errors' });
@@ -460,11 +414,11 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     expect(await clean.close()).toEqual([]);
   });
 
-  it('holds publication while disposing a worker whose endAttempt failed, then refuses reuse', async () => {
+  it('holds publication while disposing a worker whose handle dispose failed, then refuses reuse', async () => {
     const disposing = gate();
     const release = heldGate();
     const fake = createFakeEngine({
-      onEndAttempt: () => { throw new Error('isolation did not close'); },
+      onClose: () => { throw new Error('isolation did not close'); },
       onDispose: async () => { disposing.resolve(); await release.promise; },
     });
     const pool = provisioned(fake);
@@ -475,16 +429,16 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
     const closing = session.close();
     await disposing.promise;
     await expect(another.openSession({ name: 'during failed teardown' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(other.stats().attemptsStarted).toBe(0);
+    expect(other.stats().opens).toBe(0);
     release.resolve();
     expect((await closing).map((error) => error.message).join()).toContain('isolation did not close');
-    expect(pool.finishes).toHaveLength(1);
+    expect(pool.disposals).toHaveLength(1);
     await expect(opened.openSession({ name: 'unsafe reuse' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
     const replacement = await another.openSession({ name: 'after failed owner disposed' });
     expect(await replacement.close()).toEqual([]);
     await opened.close();
     expect(fake.stats().disposes).toBe(1);
-    expect(pool.finishes).toHaveLength(1);
+    expect(pool.disposals).toHaveLength(1);
   });
 
   it('AsyncDisposable reports session failures and host disposal failures as AggregateError', async () => {
@@ -514,8 +468,8 @@ describe('openHost: lifecycle', { timeout: 60_000 }, () => {
       tracePath = session.tracePath;
       await session.fixtures.app.open();
     }
-    expect(fake.stats()).toMatchObject({ attemptsEnded: 1, disposes: 1 });
-    expect(pool.finishes).toHaveLength(1);
+    expect(fake.stats()).toMatchObject({ closes: 1, disposes: 1 });
+    expect(pool.disposals).toHaveLength(1);
     expect(readFileSync(tracePath, 'utf8')).toContain('app.open');
   });
 });

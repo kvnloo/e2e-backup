@@ -914,13 +914,14 @@ class Scheduler {
 
   /**
    * Whether the target may start another worker: fewer of its workers exist
-   * than its engine serves at once, the run cap when it declares no bound.
+   * than its engine's `prepare` handed entries for, the run cap when it
+   * handed none.
    * Derived from the live worker list, like setup gating: a retired worker
    * counts until its exit is observed, because its surface is in use until
    * it is gone.
    */
   private hasCapacity(state: TargetState): boolean {
-    const capacity = state.workers ?? state.target.engine.workers ?? this.options.workers;
+    const capacity = state.workers ?? this.options.workers;
     return this.workersOf(state.target.name).length < capacity;
   }
 

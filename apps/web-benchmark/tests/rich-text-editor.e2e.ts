@@ -13,7 +13,7 @@ async function typeAndSelectTail(screen: Screen, browser: Browser, length: numbe
 }
 
 test.describe('rich text editor', () => {
-  test('bolding exactly the required word passes the check', async ({ app, screen, browser }) => {
+  test('bolding exactly the required word passes the check', async ({ app, screen, context: { browser } }) => {
     await app.open('/e/rich-text-editor');
     await typeAndSelectTail(screen, browser, 'approved'.length);
     await screen.getByRole('button', 'B').tap();
@@ -21,7 +21,7 @@ test.describe('rich text editor', () => {
     await expect(screen.getByTestId('success-message')).toHaveText('Document approved');
   });
 
-  test('bold that spills into the previous word fails the check', async ({ app, screen, browser }) => {
+  test('bold that spills into the previous word fails the check', async ({ app, screen, context: { browser } }) => {
     await app.open('/e/rich-text-editor');
     await typeAndSelectTail(screen, browser, 'se approved'.length);
     await screen.getByRole('button', 'B').tap();

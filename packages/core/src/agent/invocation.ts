@@ -28,7 +28,7 @@ import type {
   StepRecorder,
   VisionDegradation,
 } from '../run/steps.ts';
-import type { JsonValue, VisionMode } from '../types.ts';
+import type { AgentTool, JsonValue, VisionMode } from '../types.ts';
 import { AgentError } from './error.ts';
 import { ModelUsage, reasoningField, tokenFields } from './usage.ts';
 import type { ExecutorAttempt, StepExecutor } from './executor.ts';
@@ -121,6 +121,12 @@ export interface AgentContext {
   readonly cache?: AgentCacheContext;
   /** `--debug` phase timings; absent when the caller collects none. */
   readonly debug?: DebugTrace;
+  /**
+   * An agent's project tools with the engine's beside them
+   * (`EngineExtension.agentTools`), checked as a project tool is. `label`
+   * names the agent in diagnostics (`agents.default`).
+   */
+  readonly withEngineTools: (project: Readonly<Record<string, AgentTool>>, label: string) => Readonly<Record<string, AgentTool>>;
 }
 
 export interface InvocationOptions {

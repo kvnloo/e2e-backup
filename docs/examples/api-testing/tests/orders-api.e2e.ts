@@ -1,7 +1,7 @@
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/web';
 
-test('lists my orders', async ({ app, browser, request }) => {
+test('lists my orders', async ({ app, context: { browser }, request }) => {
   await app.open('/sign-in');
   // ...sign in through the UI...
   const cookies = await browser.cookies('/api/orders');

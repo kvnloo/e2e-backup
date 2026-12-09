@@ -161,7 +161,6 @@ test('the test session shows a value only a context it closed resolved', async (
 describe('secrets of a context a test made and closed', { timeout: 60_000 }, () => {
   it('stay redacted on the test\'s own screen until the test ends', async () => {
     const fake = createFakeEngine({
-      sibling: true,
       scene: () => [
         { id: 'sms', role: 'paragraph', name: '', text: `your code is ${CODE_VALUE}` },
         { id: 'code', role: 'textbox', name: 'Code', value: '' },

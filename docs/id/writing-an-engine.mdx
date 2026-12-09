@@ -121,7 +121,7 @@ Pemanggilan ke capability yang tidak ada gagal dengan
 | `observe(context, options?)` | Observasi agent dan cache replay |
 | `perform(ref, action, context)` + `actions` | Aksi node dari jenis yang dideklarasikan, termasuk pengguliran viewport lewat `swipe` |
 | `locate(expression, context)` | `screen`, `Locator`, dan `expect(locator)` |
-| `validateApp(app, info)` | Pemeriksaan `app` milik target saat konfigurasi dimuat. Lempar `INVALID_CONFIG` dengan menyebut `info.targetName` untuk field yang dibutuhkan platform atau tidak dapat dikendalikannya. Lihat [`validateApp`](/reference/engine#validateapp) |
+| `validateApp(app, info)` | Pemeriksaan `app` milik target saat konfigurasi dimuat. Lempar `INVALID_CONFIG` dengan menyebut `info.targetName` untuk field yang dibutuhkan platform atau tidak dapat dikendalikannya. Lihat [`validateApp`](/reference/engine#validate) |
 | `session.{open?,back?,resize?,switchTab?,closeTab?,restart?,reset?}` | `app.open()`, `app.back()`, `app.restart()`, `app.clearState()`, serta verb agent `navigate`, `back`, `resize_viewport`, `switch_tab`, dan `close_tab` |
 
 Aksi pointer, keyboard, state tersimpan, artefak, dan fixture kontribusi juga
@@ -288,7 +288,7 @@ export const test = base.extend<{ device: Device }>();
 Konteks fixture juga menyediakan pemeriksaan kebijakan URL, batas waktu,
 anggaran, artefak, serta pabrik locator dan assertion, seperti
 `expectable(target, factory)` untuk `expect(fixture)`. Lihat
-[Fixture kontribusi di `e2e/engine`](/reference/engine#contributed-fixtures).
+[Fixture kontribusi di `e2e/engine`](/reference/engine#extensions).
 
 ## Tab, jendela, dan pengguna kedua
 

@@ -19,13 +19,13 @@ import { content, PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page wait for url', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ browser }) => {
+  test('should work', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.evaluate('(url) => { window.location.href = url; }', `${PREFIX}/grid.html`);
     await browser.waitForURL('**/grid.html');
   });
 
-  test('should respect timeout', async ({ browser }) => {
+  test('should respect timeout', async ({ context: { browser } }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
     await browser.goto(EMPTY_PAGE);
     const promise = browser.waitForURL('**/frame.html', { timeout: 2500 }).catch((caught: Error) => caught);
@@ -34,14 +34,14 @@ test.describe('page wait for url', { platforms: ['web'], tags: ['playwright'] },
     expect((error as Error).message).toContain('frame.html');
   });
 
-  test('should work with clicking on anchor links', async ({ browser }) => {
+  test('should work with clicking on anchor links', async ({ screen, context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content("<a href='#foobar'>foobar</a>"));
-    await browser.locator('a').tap();
+    await screen.locator('a').tap();
     await browser.waitForURL('**/*#foobar');
   });
 
-  test('should work with history.pushState()', async ({ browser }) => {
+  test('should work with history.pushState()', async ({ screen, context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content(`
       <a onclick='javascript:pushState()'>SPA</a>
@@ -49,12 +49,12 @@ test.describe('page wait for url', { platforms: ['web'], tags: ['playwright'] },
         function pushState() { history.pushState({}, '', 'wow.html') }
       </script>
     `));
-    await browser.locator('a').tap();
+    await screen.locator('a').tap();
     await browser.waitForURL('**/wow.html');
     expect(await browser.url()).toBe(`${PREFIX}/wow.html`);
   });
 
-  test('should work with history.replaceState()', async ({ browser }) => {
+  test('should work with history.replaceState()', async ({ screen, context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content(`
       <a onclick='javascript:replaceState()'>SPA</a>
@@ -62,12 +62,12 @@ test.describe('page wait for url', { platforms: ['web'], tags: ['playwright'] },
         function replaceState() { history.replaceState({}, '', '/replaced.html') }
       </script>
     `));
-    await browser.locator('a').tap();
+    await screen.locator('a').tap();
     await browser.waitForURL('**/replaced.html');
     expect(await browser.url()).toBe(`${PREFIX}/replaced.html`);
   });
 
-  test('should work with DOM history.back()/history.forward()', async ({ browser }) => {
+  test('should work with DOM history.back()/history.forward()', async ({ screen, context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content(`
       <a id=back onclick='javascript:goBack()'>back</a>
@@ -81,16 +81,16 @@ test.describe('page wait for url', { platforms: ['web'], tags: ['playwright'] },
     `));
     expect(await browser.url()).toBe(`${PREFIX}/second.html`);
 
-    await browser.locator('a#back').tap();
+    await screen.locator('a#back').tap();
     await browser.waitForURL('**/first.html');
     expect(await browser.url()).toBe(`${PREFIX}/first.html`);
 
-    await browser.locator('a#forward').tap();
+    await screen.locator('a#forward').tap();
     await browser.waitForURL('**/second.html');
     expect(await browser.url()).toBe(`${PREFIX}/second.html`);
   });
 
-  test('should work with url match for same document navigations', async ({ browser }) => {
+  test('should work with url match for same document navigations', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     let resolved = false;
     const waitPromise = browser.waitForURL(/third\.html/).then(() => (resolved = true));

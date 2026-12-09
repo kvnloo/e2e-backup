@@ -1,17 +1,18 @@
 /**
  * `SessionState`: what an `@e2e-dev/core` session's `saveState()` captures (the
  * engine's cookies, storage, or app data), held in memory. It leaves the
- * process only encrypted, under a key the caller holds, as a `session-state-1`
+ * process only encrypted, under a key the caller holds, as a `session-state-2`
  * document; there is no plaintext export.
  */
 
-import type { EngineState } from '../engine/index.ts';
+import type { EngineStorageData } from '../engine/index.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
+import { isRecord } from '../internal/objects.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { timestamp } from '../internal/ids.ts';
 import type { RestoredState } from '../run/engine-sessions.ts';
 import type { SavedSecrets } from '../run/secrecy.ts';
-import { openSessionPayload, sealSessionPayload, type SealedState } from '../run/sessions.ts';
+import { openSessionPayload, payloadData, sealSessionPayload, type SealedState } from '../run/sessions.ts';
 
 /** What a state is bound to: it restores only on a host of the same engine, platform, and app. */
 export interface StateIdentity {
@@ -22,9 +23,9 @@ export interface StateIdentity {
   readonly app?: string;
 }
 
-/** The `session-state-1` wire format, pinned by `schema/session-state-v1.schema.json`. */
+/** The `session-state-2` wire format, pinned by `schema/session-state-v2.schema.json`. */
 interface StateDocument {
-  schemaVersion: 'session-state-1';
+  schemaVersion: 'session-state-2';
   engine: string;
   platform: string;
   appIdentity: string;
@@ -64,7 +65,7 @@ export class SessionState {
 
   /**
    * Encrypts the state with `key` (AES-256-GCM, 32 bytes) into a
-   * `session-state-1` document, as UTF-8 bytes. The document names the
+   * `session-state-2` document, as UTF-8 bytes. The document names the
    * engine, the platform, a digest of the app, and the names of the secrets
    * in the clear, authenticated; everything the state holds, secret values
    * included, is in the ciphertext.
@@ -76,14 +77,14 @@ export class SessionState {
     const { identity, saved } = held.get(this)!;
     const document: StateDocument = sealSessionPayload(
       {
-        schemaVersion: 'session-state-1' as const,
+        schemaVersion: 'session-state-2' as const,
         engine: identity.engine,
         platform: identity.platform,
         appIdentity: identity.appIdentity,
         createdAt: timestamp(),
         ...(saved.state.expiresAt === undefined ? {} : { expiresAt: timestamp(new Date(saved.state.expiresAt)) }),
       },
-      saved.state,
+      saved.state.data,
       saved.secrets,
       key,
     );
@@ -92,9 +93,11 @@ export class SessionState {
 
   /**
    * Decrypts a document `export` wrote. A document that is not
-   * `session-state-1`, or that fails authentication under `key` (a wrong
-   * key, an edited byte), is `SESSION_INVALID`; an expired one is
-   * `SESSION_EXPIRED`.
+   * `session-state-2` (a `session-state-1` one an earlier version wrote
+   * included), or that fails authentication under `key` (a wrong key, an
+   * edited byte), is `SESSION_INVALID`; an authentic one that expired is
+   * `SESSION_EXPIRED`. Authentication comes first, so an edited `expiresAt`
+   * reads as the edit it is.
    */
   // oxlint-disable-next-line typescript/require-await -- async so a bad document rejects instead of throwing
   static async import(data: Uint8Array, options: SessionStateKeyOptions): Promise<SessionState> {
@@ -102,20 +105,18 @@ export class SessionState {
     const key = requireKey(options, 'SessionState.import');
     if (!(data instanceof Uint8Array)) throw new TestError('INVALID_ARGUMENT', 'SessionState.import data must be a Uint8Array');
     const document = parseDocument(new TextDecoder().decode(data));
-    if (document.expiresAt !== undefined && Date.parse(document.expiresAt) <= Date.now()) {
-      throw new ConfigurationError('SESSION_EXPIRED', 'the session state is expired');
-    }
     const payload = openSessionPayload(document, key, {
       authFailed: 'the session state failed authentication: a different key, or the document was changed',
       invalidPayload: 'the session state has an unexpected payload',
     });
+    if (document.expiresAt !== undefined && Date.parse(document.expiresAt) <= Date.now()) {
+      throw new ConfigurationError('SESSION_EXPIRED', 'the session state is expired');
+    }
     return new SessionState(
       { engine: document.engine, platform: document.platform, appIdentity: document.appIdentity },
       {
         state: {
-          format: document.state.format,
-          version: document.state.version,
-          data: payload.data,
+          data: payloadData(payload),
           ...(document.expiresAt === undefined ? {} : { expiresAt: document.expiresAt }),
         },
         secrets: payload.secrets,
@@ -124,7 +125,7 @@ export class SessionState {
   }
 
   /** A state a session just captured. */
-  static captured(identity: StateIdentity, state: EngineState, secrets: SavedSecrets): SessionState {
+  static captured(identity: StateIdentity, state: EngineStorageData, secrets: SavedSecrets): SessionState {
     return new SessionState(identity, { state, secrets });
   }
 }
@@ -166,9 +167,37 @@ function requireKey(options: SessionStateKeyOptions | undefined, api: string): B
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string';
-/** A 12-byte IV and a 16-byte tag in base64, as `schema/session-state-v1.schema.json` pins them. */
+/** A string of `min` to `max` UTF-16 units, as JSON Schema's `minLength` and `maxLength` count them for these ASCII fields. */
+const isBoundedString = (value: unknown, min: number, max: number): value is string => isString(value) && value.length >= min && value.length <= max;
+
+/** What `schema/session-state-v2.schema.json` pins, checked before the document is decrypted or its dates read. */
+const DOCUMENT_KEYS: ReadonlySet<string> = new Set(['schemaVersion', 'engine', 'platform', 'appIdentity', 'createdAt', 'expiresAt', 'secrecy', 'state']);
+const STATE_KEYS: ReadonlySet<string> = new Set(['algorithm', 'iv', 'tag', 'ciphertext']);
+const APP_IDENTITY_PATTERN = /^[a-f0-9]{64}$/u;
+const TIMESTAMP_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/u;
+/** A 12-byte IV and a 16-byte tag in base64. */
 const IV_PATTERN = /^[A-Za-z0-9+/]{16}$/u;
 const TAG_PATTERN = /^[A-Za-z0-9+/]{22}==$/u;
+const CIPHERTEXT_MAX_CHARS = 89_478_488;
+
+/**
+ * Whether `text` is padded base64, checked one character at a time: a
+ * regular expression with a repeated group overflows the stack on a
+ * ciphertext of a few megabytes.
+ */
+function isBase64(text: string): boolean {
+  if (text.length % 4 !== 0) return false;
+  const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+  for (let index = 0; index < text.length - padding; index += 1) {
+    const code = text.charCodeAt(index);
+    const alphanumeric = (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+    if (!alphanumeric && code !== 43 && code !== 47) return false;
+  }
+  return true;
+}
+
+const onlyKeys = (value: object, allowed: ReadonlySet<string>): boolean => Object.keys(value).every((name) => allowed.has(name));
+const isTimestamp = (value: unknown): value is string => isString(value) && TIMESTAMP_PATTERN.test(value) && Number.isFinite(Date.parse(value));
 
 /** Parses a document's clear part; anything `export` would not have written is `SESSION_INVALID`. */
 function parseDocument(text: string): StateDocument {
@@ -179,18 +208,28 @@ function parseDocument(text: string): StateDocument {
     throw new ConfigurationError('SESSION_INVALID', 'the session state is not valid JSON', { cause });
   }
   const document = parsed as Partial<StateDocument> | null;
+  if (isRecord(parsed) && parsed['schemaVersion'] === 'session-state-1') {
+    throw new ConfigurationError(
+      'SESSION_INVALID',
+      'the session state is a session-state-1 document, which an @e2e-dev/core release before engine contract 2 exported; this release reads only session-state-2. Save the state again with saveState() and export it',
+    );
+  }
   const state = typeof document?.state === 'object' ? document.state as Partial<StateDocument['state']> | null : undefined;
+  const names: unknown = isRecord(document?.secrecy) ? document.secrecy['names'] : undefined;
   if (
-    typeof document !== 'object' || document === null ||
-    document.schemaVersion !== 'session-state-1' ||
-    !isString(document.engine) || !isString(document.platform) || !isString(document.appIdentity) || !isString(document.createdAt) ||
-    (document.expiresAt !== undefined && !isString(document.expiresAt)) ||
-    typeof document.secrecy !== 'object' || document.secrecy === null || !Array.isArray(document.secrecy.names) || !document.secrecy.names.every(isString) ||
-    typeof state !== 'object' || state === null ||
-    !isString(state.format) || !Number.isInteger(state.version) || state.algorithm !== 'A256GCM' ||
-    !isString(state.iv) || !IV_PATTERN.test(state.iv) || !isString(state.tag) || !TAG_PATTERN.test(state.tag) || !isString(state.ciphertext)
+    !isRecord(document) || !onlyKeys(document, DOCUMENT_KEYS) ||
+    document.schemaVersion !== 'session-state-2' ||
+    !isBoundedString(document.engine, 1, 256) || !isBoundedString(document.platform, 1, 128) ||
+    !isString(document.appIdentity) || !APP_IDENTITY_PATTERN.test(document.appIdentity) ||
+    !isTimestamp(document.createdAt) || (document.expiresAt !== undefined && !isTimestamp(document.expiresAt)) ||
+    !isRecord(document.secrecy) || !onlyKeys(document.secrecy, new Set(['names'])) ||
+    !Array.isArray(names) || !names.every((name) => isBoundedString(name, 1, Number.POSITIVE_INFINITY)) || new Set(names).size !== names.length ||
+    !isRecord(state) || !onlyKeys(state, STATE_KEYS) ||
+    state.algorithm !== 'A256GCM' ||
+    !isString(state.iv) || !IV_PATTERN.test(state.iv) || !isString(state.tag) || !TAG_PATTERN.test(state.tag) ||
+    !isBoundedString(state.ciphertext, 4, CIPHERTEXT_MAX_CHARS) || !isBase64(state.ciphertext)
   ) {
-    throw new ConfigurationError('SESSION_INVALID', 'the session state is not a session-state-1 document');
+    throw new ConfigurationError('SESSION_INVALID', 'the session state is not a session-state-2 document');
   }
   return document as StateDocument;
 }

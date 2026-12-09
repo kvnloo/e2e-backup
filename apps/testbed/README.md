@@ -14,7 +14,7 @@ here.
   entries: `basics` (home, todos, forms, login/session, dashboard, wizard),
   `interaction` (network, dialogs, board, pointer pad, iframes), `canvas`
   (four pixels-only surfaces), `downloads` (a file and a long page), and
-  `controls` (control states, scrolling, the browser fixture's page, the
+  `controls` (control states, scrolling, the `context.browser` page, the
   speed counter, about). `app/pages/index.mjs` merges them and
   `app/layout.mjs` renders the nav from that registry.
 - `app/playwright/`: Playwright's test assets (v1.64.1, Apache-2.0, with its

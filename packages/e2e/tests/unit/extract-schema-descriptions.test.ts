@@ -9,7 +9,6 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
@@ -18,8 +17,10 @@ import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { ExecutorQuestion, StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
 import { extracted, fakeCalls, installFakeModel } from '../helpers/fake-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
 // Random whole, with no fixed part: no variable of the shell that runs the tests can hold it.
 const VALUE = randomUUID();
@@ -27,7 +28,7 @@ const MARKER = '<secret:sample>';
 
 /** One `agent.extract` with `schema` on an agents entry, with `VALUE` registered as the secret `sample`. */
 async function extract(agent: Record<string, unknown>, schema: z.ZodType): Promise<{ readonly value?: unknown; readonly code?: string; readonly message?: string }> {
-  const engine = defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([{ ref: { id: 'n', revision: '' }, role: 'text', text: 'Order 42' }]) });
+  const engine = defineEngine({ name: 'fake', version: '1', spiVersion: 2, platform: 'custom', start: idleStart, observe: async () => snapshot([{ ref: { id: 'n', revision: '' }, role: 'text', text: 'Order 42' }]) });
   const config = resolveConfig({
     targets: [{ name: 'fake', engine }],
     cache: 'off',
@@ -36,7 +37,7 @@ async function extract(agent: Record<string, unknown>, schema: z.ZodType): Promi
   }, { projectRoot: process.cwd(), env: {} });
   const signal = new AbortController().signal;
   const steps = new StepRecorder('attempt');
-  const session = createEngineSession({ engine, targetName: 'fake' });
+  const session = await openEngineSession(engine);
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,

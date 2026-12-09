@@ -8,11 +8,12 @@
  */
 
 import {
-  expressionSelectors,
+  EngineError,
   OBSERVED_NAME_LIMIT,
   OBSERVED_TEXT_LIMIT,
   resolveExpression,
   TestError,
+  type CustomLocatorExpression,
   type EngineSnapshot,
   type LocatorExpression,
   type SemanticNode,
@@ -52,8 +53,38 @@ interface LocateRead extends WindowRead {
 /** What a read needs beside the window itself. */
 export interface ReadContext {
   readonly testIdAttribute: string;
-  /** The app's open windows, for the snapshot's tabs. */
-  readonly open: readonly AppWindow[];
+}
+
+/** The `custom` locator node of a CSS selector, what `electron.locator()` and `screen.locator()` make. */
+const SELECTOR_TYPE = 'selector';
+
+/** A CSS selector as a locator expression node. */
+export function selectorExpression(selector: string): CustomLocatorExpression {
+  return { kind: 'custom', type: SELECTOR_TYPE, value: selector };
+}
+
+/** Every CSS selector an expression holds, at any depth, once each: what one read queries in the page. */
+function expressionSelectors(expression: LocatorExpression, found = new Set<string>()): readonly string[] {
+  switch (expression.kind) {
+    case 'query':
+      if (expression.scope !== undefined) expressionSelectors(expression.scope, found);
+      break;
+    case 'filter':
+      for (const inner of [expression.source, expression.has, expression.hasNot]) if (inner !== undefined) expressionSelectors(inner, found);
+      break;
+    case 'index':
+      expressionSelectors(expression.source, found);
+      break;
+    case 'union':
+      expressionSelectors(expression.left, found);
+      expressionSelectors(expression.right, found);
+      break;
+    case 'custom':
+      if (expression.type === SELECTOR_TYPE && typeof expression.value === 'string') found.add(expression.value);
+      for (const inner of [expression.source, expression.scope]) if (inner !== undefined) expressionSelectors(inner, found);
+      break;
+  }
+  return [...found];
 }
 
 /** `tree` is the observation for a model; `all` is every element as a locator reads it. */
@@ -148,20 +179,18 @@ export async function inDocument<T>(window: AppWindow, generation: number, read:
 }
 
 /** A read as the snapshot the harness receives. */
-export function snapshotOf(read: WindowRead, context: ReadContext): EngineSnapshot {
-  const active = context.open.indexOf(read.window);
+export function snapshotOf(read: WindowRead): EngineSnapshot {
   return {
     location: read.url,
     root: read.root,
     viewport: read.viewport,
     ...(read.truncated ? { truncated: true } : {}),
-    ...(context.open.length > 1 && active >= 0 ? { tabs: { count: context.open.length, active } } : {}),
   };
 }
 
 /**
  * Resolves a locator expression in a window: every element read once, every
- * selector of the expression queried in the same pass, and core's resolver
+ * CSS selector of the expression (a `custom` node of type `selector`) queried in the same pass, and core's resolver
  * answering over that tree. `screen` is the observation it resolved on, for
  * the trace, when `withScreen` asked for it.
  */
@@ -178,9 +207,12 @@ export async function locateIn(
     textQuery: 'text',
     offTree: (node) => read.ariaHidden.has(node.ref.id),
     // In the tree's order, which a role query answers in too, so `nth()` picks the same element in both.
-    selector: (selector, candidates) => {
-      const matched = read.selected.get(selector);
-      return matched === undefined ? [] : candidates.filter((node) => matched.has(node.ref.id));
+    custom: (node, candidates) => {
+      if (node.type !== SELECTOR_TYPE || typeof node.value !== 'string') {
+        throw new EngineError('UNSUPPORTED_CAPABILITY', `an electron() target resolves no custom locator of type ${JSON.stringify(node.type)}`, { retryable: false });
+      }
+      const matched = read.selected.get(node.value);
+      return matched === undefined ? [] : candidates.filter((candidate) => matched.has(candidate.ref.id));
     },
   });
   // A read cut at its node cap can leave a match out, so neither no match nor the last of several is what the window holds: the locator reads again until its deadline.

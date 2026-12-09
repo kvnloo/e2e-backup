@@ -175,7 +175,7 @@ await agent.act('Connect Stripe with the given key', {
 
 `secrets` 条目可以填入任何可编辑的输入框，请求未配置的机密值会导致步骤失败。由于普通输入框不像密码字段那样会被遮盖，只要值在输入框中可见，截图（包括发送给模型的截图）就会显示该值。`credentials.admin` 和 `secrets.admin` 位于不同的命名空间中。
 
-你也可以将 `secrets.get()` 传给支持它的引擎选项，例如 [`basicAuth`](/web#protected-previews)。参阅[引擎选项中的机密值](/reference/security#secrets-in-engine-options)。
+你也可以将 `secrets.get()` 传给支持它的引擎选项，例如 [`basicAuth`](/web#protected-previews)。参阅[引擎选项中的机密值](/reference/security#secrets-in-app-basicauth)。
 
 ## 为单次运行覆盖值
 

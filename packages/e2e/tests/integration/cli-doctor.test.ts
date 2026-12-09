@@ -39,20 +39,21 @@ import { createScriptedInstance, scriptedResult } from '../../helpers/scripted-m
 const checked = defineEngine({
   name: 'checked',
   version: '1.0.0',
-  spiVersion: 1,
+  spiVersion: 2,
   platform: 'fake',
+  start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
   observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'root' }, viewport: { width: 1, height: 1 } }),
   async doctor(info) {
     if (process.env.TOOLCHAIN === 'throw') throw new Error('toolchain probe crashed');
     if (process.env.TOOLCHAIN === 'malformed') return [{ id: 'Bad Id', status: 'ok' }] as never;
     if (process.env.TOOLCHAIN === 'reserved') return [{ id: 'model', status: 'pass' }];
     if (process.env.TOOLCHAIN === 'hang') {
-      info.log('checking');
+      info.onNotice('checking');
       return new Promise((resolve) => info.signal.addEventListener('abort', () => resolve([])));
     }
     if (process.env.TOOLCHAIN === 'leak') return [{ id: 'toolchain', status: 'fail', message: 'token sk_live_generic_4242 rejected' }];
     const status = process.env.TOOLCHAIN === 'missing' ? 'fail' : 'pass';
-    return [{ id: 'toolchain', status, message: \`\${info.targetName} headed=\${String(info.headed)}\` }];
+    return [{ id: 'toolchain', status, message: \`headed=\${String(info.headed)}\` }];
   },
 });
 const answering = createScriptedInstance('scripted', 'answers', async () => scriptedResult([{ type: 'text', text: 'OK' }], 'stop'));
@@ -118,7 +119,7 @@ describe('e2e doctor', () => {
       { id: 'engine', status: 'skip', target: 'plain' },
       { id: 'model', status: 'skip' },
     ]);
-    expect(report.checks.find((check) => check.id === 'toolchain')?.message).toBe('checked headed=true');
+    expect(report.checks.find((check) => check.id === 'toolchain')?.message).toBe('headed=true');
     expect(report.checks.find((check) => check.id === 'config')?.targets).toEqual([
       { name: 'checked', platform: 'fake', engine: 'checked' },
       { name: 'plain', platform: 'fake', engine: 'fake' },
@@ -132,7 +133,7 @@ describe('e2e doctor', () => {
     expect(thrown.report.checks.find((check) => check.target === 'checked')).toMatchObject({ id: 'engine', status: 'fail', message: 'toolchain probe crashed' });
     const list = doctor({ 'e2e.config.ts': config() }, [], { TOOLCHAIN: 'missing' });
     expect(list.exitCode).toBe(2);
-    expect(list.stdout).toContain('✗ toolchain  [checked] checked headed=false');
+    expect(list.stdout).toContain('✗ toolchain  [checked] headed=false');
     expect(list.stdout).toContain('1 check failed');
   });
 

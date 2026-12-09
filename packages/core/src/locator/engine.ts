@@ -240,10 +240,8 @@ export class LocatorEngine {
     return {
       signal: this.signal,
       timeoutMs: Math.max(1, timeoutMs),
-      runId: this.options.runId,
-      attemptId: this.options.attemptId,
       origin: 'test',
-      ...(this.screen === undefined ? {} : { screen: this.screen }),
+      ...(this.screen === undefined ? {} : { screenId: this.screen }),
     };
   }
 

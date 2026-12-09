@@ -188,7 +188,7 @@ Passe esses membros para `connectEngine`; eles rodam no processo do runner:
 | --- | --- |
 | `fixtures` | Factories de fixtures, como uma fixture `device`. Elas chegam ao servidor pelos membros da engine. |
 | `members` | O que a engine adiciona ao `context` e a cada `screen`. Veja [Membros de contexto e de tela](/reference/engine#context-and-screen-members). |
-| `sibling` | Uma nova conexão da mesma engine para `context.create()`. Veja [`sibling`](/reference/engine#sibling). |
+| `sibling` | Uma nova conexão da mesma engine para `context.create()`. Veja [`sibling`](/reference/engine#open). |
 | `validateApp` | A verificação do app no carregamento da configuração. |
 | `secrets` | As referências de `secrets.get()` que o servidor pode resolver. |
 | `session` | Hooks de sessão que substituem os do servidor, como iniciar um app de novo com `simctl`. |

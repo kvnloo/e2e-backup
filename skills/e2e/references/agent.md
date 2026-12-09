@@ -211,7 +211,7 @@ when the screen lists no interactive node, and a screenshot when the browser
 engine's tree capture times out (a judgment gets that one only with `vision`
 on), with secure fields masked. A frame
 from another site (a hosted card field) shows as an empty `iframe` node:
-script steps there with `browser.frameLocator`, and judge it with
+script steps there with `screen.frameLocator`, and judge it with
 `vision`. Nothing the model returns runs as code or selectors.
 
 ## Budgets and cost

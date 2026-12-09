@@ -3,8 +3,8 @@
  * test, and what `test.extend()` takes. Re-exported from `types.ts`.
  */
 
-import type { EngineHandle, EngineIsolation } from '../engine/index.ts';
-import type { targetAnnotation } from '../internal/brands.ts';
+import type { EngineHandle } from '../engine/index.ts';
+import type { engineExtension, targetAnnotation } from '../internal/brands.ts';
 import type { TestFixtures } from '../types.ts';
 import type { ServiceValues } from './services.ts';
 
@@ -19,10 +19,8 @@ export type FixtureScope = 'test' | 'worker';
 
 /**
  * The fixtures that outlive a test: what `beforeAll`, `afterAll`, and a
- * worker-scoped `test.extend()` fixture receive. An engine whose state
- * outlives an attempt (a device keeps permissions and installed apps) adds
- * its own fixtures, `app`, and `screen` here; on an engine that gives each
- * attempt a fresh surface (a browser context) they are test fixtures.
+ * worker-scoped `test.extend()` fixture receive. `app`, `screen`, and
+ * `context` are test fixtures on every engine: each test opens its own handle.
  */
 export interface WorkerFixtures {
   /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
@@ -146,33 +144,28 @@ export type PickEach<Worker, Names extends PropertyKey> = Worker extends unknown
 
 /**
  * Test or worker fixture types for each target in `Config`, the third type
- * argument of `test.extend`. Each union member is one target, with the
- * fixtures of that target's engine. A fixture that only other targets have
- * is typed as `undefined`, like its runtime value.
+ * argument of `test.extend`. Each union member is one target, its `context`
+ * with the members that target's engine adds (`EngineExtension.context`).
  *
- * Engine fixtures, `app`, and `screen` are worker fixtures on a target
- * whose engine has `isolation: 'worker'`, and test fixtures otherwise.
- * The test half has them on every target, so a test still gets `app` and
- * `screen` from a pair of members that a `string` platform keeps.
+ * `app`, `screen`, and `context` are test fixtures on every target.
  * `platform` is in both halves, so an intersection of members with
  * different platforms reduces to `never`. The `services` fixture lives in the
  * worker half and gets its type from the config's `services`.
  */
-export type ConfigFixtures<Config, Half extends FixtureScope, Handle = ConfigEngines<Config>> = {} extends Config
+export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEngines<Config>> = {} extends Config
   ? {}
-  : Handle extends EngineHandle<infer Fixtures, infer Platform, infer Isolation>
-    ? { readonly platform: Platform }
+  : Engine extends unknown
+    ? { readonly platform: EnginePlatformOf<Engine> }
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
-      & (Half extends ([Isolation] extends ['worker'] ? FixtureScope : 'test') ? Pick<TestFixtures, 'app' | 'screen'> & Fixtures : {})
-      & { readonly [Name in Exclude<ConfigFixtureNames<ConfigEngines<Config>>, keyof Fixtures>]?: undefined }
+      & (Half extends 'test' ? Pick<TestFixtures, 'app' | 'screen'> & { readonly context: TestFixtures['context'] & EngineContextOf<Engine> } : {})
     : never;
 
 /**
  * `Base` without the fixtures that `ConfigFixtures` types per target. Without
- * this, a fixture typed on the base `test` (`device: Device`, say) would keep
- * that type on every target, even where it's `undefined`.
+ * this, a fixture typed on the base `test` would keep that type on every
+ * target, whatever the target's engine adds.
  */
-export type ConfigBase<Base, Config> = {} extends Config ? Base : Omit<Base, ConfigFixtureNames<ConfigEngines<Config>> | 'app' | 'screen' | 'services'>;
+export type ConfigBase<Base, Config> = {} extends Config ? Base : Omit<Base, 'app' | 'screen' | 'context' | 'services'>;
 
 /** Mapped service values from `Config`, keyed by name. Empty when the config doesn't declare any services. */
 type ConfigServices<Config> = Config extends { readonly services?: infer Services } ? ServiceValues<NonNullable<Services>> : {};
@@ -225,14 +218,13 @@ export type SelectedFixtures<Fixtures, Platform> = Fixtures extends unknown
 
 /** The engine handle of each target in `Config`. */
 type ConfigEngines<Config> = Config extends { readonly targets: readonly (infer Each)[] }
-  ? Each extends { readonly engine: EngineHandle<infer Fixtures extends object, infer Platform extends string, infer Isolation extends EngineIsolation> }
-    ? EngineHandle<Fixtures, Platform, Isolation>
+  ? Each extends { readonly engine: infer Engine }
+    ? Engine
     : never
   : never;
 
-/**
- * Engine fixture names from `Handle`, excluding core fixtures. Core
- * fixtures such as `app` and `screen` are defined on every target and may
- * have a narrower type on some engines.
- */
-type ConfigFixtureNames<Handle> = Handle extends EngineHandle<infer Fixtures> ? Exclude<keyof Fixtures, keyof TestFixtures> : never;
+/** The members an engine adds to `context` (`EngineExtension.context`), from its handle's type. */
+type EngineContextOf<Engine> = Engine extends { readonly [engineExtension]?: infer Context } ? (unknown extends Context ? {} : NonNullable<Context>) : {};
+
+/** The platform label of an engine, from its handle's type. */
+type EnginePlatformOf<Engine> = Engine extends { readonly platform: infer Platform extends string } ? Platform : string;

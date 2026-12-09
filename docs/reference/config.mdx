@@ -559,6 +559,7 @@ targets: [
 | Option | Type | Default |
 | --- | --- | --- |
 | [`url`](#url) | `string` | - |
+| [`basicAuth`](#basicauth) | `{ username: string; password: string \| Secret }` | - |
 | [`bundleId`](#bundleid) | `string` | - |
 | [`appPath`](#apppath) | `string` | - |
 | [`linkBase`](#linkbase) | `string` | - |
@@ -613,8 +614,37 @@ url: 'http://localhost:3000',
 | `INVALID_APP_URL` | Port `0` on any host other than `127.0.0.1` or `[::1]`, `localhost` included. |
 | `INVALID_APP_URL` | A `file:` URL with a host, or one that names a directory. |
 | `INVALID_CONFIG` | A port-0 `url` with nothing to start on it (no `app.command`). |
-| `INVALID_CONFIG` | A `file:` URL on a `web()` target with a browser provider, `connect`, `headers`, or `basicAuth`, or on an engine that does not declare `fileApps`. |
+| `INVALID_CONFIG` | A `file:` URL on a `web()` target with a browser provider, `connect`, `headers`, or `basicAuth`, or on an engine that [refuses a file](/reference/engine#validate). |
 
+#### `basicAuth`
+
+Available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0. Earlier releases set
+it on the engine: `web({ basicAuth })`, which is now `INVALID_CONFIG`.
+
+HTTP Basic credentials for the origin of `url`. The browser answers a `401`
+challenge from that origin with them.
+
+```ts
+import { secrets } from 'e2e';
+
+app: {
+  url: 'https://staging.example.com',
+  basicAuth: { username: 'staging', password: secrets.get('stagingPassword') },
+},
+```
+
+- `password` is a string or a [`secrets.get(name)`](#secrets-in-app-basicauth)
+  handle. A plain string is registered as the secret
+  `<target>.basicAuth.password`, so it's redacted like a configured one.
+- The engine gets the password resolved when each test's context opens, and
+  the base64 credential of the `Authorization` header it becomes is redacted
+  too.
+- [`web()`](/reference/web#basicauth) sends it, and to the origins in
+  `credentialOrigins` too. `bidi()` refuses it.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | No `url`, a `file:` URL, an empty `username` or one with `:`, an empty `password`, an unknown key, a `secrets.get()` name no `secrets` entry has, or a plain password too short to redact. |
 #### `bundleId`
 
 The installed app a device launches: a bundle id, an Android package name, or
@@ -887,14 +917,16 @@ app: { url: pathToFileURL('dist/index.html').href },
   `vision: true` judges from the tree, `vision: 'only'` is `POLICY_DENIED`,
   and neither `agent.assert` nor a failure keeps a screenshot.
 - A `command` beside it needs a `readyUrl`, since a file answers no poll.
-- A `web()` target with a browser provider or `connect` refuses it. An
-  engine opens a file app only when it
-  [declares it](/reference/engine#capabilities).
+- A `web()` target with a browser provider or `connect` refuses it, and so
+  does every other built-in engine. From `e2e` 0.27.0 core accepts a file
+  for any engine and the engine [refuses one](/reference/engine#validate) it
+  can't open: earlier releases refused it unless the engine declared
+  `fileApps`.
 - An `agent.act` recording is keyed by the file's absolute path, so it
   replays only where the file sits at that path.
 
 The browser engine's [`headers`](/reference/web#headers) and
-[`basicAuth`](/reference/web#basicauth) are scoped tighter, to the origin of
+[`basicAuth`](#basicauth) are scoped tighter, to the origin of
 `url` (scheme, host, and port, the run's free port included) plus the
 origins you list. See
 [request credentials](/reference/security#request-credentials).
@@ -1687,19 +1719,19 @@ await screen.getByLabel('API key').fill(secrets.get('apiKey'));
   redacts it from logs, traces, and the report.
 - An unconfigured name throws `SECRET_UNAVAILABLE`.
 
-#### Secrets in engine options
+#### Secrets in `app.basicAuth`
 
 While `e2e.config.ts` evaluates, before any run exists, `secrets.get(name)`
-returns a reference by name that an engine option can hold.
+returns a reference by name that [`app.basicAuth`](#basicauth) can hold.
 
 ```ts
-engine: web({ basicAuth: { username, password: secrets.get('previewPassword') } }),
+app: { url, basicAuth: { username, password: secrets.get('previewPassword') } },
 ```
 
-- The engine declares it. When no `secrets` entry has the name, the config
-  load fails with `INVALID_CONFIG`. A credential's password is not one:
-  declare a value an engine option needs under `secrets`.
-- The engine resolves the value when each attempt starts, so a provider runs
+- When no `secrets` entry has the name, the config load fails with
+  `INVALID_CONFIG`. A credential's password is not one: declare the value
+  under `secrets`.
+- e2e resolves the value when each test's context opens, so a provider runs
   again every time. The value then joins the attempt's redaction. It goes to
   the engine, not onto the page, so it brings none of a fill's screenshot
   restrictions.

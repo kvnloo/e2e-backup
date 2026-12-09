@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
-import type { OperationContext, VideoSegment } from '@e2e-dev/core/lib/engine/surface';
+import type { OperationContext, SessionVideoSegment } from '@e2e-dev/core/lib/engine/surface';
 import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
 
 export interface SessionRecorderOptions {
@@ -21,7 +21,7 @@ export interface SessionRecorderOptions {
   readonly beforeStart?: () => void;
   /** The engine's video hooks. */
   readonly startVideo: (operation: OperationContext) => Promise<void>;
-  readonly stopVideo: (operation: OperationContext) => Promise<readonly VideoSegment[]>;
+  readonly stopVideo: (operation: OperationContext) => Promise<readonly SessionVideoSegment[]>;
   /** The attempt's artifact directory, where the engine writes each segment. */
   readonly attemptDir: string;
   /** Where finished recordings land. */
@@ -47,7 +47,7 @@ interface ActiveRecording {
   readonly name: string | undefined;
   readonly startedAt: Date;
   /** Set once the engine stopped it: what it wrote, still to be moved. */
-  stopped?: { readonly segments: readonly VideoSegment[]; readonly at: number };
+  stopped?: { readonly segments: readonly SessionVideoSegment[]; readonly at: number };
 }
 
 /**
@@ -158,7 +158,7 @@ export class SessionRecorder {
    * an earlier try did, and returns where it landed; a provider's link stays
    * where the provider keeps it.
    */
-  private keep(recording: ActiveRecording, segment: VideoSegment, position: number): string {
+  private keep(recording: ActiveRecording, segment: SessionVideoSegment, position: number): string {
     if (!('path' in segment)) return segment.url;
     const stem = [String(recording.index), recording.name, position === 0 ? undefined : `part${String(position + 1)}`]
       .filter((part) => part !== undefined)

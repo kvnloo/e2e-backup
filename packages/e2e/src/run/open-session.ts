@@ -5,6 +5,7 @@ import { resolveConfig, type ResolvedRunConfig } from '../config/resolve-run.ts'
 import { classifyError, ConfigurationError, errorMessage, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { NEVER_ABORTS } from '@e2e-dev/core/lib/internal/time';
 import type { TestFixtures } from '@e2e-dev/core/lib/types';
+import type { EngineEvent } from '@e2e-dev/core/lib/engine/index';
 import type { E2EConfig, Report } from '../run-types.ts';
 import { allocateTargetPorts } from './app-ports.ts';
 import { processSecrets, registerProviderKeys, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
@@ -30,6 +31,17 @@ export interface OpenHostOptions {
   readonly headed?: boolean | undefined;
   /** Progress outside steps: provisioning, leases, services, and app processes. Must not throw. */
   readonly onNotice?: ((target: string, message: string) => void) | undefined;
+  /**
+   * What the app did on its own, on any session of the host: a console
+   * line, an uncaught page error, a network outcome, a system log line, a
+   * navigation. Unredacted: the app's text as it is. Must not throw.
+   */
+  readonly onEvent?: ((event: EngineEvent) => void) | undefined;
+  /**
+   * A failure the engine met on a path no call awaited, such as a throwing
+   * route handler. The session's next settle fails with it too. Must not throw.
+   */
+  readonly onError?: ((error: unknown) => void) | undefined;
 }
 
 export interface OpenSessionOptions {
@@ -111,6 +123,7 @@ async function openHostWorker<Fixtures extends object>(options: OpenHostOptions)
         config, target, headed: options.headed ?? false, env, signal,
         services: serviceValues,
         ...(options.onNotice === undefined ? {} : { notice: options.onNotice }),
+        listeners: { onEvent: options.onEvent, onError: options.onError },
       });
     } catch (cause) {
       await services.stop((failure) => notice(`cleanup after a failed start: ${errorMessage(failure)}`));

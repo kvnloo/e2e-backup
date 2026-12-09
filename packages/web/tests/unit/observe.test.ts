@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Page } from 'playwright-core';
 import { capturePixels } from '../../src/observe.ts';
+import { call } from '../helpers/harness.ts';
 
 /** A 2x2 PNG; only its IHDR header matters to these tests. */
 const PNG_2X2 = Uint8Array.from(
@@ -11,13 +12,7 @@ const PNG_2X2 = Uint8Array.from(
 );
 
 describe('capturePixels', () => {
-  const operation = {
-    signal: new AbortController().signal,
-    timeoutMs: 5_000,
-    runId: 'run',
-    attemptId: 'attempt',
-    origin: 'agent',
-  } as const;
+  const operation = call({ timeoutMs: 5_000, origin: 'agent' });
 
   it('leaves the caret to the adopted stylesheet instead of editing element styles', async () => {
     const screenshot = vi.fn(async (_options: Record<string, unknown>) => Buffer.from(PNG_2X2));

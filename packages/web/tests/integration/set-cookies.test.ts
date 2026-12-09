@@ -11,10 +11,10 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { EngineFixtureContext } from '@e2e-dev/core/engine';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowserFixture, type Browser, type Cookie } from '../../src/browser.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { EngineWorker } from '@e2e-dev/core/engine';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import type { Browser, Cookie } from '../../src/browser.ts';
+import { appAt, browserOf, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
 
 /** Answers every path with an empty page. */
 function startServer(): Promise<{ server: Server; port: number }> {
@@ -28,9 +28,9 @@ function startServer(): Promise<{ server: Server; port: number }> {
 }
 
 describe('browser.setCookies', () => {
-  const surface = new PlaywrightSurface({});
   const projectRoot = mkdtempSync(path.join(tmpdir(), 'e2e-set-cookies-'));
-  const signal = new AbortController().signal;
+  let worker: EngineWorker<PlaywrightSurface>;
+  let opened: OpenedHandle;
   let server: Server;
   let origin: string;
   let browser: Browser;
@@ -39,28 +39,22 @@ describe('browser.setCookies', () => {
     const started = await startServer();
     server = started.server;
     origin = `http://127.0.0.1:${started.port}`;
-    await surface.init({ runId: 'cookies', targetName: 'web', projectRoot, app: { site: '127.0.0.1' },
-      env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
+    ({ worker } = await startWorker({}, { projectRoot, app: appAt(`${origin}/`) }));
   });
 
   beforeEach(async () => {
-    await surface.startAttempt({ attemptId: 'cookies', artifactsDir: projectRoot, signal, resolveSecret: noSecrets, ...ignoreTrace });
-    const page = await surface.ensurePage();
+    opened = await openHandle(worker);
+    const page = await opened.handle.ensurePage();
     await page.goto(`${origin}/`);
-    browser = createBrowserFixture(surface, {
-      app: { site: '127.0.0.1', resolveUrl: (url: string) => new URL(url, `${origin}/`).href },
-      operation: (timeoutMs = 5_000) => ({ signal, timeoutMs, runId: 'cookies', attemptId: 'cookies', origin: 'test' }),
-      expectable: (target: object) => target,
-      fixture: (_name: string, target: object) => target,
-    } as unknown as EngineFixtureContext);
+    browser = browserOf(opened.handle);
   });
 
   afterEach(async () => {
-    await surface.endAttempt({ signal, timeoutMs: 5_000 });
+    await opened.close();
   });
 
   afterAll(async () => {
-    await surface.dispose({ signal, timeoutMs: 5_000 });
+    await worker.dispose({ signal: AbortSignal.timeout(5_000) });
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(projectRoot, { recursive: true, force: true });
   });
@@ -153,7 +147,7 @@ describe('browser.setCookies', () => {
     ['a hole', Object.assign([base], { 2: base }), 'browser.setCookies cookies[1] must be an object, got undefined'],
     ['a bad second cookie', [base, { ...base, sameSite: 'lax' }], 'browser.setCookies cookies[1] sameSite'],
   ])('refuses %s with INVALID_ARGUMENT, setting nothing', async (_name, cookies, message) => {
-    expect(() => browser.setCookies(cookies as readonly Cookie[])).toThrow(
+    await expect(browser.setCookies(cookies as readonly Cookie[])).rejects.toEqual(
       expect.objectContaining({ code: 'INVALID_ARGUMENT', message: expect.stringContaining(message) }),
     );
     expect(await browser.cookies()).toEqual([]);

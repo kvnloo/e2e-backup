@@ -8,7 +8,7 @@ useFakeTime();
 
 describe('attribute and focus expectations', () => {
   it('matches attribute presence and values without normalizing whitespace', async () => {
-    const screen = createScreenFixture([{
+    const screen = await createScreenFixture([{
       ref: { id: 'node-1', revision: '' },
       role: 'textbox',
       attributes: { readonly: '', class: 'card  active' },
@@ -31,7 +31,7 @@ describe('attribute and focus expectations', () => {
       attributes: { type: 'password' },
       states: { secure: true },
     };
-    const locator = createScreenFixture([secure]).getByRole('textbox');
+    const locator = (await createScreenFixture([secure])).getByRole('textbox');
     const denied = {
       code: 'POLICY_DENIED',
       category: 'configuration',
@@ -46,7 +46,7 @@ describe('attribute and focus expectations', () => {
   });
 
   it('still judges the value attribute of a plain field and of one without it', async () => {
-    const screen = createScreenFixture([
+    const screen = await createScreenFixture([
       { ref: { id: 'node-1', revision: '' }, role: 'textbox', name: 'Plain', attributes: { value: 'synthetic' } },
       { ref: { id: 'node-2', revision: '' }, role: 'textbox', name: 'Blank', attributes: {} },
     ]);
@@ -69,7 +69,7 @@ describe('attribute names that collide with Object.prototype', () => {
   const inherited = ['constructor', 'toString', '__proto__', 'hasOwnProperty'];
 
   it('an absent attribute is absent whatever its name', async () => {
-    const screen = createScreenFixture([{
+    const screen = await createScreenFixture([{
       ref: { id: 'node-1', revision: '' },
       role: 'button',
       attributes: { type: 'submit' },
@@ -84,7 +84,7 @@ describe('attribute names that collide with Object.prototype', () => {
   });
 
   it('a present attribute answers its string whatever its name', async () => {
-    const screen = createScreenFixture([{
+    const screen = await createScreenFixture([{
       ref: { id: 'node-1', revision: '' },
       role: 'button',
       attributes: { constructor: 'x', toString: '', ['__proto__']: 'proto' },

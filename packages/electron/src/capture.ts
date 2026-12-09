@@ -4,8 +4,6 @@
  * no mask reaches.
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { ConfigurationError, readPngSize, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
 import type { DevTools } from './devtools.ts';
 import { placeMasks, removeMasks, type MaskState } from '@e2e-dev/dom';
@@ -178,15 +176,14 @@ export async function withPixels(devtools: DevTools, raw: WindowRead, snapshot: 
 }
 
 /**
- * `app.screenshot(label)`: the window's viewport, or the whole page the
- * region asks for, with its masks painted over, written under the attempt's
- * artifacts as `screenshots/<n>-<label>.png`. Refused with `POLICY_DENIED`
- * when the capture is withheld, when `refused` says why the window is not
- * one to capture, or when the window loaded another document while the
- * capture waited its turn: the pixels are of the document `refused`
- * approved, or none are kept.
+ * `artifacts.screenshot`: the window's viewport, or the whole page the
+ * region asks for, with its masks painted over, as PNG bytes. Refused with
+ * `POLICY_DENIED` when the capture is withheld, when `refused` says why the
+ * window is not one to capture, or when the window loaded another document
+ * while the capture waited its turn: the pixels are of the document
+ * `refused` approved, or none are kept.
  */
-export async function screenshotFile(devtools: DevTools, window: AppWindow, artifactsDir: string, name: string, refused: () => string | undefined, region?: Region): Promise<string> {
+export async function screenshotBytes(devtools: DevTools, window: AppWindow, refused: () => string | undefined, region?: Region): Promise<Uint8Array> {
   const before = refused();
   if (before !== undefined) throw new ConfigurationError('POLICY_DENIED', before);
   const generation = window.page.generation;
@@ -195,15 +192,5 @@ export async function screenshotFile(devtools: DevTools, window: AppWindow, arti
   if (window.page.generation !== generation) throw new ConfigurationError('POLICY_DENIED', 'the window loaded another document while the screenshot was taken, so the screenshot is withheld');
   const after = refused();
   if (after !== undefined) throw new ConfigurationError('POLICY_DENIED', after);
-  const relative = path.posix.join('screenshots', name);
-  const absolute = path.join(artifactsDir, relative);
-  mkdirSync(path.dirname(absolute), { recursive: true });
-  writeFileSync(absolute, capture.image);
-  return relative;
-}
-
-/** A screenshot's file name: its number in the attempt and a label that cannot turn into a path (letters, digits, dashes). */
-export function screenshotName(counter: number, label: string | undefined): string {
-  const safe = label === undefined ? '' : label.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[-.]+|[-.]+$/g, '').slice(0, 60);
-  return `${String(counter).padStart(3, '0')}${safe === '' ? '' : `-${safe}`}.png`;
+  return new Uint8Array(capture.image);
 }

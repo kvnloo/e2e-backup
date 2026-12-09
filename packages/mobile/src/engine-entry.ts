@@ -5,7 +5,7 @@
  */
 
 export { mobile } from './engine.ts';
-export type { MobileEngine } from './engine.ts';
+export type { MobileContextMembers, MobileEngine } from './engine.ts';
 /** The engine factory again, as the default export: what `e2e mcp` calls when `open_session` names this package as its `engine`. */
 export { mobile as default } from './engine.ts';
 export type { DevicePermission, LaunchPermissions, MobileOptions, MobilePlatform, PermissionState } from './options.ts';
@@ -18,3 +18,5 @@ export type { DeviceSelection } from './bindings.ts';
 export type { RemoteKey } from './remote.ts';
 export type { HardwareButton } from './buttons.ts';
 export type { MobileContext, MobileFixtures, MobileKeyboard, MobileScreen } from './fixtures.ts';
+export type { MobileHandle } from './worker.ts';
+export type { MobileWorkerData, SlotBinding } from './bindings.ts';

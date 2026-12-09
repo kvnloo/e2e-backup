@@ -1,13 +1,14 @@
 ---
 title: Browser
-description: "API reference for @e2e-dev/web: web() options, the browser fixture for routes, dialogs, downloads, iframes, and cookies, hosted browser providers, and installs."
+description: "API reference for @e2e-dev/web: web() options, context.browser for routes, dialogs, downloads, iframes, and cookies, hosted browser providers, and installs."
 "og:image": "https://e2e.com/docs/images/og/reference/web.png?v=66fee465a4"
 "twitter:image": "https://e2e.com/docs/images/og/reference/web.png?v=66fee465a4"
 ---
 
 `@e2e-dev/web` is the browser engine. It drives Chromium, Firefox, and WebKit
 through Playwright. A web target names it as its engine with `web()`, and it
-contributes the built-in `browser` fixture for browser-only work.
+adds `context.browser` for browser-only work, and `locator` and
+`frameLocator` to every screen.
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -18,13 +19,13 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Import `test` from the package to have `browser` typed:
+Import `test` from the package to have `context.browser` typed:
 
 ```ts title="tests/orders.e2e.ts"
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/web';
 
-test('orders in dark mode', async ({ app, browser, screen }) => {
+test('orders in dark mode', async ({ app, screen, context: { browser } }) => {
   await browser.emulateMedia({ colorScheme: 'dark' });
   await app.open('/orders');
   await expect(browser).toHaveURL('/orders');
@@ -54,7 +55,6 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | [`screencast`](#screencast) | `WebScreencastOptions` | the viewport's size |
 | [`connect`](#connect) | `WebConnectOptions` | launches locally |
 | [`headers`](#headers) | `Record<string, string>` | - |
-| [`basicAuth`](#basicauth) | `WebBasicAuth` | - |
 | [`credentialOrigins`](#credentialorigins) | `string[]` | - |
 | [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
 | [`userAgent`](#useragent) | `string` | the browser's own |
@@ -73,9 +73,9 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | An option `web()` does not take (`url` or any other app key included), or an unknown key inside `connect` or `basicAuth`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
-| `INVALID_CONFIG` | A browser provider, `connect`, `headers`, or `basicAuth` on a target whose [`app.url` is a file](/reference/config#a-file-as-the-app). |
-| `INVALID_CONFIG` | `headers`, `basicAuth`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
+| `INVALID_CONFIG` | An option `web()` does not take (`url`, `basicAuth`, or any other app key included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
+| `INVALID_CONFIG` | A browser provider, `connect`, `headers`, or `app.basicAuth` on a target whose [`app.url` is a file](/reference/config#a-file-as-the-app). |
+| `INVALID_CONFIG` | `headers`, `app.basicAuth`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
 
 #### `browser`
 
@@ -277,10 +277,11 @@ To reuse one sign-in across files, keep isolated contexts (no
 <Note>
 A persistent context does not support `headers`, `basicAuth`, `userAgent`,
 `locale`, `timezoneId`, `deviceScaleFactor` (see [Options](#options)),
-`app.clearState`,
-[`context.create()`](/reference/context#create), or
-session state capture and restore. `app.clearState` and `context.create()`
-fail with `UNSUPPORTED_CAPABILITY`. `app.restart` remains available.
+`app.clearState`, or session state capture and restore. `app.clearState`
+fails with `UNSUPPORTED_CAPABILITY`. With `reconnectEndpoint`,
+[`context.create()`](/reference/context#create) does too; a provider with
+`scope: 'attempt'` leases a fresh browser for each context instead.
+`app.restart` remains available.
 </Note>
 
 #### `headers`
@@ -298,7 +299,7 @@ web({ headers: { 'x-preview-token': process.env.PREVIEW_TOKEN ?? '' } });
   them.
 - Names are case-insensitive. A configured header replaces a request's own
   header of the same name.
-- `headers` and `basicAuth` are how a test reaches a
+- `headers` and [`app.basicAuth`](#basicauth) are how a test reaches a
   [protected preview](/web#protected-previews).
 - See [request credentials](/reference/security#request-credentials).
 
@@ -312,30 +313,33 @@ web({ headers: { 'x-preview-token': process.env.PREVIEW_TOKEN ?? '' } });
 
 #### `basicAuth`
 
-HTTP basic authentication. The browser answers a `401` challenge from the
-app's origin with these credentials. A challenge from any other origin goes
-unanswered unless [`credentialOrigins`](#credentialorigins) lists it.
+Available from `@e2e-dev/web` 0.18.0 on the target's `app`. Earlier releases
+take `web({ basicAuth })`, which is now `INVALID_CONFIG`.
+
+HTTP basic authentication, declared as the target's
+[`app.basicAuth`](/reference/config#basicauth). The browser answers a `401`
+challenge from the app's origin with these credentials. A challenge from any
+other origin goes unanswered unless
+[`credentialOrigins`](#credentialorigins) lists it.
 
 ```ts
 import { secrets } from 'e2e';
 
-web({ basicAuth: { username: 'staging', password: secrets.get('staging-password') } });
-```
-
-A `secrets.get(name)` password resolves when each attempt starts and is
-redacted like any configured secret. So is the base64 credential of the
-`Authorization` header it becomes.
-
-```ts
-export interface WebBasicAuth {
-  readonly username: string;
-  readonly password: string | Secret;
+{
+  engine: web(),
+  app: {
+    url: 'https://staging.example.com',
+    basicAuth: { username: 'staging', password: secrets.get('staging-password') },
+  },
 }
 ```
 
+The password and the base64 credential of the `Authorization` header it
+becomes are redacted like any configured secret.
+
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | A `:` in the user name, or an unknown key. |
+| `INVALID_CONFIG` | `basicAuth` passed to `web()`. |
 
 <Note>
 WebKit can't scope a credential to an origin on its scheme's default port
@@ -347,7 +351,7 @@ any origin, as Playwright does by default.
 <Warning>
 The secret protection is text only. A page that renders the password on
 screen is not masked in screenshots or model pixels
-([Security rules](/reference/security#secrets-in-engine-options)).
+([Security rules](/reference/security#secrets-in-app-basicauth)).
 </Warning>
 
 #### `credentialOrigins`
@@ -466,16 +470,125 @@ await app.open('/raffle');
 export type WebInitScript = string | { readonly path: string } | (() => unknown);
 ```
 
-### The browser fixture
+### Screen members
 
-`browser` is the whole browser, showing one active tab. It holds the
+Available from `@e2e-dev/web` 0.18.0. Earlier releases have `locator` and
+`frameLocator` on the `browser` fixture, acting on the active tab.
+
+A web target adds `locator` and `frameLocator` to `screen` and to every tab's
+screen. Each builds a locator on that screen without touching the page: the
+action or assertion on it is the step. A tab's screen also has `url`, `goto`,
+and `evaluate` ([screen members](/reference/context#screen-url)).
+
+#### `locator`
+
+Creates a web-only locator from a Playwright selector, on this screen.
+
+```ts
+const conditions = screen.locator(
+  '[data-testid="row"] >> nth=2 >> [data-testid="conditions"] > div',
+);
+```
+
+- The selector is CSS by default, XPath with `xpath=` or a leading `//`, and
+  takes `>>` chains.
+- Use `filter({ has })` for an element that contains another.
+- Use a selector only when role, label, and test-id queries can't find the
+  element. For a match made ambiguous by a hidden duplicate, try
+  `{ visible: true }` first.
+- `locator` stops at a closed shadow root, which `screen` queries reach into.
+  See [Shadow DOM](#shadow-dom).
+
+Pass `within` to run the selector inside another locator, as Playwright's
+`within.locator(selector)` does. It's available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0:
+
+```ts
+const row = screen.getByRole('row', { name: /Ada Lovelace/ });
+await expect(screen.locator('td.price', { within: row })).toHaveText('$12');
+```
+
+- The selector runs from each element `within` matches. The locator matches
+  every element it reaches from any of them, each one time, in Playwright's
+  order: the matches under the first `within` match, then the new ones under
+  the next. With nested `within` matches that is not always document order.
+- A position in the selector applies to those combined matches, not to each
+  `within` match: `screen.locator('.price >> nth=0', { within: rows })` is
+  the first price of all rows, one element, as in Playwright.
+- A leading `//`, `:scope`, and `xpath=..` start at that element, as in
+  Playwright.
+- `within` is any locator of this screen, filtered or not. One from
+  `frameLocator` keeps its frame, so the result is inside that frame.
+- Under a `within` inside a closed shadow root, a `:scope` combinator
+  (`:scope > li`) on the root's direct child matches nothing. Use `li` or
+  `xpath=./li` there.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_LOCATOR` | An empty selector, or a `*` capture before the last part (`*css=article >> text=Hello`). |
+| `INVALID_LOCATOR` | `within` is not an e2e locator of this screen, or the options have another key. |
+| `INVALID_LOCATOR` | The second argument is not an options object, as in `selectors.map(screen.locator)`, which passes the index. |
+| `UNSUPPORTED_CAPABILITY` | `within` is a `getByDisplayValue` query, when the locator resolves. |
+
+#### `frameLocator`
+
+Creates a screen query scope inside one iframe.
+
+```ts
+const payment = screen.frameLocator('#payment-frame');
+await payment.getByLabel('Card number').fill('4242424242424242');
+```
+
+It returns a `FrameScreen`, a `Screen` whose queries answer from inside the
+frame. In a frame, `locator` takes a CSS or XPath selector and no options,
+and `frameLocator` enters a nested frame. To scope a selector inside a locator
+in the frame, pass that locator to `screen.locator` as `within`. Use the frame's `locator` only when the
+control has no accessible name, label, placeholder, or test id.
+
+```ts
+const editor = screen.frameLocator('#result');
+await editor.locator('#upload').setInputFiles('fixtures/photo.png');
+await expect(editor.frameLocator('#preview').getByRole('heading', 'Uploaded')).toBeVisible();
+```
+
+A frame from another site, such as a hosted card field, needs `frameLocator`
+for its steps:
+
+- The agent's semantic tree shows that frame as an `iframe` element with none
+  of its content ([site check](/reference/security#site-check)). The agent
+  reaches the content only through screenshots.
+- To judge its content with `agent.assert`, pass
+  [`vision`](/reference/agent#vision).
+- An `agent.act` whose only change is in that frame never records a
+  [replay](/cache#when-a-recording-is-written).
+
+```ts
+export interface FrameScreen extends Screen {
+  locator(selector: string): Locator;
+  frameLocator(selector: string): FrameScreen;
+}
+```
+
+The errors are the same at the page and inside a frame:
+
+| Throws | When |
+| --- | --- |
+| `INVALID_LOCATOR` | An empty selector, here or in the frame's `locator`. |
+| `INVALID_LOCATOR` | The frame's `locator` gets a second argument. |
+| `LOCATOR_NOT_FOUND` | No frame matches. |
+| `LOCATOR_AMBIGUOUS` | Several frames match. |
+
+### The browser
+
+`context.browser` is the whole browser, showing one active tab. Available
+from `@e2e-dev/web` 0.18.0: earlier releases have it as the `browser`
+fixture. It holds the
 browser-only work: routes, dialogs, downloads, cookies, and code that runs in
 the page. For navigation, interactions, and checks, use `screen`, `app`, and
 `expect`.
 
 - What reads or acts on a page acts on the active tab: `goto`, `reload`,
-  `back`, `forward`, `url`, `title`, `waitForURL`, `locator`, `frameLocator`,
-  `evaluate`, `keyboard`, `mouse`, and the `expect(browser)` matchers.
+  `back`, `forward`, `url`, `title`, `waitForURL`, `evaluate`, `keyboard`,
+  `mouse`, and the `expect(browser)` matchers.
 - `waitForResponse`, `waitForRequest`, and `waitForDownload` hear every tab
   of the browser.
 - `screen` and `app` do not follow the active tab. They stay on the first
@@ -488,9 +601,7 @@ the page. For navigation, interactions, and checks, use `screen`, `app`, and
 - [`setNetwork`](#setnetwork) takes every tab and service worker offline.
 - A tab the app opens stays in the background until `waitForPopup` or
   `activate` makes it active. See [Tabs](#tabs).
-- Every `browser` call is a recorded `browser.<method>` step, except
-  `locator` and `frameLocator`. They build a locator without touching the
-  page, and the action or assertion on it is the step.
+- Every `browser` call is a recorded `browser.<method>` step.
 - A relative URL resolves against the target's `app.url`, else
   `APP_URL_REQUIRED`.
 - In a suite with device targets, add `{ platforms: ['web'] }` to a test
@@ -510,8 +621,6 @@ the page. For navigation, interactions, and checks, use `screen`, `app`, and
 | [`url`](#url-title) | `Promise<string>` |
 | [`title`](#url-title) | `Promise<string>` |
 | [`waitForURL`](#waitforurl) | `Promise<void>` |
-| [`locator`](#locator) | `Locator` |
-| [`frameLocator`](#framelocator) | `FrameScreen` |
 | [`evaluate`](#evaluate) | `Promise<T>` |
 | [`addInitScript`](#init-scripts) | `Promise<void>` |
 | [`route`](#route) | `Promise<void>` |
@@ -542,7 +651,7 @@ The [config](/reference/config) sets each member's budget:
   the same budget `app.open()` uses.
 - `waitForURL`: [`assertionTimeout`](/reference/config#assertiontimeout).
 - Every other member: [`actionTimeout`](/reference/config#actiontimeout).
-  `name`, `version`, `locator`, and `frameLocator` touch no page and take none.
+  `name` and `version` touch no page and take none.
 
 A `{ timeout }` option overrides the budget on `goto`, `reload`, `back`,
 `forward`, `waitForURL`, `waitForResponse`, `waitForRequest`, `waitForPopup`, `waitForDownload`, and `waitForDownloads`, capped
@@ -554,7 +663,7 @@ No other member takes an override.
 The browser the test runs in, and the version that browser reports.
 
 ```ts
-test('exports a PDF', async ({ app, browser }) => {
+test('exports a PDF', async ({ app, context: { browser } }) => {
   test.skip(browser.name !== 'chromium', 'PDF export is Chromium only');
   console.log(browser.version); // 159.0.8154.6
   await app.open('/invoice');
@@ -646,103 +755,6 @@ await browser.waitForURL(/\/orders\/\d+$/, { timeout: 15_000 });
 | `INVALID_ARGUMENT` | A pattern that is not a string or `RegExp` (a predicate function, say), a glob that nests a `{` or leaves a `{` or `}` unmatched, or an option other than `timeout`, such as Playwright's `waitUntil`. |
 | `ASSERTION_FAILED` | The URL did not match before the timeout. |
 | `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
-
-#### `locator`
-
-Creates a web-only locator from a Playwright selector.
-
-```ts
-const conditions = browser.locator(
-  '[data-testid="row"] >> nth=2 >> [data-testid="conditions"] > div',
-);
-```
-
-- The selector is CSS by default, XPath with `xpath=` or a leading `//`, and
-  takes `>>` chains.
-- Use `filter({ has })` for an element that contains another.
-- Use a selector only when role, label, and test-id queries can't find the
-  element. For a match made ambiguous by a hidden duplicate, try
-  `{ visible: true }` first.
-- `locator` stops at a closed shadow root, which `screen` queries reach into.
-  See [Shadow DOM](#shadow-dom).
-
-Pass `within` to run the selector inside another locator, as Playwright's
-`within.locator(selector)` does. It's available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0:
-
-```ts
-const row = screen.getByRole('row', { name: /Ada Lovelace/ });
-await expect(browser.locator('td.price', { within: row })).toHaveText('$12');
-```
-
-- The selector runs from each element `within` matches. The locator matches
-  every element it reaches from any of them, each one time, in Playwright's
-  order: the matches under the first `within` match, then the new ones under
-  the next. With nested `within` matches that is not always document order.
-- A position in the selector applies to those combined matches, not to each
-  `within` match: `browser.locator('.price >> nth=0', { within: rows })` is
-  the first price of all rows, one element, as in Playwright.
-- A leading `//`, `:scope`, and `xpath=..` start at that element, as in
-  Playwright.
-- `within` is any locator from `screen` or `browser`, filtered or not. One
-  from `frameLocator` keeps its frame, so the result is inside that frame.
-- Under a `within` inside a closed shadow root, a `:scope` combinator
-  (`:scope > li`) on the root's direct child matches nothing. Use `li` or
-  `xpath=./li` there.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_LOCATOR` | An empty selector, or a `*` capture before the last part (`*css=article >> text=Hello`). |
-| `INVALID_LOCATOR` | `within` is not an e2e locator from this test's `screen` or `browser`, or the options have another key. |
-| `INVALID_LOCATOR` | The second argument is not an options object, as in `selectors.map(browser.locator)`, which passes the index. |
-| `UNSUPPORTED_CAPABILITY` | `within` is a `getByDisplayValue` query, when the locator resolves. |
-
-#### `frameLocator`
-
-Creates a screen query scope inside one iframe.
-
-```ts
-const payment = browser.frameLocator('#payment-frame');
-await payment.getByLabel('Card number').fill('4242424242424242');
-```
-
-It returns a `FrameScreen`, a `Screen` whose queries answer from inside the
-frame. In a frame, `locator` takes a CSS or XPath selector and no options,
-and `frameLocator` enters a nested frame. To scope a selector inside a locator
-in the frame, pass that locator to `browser.locator` as `within`. Use the frame's `locator` only when the
-control has no accessible name, label, placeholder, or test id.
-
-```ts
-const editor = browser.frameLocator('#result');
-await editor.locator('#upload').setInputFiles('fixtures/photo.png');
-await expect(editor.frameLocator('#preview').getByRole('heading', 'Uploaded')).toBeVisible();
-```
-
-A frame from another site, such as a hosted card field, needs `frameLocator`
-for its steps:
-
-- The agent's semantic tree shows that frame as an `iframe` element with none
-  of its content ([site check](/reference/security#site-check)). The agent
-  reaches the content only through screenshots.
-- To judge its content with `agent.assert`, pass
-  [`vision`](/reference/agent#vision).
-- An `agent.act` whose only change is in that frame never records a
-  [replay](/cache#when-a-recording-is-written).
-
-```ts
-export interface FrameScreen extends Screen {
-  locator(selector: string): Locator;
-  frameLocator(selector: string): FrameScreen;
-}
-```
-
-The errors are the same at the page and inside a frame:
-
-| Throws | When |
-| --- | --- |
-| `INVALID_LOCATOR` | An empty selector, here or in the frame's `locator`. |
-| `INVALID_LOCATOR` | The frame's `locator` gets a second argument. |
-| `LOCATOR_NOT_FOUND` | No frame matches. |
-| `LOCATOR_AMBIGUOUS` | Several frames match. |
 
 #### `evaluate`
 
@@ -906,7 +918,7 @@ await browser.unroute({ method: 'POST', url: '**/api/orders' });
 
 #### `unrouteAll`
 
-Removes every route registered by the browser fixture, preserving configured
+Removes every route registered through `browser`, preserving configured
 headers.
 
 ```ts
@@ -1292,11 +1304,14 @@ const csv = await readFile(file.absolutePath, 'utf8');
 expect(csv).toContain('Invoice');
 ```
 
-- It registers the file as a `download` artifact and returns its relative
-  `path`, the runner-side `absolutePath`, and `suggestedFilename`.
+- It returns the saved file's `absolutePath` on the runner's machine, the
+  same value as `path`, and `suggestedFilename`. The file is deleted when the
+  test's browser context closes; copy it elsewhere to keep it.
+- The report keeps its own copy as a `download` artifact, with
+  [secrets redacted](/reference/security#downloads). The returned file keeps
+  the original bytes.
 - Use `absolutePath` with file APIs to inspect the contents, including on a
-  hosted browser. `path` is relative to the attempt's artifact directory,
-  not to the project.
+  hosted browser.
 - On a hosted browser the file comes back through the provider's
   [`downloads`](#downloads-on-the-provider).
 - The wait includes the trigger's own time.
@@ -1817,7 +1832,7 @@ characters from every name:
 - A control with only an icon reads as its `title`, when it has one. The
   browser still names it by the glyph, so `getByRole` by that title finds
   nothing. Give it an `aria-label`, or use
-  `browser.locator('[title="Sign out"]')`.
+  `screen.locator('[title="Sign out"]')`.
 - A `RegExp` name matches the browser's name, glyph included, so don't
   anchor it: `/Login/`.
 
@@ -1874,7 +1889,7 @@ The package exports these types for typing config helpers and fixtures:
 
 The runtime exports are `web`, [`surfaceOf`](#surfaceof), and `test`,
 `describe`, `beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed
-with the `browser` fixture and with `context` and `screen` as
+with `context` and `screen` as
 [`WebContext` and `WebScreen`](/reference/context#types).
 
 ### `WebOptions`

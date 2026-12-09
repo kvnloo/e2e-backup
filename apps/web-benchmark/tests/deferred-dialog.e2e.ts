@@ -1,7 +1,7 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('one submit opens one confirm, even when double-clicked', async ({ app, screen, browser }) => {
+test('one submit opens one confirm, even when double-clicked', async ({ app, screen, context: { browser } }) => {
   await app.open('/e/deferred-dialog');
   let dialogs = 0;
   const dispose = await browser.onDialog(async (dialog) => {

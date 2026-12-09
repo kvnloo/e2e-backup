@@ -39,7 +39,7 @@ test('screen.swipe({ from, to }) moves the pointer along the path', async ({ app
   await expect(screen.getByLabel('Pad state')).toHaveText('swiped from 10,20 to 250,20');
 });
 
-test('screen.tapAt and screen.swipe take percentages of the viewport', { platforms: ['web'] }, async ({ app, browser, screen }) => {
+test('screen.tapAt and screen.swipe take percentages of the viewport', { platforms: ['web'] }, async ({ app, context: { browser }, screen }) => {
   await browser.setViewport({ width: 1000, height: 800 });
   await app.open('/pointer');
   const box = await boxOf(screen.getByRole('image', 'Pointer pad'));
@@ -63,7 +63,7 @@ test('a path swipe drags and drops on the board', async ({ app, screen }) => {
 });
 
 test.describe('raw pointer input', { platforms: ['web'] }, () => {
-  test('raw mouse input drags along the pad', async ({ app, screen, browser }) => {
+  test('raw mouse input drags along the pad', async ({ app, screen, context: { browser } }) => {
     await app.open('/pointer');
     const box = await boxOf(screen.getByRole('image', 'Pointer pad'));
 
@@ -75,7 +75,7 @@ test.describe('raw pointer input', { platforms: ['web'] }, () => {
   });
 });
 
-test('screen.doubleTapAt edits a label beneath a sibling SVG', { platforms: ['web'] }, async ({ app, browser, screen }) => {
+test('screen.doubleTapAt edits a label beneath a sibling SVG', { platforms: ['web'] }, async ({ app, context: { browser }, screen }) => {
   await app.open('/pointer');
   const label = screen.getByRole('textbox', 'Edit label');
   const point = centerOf(await boxOf(label));

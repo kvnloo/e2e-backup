@@ -2,7 +2,8 @@
  * The seam a hosted device service plugs into: a `DeviceProvider` leases one
  * device per worker slot for the run and hands back the agent-device daemon
  * that drives it. The engine acquires in `prepare`, drives each lease from
- * its worker, and releases in `finish`, on every exit path. A provider whose
+ * its worker, and releases when the run disposes what `prepare` returned, on
+ * every exit path. A provider whose
  * service records its devices records an attempt's video in place of
  * agent-device, from the worker that drives the lease. Nothing here
  * knows any vendor: a hosted simulator service, a device farm, or a daemon on
@@ -16,12 +17,10 @@ import {
   isE2EError,
   isProviderRecording,
   obj,
-  type EngineFinishInfo,
-  type EnginePrepareInfo,
   type ProviderRecordContext,
   type ProviderRecording,
 } from '@e2e-dev/core/engine';
-import { isSlotBinding, type DeviceClientConfig, type DeviceDaemon, type DeviceSource, type SlotBinding } from './bindings.ts';
+import { isSlotBinding, type DeviceClientConfig, type DeviceDaemon, type DeviceSource, type PoolFinishInfo, type PoolPrepareInfo, type PreparedRunLedger, type SlotBinding } from './bindings.ts';
 import { message } from './errors.ts';
 import { installedPackage } from './lease/package.ts';
 import { isLink } from './links.ts';
@@ -245,8 +244,6 @@ async function allOrFirstFailure<T>(tasks: readonly (() => Promise<T>)[], descri
  * still released, each one whatever happened to the rest.
  */
 export class LeasedDevices implements DeviceSource {
-  /** Leases granted so far, per target, filled as each `acquire` settles; a lease the engine then rejects is among them. */
-  private readonly held = new Map<string, DeviceLease[]>();
   /** The provider when its service records the devices it leases; `undefined` leaves video to agent-device. */
   readonly recorder: RecordingDeviceProvider | undefined;
 
@@ -257,13 +254,19 @@ export class LeasedDevices implements DeviceSource {
     this.recorder = provider.record === undefined ? undefined : (provider as RecordingDeviceProvider);
   }
 
-  async bind(info: EnginePrepareInfo): Promise<readonly SlotBinding[]> {
+  /**
+   * Leases one device per slot. The leases granted are held by `run`, filled
+   * as each `acquire` settles (a lease the engine then rejects among them),
+   * never by this source: one engine shared by two hosts prepares twice, and
+   * each run releases only its own.
+   */
+  async bind(info: PoolPrepareInfo, run: PreparedRunLedger): Promise<readonly SlotBinding[]> {
     const { provider } = this;
     const { platform } = this.options;
     const app = info.app.bundleId;
     const appPath = info.app.appPath === undefined ? undefined : path.resolve(info.projectRoot, info.app.appPath);
     const held: DeviceLease[] = [];
-    this.held.set(info.targetName, held);
+    run.onFinish((finish) => this.release(held, finish));
     info.log(`leasing ${info.slots} ${platform} device(s) from ${provider.name}`);
     const leases = await allOrFirstFailure(
       Array.from({ length: info.slots }, (_, slot) => async () => {
@@ -303,12 +306,12 @@ export class LeasedDevices implements DeviceSource {
     );
   }
 
-  async finish(info: EngineFinishInfo): Promise<void> {
+  /** Releases one run's leases, each whatever happened to the rest. */
+  private async release(held: DeviceLease[], info: PoolFinishInfo): Promise<void> {
     const { provider } = this;
-    const leases = this.held.get(info.targetName);
-    this.held.delete(info.targetName);
-    if (leases === undefined || leases.length === 0) return;
-    const context = { runId: info.runId, targetName: info.targetName, env: info.env, signal: info.signal, timeoutMs: info.timeoutMs, log: (line: string) => info.log(`${provider.name}: ${line}`) };
+    const leases = held.splice(0);
+    if (leases.length === 0) return;
+    const context = { runId: info.runId, targetName: info.targetName, env: info.env, signal: info.signal, log: (line: string) => info.log(`${provider.name}: ${line}`) };
     await allOrFirstFailure(
       leases.map((lease) => () => provider.release(lease, context)),
       `device provider "${provider.name}" could not release a device`,

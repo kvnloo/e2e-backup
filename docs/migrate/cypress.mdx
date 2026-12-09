@@ -40,7 +40,7 @@ For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migra
 | --- | --- |
 | `baseUrl`, `start-server-and-test` | `app: { url, command }` on the target, see [Starting your app](/web#starting-your-app) |
 | `data-cy` selectors | `web({ testIdAttribute: 'data-cy' })`, then `screen.getByTestId` |
-| `viewportWidth`, `viewportHeight`, `cy.visit(url, { auth, headers })` | `web({ viewport, basicAuth, headers })` |
+| `viewportWidth`, `viewportHeight`, `cy.visit(url, { auth, headers })` | `web({ viewport, headers })`, and `app: { url, basicAuth }` |
 | `retries: { runMode: 2, openMode: 0 }` | `retries: process.env.CI ? 2 : 0`, a number only |
 | `env`, `Cypress.env()`, `cypress.env.json` | `process.env`; sign-in values go in `credentials` and `secrets`, see [Authentication](/authentication) |
 | `cypress run --browser firefox` | A target with `web({ browser: 'firefox' })`, run with `--target <name>` |
@@ -94,8 +94,8 @@ describe('todos', () => {
 | `cy.visit(path)`, `cy.reload()`, `cy.viewport(w, h)`, `cy.setCookie()` | `app.open(path)`, `browser.reload()`, `browser.setViewport({ width, height })`, `browser.setCookies()` |
 | `cy.screenshot()`, `cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`, `locator.screenshot('label')`. `fullPage` is available from `e2e` 0.27.0 and needs `@e2e-dev/web` 0.18.0 |
 | `cy.get('[data-cy=x]')`, `.find('[data-cy=x]')` | `screen.getByTestId('x')`, `row.getByTestId('x')` |
-| `cy.get('css')` | `browser.locator('css')`, web only; prefer a role or label |
-| `.find('css')` | `browser.locator('css', { within: subject })`, where `subject` is a locator, available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0. Earlier releases take one selector: `browser.locator('li.active >> .title')` |
+| `cy.get('css')` | `screen.locator('css')`, web only; prefer a role or label |
+| `.find('css')` | `screen.locator('css', { within: subject })`, where `subject` is a locator, available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0. Earlier releases take one selector on the `browser` fixture: `browser.locator('li.active >> .title')` |
 | `cy.contains('text')`, `cy.contains('li', 'text')` | `screen.getByText('text', { exact: false })`, `screen.getByRole('listitem').filter({ hasText: 'text' })` |
 | `.click()`, `.dblclick()`, `.clear()`, `.check()`, `.uncheck()`, `.focus()`, `.blur()`, `.first()`, `.last()`, `.scrollIntoView()` | The same |
 | `.rightclick()`, `.eq(n)`, `.selectFile(path)` | `.secondaryTap()`, `.nth(n)`, `.setInputFiles(path)` |
@@ -125,7 +125,7 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
 
 | Cypress | Use today |
 | --- | --- |
-| `.filter('css')`, `.not('css')` | Write one selector: `browser.locator('li.active')`, `browser.locator('li:not(.disabled)')` |
+| `.filter('css')`, `.not('css')` | Write one selector: `screen.locator('li.active')`, `screen.locator('li:not(.disabled)')` |
 | `.invoke()`, `.its()`, `.then($el => ...)` | `getAttribute()`, `textContent()`, `inputValue()`, or `browser.evaluate`; wrap in `expect.poll` to retry |
 | `have.class`, `have.css`, `have.prop`, `be.empty` | `expect(browser).toHaveClass(locator, /regexp/)`, `expect(locator).toBeEmpty()` for an empty field or node with no text (Cypress's `be.empty` means no child nodes), or `expect.poll(() => browser.evaluate(...))` |
 | `.trigger()` | `hover()`, `dragTo()`; for other synthetic events use `browser.evaluate` |
@@ -184,7 +184,7 @@ Planned gaps are on the roadmap, and Not yet gaps have no date. Not planned gaps
   <Card title="Core concepts" icon="pen-to-square" href="/core-concepts">
     Goals, assertions, and locators instead of scripted selectors.
   </Card>
-  <Card title="Web engine reference" icon="globe" href="/reference/web#the-browser-fixture">
+  <Card title="Web engine reference" icon="globe" href="/reference/web#the-browser">
     Routes, dialogs, downloads, iframes, and page evaluation.
   </Card>
 </CardGroup>

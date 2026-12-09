@@ -10,12 +10,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { ConfigurationError } from '../../internal/errors.ts';
 import { obj } from '../../internal/objects.ts';
 import type { EngineHandle } from '../index.ts';
-import { ENGINE_METHODS, METHODS, SERVED_METHODS, engineMember, type EngineManifest, type EngineMethod } from './protocol.ts';
+import { ENGINE_METHODS, METHODS, engineMember, type EngineManifest, type EngineMethod } from './protocol.ts';
 
 /**
  * Describes an engine as the manifest `serveEngine` returns from
- * `initialize`: its static members, the methods its declared members
- * answer, and the attempt hooks the server always answers.
+ * `initialize`: its static members and the optional methods its declared
+ * members answer.
  */
 export function describeEngine(engine: EngineHandle): EngineManifest {
   return obj({
@@ -23,23 +23,16 @@ export function describeEngine(engine: EngineHandle): EngineManifest {
     version: engine.version,
     spiVersion: engine.spiVersion,
     platform: engine.platform,
-    workers: engine.workers,
-    methods: ENGINE_METHODS.filter((method) => SERVED_METHODS.has(method) || engineMember(engine, METHODS[method].member) !== undefined),
-    actions: engine.actions,
-    pointerActions: engine.pointerActions,
-    tapModifiers: engine.tapModifiers === true ? true : undefined,
-    selectsDevice: engine.selectsDevice === true ? true : undefined,
-    grantsAllPermissions: engine.grantsAllPermissions === true ? true : undefined,
-    launchArgumentValues: engine.launchArgumentValues === true ? true : undefined,
-    fileApps: engine.fileApps === true ? true : undefined,
-    fullPageScreenshots: engine.fullPageScreenshots === true ? true : undefined,
-    isolation: engine.isolation === 'worker' ? ('worker' as const) : undefined,
+    methods: ENGINE_METHODS.filter((method) => engineMember(engine, METHODS[method].member) !== undefined),
+    actions: engine.actions === undefined ? undefined : obj({ kinds: engine.actions.kinds, modifiers: engine.actions.modifiers === true ? true : undefined }),
+    pointerActions: engine.pointerActions === undefined ? undefined : { kinds: engine.pointerActions.kinds },
   });
 }
 
 /**
  * Checks a declared manifest's shape at config load: an object whose methods
- * are protocol methods, each once. The rest is checked by `defineEngine`.
+ * are optional protocol methods, each once. The rest is checked by
+ * `defineEngine`.
  */
 export function checkManifest(manifest: EngineManifest): EngineManifest {
   const invalid = (detail: string): ConfigurationError => new ConfigurationError('INVALID_CONFIG', `connectEngine: ${detail}`);
@@ -52,10 +45,6 @@ export function checkManifest(manifest: EngineManifest): EngineManifest {
     }
     if (seen.has(method)) throw invalid(`manifest.methods lists "${method}" twice`);
     seen.add(method);
-  }
-  // The client serves `prepare` for `lifecycle/finish` alone, so the hook defineEngine requires is there either way.
-  if (manifest.selectsDevice === true && !seen.has('lifecycle/prepare')) {
-    throw invalid('manifest.selectsDevice needs lifecycle/prepare: prepare binds the device --device names');
   }
   return manifest;
 }
@@ -79,16 +68,9 @@ function comparable(manifest: EngineManifest) {
     version: manifest.version,
     spiVersion: manifest.spiVersion,
     platform: manifest.platform,
-    workers: manifest.workers,
     methods: sorted<EngineMethod>(manifest.methods),
-    actions: sorted(manifest.actions),
-    pointerActions: sorted(manifest.pointerActions),
-    tapModifiers: manifest.tapModifiers === true,
-    selectsDevice: manifest.selectsDevice === true,
-    grantsAllPermissions: manifest.grantsAllPermissions === true,
-    launchArgumentValues: manifest.launchArgumentValues === true,
-    fileApps: manifest.fileApps === true,
-    fullPageScreenshots: manifest.fullPageScreenshots === true,
-    isolation: manifest.isolation === 'worker' ? 'worker' : 'attempt',
+    actions: sorted(manifest.actions?.kinds),
+    'actions.modifiers': manifest.actions?.modifiers === true,
+    pointerActions: sorted(manifest.pointerActions?.kinds),
   };
 }

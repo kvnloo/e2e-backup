@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OperationContext, VideoSegment } from '@e2e-dev/core/lib/engine/surface';
+import type { OperationContext, SessionVideoSegment } from '@e2e-dev/core/lib/engine/surface';
 import { describeRecording, SessionRecorder } from '../../src/session-tools/recording.ts';
 
 describe('SessionRecorder', () => {
@@ -16,8 +16,6 @@ describe('SessionRecorder', () => {
   const operation = (timeoutMs: number): OperationContext => ({
     signal: AbortSignal.timeout(timeoutMs),
     timeoutMs,
-    runId: 'run',
-    attemptId: 'attempt',
     origin: 'test',
   });
 
@@ -33,7 +31,7 @@ describe('SessionRecorder', () => {
         await startGate;
         if (failing.has('start')) throw new Error('device refused to record');
       },
-      stopVideo: async (): Promise<readonly VideoSegment[]> => {
+      stopVideo: async (): Promise<readonly SessionVideoSegment[]> => {
         calls.push('stop');
         if (failing.has('stop')) throw new Error('device lost the recording');
         return written.map((relative, index) => {

@@ -468,8 +468,8 @@ export class SessionHost {
     // The lines the target's worker logs while the pinned app opens: how it opened, which only the engine knows.
     const opened: string[] = [];
     let openingApp = false;
-    // A session's worker is the only one of its target, in slot 0.
-    const workerLine = `${target.name} worker 0: `;
+    // The prefix `EngineSessions` gives what the target's engine notices.
+    const workerLine = `${target.name}: `;
 
     try {
       // Start or join the services before the app command runs, since its
@@ -542,7 +542,7 @@ export class SessionHost {
         context: step.context,
         screen,
         session: attempt.session,
-        tools: resolveAgentTools(config.agent.tools, serviceValues, `agents.${config.agentNames[0]}`),
+        tools: attempt.agentRuntime.withEngineTools(resolveAgentTools(config.agent.tools, serviceValues, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),
         redaction: { redact: attempt.agentRuntime.redact, redactCut: attempt.agentRuntime.redactCut },
         projectRoot: config.projectRoot,
         attemptDir: attempt.artifactsDir,
@@ -562,7 +562,7 @@ export class SessionHost {
         warn: (message) => this.log('warning', message),
         onActionFailed: (cause) => usage.failed(classifyError(cause).code),
         onRunCodeFailed: (code) => usage.failed(code),
-        runCode: { attempt: () => attempt, engineFixtures: Object.keys(target.engine.fixtures ?? {}) },
+        runCode: { attempt: () => attempt, engineContext: target.engine.extend !== undefined },
       });
       const live: LiveSession = {
         kind: 'standalone',
@@ -720,7 +720,7 @@ export class SessionHost {
     );
     const runCode = live.catalog.tools['run_code'];
     if (runCode !== undefined) {
-      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.attempt, engineFixtures: Object.keys(live.target.engine.fixtures ?? {}) }).map((line) => `  ${line}`));
+      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.attempt, engineContext: live.target.engine.extend !== undefined }).map((line) => `  ${line}`));
     }
     lines.push(
       'Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Every action prints the test line that repeats it. Call close_session when you are done.',

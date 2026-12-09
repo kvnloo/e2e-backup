@@ -6,7 +6,7 @@
 
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import { ConfigurationError, rejectUnknownKeys, TestError } from '@e2e-dev/core/engine';
+import { ConfigurationError, rejectUnknownKeys, TestError, type EngineAppDeclaration } from '@e2e-dev/core/engine';
 
 /** Variables no app is started with, whoever sets them, by their upper-case names. */
 export const REFUSED_ENV: ReadonlySet<string> = new Set(['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS']);
@@ -71,6 +71,23 @@ export function ownedArgument(argument: string, platform: NodeJS.Platform = proc
   const port = /^--?(inspect(?:-(?:brk(?:-node)?|port|publish-uid))?|debug-port|remote-debugging-port|remote-debugging-pipe)(?:=|$)/i.exec(trimmed);
   if (port !== null) return `must not set --${port[1]!.toLowerCase()}: the engine opens the inspector and the DevTools pipe it drives the app through itself`;
   return undefined;
+}
+
+/** The fields of a target's `app` an Electron target reads. */
+export interface ElectronApp {
+  /** The app the Electron binary runs: its directory or main script, relative to the project root. */
+  readonly appPath?: string;
+  /** Arguments after the app path: the app's own switches and Chromium's. */
+  readonly launchArguments?: readonly string[];
+}
+
+/** The Electron fields of a declaration `validate` accepted. */
+export function electronApp(declared: EngineAppDeclaration): ElectronApp {
+  const { appPath, launchArguments } = declared;
+  return {
+    ...(typeof appPath === 'string' ? { appPath } : {}),
+    ...(Array.isArray(launchArguments) ? { launchArguments: launchArguments.filter((argument): argument is string => typeof argument === 'string') } : {}),
+  };
 }
 
 /** Checks the target's `app.launchArguments`: the app's own switches and Chromium's, none of the engine's. */

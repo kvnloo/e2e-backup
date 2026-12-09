@@ -91,8 +91,8 @@ for (const platform of ['ios', 'android'] as const) {
     });
     for (const scenario of scenarios()) {
       if (scenario.platform !== undefined && scenario.platform !== platform) continue;
-      test(scenario.name, { platforms: [platform] }, async ({ app, device, screen }) => {
-        await openScenario({ app, device, screen }, scenario.name);
+      test(scenario.name, { platforms: [platform] }, async ({ context }) => {
+        await openScenario(context, scenario.name);
         write(platform, slug(scenario.name), await settledSnapshot(platform));
       });
     }

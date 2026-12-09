@@ -1,12 +1,11 @@
 /**
  * The suite's `test`: the one `@e2e-dev/mobile` exports, typed with the
- * engine's contributed `device` fixture, plus the `build` fixture that puts
- * the app on the device. `expect` is `e2e`'s.
+ * engine's `context.device`, plus the `build` fixture that puts the app on
+ * the device. `expect` is `e2e`'s.
  */
 
-import type { Device } from '@e2e-dev/mobile';
+import type { MobileContext } from '@e2e-dev/mobile';
 import { test as base } from '@e2e-dev/mobile';
-import type { App, Screen } from 'e2e';
 import { expect } from 'e2e';
 
 export { expect } from 'e2e';
@@ -17,22 +16,30 @@ export const BUILDS: Readonly<Record<string, string | undefined>> = {
   android: process.env.E2E_MOBILE_BENCHMARK_ANDROID_APP,
 };
 
+/** The devices this worker has put the build on, by device id. */
+const installed = new Set<string>();
+
 /**
- * `build`: installs the platform's build on this worker's device before its
- * first test, and nothing when the run names none (the app is already on the
- * device). A worker fixture, so it runs once per worker, which is one per
+ * `build`: installs the platform's build on a device before the first test
+ * that runs on it, and nothing when the run names none (the app is already
+ * on the device). The device is the test's `context.device`, which a worker
+ * fixture cannot reach, so this is a test fixture that installs once per
  * device, and `auto`, since no test names it: it is there for the install.
  * The engine installs nothing on its own, so this is where the suite says
  * it; the step shows in the first test's report.
  */
-export const test = base.extend<{}, { build: undefined }>({
+export const test = base.extend<{ build: undefined }>({
   build: [
-    async ({ device, platform }, use) => {
+    async ({ context, platform }, use) => {
       const build = BUILDS[platform];
-      if (build !== undefined) await device.installApp(build);
+      const { deviceId } = context.device.unstable_raw;
+      if (build !== undefined && !installed.has(deviceId)) {
+        await context.device.installApp(build);
+        installed.add(deviceId);
+      }
       await use(undefined);
     },
-    { scope: 'worker', auto: true },
+    { auto: true },
   ],
 });
 
@@ -52,10 +59,7 @@ export const test = base.extend<{}, { build: undefined }>({
  * runner) hides the header the same way; back dismisses it, and the scenario
  * is up once the header shows.
  */
-export async function openScenario(
-  { app, device, screen }: { app: App; device: Device; screen: Screen },
-  name: string,
-): Promise<void> {
+export async function openScenario({ app, device, screen }: MobileContext, name: string): Promise<void> {
   await app.open();
   const row = screen.getByLabel(`${name}. `, { exact: false });
   await expect(row).toBeVisible();

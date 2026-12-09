@@ -36,10 +36,9 @@ export interface HostedReport {
 /** The runner's sessions on a standalone worker: a `TargetExecutor` that runs no units. */
 const runnerSessions: WorkerPolicy<TargetExecutor, never>['sessions'] = (options) => new TargetExecutor({ ...options, isolated: false });
 
-/** Prepares, starts app processes, and initializes one worker for a hosted test runner. */
+/** Prepares, starts app processes, and starts one worker for a hosted test runner. */
 export function openStandaloneHost(options: StandaloneHostOptions): Promise<StandaloneHost<HostedReport>> {
   return openWorker<TargetExecutor, HostedReport>(options, {
-    claimsEngine: true,
     holdsRegistry: true,
     sessions: runnerSessions,
     identity: ({ target, config }, attemptId, agent, redactedName) => {
@@ -93,17 +92,13 @@ export interface OneShotAttempt extends StandaloneAttempt<StandaloneTestRun | un
 }
 
 /**
- * MCP's one attempt on a worker of its own, closed together. MCP keeps its own
- * engine ownership. The teardown of a test the attempt ran drives the app, so
+ * MCP's one attempt on a worker of its own, closed together. The teardown of a test the attempt ran drives the app, so
  * it runs before the host's close cancels the attempt's operations.
  */
 export async function openStandaloneAttempt(options: StandaloneAttemptOptions): Promise<OneShotAttempt> {
   const { test } = options;
   const host = await openWorker<TargetExecutor, StandaloneTestRun | undefined>(options, {
-    claimsEngine: false,
     holdsRegistry: true,
-    // A session that runs a collected test first is a test run: the test must not reach what only a live session may.
-    liveSession: test === undefined,
     sessions: runnerSessions,
     identity: ({ target }, attemptId) => ({ testId: test?.pair.test.id ?? `session:${target.name}`, segments: ['mcp', `${target.name}-${attemptId}`] }),
     launched: ({ worker, attemptId, session, steps, artifacts, fixtureBase, signal, redact }) => {

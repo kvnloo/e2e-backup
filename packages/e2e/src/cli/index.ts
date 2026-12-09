@@ -676,7 +676,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
   selectionOptions(runCommand)
     .optionsGroup('Execution:')
     .option('--headed', 'show the UI while tests run, when the engine supports it')
-    .option('--device <name>', "the simulator, emulator, or phone the selected mobile target runs on, by name or id, over its configured device", parseDevice)
+    .option('--device <name>', 'the simulator, emulator, or phone a mobile target runs on, by name or id: sets E2E_DEVICE, which mobile() reads over its configured device', parseDevice)
     .option(
       '--agent <names>',
       'the configured agent unpinned tests run with (default: agents.default); comma-separated or repeated names run each such test once per agent',
@@ -799,13 +799,15 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
           });
           return;
         }
+        // `mobile()` reads the device it runs on from E2E_DEVICE. Set before the config
+        // loads, so the run's config and every worker it spawns read the same one.
+        if (options.device !== undefined) process.env['E2E_DEVICE'] = options.device;
         const runOptions: RunOptions = {
           files,
           configPath: options.config,
           targetIds: options.target,
           ...selectionRunOptions(options),
           headed: options.headed,
-          device: options.device,
           agent: options.agent,
           retries: options.retries,
           // A stepped run is one test at a time, so there is one prompt at a time.

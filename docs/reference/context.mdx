@@ -5,8 +5,9 @@ description: "API reference for the context fixture in e2e: the test's own clien
 
 The `context` fixture is one isolated client of the app: a browser context
 on the web, an app process on Electron and the desktop, the app on a device.
-It holds the `app`, `screen`, and `agent` a test gets, and on an engine with
-tabs or windows, every other screen the app opened.
+It holds the `app`, `screen`, and `agent` a test gets, what the engine adds
+(`browser`, `device`, `desktop`, or `electron`), and on an engine with tabs
+or windows, every other screen the app opened.
 
 Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0,
 `@e2e-dev/electron` 0.2.0, `@e2e-dev/desktop` 0.2.0, or `@e2e-dev/mobile`
@@ -36,6 +37,7 @@ with what that engine adds.
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
 | [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`browser`, `device`, `desktop`, `electron`](#engine-members) | the engine's |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>`, on bidi `Promise<BidiScreen>` |
@@ -44,6 +46,32 @@ with what that engine adds.
 
 `screens`, `waitForScreen`, and `newScreen` exist only where
 [the engine has them](#what-each-engine-has).
+
+#### Engine members
+
+Available from `e2e` 0.27.0. Earlier releases have them as fixtures of their
+own: `async ({ browser }) => {}`.
+
+What the target's engine adds to the context: deterministic control of the
+platform beside `screen`.
+
+| Member | Engine | Reference |
+| --- | --- | --- |
+| `browser` | `web()`, `bidi()` | [The browser](/reference/web#the-browser) |
+| `device` | `mobile()` | [`device`](/reference/mobile#device) |
+| `desktop` | `desktop()` | [Desktop](/reference/desktop) |
+| `electron` | `electron()` | [Electron](/reference/electron) |
+
+```ts
+test('exports a report', async ({ app, screen, context: { browser } }) => {
+  await app.open('/reports');
+  const file = await browser.waitForDownload(() => screen.getByRole('button', 'Export').tap());
+  expect(file.suggestedFilename).toBe('report.csv');
+});
+```
+
+A member is `undefined` on a target whose engine doesn't add it. A context
+that [`create`](#create) made has its own.
 
 #### `name`, `target`
 
@@ -161,12 +189,16 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   [`sessions`](/reference/test#sessions) or `session` option, so the setup
   test runs first. Without `session` the context starts signed out.
 - On the web engine the new context is a second browser context in the
-  test's own browser: no second browser starts, and a browser provider
-  leases none. On bidi it is a second browser, and on Electron a second app
-  process. It uses the target's app as configured and starts no app command.
-- It has its own `app`, `screen`, and `agent`, and the same screen members as
-  the test's context. It has no `browser` or `electron` fixture: use its
-  screens' `url` and `evaluate`, and on the web `goto`.
+  test's own browser: no second browser starts, and a browser provider in
+  `'worker'` scope leases none. One in `'attempt'` scope leases a fresh
+  browser for it, and one that runs the app beside each browser, such as
+  [smol](/integrations/smol) with `app`, gives it a copy of the app of its
+  own. On bidi it is a second user context in the test's browser,
+  on Electron a second app process, and on mobile another free device of
+  the target's pool. It uses the target's app as configured and starts no
+  app command.
+- It has its own `app`, `screen`, `agent`, and engine members, and the same
+  screen members as the test's context.
 - The report lists its steps under `name`. When the test records video, its
   video is kept as `video/<name>.webm`, with later parts as
   `video/<name>~part<n>.webm`. Its agent steps have recordings of their own.
@@ -178,7 +210,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 | --- | --- |
 | `INVALID_ARGUMENT` | A `name` that breaks the rules above or that an open context has, an unknown option, or a `session` that is not a name. |
 | `INVALID_CONFIG` | `session` names a session the test lists in neither `sessions` nor `session`. |
-| `UNSUPPORTED_CAPABILITY` | The engine hosts one context per test: desktop, mobile, and a web target on `connect.reconnectEndpoint` or a browser provider with `scope: 'attempt'` or one that runs the app beside each browser, such as [smol](/integrations/smol) with `app`. Also in a `beforeAll` or `afterAll` hook and in an `e2e mcp` or [`openHost`](/reference/runner) session, where no test would close the context. |
+| `UNSUPPORTED_CAPABILITY` | The engine hosts one context per test: desktop, mobile with no other free device in the pool or with a leased pool, and a web target on `connect.reconnectEndpoint`. Also in a `beforeAll` or `afterAll` hook and in an `e2e mcp` or [`openHost`](/reference/runner) session, where no test would close the context. |
 
 #### `close`
 
@@ -265,7 +297,9 @@ options.
 
 Web, bidi, and Electron. A CSS locator on this screen, for an element no
 role, label, text, or test id names. On the web it also takes XPath and
-`{ within }`, as [`browser.locator`](/reference/web#locator) does.
+`{ within }`: see [`locator`](/reference/web#locator). Available from
+`@e2e-dev/web` 0.18.0 on the test's own `screen`: earlier releases have
+`browser.locator()`.
 
 #### `screen.evaluate`
 
@@ -293,7 +327,7 @@ const theme = await popup.evaluate(() => localStorage.getItem('theme'));
   `context.screens()`.
 - A screen from `context.screens()`, `waitForScreen()`, or `newScreen()`
   reads and acts on itself, whichever screen is active.
-- The agent, the engine's own fixture (`browser`, `electron`, `desktop`), and
+- The agent, the engine's member (`browser`, `electron`, `desktop`), and
   matchers on it such as `expect(browser).toHaveURL()` act on the active
   screen. That is the first screen until `activate()` or the agent's
   `switch_tab` changes it.
@@ -302,16 +336,15 @@ const theme = await popup.evaluate(() => localStorage.getItem('theme'));
   place. `app.restart()` starts a new first screen. So does closing the
   other screens: the next one to open is then the first.
 - A locator belongs to the screen that made it. Passing it to a method of
-  another screen is `INVALID_LOCATOR`. A locator from the engine's fixture,
-  such as `browser.locator()`, goes with any screen.
+  another screen is `INVALID_LOCATOR`.
 
-The tab and window handles of the engine fixtures are deprecated from `e2e`
+The tab and window handles of the engine members are deprecated from `e2e`
 0.27.0, and will be removed no earlier than June 7, 2027:
 
 | Deprecated | Use |
 | --- | --- |
 | `browser.tabs()`, `electron.windows()`, `desktop.windows()` | `context.screens()` |
-| `browser.waitForPopup()`, `electron.waitForWindow()`, `desktop.waitForWindow()` | `context.waitForScreen(trigger)`, then `activate()` when the agent or the engine fixture must act on it |
+| `browser.waitForPopup()`, `electron.waitForWindow()`, `desktop.waitForWindow()` | `context.waitForScreen(trigger)`, then `activate()` when the agent or the engine member must act on it |
 | `electron.window()`, `desktop.window()` | `context.waitForScreen({ title, url })` |
 | `browser.newTab()` | `context.newScreen()`, then `activate()` |
 | `electron.activeWindow()` | `isActive()` on a screen |
@@ -339,7 +372,7 @@ await agent.act('Pay with the saved card');
 | `goto` on a screen | yes | - | - | - |
 | `reload` on a screen | - | yes | - | - |
 | [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) on a screen | - | - | - | yes |
-| `context.create` | yes | yes | - | - |
+| `context.create` | yes | yes | - | yes |
 | `context.create({ session })` | yes | - | - | - |
 
 A member marked - is a type error when `test` comes from the engine's
@@ -398,5 +431,5 @@ export interface ScreenMatcher {
 ## Related
 
 [`screen`](/reference/screen) has the queries and actions of every screen.
-[Tabs](/reference/web#tabs) covers the `browser` fixture's tab methods, and
+[Tabs](/reference/web#tabs) covers the browser's tab methods, and
 [Authentication](/authentication#two-users-in-one-test) shows a second user.

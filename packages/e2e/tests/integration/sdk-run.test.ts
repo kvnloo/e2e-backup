@@ -217,7 +217,7 @@ test('waits', async ({ app, screen }) => {
 import { defineEngine } from 'e2e/engine';
 import { openHost } from 'e2e/runner';
 test('refuses host', async () => {
-  const engine = defineEngine({ name: 'other', version: '1', spiVersion: 1, platform: 'test' });
+  const engine = defineEngine({ name: 'other', version: '1', spiVersion: 2, start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }), platform: 'test' });
   let code;
   try {
     const host = await openHost({ config: { targets: [{ name: 'other', engine }] } });

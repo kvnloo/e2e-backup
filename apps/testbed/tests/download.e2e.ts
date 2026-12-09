@@ -50,7 +50,7 @@ function assertDownloadToPDF(download: { absolutePath: string; suggestedFilename
 }
 
 test.describe('download event', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should report download when navigation turns into download @smoke', async ({ browser }) => {
+  test('should report download when navigation turns into download @smoke', async ({ context: { browser } }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
     await browser.goto('/empty.html');
     let responseOrError: unknown;
@@ -64,7 +64,7 @@ test.describe('download event', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await browser.url()).toBe(`${PREFIX}/empty.html`);
   });
 
-  test('should work with Cross-Origin-Opener-Policy', async ({ browser }) => {
+  test('should work with Cross-Origin-Opener-Policy', async ({ context: { browser } }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
     await browser.goto('/empty.html');
     let responseOrError: unknown;
@@ -79,94 +79,94 @@ test.describe('download event', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await browser.url()).toBe(`${PREFIX}/empty.html`);
   });
 
-  test('should report downloads with acceptDownloads: true', async ({ browser }) => {
+  test('should report downloads with acceptDownloads: true', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`<a href="${PREFIX}/download">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(fs.existsSync(download.absolutePath)).toBeTruthy();
     expect(fs.readFileSync(download.absolutePath).toString()).toBe('Hello world');
   });
 
-  test('should report downloads for download attribute', async ({ browser }) => {
+  test('should report downloads for download attribute', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto(content(`<a href="${PREFIX}/chromium-linux.zip" download="foo.zip">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(download.suggestedFilename).toBe('foo.zip');
     expect(fs.existsSync(download.absolutePath)).toBeTruthy();
   });
 
-  test('should report non-navigation downloads', async ({ browser }) => {
+  test('should report non-navigation downloads', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto(content(`<a download="file.txt" href="${PREFIX}${respond({ 'content-type': 'application/octet-stream' })}">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(download.suggestedFilename).toBe('file.txt');
     expect(fs.existsSync(download.absolutePath)).toBeTruthy();
     expect(fs.readFileSync(download.absolutePath).toString()).toBe('Hello world');
   });
 
-  test(`should report download path within page.on('download', …) handler for Files`, async ({ browser }) => {
+  test(`should report download path within page.on('download', …) handler for Files`, async ({ screen, context: { browser } }) => {
     await browser.goto(content(`<a href="${PREFIX}/download">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(fs.readFileSync(download.absolutePath).toString()).toBe('Hello world');
   });
 
-  test(`should report download path within page.on('download', …) handler for Blobs`, async ({ browser }) => {
+  test(`should report download path within page.on('download', …) handler for Blobs`, async ({ screen, context: { browser } }) => {
     await browser.goto('/download-blob.html');
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(fs.readFileSync(download.absolutePath).toString()).toBe('Hello world');
   });
 
-  test('should report alt-click downloads', async ({ browser }) => {
+  test('should report alt-click downloads', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto(content(`<a href="${PREFIX}${respond({ 'content-type': 'application/octet-stream' })}">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap({ modifiers: ['Alt'] }));
+    const download = await browser.waitForDownload(() => screen.locator('a').tap({ modifiers: ['Alt'] }));
     expect(fs.existsSync(download.absolutePath)).toBeTruthy();
     expect(fs.readFileSync(download.absolutePath).toString()).toBe('Hello world');
   });
 
-  test('should report new window downloads', async ({ browser }) => {
+  test('should report new window downloads', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`<a target=_blank href="${PREFIX}/download">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(fs.existsSync(download.absolutePath)).toBeTruthy();
   });
 
-  test('should download large binary.zip', async ({ browser }) => {
+  test('should download large binary.zip', async ({ screen, context: { browser } }) => {
     const fileContent = Buffer.alloc(1 << 20);
     for (let i = 0; i < fileContent.length; i++) fileContent[i] = Math.imul(i + 1, 2654435761) >>> 24;
     await browser.goto('/empty.html');
     await browser.goto(content(`<a href="${PREFIX}/binary?bytes=${1 << 20}" download="binary.zip">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     const downloaded = fs.readFileSync(download.absolutePath);
     expect(downloaded.byteLength).toBe(fileContent.byteLength);
     expect(downloaded.equals(fileContent)).toBe(true);
   });
 
-  test('should report downloads with interception', async ({ browser }) => {
+  test('should report downloads with interception', async ({ screen, context: { browser } }) => {
     await browser.route(/.*/, (route) => route.continue());
     await browser.goto(content(`<a href="${PREFIX}/download">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(fs.existsSync(download.absolutePath)).toBeTruthy();
     expect(fs.readFileSync(download.absolutePath).toString()).toBe('Hello world');
   });
 
-  test('should emit download event from nested iframes', async ({ browser }) => {
+  test('should emit download event from nested iframes', async ({ screen, context: { browser } }) => {
     const third = content(` <a href="${PREFIX}/download">download</a>`);
     const second = content(`<iframe src="${PREFIX}${third}"></iframe>`);
     await browser.goto(content(`<iframe src="${PREFIX}${second}"></iframe>`));
-    const download = await browser.waitForDownload(() => browser.frameLocator('iframe').frameLocator('iframe').locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.frameLocator('iframe').frameLocator('iframe').locator('a').tap());
     expect(fs.existsSync(download.absolutePath)).toBeTruthy();
     expect(fs.readFileSync(download.absolutePath).toString()).toBe('Hello world');
   });
 });
 
 test.describe('download', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should be able to download a PDF file', async ({ browser }) => {
+  test('should be able to download a PDF file', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto(content('<a href="/empty.pdf" download>download</a>'));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     assertDownloadToPDF(download, asset('empty.pdf'));
   });
 
-  test('should be able to download a inline PDF file via response interception', async ({ browser }) => {
+  test('should be able to download a inline PDF file via response interception', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.route('**/empty.pdf', async (route) => {
       const response = await route.fetch();
@@ -177,23 +177,23 @@ test.describe('download', { platforms: ['web'], tags: ['playwright'] }, () => {
       });
     });
     await browser.goto(content('<a href="/empty.pdf">open</a>'));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     assertDownloadToPDF(download, asset('empty.pdf'));
   });
 
-  test('should be able to download a inline PDF file via navigation', async ({ browser }) => {
+  test('should be able to download a inline PDF file via navigation', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto(content('<a href="/empty.pdf">open</a>'));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     assertDownloadToPDF(download, asset('empty.pdf'));
   });
 
-  test('should download even if there is no "attachment" value', async ({ browser }) => {
+  test('should download even if there is no "attachment" value', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`<a href="${PREFIX}${respond({ 'content-type': 'application/octet-stream', 'content-disposition': 'filename=foo.txt' })}">download</a>`));
-    await browser.waitForDownload(() => browser.locator('a').tap());
+    await browser.waitForDownload(() => screen.locator('a').tap());
   });
 
-  test('should convert navigation to a resource with unsupported mime type into download', async ({ browser }) => {
+  test('should convert navigation to a resource with unsupported mime type into download', async ({ context: { browser } }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
     await browser.goto('/empty.html');
     await browser.waitForDownload(async () => {
@@ -201,17 +201,17 @@ test.describe('download', { platforms: ['web'], tags: ['playwright'] }, () => {
     });
   });
 
-  test('should download links with data url', async ({ browser }) => {
+  test('should download links with data url', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<a download="SomeFile.txt" href="data:text/plain;charset=utf8;,hello world">Download!</a>'));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(download.suggestedFilename).toBe('SomeFile.txt');
   });
 
-  test('should download successfully when routing', async ({ browser }) => {
+  test('should download successfully when routing', async ({ screen, context: { browser } }) => {
     await browser.route('**/*', (route) => route.continue());
     await browser.goto('/empty.html');
     await browser.goto(content(`<a href="${PREFIX}/chromium-linux.zip" download="foo.zip">download</a>`));
-    const download = await browser.waitForDownload(() => browser.locator('a').tap());
+    const download = await browser.waitForDownload(() => screen.locator('a').tap());
     expect(download.suggestedFilename).toBe('foo.zip');
   });
 });

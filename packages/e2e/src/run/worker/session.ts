@@ -52,10 +52,8 @@ export interface TargetWorkerDeps {
   /** See `TargetExecutorOptions.rerunDir`. */
   readonly rerunDir: string | undefined;
   readonly headed: boolean;
-  /** See `TargetExecutorOptions.workerSlot`. */
-  readonly workerSlot: number;
-  /** See `TargetExecutorOptions.env`. */
-  readonly env: Readonly<Record<string, string | undefined>>;
+  /** See `EngineSessionsOptions.worker`. */
+  readonly worker?: unknown;
   /** Whether the worker has a process of its own; see `TargetExecutorOptions.isolated`. */
   readonly isolated: boolean;
   readonly resolvePairs: ResolveUnitPairs;
@@ -137,8 +135,7 @@ export class TargetWorker {
         rerunDir: deps.rerunDir,
         sessionStore: deps.sessionStore,
         headed: deps.headed,
-        workerSlot: deps.workerSlot,
-        env: deps.env,
+        ...(deps.worker === undefined ? {} : { worker: deps.worker }),
         isolated: deps.isolated,
         services: deps.services,
         interruptSignal: this.interruptController.signal,
@@ -461,6 +458,7 @@ export class TargetWorker {
     // on a final message of their own; dispose itself never throws.
     const executor = this.executor;
     if (executor !== undefined) {
+      // Live until revoked: a forced interrupt or the parent's disconnect during the dispose aborts it.
       await executor.dispose(this.reuseController.signal.aborted ? {} : { reuseSignal: this.reuseController.signal });
     }
     this.host.emit({

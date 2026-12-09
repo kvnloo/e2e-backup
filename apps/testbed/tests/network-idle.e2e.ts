@@ -68,7 +68,7 @@ async function networkIdleTest(browser: Browser, action: () => Promise<void>): P
 }
 
 test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should navigate to empty page with networkidle', async ({ browser }) => {
+  test('should navigate to empty page with networkidle', async ({ context: { browser } }) => {
     const [response] = await Promise.all([
       browser.waitForResponse('**/empty.html'),
       browser.goto(EMPTY_PAGE, { waitUntil: 'networkidle' }),
@@ -76,37 +76,37 @@ test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] },
     expect(response.status).toBe(200);
   });
 
-  test('should wait for networkidle to succeed navigation', async ({ browser }) => {
+  test('should wait for networkidle to succeed navigation', async ({ context: { browser } }) => {
     await networkIdleTest(browser, () => browser.goto('/networkidle.html', { waitUntil: 'networkidle' }));
   });
 
-  test('should wait for networkidle to succeed navigation with request from previous navigation', async ({ browser }) => {
+  test('should wait for networkidle to succeed navigation with request from previous navigation', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content("<script>fetch('/never');</script>"));
     await networkIdleTest(browser, () => browser.goto('/networkidle.html', { waitUntil: 'networkidle' }));
   });
 
-  test('should wait for networkidle in setContent', async ({ browser }) => {
+  test('should wait for networkidle in setContent', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await networkIdleTest(browser, () => browser.goto(content("<script src='networkidle.js'></script>"), { waitUntil: 'networkidle' }));
   });
 
-  test('should wait for networkidle in setContent with request from previous navigation', async ({ browser }) => {
+  test('should wait for networkidle in setContent with request from previous navigation', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content("<script>fetch('/never');</script>"));
     await networkIdleTest(browser, () => browser.goto(content("<script src='networkidle.js'></script>"), { waitUntil: 'networkidle' }));
   });
 
-  test('should wait for networkidle in setContent from the child frame', async ({ browser }) => {
+  test('should wait for networkidle in setContent from the child frame', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await networkIdleTest(browser, () => browser.goto(content("<iframe src='networkidle.html'></iframe>"), { waitUntil: 'networkidle' }));
   });
 
-  test('should wait for networkidle from the child frame', async ({ browser }) => {
+  test('should wait for networkidle from the child frame', async ({ context: { browser } }) => {
     await networkIdleTest(browser, () => browser.goto('/networkidle-frame.html', { waitUntil: 'networkidle' }));
   });
 
-  test('should wait for networkidle when iframe attaches and detaches', async ({ browser }) => {
+  test('should wait for networkidle when iframe attaches and detaches', async ({ context: { browser } }) => {
     let done = false;
     const promise = browser.goto(content(`
       <body>
@@ -124,7 +124,7 @@ test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] },
     expect(done).toBe(true);
   });
 
-  test('should work after repeated navigations in the same page', async ({ browser }) => {
+  test('should work after repeated navigations in the same page', async ({ context: { browser } }) => {
     let requestCount = 0;
     await browser.route('**/empty.html', (route) => route.fulfill({
       contentType: 'text/html',
@@ -143,7 +143,7 @@ test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] },
     expect(requestCount).toBe(2);
   });
 
-  test('should not wait for an open EventSource connection', async ({ browser }) => {
+  test('should not wait for an open EventSource connection', async ({ context: { browser } }) => {
     const page = content("<script>new EventSource('/sse');</script>");
     const [response] = await Promise.all([
       browser.waitForResponse('**/content?**'),
@@ -152,7 +152,7 @@ test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] },
     expect(response.status).toBe(200);
   });
 
-  test('should not wait for an open EventSource connection in setContent', async ({ browser }) => {
+  test('should not wait for an open EventSource connection in setContent', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content(`<script>
       window.__sseOpened = new Promise(resolve => {

@@ -6,7 +6,7 @@
 
 import type { Browser, BrowserContext, Page, Route } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { OperationContext } from '@e2e-dev/core/engine';
+import type { EngineCall } from '@e2e-dev/core/engine';
 import { BrowserConnection, defaultChromiumSandbox } from '../../src/browser-connection.ts';
 import { CLOSED_SHADOW_ROOTS_INIT_SCRIPT } from '../../src/closed-shadow.ts';
 import { captureObservation } from '../../src/observation-capture.ts';
@@ -20,11 +20,9 @@ let context: BrowserContext;
 let opened: Page | undefined;
 const held: Route[] = [];
 
-const operation: OperationContext = {
+const operation: EngineCall = {
   signal: new AbortController().signal,
   timeoutMs: 5_000,
-  runId: 'run',
-  attemptId: 'attempt',
   origin: 'agent',
 };
 

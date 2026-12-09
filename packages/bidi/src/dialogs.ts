@@ -1,8 +1,9 @@
 /**
- * Native dialogs of one attempt (alert, confirm, prompt, beforeunload), as
+ * Native dialogs of one handle (alert, confirm, prompt, beforeunload), as
  * the web engine routes them: the newest handler a test registered answers
  * each one, and a dialog with none is dismissed and fails the next step, so
- * a page never hangs on one a test did not expect.
+ * a page never hangs on one a test did not expect. One no step took by the
+ * time the handle flushes goes to `EngineOpenOptions.onError`.
  */
 
 import { EngineError, isE2EError } from '@e2e-dev/core/engine';
@@ -34,10 +35,27 @@ export interface OpenedDialog {
 
 export class DialogRouter {
   private handlers: { readonly handler: DialogHandler }[] = [];
-  private failure: Error | undefined;
-  private running = new Set<Promise<void>>();
-  /** Bumped by `reset`: a handler of an earlier attempt that is still running reports into none of the next one's state. */
-  private generation = 0;
+  private readonly running = new Set<Promise<void>>();
+  /** The first failure a dialog left (one nothing answered, or whose handler failed) that no step took yet. */
+  private pending: Error | undefined;
+  /** Set once the handle closed: a handler still running reports nothing more. */
+  private closed = false;
+
+  /** `onError` takes the failure a dialog left when no step took it. */
+  constructor(private readonly onError: (error: Error) => void) {}
+
+  /** The failure a dialog left for the next step, once. */
+  take(): Error | undefined {
+    const { pending } = this;
+    this.pending = undefined;
+    return pending;
+  }
+
+  /** Hands `onError` the failure no step took: the test's last step has no next one to fail. */
+  report(): void {
+    const pending = this.take();
+    if (pending !== undefined) this.onError(pending);
+  }
 
   /** Registers a handler (the newest wins) and returns its unsubscribe. */
   add(handler: DialogHandler): () => void {
@@ -48,24 +66,16 @@ export class DialogRouter {
     };
   }
 
-  /** The failure a dialog left for the next step, taken once. */
-  take(): Error | undefined {
-    const failure = this.failure;
-    this.failure = undefined;
-    return failure;
-  }
-
   /** Resolves once every handler running now has returned. */
   async settled(): Promise<void> {
     while (this.running.size > 0) await Promise.allSettled(this.running);
   }
 
-  /** Forgets every handler, failure, and running handler: a new attempt starts with none. */
-  reset(): void {
+  /** Forgets every handler: the handle closed, and nothing it still runs reports. */
+  close(): void {
     this.handlers = [];
-    this.failure = undefined;
-    this.running = new Set();
-    this.generation += 1;
+    this.pending = undefined;
+    this.closed = true;
   }
 
   /** Routes one dialog to the newest handler. */
@@ -77,9 +87,9 @@ export class DialogRouter {
 
   private async route(dialog: OpenedDialog): Promise<void> {
     const handler = this.handlers.at(-1)?.handler;
-    const { generation } = this;
+    // The first failure is the one to report: the page's later dialogs follow from it.
     const latch = (error: Error): void => {
-      if (this.generation === generation) this.failure ??= error;
+      if (!this.closed) this.pending ??= error;
     };
     if (handler === undefined) {
       latch(new EngineError('INVALID_STATE', `unhandled ${dialog.type} dialog: ${dialog.message}`, { retryable: false }));

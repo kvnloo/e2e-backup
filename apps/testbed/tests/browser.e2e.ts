@@ -2,12 +2,12 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
-test.describe('browser fixture', { platforms: ['web'], tags: ['browser'] }, () => {
+test.describe('context.browser', { platforms: ['web'], tags: ['browser'] }, () => {
   test.beforeEach(async ({ app }) => {
     await app.open('/browser');
   });
 
-  test('navigation verbs and the URL and title matchers', async ({ browser }) => {
+  test('navigation verbs and the URL and title matchers', async ({ context: { browser } }) => {
     await expect(browser).toHaveTitle('Browser');
 
     await browser.goto('/about');
@@ -22,7 +22,7 @@ test.describe('browser fixture', { platforms: ['web'], tags: ['browser'] }, () =
     await expect(browser).toHaveURL(/about$/);
   });
 
-  test('a negated matcher passes on the first read that sees the negation', async ({ screen, browser }) => {
+  test('a negated matcher passes on the first read that sees the negation', async ({ screen, context: { browser } }) => {
     // Each save hides the banner and renames the page for 900 ms, then puts both back.
     await browser.goto(
       content(`<title>Idle</title>
@@ -39,27 +39,27 @@ test.describe('browser fixture', { platforms: ['web'], tags: ['browser'] }, () =
     await expect(browser).toHaveTitle('Idle');
   });
 
-  test('reload runs the page again', async ({ screen, browser }) => {
+  test('reload runs the page again', async ({ screen, context: { browser } }) => {
     await expect(screen.getByLabel('Loads')).toHaveText('loads: 1');
     await browser.reload();
     await expect(screen.getByLabel('Loads')).toHaveText('loads: 2');
   });
 
-  test('an init script runs before the page reads it, from the next load on', async ({ screen, browser }) => {
+  test('an init script runs before the page reads it, from the next load on', async ({ screen, context: { browser } }) => {
     await expect(screen.getByLabel('Random')).toHaveText('random: unseeded');
     await browser.addInitScript((value) => { Math.random = () => value; }, 0.5);
     await browser.reload();
     await expect(screen.getByLabel('Random')).toHaveText('random: seeded');
   });
 
-  test('the viewport size is what the page measures', async ({ screen, browser }) => {
+  test('the viewport size is what the page measures', async ({ screen, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 700 });
     await expect(screen.getByLabel('Viewport')).toHaveText('500x700');
     await browser.setViewport({ width: 1024, height: 640 });
     await expect(screen.getByLabel('Viewport')).toHaveText('1024x640');
   });
 
-  test('cookies set from the test reach the page and read back', async ({ screen, browser }) => {
+  test('cookies set from the test reach the page and read back', async ({ screen, context: { browser } }) => {
     await expect(screen.getByLabel('Cookies')).toHaveText('no cookies');
 
     await browser.setCookies([{ name: 'theme', value: 'dark', url: await browser.url() }]);
@@ -69,7 +69,7 @@ test.describe('browser fixture', { platforms: ['web'], tags: ['browser'] }, () =
     expect(theme?.value).toBe('dark');
   });
 
-  test('cookies(url) returns only the cookies a request to the URL carries', async ({ app, browser }) => {
+  test('cookies(url) returns only the cookies a request to the URL carries', async ({ app, context: { browser } }) => {
     const { hostname } = new URL(app.baseUrl);
     await browser.setCookies([
       { name: 'everywhere', value: '1', url: app.baseUrl },
@@ -91,12 +91,12 @@ test.describe('browser fixture', { platforms: ['web'], tags: ['browser'] }, () =
   });
 });
 
-test('the browser names its engine and reports a version before any page opens', { platforms: ['web'], tags: ['browser'] }, async ({ browser }) => {
+test('the browser names its engine and reports a version before any page opens', { platforms: ['web'], tags: ['browser'] }, async ({ context: { browser } }) => {
   expect(['chromium', 'firefox', 'webkit']).toContain(browser.name);
   expect(browser.version).toMatch(/^\d+(\.\d+)*$/);
 });
 
-test('a test skips on the browsers it does not cover', { platforms: ['web'], tags: ['browser'] }, async ({ browser }) => {
+test('a test skips on the browsers it does not cover', { platforms: ['web'], tags: ['browser'] }, async ({ context: { browser } }) => {
   test.skip(browser.name !== 'chromium', 'covers Chromium only');
   expect(browser.name).toBe('chromium');
 });
@@ -105,17 +105,17 @@ test('a test skips on the browsers it does not cover', { platforms: ['web'], tag
 test.describe('browser identity in a serial group', { serial: true, platforms: ['web'], tags: ['browser'] }, () => {
   let first = '';
 
-  test('the first member reads the identity', ({ browser }) => {
+  test('the first member reads the identity', ({ context: { browser } }) => {
     expect(['chromium', 'firefox', 'webkit']).toContain(browser.name);
     first = browser.version;
   });
 
-  test('the second member reads the same browser', ({ browser }) => {
+  test('the second member reads the same browser', ({ context: { browser } }) => {
     expect(browser.version).toBe(first);
   });
 });
 
-test('offline fails the page\'s requests and navigations until the test goes back online', { platforms: ['web'], tags: ['browser'] }, async ({ app, screen, browser }) => {
+test('offline fails the page\'s requests and navigations until the test goes back online', { platforms: ['web'], tags: ['browser'] }, async ({ app, screen, context: { browser } }) => {
   await app.open('/browser');
   await expect(screen.getByLabel('Network')).toHaveText('online');
   await browser.setNetwork('offline');
@@ -131,7 +131,7 @@ test('offline fails the page\'s requests and navigations until the test goes bac
   await expect(screen.getByLabel('Ping')).toHaveText('answered');
 });
 
-test('emulated media reaches the page\'s own @media rules, from the first paint on', { platforms: ['web'], tags: ['browser'] }, async ({ app, screen, browser }) => {
+test('emulated media reaches the page\'s own @media rules, from the first paint on', { platforms: ['web'], tags: ['browser'] }, async ({ app, screen, context: { browser } }) => {
   await browser.emulateMedia({ colorScheme: 'dark' });
   await app.open('/browser');
   await expect(screen.getByLabel('Media')).toHaveText('dark, full motion');

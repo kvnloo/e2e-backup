@@ -5,7 +5,8 @@
  * one once the app opens another.
  */
 
-import { FIRST_SCREEN, type OperationContext } from '../engine/contract.ts';
+import { FIRST_SCREEN } from '../engine/contract.ts';
+import type { OperationContext } from '../engine/surface.ts';
 import type { TargetSession } from '../engine/surface.ts';
 
 /** A title longer than this is left out of the hint's `screens({ title })`: the matcher would not fit a line. */
@@ -22,7 +23,7 @@ export async function pinnedScreenHint(windows: TargetSession['windows'], screen
   if (screen !== FIRST_SCREEN || !windows.addressable) return '';
   let title: string;
   try {
-    const active = (await windows.list(operation())).find((each) => each.active);
+    const active = (await windows.list(operation())).find((each) => each.focused);
     if (active === undefined || active.first) return '';
     ({ title } = active);
   } catch {

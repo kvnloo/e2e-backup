@@ -1028,7 +1028,7 @@ test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }
 ब्राउज़र टेस्ट को नया कॉन्टेक्स्ट मिलता है, इसलिए वेब पर `app`, `screen`, और
 `browser` टेस्ट फ़िक्स्चर हैं। डिवाइस टेस्ट के बीच अपना स्टेट रखता है, इसलिए
 मोबाइल पर `app`, `screen`, और `device` वर्कर फ़िक्स्चर हैं। आपका अपना इंजन इसे
-[`isolation`](/reference/engine#fixture-isolation) से सेट करता है।
+[`isolation`](/reference/engine#lifecycle) से सेट करता है।
 
 `session` सिर्फ़ `test.setup` बॉडी को मिलता है। [`TestFixtures`](#testfixtures)
 हर कोर फ़िक्स्चर बताता है। बाकी हर फ़िक्स्चर [आपका अपना](#your-own-fixtures) होता

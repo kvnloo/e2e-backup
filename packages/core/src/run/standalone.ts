@@ -8,10 +8,10 @@
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { DebugTrace } from '../internal/debug.ts';
 import { classifyError, InfrastructureError, serializeError, type SerializedError } from '../internal/errors.ts';
-import { realmSlot } from '../internal/realm-slot.ts';
 import { uuidv7 } from '../internal/ids.ts';
 import { holdSecretRegistry } from '../secrets.ts';
 import { EngineSessions, type EngineSessionsOptions } from './engine-sessions.ts';
+import type { EngineSessionListeners } from '../engine/session.ts';
 import type { AppProcesses } from './managed-process.ts';
 import { outputLayout } from './output.ts';
 import type { ProcessPool } from './process-pool.ts';
@@ -25,9 +25,8 @@ import {
 export interface StandaloneHostOptions {
   readonly config: ResolvedConfig;
   readonly target: ResolvedTarget;
-  /** Set by a `launch()` host, for its engine; see `EnginePrepareInfo.hostId`. */
-  readonly hostId?: string | undefined;
   readonly headed: boolean;
+  /** The environment the target's app commands start with; an engine reads `process.env` itself. */
   readonly env: NodeJS.ProcessEnv;
   readonly signal: AbortSignal;
   readonly processes?: ProcessPool | undefined;
@@ -37,6 +36,8 @@ export interface StandaloneHostOptions {
    */
   readonly services?: Readonly<Record<string, unknown>> | undefined;
   readonly notice?: (target: string, message: string, level?: 'info' | 'warning') => void;
+  /** A program's own ears on each handle the worker opens; see `EngineSessionListeners`. */
+  readonly listeners?: EngineSessionListeners | undefined;
   readonly debug?: DebugTrace;
   /** See `EngineSessionsOptions.holdSecrets`. */
   readonly holdSecrets?: ((release: () => void) => void) | undefined;
@@ -49,20 +50,20 @@ export interface StandaloneHost<Extra = unknown> {
   close(): Promise<readonly SerializedError[]>;
 }
 
-/** What a kind of worker adds: who owns the engine, the secret registry, and what runs its sessions. */
+/**
+ * What a kind of worker adds: who holds the secret registry, and what runs
+ * its sessions. Any number of workers may share one engine instance: each
+ * drives its own worker scope (`Engine.start`).
+ */
 export interface WorkerPolicy<Sessions extends EngineSessions = EngineSessions, Extra = undefined> extends AttemptPolicy<Sessions, Extra> {
-  /** Whether the worker claims its engine instance against other hosts until a clean teardown. */
-  readonly claimsEngine: boolean;
   /** Whether the worker holds the process secret registry, which the test runner's `secrets` read. */
   readonly holdsRegistry: boolean;
   /**
-   * Whether `env` comes from another host's worker, so it already holds what
-   * that host's engine prepared, such as a provider's leased browsers. This
-   * worker's own preparation then wins on a clash; otherwise `env` does.
+   * Another worker whose engine worker scope this one opens its handles on
+   * (`EngineSessionsOptions.borrowed`): nothing is prepared or started for
+   * this one, and its teardown leaves the scope to its owner.
    */
-  readonly inheritsEnv?: boolean;
-  /** Whether the worker serves a live `e2e mcp` session, which its engine is told; see `EngineInitInfo.liveSession`. */
-  readonly liveSession?: boolean;
+  readonly borrows?: EngineSessions;
   /** The worker's engine sessions, given where its results go. */
   sessions(options: EngineSessionsOptions & { readonly artifactsRoot: string }): Sessions;
 }
@@ -78,45 +79,22 @@ type WorkerState<Extra> =
   | { readonly phase: 'live'; readonly attempt: StandaloneAttempt<Extra> }
   | { readonly phase: 'retired' };
 
-const engineOwners = realmSlot<WeakSet<object>>('e2e.standalone.engines.v1');
-
-function owners(): WeakSet<object> {
-  let set = engineOwners.get(globalThis);
-  if (set === undefined) {
-    set = new WeakSet<object>();
-    engineOwners.set(globalThis, set);
-  }
-  return set;
-}
-
-/** No host may drive an engine instance another host owns. */
-function refuseOwnedEngine(engine: object): void {
-  if (owners().has(engine)) throw new InfrastructureError('WORKER_PROTOCOL', 'the engine instance already belongs to an e2e host');
-}
-
-/** A hosted worker owns its engine from before prepare until its teardown settles cleanly. */
-function claimEngine(engine: object): () => void {
-  owners().add(engine);
-  return () => owners().delete(engine);
-}
-
 /**
  * An `@e2e-dev/core` host: a worker whose sessions publish no attempt to
  * `globalThis` and hold no process-wide secret registry, so any number of
- * hosts coexist in one process. It owns its engine instance. Its artifact
+ * hosts coexist in one process, on one engine instance or several. Its artifact
  * folders are named after `hostId`, never the target, whose name is the
  * platform an engine reports, and a platform can be a secret's value.
  */
 export function openCoreHost(options: StandaloneHostOptions & { readonly hostId: string }): Promise<StandaloneHost> {
   return openWorker(options, {
-    claimsEngine: true,
     holdsRegistry: false,
     sessions: (sessionOptions) => new EngineSessions(sessionOptions),
     identity: (_worker, attemptId) => ({ testId: `core:${attemptId}`, segments: ['core', `host-${options.hostId}-${attemptId}`] }),
   });
 }
 
-/** Prepares, starts app processes, and initializes one worker of the policy's kind. */
+/** Prepares, starts app processes, and starts one worker of the policy's kind. */
 export async function openWorker<Sessions extends EngineSessions, Extra>(
   options: StandaloneHostOptions,
   policy: WorkerPolicy<Sessions, Extra>,
@@ -131,8 +109,6 @@ export async function openWorker<Sessions extends EngineSessions, Extra>(
   const runId = uuidv7();
   const grade = validateEngine(target);
   for (const message of recordingNotices([{ target, pairs: [] }], new Map([[target.name, grade]]))) notice(target.name, message);
-  refuseOwnedEngine(target.engine);
-  const releaseEngine = policy.claimsEngine ? claimEngine(target.engine) : () => undefined;
   // A core host resolves its secrets against its own config alone: nothing reads the process registry.
   const releaseRegistry = policy.holdsRegistry ? holdSecretRegistry(config) : () => undefined;
   const engines = new PreparedEngines();
@@ -148,27 +124,23 @@ export async function openWorker<Sessions extends EngineSessions, Extra>(
   /** Releases every owner once, whichever of host close or a retiring attempt gets there first. */
   const teardown = (): Promise<void> => {
     tearingDown ??= (async () => {
-      // Attempt failures are the caller's to report; only teardown's own decide engine reuse.
-      const priorFailures = errors.length;
       try {
         await executor?.dispose();
         errors.push(...(executor?.collectedRunErrors().map((error) => error.error) ?? []));
       } catch (cause) { failure(cause); }
       try {
-        await engines.finish({ runId, hostId: options.hostId, env: options.env, timeoutMs: config.cleanupTimeout, notice, onFailure: failure });
+        await engines.dispose({ timeoutMs: config.cleanupTimeout, onFailure: failure });
       } catch (cause) { failure(cause); }
       try { await processes?.stop(failure); } catch (cause) { failure(cause); }
       try { sessionStore.cleanup(); } catch (cause) { failure(cause); }
       releaseRegistry();
-      // Failed worker teardown cannot prove this same engine is safe to reuse.
-      if (errors.length === priorFailures) releaseEngine();
     })();
     return tearingDown;
   };
   try {
-    const prepared = await engines.prepare(target, 1, {
-      runId, hostId: options.hostId, projectRoot: config.projectRoot, env: options.env, signal, headed: options.headed, notice,
-    });
+    const workers = policy.borrows === undefined
+      ? await engines.prepare(target, 1, { runId, projectRoot: config.projectRoot, signal, headed: options.headed, notice })
+      : undefined;
     const hooks: ProcessHooks = {
       ci: config.ci,
       env: options.env,
@@ -183,14 +155,16 @@ export async function openWorker<Sessions extends EngineSessions, Extra>(
       throw new InfrastructureError('CANCELLED', `opening a host on target "${target.name}" was cancelled`);
     }
 
+    const worker = workers?.[0];
     executor = policy.sessions({
-      config, target, runId, hostId: options.hostId, artifactsRoot: layout.results, sessionStore,
-      headed: options.headed, ...(policy.liveSession === true ? { liveSession: true } : {}), workerSlot: 0, env: policy.inheritsEnv === true ? { ...options.env, ...prepared?.env } : { ...prepared?.env, ...options.env },
+      config, target, runId, artifactsRoot: layout.results, sessionStore, headed: options.headed,
+      ...(worker === undefined ? {} : { worker }),
+      ...(policy.borrows === undefined ? {} : { borrowed: policy.borrows }),
       interruptSignal: signal, debug, services: options.services, holdSecrets: options.holdSecrets,
-      events: { onNotice: (message) => notice(target.name, message) },
+      events: { onNotice: (message) => notice(target.name, message), ...options.listeners },
     });
 
-    await executor.initEngineOnce();
+    await executor.startWorkerOnce();
 
     if (signal.aborted) {
       throw new InfrastructureError('CANCELLED', `opening a host on target "${target.name}" was cancelled`);

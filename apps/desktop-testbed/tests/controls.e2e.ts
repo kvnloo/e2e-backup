@@ -8,10 +8,10 @@ import { frontmost, TESTBED_APP } from './frontmost.ts';
  */
 const test = base.extend<{ controls: WindowScreen }>({
   controls: [
-    async ({ app, screen, context, desktop }, use) => {
+    async ({ app, screen, context }, use) => {
       await app.open();
-      // Through `desktop`, which makes the window active: `desktop.keyboard` and the window handles below act on the active one.
-      await desktop.waitForWindow(() => screen.getByRole('button', 'Controls…').tap());
+      // Through `context.desktop`, which makes the window active: `context.desktop.keyboard` and the window handles below act on the active one.
+      await context.desktop.waitForWindow(() => screen.getByRole('button', 'Controls…').tap());
       const [controls] = await context.screens({ title: 'Controls' });
       await use(controls!);
     },
@@ -26,23 +26,23 @@ const test = base.extend<{ controls: WindowScreen }>({
  * that is not in front.
  */
 test.describe('controls window', () => {
-  test('reads the window the trigger opened as the active one, and switches back by title', async ({ screen, desktop }) => {
-    const signIn = await desktop.window({ title: /^Sign/ });
-    const controls = await desktop.window({ title: 'Controls' });
-    expect(await desktop.windows()).toHaveLength(2);
+  test('reads the window the trigger opened as the active one, and switches back by title', async ({ screen, context }) => {
+    const signIn = await context.desktop.window({ title: /^Sign/ });
+    const controls = await context.desktop.window({ title: 'Controls' });
+    expect(await context.desktop.windows()).toHaveLength(2);
     expect([await controls.isActive(), await signIn.isActive(), await controls.isClosed()]).toEqual([true, false, false]);
     await signIn.activate();
     expect([await controls.isActive(), await signIn.isActive()]).toEqual([false, true]);
     await expect(screen.getByRole('button', 'Sign in')).toBeVisible();
-    const missing = await desktop.window({ title: 'Settings' }, { timeout: 500 }).then(
+    const missing = await context.desktop.window({ title: 'Settings' }, { timeout: 500 }).then(
       () => undefined,
       (cause: unknown) => cause,
     );
     expect(String(missing)).toMatch(/no window has the title "Settings"; open: /);
   });
 
-  test('closes the active window, and reads the focused one again', async ({ screen, desktop }) => {
-    const controls = await desktop.window({ title: 'Controls' });
+  test('closes the active window, and reads the focused one again', async ({ screen, context }) => {
+    const controls = await context.desktop.window({ title: 'Controls' });
     await controls.close();
     expect(await controls.isClosed()).toBe(true);
     const refused = await controls.activate().then(
@@ -51,14 +51,14 @@ test.describe('controls window', () => {
     );
     expect(refused).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringMatching(/the window has closed/) });
     await expect(screen.getByRole('button', 'Sign in')).toBeVisible();
-    expect(await (await desktop.window({ title: /^Sign/ })).isActive()).toBe(true);
-    expect(await desktop.windows()).toHaveLength(1);
+    expect(await (await context.desktop.window({ title: /^Sign/ })).isActive()).toBe(true);
+    expect(await context.desktop.windows()).toHaveLength(1);
   });
 
-  test('types into the focused field through the desktop keyboard', async ({ controls, desktop }) => {
+  test('types into the focused field through the desktop keyboard', async ({ controls, context }) => {
     const note = controls.getByRole('textbox', 'Note');
     await note.focus();
-    await desktop.keyboard.type('ada');
+    await context.desktop.keyboard.type('ada');
     await expect(note).toHaveValue('ada');
   });
 
@@ -138,7 +138,7 @@ test.describe('controls window', () => {
     await expect(controls.getByRole('textbox', 'Note')).toHaveValue('');
   });
 
-  test('stops typing when a key opens another window, so the rest of the text does not follow the keyboard there', async ({ controls, context, desktop }) => {
+  test('stops typing when a key opens another window, so the rest of the text does not follow the keyboard there', async ({ controls, context }) => {
     const opener = controls.getByRole('textbox', 'Opener');
     // The first character opens the Popup window and moves the keyboard into its field.
     const failure = await opener.pressSequentially('xyz').then(
@@ -147,12 +147,12 @@ test.describe('controls window', () => {
     );
     expect(String(failure)).toMatch(/typing stopped/);
     await expect(opener).toHaveValue('x');
-    await desktop.window({ title: 'Popup' });
+    await context.desktop.window({ title: 'Popup' });
     const [popup] = await context.screens({ title: 'Popup' });
     await expect(popup!.getByRole('textbox', 'Popup field')).toHaveValue('');
   });
 
-  test('stops typing when a key after a Tab opens another window', async ({ controls, context, desktop }) => {
+  test('stops typing when a key after a Tab opens another window', async ({ controls, context }) => {
     // The Tab takes the keyboard from the Note to the Opener, whose first character opens the Popup.
     const failure = await controls
       .getByRole('textbox', 'Note')
@@ -163,7 +163,7 @@ test.describe('controls window', () => {
       );
     expect(String(failure)).toMatch(/typing stopped/);
     await expect(controls.getByRole('textbox', 'Opener')).toHaveValue('x');
-    await desktop.window({ title: 'Popup' });
+    await context.desktop.window({ title: 'Popup' });
     const [popup] = await context.screens({ title: 'Popup' });
     await expect(popup!.getByRole('textbox', 'Popup field')).toHaveValue('');
   });

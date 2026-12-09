@@ -126,7 +126,7 @@ URL goes where it names, on any target.
 - The call runs in the runner's process, on the runner's network. An app the
   runner cannot reach, such as one inside a virtual machine the runner only
   drives a browser in, is out of reach for `request` too.
-- The web engine's `headers` and `basicAuth` options apply to the browser
+- The web engine's `headers` and the app's `basicAuth` apply to the browser
   only. Pass the same values in a call's `headers`.
 
 | Throws | When |

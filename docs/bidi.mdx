@@ -7,7 +7,7 @@ keywords: [WebDriver BiDi, Firefox, Chromium, cross-browser]
 `@e2e-dev/bidi` is a browser engine that drives Chromium or Firefox over
 [WebDriver BiDi](https://w3c.github.io/webdriver-bidi/), the W3C protocol
 both browsers speak. Tests use the same `agent`, `screen`, and `expect` APIs
-as on the [web engine](/web), and a `browser` fixture with the same names.
+as on the [web engine](/web), and a `context.browser` with the same names.
 Available from `@e2e-dev/bidi` 0.0.1.
 
 <Warning>
@@ -95,7 +95,7 @@ so it starts with no cookies, storage, or tabs from another test.
 import { test } from '@e2e-dev/bidi';
 import { expect } from 'e2e';
 
-test('signs in', async ({ app, browser, screen }) => {
+test('signs in', async ({ app, screen, context: { browser } }) => {
   await app.open('/sign-in');
   await screen.getByLabel('Email').fill('ada@example.test');
   await screen.getByRole('button', 'Sign in').tap();
@@ -107,12 +107,12 @@ test('signs in', async ({ app, browser, screen }) => {
 A test written for `@e2e-dev/web` runs here unchanged when it uses only the
 members below.
 
-## What the browser fixture covers
+## What the browser covers
 
 | Area | Members |
 | --- | --- |
 | Navigation | `goto`, `reload`, `back`, `forward`, `url`, `title`, `waitForURL` |
-| Page | `locator`, `frameLocator`, `evaluate` |
+| Page | `evaluate`, and `screen.locator` and `screen.frameLocator` on each screen |
 | Input | `keyboard.press`, `down`, `up`, `type`; `mouse.move`, `wheel`, `down`, `up` |
 | Cookies | `cookies`, `setCookies`, `clearCookies` |
 | Dialogs | `onDialog` |
@@ -128,8 +128,8 @@ See [Authentication](/authentication).
 
 - `browser.route()` and other network interception, `browser.clock`, video,
   and downloads
-- `app.permissions`, emulation (geolocation, locale, color scheme), and
-  hosted browser providers
+- `app.permissions`, `app.basicAuth`, emulation (geolocation, locale, color
+  scheme), and hosted browser providers
 - An HTML drag starts in the page: the drag events it fires aren't trusted,
   so an app that checks `event.isTrusted` on them ignores the drop
 
@@ -147,7 +147,7 @@ Chromium can see a different result there:
 
 <CardGroup cols={2}>
   <Card title="Web" icon="globe" href="/web">
-    The stable browser engine, with the full `browser` fixture.
+    The stable browser engine, with the full browser API.
   </Card>
   <Card title="Engines" icon="gears" href="/engines">
     How engines plug into e2e, and how to write one.

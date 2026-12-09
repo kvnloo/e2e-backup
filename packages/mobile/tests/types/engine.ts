@@ -1,15 +1,24 @@
 /** Compile-time assertions for the handle `mobile()` returns: named by this package, accepted wherever an engine handle is. */
 import type { EngineHandle, ViewportSize as CoreViewportSize } from '@e2e-dev/core/engine';
 import { mobile, test, type Device, type MobileEngine, type MobileFixtures, type ViewportSize } from '../../src/index.ts';
-import type { Device as EntryDevice, MobileEngine as EntryMobileEngine, RemoteKey, ViewportSize as EntryViewportSize } from '../../src/engine-entry.ts';
+import type {
+  Device as EntryDevice,
+  MobileContextMembers,
+  MobileEngine as EntryMobileEngine,
+  MobileHandle,
+  MobileWorkerData,
+  RemoteKey,
+  ViewportSize as EntryViewportSize,
+} from '../../src/engine-entry.ts';
 
 void (mobile({ platform: 'ios' }) satisfies MobileEngine);
-void (mobile({ platform: 'ios' }) satisfies EngineHandle<MobileFixtures>);
-declare const handle: EngineHandle<MobileFixtures>;
+void (mobile({ platform: 'ios' }) satisfies EngineHandle<MobileHandle, MobileWorkerData, string, MobileContextMembers>);
+// Accepted wherever any engine handle is, as `launch()` and a target's `engine` take one.
+void (mobile({ platform: 'ios' }) satisfies EngineHandle<MobileHandle, MobileWorkerData>);
+declare const handle: EngineHandle<MobileHandle, MobileWorkerData, string, MobileContextMembers>;
 void (handle satisfies MobileEngine);
 void (handle satisfies EntryMobileEngine);
 void (mobile({ platform: 'ios' }).platform satisfies 'ios' | undefined);
-void (mobile({ platform: 'android' }).isolation satisfies 'worker' | undefined);
 // @ts-expect-error an iOS handle isn't an Android one
 void (mobile({ platform: 'ios' }).platform satisfies 'android' | undefined);
 
@@ -18,7 +27,7 @@ declare const entryDevice: EntryDevice;
 declare const fixtures: MobileFixtures;
 void (device.viewport() satisfies Promise<ViewportSize>);
 void (entryDevice.viewport() satisfies Promise<ViewportSize>);
-void (fixtures.device.viewport() satisfies Promise<ViewportSize>);
+void (fixtures.context.device.viewport() satisfies Promise<ViewportSize>);
 
 type Exact<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 void (true satisfies Exact<ReturnType<Device['viewport']>, Promise<ViewportSize>>);
@@ -56,15 +65,17 @@ void (true satisfies Exact<Device['lock'], () => Promise<void>>);
 void (true satisfies Exact<Device['unlock'], () => Promise<void>>);
 void (true satisfies Exact<EntryDevice['lock'], () => Promise<void>>);
 void (true satisfies Exact<EntryDevice['unlock'], () => Promise<void>>);
-void (true satisfies Exact<MobileFixtures['device']['lock'], () => Promise<void>>);
+void (true satisfies Exact<MobileFixtures['context']['device']['lock'], () => Promise<void>>);
 // @ts-expect-error lock takes no duration, unlike Appium's lock(seconds): wait between lock() and unlock().
 void device.lock(5);
 
 void (fixtures.context.screen satisfies MobileFixtures['screen']);
-// @ts-expect-error a mobile target hosts one context per test, so its context has no create().
-void fixtures.context.create({ name: 'second' });
-test('a mobile context has no create()', async ({ context }) => {
-  await context.close();
-  // @ts-expect-error the context a test gets is the engine's.
-  await context.create({ name: 'second' });
+// A second context drives another free device of the target's pool.
+void (fixtures.context.create({ name: 'second' }) satisfies Promise<MobileFixtures['context']>);
+test('a mobile context reads its device off the context', async ({ context, screen }) => {
+  void (context.device satisfies Device);
+  void (screen satisfies MobileFixtures['screen']);
+  const second = await context.create({ name: 'second' });
+  void (second.device satisfies Device);
+  await second.close();
 });

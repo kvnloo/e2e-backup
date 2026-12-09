@@ -133,6 +133,7 @@ export function createAttemptArtifacts(options: {
       records.push(record);
       if (kind === 'screenshot') options.onScreenshot?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }) });
       if (registration?.recording === true) options.onRecording?.({ path: absolute, relativePath: canonical, ...(stepId === undefined ? {} : { stepId }), ...(startedAt === undefined ? {} : { startedAt }) });
+      if (registration?.missing === true) return id;
       const reportPath = path.posix.join(...options.segments, canonical);
       const ledger = kind === 'download' ? options.ledger?.() : undefined;
       pending.push(

@@ -371,10 +371,10 @@ describe('applyPostSteps', () => {
 });
 
 describe('frameSelectors', () => {
-  const inFrame = (selector: string): LocatorExpression => ({ kind: 'frame', selector, source: textbox });
+  const inFrame = (selector: string): LocatorExpression => ({ kind: 'custom', type: 'frame', value: selector, source: textbox });
 
   it('lists the frames along an expression, outermost first', () => {
-    expect(frameSelectors({ kind: 'frame', selector: '#outer', source: inFrame('#inner') })).toEqual(['#outer', '#inner']);
+    expect(frameSelectors({ kind: 'custom', type: 'frame', value: '#outer', source: inFrame('#inner') })).toEqual(['#outer', '#inner']);
     expect(frameSelectors({ kind: 'union', left: inFrame('#left'), right: inFrame('#left') })).toEqual(['#left']);
   });
 

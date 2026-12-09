@@ -1,6 +1,6 @@
 import { ConfigurationError, TestError } from './errors.ts';
 import { isPlainObject } from './options.ts';
-import type { LaunchArgumentValue, LaunchArgumentValues, ResolvedLaunchArguments } from '../types.ts';
+import type { LaunchArgumentValue, ResolvedLaunchArguments } from '../types.ts';
 
 /** What an old-style plist string may hold unquoted. `NSUserDefaults` reads a bare value that starts with `-` as the next argument's name. */
 const PLIST_UNQUOTED = /^[A-Za-z0-9_$/:.][A-Za-z0-9_$/:.-]*$/;
@@ -61,14 +61,6 @@ export function checkLaunchArguments(label: string, declared: unknown, code: 'IN
     entries.push([name, value]);
   }
   return Object.fromEntries(entries);
-}
-
-export function engineLaunchArguments(launchArguments: ResolvedLaunchArguments | undefined): {
-  readonly launchArguments?: readonly string[];
-  readonly launchArgumentValues?: LaunchArgumentValues;
-} {
-  if (launchArguments === undefined) return {};
-  return Array.isArray(launchArguments) ? { launchArguments } : { launchArgumentValues: launchArguments as LaunchArgumentValues };
 }
 
 /**

@@ -3,13 +3,11 @@
   "version": "0.1.0",
   "spiVersion": 1,
   "methods": [
-    "engine/viewportIntersection",
+    "engine/measureViewportIntersection",
     "screens/list"
   ],
-  "fileApps": "yes",
-  "fullPageScreenshots": "yes",
-  "actions": [
-    "scrollTo",
-    "scrollToEdge"
-  ]
+  "fileApps": true,
+  "actions": {
+    "kinds": ["scrollTo", "scrollToEdge"]
+  }
 }

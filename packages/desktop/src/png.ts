@@ -103,6 +103,15 @@ function opaqueBox(image: Rgba): { x: number; y: number; width: number; height: 
   return alphaBoundsSync(image, { minAlpha: 255 }) ?? undefined;
 }
 
+/** The part of an image inside `box`, in image pixels, widened to whole pixels; undefined when none of the box is on the image. */
+export function cropTo(image: Rgba, box: Rect): Rgba | undefined {
+  const x0 = Math.max(0, Math.floor(box.x));
+  const y0 = Math.max(0, Math.floor(box.y));
+  const x1 = Math.min(image.width, Math.ceil(box.x + box.width));
+  const y1 = Math.min(image.height, Math.ceil(box.y + box.height));
+  return x1 <= x0 || y1 <= y0 ? undefined : crop(image, { x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+}
+
 function crop(image: Rgba, box: { x: number; y: number; width: number; height: number }): Rgba {
   const data = new Uint8Array(box.width * box.height * 4);
   for (let row = 0; row < box.height; row += 1) {

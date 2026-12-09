@@ -11,6 +11,7 @@
 import { compileTextMatcher } from '../internal/text.ts';
 import {
   EngineError,
+  type CustomLocatorExpression,
   type LocatorExpression,
   type SemanticNode,
   type SemanticQuery,
@@ -18,12 +19,19 @@ import {
 
 export interface ResolveExpressionOptions {
   /**
-   * Answers a `selector` expression: the nodes the platform-native selector
-   * addresses among `candidates`, in document order. Without it a selector
-   * is `UNSUPPORTED_CAPABILITY`, since a semantic tree has no selector
-   * language of its own.
+   * Answers a `custom` expression, the engine's own kind of node (a
+   * platform selector, say): the nodes it addresses among `candidates`, in
+   * document order. `candidates` are the descendants of what the node's
+   * `scope` matches, or the whole range without one; `resolve` resolves
+   * another expression (the node's `source`, say) over the same range.
+   * Without it a custom node is `UNSUPPORTED_CAPABILITY`, since a semantic
+   * tree knows no engine's own kinds.
    */
-  readonly selector?: (selector: string, candidates: readonly SemanticNode[]) => readonly SemanticNode[];
+  readonly custom?: (
+    expression: CustomLocatorExpression,
+    candidates: readonly SemanticNode[],
+    resolve: (expression: LocatorExpression) => readonly SemanticNode[],
+  ) => readonly SemanticNode[];
   /**
    * What a `text` query reads. `'nameOrText'`, the default, matches what a
    * node shows (`shownText`): its text, or its name when it has no text of its
@@ -68,12 +76,12 @@ export function shownText(node: Pick<SemanticNode, 'name' | 'text'>): string | u
  * since a container echoing a descendant's text is not a second match;
  * `placeholder`, `displayValue`, and `testId` compare their one field.
  * `visible` drops hidden nodes from any kind. `scope`, on a query or a
- * selector, searches strict descendants of the scope's matches; `filter`
+ * custom node, searches strict descendants of the scope's matches; `filter`
  * keeps a match whose own or descendants' name, text, or value matches
  * `hasText`, so it also keeps a node a `text` query skips (one that shows
  * other text under that name), and whose descendants answer `has`; `index`
- * picks `first`, `last`, or a position.
- * `frame` is `FRAME_NOT_FOUND`: a semantic tree has no nested documents.
+ * picks `first`, `last`, or a position. A `custom` node goes to the
+ * `custom` option, and is `UNSUPPORTED_CAPABILITY` without one.
  */
 export function resolveExpression(
   expression: LocatorExpression,
@@ -82,49 +90,6 @@ export function resolveExpression(
 ): SemanticNode[] {
   const tree = indexTree(nodes);
   return resolve(expression, { start: 0, end: tree.all.length }, tree, options);
-}
-
-/**
- * The platform-native selectors a `selector` expression anywhere in
- * `expression` names, each once, in the order `resolveExpression` meets them.
- * The `selector` option answers synchronously, so an engine whose selector
- * language sits across a protocol (a browser's DevTools, a device daemon)
- * queries these first and answers from what it read. A `frame` expression's
- * selector is not among them: `resolveExpression` refuses a frame.
- */
-export function expressionSelectors(expression: LocatorExpression): readonly string[] {
-  const found = new Set<string>();
-  const walk = (node: LocatorExpression): void => {
-    switch (node.kind) {
-      case 'selector':
-        // `resolveExpression` resolves the scope before it asks for the selector.
-        if (node.scope !== undefined) walk(node.scope);
-        found.add(node.selector);
-        return;
-      case 'query':
-        if (node.scope !== undefined) walk(node.scope);
-        return;
-      case 'filter':
-        walk(node.source);
-        if (node.has !== undefined) walk(node.has);
-        if (node.hasNot !== undefined) walk(node.hasNot);
-        return;
-      case 'index':
-        walk(node.source);
-        return;
-      case 'frame':
-        return;
-      case 'union':
-        walk(node.left);
-        walk(node.right);
-        return;
-      default:
-        // A new expression kind must say whether it holds selectors: silence would answer from an empty set.
-        node satisfies never;
-    }
-  };
-  walk(expression);
-  return [...found];
 }
 
 /**
@@ -217,11 +182,11 @@ function resolve(
       const picked = source[position];
       return picked === undefined ? [] : [picked];
     }
-    case 'selector': {
-      if (options.selector === undefined) {
+    case 'custom': {
+      if (options.custom === undefined) {
         throw new EngineError(
           'UNSUPPORTED_CAPABILITY',
-          `selector ${JSON.stringify(expression.selector)} needs a platform selector language, and this surface has none`,
+          `a custom locator of type ${JSON.stringify(expression.type)} needs the engine that made it, and this surface resolves none`,
           { retryable: false },
         );
       }
@@ -229,15 +194,15 @@ function resolve(
         expression.scope === undefined
           ? [within]
           : descendantRanges(resolve(expression.scope, within, tree, options), within, tree);
-      // One call over every candidate, even none, so the hook still parses the selector.
-      return [...options.selector(expression.selector, ranges.flatMap(({ start, end }) => tree.all.slice(start, end)))];
+      // One call over every candidate, even none, so the hook still reads the node.
+      return [
+        ...options.custom(
+          expression,
+          ranges.flatMap(({ start, end }) => tree.all.slice(start, end)),
+          (inner) => resolve(inner, within, tree, options),
+        ),
+      ];
     }
-    case 'frame':
-      throw new EngineError(
-        'FRAME_NOT_FOUND',
-        `no nested document matches ${JSON.stringify(expression.selector)}: this surface has none to scope a query into`,
-        { retryable: false },
-      );
   }
 }
 

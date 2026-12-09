@@ -1,12 +1,12 @@
 /**
  * The tab one engine call reads or acts on: the tab shown when the call names
- * no screen, else the tab it names (`OperationContext.screen`), which stays
+ * no screen, else the tab it names (`EngineCall.screen`), which stays
  * in the background. References, observation turns, and freshness are the
  * tab's own, so calls on two tabs interleave without superseding each other.
  */
 
 import type { Page } from 'playwright-core';
-import { EngineError, raceAbort, type OperationContext } from '@e2e-dev/core/engine';
+import { EngineError, raceAbort, type EngineCall } from '@e2e-dev/core/engine';
 import type { AttemptSession, AttemptTab } from './attempt-session.ts';
 import { connectionAbort } from './operation-budget.ts';
 import type { RefRegistry } from './refs.ts';
@@ -81,7 +81,7 @@ export class TabTarget {
    * one superseding a capture still in flight. Another tab's observations
    * are not waited for. Time spent waiting comes out of the operation's.
    */
-  async observeInTurn<T>(operation: OperationContext, capture: (operation: OperationContext) => Promise<T>): Promise<T> {
+  async observeInTurn<T>(operation: EngineCall, capture: (operation: EngineCall) => Promise<T>): Promise<T> {
     const queued = Date.now();
     const before = this.tab.observing;
     let finished!: () => void;

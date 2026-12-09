@@ -64,9 +64,10 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * emulator serial (`emulator-5554`), or a connected phone by name, by its
    * UDID on iOS or its adb serial on Android, the id
    * `agent-device devices --platform <platform>` lists it under. A list
-   * is a pool: the engine declares one worker per entry and worker slot `n`
-   * drives the `n`th, so `workers` at or above the pool size runs the target's
-   * files across every device at once. Omitted, the pool is every booted device
+   * is a pool: `prepare` hands the run at most one worker per entry, so
+   * `workers` at or above the pool size runs the target's files across every
+   * device at once. `E2E_DEVICE` in the environment (`e2e run --device`)
+   * names one local device in place of this option. Omitted, the pool is every booted device
    * of the platform at `prepare` that no other agent-device session holds, as
    * many as the run has slots. A paired iPhone or iPad that is reachable (USB or network) counts as booted and
    * joins the pool. With none booted, agent-device boots a shut-down one: on
@@ -86,11 +87,13 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    */
   readonly device?: string | readonly string[] | DeviceProvider | undefined;
   /**
-   * agent-device session name, before the worker slot: slot `n` drives its
-   * device under `<session>-<n>`, `e2e-<target name>-<n>` by default. One run
-   * per session at a time: concurrent runs on the same session interleave
-   * taps. Without this option a `launch()` host
-   * drives `e2e-<target name>-<host token>-<n>`, a session of its own.
+   * agent-device session name for the first device a run drives; each
+   * further device drives `<session>-<n>`. By default each device is driven
+   * under `e2e-<device id>` (a leased one under `e2e-lease-<lease id>`), so a
+   * run resumes the session the last one left warm on that device. A lock
+   * under the OS temp directory keeps two runs, or a `launch()` inside a
+   * test, from driving one device at once: the later one takes the next
+   * free device.
    */
   readonly session?: string | undefined;
   /**

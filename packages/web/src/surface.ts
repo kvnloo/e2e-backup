@@ -1,45 +1,36 @@
 /**
- * The Playwright surface: one browser per worker, one browser context per
- * attempt, and the page every engine member delegates to. This is the closure
- * state behind `web()`; the engine hooks in `engine.ts` and the `browser`
- * fixture in `browser.ts` are thin delegates onto it. Action dispatch lives in
- * `actions.ts` and tree capture in `observation.ts`. `AttemptSession` owns
- * the attempt's live binding, recovery, references, and recordings.
+ * One open handle of the web engine: a browser context of its own, on the
+ * worker's shared browser or a persistent remote context, its tabs, and the
+ * page every engine operation and extension member delegates to. Action
+ * dispatch lives in `actions.ts` and tree capture in `observation.ts`.
+ * `AttemptSession` owns the handle's live binding, recovery, references, and
+ * recordings; `WebWorker` owns the browser and the provider's leases.
  */
 
-import { mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import type { Browser, BrowserContext, ElementHandle, Frame, FrameLocator, Locator, Page, Request, Route } from 'playwright-core';
+import type { BrowserContext, ElementHandle, Frame, FrameLocator, Locator, Page, Request, Route } from 'playwright-core';
 import {
-  ConfigurationError,
   Deadline,
   EngineError,
-  obj,
-  raceAbort,
   TestError,
-  withinCleanupBudget,
-  type EngineAppInfo,
-  type EngineAttemptContext,
-  type EngineCleanupContext,
-  type EngineDoctorCheck,
-  type EngineDoctorInfo,
-  type EngineInitInfo,
-  type EngineObserveOptions,
-  type EngineScreenshotOptions,
-  type EnginePrepareInfo,
-  type EnginePrepareResult,
-  type EngineFinishInfo,
-  type EngineSnapshot,
-  type EngineState,
-  type LocatorAction,
-  type LocatorExpression,
-  type NodeRef,
   type ComputedStyleProperty,
   type ComputedStyleValues,
   validateComputedStyleProperties,
-  type OperationContext,
+  type EngineCall,
+  type EngineDisposeOptions,
+  type EngineEvent,
+  type EngineObserveOptions,
+  type EngineOpenOptions,
+  type EngineScreenshotOptions,
+  type EngineSnapshot,
+  type EngineStorageData,
+  type LocatorAction,
+  type LocatorExpression,
+  type NodeRef,
   type PointerAction,
-  type Secret,
   type SemanticNode,
   type VideoSegment,
   type ViewportIntersection,
@@ -48,18 +39,14 @@ import {
 } from '@e2e-dev/core/engine';
 import { matchesText } from '@e2e-dev/core/engine';
 import { classifyActionError, classifyInputError, dispatchLocatorAction, dispatchPointerAction } from './actions.ts';
-import { BrowserConnection, connectCdp, defaultChromiumSandbox, isBrowserName, type BrowserLaunchOptions, type BrowserName } from './browser-connection.ts';
+import { isBrowserName, type BrowserName } from './browser-connection.ts';
 import { grantedPermissions, grantPermissions } from './permissions.ts';
 import { pressCharacter, pressCharacterOn, requireCharacterPress } from './press-character.ts';
 import { AttemptSession, type AttemptTab, type StorageState } from './attempt-session.ts';
-import type { CdpEndpointResolver } from './cdp-recovery.ts';
-import { webmcpLaunch } from './webmcp.ts';
-import { LeasedBrowsers, type BrowserProvider, type LeaseDownloads } from './provider.ts';
+import type { BrowserLease, LeaseDownloads } from './provider.ts';
 import { installAppLog } from './app-log.ts';
-import { TraceFeed } from './trace-feed.ts';
+import { environmentFacts, TraceFeed } from './trace-feed.ts';
 import { DialogRouter } from './dialogs.ts';
-import { missingLibrariesMessage } from './host-libraries.ts';
-import { browserCheck, ensureBrowsersInstalled, missingBrowserLibraries } from './install.ts';
 import { applyPostSteps, frameSelectors, projectExpression } from './locators.ts';
 import { ROOT_NODE_ID } from './observation.ts';
 import { captureObservation } from './observation-capture.ts';
@@ -73,17 +60,15 @@ import { connectionAbort, withOperationDeadline, type OperationBound } from './o
 import { CLOSED_SHADOW_ROOTS_KEY } from './closed-shadow.ts';
 import { installReaderScripts } from './document-scripts.ts';
 import { scrollToEdge } from './scroll-to.ts';
-import { ConfiguredInitScripts, type WebInitScript } from './init-scripts.ts';
 import type { WebMedia } from './media.ts';
 import { applyClockCall, readClockNow, type ClockCall } from './clock.ts';
 import { locatedNode, readSemanticsFunction, SECURE_FIELD_SELECTOR, type LocatedFrame, type RawNodeData } from '@e2e-dev/dom';
 import { readSelector, takeReadsFunction } from './read-selector.ts';
-import { credentialOrigins, httpCredentials, installConfiguredHeaders, lowercaseNames, configuredHeadersFor } from './protected-app.ts';
+import { httpCredentials, installConfiguredHeaders, configuredHeadersFor } from './protected-app.ts';
 import { RefRegistry } from './refs.ts';
 import { NO_PAGE_OPEN, type OpenPage, type TabTarget } from './tab-target.ts';
+import type { WebWorker } from './worker.ts';
 import {
-  cancelled,
-  DEFAULT_VIEWPORT,
   dispatchedInput,
   ErrorLatch,
   invalidState,
@@ -93,19 +78,18 @@ import {
   message,
   navigationStaleOr,
   performViewportSwipe,
-  sanitizeFilename,
   pageScriptFailure,
   staleOr,
   translatePwError,
 } from './support.ts';
 
-/** Browser launch budget when the harness init budget is not otherwise expressed. */
-const BROWSER_LAUNCH_TIMEOUT_MS = 60_000;
-
 const STATE_FORMAT = 'playwright-storage-state';
 
 /** Default budget Playwright applies to context operations that carry no explicit timeout. */
 const CONTEXT_DEFAULT_TIMEOUT_MS = 30_000;
+
+/** The most a handle that failed to open waits to close what it opened. */
+const OPEN_CLEANUP_MS = 30_000;
 
 /** One navigation in flight: the page it navigates, once its tab resolved, and the document request a test route aborted during it. */
 interface NavigationWatch {
@@ -131,516 +115,112 @@ function isStorageState(data: unknown): data is StorageState {
   );
 }
 
-/**
- * Attach to a remote browser over CDP instead of launching a local one. The
- * seam a hosted-browser engine plugs into: a per-run cloud session (its
- * endpoint provisioned only once the run starts) resolves through
- * `cdpEndpoint` at `init`, and again at an attempt start after a disconnect.
- * Supplying `reconnectEndpoint` opts into a persistent context instead.
- * CDP attach is chromium-only.
- */
-export interface WebConnectOptions {
-  /**
-   * Resolves the CDP endpoint (a `ws://`/`wss://` or `http://` DevTools URL)
-   * to attach to. Async because a hosted endpoint is not known at config load;
-   * called once per worker in `init`, and again at the start of any attempt
-   * that finds the session dropped, so a fresh per-run URL reconnects cleanly.
-   * With `reconnectEndpoint`, init defers provisioning and every attempt
-   * calls this resolver for a fresh, dedicated browser instead.
-   * `signal` aborts when the init or attempt that needs the browser is
-   * cancelled or exceeds its budget: a resolver that provisions a session
-   * should stop and release it, since a browser that arrives late is detached.
-   */
-  readonly cdpEndpoint: CdpEndpointResolver;
-  /**
-   * Opts into a dedicated persistent remote context. `cdpEndpoint` provisions
-   * a fresh browser at each attempt start; this resolver reconnects to that
-   * same browser after a transport drop. Called once before the next
-   * operation, within its budget. The original browser and page must survive.
-   * Dispatched operations are never retried. The host owns browser cleanup.
-   * Context replacement, headers, basicAuth, userAgent, locale, timezoneId, and deviceScaleFactor are unavailable in this mode.
-   */
-  readonly reconnectEndpoint?: CdpEndpointResolver;
-}
-
-/** HTTP basic authentication the browser answers a `401` challenge from the app's origin with. */
-export interface WebBasicAuth {
-  /** The user name; `:` is not allowed in one (RFC 7617). */
-  readonly username: string;
-  /**
-   * The password, or `secrets.get(name)` for one in `config.secrets`: resolved
-   * when each attempt starts and redacted from reports, logs, and observations
-   * like any configured secret.
-   */
-  readonly password: string | Secret;
-}
-
-/** The engine's screencast of the page: the frame size and the JPEG quality of the frames it encodes. */
-export interface WebScreencastOptions {
-  /** Frame size in pixels; default the viewport's, or the window's under `viewport: null`. A smaller size makes a smaller file. */
-  readonly size?: ViewportSize;
-  /** JPEG quality of each captured frame, 0 through 100; Playwright's default when unset. */
-  readonly quality?: number;
-}
-
-/** One entry of an attempt's document setup: an init script, or a clock call. */
+/** One entry of a handle's document setup: an init script, or a clock call. */
 type DocumentSetup = { readonly script: string } | { readonly clock: ClockCall };
-
-/**
- * Options of the browser engine: how it drives the app. The app itself
- * (its `url`, `environment`, `identity`, and the command that starts it) is
- * the target's `app`.
- */
-export interface WebOptions {
-  /**
-   * Browser to launch, `chromium` by default. A `BrowserProvider` leases
-   * hosted browsers instead: one per worker slot at `prepare`, or one per
-   * attempt, each attached to over CDP and released when its scope ends. A
-   * provider implies chromium and excludes `connect`.
-   */
-  readonly browser?: BrowserName | BrowserProvider;
-  /**
-   * Whether a locally launched Chromium runs with its OS sandbox on; default
-   * `true` on macOS and Windows, `false` on Linux.
-   */
-  readonly chromiumSandbox?: boolean;
-  /**
-   * Initial viewport of every attempt's page; default 1280 by 720. `null`
-   * emulates no size: the page fills the browser window, whatever size the
-   * window has (a hosted browser's live view, a headed run), and
-   * `browser.setViewport` still fixes one for the rest of the attempt.
-   */
-  readonly viewport?: ViewportSize | null;
-  /**
-   * Device pixels per CSS pixel on every attempt's page, as
-   * `window.devicePixelRatio` reads it; default 1. At 2 the page renders as
-   * on a high-density display, and every saved screenshot
-   * (`app.screenshot()`, a failure's, an `agent.assert`'s) is twice the
-   * viewport's size on each side. The factor does not change the image the
-   * model reads or the one `toHaveScreenshot` compares. It needs a viewport
-   * size, so `viewport: null` refuses it, and a persistent context
-   * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`)
-   * refuses it.
-   */
-  readonly deviceScaleFactor?: number;
-  /**
-   * How the engine's own screencast records an attempt that records video.
-   * A browser provider that records (`BrowserProvider.record`) records in
-   * its place, and ignores these. Which attempts record is the config's
-   * `video`, not an engine option.
-   */
-  readonly screencast?: WebScreencastOptions;
-  /**
-   * Attach to a remote browser over CDP instead of launching locally. Requires
-   * the chromium browser (the default). Wired by a hosted-browser engine.
-   */
-  readonly connect?: WebConnectOptions;
-  /**
-   * HTTP headers added to every request the browser starts at the app's
-   * origin (`app.url`'s scheme, host, and port) or one in
-   * `credentialOrigins`: a preview-protection bypass token, a tunnel's
-   * interstitial skip. A request that starts at any other origin (another
-   * port on the same host, a sibling subdomain, a CDN) goes without them.
-   * Playwright keeps a request's headers through its redirects, so a
-   * redirect from the app to an identity provider carries them there.
-   * Names are case-insensitive; a header the page already
-   * sends under the same name is replaced. Applies to every path onto the
-   * page, deterministic and agent-driven alike. Injecting headers routes
-   * every request of the attempt, which turns the browser's HTTP cache off
-   * and blocks service workers (a worker's requests bypass routing, so a
-   * page it controlled would reach the gate bare).
-   */
-  readonly headers?: Readonly<Record<string, string>>;
-  /**
-   * HTTP basic authentication for a staging app behind a browser challenge.
-   * The browser answers a `401` from the app's origin, or one in
-   * `credentialOrigins`, with these credentials, and no other. WebKit cannot
-   * scope a credential to an origin on its scheme's default port or with an
-   * IPv6 host, so when one of those origins is such an origin, WebKit
-   * answers every origin's challenge. Applies to every path onto the page.
-   */
-  readonly basicAuth?: WebBasicAuth;
-  /**
-   * More origins that receive `headers` and `basicAuth`, beyond the app's
-   * own: an API host or a redirect target behind the same gate. Exact
-   * origins, such as `https://api.example.com`; requires `headers` or
-   * `basicAuth`.
-   */
-  readonly credentialOrigins?: readonly string[];
-  /**
-   * The attribute that carries an element's test id: what the `testId` query
-   * (`screen.getByTestId`) resolves and what `SemanticNode.testId` reports.
-   * Defaults to `data-testid`.
-   */
-  readonly testIdAttribute?: string;
-  /**
-   * The `User-Agent` every attempt's context sends and `navigator.userAgent`
-   * reports, as Playwright's own `userAgent` context option sets it: for an
-   * app that switches into a test mode on a marker in the agent string.
-   * Defaults to the browser's own. A `user-agent` entry in `headers` beside
-   * it is `INVALID_CONFIG`, and so is a persistent context
-   * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`).
-   */
-  readonly userAgent?: string;
-  /**
-   * The locale every attempt's context runs in, a BCP 47 tag such as
-   * `de-DE`, as Playwright's own `locale` context option sets it: what
-   * `navigator.language`, `Intl` formatting, and the `Accept-Language` header
-   * report. Defaults to the browser's own. An `accept-language` entry in
-   * `headers` beside it is `INVALID_CONFIG`, and so is a persistent context
-   * (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`).
-   */
-  readonly locale?: string;
-  /**
-   * The IANA time zone every attempt's context runs in, such as
-   * `Europe/Berlin`, as Playwright's own `timezoneId` context option sets it:
-   * what `Date` and `Intl` resolve local time against. Defaults to the
-   * machine's. A persistent context (`connect.reconnectEndpoint`, or a
-   * provider with `scope: 'attempt'`) is `INVALID_CONFIG`.
-   */
-  readonly timezoneId?: string;
-  /**
-   * The `prefers-color-scheme` every page reports from its first paint, to
-   * its `@media` rules and to `matchMedia`, as Playwright's own
-   * `colorScheme` context option sets it. Defaults to the browser's own.
-   * `browser.emulateMedia` changes it for the rest of one attempt.
-   */
-  readonly colorScheme?: WebMedia['colorScheme'];
-  /**
-   * The `prefers-reduced-motion` every page reports from its first paint, as
-   * Playwright's own `reducedMotion` context option sets it: `'reduce'`
-   * lets an app's own rule turn its animations off, so none races an
-   * assertion. Defaults to the browser's own. `browser.emulateMedia`
-   * changes it for the rest of one attempt.
-   */
-  readonly reducedMotion?: WebMedia['reducedMotion'];
-  /**
-   * Scripts every document runs before the page's own, in every tab and
-   * frame: JavaScript source, a `{ path }` relative to the project root, or a
-   * function, which cannot close over test variables.
-   */
-  readonly initScripts?: readonly WebInitScript[];
-  /**
-   * Launches the browser with WebMCP, the experimental browser API a page
-   * registers tools through (`document.modelContext`, `navigator.modelContext`
-   * on Firefox), so `browser.webmcp` can list and call them. Off by default:
-   * with it the page sees an API most browsers do not have yet. Chromium and
-   * Firefox, and only for a browser the engine launches; one reached through
-   * `connect` or a provider has to be started with `--enable-features=WebMCP`
-   * itself.
-   */
-  readonly webmcp?: boolean;
-}
-
-/** The test-id attribute when the options name none. */
-const DEFAULT_TEST_ID_ATTRIBUTE = 'data-testid';
 
 export class PlaywrightSurface {
   /**
    * Errors raised where nobody awaits them (dialog routing, route handlers)
-   * wait here and fail the next step that enters the surface.
+   * wait here, reach `onError`, and fail the next step that enters the handle.
    */
-  latch = new ErrorLatch();
-  dialogs = new DialogRouter(this.latch);
-
-  private readonly browserName: BrowserName;
-  private readonly connection: BrowserConnection;
-  private readonly chromiumSandbox: boolean;
-  /** What the options add to the launch of the browser the engine launches. */
-  private readonly launch: BrowserLaunchOptions;
-  private readonly connect: WebConnectOptions | undefined;
-  /** The provider's browsers, when `browser` names one; the runner and worker halves of the lease bookkeeping. */
-  private readonly leases: LeasedBrowsers | undefined;
+  readonly latch: ErrorLatch;
+  readonly dialogs: DialogRouter;
+  readonly browserName: BrowserName;
+  readonly testIdAttribute: string;
+  /** Opaque id the provider's per-handle lease and recording are named by. */
+  private readonly attemptId = randomUUID();
   private session: AttemptSession | undefined;
-  /** Set by `init`: a handle no target runs on never gets there. */
-  private started = false;
-  private readonly usedContexts = new Set<string>();
-  private readonly viewport: ViewportSize | null;
-  private readonly deviceScaleFactor: number | undefined;
-  private readonly screencast: WebScreencastOptions;
-  /** Injected request headers, names lowercased so they replace the browser's own of the same name. */
-  private readonly headers: Readonly<Record<string, string>> | undefined;
-  private readonly credentialOrigins: readonly string[] | undefined;
-  /** Where `headers` and `basicAuth` go: the app's origin and each of `credentialOrigins`, set at `init`. */
-  private credentialScope: ReadonlySet<string> = new Set();
-  private readonly basicAuth: WebBasicAuth | undefined;
-  private readonly testIdAttribute: string;
-  private readonly userAgent: string | undefined;
-  private readonly locale: string | undefined;
-  private readonly timezoneId: string | undefined;
-  /** The configured media features, which every attempt starts from. */
-  private readonly media: WebMedia;
-  private readonly configuredInitScripts: ConfiguredInitScripts;
+  /** The browser a provider leased for this handle alone, released when it closes. */
+  private lease: BrowserLease | undefined;
+  private disposed = false;
   /**
-   * What every document of the attempt runs before the page's own scripts,
+   * What every document of the handle runs before the page's own scripts,
    * in the order it was added: the configured init scripts, then the test's
-   * init scripts and successful clock calls. Each context the attempt opens
+   * init scripts and successful clock calls. Each context the handle opens
    * applies it, so a replacement context gives its documents the same order.
    */
-  private documentSetup: DocumentSetup[] = [];
-  /** Whether the attempt called `browser.clock`, even a call that failed after Playwright installed it. */
-  private clockState = { used: false };
-  private app: EngineAppInfo = {};
-  private projectRoot = '';
-  private headed = false;
-  private artifactsDir = '';
+  private readonly documentSetup: DocumentSetup[];
+  /** Whether the handle called `browser.clock`, even a call that failed after Playwright installed it. */
+  private readonly clockState = { used: false };
   /**
    * One entry per navigation the engine has in flight: the app log leaves
    * the tab's navigation to the step that started it, and the entry is set
    * to the URL of a document request a test route aborted during it.
    */
   private readonly navigations = new Set<NavigationWatch>();
-  /** What the attempt tells its trace beside the app log; absent between attempts. */
-  private trace: TraceFeed | undefined;
-  private artifactCounter = 0;
+  /** What the handle tells its trace beside the app log; absent when it is not traced. */
+  private readonly trace: TraceFeed | undefined;
   /**
-   * Attempt-scoped network routes. Registered on the
-   * context, not a page, so they cover every page the attempt opens - the
-   * first navigation included - and re-applied to each context the attempt
-   * replaces on `reset` or session restore.
+   * The handle's network routes. Registered on the context, not a page, so
+   * they cover every page the handle opens (the first navigation included)
+   * and re-applied to each context it replaces on `reset` or a storage set.
    */
-  private routes: StoredRoute[] = [];
+  private readonly routes: StoredRoute[] = [];
+  /** Reports one event to the harness; a listener that throws is ignored. */
+  readonly emit: (event: EngineEvent) => void;
 
-  /**
-   * `host` is the surface whose browser this one borrows, for a second
-   * context of one test (`Engine.sibling`): its attempts are browser
-   * contexts on the host's browser, which the host alone launches, leases,
-   * and closes.
-   */
-  constructor(options: WebOptions, private readonly host?: PlaywrightSurface) {
-    this.browserName = typeof options.browser === 'string' ? options.browser : 'chromium';
-    this.chromiumSandbox = options.chromiumSandbox ?? defaultChromiumSandbox();
-    this.connection = host?.connection ?? new BrowserConnection();
-    this.leases = host !== undefined ? host.leases : typeof options.browser === 'object' && options.browser !== null ? new LeasedBrowsers(options.browser) : undefined;
-    this.connect = options.connect;
-    this.launch = options.webmcp === true ? webmcpLaunch(this.browserName) : {};
-    this.viewport = options.viewport === undefined ? DEFAULT_VIEWPORT : options.viewport;
-    this.deviceScaleFactor = options.deviceScaleFactor;
-    this.screencast = options.screencast ?? {};
-    this.headers = options.headers === undefined ? undefined : lowercaseNames(options.headers);
-    this.credentialOrigins = options.credentialOrigins;
-    this.basicAuth = options.basicAuth;
-    this.testIdAttribute = options.testIdAttribute ?? DEFAULT_TEST_ID_ATTRIBUTE;
-    this.userAgent = options.userAgent;
-    this.locale = options.locale;
-    this.timezoneId = options.timezoneId;
-    this.media = obj({ colorScheme: options.colorScheme, reducedMotion: options.reducedMotion });
-    this.configuredInitScripts = new ConfiguredInitScripts(options.initScripts ?? []);
+  /** `dir` is the handle's own directory for its video segments and downloads, removed when it closes. */
+  private constructor(readonly worker: WebWorker, options: EngineOpenOptions, readonly dir: string) {
+    const { settings } = worker;
+    this.browserName = settings.browserName;
+    this.testIdAttribute = settings.testIdAttribute;
+    this.latch = new ErrorLatch(options.onError);
+    this.dialogs = new DialogRouter(this.latch);
+    this.documentSetup = worker.configuredInitScripts().map((script) => ({ script }));
+    const onEvent = options.onEvent;
+    this.emit = (event) => {
+      try {
+        onEvent?.(event);
+      } catch {
+        // A listener that throws must not fail the page event that fed it.
+      }
+    };
+    this.trace = options.traced === true
+      ? new TraceFeed((snapshot) => this.emit({ type: 'snapshot', snapshot }), (screen) => this.openTarget(screen), { testIdAttribute: this.testIdAttribute, site: worker.app.site })
+      : undefined;
   }
 
-  // --- lifecycle ---
-
-  /**
-   * Installs the browser on first run, once per run before any worker, or
-   * leases the run's browsers from a provider. A CDP attach uses the
-   * remote's browser, so only a local launch needs the browser here. The
-   * download narrates through `info.log` and is bounded by the run's
-   * interrupt alone, never by a launch budget. Init scripts are read first
-   * so a missing file fails the run before any worker starts.
-   */
-  async prepare(info: EnginePrepareInfo): Promise<EnginePrepareResult | void> {
-    await this.configuredInitScripts.load(info.projectRoot);
-    if (this.host !== undefined) return;
-    if (this.leases !== undefined) return this.leases.prepare(info);
-    if (this.connect !== undefined) return;
-    await ensureBrowsersInstalled([this.browserName], { env: info.env, signal: info.signal, log: info.log, headed: info.headed });
-  }
-
-  /**
-   * The checks of `e2e doctor`: the init scripts `prepare` reads, and the
-   * browser, which only a local launch needs on this machine.
-   */
-  async doctor(info: EngineDoctorInfo): Promise<readonly EngineDoctorCheck[]> {
-    const scripts = await this.configuredInitScripts.doctor(info.projectRoot);
-    if (this.leases !== undefined) return [...scripts, { id: 'browser', status: 'skip', message: `browsers come from the "${this.leases.name}" provider` }];
-    if (this.connect !== undefined) return [...scripts, { id: 'browser', status: 'skip', message: 'the browser is attached over CDP' }];
-    return [...scripts, ...(await browserCheck(this.browserName, info.env, info.headed))];
-  }
-
-  /** Releases the browsers `prepare` leased; a local launch or a `connect` has nothing to release. */
-  async finish(info: EngineFinishInfo): Promise<void> {
-    if (this.host === undefined) await this.leases?.finish(info);
-  }
-
-  /** Provisions the shared browser once per worker: a local launch, or a CDP attach. */
-  async init(info: EngineInitInfo): Promise<void> {
-    if (this.host?.started === false) throw invalidState('a second context opens on the browser of the handle its test runs on, which has not started in this process');
-    this.started = true;
-    // A runner older than the peer floor passes no origin; fail rather than send the credentials nowhere.
-    if (info.app.origin === undefined && (this.headers !== undefined || this.basicAuth !== undefined)) {
-      throw new ConfigurationError('INVALID_CONFIG', 'web({ headers, basicAuth }) needs an e2e runner that tells the engine the app\'s origin; update e2e to the release beside this @e2e-dev/web');
-    }
-    this.app = info.app;
-    this.credentialScope = credentialOrigins(info.app.origin, this.credentialOrigins);
-    this.projectRoot = info.projectRoot;
-    this.headed = info.headed;
-    if (this.host === undefined) this.leases?.init(info);
-    // The browser was installed in `prepare`; a launch or attach is the one
-    // boot step left that can outlive a launch budget, and it honours the
-    // init signal. A failed init-script read throws only after the launch
-    // settles, so `dispose` owns the browser.
-    const settled = await Promise.allSettled([
-      this.configuredInitScripts.load(info.projectRoot),
-      this.persistent ? undefined : this.acquireBrowser(info.signal),
-    ]);
-    for (const outcome of settled) if (outcome.status === 'rejected') throw outcome.reason;
-  }
-
-  /** Whether attempts ride a persistent remote context, provisioned per attempt, instead of contexts on one shared browser. */
-  private get persistent(): boolean {
-    return this.connect?.reconnectEndpoint !== undefined || this.leases?.scope === 'attempt';
-  }
-
-  /**
-   * Provisions the shared browser through the shared connection — a launch, or a CDP attach
-   * via the connector — bounded by `signal`. Checked before the endpoint is
-   * resolved: a cancelled caller must never provision a remote session it will
-   * not use.
-   */
-  private async acquireBrowser(signal: AbortSignal): Promise<Browser> {
-    const verb = this.connect === undefined && this.leases === undefined ? 'launch' : 'connect';
-    if (signal.aborted) throw cancelled(`browser ${verb} cancelled`);
+  /** Opens one handle on `worker`; a handle that fails to open closes what it opened before the failure is thrown. */
+  static async open(worker: WebWorker, options: EngineOpenOptions): Promise<PlaywrightSurface> {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'e2e-web-'));
+    const handle = new PlaywrightSurface(worker, options, dir);
     try {
-      return await raceAbort(
-        this.connection.acquire({
-          name: this.browserName,
-          headed: this.headed,
-          timeoutMs: BROWSER_LAUNCH_TIMEOUT_MS,
-          chromiumSandbox: this.chromiumSandbox,
-          launch: this.launch,
-          connect: this.connector(signal),
-        }),
-        signal,
-        `browser ${verb}`,
-      );
+      worker.begin(handle);
+      await handle.start(options);
     } catch (cause) {
-      if (cause instanceof EngineError) throw cause;
-      // The probe is the one await after the launch settled, so it stops with the init signal too.
-      const missing = verb === 'launch' ? await missingBrowserLibraries(this.browserName, process.env, this.headed, { signal }) : [];
-      // The launch's own reason follows the advice: it can name a second fault the libraries do not explain.
-      const reason = missing.length > 0 ? `${missingLibrariesMessage(this.browserName, missing)}\nlaunch error: ${message(cause)}` : message(cause);
-      throw new EngineError('ENGINE_FAILURE', `browser ${verb} failed: ${reason}`, {
-        retryable: false,
-        cause,
-      });
+      await handle.dispose({ signal: AbortSignal.timeout(OPEN_CLEANUP_MS) }).catch(() => undefined);
+      throw cause;
     }
+    return handle;
   }
 
-  /**
-   * Builds the connection's connector when attaching over CDP; undefined for a local
-   * launch. The connector honours `signal` at every await: the resolver
-   * receives it, the endpoint is not used once aborted, and a browser that
-   * connects after cancellation is detached at once rather than cached — the
-   * host's session is never held by an init or attempt that already gave up.
-   */
-  private connector(signal: AbortSignal): (() => Promise<Browser>) | undefined {
-    const source = this.endpointSource();
-    if (source === undefined) return undefined;
-    return async () => {
-      const resolved = await source.resolve(signal);
-      const target = typeof resolved === 'string' ? { endpoint: resolved } : resolved;
-      if (signal.aborted) throw cancelled('browser connect cancelled');
-      if (typeof target?.endpoint !== 'string' || target.endpoint.trim() === '') {
-        throw new EngineError('ENGINE_FAILURE', `${source.name} resolved to an empty CDP endpoint`, {
-          retryable: false,
-        });
-      }
-      const browser = await connectCdp(target, BROWSER_LAUNCH_TIMEOUT_MS);
-      if (signal.aborted) {
-        await browser.close().catch(() => undefined);
-        throw cancelled('browser connect cancelled');
-      }
-      return browser;
-    };
-  }
-
-  /**
-   * Where the shared browser's CDP endpoint comes from: the `connect`
-   * resolver, or the lease the worker holds from a provider; undefined for a
-   * local launch.
-   */
-  private endpointSource(): { readonly name: string; readonly resolve: CdpEndpointResolver } | undefined {
-    if (this.connect !== undefined) return { name: 'connect.cdpEndpoint', resolve: this.connect.cdpEndpoint };
-    if (this.leases === undefined) return undefined;
-    return { name: 'the browser provider', resolve: (signal) => this.leaseEndpoint(signal) };
-  }
-
-  /** The endpoint of the lease the worker holds; only reached with a provider. */
-  private leaseEndpoint(signal: AbortSignal): ReturnType<LeasedBrowsers['endpoint']> {
-    if (this.leases === undefined) throw invalidState('no browser provider is configured');
-    return this.leases.endpoint(signal);
-  }
-
-  /**
-   * The persistent remote context this attempt rides, when it does: the
-   * `connect` resolvers, or a browser leased for this attempt alone, which
-   * reconnects through the lease's own endpoint and is fresh by the
-   * provider's contract, so no earlier attempt's context is checked against
-   * it. Undefined for isolated contexts on the shared browser.
-   */
-  private async persistentBinding(
-    context: EngineAttemptContext,
-  ): Promise<{ provision: CdpEndpointResolver; reconnect: CdpEndpointResolver; usedContexts?: Set<string> } | undefined> {
-    const { connect, usedContexts } = this;
-    if (connect?.reconnectEndpoint !== undefined) {
-      return { provision: connect.cdpEndpoint, reconnect: connect.reconnectEndpoint, usedContexts };
-    }
-    if (this.leases?.scope !== 'attempt') return undefined;
-    const leases = this.leases;
-    const lease = await leases.startAttempt(context);
-    return {
-      provision: (signal) => leases.cdpTarget(lease, signal),
-      reconnect: (signal) => leases.cdpTarget(lease, signal, lease.reconnectEndpoint ?? lease.cdpEndpoint),
-    };
-  }
-
-  /** Opens one attempt owner before setup starts, so cleanup can cancel pending attachment. */
-  async startAttempt(context: EngineAttemptContext): Promise<void> {
-    if (this.session !== undefined) throw invalidState('an attempt is already running');
-    // Raced with the launch budget: a provider still resolving when the
-    // runner gives up must not open a session after the runner ended it.
-    const basicAuth = this.basicAuth;
-    const credentials =
-      basicAuth === undefined
-        ? undefined
-        : await raceAbort(
-            () => httpCredentials(basicAuth, this.credentialScope, this.browserName, context.resolveSecret),
-            context.signal,
-            'resolving the basic-auth password',
-          );
-    const persistent = await this.persistentBinding(context);
-    this.artifactsDir = context.artifactsDir;
-    this.artifactCounter = 0;
-    this.trace = new TraceFeed(context, (screen) => this.openTarget(screen), { testIdAttribute: this.testIdAttribute, site: this.app.site });
-    const routes: StoredRoute[] = [];
-    const initScripts = this.configuredInitScripts.forAttempt();
-    // `validateApp` admitted only grants.
-    const granted = grantedPermissions(this.browserName, this.app);
-    this.latch = new ErrorLatch();
-    const dialogs = new DialogRouter(this.latch);
-    const documentSetup: DocumentSetup[] = initScripts.map((script) => ({ script }));
-    const clockState = { used: false };
-    this.routes = routes;
-    this.documentSetup = documentSetup;
-    this.clockState = clockState;
-    this.dialogs = dialogs;
+  private async start(options: EngineOpenOptions): Promise<void> {
+    const { worker } = this;
+    const { settings, app } = worker;
+    const credentials = options.basicAuth === undefined ? undefined : httpCredentials(options.basicAuth, worker.credentialScope, this.browserName);
+    const persistent = await worker.persistentBinding(this.attemptId, options.signal);
+    this.lease = persistent?.lease;
+    // `validate` admitted only grants.
+    const permissions = app.declared['permissions'];
+    const granted = grantedPermissions(this.browserName, permissions);
+    const { documentSetup, routes, dialogs, clockState } = this;
     const session = new AttemptSession({
-      artifactsDir: context.artifactsDir,
-      viewport: this.viewport,
-      screencast: this.screencast,
-      media: this.media,
-      acquire: (signal) => this.acquireBrowser(signal),
+      videoDir: this.dir,
+      viewport: settings.viewport,
+      screencast: settings.screencast,
+      media: settings.media,
+      acquire: (signal) => worker.acquireBrowser(signal),
       contextOptions: {
-        viewport: this.viewport,
-        ...(this.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: this.deviceScaleFactor }),
+        viewport: settings.viewport,
+        ...(settings.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: settings.deviceScaleFactor }),
         acceptDownloads: true,
         ...(credentials === undefined ? {} : { httpCredentials: credentials }),
-        ...(this.userAgent === undefined ? {} : { userAgent: this.userAgent }),
-        ...(this.locale === undefined ? {} : { locale: this.locale }),
-        ...(this.timezoneId === undefined ? {} : { timezoneId: this.timezoneId }),
+        ...(settings.userAgent === undefined ? {} : { userAgent: settings.userAgent }),
+        ...(settings.locale === undefined ? {} : { locale: settings.locale }),
+        ...(settings.timezoneId === undefined ? {} : { timezoneId: settings.timezoneId }),
         // On the context too, so a tab the app opens itself paints with the configured values before the session reaches it.
-        ...this.media,
-        ...(this.headers === undefined ? {} : { serviceWorkers: 'block' as const }),
+        ...settings.media,
+        ...(settings.headers === undefined ? {} : { serviceWorkers: 'block' as const }),
       },
       configure: async (target) => {
         await installReaderScripts(target);
@@ -651,84 +231,78 @@ export class PlaywrightSurface {
         }
         target.setDefaultTimeout(CONTEXT_DEFAULT_TIMEOUT_MS);
         target.on('dialog', (dialog) => { void dialogs.dispatch(dialog); });
-        installAppLog(target, context.appLog, {
-          navigated: context.navigation,
+        installAppLog(target, this.emit, {
           ownNavigation: (page) => this.navigates(page),
           testPage: () => this.openPage(),
         });
-        await installConfiguredHeaders(target, this.credentialScope, this.headers);
-        if (granted.length > 0) await grantPermissions(target, granted, this.app.allPermissions === true);
+        await installConfiguredHeaders(target, worker.credentialScope, settings.headers);
+        if (granted.length > 0) await grantPermissions(target, granted, permissions === 'all');
         for (const stored of routes) await target.route(stored.predicate, stored.handler);
       },
       clockUsed: () => clockState.used,
       ...(persistent === undefined ? {} : { persistent }),
-      // A provider records the whole browser, for the test whose browser it is: a second context has the page screencast.
-      record: this.host === undefined ? this.leases?.recorder(context.attemptId) : undefined,
+      // A provider records the whole browser: the handle whose browser it is records through it, a second one on a shared browser has the page screencast.
+      record: this.lease !== undefined || !worker.shares(this) ? worker.leases?.recorder(this.attemptId, () => this.leaseInUse()) : undefined,
     });
     this.session = session;
-    await session.start(context.signal);
+    await session.start(options.signal);
+  }
+
+  /** The lease this handle's browser comes from: its own, or the worker's shared one. */
+  private leaseInUse(): BrowserLease | undefined {
+    return this.lease ?? this.worker.leases?.sharedLease();
   }
 
   /**
-   * Waits for a route or dialog handler still running, then rethrows the
-   * error one of them latched after the last step, so it fails this attempt
-   * instead of the next one's first operation. The latch itself is replaced
-   * by `startAttempt`, after this ran.
+   * Closes the handle: retires the session before awaiting its cleanup, so
+   * late work reaches nothing, then releases a browser leased for it alone
+   * and removes its directory, each whatever the earlier steps did.
    */
-  settleAttempt(context: EngineCleanupContext): Promise<void> {
-    return this.latch.settle(context);
-  }
-
-  /**
-   * Retires the owner before awaiting cleanup; late work cannot reach the
-   * next attempt. A browser leased for the attempt is released after its
-   * connection closes, whether or not the close succeeded.
-   */
-  async endAttempt(context: EngineCleanupContext): Promise<void> {
+  async dispose(options: EngineDisposeOptions): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
     const session = this.session;
     this.session = undefined;
+    const lease = this.lease;
+    this.lease = undefined;
     try {
-      if (session !== undefined) await session.close(context);
+      if (session !== undefined) await session.close(options.signal);
     } finally {
-      await this.leases?.endAttempt(context);
+      try {
+        if (lease !== undefined) await this.worker.leases?.releaseLease(lease, options.signal);
+      } finally {
+        this.worker.forget(this);
+        await rm(this.dir, { recursive: true, force: true }).catch(() => undefined);
+      }
     }
   }
 
   /**
-   * Releases attempt resources, the worker's shared browser process, and a
-   * lease the worker acquired for itself: three independent tasks, in that
-   * order, every one attempted whatever the earlier ones did, and the first
-   * failure reported once all ran. A billed browser outlives a failed
-   * recording flush otherwise.
+   * Waits for a route or dialog handler still running and reports the error
+   * one of them latched through `onError`; never throws.
    */
-  async dispose(context: EngineCleanupContext): Promise<void> {
-    const tasks = [
-      () => this.endAttempt(context),
-      // A borrowed browser and its lease are the host's to close and release.
-      ...(this.host === undefined
-        ? [() => withinCleanupBudget(this.connection.dispose(), context), async () => this.leases?.dispose(context)]
-        : []),
-    ];
-    let failure: { cause: unknown } | undefined;
-    for (const task of tasks) {
-      try {
-        await task();
-      } catch (cause) {
-        failure ??= { cause };
-      }
-    }
-    if (failure !== undefined) throw translatePwError(failure.cause, 'dispose');
+  flush(call: EngineCall): Promise<void> {
+    return this.latch.flush(call);
   }
 
-  /** Returns the active attempt, including its connection generation and tabs. */
-  requireSession(): AttemptSession {
-    if (this.session === undefined) {
-      throw invalidState(this.started ? 'no attempt is running' : 'no attempt is running on this engine handle, which has not started in this process: use the handle the target runs on, not a new web(), from code a test runs');
+  /** The browser the handle runs on and the user agent its page reports, for the trace header. */
+  async info(call: EngineCall): Promise<Readonly<Record<string, string>>> {
+    let identity: { name: string; version: string } | undefined;
+    try {
+      identity = this.browserIdentity();
+    } catch {
+      identity = undefined;
     }
+    return environmentFacts(identity, this.openPage(), call.signal);
+  }
+
+  /** Returns the handle's session. */
+  requireSession(): AttemptSession {
+    if (this.session === undefined) throw invalidState('the context this browser belongs to has closed');
     return this.session;
   }
 
-  /** Adds one attempt-scoped init script to the current context, for every document it creates from now on. */
+  /** Adds one init script to the current context, for every document it creates from now on. */
   async addInitScript(source: string): Promise<void> {
     const context = this.requireContext();
     this.documentSetup.push({ script: source });
@@ -780,12 +354,12 @@ export class PlaywrightSurface {
 
   /** The configured headers a request to `url` carries, lowercased; `undefined` off the app's origin and `credentialOrigins`. */
   configuredHeaders(url: string): Readonly<Record<string, string>> | undefined {
-    return configuredHeadersFor(url, this.credentialScope, this.headers);
+    return configuredHeadersFor(url, this.worker.credentialScope, this.worker.settings.headers);
   }
 
   /** Resolves a file a test names against the project root, as config paths do, never `process.cwd()`. */
   projectPath(file: string): string {
-    return path.resolve(this.projectRoot, file);
+    return path.resolve(this.worker.projectRoot, file);
   }
 
   /** Removes one registered route from the attempt and the current context. */
@@ -820,13 +394,13 @@ export class PlaywrightSurface {
 
   /**
    * The tab an operation reads or acts on: the one it names
-   * (`OperationContext.screen`), which stays in the background, else the
+   * (`EngineCall.screenId`), which stays in the background, else the
    * tab shown. `openPage` is for a navigation, which opens the attempt's page
    * when it has none.
    */
-  async targetOf(operation: OperationContext, options: OpenPage = {}): Promise<TabTarget> {
+  async targetOf(operation: EngineCall, options: OpenPage = {}): Promise<TabTarget> {
     this.latch.throwPending();
-    const target = await this.requireSession().readyTarget(operation.screen, options);
+    const target = await this.requireSession().readyTarget(operation.screenId, options);
     target.checkpoint(operation.signal, 'tab setup')();
     return target;
   }
@@ -836,9 +410,9 @@ export class PlaywrightSurface {
    * own turn when that is the tab shown: calls made together reach the page
    * in the order they were made.
    */
-  onTab<T>(operation: OperationContext, work: (tab: TabTarget) => Promise<T>): Promise<T> {
+  onTab<T>(operation: EngineCall, work: (tab: TabTarget) => Promise<T>): Promise<T> {
     this.latch.throwPending();
-    const { target, ready } = this.requireSession().resolved(operation.screen);
+    const { target, ready } = this.requireSession().resolved(operation.screenId);
     if (ready === undefined) return work(target);
     // The setup can outlast the operation: nothing reaches the page once its caller was told it failed.
     return ready.then(() => {
@@ -865,13 +439,14 @@ export class PlaywrightSurface {
    * provider that does not, whose downloads Playwright saves as usual.
    */
   remoteDownloads(): LeaseDownloads | undefined {
-    return this.leases?.downloads();
+    return this.worker.leases?.downloads(() => this.leaseInUse());
   }
 
   /** Why a download from a leased browser may never reach the runner, when its provider serves none. */
   unservedDownloads(): string | undefined {
-    if (this.leases === undefined || this.leases.downloads() !== undefined) return undefined;
-    return `browser provider "${this.leases.name}" serves no downloads, so a browser on another machine keeps the file on its own disk (BrowserProvider.downloads)`;
+    const provider = this.worker.settings.provider;
+    if (provider === undefined || provider.downloads !== undefined) return undefined;
+    return `browser provider "${provider.name}" serves no downloads, so a browser on another machine keeps the file on its own disk (BrowserProvider.downloads)`;
   }
 
   /** Creates the active page through the attempt's sole binding owner. */
@@ -905,9 +480,9 @@ export class PlaywrightSurface {
    * operation that runs the test's own code, which the deadline never cuts.
    */
   async guard<T>(
-    operation: OperationContext,
+    operation: EngineCall,
     label: string,
-    fn: (operation: OperationContext) => Promise<T>,
+    fn: (operation: EngineCall) => Promise<T>,
     translate: (cause: unknown, label: string) => Error = translatePwError,
     bound: OperationBound = 'deadline',
   ): Promise<T> {
@@ -926,56 +501,33 @@ export class PlaywrightSurface {
 
   // --- steering: the session hooks ---
 
-  /** Opens one URL the harness resolved; the attempt's page is created on first use. */
-  open(url: string, operation: OperationContext): Promise<void> {
+  /** Opens one URL the harness resolved; the handle's page is created on first use. */
+  navigate(url: string, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, 'navigation', (currentOperation) =>
       this.navigating(currentOperation, (page) => page.goto(url, { waitUntil: 'load', timeout: currentOperation.timeoutMs }), { openPage: true }),
     ));
   }
 
-  back(operation: OperationContext): Promise<void> {
+  back(operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, 'navigation', (currentOperation) =>
       this.navigating(currentOperation, (page) => page.goBack({ waitUntil: 'load', timeout: currentOperation.timeoutMs })),
     ));
   }
 
-  /** Shows the open tab at `index`, in opening order, for the agent's `switchTab` verb, and shows the screen after it. */
-  switchTab(index: number, operation: OperationContext): Promise<void> {
-    return this.acted(operation, this.guard(operation, 'switch tab', () => this.requireSession().showTabAt(index)));
-  }
-
-  /** Closes the open tab at `index`, in opening order, for the agent's `closeTab` verb, and shows the screen after it. */
-  closeTabAt(index: number, operation: OperationContext): Promise<void> {
-    return this.acted(operation, this.guard(operation, 'close tab', () => this.requireSession().closeTabAt(index)));
-  }
-
   // --- identity shared with the browser fixture ---
 
   /**
-   * Reads the engine and version of the browser the attempt is connected to,
+   * Reads the engine and version of the browser the handle is connected to,
    * both asked of the driver: a browser attached over CDP was not launched
-   * from `web({ browser })`, and its version is no package's. The reader
-   * belongs to the session running when it is made, or else to the first it
-   * reads: a fixture kept past its attempt gets no answer from the next
-   * attempt's browser, which a provider may have leased anew. The owner is
-   * the session, not an attempt id, because the members of a serial group
-   * share one session under ids of their own. `ended` is the fixture's own
-   * signal: a fixture first made after its attempt ended would otherwise
-   * take the next attempt's session for its own.
+   * from `web({ browser })`, and its version is no package's.
    */
-  browserIdentity(ended: () => AbortSignal): () => { readonly name: BrowserName; readonly version: string } {
-    let owner = this.session;
-    return () => {
-      const session = this.requireSession();
-      owner ??= session;
-      if (session !== owner || ended().aborted) throw invalidState('the attempt this browser belongs to has ended');
-      const { browser } = session.current();
-      const name = browser.browserType().name();
-      if (!isBrowserName(name)) {
-        throw new EngineError('ENGINE_FAILURE', `the driver reported an unknown browser "${name}"`, { retryable: false });
-      }
-      return { name, version: browser.version() };
-    };
+  browserIdentity(): { readonly name: BrowserName; readonly version: string } {
+    const { browser } = this.requireSession().current();
+    const name = browser.browserType().name();
+    if (!isBrowserName(name)) {
+      throw new EngineError('ENGINE_FAILURE', `the driver reported an unknown browser "${name}"`, { retryable: false });
+    }
+    return { name, version: browser.version() };
   }
 
   // --- tabs shared with the browser fixture ---
@@ -992,17 +544,17 @@ export class PlaywrightSurface {
   }
 
   /** Shows one of the attempt's tabs (`BrowserTab.activate`). */
-  showTab(tab: AttemptTab, operation: OperationContext): Promise<void> {
+  showTab(tab: AttemptTab, operation: EngineCall): Promise<void> {
     return this.guard(operation, 'tab', () => this.requireSession().showTab(tab));
   }
 
   /** Opens a blank tab in the attempt's context and shows it (`browser.newTab`). */
-  newTab(operation: OperationContext): Promise<AttemptTab> {
+  newTab(operation: EngineCall): Promise<AttemptTab> {
     return this.guard(operation, 'tab', () => this.requireSession().newTab());
   }
 
   /** Closes one of the attempt's tabs (`BrowserTab.close`); the tab shown next is shown before it resolves. */
-  closeTab(tab: AttemptTab, operation: OperationContext): Promise<void> {
+  closeTab(tab: AttemptTab, operation: EngineCall): Promise<void> {
     return this.guard(operation, 'tab', () => this.requireSession().closeTab(tab));
   }
 
@@ -1017,11 +569,11 @@ export class PlaywrightSurface {
    * call that names a background tab sizes that tab now and every other one
    * when it is next shown or named.
    */
-  resize(size: ViewportSize, operation: OperationContext): Promise<void> {
+  resize(size: ViewportSize, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, 'resize', async (currentOperation) => {
       await this.setViewport(size);
       if (currentOperation.signal.aborted) throw connectionAbort(currentOperation.signal, 'resize');
-      if (operation.screen !== undefined) await this.targetOf(currentOperation);
+      if (operation.screenId !== undefined) await this.targetOf(currentOperation);
     }));
   }
 
@@ -1034,7 +586,7 @@ export class PlaywrightSurface {
    * one shown, which `openPage` opens when no tab is open. The navigation
    * stays that page's whichever tab is shown while it runs.
    */
-  async navigating(operation: OperationContext, work: (page: Page) => Promise<unknown>, options: OpenPage = {}): Promise<void> {
+  async navigating(operation: EngineCall, work: (page: Page) => Promise<unknown>, options: OpenPage = {}): Promise<void> {
     const watch: NavigationWatch = {};
     const run = ({ page }: TabTarget): Promise<unknown> => {
       watch.page = page;
@@ -1043,7 +595,6 @@ export class PlaywrightSurface {
     this.navigations.add(watch);
     try {
       await (options.openPage === true ? this.targetOf(operation, options).then(run) : this.onTab(operation, run));
-      this.trace?.tellEnvironment();
     } catch (cause) {
       if (isClassified(cause) || isPwTimeout(cause)) throw cause;
       const reason = watch.url !== undefined
@@ -1083,7 +634,7 @@ export class PlaywrightSurface {
    * before the failure is thrown, so the step after it does not race that
    * navigation. The failure itself is thrown unchanged.
    */
-  async throughNavigation<T>(page: Page, operation: OperationContext, work: () => Promise<T>): Promise<T> {
+  async throughNavigation<T>(page: Page, operation: EngineCall, work: () => Promise<T>): Promise<T> {
     const deadline = new Deadline(operation.timeoutMs);
     const documents = watchDocuments(page);
     try {
@@ -1103,19 +654,19 @@ export class PlaywrightSurface {
   }
 
   /** Resolves with what an action resolved with once the trace has the screen it left (`TraceFeed.screenAfterAction`); an action that failed leaves none. */
-  private async acted<T>(operation: OperationContext, work: Promise<T>): Promise<T> {
+  private async acted<T>(operation: EngineCall, work: Promise<T>): Promise<T> {
     const result = await work;
     await this.trace?.screenAfterAction(operation);
     return result;
   }
 
   /** Restarts the document while retaining this attempt's context and storage. */
-  restart(operation: OperationContext): Promise<void> {
+  restart(operation: EngineCall): Promise<void> {
     return this.guard(operation, 'restart', () => this.requireSession().restart());
   }
 
   /** Replaces the context with a clean one and opens its blank page. */
-  reset(operation: OperationContext): Promise<void> {
+  reset(operation: EngineCall): Promise<void> {
     return this.guard(operation, 'state reset', async (currentOperation) => {
       const session = this.requireSession();
       await session.replace(undefined, currentOperation);
@@ -1124,7 +675,7 @@ export class PlaywrightSurface {
   }
 
   /** Reads computed styles from the element an observation ref names, without input or actionability waits. */
-  async readStyle(ref: NodeRef, properties: readonly ComputedStyleProperty[], operation: OperationContext): Promise<ComputedStyleValues> {
+  async readStyle(ref: NodeRef, properties: readonly ComputedStyleProperty[], operation: EngineCall): Promise<ComputedStyleValues> {
     const requested = validateComputedStyleProperties(properties);
     return this.guard(operation, 'read computed style', (currentOperation) => this.onTab(currentOperation, async ({ refs }) => {
       const target = await refs.lookup(ref);
@@ -1151,7 +702,7 @@ export class PlaywrightSurface {
    * in the page's own world, as `readStyle` does, so an app that replaces
    * `IntersectionObserver` changes what it reads.
    */
-  viewportIntersection(ref: NodeRef, operation: OperationContext): Promise<ViewportIntersection> {
+  viewportIntersection(ref: NodeRef, operation: EngineCall): Promise<ViewportIntersection> {
     return this.guard(operation, 'measure viewport intersection', (currentOperation) => this.readingTab(currentOperation, async (tab) => {
       const target = await tab.refs.lookup(ref);
       let element: ElementHandle;
@@ -1193,7 +744,7 @@ export class PlaywrightSurface {
    * `visible` query drops the candidates whose hidden state the same read
    * reported before either of those, so a position is among shown matches.
    */
-  locate(expression: LocatorExpression, operation: OperationContext): Promise<readonly SemanticNode[]> {
+  locate(expression: LocatorExpression, operation: EngineCall): Promise<readonly SemanticNode[]> {
     return this.guard(
       operation,
       'locate',
@@ -1214,7 +765,7 @@ export class PlaywrightSurface {
    * and the read repeats on the tab shown next, or fails there for a tab the
    * operation named.
    */
-  private readingTab<T>(operation: OperationContext, read: (tab: TabTarget) => Promise<T>): Promise<T> {
+  private readingTab<T>(operation: EngineCall, read: (tab: TabTarget) => Promise<T>): Promise<T> {
     return this.onTab(operation, async (tab) => {
       try {
         return await read(tab);
@@ -1226,7 +777,7 @@ export class PlaywrightSurface {
   }
 
   /** The body of `locate`, inside its guard. */
-  private async locateNow(tab: TabTarget, expression: LocatorExpression, currentOperation: OperationContext): Promise<readonly SemanticNode[]> {
+  private async locateNow(tab: TabTarget, expression: LocatorExpression, currentOperation: EngineCall): Promise<readonly SemanticNode[]> {
     const { refs, page } = tab;
     const frame = await this.frameOf(page, expression);
     const projected = projectExpression(page, expression, { testIdAttribute: this.testIdAttribute, frameHidden: frame.hidden });
@@ -1289,7 +840,7 @@ export class PlaywrightSurface {
           );
     if (currentOperation.signal.aborted) {
       releaseHandles();
-      throw cancelled('locate cancelled');
+      throw connectionAbort(currentOperation.signal, 'locate');
     }
     try { tab.check(); } catch (cause) {
       releaseHandles();
@@ -1322,7 +873,7 @@ export class PlaywrightSurface {
    * on the root, which scrolls the page, else the container under the viewport's center. Every other action
    * on the root acts on the document element the root stands for.
    */
-  perform(ref: NodeRef, action: LocatorAction, operation: OperationContext): Promise<void> {
+  perform(ref: NodeRef, action: LocatorAction, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(
       operation,
       action.kind,
@@ -1353,7 +904,7 @@ export class PlaywrightSurface {
   }
 
   /** One pointer action at a viewport point in CSS pixels, with nothing resolved behind it; see `dispatchPointerAction`. */
-  performAt(point: ViewportPoint, action: PointerAction, operation: OperationContext): Promise<void> {
+  performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, `${action.kind} at point`, (currentOperation) => this.onTab(currentOperation, async (tab) => {
       tab.requireObservation();
       return dispatchPointerAction(tab.page, point, action, currentOperation.signal);
@@ -1367,7 +918,7 @@ export class PlaywrightSurface {
    * `replace` clears with select-all and delete: the only locator-free clear,
    * scoped by the browser to the whole editing host, so it is opt-in.
    */
-  typeText(text: string, options: { readonly replace: boolean }, operation: OperationContext): Promise<void> {
+  typeText(text: string, options: { readonly replace: boolean }, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, 'keyboard.type', (currentOperation) => this.onTab(currentOperation, async (tab) => {
       tab.requireObservation();
       const checkpoint = tab.checkpoint(currentOperation.signal, 'keyboard.type');
@@ -1385,7 +936,7 @@ export class PlaywrightSurface {
   }
 
   /** Sends one key to whatever holds focus, in the contract's key grammar Playwright shares. */
-  pressKey(key: string, operation: OperationContext): Promise<void> {
+  pressKey(key: string, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, 'keyboard.press', (currentOperation) => this.onTab(currentOperation, async (tab) => {
       tab.requireObservation();
       const character = requireCharacterPress(key, this.browserName);
@@ -1492,25 +1043,9 @@ export class PlaywrightSurface {
 
   // --- artifacts ---
 
-  /**
-   * Reserves one artifact path under the attempt directory: a per-attempt
-   * counter keeps names unique, the label keeps them readable.
-   */
-  artifactPath(folder: string, label: string | undefined, extension: string): { relative: string; absolute: string } {
-    this.artifactCounter += 1;
-    const name = `${String(this.artifactCounter).padStart(3, '0')}${
-      label === undefined ? '' : `-${sanitizeFilename(label)}`
-    }${extension}`;
-    const relative = path.posix.join(folder, name);
-    const absolute = path.join(this.artifactsDir, relative);
-    mkdirSync(path.dirname(absolute), { recursive: true });
-    return { relative, absolute };
-  }
-
-  /** Redacted at the source: secure fields in every frame are masked, and the caret is hidden without editing styles, as in observation pixels. The whole page with `options`. */
-  screenshot(label: string | undefined, operation: OperationContext, options?: EngineScreenshotOptions): Promise<string> {
+  /** Redacted at the source: secure fields in every frame are masked, and the caret is hidden without editing styles, as in observation pixels. The viewport, or the page region `options` asks for. */
+  screenshot(operation: EngineCall, options: EngineScreenshotOptions = {}): Promise<Uint8Array> {
     return this.guard(operation, 'screenshot', (currentOperation) => this.onTab(currentOperation, async ({ page }) => {
-      const { relative, absolute } = this.artifactPath('screenshots', label, '.png');
       const deadline = new Deadline(currentOperation.timeoutMs);
       // The masks are resolved in the document showing when the capture
       // starts. A capture that fails while the page replaces that document
@@ -1521,14 +1056,12 @@ export class PlaywrightSurface {
         const documents = watchDocuments(page);
         try {
           const masks = await secureFieldMasks(page);
-          await withHiddenCaret(page, () => page.screenshot({
-            path: absolute,
+          return await withHiddenCaret(page, () => page.screenshot({
             timeout: Math.max(1, deadline.remaining()),
             caret: 'initial',
             ...regionOptions(options),
             ...maskOptions(masks),
           }));
-          return relative;
         } catch (cause) {
           const outside = clipOutsidePage(cause, options);
           if (outside !== undefined) throw outside;
@@ -1554,42 +1087,29 @@ export class PlaywrightSurface {
   }
 
   /** Starts the attempt's video. */
-  startVideo(operation: OperationContext): Promise<void> {
+  startVideo(operation: EngineCall): Promise<void> {
     return this.guard(operation, 'video', (current) => this.requireSession().startVideo(current.signal));
   }
 
   /** Finishes the attempt's recording and returns its finalized segments. */
-  stopVideo(operation: OperationContext): Promise<readonly VideoSegment[]> {
+  stopVideo(operation: EngineCall): Promise<readonly VideoSegment[]> {
     return this.requireSession().collectVideo(operation);
   }
 
   // --- state ---
 
-  captureState(operation: OperationContext): Promise<EngineState> {
-    return this.guard(operation, 'state capture', async () => {
-      const storageState = await this.requireContext().storageState({ indexedDB: true });
-      return { format: STATE_FORMAT, version: 1, data: storageState };
+  /** The handle's cookies and origin storage, as Playwright's storage state in a versioned JSON envelope. */
+  getStorage(operation: EngineCall): Promise<EngineStorageData> {
+    return this.guard(operation, 'storage read', async () => {
+      const state = await this.requireContext().storageState({ indexedDB: true });
+      return { data: new TextEncoder().encode(JSON.stringify({ format: STATE_FORMAT, version: 1, state })) };
     });
   }
 
-  /** Replaces the attempt's context with one seeded from the snapshot. */
-  restoreState(state: EngineState, operation: OperationContext): Promise<void> {
-    return this.guard(operation, 'state restore', async (currentOperation) => {
-      if (state.format !== STATE_FORMAT || state.version !== 1) {
-        throw new EngineError(
-          'INVALID_STATE',
-          `unsupported state format ${state.format}@${String(state.version)}`,
-          { retryable: false },
-        );
-      }
-      // A string here would be read by Playwright as a file path; a session
-      // envelope must never be able to point the browser at the filesystem.
-      if (!isStorageState(state.data)) {
-        throw new EngineError('INVALID_STATE', 'state data must be a storage-state object', {
-          retryable: false,
-        });
-      }
-      await this.requireSession().replace(state.data, currentOperation);
+  /** Replaces the handle's context with one seeded from what `getStorage` returned. */
+  setStorage(storage: EngineStorageData, operation: EngineCall): Promise<void> {
+    return this.guard(operation, 'storage write', async (currentOperation) => {
+      await this.requireSession().replace(storageStateOf(storage.data), currentOperation);
     });
   }
 
@@ -1605,7 +1125,7 @@ export class PlaywrightSurface {
    * tree rather than after it, so the image and the node geometry describe the
    * page as closely in time as two engine calls can.
    */
-  observe(operation: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot> {
+  observe(operation: EngineCall, options?: EngineObserveOptions): Promise<EngineSnapshot> {
     // A capture that lost its document to a navigation reads as a stale node:
     // nothing was dispatched, so the runner re-observes the new document
     // within the same deadline instead of failing the call.
@@ -1620,21 +1140,21 @@ export class PlaywrightSurface {
   /** One observation that holds its tab's turn: captured privately, then published only into the tab and connection that requested it. */
   private async captureInTurn(
     tab: TabTarget,
-    operation: OperationContext,
+    operation: EngineCall,
     options: EngineObserveOptions | undefined,
   ): Promise<EngineSnapshot> {
     const { refs, page } = tab;
     const capture = refs.beginCapture();
     const captured = await captureObservation(page, refs, {
-      testIdAttribute: this.testIdAttribute, site: this.app.site,
+      testIdAttribute: this.testIdAttribute, site: this.worker.app.site,
     }, operation, options);
     const { snapshot, generation } = captured;
     try {
-      if (operation.signal.aborted) throw cancelled('observe cancelled');
+      if (operation.signal.aborted) throw connectionAbort(operation.signal, 'observe');
       tab.check();
       refs.publish(capture, captured);
       tab.observed();
-      return withTabs(snapshot, this.requireSession(), tab.tab);
+      return snapshot;
     } catch (cause) {
       RefRegistry.dispose(generation);
       throw cause;
@@ -1649,11 +1169,21 @@ function frameScope(page: Page, expression: LocatorExpression): Page | FrameLoca
   return scope;
 }
 
-/** The snapshot with the attempt's tabs and the place of the one observed, when more than one is open; the snapshot as is otherwise. */
-function withTabs(snapshot: EngineSnapshot, session: AttemptSession, observed: AttemptTab): EngineSnapshot {
-  const tabs = session.openTabs();
-  const active = tabs.indexOf(observed);
-  return tabs.length < 2 || active === -1 ? snapshot : { ...snapshot, tabs: { count: tabs.length, active } };
+/** The storage state inside a `getStorage` envelope; anything else is `INVALID_STATE`. */
+function storageStateOf(data: Uint8Array): StorageState {
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(new TextDecoder().decode(data));
+  } catch {
+    throw new EngineError('INVALID_STATE', 'the stored browser storage is not JSON', { retryable: false });
+  }
+  const { format, version, state } = (typeof envelope === 'object' && envelope !== null ? envelope : {}) as { format?: unknown; version?: unknown; state?: unknown };
+  if (format !== STATE_FORMAT || version !== 1) {
+    throw new EngineError('INVALID_STATE', `unsupported storage format ${String(format)}@${String(version)}`, { retryable: false });
+  }
+  // A string here would be read by Playwright as a file path; stored storage must never point the browser at the filesystem.
+  if (!isStorageState(state)) throw new EngineError('INVALID_STATE', 'the stored storage is not a storage-state object', { retryable: false });
+  return state;
 }
 
 /** The frame a request belongs to; undefined for a popup's first navigation, which Playwright issues before the popup's frame exists. */

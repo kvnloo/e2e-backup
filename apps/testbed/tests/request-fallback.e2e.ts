@@ -23,12 +23,12 @@ import { PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ browser }) => {
+  test('should work', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.fallback());
     await browser.goto(EMPTY_PAGE);
   });
 
-  test('should fall back', async ({ browser }) => {
+  test('should fall back', async ({ context: { browser } }) => {
     const intercepted: number[] = [];
     for (const index of [1, 2, 3]) {
       await browser.route('**/empty.html', async (route) => {
@@ -40,7 +40,7 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
     expect(intercepted).toEqual([3, 2, 1]);
   });
 
-  test('should fall back async', async ({ browser }) => {
+  test('should fall back async', async ({ context: { browser } }) => {
     const intercepted: number[] = [];
     for (const index of [1, 2, 3]) {
       await browser.route('**/empty.html', async (route) => {
@@ -53,7 +53,7 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
     expect(intercepted).toEqual([3, 2, 1]);
   });
 
-  test('should not chain fulfill', async ({ browser }) => {
+  test('should not chain fulfill', async ({ context: { browser } }) => {
     let failed = false;
     await browser.route('**/empty.html', async (route) => {
       failed = true;
@@ -66,7 +66,7 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
     expect(failed).toBeFalsy();
   });
 
-  test('should not chain abort', async ({ browser }) => {
+  test('should not chain abort', async ({ context: { browser } }) => {
     let failed = false;
     await browser.route('**/empty.html', async (route) => {
       failed = true;
@@ -79,7 +79,7 @@ test.describe('page request fallback', { platforms: ['web'], tags: ['playwright'
     expect(failed).toBeFalsy();
   });
 
-  test('should fall back after exception', async ({ browser }) => {
+  test('should fall back after exception', async ({ context: { browser } }) => {
     await browser.route('**/empty.html', (route) => route.continue());
     await browser.route('**/empty.html', async (route) => {
       try {

@@ -1,14 +1,14 @@
 /**
- * What one worker slot drives, and how it travels from the runner's `prepare`
- * to the worker's `init`. Every way a pool comes by devices (a configured
+ * What one worker slot drives, and how it travels from the run's `prepare`
+ * to the worker's `start`. Every way a pool comes by devices (a configured
  * list, the booted devices it discovered, the leases a provider granted) is
  * one `DeviceSource` that ends in one `SlotBinding` per slot, so the worker
- * reads one shape through one environment variable, whatever produced it.
+ * reads one shape, its `MobileWorkerData`, whatever produced it.
  */
 
-import { createHash } from 'node:crypto';
 import type { createAgentDeviceClient } from 'agent-device';
-import { EngineError, obj, type EngineAppInfo, type EngineFinishInfo, type EnginePrepareInfo } from '@e2e-dev/core/engine';
+import { obj } from '@e2e-dev/core/engine';
+import type { MobileApp } from './app.ts';
 import type { MobilePlatform } from './options.ts';
 
 type AgentDeviceClientConfig = NonNullable<Parameters<typeof createAgentDeviceClient>[0]>;
@@ -53,25 +53,78 @@ export interface SlotBinding {
    */
   readonly leaseId?: string | undefined;
   /**
-   * The agent-device session the slot warmed under, when it is not the
-   * slot's own name: after `prepare` drops a slot, each later slot keeps the
-   * session it was bound under, so its worker resumes that session.
+   * The agent-device session the slot warmed under, once `prepare` named
+   * it after the device; the worker resumes that session.
    */
   readonly session?: string | undefined;
 }
 
 /**
- * Where a pool's devices come from. `bind` runs once per run and target in
- * `prepare`; `finish` releases what `bind` acquired, when anything was.
+ * What `prepare` hands each worker: its device, and the session it drives
+ * it under. JSON data only, since it crosses to the worker's process.
  */
+export interface MobileWorkerData {
+  /** The device, daemon, and client configuration the worker's session drives. */
+  readonly binding: SlotBinding;
+  /** The agent-device session the worker resumes: the one `prepare` warmed. */
+  readonly session: string;
+  /** The live-owner claim `prepare` took on the session, which the worker holds under the same token. */
+  readonly lock?: string | undefined;
+  /** The run, for a device provider's recording of the lease. */
+  readonly runId: string;
+  /** The target, for a device provider's recording of the lease. */
+  readonly targetName: string;
+}
+
+/** What a device source binds from: the run's `prepare`, in the vocabulary a provider's request speaks. */
+export interface PoolPrepareInfo {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly app: MobileApp;
+  readonly projectRoot: string;
+  /** Devices the run wants at most: the run's workers for the target, capped by a configured pool's size. */
+  readonly slots: number;
+  /** The run's environment: where a provider reads its token from. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+}
+
+/** What a device source releases with, once the run's last worker is gone. */
+export interface PoolFinishInfo {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+}
+
+/**
+ * What one `prepare` holds until it is disposed. A source registers how to
+ * give back what `bind` acquired as soon as it acquires it, so a `bind` that
+ * throws part-way is still released, and two runs sharing one engine never
+ * release each other's devices.
+ */
+export interface PreparedRunLedger {
+  /** Runs `release` once when the run's `prepare` result is disposed, or when the `prepare` fails. */
+  onFinish(release: (info: PoolFinishInfo) => Promise<void>): void;
+}
+
+/** Where a pool's devices come from. `bind` runs once per run and target in `prepare`. */
 export interface DeviceSource {
-  /** Workers served per target, one per device, when known before `prepare`. */
+  /** Devices the source holds at most, when known before `prepare`. */
   readonly size?: number | undefined;
-  /** What a worker drives when its run had no `prepare`; `undefined` leaves the choice to the local daemon. */
-  readonly fallback?: readonly SlotBinding[] | undefined;
   /** One binding per worker slot the run will use, `info.slots` at most and never none. */
-  bind(info: EnginePrepareInfo): Promise<readonly SlotBinding[]>;
-  finish?(info: EngineFinishInfo): Promise<void>;
+  bind(info: PoolPrepareInfo, run: PreparedRunLedger): Promise<readonly SlotBinding[]>;
+}
+
+/**
+ * The key a local device's lock is held under (`session-lock.ts`): the
+ * physical device, by id or the name it was configured by, else the session
+ * that drives it when neither is known yet.
+ */
+export function deviceLockKey(binding: Pick<SlotBinding, 'device' | 'deviceId'>, session: string): string {
+  return binding.deviceId ?? binding.device ?? session;
 }
 
 /** What a binding calls its device in progress and error lines: the name, else the id, else nothing. */
@@ -119,66 +172,8 @@ export function deviceSelection(
  * suite's `device.installApp()` (or a device provider) has. `undefined` with
  * a build nobody has installed and no `bundleId`.
  */
-export function pinnedApp(app: Pick<EngineAppInfo, 'bundleId'>, installedApp: string | undefined): string | undefined {
+export function pinnedApp(app: Pick<MobileApp, 'bundleId'>, installedApp: string | undefined): string | undefined {
   return app.bundleId ?? installedApp;
-}
-
-/**
- * The most the serialized bindings of one target may occupy in a worker's
- * environment: a lease comes from third-party code, and an oversized
- * environment fails the worker spawn with an opaque error.
- */
-const MAX_BINDINGS_ENV_BYTES = 16 * 1024;
-
-/**
- * The environment variable a target's bindings travel to the workers in: the
- * name made environment-safe for reading, plus a digest of the exact name so
- * `ios-a` and `ios.a` never share a key. A `launch()` host's `hostId` joins
- * the digest: a host opened inside a test inherits the run's environment,
- * where the run's own bindings for a target of the same name already sit.
- */
-export function bindingsVariable(targetName: string, hostId?: string): string {
-  const readable = targetName.replace(/[^A-Za-z0-9]/g, '_').toUpperCase();
-  const digest = createHash('sha256').update(hostId === undefined ? targetName : `${targetName}\0${hostId}`).digest('hex').slice(0, 8).toUpperCase();
-  return `E2E_AGENT_DEVICE_POOL_${readable}_${digest}`;
-}
-
-/** Serializes the bindings for the environment: declared fields only, bounded. */
-export function encodeBindings(bindings: readonly SlotBinding[]): string {
-  const encoded = JSON.stringify(
-    bindings.map((binding) =>
-      obj({
-        device: binding.device,
-        deviceId: binding.deviceId,
-        daemon: binding.daemon === undefined ? undefined : obj({ baseUrl: binding.daemon.baseUrl, authToken: binding.daemon.authToken }),
-        client: binding.client,
-        installedApp: binding.installedApp,
-        leaseId: binding.leaseId,
-        session: binding.session,
-      }),
-    ),
-  );
-  const bytes = Buffer.byteLength(encoded);
-  if (bytes > MAX_BINDINGS_ENV_BYTES) {
-    throw new EngineError(
-      'ENGINE_FAILURE',
-      `the device bindings take ${bytes} bytes; the worker environment carries at most ${MAX_BINDINGS_ENV_BYTES}`,
-      { retryable: false },
-    );
-  }
-  return encoded;
-}
-
-/** The bindings a `prepare` left in the environment, or `undefined` when there are none it can read. */
-export function decodeBindings(raw: string | undefined): readonly SlotBinding[] | undefined {
-  if (raw === undefined) return undefined;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.every(isSlotBinding)) return parsed;
-  } catch {
-    // Not ours to read.
-  }
-  return undefined;
 }
 
 function isOptionalString(value: unknown): value is string | undefined {

@@ -103,11 +103,14 @@ describe('restoreState', () => {
   });
 });
 
+/** A snapshot as `storage.get` hands it over: JSON bytes. */
+const stored = (envelope: unknown) => ({ data: new TextEncoder().encode(JSON.stringify(envelope)) });
+
 describe('readState', () => {
   const cookie = { name: 'sid', value: { type: 'string', value: 'secret-session' }, domain: 'localhost' };
 
   it('reads a cookie whose optional fields are left out', () => {
-    expect(readState({ format: 'e2e-bidi-storage', version: 1, data: { cookies: [cookie], origins: [] } }).cookies).toEqual([cookie]);
+    expect(readState(stored({ format: 'e2e-bidi-storage', version: 1, data: { cookies: [cookie], origins: [] } })).cookies).toEqual([cookie]);
   });
 
   it.each([
@@ -119,7 +122,7 @@ describe('readState', () => {
   ])('refuses %s before any state changes, without echoing the snapshot', (_name, snapshot) => {
     let error: Error | undefined;
     try {
-      readState({ format: 'e2e-bidi-storage', version: 1, data: snapshot as never });
+      readState(stored({ format: 'e2e-bidi-storage', version: 1, data: snapshot as never }));
     } catch (caught) {
       error = caught as Error;
     }

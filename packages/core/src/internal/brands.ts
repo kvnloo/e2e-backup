@@ -19,9 +19,9 @@ export const secretBrand = brand('e2e.secret');
 export const credentialBrand = brand('e2e.credential');
 export const uniqueBrand = brand('e2e.unique');
 export const testCaseBrand = brand('e2e.testCase');
-export const engineBrand = brand('e2e.engine.v1');
-/** Type-only slot naming the fixtures an engine contributes; no handle carries a value under it. */
-export const engineFixtures = brand('e2e.engine.fixtures.v1');
+export const engineBrand = brand('e2e.engine.v2');
+/** Type-only slot naming what an engine's `extend` adds to `context`; no handle carries a value under it. */
+export const engineExtension = brand('e2e.engine.extension.v2');
 /** Type-only slot that only the `Target` type declares, so a target typed by an annotation is told apart from one the config wrote; no target carries a value under it. */
 export const targetAnnotation = brand('e2e.target.annotated.v1');
 export const locatorBrand = brand('e2e.locator');

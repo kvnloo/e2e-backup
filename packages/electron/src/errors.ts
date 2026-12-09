@@ -1,6 +1,6 @@
 /** The engine errors this surface raises, and the translation of a protocol failure into them. */
 
-import { ConfigurationError, EngineError, InfrastructureError, TestError } from '@e2e-dev/core/engine';
+import { ConfigurationError, EngineError, InfrastructureError, isTimeoutReason, raceAbort, TestError } from '@e2e-dev/core/engine';
 
 export function stale(message: string, cause?: unknown): EngineError {
   return new EngineError('NODE_STALE', message, { retryable: true, ...(cause === undefined ? {} : { cause }) });
@@ -16,6 +16,30 @@ export function invalidState(message: string): EngineError {
 
 export function unsupported(message: string): EngineError {
   return new EngineError('UNSUPPORTED_CAPABILITY', message, { retryable: false });
+}
+
+/**
+ * What a call whose signal aborted fails with: `OPERATION_TIMEOUT` when its
+ * budget ran out (`isTimeoutReason`), so `translate` can still make it
+ * `ACTION_MAY_HAVE_COMMITTED`, and `CANCELLED` otherwise.
+ */
+export function aborted(signal: AbortSignal, label: string): EngineError {
+  return isTimeoutReason(signal.reason)
+    ? new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false })
+    : new EngineError('CANCELLED', `${label} was cancelled`, { retryable: false });
+}
+
+/**
+ * `raceAbort`, whose abort is a timeout when the call's budget ran out rather
+ * than a cancellation: of the race, and of a wait inside `work` (a sleep, a
+ * poll) the same signal ended.
+ */
+export async function raceCall<T>(work: Promise<T> | (() => Promise<T>), signal: AbortSignal, label: string): Promise<T> {
+  try {
+    return await raceAbort(work, signal, label);
+  } catch (cause) {
+    throw signal.aborted && isTimeoutReason(signal.reason) && (cause as { readonly code?: unknown }).code === 'CANCELLED' ? aborted(signal, label) : cause;
+  }
 }
 
 export function lostFocus(): EngineError {

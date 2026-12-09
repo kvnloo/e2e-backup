@@ -1,6 +1,6 @@
 /** Owns one attempt's live binding, its tabs, recovery, references, and recordings. */
 import type { Browser, BrowserContext, BrowserContextOptions, Page, Request } from 'playwright-core';
-import { EngineError, FIRST_SCREEN, raceAbort, TestError, withinCleanupBudget, type EngineCleanupContext, type OperationContext, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
+import { EngineError, FIRST_SCREEN, raceAbort, TestError, withinCleanupBudget, type EngineCall, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
 import { attachPersistent, recoveryFailed, targetIdentity, type CdpEndpointResolver, type SessionBinding, type TargetIdentity } from './cdp-recovery.ts';
 import { connectionAbort, withConnectionBudget, withOperationDeadline, type ConnectionBudget, type OperationBound } from './operation-budget.ts';
 import { RefIds, RefRegistry } from './refs.ts';
@@ -10,13 +10,17 @@ import type { WebMedia } from './media.ts';
 import { invalidState, translatePwError } from './support.ts';
 import { closedScreen, TabSet, type TabOrigin } from './tab-set.ts';
 import { NO_PAGE_OPEN, TabTarget, type OpenPage } from './tab-target.ts';
-import type { WebScreencastOptions } from './surface.ts';
+import type { WebScreencastOptions } from './options.ts';
 import { VideoRecorder, type AttemptVideo } from './video.ts';
+
+/** The most one step of `close` waits when its cleanup signal never aborts. */
+const CLOSE_FALLBACK_MS = 60_000;
 
 export type StorageState = Exclude<NonNullable<BrowserContextOptions['storageState']>, string>;
 
 interface SessionOptions {
-  readonly artifactsDir: string;
+  /** The handle's own directory the screencast writes its segments into; core moves each one it collects. */
+  readonly videoDir: string;
   /** The emulated page size, or `null` to follow the window. */
   readonly viewport: ViewportSize | null;
   /** How the engine's own screencast records, when the provider does not record. */
@@ -112,8 +116,8 @@ export class AttemptSession {
   constructor(private readonly options: SessionOptions) {
     this.media = options.media;
     this.video = options.record === undefined
-      ? new VideoRecorder(options.artifactsDir, options.screencast)
-      : new ProviderVideo(options.record, options.artifactsDir);
+      ? new VideoRecorder(options.videoDir, options.screencast)
+      : new ProviderVideo(options.record, options.videoDir);
   }
 
   /** Captures an immutable connection generation for publication after asynchronous reads. */
@@ -165,9 +169,9 @@ export class AttemptSession {
 
   /** Shares one reconnect, then dispatches once with the time that remains, bounded by the operation's budget unless it runs test code. */
   async run<T>(
-    operation: OperationContext,
+    operation: EngineCall,
     label: string,
-    work: (operation: OperationContext) => Promise<T>,
+    work: (operation: EngineCall) => Promise<T>,
     bound: OperationBound = 'deadline',
   ): Promise<T> {
     const signal = AbortSignal.any([operation.signal, this.lifetime.signal]);
@@ -347,7 +351,7 @@ export class AttemptSession {
     return this.tabs.isFirst(tab);
   }
 
-  /** Names the tab in `OperationContext.screen` while it is open; never given to another tab of the attempt. */
+  /** Names the tab in `EngineCall.screen` while it is open; never given to another tab of the attempt. */
   idOf(tab: AttemptTab): string {
     return this.tabs.idOf(tab);
   }
@@ -418,34 +422,6 @@ export class AttemptSession {
       open();
       await this.show(tab);
     }, true);
-  }
-
-  /** Shows the open tab at `index` in opening order, as the agent's `switchTab` counts them. */
-  showTabAt(index: number): Promise<void> {
-    return this.showTab(this.tabAt(index));
-  }
-
-  /** Closes the open tab at `index` in opening order, as the agent's `closeTab` counts them; the last open tab stays. */
-  async closeTabAt(index: number): Promise<void> {
-    const tab = this.tabAt(index);
-    const lastOpen = (): boolean => this.tabs.open.every((other) => other === tab || other.page.isClosed());
-    if (lastOpen()) throw new TestError('ACTION_FAILED', `tab ${String(index + 1)} is the only open tab`);
-    // Checked again in turn: a change queued before this one may be another tab closing.
-    await this.inTurn(async () => {
-      if (lastOpen()) throw new TestError('ACTION_FAILED', `tab ${String(index + 1)} is the only open tab`);
-      if (!tab.page.isClosed()) await tab.page.close();
-    }, true);
-    await this.tabsSettled();
-  }
-
-  /** The open tab at `index` in opening order, or an `ACTION_FAILED` the model reads. */
-  private tabAt(index: number): AttemptTab {
-    const tab = this.tabs.open[index];
-    if (!Number.isSafeInteger(index) || tab === undefined) {
-      const open = this.tabs.open.length;
-      throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(open)} tab${open === 1 ? ' is' : 's are'} open`);
-    }
-    return tab;
   }
 
   /** Opens a new tab in the attempt's context, as a test asks, and shows it. */
@@ -820,7 +796,7 @@ export class AttemptSession {
   }
 
   /** Replaces an ordinary context; persistent recovery never advertises this capability. */
-  async replace(storageState: StorageState | undefined, operation: OperationContext): Promise<void> {
+  async replace(storageState: StorageState | undefined, operation: EngineCall): Promise<void> {
     const previous = this.current();
     await this.video.pageClosing();
     this.tabs.dropAll();
@@ -832,8 +808,13 @@ export class AttemptSession {
     if (this.video.isArmed) await this.ensurePage();
   }
 
-  /** Ends this attempt immediately; late work can only access this retired owner. */
-  async close(budget: EngineCleanupContext): Promise<void> {
+  /**
+   * Ends this attempt immediately; late work can only access this retired
+   * owner. `signal` is the cleanup budget's; the close never waits longer
+   * than `CLOSE_FALLBACK_MS` on one step of it either way.
+   */
+  async close(signal: AbortSignal): Promise<void> {
+    const budget = { signal, timeoutMs: CLOSE_FALLBACK_MS };
     const state = this.state;
     this.state = { kind: 'closed' };
     this.lifetime.abort();
@@ -860,12 +841,12 @@ export class AttemptSession {
   }
 
   /** Collects this attempt's video independently of a failed connection. */
-  collectVideo(operation: OperationContext): Promise<readonly VideoSegment[]> {
+  collectVideo(operation: EngineCall): Promise<readonly VideoSegment[]> {
     return this.finalize(operation, 'video', (signal) => this.video.stop(signal));
   }
 
   /** Terminal artifact collection needs its own budget, but no successful UI dispatch. */
-  private async finalize<T>(operation: OperationContext, label: string, collect: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  private async finalize<T>(operation: EngineCall, label: string, collect: (signal: AbortSignal) => Promise<T>): Promise<T> {
     try {
       return this.state.kind === 'failed' || this.state.kind === 'closed'
         ? await withConnectionBudget(operation, label, (remaining) => raceAbort(() => collect(remaining().signal), remaining().signal, label))

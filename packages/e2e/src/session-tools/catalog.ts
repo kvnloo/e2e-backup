@@ -34,7 +34,7 @@ import type { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import type { AgentTool, Role } from '@e2e-dev/core/lib/types';
 import { recordingTools, type RecordingControls } from './recording.ts';
 import { SessionTestLines, type TestLineFills } from './test-lines.ts';
-import { runCodeTool, type RunCodeSession } from './run-code.ts';
+import { engineNames, runCodeTool, type RunCodeSession } from './run-code.ts';
 
 /** How many matching nodes `locate` describes. */
 const MAX_LOCATE_NODES = 10;
@@ -107,7 +107,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
     },
     appBase: options.appBase,
     fills: options.fills,
-    engineFixtures: options.runCode?.engineFixtures,
+    engineNames: options.runCode === undefined ? undefined : engineNames(options.runCode),
     testRan: options.testRan,
     attached: options.attached,
     hasAgent: options.hasAgent,

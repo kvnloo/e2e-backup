@@ -1,7 +1,7 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('playground renders and navigates', { tags: ['smoke'] }, async ({ app, screen, browser }) => {
+test('playground renders and navigates', { tags: ['smoke'] }, async ({ app, screen, context: { browser } }) => {
   await app.open();
   await expect(browser).toHaveTitle('Playground');
   await expect(screen.getByRole('heading', { name: 'Playground', level: 1 })).toBeVisible();

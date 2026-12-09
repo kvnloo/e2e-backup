@@ -8,7 +8,7 @@ export { web, surfaceOf } from './engine.ts';
 /** The engine factory again, as the default export: what `e2e mcp` calls when `open_session` names this package as its `engine`. */
 export { web as default } from './engine.ts';
 export type { PlaywrightLiveSurface, WebEngine } from './engine.ts';
-export type { WebBasicAuth, WebConnectOptions, WebOptions, WebScreencastOptions } from './surface.ts';
+export type { WebConnectOptions, WebOptions, WebScreencastOptions } from './options.ts';
 export type { WebInitScript } from './init-scripts.ts';
 export type { WebMedia } from './media.ts';
 export type { BrowserClock, ClockTicks, ClockTime } from './clock.ts';
@@ -20,6 +20,7 @@ export type {
   BrowserProviderScope,
   BrowserReleaseContext,
   BrowserRequest,
+  WebWorkerData,
 } from './provider.ts';
 export { releaseEach } from './sweep.ts';
 export type { SweepOutcome } from './sweep.ts';
@@ -32,7 +33,6 @@ export type {
   Cookie,
   CookieFields,
   CookieFilter,
-  FrameScreen,
   PageResponse,
   RouteContinueOverrides,
   RouteFulfillResponse,
@@ -43,6 +43,6 @@ export type {
 } from './browser.ts';
 export type { WebMcpTool } from './webmcp.ts';
 
-export type { WebApp, WebContext, WebFixtures, WebScreen } from './fixtures.ts';
+export type { FrameScreen, WebApp, WebContext, WebContextMembers, WebFixtures, WebScreen, WebScreenMembers } from './fixtures.ts';
 export type { GotoOptions } from './page-members.ts';
 

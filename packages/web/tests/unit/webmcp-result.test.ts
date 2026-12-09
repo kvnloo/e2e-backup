@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { EngineFixtureContext } from '@e2e-dev/core/engine';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { createWebMcp, type WebMcp } from '../../src/webmcp.ts';
+import { testStep } from '../helpers/harness.ts';
 
 const cycle: { self?: unknown } = {};
 cycle.self = cycle;
@@ -55,8 +55,7 @@ function webmcpOver(modelContext: object): WebMcp {
     guard: (operation: unknown, _label: string, run: (operation: unknown) => unknown) => run(operation),
     throughNavigation: (_page: unknown, _operation: unknown, run: () => unknown) => run(),
   } as unknown as PlaywrightSurface;
-  const context = { operation: () => ({ signal: new AbortController().signal, timeoutMs: 1_000 }) } as unknown as EngineFixtureContext;
-  return createWebMcp(surface, context);
+  return createWebMcp(surface, testStep([], { action: 1_000 }));
 }
 
 describe.each([

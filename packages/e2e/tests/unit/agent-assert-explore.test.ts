@@ -3,21 +3,22 @@
 import { expect, it } from 'vitest';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine, type EngineHandle } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { E2EConfig } from '../../src/run-types.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
 runAgentStepsOnFakeTime();
 
 /** A real fixture graph with an in-memory engine and no runner process or model provider. */
-function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}) {
+async function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}) {
   const config = resolveConfig(
     { targets: [{ name: 'fake', engine }], cache: 'off', ...overrides },
     { projectRoot: process.cwd(), env: {} },
@@ -27,7 +28,7 @@ function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}) {
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,
-    session: createEngineSession({ engine, targetName: 'fake' }),
+    session: await openEngineSession(engine),
     steps,
     budget: new AttemptBudget(signal, new Deadline(10_000)),
     runId: 'run',
@@ -44,11 +45,11 @@ function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}) {
 }
 
 const ready = () =>
-  defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([{ ref: { id: 'n1', revision: '' }, role: 'text', name: 'Ready' }]) });
+  defineEngine({ name: 'fake', version: '1', spiVersion: 2, platform: 'custom', start: idleStart, observe: async () => snapshot([{ ref: { id: 'n1', revision: '' }, role: 'text', name: 'Ready' }]) });
 
 it("appends the agents entry's system to the exploring assertion's rules", async () => {
   const model = installFakeLoopModel(() => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'Ready is shown' } }]);
-  const { fixtures } = runtime(ready(), { agents: { default: { model, system: 'Plans are called tiers.' } } });
+  const { fixtures } = await runtime(ready(), { agents: { default: { model, system: 'Plans are called tiers.' } } });
   await fixtures.agent.assert('the screen says Ready', { explore: true });
   expect(loopCalls[0]!.system).toContain('You are judging exactly one assertion');
   expect(loopCalls[0]!.system).toContain('Plans are called tiers.');
@@ -58,15 +59,15 @@ it('drops an inconclusive code an act verdict sends, so the act fails with its o
   const model = installFakeLoopModel(() => [
     { toolName: 'complete_step', input: { status: 'failed', summary: 'no Save button', errorCode: 'ASSERTION_INCONCLUSIVE' } },
   ]);
-  const { fixtures } = runtime(ready(), { agents: { default: { model } } });
+  const { fixtures } = await runtime(ready(), { agents: { default: { model } } });
   await expect(fixtures.agent.act('save the form')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
   expect(loopCalls).toHaveLength(1);
 });
 
 it('refuses fallback pixels when a built-in exploring assertion requests semantic evidence', async () => {
   const model = installFakeLoopModel(() => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'must not see pixels' } }]);
-  const pixelsOnly = defineEngine({ name: 'pixels-only', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([{ ref: { id: 'root', revision: '' } }], { treeUnavailable: true, pixels: { data: new Uint8Array([1]), mediaType: 'image/png', width: 1, height: 1, scale: 1 } }) });
-  const { fixtures } = runtime(pixelsOnly, { agents: { default: { model } } });
+  const pixelsOnly = defineEngine({ name: 'pixels-only', version: '1', spiVersion: 2, platform: 'custom', start: idleStart, observe: async () => snapshot([{ ref: { id: 'root', revision: '' } }], { treeUnavailable: true, pixels: { data: new Uint8Array([1]), mediaType: 'image/png', width: 1, height: 1, scale: 1 } }) });
+  const { fixtures } = await runtime(pixelsOnly, { agents: { default: { model } } });
   await expect(fixtures.agent.assert('inspect the screen', { explore: true, screenshot: false })).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   expect(loopCalls).toHaveLength(0);
 });
@@ -79,9 +80,10 @@ it.each([
   const screen = defineEngine({
     name: 'fake',
     version: '1',
-    spiVersion: 1,
+    spiVersion: 2,
     platform: 'custom',
-    observe: async (_context, options) =>
+    start: idleStart,
+    observe: async (_handle, options) =>
       snapshot(
         [{ ref: { id: 'n1', revision: '' }, role: 'text', name: 'Ready' }],
         options?.pixels === true && pixels
@@ -96,7 +98,7 @@ it.each([
     }
     return [{ toolName: 'complete_step', input: { status: 'failed', summary: 'no pixels to judge', errorCode: 'ASSERTION_INCONCLUSIVE' } }];
   });
-  const { fixtures } = runtime(screen, { agents: { default: { model } } });
+  const { fixtures } = await runtime(screen, { agents: { default: { model } } });
   await expect(fixtures.agent.assert('the screen says Ready', { explore: true, vision: 'only' })).rejects.toMatchObject({ code });
   expect(loopCalls).toHaveLength(modelCalls);
   // A later look goes back to the model as the tool's error, without the tree.

@@ -39,9 +39,9 @@ test('checkout summary', async ({ screen }) => {
 
 `expect` tells the argument apart by what it is:
 
-- A built-in fixture an engine contributes can provide matchers, such as
+- A member an engine adds to `context` can provide matchers, such as
   `expect(browser).toHaveURL()`. Its engine attaches them through
-  [`expectable`](/reference/engine#contributed-fixtures).
+  [`expectable`](/reference/engine#expectations).
 - Every other argument gets the value matchers, a promise included. Await a
   promise before passing its result to `expect`, or check what it settles
   with through [`resolves` and `rejects`](#resolves-and-rejects).
@@ -130,7 +130,7 @@ on the engine:
 
 It fails at once with `UNSUPPORTED_CAPABILITY`, `.not` included, if the target's
 engine does not implement
-[`viewportIntersection`](/reference/engine#viewport-intersection), or if the
+[`measureViewportIntersection`](/reference/engine#viewport-intersection), or if the
 engine cannot report a node's bounds or screen position.
 
 #### `toBeAttached`
@@ -381,7 +381,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | Before the screen is read: a name with a path separator, an option the matcher does not take (Playwright's `animations`, `caret`, `scale`), `fullPage` or `clip` on a locator, a value out of range, or `expect` on a screen scoped to a frame. Compare a locator inside the frame instead. After the first read: a `clip` with nothing of the viewport inside it |
-| `UNSUPPORTED_CAPABILITY` | `fullPage` on an engine that doesn't declare [`fullPageScreenshots`](/reference/engine#capabilities), before the screen is read |
+| `UNSUPPORTED_CAPABILITY` | `fullPage` on an engine that can't capture beyond the viewport, such as mobile and desktop |
 | `ASSERTION_FAILED` | A missing, different, or same-run stored screenshot, as in the table above |
 | `POLICY_DENIED` | The engine can't prove every secure field on screen is masked |
 
@@ -469,7 +469,7 @@ Waits for the target's `class` attribute to match: a string is the whole
 normalized class list, a `RegExp` is tested against it.
 
 ```ts
-await expect(browser).toHaveClass(browser.locator('.card'), 'card active');
+await expect(browser).toHaveClass(screen.locator('.card'), 'card active');
 ```
 
 - It polls for the node too: a target that matches nothing yet is one more

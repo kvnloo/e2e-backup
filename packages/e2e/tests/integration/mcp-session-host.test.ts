@@ -11,7 +11,7 @@
  * every open reports one usage summary when it ends.
  */
 
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -121,26 +121,18 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('tells the engine it serves a live session, which no test run is', async () => {
-    const fake = createFakeEngine();
-    const session = host(() => fake);
-    await session.open({});
-    expect(fake.inits[0]?.liveSession).toBe(true);
-    await session.close('done');
-  });
-
   it('boots the engine headed when asked and headless otherwise', async () => {
     const fake = createFakeEngine();
     const headed = host(() => fake, { headed: true });
     const text = await headed.open({});
     expect(text).toContain('), headed;');
-    expect(fake.inits[0]?.headed).toBe(true);
+    expect(fake.starts[0]?.headed).toBe(true);
     await headed.close('done');
     const headless = host(() => fake, { headed: false });
     await headless.open({});
-    expect(fake.inits[1]?.headed).toBe(false);
+    expect(fake.starts[1]?.headed).toBe(false);
     await headless.close('done');
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 2, attemptsEnded: 2, disposes: 2 });
+    expect(fake.stats()).toMatchObject({ opens: 2, closes: 2, disposes: 2 });
   });
 
   it('says how the engine opened the pinned app when it logged that, not that it launched it fresh', async () => {
@@ -159,8 +151,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(text).toContain('App: com.example.greeter, launched fresh.');
     expect(text).toMatch(/\n\nScreen: revision \S+, path \/, \d+ nodes, not listed\..*$/);
     const methods = fake.operations.map((operation) => operation.method);
-    expect(methods.indexOf('session.restart')).toBeGreaterThan(-1);
-    expect(methods.indexOf('session.restart')).toBeLessThan(methods.indexOf('observe'));
+    expect(methods.indexOf('restart')).toBeGreaterThan(-1);
+    expect(methods.indexOf('restart')).toBeLessThan(methods.indexOf('observe'));
     await device.close('done');
   });
 
@@ -174,7 +166,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const headed = host(() => fake, { headed: true, onSessionEnd });
     expect(await headed.open({ headed: false })).toContain('), headless;');
     await headed.close('done');
-    expect(fake.inits.map((init) => init.headed)).toEqual([true, false]);
+    expect(fake.starts.map((start) => start.headed)).toEqual([true, false]);
     expect(summaries.map((summary) => summary.headed)).toEqual([true, false]);
   });
 
@@ -185,7 +177,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(idle.isOpen).toBe(true);
     await expect.poll(() => idle.isOpen, { timeout: 5_000 }).toBe(false);
     expect(logs.some((line) => line.includes('idle for'))).toBe(true);
-    expect(fakes.made[0]!.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    expect(fakes.made[0]!.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
   });
 
   it('ends a session at its TTL through the step deadline', async () => {
@@ -194,7 +186,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await short.open({});
     await expect.poll(() => short.isOpen, { timeout: 5_000 }).toBe(false);
     await expect.poll(() => logs.some((line) => line.includes('exceeded its 500 ms timeout')), { timeout: 5_000 }).toBe(true);
-    expect(fakes.made[0]!.stats()).toMatchObject({ attemptsEnded: 1, disposes: 1 });
+    expect(fakes.made[0]!.stats()).toMatchObject({ closes: 1, disposes: 1 });
   });
 
   it('keeps the credential registry of a session opened while the previous one closes', async () => {
@@ -230,7 +222,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(pair.catalog(undefined, undefined)).toContain(`Session ${second} on target "kiosk"`);
     expect(await pair.closeAll('server shutdown')).toContain(`Session ${second} closed (server shutdown)`);
     expect(await pair.closeAll('server shutdown')).toBeUndefined();
-    const each = expect.objectContaining({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    const each = expect.objectContaining({ opens: 1, closes: 1, disposes: 1 });
     expect(fakes.made.map((fake) => fake.stats())).toEqual([each, each]);
   });
 
@@ -435,7 +427,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await expect(opening).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(await closed).toBeUndefined();
     expect(shutting.isOpen).toBe(false);
-    expect(fakes.made.map((fake) => fake.stats())).toEqual([expect.objectContaining({ attemptsStarted: 0 })]);
+    expect(fakes.made.map((fake) => fake.stats())).toEqual([expect.objectContaining({ opens: 0 })]);
   });
 
   it('stops the app command a hung start left running when the request is cancelled', async () => {
@@ -484,17 +476,17 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const flaky = host(() => fake);
     await expect(flaky.open({})).rejects.toThrow(/screen unavailable/);
     expect(flaky.isOpen).toBe(false);
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
     broken = false;
     const text = await flaky.open({});
     expect(text).toContain('\n\nScreen: revision ');
     await flaky.close('done');
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 2, attemptsEnded: 2, disposes: 2 });
+    expect(fake.stats()).toMatchObject({ opens: 2, closes: 2, disposes: 2 });
   });
 
   it('redacts a secret an engine error carries from the cleanup line of close_session and the shutdown summary', async () => {
     const fake = createFakeEngine({
-      onEndAttempt: () => {
+      onClose: () => {
         throw new Error('end failed for admin:kiosk-pw');
       },
     });
@@ -515,8 +507,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
 
   it("redacts the config's secrets from an open_session failure and the log before any session exists", async () => {
     const fake = createFakeEngine({
-      onInit: (info) => info.log('booting with token open-fail-token-1'),
-      onStartAttempt: () => {
+      onStart: (options) => options.onNotice('booting with token open-fail-token-1'),
+      onOpen: () => {
         throw new Error('boot failed with token open-fail-token-1');
       },
     });
@@ -560,7 +552,9 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(closed).toMatch(/^Session \S+ closed \(done\); \d+ tool calls ran\.\nRecording 2 stopped after \d+\.\d s\.\n- \S+$/);
     expect(closed.endsWith(`- ${path.join(recordings, '2.webm')}`)).toBe(true);
     expect(readdirSync(recordings).toSorted()).toEqual(['1-demo.webm', '2.webm']);
-    expect(existsSync(path.join(fake.attempts[0]!.artifactsDir, 'video', 'fake.webm'))).toBe(false);
+    // The session's recordings are its only copies: none is kept with the session's own results.
+    const kept = readdirSync(path.join(dir, '.e2e'), { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.webm'));
+    expect(kept.toSorted()).toEqual([path.join('videos', id, '1-demo.webm'), path.join('videos', id, '2.webm')]);
   });
 
   it('lists no recording tools when the engine records no video', async () => {

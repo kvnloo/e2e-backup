@@ -1,17 +1,17 @@
 ---
 title: Desktop
-description: "API reference for @e2e-dev/desktop, the experimental engine for native macOS and Windows apps, with its options, the desktop fixture, and how input, keys, and windows behave."
+description: "API reference for @e2e-dev/desktop, the experimental engine for native macOS and Windows apps, with its options, context.desktop, and how input, keys, and windows behave."
 keywords: [macOS, Mac, Windows, native app]
 ---
 
 `@e2e-dev/desktop` is the engine for native macOS and Windows apps. It reads and drives
-the app through the accessibility tree, and it contributes the `desktop`
-fixture. `agent`, `app`, `screen`, and `expect` work as they do everywhere;
+the app through the accessibility tree, and it adds `context.desktop`.
+`agent`, `app`, `screen`, and `expect` work as they do everywhere;
 this page covers what is specific to a desktop target.
 
 <Warning>
-  **Desktop support is experimental.** The `desktop()` options, the `desktop`
-  fixture, and how the engine behaves can change in any release, including a
+  **Desktop support is experimental.** The `desktop()` options,
+  `context.desktop`, and how the engine behaves can change in any release, including a
   patch, until it's stable. Pin `@e2e-dev/desktop` to an exact version in
   `package.json`, with no `^`, and read the
   [release notes](https://github.com/e2e-inc/e2e/releases) before you upgrade.
@@ -81,7 +81,6 @@ boolean or a number is `INVALID_CONFIG`.
 | `INVALID_CONFIG` | `settle` is not a non-negative whole number of milliseconds or `false`. |
 | `INVALID_CONFIG` | `maxDepth` is not a whole number from 1 to 50. |
 | `INVALID_CONFIG` | `attach` is not a boolean. |
-| `INVALID_CONFIG` | `attach` is `true` in a test run: only an `e2e mcp` session that runs no test takes it. Fails when the worker starts. |
 | `INVALID_CONFIG` | `attach` is `true` on Windows, which cannot attach yet. Fails when the worker starts. |
 
 #### `snapshot`
@@ -157,14 +156,16 @@ readonly attach?: boolean | undefined;
 }
 ```
 
-For an `e2e mcp` session on macOS only. `app.open()` attaches to the copy of
-the app you already run, with your documents and signed-in accounts, instead of
-launching a fresh one.
+On macOS only. `app.open()` attaches to the copy of the app you already run,
+with your documents and signed-in accounts, instead of launching a fresh one.
+From `@e2e-dev/desktop` 0.2.0 a test run takes it too: earlier releases
+refused it outside an `e2e mcp` session.
 
 - The copy stays as it is. It is not brought forward, and no launch argument
   or environment variable reaches it.
-- Closing the session leaves the copy running. `desktop.closeApp()` refuses
-  to quit it, and no later run's cleanup ends it.
+- Closing the session or ending the test leaves the copy running.
+  `desktop.closeApp()` refuses to quit it, and no later run's cleanup ends
+  it.
 - When no copy runs, `app.open()` launches one as without `attach`, and the
   session quits that copy when it closes.
 - A copy with no window open opens on an empty screen.
@@ -174,9 +175,8 @@ launching a fresh one.
   `bundleId` target, any copy with that bundle id counts.
 - A copy another e2e run or session launched never counts: that run quits it
   at its end.
-- A test run (`e2e run`, `openHost`, `open_session {test}`) refuses the
-  option: a test starts from a copy the engine launched, so no test reads or
-  changes your own copy and its data.
+- A test that attaches reads and changes your own copy and its data. Keep
+  it out of CI, and out of suites that expect a fresh app.
 
 | Throws | When |
 | --- | --- |
@@ -231,10 +231,10 @@ export default {
   app fresh. It leaves the app in the background unless the run is `--headed`
   or [`physicalInput`](#physicalinput) is on.
 - A copy you opened yourself is left alone, and the engine never reads or
-  drives it, except in an `e2e mcp` session with [`attach`](#attach). An app
-  that runs one copy at a time hands the launch to a copy that is already
-  running, so `app.open()` fails and names that copy: quit it first, or attach
-  to it from an `e2e mcp` session whose target has no `launchArguments`.
+  drives it, except with [`attach`](#attach). An app that runs one copy at a
+  time hands the launch to a copy that is already running, so `app.open()`
+  fails and names that copy: quit it first, or attach to it from a target
+  with no `launchArguments`.
 - Every test ends with the app quit, and with it the processes the app
   started that still run, such as a helper tool. An app it opened through
   LaunchServices (`NSWorkspace`, `open`) on macOS, or through another running
@@ -293,19 +293,22 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | `keyboard` | `type` and `press` into whatever has focus. [`screen.keyboard`](/reference/screen#keyboard) makes that screen's window the app's key window first. See [Keys](#keys). |
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `isClosed`, `isActive`, `activate`, and `close`. No `newScreen`, and no `context.create()`: the engine runs one app per test. |
 | `locate` | Every `screen` query except `getByPlaceholder`. |
-| `validateApp` | See [The app under test](#the-app-under-test). |
-| `session` | `restart` only. No `open`: `app.open()` is served with `restart`, a fresh launch. |
+| `validate` | See [The app under test](#the-app-under-test). |
+| `restart` | The only navigation member. `app.open()` is served with `restart`, a fresh launch. |
 | `artifacts` | Screenshots, with password fields painted black. No video: `video: 'on'` is refused when tests are collected. |
-| `state` | Not declared. A `test.setup` session is refused when tests are collected, since the engine saves no state. |
+| `storage` | Not declared. A `test.setup` session is refused when tests are collected, since the engine saves no state. |
 | Workers | One worker per desktop target. |
 
-### The desktop fixture
+### `context.desktop`
 
-`desktop` is what a test asks of the desktop itself, not of a control on
+Available from `@e2e-dev/desktop` 0.2.0. Earlier releases have it as the
+`desktop` fixture.
+
+`context.desktop` is what a test asks of the desktop itself, not of a control on
 screen.
 
 ```ts
-test('quits and reopens', async ({ app, desktop, screen }) => {
+test('quits and reopens', async ({ app, screen, context: { desktop } }) => {
   await app.open();
   await desktop.closeApp();
   await app.open();
@@ -356,7 +359,7 @@ const windows = await desktop.windows();
 
 - It lists the windows of the copy of the app the engine launched or
   [attached](#attach) to, and none while that app is not running.
-- The same window is the same object for as long as it stays open.
+- Within one test, the same window is the same object for as long as it stays open.
 - While a window is recorded or shared, macOS 27 puts a Window sharing
   button, and a small window of its own, in its title bar. Neither is read:
   the button is window chrome, and the window isn't listed.
@@ -471,7 +474,7 @@ showed. Every other window is a screen of the test's
 [`context`](/reference/context), and `context.screens()` lists them with the
 first one first.
 
-The `desktop` fixture and the agent act on one active window:
+`context.desktop` and the agent act on one active window:
 
 1. The window a test made active, with `waitForWindow` or `activate()`,
    until it closes or the app quits.
@@ -740,7 +743,7 @@ fail with a message that says so.
 `DesktopFixtures`, `DesktopContext`, `DesktopWindow`, and `WindowMatcher`
 are exported from `@e2e-dev/desktop`. The runtime exports are `desktop`, also the default
 export, and `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, and
-`afterAll`, typed with the `desktop` fixture and with `context` and `screen`
+`afterAll`, typed with `context.desktop` and with `context` and `screen`
 as [`WindowContext` and `WindowScreen`](/reference/context#types).
 
 `@e2e-dev/desktop/engine` exports `desktop` and the types without `test`, for
@@ -750,7 +753,7 @@ entry throws `RUNNER_NOT_INSTALLED` when used.
 
 Each `DesktopOptions` member is declared in its
 [Options](#options) entry, and each `Desktop` member in its
-[fixture](#the-desktop-fixture) entry.
+[`context.desktop`](#context-desktop) entry.
 
 ```ts
 export type DesktopPlatform = 'macos' | 'windows';

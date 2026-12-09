@@ -59,10 +59,10 @@ config satisfies E2EConfig;
 void openHost({ config });
 
 const extended = test.extend<{}, {}, typeof config>();
-extended('types the fixtures', async ({ browser, services }) => {
+extended('types the fixtures', async ({ context, services }) => {
   const url: string | undefined = services.email?.url;
   void url;
-  void browser;
+  void context.browser;
 });
 
 const agentsConfig = defineConfig({
@@ -70,7 +70,7 @@ const agentsConfig = defineConfig({
   targets: [{ engine: web() }],
 });
 void openHost({ config: agentsConfig });
-test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ browser }) => void browser);
+test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ context }) => void context.browser);
 
 defineConfig({
   // @ts-expect-error a secret is a string or a provider

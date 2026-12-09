@@ -4,10 +4,10 @@ import { expect, type WindowScreen } from 'e2e';
 /** `test` with the Controls window open and active in every test, and `controls`, that window as a screen. */
 const test = base.extend<{ controls: WindowScreen }>({
   controls: [
-    async ({ app, screen, context, desktop }, use) => {
+    async ({ app, screen, context }, use) => {
       await app.open();
-      // Through `desktop`, which makes the window active: the real pointer and keyboard go to the active window.
-      await desktop.waitForWindow(() => screen.getByRole('button', 'Controls…').tap());
+      // Through `context.desktop`, which makes the window active: the real pointer and keyboard go to the active window.
+      await context.desktop.waitForWindow(() => screen.getByRole('button', 'Controls…').tap());
       const [controls] = await context.screens({ title: 'Controls' });
       await use(controls!);
     },
@@ -38,9 +38,9 @@ test.describe('physical input', () => {
     await expect(controls.getByTestId('hover-status')).toHaveText('Hovered');
   });
 
-  test('presses a key into a field of a window another holds the keyboard from', async ({ screen, desktop }) => {
+  test('presses a key into a field of a window another holds the keyboard from', async ({ screen, context }) => {
     // The Controls window holds the keyboard; the Sign In window is made active, and the press must bring it forward first.
-    const signIn = await desktop.window({ title: 'Sign In' });
+    const signIn = await context.desktop.window({ title: 'Sign In' });
     await signIn.activate();
     await screen.getByTestId('username').press('x');
     await expect(screen.getByTestId('username')).toHaveValue('x');

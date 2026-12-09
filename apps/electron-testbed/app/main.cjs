@@ -4,7 +4,7 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('node:path');
 
-/** What the main process saw, read back by tests through `electron.evaluate`. */
+/** What the main process saw, read back by tests through `context.electron.evaluate`. */
 const state = { signIns: [], settingsOpened: 0 };
 globalThis.testbedState = state;
 

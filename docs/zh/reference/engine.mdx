@@ -79,7 +79,7 @@ export interface EngineHandle<
 
 句柄上的每个函数都绑定到其来源规范，因此类实例与对象字面量一样，都可以作为实现主体。
 
-`Fixtures` 定义引擎的 [`fixtures`](#contributed-fixtures) 所提供的测试夹具类型，例如 `{ browser: Browser }`。对于其中声明的每个测试夹具，编译器都要求 `fixtures` 中存在返回该测试夹具的工厂；`screen`、`app` 和 `platform` 不需要，因为每个会话都包含它们。运行时不会检查这一点。有了它，[`@e2e-dev/core`](/core) 的 `launch` 无需手写类型参数就能推导会话的测试夹具类型：从工厂返回 `defineEngine<{ device: Device }>(...)` 即可。
+`Fixtures` 定义引擎的 [`fixtures`](#extensions) 所提供的测试夹具类型，例如 `{ browser: Browser }`。对于其中声明的每个测试夹具，编译器都要求 `fixtures` 中存在返回该测试夹具的工厂；`screen`、`app` 和 `platform` 不需要，因为每个会话都包含它们。运行时不会检查这一点。有了它，[`@e2e-dev/core`](/core) 的 `launch` 无需手写类型参数就能推导会话的测试夹具类型：从工厂返回 `defineEngine<{ device: Device }>(...)` 即可。
 
 `Platform` 和 `Isolation` 是规范中 `platform` 和 `isolation` 的字面量类型，例如 `'ios'` 和 `'worker'`。当[配置的测试夹具具有类型](/reference/test#engine-fixtures-across-targets)时，需要它们来区分不同测试目标。如果你传入了 `Fixtures`，请一并传入全部三个类型参数以保留字面量类型：`defineEngine<{ device: Device }, 'ios', 'worker'>(...)`。然后在规范中设置相同的 `platform`，并在 `'worker'` 时设置 `isolation: 'worker'`。
 
@@ -138,20 +138,20 @@ export interface EngineHandle<
 | [`tapModifiers`](#capabilities) | `boolean` |
 | [`selectsDevice`](#capabilities) | `boolean` |
 | [`grantsAllPermissions`](#capabilities) | `boolean` |
-| [`launchArgumentValues`](#engineappinfo) | `boolean` |
+| [`launchArgumentValues`](#engineapp) | `boolean` |
 | [`fileApps`](#capabilities) | `boolean` |
 | [`fullPageScreenshots`](#capabilities) | `boolean` |
 | [`keyboard`](#keyboard) | `EngineKeyboard` |
 | [`screens`](#screens) | `EngineScreens` |
-| [`fixtures`](#contributed-fixtures) | 工厂 |
+| [`fixtures`](#extensions) | 工厂 |
 | [`members`](#context-and-screen-members) | 工厂 |
-| [`sibling`](#sibling) | 方法 |
-| [`isolation`](#fixture-isolation) | `'attempt' \| 'worker'` |
-| [`state`](#state) | `EngineStateCapability` |
+| [`sibling`](#open) | 方法 |
+| [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
+| [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | 方法 |
-| [`secrets`](#startattempt) | `Secret[]` |
-| [`session`](#session) | `EngineSession` |
+| [`secrets`](#open) | `Secret[]` |
+| [`session`](#navigation) | `EngineSession` |
 | [`prepare`、`finish`、`doctor`、`init`、`startAttempt`、`settleAttempt`、`endAttempt`、`dispose`](#lifecycle) | 钩子 |
 
 ```ts
@@ -413,12 +413,12 @@ export interface EngineKeyboard {
 | 钩子 | 运行时机 |
 | --- | --- |
 | [`prepare(info)`](#prepare) | 每个测试目标一次，在任何工作进程启动前 |
-| [`finish(info)`](#finish) | 测试目标的最后一个工作进程退出后 |
+| [`finish(info)`](#dispose) | 测试目标的最后一个工作进程退出后 |
 | [`doctor(info)`](#doctor) | `e2e doctor` 中每个测试目标一次，测试运行期间不调用 |
-| [`init(info)`](#init) | 每个工作进程一次，在其第一个步骤之前 |
-| [`startAttempt(context)`](#startattempt) | 每次尝试之前 |
-| [`settleAttempt(context)`](#settleattempt) | 测试体结束后，以及拆除阶段结束后 |
-| [`endAttempt(context)`](#endattempt) | 每次尝试之后 |
+| [`init(info)`](#start) | 每个工作进程一次，在其第一个步骤之前 |
+| [`startAttempt(context)`](#open) | 每次尝试之前 |
+| [`settleAttempt(context)`](#flush) | 测试体结束后，以及拆除阶段结束后 |
+| [`endAttempt(context)`](#dispose) | 每次尝试之后 |
 | [`dispose(context)`](#dispose) | 工作进程关闭时 |
 
 #### `prepare`
@@ -474,7 +474,7 @@ export interface EnginePrepareInfo extends EngineHostIdentity {
 | `result.workers` | 为本次运行降低测试目标的工作进程上限，范围从 `1` 到 `info.slots`。 |
 | `result.env` | 在运行环境之上，为该测试目标启动的每个工作进程附加的环境变量：`prepare` 通过它把准备好的资源传递给每个工作进程的 `init`。发生冲突时，以运行自身的变量为准。 |
 | `info.hostId` | 当 `launch()` 宿主持有测试目标时设置：一个其他宿主没有的令牌。不同宿主的测试目标名称可能相同，因此按测试目标命名其所持资源（例如设备会话）的引擎应附加该值以区分不同宿主。`init` 和 `finish` 也会收到它。 |
-| `info.projectRoot` | 配置中相对路径的解析基准目录，与 [`init`](#init) 中的一致。 |
+| `info.projectRoot` | 配置中相对路径的解析基准目录，与 [`init`](#start) 中的一致。 |
 | `info.app` | 测试目标声明的应用，与 `init` 收到的一致：设备可在此安装或预热它。 |
 | `info.slots` | 运行将为该测试目标启动的工作进程槽位，从 `0` 到 `slots - 1`：取运行的工作进程上限、引擎声明的 `workers` 以及为该测试目标选中的工作单元数三者中的最小值。当其他测试目标有任务而当前测试目标没有任务时为 `0`。请正好为这些槽位准备资源，`init` 随后即可直接使用。 |
 | `info.env` | 运行的环境变量：每个工作进程启动时使用的环境。宿主传给运行的环境可能与运行器进程自身的不同，因此解析路径和启动子进程时应基于该值，而不是 `process.env`。 |
@@ -542,7 +542,7 @@ export interface EngineDoctorCheck {
 
 | 字段 | 说明 |
 | --- | --- |
-| `info.projectRoot` | 配置中相对路径的解析基准目录，与 [`init`](#init) 中的一致。 |
+| `info.projectRoot` | 配置中相对路径的解析基准目录，与 [`init`](#start) 中的一致。 |
 | `info.app` | 测试目标声明的应用，与 `prepare` 收到的一致。 |
 | `info.env` | 测试运行将使用的环境变量。 |
 | `info.headed` | 测试运行是否会显示界面（`--headed`）。 |
@@ -582,7 +582,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 | 字段 | 说明 |
 | --- | --- |
 | `projectRoot` | 配置中相对路径的解析基准目录：配置文件所在目录，或编程式配置下运行的 `cwd`。如果引擎选项指定了文件（例如要安装的构建包），请相对该目录解析，切勿相对 `process.cwd()` 解析，因为进程内运行不会改变后者。 |
-| `app` | 测试目标声明的应用；参阅 [`EngineAppInfo`](#engineappinfo)。 |
+| `app` | 测试目标声明的应用；参阅 [`EngineAppInfo`](#engineapp)。 |
 | `env` | 当前工作进程的环境变量：运行环境加上该测试目标的 `prepare` 返回结果中的 `env`。请从这里读取 `prepare` 准备的资源，切勿读取 `process.env`：进程内工作进程与运行器及其他测试目标共享同一个进程。 |
 | `headed` | 运行是否要求显示可见界面（`--headed`）。 |
 | `liveSession` | 当工作进程为编码智能体驱动的实时会话（`e2e mcp`）提供服务时为 `true`，在测试运行（`e2e run`、`openHost`、`launch()` 宿主或先运行测试的 `open_session {test}`）中绝不为 `true`。引擎可以为实时会话提供测试中不允许的能力，例如驱动用户已经打开的应用。旧版测试执行框架会省略该字段：缺失时视为测试运行。自 `e2e` 0.27.0 起可用。 |
@@ -592,7 +592,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 
 #### `startAttempt`
 
-在每次尝试之前运行，为每个测试建立隔离环境，再由 [`endAttempt`](#endattempt) 拆除。
+在每次尝试之前运行，为每个测试建立隔离环境，再由 [`endAttempt`](#dispose) 拆除。
 
 ```ts
 async startAttempt(context) {
@@ -1011,7 +1011,7 @@ export function parseKey(key: string): ParsedKey | undefined;
 
 ### 应用
 
-被测应用在测试目标上声明（`targets: [{ engine, app }]`，参阅[被测应用](/reference/config#the-app-under-test)）；引擎只负责操作它。测试执行框架会检查每个字段的结构，然后在加载配置时将声明传给 [`validateApp`](#validateapp)。
+被测应用在测试目标上声明（`targets: [{ engine, app }]`，参阅[被测应用](/reference/config#the-app-under-test)）；引擎只负责操作它。测试执行框架会检查每个字段的结构，然后在加载配置时将声明传给 [`validateApp`](#validate)。
 
 | 测试目标字段 | 传递给引擎的形式 |
 | --- | --- |
@@ -1213,7 +1213,7 @@ members: {
 },
 ```
 
-- 每个工厂都像[测试夹具](#contributed-fixtures)一样，通过 `context.fixture('context', ...)` 或 `context.fixture('screen', ...)` 声明其成员。
+- 每个工厂都像[测试夹具](#extensions)一样，通过 `context.fixture('context', ...)` 或 `context.fixture('screen', ...)` 声明其成员。
 - `screen` 为每个屏幕运行一次，其中的 `context.operation()` 会指定该屏幕。这需要声明 `screens`。
 - 如果成员名称与核心成员重名，会以 `INVALID_CONFIG` 失败。
 - 将 `context` 和 `screen` 添加到 `defineEngine` 及该包 `test` 的测试夹具类型中，以提供类型定义。
@@ -1862,7 +1862,7 @@ test('prints a receipt', { platforms: ['kiosk'] }, async ({ printer }) => {
 | 成员 | 用途 |
 | --- | --- |
 | `targetName` | 测试夹具服务的测试目标。 |
-| [`fixture(name, surface, operations)`](#declaring-operations) | 声明哪些方法会作为步骤记录。 |
+| [`fixture(name, surface, operations)`](#steps) | 声明哪些方法会作为步骤记录。 |
 | `app` | 解析后的应用，以及根据基础 URL 解析导航目标的 `resolveUrl(url)`。 |
 | `timeouts` | `test`、`action` 和 `assertion` 的时间预算。 |
 | `signal` | 当前运行阶段的信号：在 `beforeEach` 和测试体期间为尝试的信号，随后每个 `afterEach` 钩子都有新的信号，以便测试体超时后拆除阶段仍能驱动应用。请在每次调用时读取；如果工厂只捕获一次，到拆除阶段时该信号已失效。 |
@@ -2061,7 +2061,7 @@ export interface SemanticNode {
 
 `selector` 表达式种类携带平台原生选择器字符串；`frame` 将查询限定在嵌套文档中。
 
-带有 `scope` 的 `selector` 会从作用域匹配的每个节点出发执行，就像平台将一个选择器链接在另一个选择器之后那样。`scope` 自 `e2e` 0.27.0 起可用。网页端引擎使用 Playwright 的 `scope.locator(selector)`，而 `resolveExpression` 则搜索作用域的后代节点。`browser.locator(selector, { within })` 通过 [`expressionOf`](#contributed-fixtures) 构造此类表达式。自行解析表达式的引擎必须遵守 `scope`：忽略它会导致匹配整个屏幕。
+带有 `scope` 的 `selector` 会从作用域匹配的每个节点出发执行，就像平台将一个选择器链接在另一个选择器之后那样。`scope` 自 `e2e` 0.27.0 起可用。网页端引擎使用 Playwright 的 `scope.locator(selector)`，而 `resolveExpression` 则搜索作用域的后代节点。`browser.locator(selector, { within })` 通过 [`expressionOf`](#extensions) 构造此类表达式。自行解析表达式的引擎必须遵守 `scope`：忽略它会导致匹配整个屏幕。
 
 ```ts
 export type QueryKind = 'role' | 'label' | 'placeholder' | 'text' | 'displayValue' | 'testId';

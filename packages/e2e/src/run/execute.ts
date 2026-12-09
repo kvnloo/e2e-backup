@@ -2,7 +2,7 @@
 
 import path from 'node:path';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { isCiMode, type ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
 import { classifyError, ConfigurationError, E2EError, serializeError, sanitizeRecordedText, truncateUtf8, TestError, TestTimeoutError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { attemptStep, isRuntimeSkip, runtimeSkipCause, type CaughtRuntimeSkip } from '../internal/skip.ts';
 import { lateExpectedFailureError } from '@e2e-dev/core/lib/internal/expected-failure';
@@ -23,13 +23,14 @@ import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
 import { planAttemptFixtures, WorkerFixturePool } from './fixture-pool.ts';
 import { captureFailureEvidence } from './failure-evidence.ts';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { routeDownloads } from '@e2e-dev/core/lib/run/downloads';
 import { MadeContexts } from '@e2e-dev/core/lib/run/made-contexts';
 import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import { findRegistered, RealmManager, runHook, type FileRef, type Realm } from './realm.ts';
-import { SuiteAttempt, tearDownWorkerFixtures, type SuiteAttemptContext } from './suite-attempt.ts';
+import { SuiteHooks } from './suite-hooks.ts';
 import type {
   AttemptRecord,
   ResultRecord,
@@ -51,7 +52,6 @@ import { holdAttemptSteps, readHeldScreen, type AttemptHolds, type HoldReads, ty
 import { HeldTestTools } from './worker/held-test-tools.ts';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import { classifyAttemptStatus, EngineSessions, type EngineSessionsOptions } from '@e2e-dev/core/lib/run/engine-sessions';
-import type { EngineDisposeContext } from '@e2e-dev/core/lib/engine/index';
 import { numberedAppLogLines } from '../report/failure-text.ts';
 
 export interface ExecutionEvents {
@@ -168,8 +168,8 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
   readonly realms: RealmManager;
   /** The worker-scoped `test.extend()` fixtures, torn down before the engine is disposed. */
   readonly workerFixtures: WorkerFixturePool;
-  /** What suite hooks and worker fixture teardowns run on; see `SuiteAttempt`. */
-  private readonly suiteAttempts: SuiteAttemptContext;
+  /** What suite hooks and worker fixture teardowns run on. */
+  private readonly suiteHooks: SuiteHooks;
 
   /** Fails the attempt in flight from outside it, while one is; see `strayRejection`. */
   private strayFailure: ((cause: unknown) => void) | undefined;
@@ -190,10 +190,17 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
       options.events?.onRunAbort?.({ error: serializeError(error) });
     });
     this.workerFixtures = new WorkerFixturePool(options.target, this.services);
-    this.suiteAttempts = { host: this, config: options.config, models: this.models, runErrors: this.runErrors };
+    this.suiteHooks = new SuiteHooks({
+      target: options.target,
+      config: options.config,
+      interruptSignal: this.interruptSignal,
+      services: this.services,
+      workerFixtures: this.workerFixtures,
+      runErrors: this.runErrors,
+    });
     this.realms = new RealmManager({
       targetName: options.target.name,
-      openSuiteHooks: (shared) => new SuiteAttempt(this.suiteAttempts, shared),
+      suiteHooks: this.suiteHooks,
       timeout: options.config.timeout,
       cleanupTimeout: options.config.cleanupTimeout,
       runErrors: this.runErrors,
@@ -204,8 +211,8 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
   }
 
   /** Tears the worker fixtures down, then disposes the engine: a teardown may still drive it. */
-  override async dispose(options: Pick<EngineDisposeContext, 'reuseSignal'> = {}): Promise<void> {
-    await tearDownWorkerFixtures(this.suiteAttempts);
+  override async dispose(options: { readonly reuseSignal?: AbortSignal } = {}): Promise<void> {
+    await this.suiteHooks.tearDownWorkerFixtures();
     await super.dispose(options);
   }
 
@@ -517,7 +524,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
         : {
             hold: {
               ask: (request: StepHoldRequest, signal: AbortSignal) => {
-                if (request.kind === 'pause' && isCiMode(this.options.env)) {
+                if (request.kind === 'pause' && this.config.ci) {
                   throw new TestError(
                     'PAUSE_UNAVAILABLE',
                     withHint(
@@ -659,7 +666,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
         appOrigin: this.target.app.base?.origin,
         appBase: this.target.app.base,
         artifacts: artifacts.sink,
-        operation: (signal, timeoutMs) => this.op(attemptId, timeoutMs, signal),
+        operation: (signal, timeoutMs) => this.op(timeoutMs, signal),
         interrupt: this.interruptSignal,
       }).catch(() => undefined);
       if (evidence !== undefined) record.failure = evidence;
@@ -685,7 +692,6 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
     // ends the body like a timeout; at any other point it is recorded against
     // the phase it landed in, beside a failure already there.
     let cutBody: ((cause: unknown) => void) | undefined;
-    let leaveWorkerFixtures: (() => void) | undefined;
     let endBudget: (() => void) | undefined;
     this.strayFailure = (cause) => {
       if (cutBody !== undefined) {
@@ -706,7 +712,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
       });
       const session =
         shared?.session ??
-        (await this.launchSession({ session: pair.options.session, recordings }, attemptId, artifacts.dir, attemptAbort.signal));
+        (await this.launchSession({ session: pair.options.session, recordings }, artifacts.dir, attemptAbort.signal));
       openSession = session;
       // A serial group's session serves one member at a time; what the app
       // logs from here is this attempt's.
@@ -715,6 +721,8 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
           steps.recordAppEvent(event, at);
         }
       });
+      // A download is the attempt's whoever triggered it: a held test's tool call included.
+      routeDownloads(session, artifacts.sink, (id) => steps.attachArtifact(id));
       session.screens.route((observation) => {
         if (heldTools?.runningCall === true) {
           return;
@@ -748,7 +756,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
                 );
               }
               const signal = budget.signal;
-              const state = await session.captureState(this.op(attemptId, this.config.actionTimeout, signal));
+              const state = await session.captureState(this.op(this.config.actionTimeout, signal));
               if (signal.aborted) throw abortError(signal, cancelledError);
               context.staging.stage(
                 name,
@@ -784,7 +792,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
           restore: (name) => this.options.sessionStore.load(name, this.sessionIdentity),
           cache: (key, placed) => contextRecordings.cache(key, placed),
           headed: this.options.headed,
-          env: this.options.env,
+          worker: this,
           ...(this.options.events?.onNotice === undefined ? {} : { notice: this.options.events.onNotice }),
         }) },
       });
@@ -825,7 +833,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
             },
             tools,
           ),
-          readScreen: (signal: AbortSignal) => readHeldScreen(session, this.op(attemptId, this.config.actionTimeout, signal), screens),
+          readScreen: (signal: AbortSignal) => readHeldScreen(session, this.op(this.config.actionTimeout, signal), screens),
         });
       }
       // `expect.poll` and `expect.soft` take no fixture, so the attempt they
@@ -862,8 +870,6 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
       );
 
       const fixtures = fixturePlan.open({ builtIns, pool: this.workerFixtures, signal: attemptAbort.signal });
-      // Worker fixtures read their built-ins off this attempt until it ends.
-      leaveWorkerFixtures = fixtures.enter();
 
       /**
        * Steps and polls the body left running when it settled were not
@@ -994,7 +1000,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
       // next attempt's surprise. Evidence is taken now, before a teardown
       // navigates away from the page the callback saw.
       try {
-        await this.settleAttempt(session, attemptId);
+        await this.settleAttempt(session);
       } catch (cause) {
         recordFailure(cause, 'body');
         await captureEvidence();
@@ -1016,11 +1022,10 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
           recordFailure(cause, 'afterEach');
         }
       }
-      await this.settleAttempt(session, attemptId).catch((cause: unknown) => recordFailure(cause, 'afterEach'));
+      await this.settleAttempt(session).catch((cause: unknown) => recordFailure(cause, 'afterEach'));
     } catch (cause) {
       recordFailure(cause, phase);
     } finally {
-      leaveWorkerFixtures?.();
       bodyPolls.close();
       this.strayFailure = undefined;
       this.lastAttemptTestId = pair.test.id;
@@ -1055,10 +1060,10 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
 
       // A serial member's recording ends with the member, not the group.
       if (openSession !== null && shared !== undefined) {
-        await this.stopRunningRecording(openSession, attemptId, record, artifacts.sink, secondaryErrors);
+        await this.stopRunningRecording(openSession, record, artifacts.sink, secondaryErrors);
       }
       if (openSession !== null && shared === undefined) {
-        await this.closeSession(openSession, { attemptId, video }, record, artifacts.sink, secondaryErrors);
+        await this.closeSession(openSession, { video }, record, artifacts.sink, secondaryErrors);
       }
       if (openSession !== null) {
         const environment = openSession.environment.read(redact);
@@ -1070,6 +1075,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
       }
       // What a shared session's app logs from here waits for the next member.
       openSession?.appLog.route(undefined);
+      openSession?.downloads.route(undefined);
       openSession?.screens.route(undefined);
     }
 

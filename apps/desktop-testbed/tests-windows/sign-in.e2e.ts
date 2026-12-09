@@ -34,11 +34,11 @@ test.describe('sign-in form on Windows', () => {
     await expect(screen.getByTestId('status')).toHaveText('Signed in as Ada on Pro (password: 7 characters)');
   });
 
-  test('puts the keyboard in the password field when it is tapped', async ({ screen, desktop }) => {
+  test('puts the keyboard in the password field when it is tapped', async ({ screen, context }) => {
     await screen.getByRole('textbox', 'Username').tap();
     await screen.getByRole('textbox', 'Password').tap();
     await expect(screen.getByRole('textbox', 'Password')).toBeFocused();
-    await desktop.keyboard.press('x');
+    await context.desktop.keyboard.press('x');
     await expect(screen.getByRole('textbox', 'Username')).toHaveValue('');
     await screen.getByRole('button', 'Sign in').tap();
     await expect(screen.getByTestId('status')).toHaveText('Signed in as  on Pro (password: 1 characters)');
@@ -69,12 +69,12 @@ test.describe('sign-in form on Windows', () => {
     await expect(username).toHaveValue('adagrace');
   });
 
-  test('starts every test from a fresh launch', async ({ screen, desktop }) => {
-    expect(desktop.platform).toBe('windows');
+  test('starts every test from a fresh launch', async ({ screen, context }) => {
+    expect(context.desktop.platform).toBe('windows');
     await expect(screen.getByTestId('username')).toHaveValue('');
     await expect(screen.getByRole('checkbox', 'Remember me')).not.toBeChecked();
     await expect(screen.getByRole('combobox', 'Plan')).toHaveValue('Pro');
-    const windows = await desktop.windows();
+    const windows = await context.desktop.windows();
     expect(await Promise.all(windows.map((window) => window.title()))).toEqual(['Sign In']);
   });
 

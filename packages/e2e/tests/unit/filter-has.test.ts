@@ -22,9 +22,9 @@ const BETA: SemanticNode = { ref: { id: 'beta', revision: '' }, role: 'listitem'
 const ITEMS: readonly SemanticNode[] = [ALPHA, BETA];
 
 /** A screen over the two items, logging every expression it is asked to locate. */
-function listScreen() {
+async function listScreen() {
   const expressions: LocatorExpression[] = [];
-  const { screen } = screenOver({
+  const { screen } = await screenOver({
     observe: () => snapshot(ITEMS),
     locate: (expression) => {
       expressions.push(expression);
@@ -37,7 +37,7 @@ function listScreen() {
 
 describe('locator.filter({ has })', () => {
   it('hands the engine one filter expression with the inner locator under has, unchanged', async () => {
-    const { screen, expressions } = listScreen();
+    const { screen, expressions } = await listScreen();
     await screen.getByRole('listitem').filter({ has: screen.getByRole('button', { name: 'Remove' }) }).count();
     expect(expressions).toEqual([
       {
@@ -49,7 +49,7 @@ describe('locator.filter({ has })', () => {
   });
 
   it('names the whole chain when a filtered read finds nothing', async () => {
-    const { screen } = listScreen();
+    const { screen } = await listScreen();
     await expect(
       screen.getByRole('listitem').filter({ has: screen.getByRole('link') }).textContent(),
     ).rejects.toMatchObject({
@@ -58,8 +58,8 @@ describe('locator.filter({ has })', () => {
     });
   });
 
-  it('refuses a has that is not an e2e locator before any engine call', () => {
-    const { screen, expressions } = listScreen();
+  it('refuses a has that is not an e2e locator before any engine call', async () => {
+    const { screen, expressions } = await listScreen();
     expect(() => screen.getByRole('listitem').filter({ has: invalid<Locator>({}) })).toThrow(
       expect.objectContaining({ code: 'INVALID_LOCATOR', message: 'filter({ has }) requires an e2e locator' }),
     );
@@ -69,7 +69,7 @@ describe('locator.filter({ has })', () => {
 
 describe('locator.filter({ hasNot })', () => {
   it('hands the engine one filter expression with the inner locator under hasNot, unchanged', async () => {
-    const { screen, expressions } = listScreen();
+    const { screen, expressions } = await listScreen();
     await screen.getByRole('listitem').filter({ hasNot: screen.getByRole('button', { name: 'Remove' }) }).count();
     expect(expressions).toEqual([
       {
@@ -81,14 +81,14 @@ describe('locator.filter({ hasNot })', () => {
   });
 
   it('keeps the items whose subtree does not resolve the inner locator', async () => {
-    const { screen } = listScreen();
+    const { screen } = await listScreen();
     const items = screen.getByRole('listitem');
     expect(await items.filter({ hasNot: screen.getByRole('button', { name: 'Remove' }) }).allTextContents()).toEqual(['Beta']);
     expect(await items.filter({ has: screen.getByRole('button', { name: 'Remove' }), hasNot: screen.getByText('Read only') }).count()).toBe(1);
   });
 
   it('names the whole chain when a filtered read finds nothing', async () => {
-    const { screen } = listScreen();
+    const { screen } = await listScreen();
     await expect(
       screen.getByRole('listitem').filter({ has: screen.getByRole('link'), hasNot: screen.getByRole('button') }).textContent(),
     ).rejects.toMatchObject({
@@ -97,8 +97,8 @@ describe('locator.filter({ hasNot })', () => {
     });
   });
 
-  it('refuses a hasNot that is not an e2e locator before any engine call', () => {
-    const { screen, expressions } = listScreen();
+  it('refuses a hasNot that is not an e2e locator before any engine call', async () => {
+    const { screen, expressions } = await listScreen();
     expect(() => screen.getByRole('listitem').filter({ hasNot: invalid<Locator>({}) })).toThrow(
       expect.objectContaining({ code: 'INVALID_LOCATOR', message: 'filter({ hasNot }) requires an e2e locator' }),
     );

@@ -28,7 +28,8 @@ describe('project tool computed style', () => {
     } }, { mutates: false }) };
     const { project, outcome } = await runProject({ 'tests/style.e2e.ts': `
       import { test, expect } from 'e2e';
-      test('measures an error style', async ({ app, browser, agent, screen }) => {
+      test('measures an error style', async ({ app, context, agent, screen }) => {
+        const { browser } = context;
         await app.open();
         await browser.evaluate(() => {
           document.body.innerHTML = '<button style="color: red; font-weight: 700; opacity: ${sentinel}">Error</button>';

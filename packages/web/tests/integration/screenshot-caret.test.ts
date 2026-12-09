@@ -2,7 +2,7 @@
 
 import type { Browser, BrowserContext, Page } from 'playwright-core';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import type { OperationContext } from '@e2e-dev/core/engine';
+import type { EngineCall } from '@e2e-dev/core/engine';
 import { BrowserConnection, defaultChromiumSandbox } from '../../src/browser-connection.ts';
 import { CLOSED_SHADOW_ROOTS_INIT_SCRIPT } from '../../src/closed-shadow.ts';
 import { capturePixels } from '../../src/observe.ts';
@@ -25,11 +25,9 @@ afterAll(async () => {
   await app?.close();
 });
 
-const operation: OperationContext = {
+const operation: EngineCall = {
   signal: new AbortController().signal,
   timeoutMs: 5_000,
-  runId: 'run',
-  attemptId: 'attempt',
   origin: 'agent',
 };
 

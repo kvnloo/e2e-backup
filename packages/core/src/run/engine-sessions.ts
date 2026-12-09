@@ -1,48 +1,51 @@
 /**
- * The engine side of one worker: the engine's init and dispose, and each
- * attempt's session from launch to close. The runner's `TargetExecutor` runs
- * tests on top of it; an `@e2e-dev/core` host drives it directly.
+ * The engine side of one worker: the worker scope the engine starts once
+ * (`Engine.start`) and disposes at the end, and each attempt's handle from
+ * open to dispose. The runner's `TargetExecutor` runs tests on top of it; an
+ * `@e2e-dev/core` host drives it directly.
  */
 
 import { rm } from 'node:fs/promises';
-import type { EngineDisposeContext, EngineSnapshot, EngineState, ResolveSecretOptions } from '../engine/index.ts';
-import type { TargetSession, OperationContext, VideoSegment } from '../engine/surface.ts';
+import type { EngineDisposable, EngineStorageData, EngineWorker } from '../engine/index.ts';
+import type { TargetSession, OperationContext, SessionVideoSegment } from '../engine/surface.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { classifyError, ConfigurationError, InfrastructureError, serializeError, translateEngineError, type SerializedError } from '../internal/errors.ts';
 import { DebugTrace } from '../internal/debug.ts';
-import { engineAppInfo } from '../config/app.ts';
-import { NEVER_ABORTS, withScopedBudget } from '../internal/time.ts';
+import { engineApp } from '../config/app.ts';
+import { abortError, cancelledError, NEVER_ABORTS, withAbort, withScopedBudget } from '../internal/time.ts';
 import { keeps, type AttemptRecordings, type VideoRecording } from '../internal/recording-modes.ts';
-import type { Secret } from '../types.ts';
-import { createEngineSession } from '../engine/session.ts';
+import { createEngineSession, type EngineSessionListeners } from '../engine/session.ts';
 import type { ArtifactSink } from './fixtures.ts';
 import type { AttemptRecord, RunError } from './records.ts';
 import { adoptSecrets, registerDerivedSecrets, releaseSessionLedger, resolveSecretValue, sessionLedger, type SavedSecrets } from './secrecy.ts';
-import { isSecret } from '../secrets.ts';
 import { targetIdentity, type SessionIdentity, type SessionStore } from './sessions.ts';
 import { EngineError } from '../engine/contract.ts';
 import { hostedVideoUrl } from '../engine/recording.ts';
 import { sessionRecordings } from './recordings.ts';
 import { artifactFile } from './artifacts.ts';
 
-/** What a worker's engine sessions need: the target, its config, and the worker's place in the run. */
+/** What a worker's engine sessions need: the target, its config, and the worker's entry of what the engine prepared. */
 export interface EngineSessionsOptions {
   readonly config: ResolvedConfig;
   readonly target: ResolvedTarget;
   readonly runId: string;
-  /** The `launch()` host this worker belongs to; see `EnginePrepareInfo.hostId`. */
-  readonly hostId?: string | undefined;
   readonly sessionStore: SessionStore;
   readonly headed: boolean;
-  /** Whether the worker serves a live `e2e mcp` session; see `EngineInitInfo.liveSession`. */
-  readonly liveSession?: boolean | undefined;
-  /** This worker's slot among the target's workers; see `EngineInitInfo.workerSlot`. */
-  readonly workerSlot: number;
-  /** This worker's environment; see `EngineInitInfo.env`. */
-  readonly env: Readonly<Record<string, string | undefined>>;
+  /**
+   * This worker's entry of `EnginePrepareResult.workers`, handed to
+   * `Engine.start` as it is; absent when the engine prepared none.
+   */
+  readonly worker?: unknown;
+  /**
+   * Another worker's sessions whose worker scope these open their handles
+   * on, beside that worker's own (`context.create()`): the scope is that
+   * worker's to start and to dispose.
+   */
+  readonly borrowed?: EngineSessions | undefined;
   readonly interruptSignal: AbortSignal;
   readonly debug?: DebugTrace;
-  readonly events?: { onNotice?(message: string): void };
+  /** Where the engine's progress lines go, and a program's own ears on each handle (`launch({ onEvent, onError })`). */
+  readonly events?: { onNotice?(message: string): void } & EngineSessionListeners;
   /** Values of services started by the worker's entry point for the `services` fixture. Empty when omitted. */
   readonly services?: Readonly<Record<string, unknown>> | undefined;
   /**
@@ -77,17 +80,16 @@ export interface SessionPlan {
 
 /** A captured state handed back to a launch, and the secret values the capturing session had learned. */
 export interface RestoredState {
-  readonly state: EngineState;
+  readonly state: EngineStorageData;
   readonly secrets: SavedSecrets;
 }
 
 /** What closing an attempt's session needs besides its verdict: the video it started. */
 export interface SessionClose {
-  readonly attemptId: string;
   readonly video: VideoRecording | undefined;
 }
 
-/** One worker's engine: init once, then one session per attempt. */
+/** One worker's engine: one worker scope, then one handle per session. */
 export class EngineSessions {
   readonly target: ResolvedTarget;
   get runId(): string {
@@ -100,9 +102,9 @@ export class EngineSessions {
 
   protected readonly runErrors: RunError[] = [];
   protected readonly sessionIdentity: SessionIdentity;
-  /** Resolves once the engine's init hook completed for this worker. */
-  private engineReady: Promise<void> | undefined;
-  private engineInitFailed = false;
+  /** The worker scope `Engine.start` returned, once asked for. */
+  private worker: Promise<EngineWorker<EngineDisposable>> | undefined;
+  private workerFailed = false;
 
   constructor(protected readonly options: EngineSessionsOptions) {
     this.target = options.target;
@@ -116,9 +118,9 @@ export class EngineSessions {
     return this.options.config;
   }
 
-  /** Builds one engine operation context. */
-  protected op(attemptId: string, timeoutMs: number, signal: AbortSignal): OperationContext {
-    return { signal, timeoutMs, runId: this.options.runId, attemptId, origin: 'test' };
+  /** Builds one engine call. */
+  protected op(timeoutMs: number, signal: AbortSignal): OperationContext {
+    return { signal, timeoutMs, origin: 'test' };
   }
 
   /** Run-level errors recorded so far, in order. */
@@ -127,53 +129,57 @@ export class EngineSessions {
   }
 
   /**
-   * Runs the engine's init hook once per worker, before the first session.
-   * Boot work (simulators, device leases) is bounded by the launch timeout
-   * but never charged against a step budget.
+   * Starts the engine's worker scope once per worker, before the first
+   * session. Boot work (simulators, device leases) is bounded by the launch
+   * timeout but never charged against a step budget.
    */
-  initEngineOnce(): Promise<void> {
+  startWorkerOnce(): Promise<EngineWorker<EngineDisposable>> {
+    if (this.options.borrowed !== undefined) return this.options.borrowed.startWorkerOnce();
     const engine = this.target.engine;
-    const init = engine.init?.bind(engine);
-    if (init === undefined) return Promise.resolve();
     // Memoized for the worker's lifetime, failure included: an engine that
     // could not boot fails every attempt on this worker with the same cause
-    // instead of re-running a broken boot per test. Init outlives any single
-    // attempt, so it aborts on worker interrupt, not on one test's deadline.
-    this.engineReady ??= this.debug.time('engine.init', () =>
+    // instead of re-running a broken boot per test. The scope outlives any
+    // single attempt, so it aborts on worker interrupt, not on one test's deadline.
+    this.worker ??= this.debug.time('engine.start', () =>
       this.lifecycle(
-        `initializing engine ${engine.name}`,
+        `starting engine ${engine.name}`,
         this.config.launchTimeout,
         'LAUNCH_TIMEOUT',
         this.interruptSignal,
-        (signal) =>
-          init({
-            runId: this.options.runId,
-            targetName: this.target.name,
-            ...(this.options.hostId === undefined ? {} : { hostId: this.options.hostId }),
+        async (signal) => {
+          const worker = await engine.start({
+            app: engineApp(this.target.app),
             projectRoot: this.config.projectRoot,
-            app: engineAppInfo(this.target.app),
-            env: this.options.env,
+            ...(this.options.worker === undefined ? {} : { worker: this.options.worker }),
             headed: this.options.headed,
-            ...(this.options.liveSession === true ? { liveSession: true } : {}),
-            workerSlot: this.options.workerSlot,
             signal,
-            log: (line) => this.options.events?.onNotice?.(`${this.target.name} worker ${String(this.options.workerSlot)}: ${line}`),
-          }),
+            onNotice: (line) => this.options.events?.onNotice?.(`${this.target.name}: ${line}`),
+          });
+          if (typeof worker !== 'object' || worker === null || typeof worker.open !== 'function' || typeof worker.dispose !== 'function') {
+            throw new EngineError('ENGINE_FAILURE', `engine ${engine.name}: start() must return { open, dispose }`, { retryable: false });
+          }
+          // A start that outlived its budget or an interrupt: the lifecycle already failed, and no one else disposes it.
+          if (signal.aborted) {
+            await worker.dispose({ signal: AbortSignal.timeout(this.config.cleanupTimeout) }).catch(() => undefined);
+            throw abortError(signal, cancelledError);
+          }
+          return worker;
+        },
       ),
     );
-    this.engineReady.catch(() => {
-      this.engineInitFailed = true;
+    this.worker.catch(() => {
+      this.workerFailed = true;
     });
-    return this.engineReady;
+    return this.worker;
   }
 
   /**
    * Whether another attempt on this worker can end differently. False once
-   * the engine failed to boot: the failure is memoized, so a retry would only
-   * record it again.
+   * the engine failed to start: the failure is memoized, so a retry would
+   * only record it again.
    */
   get canRetry(): boolean {
-    return !this.engineInitFailed;
+    return !this.workerFailed;
   }
 
   /**
@@ -199,21 +205,22 @@ export class EngineSessions {
   }
 
   /**
-   * Disposes the engine at worker end of life, bounded by the cleanup budget.
-   * Every engine runs over the protocol, whose client forwards `dispose` only
-   * once `init` was called: a worker that never initialized opened no
-   * connection, so the engine has nothing of it to release.
+   * Disposes the worker scope at worker end of life, bounded by the cleanup
+   * budget. A worker that never started, or failed to, holds nothing.
+   * `reuseSignal`: a replacement worker takes over the same `WorkerData`.
    */
-  async dispose(options: Pick<EngineDisposeContext, 'reuseSignal'> = {}): Promise<void> {
-    const disposeEngine = this.target.engine.dispose?.bind(this.target.engine);
-    if (disposeEngine === undefined) return;
+  async dispose(options: { readonly reuseSignal?: AbortSignal } = {}): Promise<void> {
+    const started = this.worker;
+    if (started === undefined) return;
+    const worker = await started.catch(() => undefined);
+    if (worker === undefined) return;
     try {
       await this.lifecycle(
-        'disposing the engine',
+        'disposing the engine worker',
         this.config.cleanupTimeout,
         'CLEANUP_TIMEOUT',
         NEVER_ABORTS,
-        (signal) => disposeEngine({ signal, timeoutMs: this.config.cleanupTimeout, ...options }),
+        (signal) => worker.dispose({ signal, ...(options.reuseSignal === undefined ? {} : { reuseSignal: options.reuseSignal }) }),
       );
     } catch (cause) {
       this.runErrors.push({ error: serializeError(classifyError(cause), { phase: 'cleanup' }) });
@@ -221,56 +228,50 @@ export class EngineSessions {
   }
 
   /**
-   * Starts one attempt on the engine, restores the planned session, and
-   * starts the planned video. A launch that fails ends what it opened;
+   * Opens one handle on the worker, restores the planned session, and starts
+   * the planned video. A launch that fails ends what it opened;
    * `onCleanupFailure` hears when that fails too, and the launch's own error
    * is still the one thrown.
    */
   async launchSession(
     plan: SessionPlan,
-    attemptId: string,
     artifactsDir: string,
     signal: AbortSignal,
     onCleanupFailure: (cause: unknown) => void = () => undefined,
   ): Promise<TargetSession> {
-    // The engine booted in init() once per worker; the adapter is per-attempt
-    // so refs never cross attempts.
-    await this.initEngineOnce();
+    const worker = await this.startWorkerOnce();
     const engine = this.target.engine;
-    // Session restore rides the engine's neutral state capability. Checked
-    // before any per-attempt isolation opens, so a misconfigured session never
-    // orphans a started attempt.
+    // Session restore rides the engine's storage capability. Checked before
+    // the handle opens, so a misconfigured session never orphans one.
     const sessionName = plan.session;
-    if (sessionName !== undefined && engine.state === undefined) {
+    if (sessionName !== undefined && engine.storage === undefined) {
       throw new ConfigurationError(
         'UNSUPPORTED_CAPABILITY',
-        `target "${this.target.name}" has no engine state capability for session restore`,
+        `target "${this.target.name}" has no engine storage capability for session restore`,
       );
     }
     const { video } = plan.recordings;
-    const session = createEngineSession({ engine, targetName: this.target.name, traced: plan.recordings.trace !== undefined });
+    const { session, open } = createEngineSession({
+      engine,
+      targetName: this.target.name,
+      artifactsDir,
+      traced: plan.recordings.trace !== undefined,
+      listeners: { onEvent: this.options.events?.onEvent, onError: this.options.events?.onError },
+      redact: (text) => sessionLedger(session, this.config.allSecrets).redact(text),
+    });
     const launch = <T>(label: string, run: (launchSignal: AbortSignal) => Promise<T>) =>
       this.lifecycle(label, this.config.launchTimeout, 'LAUNCH_TIMEOUT', signal, run);
-    const launchOp = (launchSignal: AbortSignal) =>
-      this.op(attemptId, this.config.launchTimeout, launchSignal);
+    const launchOp = (launchSignal: AbortSignal) => this.op(this.config.launchTimeout, launchSignal);
     try {
-      const startAttempt = engine.startAttempt?.bind(engine);
-      if (startAttempt !== undefined) {
-        await this.debug.time('session.launch', () =>
-          launch(`starting an attempt on engine ${engine.name}`, (launchSignal) =>
-            startAttempt({
-              attemptId,
-              artifactsDir,
-              signal: launchSignal,
-              resolveSecret: (secret, options) => this.resolveEngineSecret(session, secret, options),
-              appLog: (entry) => session.appLog.push(entry),
-              navigation: (line) => session.appLog.navigated(line),
-              ...(session.screens.traced ? { screen: (snapshot: EngineSnapshot) => session.screens.push(snapshot) } : {}),
-              environment: (facts) => session.environment.push(facts),
-            }),
-          ),
-        );
-      }
+      // A password provider is user code: bounded like the open it feeds, by the launch budget and the attempt's signal.
+      const basicAuth = this.target.app.basicAuth === undefined
+        ? undefined
+        : await launch('resolving app.basicAuth', (launchSignal) => withAbort(this.resolveBasicAuth(session), launchSignal, cancelledError));
+      await this.debug.time('session.launch', () =>
+        launch(`opening a handle on engine ${engine.name}`, (launchSignal) =>
+          open(worker, { ...(basicAuth === undefined ? {} : { basicAuth }), signal: launchSignal }),
+        ),
+      );
       if (sessionName !== undefined) {
         const saved = typeof sessionName === 'string' ? await this.options.sessionStore.load(sessionName, this.sessionIdentity) : sessionName;
         // The values the saving session learned come back with its state, so
@@ -291,36 +292,33 @@ export class EngineSessions {
         else await starting.catch(() => undefined);
       }
     } catch (cause) {
-      // The attempt's isolation is open, or a timed-out startAttempt may still
-      // open it: end it within the cleanup budget, or the retry opens a second
-      // one. An engine without startAttempt makes this a no-op.
-      await this.endAttempt(session, attemptId).catch(onCleanupFailure);
+      // The handle may be open: dispose it within the cleanup budget, or the
+      // retry opens a second one. A session whose open failed holds none.
+      await this.endAttempt(session).catch(onCleanupFailure);
       throw cause;
     }
     return session;
   }
 
   /**
-   * The plaintext of a secret the target's engine declared, for an option it
-   * hands the app (basic-auth credentials). Registered for the session's and
-   * the process's redaction by `resolveSecretValue`, with every value the
-   * engine derives from it (the base64 credential an `Authorization` header
-   * carries) under the same name, so its text and text downloads are
-   * redacted of them. Its pixels stay as they are, since nothing was typed.
+   * The target's `app.basicAuth` with its password's plaintext, registered
+   * for the session's and the process's redaction before the engine sees
+   * it, with the base64 `username:password` an `Authorization` header
+   * carries (padded and unpadded) under the same name, so its text and text
+   * downloads are redacted of them. Its pixels stay as they are, since
+   * nothing was typed.
    */
-  private async resolveEngineSecret(session: TargetSession, secret: Secret, options?: ResolveSecretOptions): Promise<string> {
-    const engine = this.target.engine;
-    if (!isSecret(secret) || !(engine.secrets ?? []).some((declared) => declared.name === secret.name)) {
-      const name = isSecret(secret) ? `"${secret.name}"` : 'a value that is not a secrets.get() handle';
-      throw new ConfigurationError(
-        'SECRET_UNAVAILABLE',
-        `engine ${engine.name} asked for secret ${name}, which it did not declare in its secrets`,
-      );
-    }
+  private async resolveBasicAuth(session: TargetSession): Promise<{ username: string; password: string } | undefined> {
+    const declared = this.target.app.basicAuth;
+    if (declared === undefined) return undefined;
     const ledger = sessionLedger(session, this.config.allSecrets);
-    const plaintext = await resolveSecretValue(secret, this.config.allSecrets, ledger);
-    registerDerivedSecrets(secret.name, (await options?.derived?.(plaintext)) ?? [], ledger);
-    return plaintext;
+    const { username } = declared;
+    const name = typeof declared.password === 'string' ? `${this.target.name}.basicAuth.password` : declared.password.name;
+    const password =
+      typeof declared.password === 'string' ? declared.password : await resolveSecretValue(declared.password, this.config.allSecrets, ledger);
+    const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
+    registerDerivedSecrets(name, [password, encoded, encoded.replace(/=+$/, '')], ledger);
+    return { username, password };
   }
 
   /**
@@ -329,23 +327,23 @@ export class EngineSessions {
    * The error is the test's, thrown as it was so `classifyError` keeps its
    * code: `lifecycle` would name every non-engine error an engine failure.
    */
-  settleAttempt(session: TargetSession, attemptId: string): Promise<void> {
+  settleAttempt(session: TargetSession): Promise<void> {
     return withScopedBudget(
       this.config.cleanupTimeout,
       this.interruptSignal,
       () => new InfrastructureError('CLEANUP_TIMEOUT', 'settling the attempt timed out'),
-      (signal) => session.settle(this.op(attemptId, this.config.cleanupTimeout, signal)),
+      (signal) => session.settle(this.op(this.config.cleanupTimeout, signal)),
     );
   }
 
-  /** Ends one attempt's isolation within the cleanup budget; the session's secrets are its own again from here. */
-  private endAttempt(session: TargetSession, attemptId: string): Promise<void> {
+  /** Disposes one session's handle within the cleanup budget; the session's secrets are its own again from here. */
+  private endAttempt(session: TargetSession): Promise<void> {
     return this.lifecycle(
-      'ending the attempt',
+      'disposing the handle',
       this.config.cleanupTimeout,
       'CLEANUP_TIMEOUT',
       NEVER_ABORTS,
-      (signal) => session.close(this.op(attemptId, this.config.cleanupTimeout, signal)),
+      (signal) => session.close(this.op(this.config.cleanupTimeout, signal)),
     ).finally(() => {
       const release = (): void => releaseSessionLedger(session);
       if (this.options.holdSecrets === undefined) release();
@@ -365,11 +363,11 @@ export class EngineSessions {
     artifactSink: ArtifactSink,
     secondaryErrors: SerializedError[],
   ): Promise<void> {
-    const { attemptId, video } = close;
-    await this.stopRunningRecording(session, attemptId, record, artifactSink, secondaryErrors);
+    const { video } = close;
+    await this.stopRunningRecording(session, record, artifactSink, secondaryErrors);
     if (session.artifacts.stopVideo !== undefined && video !== undefined) {
       const recordings = sessionRecordings(session, this.target.name);
-      await this.stopVideo(video, attemptId, record, secondaryErrors, async (operation) => {
+      await this.stopVideo(video, record, secondaryErrors, async (operation) => {
         const segments = await recordings.stopAttemptVideo(operation);
         // Recorded so a failure could be looked at; a pass has nothing to show.
         if (!keeps(video.keep, record.status)) {
@@ -381,7 +379,7 @@ export class EngineSessions {
       });
     }
     try {
-      await this.debug.time('session.close', () => this.endAttempt(session, attemptId));
+      await this.debug.time('session.close', () => this.endAttempt(session));
     } catch (cause) {
       record.cleanup = 'failed';
       secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup' }));
@@ -395,7 +393,6 @@ export class EngineSessions {
    */
   protected async stopRunningRecording(
     session: TargetSession,
-    attemptId: string,
     record: ClosingRecord,
     artifactSink: ArtifactSink,
     secondaryErrors: SerializedError[],
@@ -408,7 +405,7 @@ export class EngineSessions {
         this.config.cleanupTimeout,
         'CLEANUP_TIMEOUT',
         NEVER_ABORTS,
-        (signal) => recordings.stopSpan(this.op(attemptId, this.config.cleanupTimeout, signal), artifactSink),
+        (signal) => recordings.stopSpan(this.op(this.config.cleanupTimeout, signal), artifactSink),
       );
     } catch (cause) {
       record.cleanup = 'failed';
@@ -423,7 +420,6 @@ export class EngineSessions {
    */
   private async stopVideo(
     recording: VideoRecording,
-    attemptId: string,
     record: ClosingRecord,
     secondaryErrors: SerializedError[],
     stop: (operation: OperationContext) => Promise<void>,
@@ -434,7 +430,7 @@ export class EngineSessions {
         this.config.cleanupTimeout,
         'CLEANUP_TIMEOUT',
         NEVER_ABORTS,
-        (signal) => stop(this.op(attemptId, this.config.cleanupTimeout, signal)),
+        (signal) => stop(this.op(this.config.cleanupTimeout, signal)),
       );
     } catch (cause) {
       if (recording.policy !== 'required') return;
@@ -468,7 +464,7 @@ export function classifyAttemptStatus(
  * http(s) URL; one that is not fails the cleanup once every other recording
  * is registered, so it costs no other video.
  */
-function registerVideos(sink: ArtifactSink, segments: readonly VideoSegment[]): void {
+function registerVideos(sink: ArtifactSink, segments: readonly SessionVideoSegment[]): void {
   const rejected: string[] = [];
   for (const segment of segments) {
     if ('path' in segment) {

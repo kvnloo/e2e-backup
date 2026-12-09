@@ -1,41 +1,90 @@
 /**
- * The `electron` fixture: what a test asks of the Electron app itself rather
- * than of a control in a window. The harness records each call as an
- * `electron.<method>` step bounded by the action timeout.
+ * `context.electron`: what a test asks of the Electron app itself rather
+ * than of a control in a window. Each call is recorded as an
+ * `electron.<method>` step bounded by the action timeout unless it says
+ * otherwise.
  */
 
 import { types } from 'node:util';
-import { ConfigurationError, isSecret, stepTimeout, TestError, type EngineFixtureContext, type Expectable, type FixtureOperation } from '@e2e-dev/core/engine';
-import { EXPECTATION_OPERATIONS, WindowConditions } from './expectation.ts';
-import type { Electron, ElectronExpectation, ElectronMainModule, ElectronWindow } from './fixtures.ts';
+import {
+  ConfigurationError,
+  expectable,
+  isSecret,
+  TestError,
+  type EngineCall,
+  type EngineExtension,
+  type EngineStepFactory,
+  type Expectable,
+  type Screen,
+} from '@e2e-dev/core/engine';
 import { typeKeys } from './actions.ts';
 import { hasKey, type MouseButton } from './cdp/input.ts';
+import type { DialogHandler } from './dialogs.ts';
 import { unsupported } from './errors.ts';
+import { WindowConditions } from './expectation.ts';
+import { holdsSecret, selectorLocator, timedStep, timeoutOption } from './fixture-arguments.ts';
+import type { Electron, ElectronContextMembers, ElectronExpectation, ElectronLaunchOptions, ElectronMainModule, ElectronWindow, WindowMatcher } from './fixtures.ts';
 import { checkLaunchOptions } from './options.ts';
-import { holdsSecret, selectorLocator } from './fixture-arguments.ts';
+import { createScreenMembers } from './screen-members.ts';
 import type { ElectronSurface } from './surface.ts';
 import type { AppWindow } from './windows.ts';
 
-export function createElectronFixture(surface: ElectronSurface, context: EngineFixtureContext): Electron {
-  /** One handle per window, so the same window is the same object for as long as the app runs. */
+/**
+ * What an `electron()` target adds over a handle: `context.electron`, and
+ * each screen's own members. `step` records each call as a step of the
+ * attempt, within its budget; a call that names no screen goes to the
+ * shown window, as `focused` does.
+ */
+export function electronExtension(surface: ElectronSurface, step: EngineStepFactory, focused: Screen): EngineExtension<ElectronContextMembers> {
+  return {
+    context: { electron: createElectron(surface, step, focused) },
+    screen: (screen, _info, screenStep) => createScreenMembers(surface, screen, screenStep),
+  };
+}
+
+/**
+ * The window conditions every `context.electron` over one surface shares,
+ * however many times the engine's `extend` builds one. Window handles are
+ * not shared: each records its calls as steps of the `extend` that made it,
+ * so they are kept per `context.electron`.
+ */
+const sharedConditions = new WeakMap<ElectronSurface, WindowConditions>();
+
+function conditionsOf(surface: ElectronSurface): WindowConditions {
+  let conditions = sharedConditions.get(surface);
+  if (conditions === undefined) sharedConditions.set(surface, (conditions = new WindowConditions(surface)));
+  return conditions;
+}
+
+function createElectron(surface: ElectronSurface, step: EngineStepFactory, focused: Screen): Electron {
+  const conditions = conditionsOf(surface);
+  /** One handle per window, so a window is one object in this `context.electron`. */
   const handles = new WeakMap<AppWindow, ElectronWindow>();
-  const windowAction: FixtureOperation = { kind: 'resource' };
+  const windowStep = <Args extends unknown[], Result>(api: string, run: (call: EngineCall, window: AppWindow, ...args: Args) => Promise<Result>) =>
+    (window: AppWindow) => step<Args, Result>({ name: `window.${api}` }, (call, ...args) => run(call, window, ...args));
+  const title = windowStep<[], string>('title', (call, window) => surface.windowTitle(window, call));
+  const windowUrl = windowStep<[], string>('url', (_call, window) => Promise.resolve(window.page.url()));
+  const evaluateIn = windowStep<[(arg: unknown) => unknown, unknown], unknown>('evaluate', async (call, window, fn, arg) => {
+    if (holdsSecret(arg)) throw new ConfigurationError('POLICY_DENIED', 'window.evaluate cannot take a secret as its argument: fill it into a field with locator.fill');
+    return await surface.evaluateInWindow(window, fn, arg, call);
+  });
+  const reload = windowStep<[], void>('reload', (call, window) => surface.reloadWindow(window, call));
+  const activate = windowStep<[], void>('activate', (call, window) => surface.activateWindow(window, call));
+  const close = windowStep<[], void>('close', (call, window) => surface.closeWindow(window, call));
   const handle = (window: AppWindow): ElectronWindow => {
     const known = handles.get(window);
     if (known !== undefined) return known;
-    const made = context.fixture<ElectronWindow>('window', {
-      title: () => surface.windowTitle(window, context.operation()),
-      url: () => Promise.resolve(window.page.url()),
+    const evaluate = evaluateIn(window);
+    const made: ElectronWindow = {
+      title: title(window),
+      url: windowUrl(window),
       isActive: () => surface.isActiveWindow(window),
       isClosed: () => window.page.isClosed(),
-      async evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg?: A): Promise<R> {
-        if (holdsSecret(arg)) throw new ConfigurationError('POLICY_DENIED', 'window.evaluate cannot take a secret as its argument: fill it into a field with locator.fill');
-        return await surface.evaluateInWindow(window, fn, arg as A, context.operation());
-      },
-      reload: () => surface.reloadWindow(window, context.operation()),
-      activate: () => surface.activateWindow(window, context.operation()),
-      close: () => surface.closeWindow(window, context.operation()),
-    }, { title: windowAction, url: windowAction, activate: windowAction, close: windowAction, evaluate: windowAction, reload: windowAction });
+      evaluate: <R, A>(fn: (arg: A) => R | Promise<R>, arg?: A): Promise<R> => evaluate(fn as (arg: unknown) => unknown, arg) as Promise<R>,
+      reload: reload(window),
+      activate: activate(window),
+      close: close(window),
+    };
     handles.set(window, made);
     return made;
   };
@@ -52,84 +101,101 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
     if (typeof value !== 'string') throw new TestError('INVALID_ARGUMENT', `electron.keyboard.${method} takes a string`);
     return value;
   };
-  const holdKey = (direction: 'down' | 'up') => async (key: string): Promise<void> => {
-    const name = plainText(key, direction);
-    if (!hasKey(name)) throw unsupported(`the keyboard has no key ${JSON.stringify(name)}: name a key such as "Shift" or "Enter", or a character of a US keyboard`);
-    await surface.input(`keyboard.${direction}`, (window, budget) => budget.send(() => window.page.keyboard[direction](name)), context.operation());
-  };
-  const conditions = new WindowConditions(surface, context);
+  const keyLabel = (key: unknown): string => String(key);
+  const charsLabel = (value: unknown): string => `${typeof value === 'string' ? [...value].length : 0} chars`;
+  const holdKey = (direction: 'down' | 'up') =>
+    step({ name: `electron.keyboard.${direction}`, label: keyLabel }, async (call, key: string) => {
+      const name = plainText(key, direction);
+      if (!hasKey(name)) throw unsupported(`the keyboard has no key ${JSON.stringify(name)}: name a key such as "Shift" or "Enter", or a character of a US keyboard`);
+      await surface.input(`keyboard.${direction}`, (window, budget) => budget.send(() => window.page.keyboard[direction](name)), call);
+    });
+  const windowTimeout = (_trigger: unknown, options?: { readonly timeout?: number }): unknown => timeoutOption(options);
+  const evaluate = step({ name: 'electron.evaluate' }, async (call, fn: (electron: ElectronMainModule, arg: unknown) => unknown, arg: unknown) => {
+    // A secret handle would reach the main process as its name and purpose, never its value: refused, as every JSON sink refuses one.
+    if (holdsSecret(arg)) throw new ConfigurationError('POLICY_DENIED', 'electron.evaluate cannot take a secret as its argument: resolve the value in the test and pass a string, or keep it out of the main process');
+    return await surface.evaluate(fn, arg, call);
+  });
   const electron: Omit<Electron, keyof Expectable<ElectronExpectation>> = {
-    waitForURL: (url, options) => conditions.waitForURL(url, options),
+    waitForURL: timedStep(step, { name: 'electron.waitForURL', verifies: true, label: (url: string | RegExp) => String(url) }, 'assertion', (_url, options?: { readonly timeout?: number }) => timeoutOption(options), (call, url: string | RegExp, options?: { readonly timeout?: number }) =>
+      conditions.waitForURL(url, options, call),
+    ),
     get userDataDir() {
       return surface.dataDirectory();
     },
-    async launch(options) {
+    launch: timedStep(step, { name: 'electron.launch' }, 'test', (options?: ElectronLaunchOptions) => timeoutOption(options), async (call, options?: ElectronLaunchOptions) => {
       // A secret would reach the app's command line or environment, where any process can read it.
       if (holdsSecret(options)) throw new ConfigurationError('POLICY_DENIED', 'electron.launch() cannot take a secret in its arguments or variables');
       const extra = checkLaunchOptions(options, surface.root);
-      await surface.launchWith(extra, context.operation(stepTimeout(options?.timeout, 'electron.launch') ?? context.timeouts.test));
-    },
+      await surface.launchWith(extra, call);
+    }),
     activeWindow: () => handle(surface.shownWindow()),
     keyboard: {
-      press: async (key) => surface.pressKey(plainText(key, 'press'), context.operation()),
+      press: step({ name: 'electron.keyboard.press', label: keyLabel }, async (call, key: string) => surface.pressKey(plainText(key, 'press'), call)),
       down: holdKey('down'),
       up: holdKey('up'),
-      async type(value, options) {
-        const delay = options?.delay ?? 0;
-        if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) throw new TestError('INVALID_ARGUMENT', 'electron.keyboard.type({ delay }) takes a number of milliseconds');
-        const typed = plainText(value, 'type');
-        // One budget for the whole text: the action timeout, and the time its delays ask on top.
-        await surface.input('keyboard.type', (window, budget) => typeKeys(window, typed, delay, budget), context.operation(context.timeouts.action + [...typed].length * delay));
-      },
-      async insertText(value) {
+      type: (() => {
+        const run = async (call: EngineCall, value: string, options?: { readonly delay?: number }): Promise<void> => {
+          const delay = options?.delay ?? 0;
+          if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) throw new TestError('INVALID_ARGUMENT', 'electron.keyboard.type({ delay }) takes a number of milliseconds');
+          const typed = plainText(value, 'type');
+          await surface.input('keyboard.type', (window, budget) => typeKeys(window, typed, delay, budget), call);
+        };
+        // Typing with a delay takes the time its delays ask, which no action timeout knows of: it owns its deadline.
+        const label = (value: string, _options?: { readonly delay?: number }): string => charsLabel(value);
+        const paced = step({ name: 'electron.keyboard.type', label }, run);
+        const delayed = step({ name: 'electron.keyboard.type', label, timeout: false }, run);
+        return (value: string, options?: { readonly delay?: number }) => ((options?.delay ?? 0) === 0 ? paced : delayed)(value, options);
+      })(),
+      insertText: step({ name: 'electron.keyboard.insertText', label: charsLabel }, async (call, value: string) => {
         const inserted = plainText(value, 'insertText');
-        await surface.input('keyboard.insertText', (window, budget) => budget.send(() => window.page.keyboard.insertText(inserted)), context.operation());
-      },
+        await surface.input('keyboard.insertText', (window, budget) => budget.send(() => window.page.keyboard.insertText(inserted)), call);
+      }),
     },
     mouse: {
-      async move(x, y) {
+      move: step({ name: 'electron.mouse.move' }, async (call, x: number, y: number) => {
         numbers('move(x, y)', x, y);
-        await surface.input('mouse.move', (window, budget) => budget.send(() => window.page.mouse.move(x, y)), context.operation());
-      },
-      async down(options) {
+        await surface.input('mouse.move', (window, budget) => budget.send(() => window.page.mouse.move(x, y)), call);
+      }),
+      down: step({ name: 'electron.mouse.down' }, async (call, options?: { readonly button?: MouseButton }) => {
         const pressed = mouseButton(options);
-        await surface.input('mouse.down', (window, budget) => budget.send(() => window.page.mouse.down(pressed)), context.operation());
-      },
-      async up(options) {
+        await surface.input('mouse.down', (window, budget) => budget.send(() => window.page.mouse.down(pressed)), call);
+      }),
+      up: step({ name: 'electron.mouse.up' }, async (call, options?: { readonly button?: MouseButton }) => {
         const released = mouseButton(options);
-        await surface.input('mouse.up', (window, budget) => budget.send(() => window.page.mouse.up(released)), context.operation());
-      },
-      async wheel(deltaX, deltaY) {
+        await surface.input('mouse.up', (window, budget) => budget.send(() => window.page.mouse.up(released)), call);
+      }),
+      wheel: step({ name: 'electron.mouse.wheel' }, async (call, deltaX: number, deltaY: number) => {
         numbers('wheel(deltaX, deltaY)', deltaX, deltaY);
-        await surface.input('mouse.wheel', (window, budget) => budget.send(() => window.page.mouse.wheel(deltaX, deltaY)), context.operation());
-      },
+        await surface.input('mouse.wheel', (window, budget) => budget.send(() => window.page.mouse.wheel(deltaX, deltaY)), call);
+      }),
     },
-    async evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg?: A): Promise<R> {
-      // A secret handle would reach the main process as its name and purpose, never its value: refused, as every JSON sink refuses one.
-      if (holdsSecret(arg)) throw new ConfigurationError('POLICY_DENIED', 'electron.evaluate cannot take a secret as its argument: resolve the value in the test and pass a string, or keep it out of the main process');
-      return await surface.evaluate(fn, arg as A, context.operation());
-    },
+    evaluate: <R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg?: A): Promise<R> => evaluate(fn as (electron: ElectronMainModule, arg: unknown) => unknown, arg) as Promise<R>,
     windows: () => surface.openWindows().map(handle),
-    async waitForWindow(trigger, options) {
+    waitForWindow: timedStep(step, { name: 'electron.waitForWindow' }, 'action', windowTimeout, async (call, trigger: () => Promise<void>, _options?: { readonly timeout?: number }) => {
       if (typeof trigger !== 'function') throw new TestError('INVALID_ARGUMENT', 'electron.waitForWindow() takes the function that opens the window');
-      return handle(await surface.waitForWindow(trigger, context.operation(stepTimeout(options?.timeout, 'electron.waitForWindow'))));
-    },
-    async window(which, options) {
-      if (typeof which !== 'object' || which === null || (which.title === undefined && which.url === undefined)) {
-        throw new TestError('INVALID_ARGUMENT', 'electron.window() takes { title } or { url }; electron.windows() lists every window');
-      }
-      // Anything else would read as an empty pattern and match every window.
-      if (!(which.title === undefined || isPattern(which.title)) || !(which.url === undefined || isPattern(which.url))) throw new TestError('INVALID_ARGUMENT', 'electron.window() takes a string or a RegExp for title and url');
-      return handle(await surface.findWindow(which, context.operation(stepTimeout(options?.timeout, 'electron.window'))));
-    },
-    async waitForDownload(trigger, options) {
+      return handle(await surface.waitForWindow(trigger, call));
+    }),
+    window: timedStep(
+      step,
+      { name: 'electron.window', label: (which: WindowMatcher) => (typeof which === 'object' && which !== null ? JSON.stringify({ title: patternText(which.title), url: patternText(which.url) }) : '') },
+      'action',
+      windowTimeout,
+      async (call, which: WindowMatcher, _options?: { readonly timeout?: number }) => {
+        if (typeof which !== 'object' || which === null || (which.title === undefined && which.url === undefined)) {
+          throw new TestError('INVALID_ARGUMENT', 'electron.window() takes { title } or { url }; electron.windows() lists every window');
+        }
+        // Anything else would read as an empty pattern and match every window.
+        if (!(which.title === undefined || isPattern(which.title)) || !(which.url === undefined || isPattern(which.url))) throw new TestError('INVALID_ARGUMENT', 'electron.window() takes a string or a RegExp for title and url');
+        return handle(await surface.findWindow(which, call));
+      },
+    ),
+    waitForDownload: timedStep(step, { name: 'electron.waitForDownload' }, 'action', windowTimeout, async (call, trigger: () => Promise<void>, _options?: { readonly timeout?: number }) => {
       if (typeof trigger !== 'function') throw new TestError('INVALID_ARGUMENT', 'electron.waitForDownload() takes the function that starts the download');
-      const file = await surface.waitForDownload(trigger, context.operation(stepTimeout(options?.timeout, 'electron.waitForDownload')));
-      context.attachArtifact('download', file.path);
-      return file;
-    },
-    // Async so the harness records the registration as an `electron.onDialog` step.
-    async onDialog(handler) {
+      const file = await surface.waitForDownload(trigger, call);
+      return { path: file.path, absolutePath: file.path, suggestedFilename: file.suggestedFilename };
+    }),
+    // A step, so the harness records the registration as `electron.onDialog`.
+    onDialog: step({ name: 'electron.onDialog' }, async (_call, handler: DialogHandler) => {
       if (handler !== 'accept' && handler !== 'dismiss' && typeof handler !== 'function') {
         throw new TestError('INVALID_ARGUMENT', "electron.onDialog() takes 'accept', 'dismiss', or a function that answers the dialog");
       }
@@ -138,27 +204,10 @@ export function createElectronFixture(surface: ElectronSurface, context: EngineF
         off();
         return Promise.resolve();
       };
-    },
-    locator: (selector) => selectorLocator(context, selector, 'electron.locator()'),
+    }),
+    locator: (selector) => selectorLocator(focused, selector, 'electron.locator()'),
   };
-  const input: FixtureOperation = { kind: 'resource' };
-  return context.fixture('electron', context.expectable(electron, () => context.fixture('expect', conditions.expectation(), EXPECTATION_OPERATIONS)), {
-    waitForURL: { kind: 'resource', timeout: false, verifies: true, label: (url) => String(url) },
-    launch: { kind: 'resource', timeout: false },
-    keyboard: {
-      press: { ...input, label: (key) => String(key) },
-      down: { ...input, label: (key) => String(key) },
-      up: { ...input, label: (key) => String(key) },
-      type: { kind: 'resource', timeout: false, label: (value) => `${typeof value === 'string' ? [...value].length : 0} chars` },
-      insertText: { ...input, label: (value) => `${typeof value === 'string' ? [...value].length : 0} chars` },
-    },
-    mouse: { move: input, down: input, up: input, wheel: input },
-    evaluate: { kind: 'resource' },
-    waitForWindow: { kind: 'resource', timeout: false },
-    window: { kind: 'resource', timeout: false, label: (which) => (typeof which === 'object' && which !== null ? JSON.stringify({ title: patternText(which.title), url: patternText(which.url) }) : '') },
-    waitForDownload: { kind: 'resource', timeout: false },
-    onDialog: { kind: 'resource' },
-  });
+  return expectable(electron, () => conditions.expectation(step));
 }
 
 /**

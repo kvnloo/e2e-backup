@@ -141,7 +141,7 @@ export function loopbackTransport(engine: EngineHandle): EngineTransport;
 | --- | --- |
 | `fixtures` | `device` フィクスチャなどのフィクスチャファクトリー。エンジンのメンバーを通してサーバーへアクセスします。 |
 | `members` | エンジンが `context` と各 `screen` に追加するメンバー。[context と screen のメンバー](/reference/engine#context-and-screen-members)を参照してください。 |
-| `sibling` | `context.create()` のために同じエンジンの新しい接続を作成します。[`sibling`](/reference/engine#sibling) を参照してください。 |
+| `sibling` | `context.create()` のために同じエンジンの新しい接続を作成します。[`sibling`](/reference/engine#open) を参照してください。 |
 | `validateApp` | 設定読み込み時のアプリ検証。 |
 | `secrets` | サーバーが解決できる `secrets.get()` ハンドル。 |
 | `session` | `simctl` でアプリを再起動するなど、サーバー側の処理を置き換えるセッションフック。 |

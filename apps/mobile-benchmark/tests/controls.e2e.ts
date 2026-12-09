@@ -24,8 +24,8 @@ async function showSection(screen: Screen, name: 'Fields' | 'Toggles' | 'Gesture
 }
 
 test.describe('control inventory', () => {
-  test.beforeEach(async ({ app, device, screen }) => {
-    await openScenario({ app, device, screen }, 'Control Inventory');
+  test.beforeEach(async ({ context }) => {
+    await openScenario(context, 'Control Inventory');
   });
 
   // iOS reports a React Native text input twice, as a host view and the
@@ -93,16 +93,16 @@ test.describe('control inventory', () => {
     await expect(screen.getByTestId('key-status')).toHaveText('key: Enter');
   });
 
-  test('device.keyboard types into the focused field and Backspace deletes', async ({ device, screen }) => {
+  test('device.keyboard types into the focused field and Backspace deletes', async ({ context, screen }) => {
     const key = screen.getByTestId('key-input');
     await key.tap();
-    await device.keyboard.type('abc');
+    await context.device.keyboard.type('abc');
     await expect(key).toHaveValue('abc');
-    await device.keyboard.press('Backspace');
+    await context.device.keyboard.press('Backspace');
     await expect(key).toHaveValue('ab');
     await key.press('Backspace');
     await expect(key).toHaveValue('a');
-    await device.keyboard.press('Enter');
+    await context.device.keyboard.press('Enter');
     await expect(screen.getByTestId('key-status')).toHaveText('key: Enter');
   });
 

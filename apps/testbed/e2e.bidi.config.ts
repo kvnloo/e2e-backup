@@ -10,8 +10,9 @@ import base from './e2e.config.ts';
  *   pnpm --filter @e2e-dev/testbed test:bidi
  *   E2E_BIDI_BROWSER=firefox pnpm --filter @e2e-dev/testbed test:bidi
  *
- * The tests stay `@e2e-dev/web`'s: the `browser` fixture of `bidi()` is a
- * subset of `web()`'s with the same names, so the files run unchanged.
+ * The tests stay `@e2e-dev/web`'s: `context.browser` and the screen members of
+ * `bidi()` are a subset of `web()`'s with the same names, so the files run
+ * unchanged.
  */
 const browser = process.env.E2E_BIDI_BROWSER === 'firefox' ? 'firefox' : 'chromium';
 

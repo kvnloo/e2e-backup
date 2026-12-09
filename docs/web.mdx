@@ -125,7 +125,7 @@ Setting `headers` disables the browser's HTTP cache and blocks service
 workers.
 </Note>
 
-For HTTP basic auth, use `basicAuth`. It answers a `401` from `app.url` and
+For HTTP basic auth, set `app.basicAuth`. It answers a `401` from `app.url` and
 any origin in `credentialOrigins` (on WebKit, from any origin if one of them
 uses a default port or an IPv6 host). Declare the password under `secrets`
 and pass `secrets.get(name)` so e2e keeps it out of reports, logs, and model
@@ -139,18 +139,19 @@ import { web } from '@e2e-dev/web';
 export default {
   targets: [
     {
-      engine: web({
+      engine: web(),
+      app: {
+        url: 'https://staging.example.com',
         basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
-      }),
-      app: { url: 'https://staging.example.com' },
+      },
     },
   ],
   secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
 } satisfies E2EConfig;
 ```
 
-Plain string passwords also work, though only `secrets.get()` passwords are
-redacted.
+A plain string password works too, and is redacted the same way. Before
+`e2e` 0.27.0 and `@e2e-dev/web` 0.18.0, `basicAuth` was a `web()` option.
 
 ## Viewports
 
@@ -226,7 +227,7 @@ layout before and after a resize:
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the menu collapses on a narrow screen', async ({ app, screen, browser }) => {
+test('the menu collapses on a narrow screen', async ({ app, screen, context: { browser } }) => {
   await app.open('/');
   await expect(screen.getByRole('navigation')).toBeVisible();
 

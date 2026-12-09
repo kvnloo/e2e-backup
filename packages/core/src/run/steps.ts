@@ -16,7 +16,7 @@ import { abortError, cancelledError, withAbort } from '../internal/time.ts';
 import { sourceLocation, type SourceLocation } from '../internal/source.ts';
 import type { PhaseTimeout } from './budget.ts';
 import type { GuestRecord } from './guest-steps.ts';
-import type { AppLogEntry, AppLogSource } from '../engine/index.ts';
+import type { AppLogEntry, AppLogSource } from '../engine/surface.ts';
 import { APP_LOG_LIMITS } from '../engine/session.ts';
 import type { AppEvent } from '../engine/surface.ts';
 import { compareScreens, type ScreenText, type StepScreen } from './step-screens.ts';

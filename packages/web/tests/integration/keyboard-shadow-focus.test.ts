@@ -1,32 +1,29 @@
 /** Focused typing validates the actual control inside open and recorded closed shadow roots. */
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Page } from 'playwright-core';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { EngineWorker } from '@e2e-dev/core/engine';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { call, openHandle, startWorker, type OpenedHandle } from '../helpers/harness.ts';
 
-const surface = new PlaywrightSurface({});
-const signal = new AbortController().signal;
-const operation = () => ({ runId: 'focus', attemptId: 'focus-1', origin: 'test' as const, signal, timeoutMs: 5_000 });
-const cleanup = () => ({ signal, timeoutMs: 30_000 });
-let artifactsDir: string;
+const operation = () => call({ timeoutMs: 5_000 });
+let worker: EngineWorker<PlaywrightSurface>;
+let opened: OpenedHandle;
+let surface: PlaywrightSurface;
 let page: Page;
 
 beforeAll(async () => {
-  artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-keyboard-shadow-'));
-  await surface.init({ runId: 'focus', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
-  await surface.startAttempt({ attemptId: 'focus-1', artifactsDir, signal, resolveSecret: noSecrets, ...ignoreTrace });
-  await surface.open('about:blank', operation());
+  ({ worker } = await startWorker());
+  opened = await openHandle(worker);
+  surface = opened.handle;
+  await surface.navigate('about:blank', operation());
   page = surface.requirePage();
 });
 
 beforeEach(async () => { await page.goto('about:blank'); });
 
 afterAll(async () => {
-  await surface.dispose(cleanup());
-  rmSync(artifactsDir, { recursive: true, force: true });
+  await opened.close();
+  await worker.dispose({ signal: AbortSignal.timeout(30_000) });
 });
 
 async function focusShadow(shadowMode: ShadowRootMode, markup: string): Promise<void> {

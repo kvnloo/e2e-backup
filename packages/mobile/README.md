@@ -48,7 +48,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-A test written against `agent`, `app`, `screen`, and `device` runs on both
+A test written against `agent`, `app`, `screen`, and `context.device` runs on both
 targets unchanged. Only a check that names a platform label (`General` on iOS,
 `Network & internet` on Android) needs `platforms: ['ios']` or
 `platforms: ['android']` on the test.
@@ -71,8 +71,8 @@ the other old app options are `INVALID_CONFIG` naming their key under `app`.
 | Option | Meaning |
 | --- | --- |
 | `platform` | `'ios'` or `'android'`. |
-| `device` | Simulator or emulator name or UDID, or a paired iPhone or iPad's name or a connected Android phone's name. A list is a pool: one worker per entry, worker slot `n` driving the `n`th. Omitted, every booted device of the platform is the pool, as many as the run has slots, a reachable paired iPhone or iPad included; with none booted, agent-device boots one (on iOS an iPhone over an iPad over an Apple TV, on Android a phone or tablet over a TV, then the newest OS, then name order). |
-| `session` | agent-device session name, before the worker slot: slot `n` drives its device under `<session>-<n>`, `e2e-<target name>-<n>` by default. One run per session at a time. |
+| `device` | Simulator or emulator name or UDID, or a paired iPhone or iPad's name or a connected Android phone's name. A list is a pool: at most one worker per entry. `E2E_DEVICE` in the environment (`e2e run --device`) names one local device in its place. Omitted, every booted device of the platform is the pool, as many as the run has slots, a reachable paired iPhone or iPad included; with none booted, agent-device boots one (on iOS an iPhone over an iPad over an Apple TV, on Android a phone or tablet over a TV, then the newest OS, then name order). |
+| `session` | agent-device session name for the first device a run drives; each further device drives `<session>-<n>`. By default each device is driven under `e2e-<device id>`, so a run resumes the session the last one left on that device. A lock under the OS temp directory keeps two runs, or a `launch()` inside a test, off one device: the later one takes the next free device. |
 | `snapshot` | `'full'` (default, includes static text) or `'interactive'` (actionable nodes only). |
 | `settle` | Milliseconds the UI must hold still after an agent action before the agent observes again, default `150`; `false` skips the wait. A test's steps do not settle, except `device.back()`; `expect` verifies their outcome. |
 | `transition` | For a test's steps: milliseconds a control that appeared or moved with the last action gets to finish arriving before it is acted on, default `500`. Unmoved controls are acted on immediately only when keyboard visibility is unchanged. Opening or closing the keyboard also uses the remaining budget. Screen swipes in tests wait out the remaining budget before scrolling. |
@@ -121,16 +121,19 @@ the same screen, and
 prefer the grammar over the `open_app` tool inside a step: a tool call is a
 replay gap.
 
-## The `device` fixture
+## `context.device`
 
-Deterministic device management, recorded as `device.<method>` steps. Import
-`test` from this package to have it typed.
+Deterministic device management on the context's device, recorded as
+`device.<method>` steps. Import `test` from this package to have it typed.
+`context.create()` opens another context on another free device of the
+target's pool, and fails with `UNSUPPORTED_CAPABILITY` when none is free.
 
 ```ts
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('shows the version in dark mode', async ({ agent, device, screen }) => {
+test('shows the version in dark mode', async ({ agent, context, screen }) => {
+  const { device } = context;
   await device.setAppearance('dark');
   await agent.act('go to General, then About');
   await expect(screen.getByRole('button', /^iOS Version/)).toBeVisible();
@@ -177,14 +180,14 @@ never a link; `openLink` opens one, under the navigation rule.
 and `alert` (accept or dismiss a system alert). A swipe between two points is
 the agent's built-in `swipe_at`. It takes at least one engine. Pass every device engine the
 config declares: tool names are fixed, so two packs cannot be merged, and the
-pack dispatches each call to the engine whose attempt is running. Tools are
+pack dispatches each call to the engine with a context open in the worker. Tools are
 scoped to the platforms of those engines, so a suite that mixes web and device
 targets can hand the pack to one agents entry's `tools`.
 
 ## Custom tools with a raw driver session
 
 `unstable_deviceSession(...engines)` from `@e2e-dev/mobile/tools` gives a
-custom tool the running attempt's raw driver session, for capabilities e2e
+custom tool the open context's raw driver session, for capabilities e2e
 does not wrap yet. Its client is bound to the engine's daemon, lease, and
 session. The client is typed as `DeviceSessionClient`, exported from `@e2e-dev/mobile`.
 This API can change in any release, like `device.unstable_raw`

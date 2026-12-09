@@ -35,7 +35,7 @@ the test:
 import { test } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 
-test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, screen, session, browser }) => {
+test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, screen, session, context: { browser } }) => {
   const admin = credentials.user('admin');
 
   await app.open('/login');
@@ -57,7 +57,7 @@ test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, scree
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('the dashboard opens directly', { session: 'admin' }, async ({ app, screen, browser }) => {
+test('the dashboard opens directly', { session: 'admin' }, async ({ app, screen, context: { browser } }) => {
   await app.open('/dashboard');
 
   await expect(browser).toHaveURL('/dashboard');
@@ -209,9 +209,9 @@ password fields, screenshots (including model screenshots) will show the
 value while it's visible in the input. `credentials.admin` and
 `secrets.admin` live in separate namespaces.
 
-You can also pass `secrets.get()` to engine options that support it, like
+You can also pass `secrets.get()` to the app's
 [`basicAuth`](/web#protected-previews). See
-[Secrets in engine options](/reference/security#secrets-in-engine-options).
+[Secrets in `app.basicAuth`](/reference/security#secrets-in-app-basicauth).
 
 ## Override a value per run
 
@@ -255,7 +255,7 @@ import { expect, credentials } from 'e2e';
 
 const PERSONAS = ['buyer', 'admin'] as const;
 
-test.setup('sign in each persona', { sessions: [...PERSONAS] }, async ({ app, screen, session, browser }) => {
+test.setup('sign in each persona', { sessions: [...PERSONAS] }, async ({ app, screen, session, context: { browser } }) => {
   for (const name of PERSONAS) {
     const user = credentials.user(name);
     await app.open('/login');

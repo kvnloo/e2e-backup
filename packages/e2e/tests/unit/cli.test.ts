@@ -445,15 +445,25 @@ describe('e2e run argument parsing', () => {
     expect(written(stderrSpy)).toBe("error: unknown command 'frobnicate'\n(add --help for usage)\n");
   });
 
-  it('passes --device to the run trimmed, and refuses a blank one with exit code 2', async () => {
-    await invoke('run', '--target', 'ios', '--device', '  iPad Pro 13-inch (M5) ');
-    expect(lastRunOptions().device).toBe('iPad Pro 13-inch (M5)');
-    runMock.mockClear();
-    stderrSpy.mockClear();
-    await invoke('run', '--device', '   ');
-    expect(runMock).not.toHaveBeenCalled();
-    expect(process.exitCode).toBe(2);
-    expect(written(stderrSpy)).toContain("option '--device <name>' argument '   ' is invalid. must name a simulator, emulator, or phone");
+  it('sets E2E_DEVICE from --device trimmed, and refuses a blank one with exit code 2', async () => {
+    const device = process.env.E2E_DEVICE;
+    delete process.env.E2E_DEVICE;
+    try {
+      await invoke('run', '--target', 'ios', '--device', '  iPad Pro 13-inch (M5) ');
+      expect(runMock).toHaveBeenCalledOnce();
+      expect(process.env.E2E_DEVICE).toBe('iPad Pro 13-inch (M5)');
+      delete process.env.E2E_DEVICE;
+      runMock.mockClear();
+      stderrSpy.mockClear();
+      await invoke('run', '--device', '   ');
+      expect(runMock).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(2);
+      expect(written(stderrSpy)).toContain("option '--device <name>' argument '   ' is invalid. must name a simulator, emulator, or phone");
+      expect(process.env.E2E_DEVICE).toBeUndefined();
+    } finally {
+      if (device === undefined) delete process.env.E2E_DEVICE;
+      else process.env.E2E_DEVICE = device;
+    }
   });
 
   it('passes --ignore-snapshots on, and leaves it unset without the flag', async () => {
@@ -850,7 +860,7 @@ describe('e2e explore without a config', () => {
     initMock.mockImplementation(async () => {
       writeFileSync(
         path.join(dir, 'e2e.config.ts'),
-        `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'stub', version: '1.0.0', spiVersion: 1, platform: 'test' }) }] };\n`,
+        `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'stub', version: '1.0.0', spiVersion: 2, platform: 'test', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
       );
       return { ...initOutcome(0), ready: true };
     });
@@ -879,7 +889,7 @@ describe('e2e explore without a config', () => {
     terminal(true);
     writeFileSync(
       path.join(dir, 'e2e.config.ts'),
-      `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' }) }] };\n`,
+      `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { targets: [{ name: 'local', engine: defineEngine({ name: 'local', version: '1.0.0', spiVersion: 2, platform: 'test', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`,
     );
     await invoke('explore');
     expect(initMock).not.toHaveBeenCalled();
@@ -1381,7 +1391,7 @@ describe('e2e telemetry', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'e2e-cli-telemetry-config-'));
     try {
       const off = path.join(dir, 'e2e.config.mjs');
-      writeFileSync(off, `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { telemetry: false, targets: [{ name: 'web', engine: defineEngine({ name: 'stub', version: '1.0.0', spiVersion: 1, platform: 'web' }) }] };\n`);
+      writeFileSync(off, `import { defineEngine } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};\nexport default { telemetry: false, targets: [{ name: 'web', engine: defineEngine({ name: 'stub', version: '1.0.0', spiVersion: 2, platform: 'web', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }) }] };\n`);
       await invoke('doctor', '--config', off, '--json');
       expect(written(stderrSpy)).not.toContain('e2e collects anonymous usage telemetry');
       expect(printedEvents()).toEqual([]);

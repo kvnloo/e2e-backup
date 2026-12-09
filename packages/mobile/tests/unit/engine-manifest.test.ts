@@ -1,0 +1,99 @@
+/** The agent-device engine's manifest and app validation, through the public contract. */
+
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { describeEngine, type EngineAppDeclaration } from '@e2e-dev/core/engine';
+import { mobile } from '../../src/engine.ts';
+import { harness } from '../helpers/harness.ts';
+
+describe('manifest', () => {
+  it('declares observation, actions, location, artifacts, the device extension, and the session operations', () => {
+    const pinned = harness().engine;
+    expect([...pinned.capabilities].toSorted()).toEqual(['actions', 'artifacts', 'keyboard', 'location', 'observation', 'pointer', 'viewport-intersection']);
+    expect(pinned.name).toBe('mobile');
+    expect(pinned.spiVersion).toBe(2);
+    expect(pinned.version).not.toBe('unknown');
+    const manifest = describeEngine(pinned);
+    for (const method of ['engine/restart', 'engine/reset', 'engine/back', 'engine/navigate']) expect(manifest.methods).toContain(method);
+    expect(typeof pinned.extend).toBe('function');
+    expect(Object.keys(pinned.keyboard!).toSorted()).toEqual(['dismiss', 'press', 'type']);
+    expect(Object.keys(pinned.artifacts!).toSorted()).toEqual(['screenshot', 'startVideo', 'stopVideo']);
+    // No select verb: the touch surface has no option lists to pick from.
+    expect(pinned.actions!.kinds).toEqual(['tap', 'doubleTap', 'multiTap', 'longPress', 'fill', 'clear', 'press', 'check', 'uncheck', 'focus', 'hover', 'dragTo', 'swipe', 'scrollTo']);
+    expect(pinned.storage).toBeUndefined();
+  });
+
+  it('default-exports the factory, which is what an MCP session that names the package calls', async () => {
+    const entry = await import('../../src/index.ts');
+    expect(entry.default).toBe(entry.mobile);
+  });
+
+  it('rejects an option it does not know, naming the nearest', () => {
+    expect(() => harness({ sesion: 'e2e-ios' } as never)).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'mobile() has unknown key "sesion"; did you mean "session"?' }),
+    );
+    // What `e2e mcp` passes when an agent names the package alone, or leaves the platform out.
+    for (const options of [undefined, {}, { platform: 'tvos' }, { platform: 'iOS' }, { platform: 'Android' }]) {
+      expect(() => mobile(options as never)).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining("mobile() needs platform: 'ios' or 'android'") }));
+    }
+    expect(() => mobile({ platform: 'ios', app: 'x' } as never)).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/^mobile\(\) has unknown key "app"/) }),
+    );
+  });
+
+  it('requires a bundle id or a build on the target, returns its identity, and refuses a URL or a local file', () => {
+    const validate = (declared: EngineAppDeclaration, fileApp = false) => harness().engine.validate!(declared, fileApp ? { fileApp } : {});
+    expect(validate({ bundleId: 'com.example.app' })).toEqual({ appIdentity: 'com.example.app' });
+    expect(validate({ appPath: './build/App.app' })).toEqual({ appIdentity: 'build/App.app' });
+    // `/`-separated on every OS, so the cache key and saved sessions travel between machines.
+    expect(validate({ appPath: `build${path.sep}ios${path.sep}..${path.sep}App.app` })).toEqual({ appIdentity: 'build/App.app' });
+    expect(validate({ bundleId: 'com.example.app', appPath: './build/App.app' })).toEqual({ appIdentity: 'com.example.app' });
+    expect(() => validate({})).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('mobile() needs app.bundleId or app.appPath') }),
+    );
+    expect(() => validate({ bundleId: 'myapp://orders' })).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('device.openLink') }));
+    expect(() => validate({ url: 'file:///tmp/index.html' }, true)).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('names a file on this machine') }),
+    );
+    expect(() => validate({ url: 'http://127.0.0.1:3000', bundleId: 'com.example.app' })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/cannot open a website in the device's browser yet.*a simulator shares this machine's loopback/) }),
+    );
+    expect(() => harness({ platform: 'android' }).engine.validate!({ url: 'http://127.0.0.1:3000' }, {})).toThrowError(
+      expect.objectContaining({ message: expect.stringContaining('127.0.0.1 on an Android emulator is the emulator itself (this machine is 10.0.2.2)') }),
+    );
+    expect(() => validate({ url: 'http://127.0.0.1:3000' })).toThrowError(expect.objectContaining({ message: expect.not.stringContaining('10.0.2.2') }));
+  });
+
+  it('refuses an iOS launch argument in an object on an Android target, and passes a list through', () => {
+    const android = (declared: EngineAppDeclaration) => harness({ platform: 'android' }).engine.validate!(declared, {});
+    const ios = (declared: EngineAppDeclaration) => harness().engine.validate!(declared, {});
+    const app = (launchArguments: unknown): EngineAppDeclaration => ({ bundleId: 'com.example.app', launchArguments });
+
+    expect(() => android(app({ AppleLocale: 'fr_FR' }))).toThrowError(
+      expect.objectContaining({
+        code: 'INVALID_CONFIG',
+        message: `app.launchArguments.AppleLocale is an iOS launch argument, and Android reads none of Apple's; set the device's language before the run, or language and locale on a hosted device provider`,
+      }),
+    );
+
+    expect(() => android(app({ AppleLanguages: ['fr'] }))).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG' }));
+    expect(() => android(app({ e2e: true, locale: 'fr_FR' }))).not.toThrow();
+    expect(() => android(app(['-AppleLocale', 'fr_FR']))).not.toThrow();
+    expect(() => ios(app({ AppleLocale: 'fr_FR', AppleLanguages: ['fr'] }))).not.toThrow();
+  });
+
+  it('rejects a permission name or state it does not know on the target, naming the nearest name', () => {
+    const validate = (permissions: unknown) => harness().engine.validate!({ bundleId: 'com.example.app', permissions }, {});
+    expect(() => validate({ camerra: 'grant' })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'app.permissions has unknown key "camerra"; did you mean "camera"?' }),
+    );
+    expect(() => validate({ bluetooth: 'grant' })).toThrowError(
+      expect.objectContaining({ message: expect.stringMatching(/^app\.permissions has unknown key "bluetooth"; expected one of camera, microphone/) }),
+    );
+    expect(() => validate({ camera: 'granted' })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'app.permissions.camera must be one of grant, deny, reset, got "granted"' }),
+    );
+    expect(() => validate({ camera: 'grant', 'media-library': 'deny', photos: undefined })).not.toThrow();
+    expect(() => validate('all')).not.toThrow();
+  });
+});

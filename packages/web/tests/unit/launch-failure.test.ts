@@ -1,7 +1,8 @@
-/** What the surface reports when the browser does not come up: the missing system libraries on a launch, and the failure's own reason. */
+/** What the worker reports when the browser does not come up: the missing system libraries on a launch, and the failure's own reason. */
 import { EngineError } from '@e2e-dev/core/engine';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PlaywrightSurface, type WebOptions } from '../../src/surface.ts';
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { WebOptions } from '../../src/options.ts';
+import { startWorker } from '../helpers/harness.ts';
 
 const acquire = vi.hoisted(() => vi.fn());
 const missingBrowserLibraries = vi.hoisted(() => vi.fn());
@@ -19,19 +20,16 @@ vi.mock('../../src/install.ts', async (importOriginal) => ({
 
 const LAUNCH_ERROR = 'browserType.launch: Cannot launch Firefox with relative home directory. Did you set HOME to a relative path?\nCall log:\n  - <launching> firefox';
 
-let surfaces: PlaywrightSurface[] = [];
-
-/** The error `init` rejects with when the browser never comes up. */
+/** The error `start` rejects with when the browser never comes up. */
 async function initFailure(options: WebOptions, signal: AbortSignal = new AbortController().signal, headed = false): Promise<EngineError> {
-  const surface = new PlaywrightSurface(options);
-  surfaces.push(surface);
-  const failure: unknown = await surface
-    .init({ runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed, workerSlot: 0, signal, log: () => undefined })
-    .then(
-      () => undefined,
-      (cause: unknown) => cause,
-    );
-  if (!(failure instanceof EngineError)) throw new Error(`init did not fail with an engine error: ${String(failure)}`);
+  const failure: unknown = await startWorker(options, { signal, headed }).then(
+    async ({ worker }) => {
+      await worker.dispose({ signal: AbortSignal.timeout(1_000) });
+      return undefined;
+    },
+    (cause: unknown) => cause,
+  );
+  if (!(failure instanceof EngineError)) throw new Error(`start did not fail with an engine error: ${String(failure)}`);
   return failure;
 }
 
@@ -40,11 +38,6 @@ beforeEach(() => {
   acquire.mockRejectedValue(new Error(LAUNCH_ERROR));
   missingBrowserLibraries.mockReset();
   missingBrowserLibraries.mockResolvedValue([]);
-});
-
-afterEach(async () => {
-  for (const surface of surfaces) await surface.dispose({ timeoutMs: 1_000, signal: new AbortController().signal });
-  surfaces = [];
 });
 
 it('names the missing libraries and the install that adds them, then the reason the launch gave', async () => {
@@ -67,7 +60,7 @@ it('keeps the whole launch error when every library resolves', async () => {
   expect((await initFailure({})).message).toBe(`browser launch failed: ${LAUNCH_ERROR}`);
 });
 
-it('probes the build the failed launch used, bounded by the init signal', async () => {
+it('probes the build the failed launch used, bounded by the start signal', async () => {
   const controller = new AbortController();
   await initFailure({ browser: 'firefox' }, controller.signal, true);
   expect(missingBrowserLibraries.mock.calls).toEqual([['firefox', process.env, true, { signal: controller.signal }]]);

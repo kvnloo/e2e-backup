@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 import { DevTools } from '../../src/devtools.ts';
-import { locateIn } from '../../src/locate.ts';
+import { locateIn, selectorExpression } from '../../src/locate.ts';
 import { ROOT_ID, Windows, type AppWindow } from '../../src/windows.ts';
 import { openTestWindow, type TestWindow } from './test-window.ts';
 
@@ -26,10 +26,10 @@ afterAll(async () => {
 
 const text = (value: string): { readonly kind: 'string'; readonly value: string; readonly exact: true } => ({ kind: 'string', value, exact: true });
 const role = (value: string, name?: string): LocatorExpression => ({ kind: 'query', query: { kind: 'role', value: text(value), ...(name === undefined ? {} : { name: text(name) }) } });
-const css = (selector: string): LocatorExpression => ({ kind: 'selector', selector });
+const css = (selector: string): LocatorExpression => selectorExpression(selector);
 
 async function locate(expression: LocatorExpression): Promise<readonly SemanticNode[]> {
-  return (await locateIn(devtools, window, expression, { testIdAttribute: 'data-testid', open: [window] })).nodes;
+  return (await locateIn(devtools, window, expression, { testIdAttribute: 'data-testid' })).nodes;
 }
 
 describe('a role query', () => {
@@ -116,7 +116,7 @@ describe('the screen a locator hands the trace', () => {
   it('is the observation: links by origin and path, and nothing hidden', async () => {
     await opened.setContent(`<a href="https://example.com/confirm?code=SECRET#part">Confirm</a><p style="display:none">Unseen</p>`);
     const expression = css('a');
-    const { nodes, screen } = await locateIn(devtools, window, expression, { testIdAttribute: 'data-testid', open: [window] }, true);
+    const { nodes, screen } = await locateIn(devtools, window, expression, { testIdAttribute: 'data-testid' }, true);
     // The locator itself reads the attribute whole, as `toHaveAttribute` needs it.
     expect(nodes[0]?.attributes?.['href']).toBe('https://example.com/confirm?code=SECRET#part');
     expect(screen?.root.ref.id).toBe(ROOT_ID);
@@ -127,6 +127,6 @@ describe('the screen a locator hands the trace', () => {
     // The same element under the same id, so a trace's screens line up with what a step acted on.
     const link = screen?.root.children?.find((child) => child.role === 'link');
     expect(link?.ref.id).toBe(nodes[0]?.ref.id);
-    expect((await locateIn(devtools, window, expression, { testIdAttribute: 'data-testid', open: [window] })).screen).toBeUndefined();
+    expect((await locateIn(devtools, window, expression, { testIdAttribute: 'data-testid' })).screen).toBeUndefined();
   });
 });

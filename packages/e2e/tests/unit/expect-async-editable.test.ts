@@ -31,7 +31,7 @@ const NODES: readonly SemanticNode[] = [
   node('twin', { role: 'textbox', name: 'Two', states: { readonly: false } }),
 ];
 
-const screen = createScreenFixture(NODES);
+const screen = await createScreenFixture(NODES);
 const at = (testId: string): AsyncExpectation => expectFixture(screen.getByTestId(testId));
 const soon = { timeout: 100 };
 const failsAssertion = { code: 'ASSERTION_FAILED' };

@@ -16,7 +16,7 @@ test.describe('new tab flow', () => {
     await expect(screen.getByTestId('success-message')).toHaveText('Verified successfully');
   });
 
-  test('a tap that opens a tab leaves the screen on the original tab, and activate shows the new one', async ({ screen, browser }) => {
+  test('a tap that opens a tab leaves the screen on the original tab, and activate shows the new one', async ({ screen, context: { browser } }) => {
     await screen.getByTestId('open-tab-button').tap();
     await screen.getByTestId('code-input').fill('TAB-00000');
     await screen.getByTestId('verify-button').tap();

@@ -15,7 +15,7 @@ import { abortError, cancelledError, Deadline, withAbort, withTimeout } from '@e
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { createAttemptArtifacts, writeScreenshot, type AttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createApp, createEngineFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { createApp, createEngineMembers, pinnedEngine } from '@e2e-dev/core/lib/run/fixtures';
 import { outputLayout } from '@e2e-dev/core/lib/run/output';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
@@ -411,9 +411,9 @@ export class HeldTestTools {
     });
 
     let screenshots: AttemptArtifacts | undefined;
-    // `run_code`'s attempt: the held test's session, with the engine's fixtures over it as a standalone session's code
-    // gets them, each built on first touch. Built on the first call and kept for the attachment, as a standalone session
-    // keeps its own, so what a fixture keeps (a route the browser fixture holds) carries from one call to the next. The
+    // `run_code`'s attempt: the held test's session, with what the engine adds to `context` over it as a standalone
+    // session's code gets it. Built on the first call and kept for the attachment, as a standalone session keeps its own,
+    // so what a member keeps (a route the engine holds) carries from one call to the next. The
     // code's calls are the session's, not the held test's steps: they record here, and a step hold never stops them.
     const statementBudget = new AttemptBudget(signal, new Deadline(Number.POSITIVE_INFINITY));
     const buildCodeAttempt = () => {
@@ -428,10 +428,12 @@ export class HeldTestTools {
         session,
         runId,
         attemptId,
-        fixtures: Object.defineProperties(
-          { app: createApp({ config, steps, target, session, artifacts }, locator), services: this.options.services },
-          Object.getOwnPropertyDescriptors(createEngineFixtures({ config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts })),
-        ),
+        fixtures: {
+          // On the first screen, as `run_code`'s `screen` is, so `app.open()` and `screen` never act on two windows.
+          app: createApp({ config, steps, target, session, artifacts }, pinnedEngine(locator)),
+          services: this.options.services,
+          context: createEngineMembers({ config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts }),
+        },
       };
     };
     let codeAttempt: ReturnType<typeof buildCodeAttempt> | undefined;
@@ -480,7 +482,7 @@ export class HeldTestTools {
       screen,
       locator: engine,
       session,
-      tools: resolveAgentTools(agent.tools, this.options.services, `agents.${config.agentNames[0]}`),
+      tools: runtime.withEngineTools(resolveAgentTools(agent.tools, this.options.services, `agents.${config.agentNames[0]}`), `agents.${config.agentNames[0]}`),
       redaction: { redact, redactCut },
       projectRoot: config.projectRoot,
       attemptDir: runtime.artifacts.dir,
@@ -502,7 +504,7 @@ export class HeldTestTools {
         }
       },
       runCode: {
-        engineFixtures: Object.keys(this.options.target.engine.fixtures ?? {}),
+        engineContext: this.options.target.engine.extend !== undefined,
         attempt: (requestSignal) => {
           // Each call runs in its own phase of the attachment's one budget, cancelled with that call.
           statementBudget.enter(requestSignal ?? signal, Number.POSITIVE_INFINITY);

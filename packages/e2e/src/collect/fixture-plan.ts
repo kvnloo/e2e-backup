@@ -40,23 +40,15 @@ export interface PlannedFixture {
   readonly definition: FixtureDefinition;
   /** The scope it declares, else `test`. */
   readonly scope: FixtureScope;
-  /** Whether it names a built-in that needs an attempt on the engine, itself or through a fixture it names. */
-  readonly usesEngine: boolean;
   readonly inputs: FixtureInputs;
 }
 
-/** What to set up for one piece of test code, what each of its functions receives, and whether it reaches the engine. */
+/** What to set up for one piece of test code, and what each of its functions receives. */
 export interface FixturePlan {
   /** The fixtures to set up: in declaration order, each after the fixtures it names. */
   readonly order: readonly PlannedFixture[];
   /** What each function of the code receives, by the test or hook it was registered as. */
   readonly inputs: ReadonlyMap<FixtureUser, FixtureInputs>;
-  /**
-   * Whether the code, or a fixture it needs, names a built-in fixture that
-   * needs an attempt on the engine. Code that names none never touches the
-   * engine, so a suite hook needs no attempt for it.
-   */
-  readonly usesEngine: boolean;
 }
 
 const SCOPE_RULE = 'beforeAll, afterAll, and worker fixtures see worker fixtures only, since a test fixture is set up for one test. Use it in beforeEach, or save the state it builds with test.setup()';
@@ -203,23 +195,18 @@ function planFixtures(request: PlanRequest): FixturePlan {
   // that names every fixture sets them up as it did before setup was on demand.
   const order: PlannedFixture[] = [];
   const placed = new Map<FixtureDefinition, PlannedFixture>();
-  const reachesEngine = (own: FixtureInputs): boolean =>
-    [...own].some(([name, definition]) => (definition === undefined ? builtIns.needsAttempt(name) : place(definition).usesEngine));
   const place = (definition: FixtureDefinition): PlannedFixture => {
     const known = placed.get(definition);
     if (known !== undefined) return known;
     const own = planner.inputs.get(definition) ?? new Map<string, undefined>();
-    // `reachesEngine` stops at the first name that reaches the engine, so it cannot be what orders the rest.
     for (const dependency of own.values()) if (dependency !== undefined) place(dependency);
-    const usesEngine = reachesEngine(own);
-    const planned: PlannedFixture = { definition, scope: planner.scopeOf(definition), usesEngine, inputs: own };
+    const planned: PlannedFixture = { definition, scope: planner.scopeOf(definition), inputs: own };
     placed.set(definition, planned);
     order.push(planned);
     return planned;
   };
   for (const definition of chain) if (planner.inputs.has(definition)) place(definition);
-  const usesEngine = [...inputs.values()].some(reachesEngine) || [...roots].some((definition) => place(definition).usesEngine);
-  return { order, inputs, usesEngine };
+  return { order, inputs };
 }
 
 /**

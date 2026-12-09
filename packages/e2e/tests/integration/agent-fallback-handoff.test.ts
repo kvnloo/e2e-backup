@@ -8,7 +8,9 @@ import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
 import { fakeCalls, installFakeModel, judgment } from '../helpers/fake-model.ts';
 import { resultByTitle, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
+/** A worker whose handles hold nothing, for an engine that only reads and acts. */
 const SUITE = `import { test } from 'e2e';
 test('fallback', async ({ agent }) => { await agent.act('inspect the current result', { timeout: 1500 }); });`;
 const VIEWPORT = { width: 2, height: 2 };
@@ -29,8 +31,8 @@ describe('semantic fallback handoff', () => {
   it.each([true, undefined])('requests pixels=%s after a semantic cache probe', async (pixels) => {
     const captures: boolean[] = [];
     const engine = defineEngine({
-      name: 'requested-pixels-fixture', version: '1', spiVersion: 1, platform: 'fixture',
-      observe: async (_operation, options) => {
+      name: 'requested-pixels-fixture', version: '1', spiVersion: 2, platform: 'fixture', start: idleStart,
+      observe: async (_handle, options) => {
         captures.push(options?.pixels === true);
         return {
           root: { ref: { id: 'root', revision: '' }, children: [{ ref: { id: 'save', revision: '' }, role: 'button', name: 'Save' }] },
@@ -68,7 +70,7 @@ describe('semantic fallback handoff', () => {
   it('takes no cache capture on a read-only miss, and the first look settles', async () => {
     let captures = 0;
     const engine = defineEngine({
-      name: 'loading-fixture', version: '1', spiVersion: 1, platform: 'fixture',
+      name: 'loading-fixture', version: '1', spiVersion: 2, platform: 'fixture', start: idleStart,
       observe: async () => {
         captures += 1;
         // The previous step's page changes on each of its first three captures, then holds still.
@@ -104,14 +106,14 @@ describe('semantic fallback handoff', () => {
     let captures = 0;
     const dispatched: unknown[] = [];
     const engine = defineEngine({
-      name: 'fallback-keyboard-fixture', version: '1', spiVersion: 1, platform: 'fixture',
-      actions: ['fill', 'press'],
+      name: 'fallback-keyboard-fixture', version: '1', spiVersion: 2, platform: 'fixture', start: idleStart,
+      actions: { kinds: ['fill', 'press'] },
       perform: async () => { throw new Error('fallback must use pointer and keyboard input'); },
       observe: async () => { captures += 1; return pixelSnapshot(captures); },
-      performAt: async (point, action) => { dispatched.push([action.kind, point]); },
-      pointerActions: ['tap'],
+      performAt: async (_handle, point, action) => { dispatched.push([action.kind, point]); },
+      pointerActions: { kinds: ['tap'] },
       keyboard: {
-        type: async (value, options) => { dispatched.push(['type', value, options]); },
+        type: async (_handle, { text, replace }) => { dispatched.push(['type', text, { replace }]); },
         press: async () => undefined,
       },
     });
@@ -142,12 +144,12 @@ describe('semantic fallback handoff', () => {
   it('uses a completed fallback directly with the default read-write cache', async () => {
     const captures: boolean[] = [];
     const engine = defineEngine({
-      name: 'fallback-fixture', version: '1', spiVersion: 1, platform: 'fixture',
-      observe: async (operation, options) => {
+      name: 'fallback-fixture', version: '1', spiVersion: 2, platform: 'fixture', start: idleStart,
+      observe: async (_handle, options, call) => {
         const permitted = options?.pixelFallback === true;
         captures.push(permitted);
-        await new Promise((resolve) => setTimeout(resolve, Math.min(permitted ? 350 : operation.timeoutMs, operation.timeoutMs)));
-        if (!permitted || operation.timeoutMs < 350 || operation.signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(permitted ? 350 : call.timeoutMs, call.timeoutMs)));
+        if (!permitted || call.timeoutMs < 350 || call.signal.aborted) {
           throw new EngineError('OPERATION_TIMEOUT', 'semantic capture timed out', { retryable: false });
         }
         return pixelSnapshot();
@@ -177,7 +179,7 @@ describe('semantic fallback handoff', () => {
   it('shows unavailable evidence and recovered semantics without reusing old node assurances', async () => {
     let phase: 'initial' | 'pixels' | 'recovered' = 'initial';
     const engine = defineEngine({
-      name: 'transition-fixture', version: '1', spiVersion: 1, platform: 'fixture', actions: ['tap'],
+      name: 'transition-fixture', version: '1', spiVersion: 2, platform: 'fixture', start: idleStart, actions: { kinds: ['tap'] },
       perform: async () => { phase = 'pixels'; },
       observe: async () => {
         if (phase === 'pixels') {
@@ -251,7 +253,7 @@ describe('semantic fallback handoff', () => {
     let captures = 0;
     let actions = 0;
     const engine = defineEngine({
-      name: 'replay-fixture', version: '1', spiVersion: 1, platform: 'fixture', actions: ['tap', 'swipe'],
+      name: 'replay-fixture', version: '1', spiVersion: 2, platform: 'fixture', start: idleStart, actions: { kinds: ['tap', 'swipe'] },
       perform: async () => { actions += 1; },
       observe: async () => {
         captures += 1;
@@ -312,7 +314,7 @@ describe('semantic fallback handoff', () => {
     let captures = 0;
     let value = 1;
     const engine = defineEngine({
-      name: 'reuse-fixture', version: '1', spiVersion: 1, platform: 'fixture', actions: ['swipe'],
+      name: 'reuse-fixture', version: '1', spiVersion: 2, platform: 'fixture', start: idleStart, actions: { kinds: ['swipe'] },
       observe: async () => { captures += 1; return pixelSnapshot(value); },
       perform: async () => {
         value = 9;
@@ -376,12 +378,18 @@ describe('agent semantic fallback through the engine contract', () => {
   beforeAll(async () => {
     let filled = false;
     const engine = defineEngine({
-      name: 'masked-fixture', version: '1', spiVersion: 1, platform: 'fixture',
-      actions: ['fill'],
-      startAttempt: async () => { filled = false; },
+      name: 'masked-fixture', version: '1', spiVersion: 2, platform: 'fixture',
+      start: async () => ({
+        open: async () => {
+          filled = false;
+          return { dispose: async () => undefined };
+        },
+        dispose: async () => undefined,
+      }),
+      actions: { kinds: ['fill'] },
       locate: async () => [{ ref: { id: 'password', revision: '' }, role: 'textbox', inputPurpose: 'password', states: { secure: true } }],
       perform: async () => { filled = true; },
-      observe: async (_operation, options) => {
+      observe: async (_handle, options) => {
         captures.push({ filled, options });
         if (options?.pixelFallback !== true) {
           throw new EngineError('OPERATION_TIMEOUT', 'semantic capture timed out', { retryable: false });

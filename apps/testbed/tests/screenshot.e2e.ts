@@ -159,7 +159,7 @@ test.afterEach(() => {
 });
 
 test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ app, browser }) => {
+  test('should work', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const screenshot = readPng(await app.screenshot());
@@ -169,7 +169,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(near(rgb(screenshot, 453, 453), [255, 204, 207])).toBe(true);
   });
 
-  test('should not capture blinking caret by default', async ({ app, browser }) => {
+  test('should not capture blinking caret by default', async ({ screen, app, context: { browser } }) => {
     await browser.goto(content(`
       <link rel=stylesheet href="${CROSS}/injectedstyle.css">
       <style>
@@ -179,7 +179,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
       </style>
       <div contenteditable="true"></div>
     `));
-    const div = browser.locator('div');
+    const div = screen.locator('div');
     await div.pressSequentially('foo bar');
     const box = (await div.boundingBox())!;
     const screenshot = crop(readPng(await app.screenshot()), box);
@@ -190,7 +190,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     }
   });
 
-  test('should capture blinking caret in shadow dom', async ({ app, browser }) => {
+  test('should capture blinking caret in shadow dom', async ({ screen, app, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.evaluate(`() => {
       class CustomElementContainer extends HTMLElement {
@@ -216,7 +216,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
       document.body.appendChild(container);
     }`);
 
-    const input = browser.locator('input');
+    const input = screen.locator('input');
     await input.focus();
 
     const box = (await input.boundingBox())!;
@@ -230,7 +230,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(hasDifferentScreenshots).toBe(false);
   });
 
-  test('should work for canvas', async ({ app, browser }) => {
+  test('should work for canvas', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/screenshots/canvas.html');
     const screenshot = readPng(await app.screenshot());
@@ -241,7 +241,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(rgb(screenshot, 8 + 140, 8 + 140)).toEqual([255, 255, 255]);
   });
 
-  test('should capture canvas changes', async ({ app, browser }) => {
+  test('should capture canvas changes', async ({ app, context: { browser } }) => {
     await browser.goto(content('<canvas></canvas>'));
     await browser.evaluate(`() => {
       const canvas = document.querySelector('canvas');
@@ -276,7 +276,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     }
   });
 
-  test('should work for translateZ', async ({ app, browser }) => {
+  test('should work for translateZ', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/screenshots/translateZ.html');
     const screenshot = readPng(await app.screenshot());
@@ -286,7 +286,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(rgb(screenshot, 300, 300)).toEqual([255, 255, 255]);
   });
 
-  test('should work while navigating', async ({ app, browser }) => {
+  test('should work while navigating', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/redirectloop1.html');
     for (let i = 0; i < 10; i++) {
@@ -295,23 +295,23 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     }
   });
 
-  test('should work with iframe in shadow', async ({ app, browser }) => {
+  test('should work with iframe in shadow', async ({ screen, app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid-iframe-in-shadow.html');
-    await expect(browser.frameLocator('iframe').locator('div').first()).toBeVisible();
+    await expect(screen.frameLocator('iframe').locator('div').first()).toBeVisible();
     const screenshot = readPng(await app.screenshot());
     expect(near(rgb(screenshot, 3, 3), [255, 204, 204])).toBe(true);
     expect(rgb(screenshot, 400, 400)).toEqual([255, 255, 255]);
   });
 
-  test('should not issue resize event', async ({ app, browser }) => {
+  test('should not issue resize event', async ({ app, context: { browser } }) => {
     await browser.goto('/grid.html');
     await browser.evaluate("() => { window.__resized = false; window.addEventListener('resize', () => { window.__resized = true; }); }");
     await app.screenshot();
     expect(await browser.evaluate('window.__resized')).toBe(false);
   });
 
-  test('should work with Array deleted', async ({ app, browser }) => {
+  test('should work with Array deleted', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     await browser.evaluate('() => { delete window.Array; }');
@@ -320,7 +320,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(near(rgb(screenshot, 3, 3), [255, 204, 204])).toBe(true);
   });
 
-  test('should clip rect', async ({ app, browser }) => {
+  test('should clip rect', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const clip = { x: 50, y: 100, width: 150, height: 100 };
@@ -329,7 +329,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(crop(screenshot, { x: 0, y: 0, width: 150, height: 100 }).equals(crop(readPng(await app.screenshot()), clip))).toBe(true);
   });
 
-  test('should clip rect with fullPage', async ({ app, browser }) => {
+  test('should clip rect with fullPage', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const clip = { x: 50, y: 100, width: 150, height: 100 };
@@ -340,7 +340,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(crop(screenshot, { x: 0, y: 0, width: 150, height: 100 }).equals(unscrolled)).toBe(true);
   });
 
-  test('should clip elements to the viewport', async ({ app, browser }) => {
+  test('should clip elements to the viewport', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const screenshot = readPng(await app.screenshot({ clip: { x: 50, y: 450, width: 1000, height: 100 } }));
@@ -349,7 +349,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(crop(screenshot, { x: 0, y: 0, width: 450, height: 50 }).equals(crop(readPng(await app.screenshot()), inside))).toBe(true);
   });
 
-  test('should throw on clip outside the viewport', async ({ app, browser }) => {
+  test('should throw on clip outside the viewport', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const error = await app.screenshot({ clip: { x: 50, y: 650, width: 100, height: 100 } }).catch((e: unknown) => e);
@@ -357,7 +357,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect((error as Error).message).toContain('is outside the 500x500 viewport');
   });
 
-  test('should throw on a negative clip size', async ({ app, browser }) => {
+  test('should throw on a negative clip size', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const error = await app.screenshot({ clip: { x: 50, y: 50, width: -100, height: 100 } }).catch((e: unknown) => e);
@@ -365,7 +365,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect((error as Error).message).toContain('with a width and height above 0, got -100x100');
   });
 
-  test('should run in parallel', async ({ app, browser }) => {
+  test('should run in parallel', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const screenshots: Rgba[] = [];
@@ -376,7 +376,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     }
   });
 
-  test('should take fullPage screenshots', async ({ app, browser }) => {
+  test('should take fullPage screenshots', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const height = Number(await browser.evaluate('() => document.documentElement.scrollHeight'));
@@ -390,7 +390,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     }
   });
 
-  test('should restore viewport after fullPage screenshot', async ({ app, browser }) => {
+  test('should restore viewport after fullPage screenshot', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     await app.screenshot({ fullPage: true });
@@ -398,38 +398,38 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
   });
 
   test.describe('mask option', () => {
-    test('should work', async ({ app, browser, screen }) => {
+    test('should work', async ({ app, context: { browser }, screen }) => {
       await browser.setViewport({ width: 500, height: 500 });
       await browser.goto('/grid.html');
       await storeMaskedReference(browser, app, 'mask-should-work', [{ selector: 'div', index: 5 }]);
       await expect(screen).toHaveScreenshot('mask-should-work', {
-        mask: [browser.locator('div').nth(5)],
+        mask: [screen.locator('div').nth(5)],
       });
     });
 
-    test('should work with locator', async ({ app, browser }) => {
+    test('should work with locator', async ({ screen, app, context: { browser } }) => {
       await browser.setViewport({ width: 500, height: 500 });
       await browser.goto('/grid.html');
       await storeMaskedReference(browser, app, 'mask-should-work-with-locator', [{ selector: 'div', index: 5 }]);
-      const bodyLocator = browser.locator('body');
+      const bodyLocator = screen.locator('body');
       await expect(bodyLocator).toHaveScreenshot('mask-should-work-with-locator', {
-        mask: [browser.locator('div').nth(5)],
+        mask: [screen.locator('div').nth(5)],
       });
     });
 
-    test('should mask multiple elements', async ({ app, browser, screen }) => {
+    test('should mask multiple elements', async ({ app, context: { browser }, screen }) => {
       await browser.setViewport({ width: 500, height: 500 });
       await browser.goto('/grid.html');
       await storeMaskedReference(browser, app, 'should-mask-multiple-elements', [{ selector: 'div', index: 5 }, { selector: 'div', index: 12 }]);
       await expect(screen).toHaveScreenshot('should-mask-multiple-elements', {
         mask: [
-          browser.locator('div').nth(5),
-          browser.locator('div').nth(12),
+          screen.locator('div').nth(5),
+          screen.locator('div').nth(12),
         ],
       });
     });
 
-    test('should mask inside iframe', async ({ app, browser, screen }) => {
+    test('should mask inside iframe', async ({ app, context: { browser }, screen }) => {
       await browser.setViewport({ width: 500, height: 500 });
       await browser.goto('/grid.html');
       await attachFrame(browser, 'frame1', `${PREFIX}/grid.html`);
@@ -437,13 +437,13 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
       await storeMaskedReference(browser, app, 'should-mask-inside-iframe', [{ selector: 'div', index: 5 }, { frame: '#frame1', selector: 'div', index: 12 }]);
       await expect(screen).toHaveScreenshot('should-mask-inside-iframe', {
         mask: [
-          browser.locator('div').nth(5),
-          browser.frameLocator('#frame1').locator('div').nth(12),
+          screen.locator('div').nth(5),
+          screen.frameLocator('#frame1').locator('div').nth(12),
         ],
       });
     });
 
-    test('should mask in parallel', async ({ app, browser, screen }) => {
+    test('should mask in parallel', async ({ app, context: { browser }, screen }) => {
       await browser.setViewport({ width: 500, height: 500 });
       await browser.goto('/empty.html');
       await attachFrame(browser, 'frame1', `${PREFIX}/grid.html`);
@@ -453,28 +453,28 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
       await storeMaskedReference(browser, app, 'should-mask-in-parallel-2', [{ frame: '#frame2', selector: 'div', index: 3 }]);
       const results = await Promise.allSettled([
         expect(screen).toHaveScreenshot('should-mask-in-parallel-1', {
-          mask: [browser.frameLocator('#frame1').locator('div').nth(1)],
+          mask: [screen.frameLocator('#frame1').locator('div').nth(1)],
         }),
         expect(screen).toHaveScreenshot('should-mask-in-parallel-2', {
-          mask: [browser.frameLocator('#frame2').locator('div').nth(3)],
+          mask: [screen.frameLocator('#frame2').locator('div').nth(3)],
         }),
       ]);
       for (const result of results) if (result.status === 'rejected') throw result.reason;
     });
 
-    test('should remove mask after screenshot', async ({ app, browser, screen }) => {
+    test('should remove mask after screenshot', async ({ app, context: { browser }, screen }) => {
       await browser.setViewport({ width: 500, height: 500 });
       await browser.goto('/grid.html');
       const screenshot1 = readFileSync(await app.screenshot());
       await storeMaskedReference(browser, app, 'should-remove-mask-after-screenshot', [{ selector: 'div', index: 1 }]);
       await expect(screen).toHaveScreenshot('should-remove-mask-after-screenshot', {
-        mask: [browser.locator('div').nth(1)],
+        mask: [screen.locator('div').nth(1)],
       });
       const screenshot2 = readFileSync(await app.screenshot());
       expect(screenshot1.equals(screenshot2)).toBe(true);
     });
 
-    test('should work when subframe has stalled navigation', async ({ app, browser, screen }) => {
+    test('should work when subframe has stalled navigation', async ({ app, context: { browser }, screen }) => {
       let routed!: () => void;
       const routeReady = new Promise<void>((f) => (routed = f));
       let release!: () => void;
@@ -490,12 +490,12 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
       await browser.goto(content(`<iframe src='/subframe.html'></iframe>`), { waitUntil: 'domcontentloaded' });
       await routeReady;
 
-      await expect(screen).toHaveScreenshot('mask-stalled-subframe', { mask: [browser.locator('non-existent')] });
+      await expect(screen).toHaveScreenshot('mask-stalled-subframe', { mask: [screen.locator('non-existent')] });
       release();
-      await expect(browser.frameLocator('iframe').locator('body')).toBeAttached();
+      await expect(screen.frameLocator('iframe').locator('body')).toBeAttached();
     });
 
-    test('should work when subframe used document.open after a weird url', async ({ app, browser, screen }) => {
+    test('should work when subframe used document.open after a weird url', async ({ app, context: { browser }, screen }) => {
       await browser.goto('/empty.html');
       await browser.evaluate(`() => {
         const iframe = document.createElement('iframe');
@@ -506,15 +506,15 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
         iframe.contentDocument.close();
       }`);
       await storeReference(app, 'mask-document-open');
-      await expect(screen).toHaveScreenshot('mask-document-open', { mask: [browser.locator('non-existent')] });
+      await expect(screen).toHaveScreenshot('mask-document-open', { mask: [screen.locator('non-existent')] });
     });
 
-    test('should work when mask color is not pink #F0F', async ({ app, browser, screen }) => {
+    test('should work when mask color is not pink #F0F', async ({ app, context: { browser }, screen }) => {
       await browser.setViewport({ width: 500, height: 500 });
       await browser.goto('/grid.html');
       await storeMaskedReference(browser, app, 'mask-color-should-work', [{ selector: 'div', index: 5 }], '#00ff00');
       await expect(screen).toHaveScreenshot('mask-color-should-work', {
-        mask: [browser.locator('div').nth(5)],
+        mask: [screen.locator('div').nth(5)],
         maskColor: '#00FF00',
       });
     });
@@ -522,7 +522,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
 });
 
 test.describe('full page screenshot', { platforms: ['web'] }, () => {
-  test('masks a password field below the viewport', async ({ app, browser }) => {
+  test('masks a password field below the viewport', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto(content(`
       <style>body { margin: 0; } input { position: absolute; top: 900px; left: 0; width: 200px; height: 40px; background: white; border: 0; }</style>
@@ -535,7 +535,7 @@ test.describe('full page screenshot', { platforms: ['web'] }, () => {
     expect(rgb(screenshot, 100, 960)).toEqual([255, 255, 255]);
   });
 
-  test('compares the whole page, masks where they sit on it however far it is scrolled', async ({ app, browser, screen }) => {
+  test('compares the whole page, masks where they sit on it however far it is scrolled', async ({ app, context: { browser }, screen }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     // The boxes take the page's own coordinates, so the reference holds wherever the page is scrolled.
@@ -560,11 +560,11 @@ test.describe('full page screenshot', { platforms: ['web'] }, () => {
     await browser.evaluate('() => window.scrollTo(0, 300)');
     await expect(screen).toHaveScreenshot('full-page-masks', {
       fullPage: true,
-      mask: [browser.locator('.box').nth(5), browser.locator('.box').nth(144)],
+      mask: [screen.locator('.box').nth(5), screen.locator('.box').nth(144)],
     });
   });
 
-  test('refuses a clip past the end of the page', async ({ app, browser }) => {
+  test('refuses a clip past the end of the page', async ({ app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const error = await app.screenshot({ fullPage: true, clip: { x: 0, y: 100_000, width: 10, height: 10 } }).catch((e: unknown) => e);
@@ -572,7 +572,7 @@ test.describe('full page screenshot', { platforms: ['web'] }, () => {
     expect((error as Error).message).toContain('is outside the page');
   });
 
-  test('compares a clip of the page below the viewport', async ({ app, browser, screen }) => {
+  test('compares a clip of the page below the viewport', async ({ app, context: { browser }, screen }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
     const clip = { x: 50, y: 700, width: 200, height: 100 };
@@ -585,7 +585,7 @@ test.describe('full page screenshot', { platforms: ['web'] }, () => {
   });
 });
 
-test('should capture css box-shadow', { platforms: ['web'], tags: ['playwright'] }, async ({ app, browser }) => {
+test('should capture css box-shadow', { platforms: ['web'], tags: ['playwright'] }, async ({ app, context: { browser } }) => {
   await browser.goto(content(`<div style="box-shadow: red 10px 10px 10px; width: 50px; height: 50px;"></div>`));
   const screenshot = readPng(await app.screenshot());
   expect(rgb(screenshot, 30, 30)).toEqual([255, 255, 255]);
@@ -595,20 +595,20 @@ test('should capture css box-shadow', { platforms: ['web'], tags: ['playwright']
 });
 
 test.describe('locator screenshot', { platforms: ['web'] }, () => {
-  test('captures the match and nothing around it', async ({ app, browser }) => {
+  test('captures the match and nothing around it', async ({ screen, app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
-    const box = browser.locator('.box').nth(13);
+    const box = screen.locator('.box').nth(13);
     const rect = (await box.boundingBox())!;
     const shot = readPng(await box.screenshot('box'));
     expect([shot.width, shot.height]).toEqual([50, 50]);
     expect(crop(shot, { x: 0, y: 0, width: 50, height: 50 }).equals(crop(readPng(await app.screenshot()), rect))).toBe(true);
   });
 
-  test('scrolls a match below the viewport into view first', async ({ app, browser }) => {
+  test('scrolls a match below the viewport into view first', async ({ screen, app, context: { browser } }) => {
     await browser.setViewport({ width: 500, height: 500 });
     await browser.goto('/grid.html');
-    const last = browser.locator('.box').last();
+    const last = screen.locator('.box').last();
     const shot = readPng(await last.screenshot());
     expect([shot.width, shot.height]).toEqual([50, 50]);
     expect(await browser.evaluate('() => window.scrollY')).toBeGreaterThan(0);

@@ -140,9 +140,9 @@ hands the launch to a copy that is already running, so `app.open()` fails and
 names that copy: quit it first. Every test ends with the app quit. On macOS, no
 window the app saved at its last quit comes back.
 
-On macOS, an `e2e mcp` session can work in the copy you already run instead,
+On macOS, a session or test can work in the copy you already run instead,
 with [`desktop({ attach: true })`](/reference/desktop#attach). Closing the
-session leaves that copy open. Test runs refuse the option. A running copy
+session leaves that copy open. A running copy
 cannot be given launch arguments, so on a target that declares
 `launchArguments`, `app.open()` fails with `INVALID_STATE` while one runs.
 
@@ -174,13 +174,13 @@ control's `Name` in Windows Forms, `AutomationProperties.AutomationId` in
 WPF and WinUI). See [Roles and names](/reference/desktop#roles-and-names)
 for how elements map to roles.
 
-## The desktop fixture
+## `context.desktop`
 
-`desktop` is what a test asks of the desktop itself: send keys with
+`context.desktop` is what a test asks of the desktop itself: send keys with
 `keyboard.press()` and `keyboard.type()`, and end the app with `closeApp()`.
 Its window methods are deprecated: windows are screens of
 [`context`](/reference/context).
-The [desktop engine reference](/reference/desktop#the-desktop-fixture) lists
+The [desktop engine reference](/reference/desktop#context-desktop) lists
 every member with its parameters, defaults, and errors.
 
 ## Work with several windows
@@ -207,7 +207,7 @@ A screen has everything `screen` has, and `title()`, `isClosed()`,
 keys to the front window. For a window that's already open, such as a dialog
 the app showed by itself, pick it from `context.screens({ title })`.
 
-The `desktop` fixture and the agent act on one active window instead: the
+`context.desktop` and the agent act on one active window instead: the
 one a test made active with `activate()`, else
 the app's focused window. See
 [Windows and the active window](/reference/desktop#windows-and-the-active-window).
@@ -237,7 +237,7 @@ the app's focused window. See
 
 <CardGroup cols={2}>
   <Card title="Desktop engine reference" icon="book" href="/reference/desktop">
-    Every option and `desktop` fixture member, with defaults and errors.
+    Every option and `context.desktop` member, with defaults and errors.
   </Card>
   <Card title="Mobile" icon="mobile" href="/mobile">
     Run the same tests on iOS simulators and Android emulators.

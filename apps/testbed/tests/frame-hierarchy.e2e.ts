@@ -24,22 +24,22 @@ import { expect } from 'e2e';
 import { PREFIX } from './helpers.ts';
 
 test.describe('frame hierarchy', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should handle nested frames', async ({ browser }) => {
+  test('should handle nested frames', async ({ screen, context: { browser } }) => {
     await browser.goto('/frames/nested-frames.html');
-    await expect(browser.frameLocator('[name=aframe]').locator('div')).toHaveText(`Hi, I'm frame`);
-    await expect(browser.frameLocator('[name="2frames"]').frameLocator('[name=dos]').locator('div')).toHaveText(`Hi, I'm frame`);
-    await expect(browser.frameLocator('[name="2frames"]').frameLocator('[name=uno]').locator('div')).toHaveText(`Hi, I'm frame`);
-    await expect(browser.frameLocator('[name="2frames"]').locator('iframe')).toHaveCount(2);
-    await expect(browser.locator('iframe')).toHaveCount(2);
+    await expect(screen.frameLocator('[name=aframe]').locator('div')).toHaveText(`Hi, I'm frame`);
+    await expect(screen.frameLocator('[name="2frames"]').frameLocator('[name=dos]').locator('div')).toHaveText(`Hi, I'm frame`);
+    await expect(screen.frameLocator('[name="2frames"]').frameLocator('[name=uno]').locator('div')).toHaveText(`Hi, I'm frame`);
+    await expect(screen.frameLocator('[name="2frames"]').locator('iframe')).toHaveCount(2);
+    await expect(screen.locator('iframe')).toHaveCount(2);
   });
 
-  test('should send "framenavigated" when navigating on anchor URLs', async ({ browser }) => {
+  test('should send "framenavigated" when navigating on anchor URLs', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto('/empty.html#foo');
     expect(await browser.url()).toBe(`${PREFIX}/empty.html#foo`);
   });
 
-  test('should report frame from-inside shadow DOM', async ({ browser }) => {
+  test('should report frame from-inside shadow DOM', async ({ screen, context: { browser } }) => {
     await browser.goto('/shadow.html');
     await browser.evaluate(`async (url) => {
       const frame = document.createElement('iframe');
@@ -47,7 +47,7 @@ test.describe('frame hierarchy', { platforms: ['web'], tags: ['playwright'] }, (
       document.body.shadowRoot.appendChild(frame);
       await new Promise((x) => (frame.onload = x));
     }`, `${PREFIX}/empty.html`);
-    await expect(browser.locator('iframe')).toHaveCount(1);
-    await expect(browser.frameLocator('iframe').locator('body')).toHaveCount(1);
+    await expect(screen.locator('iframe')).toHaveCount(1);
+    await expect(screen.frameLocator('iframe').locator('body')).toHaveCount(1);
   });
 });

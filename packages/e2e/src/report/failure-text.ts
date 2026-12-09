@@ -12,7 +12,7 @@ import path from 'node:path';
 import { modelLabel } from '@e2e-dev/core/lib/config/agent';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import { isLoopbackHost } from '@e2e-dev/core/lib/internal/urls';
-import type { AppLogSource } from '@e2e-dev/core/lib/engine/index';
+import type { AppLogSource } from '@e2e-dev/core/lib/engine/surface';
 import type { AppLogRecord, StepCacheInfo, StepCacheRecord, StepEvent, StepTurn } from '@e2e-dev/core/lib/run/steps';
 import type { Report1Document, ReportError, ReportResult, ReportSource, ReportStep } from './build.ts';
 import { cell, code, formatDuration, link, MAX_CELL_CHARS, MAX_ID_CHARS, MAX_LABEL_CHARS, MAX_PATH_CHARS, MAX_TITLE_CHARS, plural } from './markdown-text.ts';

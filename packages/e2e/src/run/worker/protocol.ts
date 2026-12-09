@@ -65,8 +65,12 @@ export interface WorkerBootstrap {
    */
   readonly ports: PortAssignments;
   readonly targetName: string;
-  /** This worker's slot among the target's workers; see `EngineInitInfo.workerSlot`. */
-  readonly workerSlot: number;
+  /**
+   * This worker's entry of what the target's engine prepared
+   * (`EnginePrepareResult.workers`), handed to `Engine.start` as it is;
+   * absent when the engine prepared none.
+   */
+  readonly worker?: unknown;
   readonly runId: string;
   readonly artifactsRoot: string;
   /** See `TargetExecutorOptions.rerunDir`. */

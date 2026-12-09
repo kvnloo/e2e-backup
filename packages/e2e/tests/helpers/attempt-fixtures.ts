@@ -5,7 +5,6 @@
  */
 
 import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFixtures, type AttemptFixtures } from '@e2e-dev/core/lib/run/fixtures';
@@ -14,6 +13,7 @@ import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { TargetApp } from '@e2e-dev/core/lib/types';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import type { E2EConfig } from '../../src/run-types.ts';
+import { openEngineSession } from './engine-session.ts';
 
 /** The target name every attempt of this helper runs on. */
 export const ATTEMPT_TARGET = 'fake';
@@ -27,7 +27,11 @@ export interface AttemptFixturesOptions {
   readonly signal?: AbortSignal;
 }
 
-export function attemptFixtures(engine: EngineHandle, options: AttemptFixturesOptions = {}): { fixtures: AttemptFixtures['fixtures']; steps: StepRecorder; config: ReturnType<typeof resolveConfig> } {
+/** The fixtures of one attempt on `engine`, its session's handle open. */
+export async function attemptFixtures(
+  engine: EngineHandle,
+  options: AttemptFixturesOptions = {},
+): Promise<{ fixtures: AttemptFixtures['fixtures']; steps: StepRecorder; config: ReturnType<typeof resolveConfig> }> {
   const target = { name: ATTEMPT_TARGET, engine, ...(options.app === undefined ? {} : { app: options.app }) };
   const config = resolveConfig({ targets: [target], cache: 'off', ...options.config }, { projectRoot: process.cwd(), env: {} });
   const signal = options.signal ?? new AbortController().signal;
@@ -35,7 +39,7 @@ export function attemptFixtures(engine: EngineHandle, options: AttemptFixturesOp
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,
-    session: createEngineSession({ engine, targetName: ATTEMPT_TARGET }),
+    session: await openEngineSession(engine, { targetName: ATTEMPT_TARGET, signal }),
     steps,
     budget: new AttemptBudget(signal, new Deadline(10_000)),
     runId: 'run',

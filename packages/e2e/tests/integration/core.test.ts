@@ -1,18 +1,17 @@
 /** `e2e/core` (`@e2e-dev/core`): hosts, sessions, saved state, secrets, timeouts, link bases, and the agent's cache. */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import { createAgent, defineTool } from '@e2e-dev/core/agent';
 import { z } from 'zod';
 import { launch, SessionState, type Host, type Session, type SessionContext, type WindowContext } from '@e2e-dev/core';
-import { defineEngine, ENGINE_SPI_VERSION, type EngineFixtureContext } from '@e2e-dev/core/engine';
+import { defineEngine, ENGINE_SPI_VERSION } from '@e2e-dev/core/engine';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP, FAKE_STORAGE } from '../helpers/fake-engine.ts';
 import type { ScriptedNode } from '../helpers/scripted-scene.ts';
 
 const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
@@ -86,13 +85,14 @@ describe('e2e/core', { timeout: 60_000 }, () => {
   }
 
   it('opens sessions one at a time on one engine instance, each with screen, app, and platform', async () => {
-    const fake = createFakeEngine({ scene: shop, fixtures: true });
+    const fake = createFakeEngine({ scene: shop, gadget: true });
     const opened = await host(fake.engine, { app: FAKE_APP });
     expect(opened.platform).toBe('fake');
     const first = await opened.newSession();
     await first.app.open('/');
     expect(await first.screen.getByTestId('sale-price').textContent()).toBe('39,000');
-    expect(Object.keys(first).toSorted()).toEqual(['app', 'close', 'context', 'gadget', 'platform', 'saveState', 'screen', 'setDefaultTimeout']);
+    expect(Object.keys(first).toSorted()).toEqual(['app', 'close', 'context', 'platform', 'saveState', 'screen', 'setDefaultTimeout']);
+    expect((first.context as { gadget?: { describe(): string } }).gadget?.describe()).toBe('gadget on handle 0');
     expect('agent' in first).toBe(false);
     await expect(opened.newSession()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
     await first.close();
@@ -100,7 +100,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const second = await opened.newSession();
     await second.close();
     await opened.close();
-    expect(fake.stats()).toMatchObject({ inits: 1, attemptsStarted: 2, attemptsEnded: 2, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ starts: 1, opens: 2, closes: 2, disposes: 1 });
     await expect(opened.newSession()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
   });
 
@@ -131,22 +131,10 @@ describe('e2e/core', { timeout: 60_000 }, () => {
   it('refuses an engine\'s context member named as one a test\'s context has, though a session\'s has none', async () => {
     const fake = createFakeEngine({
       scene: shop,
-      members: () => ({ context: (context: EngineFixtureContext) => context.fixture('context', { close: async () => undefined }, { close: { kind: 'resource' } }) }),
+      extend: () => () => ({ context: { close: async () => undefined } }),
     });
     const session = await (await host(fake.engine, { app: FAKE_APP })).newSession();
     expect(() => session.context).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('the engine\'s context member "close" would replace the core one') }));
-  });
-
-  it('closes a host whose failed launch could not end its attempt, and throws the cleanup failure from close', async () => {
-    const fake = createFakeEngine({
-      onStartAttempt: (_context, index) => { if (index === 0) throw new Error('launch broke'); },
-      onEndAttempt: () => { throw new Error('isolation did not close'); },
-    });
-    const opened = await host(fake.engine);
-    await expect(opened.newSession()).rejects.toThrow('launch broke');
-    await expect(opened.newSession()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
-    await expect(opened.close()).rejects.toThrow('closing the host failed: attempt end failed: isolation did not close');
   });
 
   it('runs past screen.pause() right away in a program', async () => {
@@ -159,59 +147,13 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     await session.close();
   });
 
-  it('refuses a second host on the engine instance another host owns', async () => {
-    const fake = createFakeEngine();
-    await host(fake.engine);
-    await expect(host(fake.engine)).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
-  });
-
-  it('hands the engine of each host a token of its own and leaves the target named as the program wrote it', async () => {
-    const fakes = [createFakeEngine(), createFakeEngine(), createFakeEngine()];
-    await Promise.all(fakes.slice(0, 2).map((fake) => host(fake.engine)));
-    await host(fakes[2]!.engine);
-    const ids = fakes.map((fake) => fake.inits[0]?.hostId);
-    expect(new Set(ids).size).toBe(3);
-    for (const id of ids) expect(id).toMatch(/^[0-9a-f]{24}$/);
-    expect(fakes.map((fake) => fake.inits[0]?.targetName)).toEqual(['fake', 'fake', 'fake']);
-    // `prepare`, `init`, and `finish` of one host see one token.
-    const seen: (string | undefined)[] = [];
-    const opened = await host(defineEngine({
-      platform: 'fake',
-      name: 'hooks', version: '1', spiVersion: ENGINE_SPI_VERSION,
-      async prepare(info) { seen.push(info.hostId); },
-      async init(info) { seen.push(info.hostId); },
-      async finish(info) { seen.push(info.hostId); },
-      async startAttempt() {}, async endAttempt() {},
-    }));
-    await opened.close();
-    expect(seen).toHaveLength(3);
-    expect(seen[0]).toMatch(/^[0-9a-f]{24}$/);
-    expect(new Set(seen).size).toBe(1);
-    // Hosts in two worker threads share the process and load their own copy of the module.
-    const script = path.join(dir, 'thread-host.mjs');
-    writeFileSync(script, [
-      `import { parentPort } from 'node:worker_threads';`,
-      `import { launch } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core'))};`,
-      `import { defineEngine, ENGINE_SPI_VERSION } from ${JSON.stringify(import.meta.resolve('@e2e-dev/core/engine'))};`,
-      `let id;`,
-      `const engine = defineEngine({ name: 'fake', version: '1', spiVersion: ENGINE_SPI_VERSION, platform: 'fake', init(info) { id = info.hostId; }, startAttempt() {}, endAttempt() {}, dispose() {} });`,
-      `const opened = await launch(engine, { cwd: ${JSON.stringify(dir)}, env: {}, handleSignals: false });`,
-      `await opened.close();`,
-      `parentPort.postMessage(id);`,
-    ].join('\n'));
-    const threadIds = await Promise.all([0, 1].map(() => new Promise((resolve, reject) => {
-      const thread = new Worker(script);
-      thread.once('message', resolve);
-      thread.once('error', reject);
-    })));
-    expect(threadIds[0]).toMatch(/^[0-9a-f]{24}$/);
-    expect(threadIds[1]).not.toBe(threadIds[0]);
-  });
-
   it('names a host\'s artifact folders after its token, so a platform that is a secret\'s value never reaches a path', async () => {
     const secret = 'private-label';
     const artifactsDir = path.join(dir, 'kept');
-    const opened = await host(defineEngine({ name: 'labelled', platform: secret, version: '1', spiVersion: ENGINE_SPI_VERSION, async startAttempt() {}, async endAttempt() {} }), {
+    const opened = await host(defineEngine({
+      name: 'labelled', platform: secret, version: '1', spiVersion: ENGINE_SPI_VERSION,
+      start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+    }), {
       secrets: { LABEL: secret }, artifactsDir,
     });
     await (await opened.newSession()).close();
@@ -279,7 +221,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
   });
 
   it('saves state in memory, exports it only encrypted, and restores it on a host of the same engine and app', async () => {
-    const fake = createFakeEngine({ scene: shop, state: true });
+    const fake = createFakeEngine({ scene: shop, storage: true });
     const opened = await host(fake.engine, { app: FAKE_APP });
     const first = await opened.newSession();
     const state = await first.saveState();
@@ -289,7 +231,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const key = new Uint8Array(32).fill(7);
     const bytes = await state.export({ key });
     const document = JSON.parse(new TextDecoder().decode(bytes)) as { schemaVersion: string; state: Record<string, unknown> };
-    expect(document.schemaVersion).toBe('session-state-1');
+    expect(document.schemaVersion).toBe('session-state-2');
     expect(new TextDecoder().decode(bytes)).not.toContain('"ok"');
     await expect(SessionState.import(bytes, { key: new Uint8Array(32) })).rejects.toMatchObject({ code: 'SESSION_INVALID' });
     await expect(state.export({ key: new Uint8Array(16) })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
@@ -298,9 +240,9 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const restored = await SessionState.import(bytes, { key });
     const second = await opened.newSession({ state: restored });
     await second.close();
-    expect(fake.restoredStates).toEqual([{ format: 'fake-state', version: 1, data: { ok: true } }]);
+    expect(fake.restoredStates).toEqual([{ data: FAKE_STORAGE }]);
 
-    const elsewhere = await host(createFakeEngine({ state: true }).engine, { app: { url: 'http://127.0.0.1:4600' } });
+    const elsewhere = await host(createFakeEngine({ storage: true }).engine, { app: { url: 'http://127.0.0.1:4600' } });
     // The state itself names the app it was saved for; an imported one holds its digest alone.
     await expect(elsewhere.newSession({ state })).rejects.toMatchObject({
       code: 'SESSION_MISMATCH',
@@ -311,7 +253,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
 
   it('carries every secret value a saved session knew, so a host launched without them still redacts what the app echoes', async () => {
     const password = (): ScriptedNode[] => [{ id: 'password', role: 'textbox', name: 'Password', value: '' }];
-    const saving = await host(createFakeEngine({ scene: password, state: true }).engine, { app: FAKE_APP, secrets: { SHOP_PASSWORD: 'hunter2-secret' } });
+    const saving = await host(createFakeEngine({ scene: password, storage: true }).engine, { app: FAKE_APP, secrets: { SHOP_PASSWORD: 'hunter2-secret' } });
     const first = await saving.newSession();
     await first.app.open('/');
     await first.screen.getByLabel('Password').fill(saving.secret('SHOP_PASSWORD'));
@@ -321,7 +263,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     expect(JSON.parse(new TextDecoder().decode(bytes))).toMatchObject({ secrecy: { names: ['SHOP_PASSWORD'] } });
 
     const echo = (): ScriptedNode[] => [{ id: 'echo', role: 'paragraph', name: '', text: 'remembered hunter2-secret' }];
-    const restoring = await host(createFakeEngine({ scene: echo, state: true }).engine, { app: FAKE_APP });
+    const restoring = await host(createFakeEngine({ scene: echo, storage: true }).engine, { app: FAKE_APP });
     const second = await restoring.newSession({ state: await SessionState.import(bytes, { key }) });
     await second.app.open('/');
     expect(await second.screen.tree()).toContain('remembered');
@@ -331,7 +273,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
 
   it('fails a capture with the error classified and redacted, carrying no engine cause', async () => {
     const fake = createFakeEngine({
-      state: true,
+      storage: true,
       onCapture: () => { throw Object.assign(new Error('capture failed with capture-secret-123'), { leaked: 'capture-secret-123' }); },
     });
     const opened = await host(fake.engine, { app: FAKE_APP, secrets: { CAPTURE: 'capture-secret-123' } });
@@ -347,7 +289,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const BROWSER = 'browser-only-secret-5511';
     const PHONE = 'phone-only-secret-8823';
     const showing = (text: string) => (): ScriptedNode[] => [{ id: 'echo', role: 'paragraph', name: '', text }];
-    const browser = await host(createFakeEngine({ scene: showing(`the phone sent ${PHONE}`), state: true }).engine, { app: FAKE_APP, secrets: { BROWSER }, timeout: 200 });
+    const browser = await host(createFakeEngine({ scene: showing(`the phone sent ${PHONE}`), storage: true }).engine, { app: FAKE_APP, secrets: { BROWSER }, timeout: 200 });
     const onBrowser = await browser.newSession();
     await onBrowser.app.open('/');
     expect(await onBrowser.screen.tree()).toContain(PHONE);
@@ -396,14 +338,14 @@ describe('e2e/core', { timeout: 60_000 }, () => {
       expect(waited).toHaveLength(1);
       await expect(waited[0]).rejects.toMatchObject({ code: 'CANCELLED' });
       await expect(opening).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('ended before it was open') });
-      expect(kept.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1 });
+      expect(kept.stats()).toMatchObject({ opens: 1, closes: 1 });
 
       const dropped = createFakeEngine({ scene: shop });
       const launching = launch(dropped.engine, { app: FAKE_APP, cwd: dir, env: {}, handleSignals: false });
       expect(waited).toHaveLength(2);
       await expect(waited[1]).rejects.toMatchObject({ code: 'CANCELLED' });
       await expect(launching).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringContaining('ended before it was open') });
-      expect(dropped.stats()).toMatchObject({ inits: 1, disposes: 1 });
+      expect(dropped.stats()).toMatchObject({ starts: 1, disposes: 1 });
     } finally {
       ended.abort();
     }
@@ -416,7 +358,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const session = await opened.newSession();
     await session.app.open('/');
     await session.screen.getByLabel('Password').fill(opened.secret('SHOP_PASSWORD'));
-    expect(fake.callsOf(fake.attempts[0]!.attemptId, 'perform')[0]?.action).toMatchObject({ kind: 'fill', value: 'hunter2-secret', sensitive: true });
+    expect(fake.callsOf(0, 'perform')[0]?.action).toMatchObject({ kind: 'fill', value: 'hunter2-secret', sensitive: true });
     expect(await session.screen.tree()).not.toContain('hunter2-secret');
     await session.close();
   });
@@ -448,7 +390,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const openTimeout = async (fake: ReturnType<typeof device>, session: { app: { open(path: string): Promise<void> } }) => {
       const before = fake.operations.length;
       await session.app.open('/cart');
-      return fake.operations.slice(before).find((operation) => operation.method === 'session.openLink')!.timeoutMs;
+      return fake.operations.slice(before).find((operation) => operation.method === 'navigate')!.timeoutMs;
     };
     const plain = device();
     const session = await (await host(plain.engine, { app })).newSession();
@@ -469,7 +411,7 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     await session.app.open('/products/A-1001');
     await session.app.open('https://shop.example.com/orders/42');
     await expect(session.app.open('javascript:alert(1)')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
-    expect(fake.callsOf(fake.attempts[0]!.attemptId, 'session').filter((call) => call.method === 'openLink').map((call) => call.url)).toEqual([
+    expect(fake.callsOf(0, 'session').filter((call) => call.method === 'navigate').map((call) => call.url)).toEqual([
       'shopapp://products/A-1001',
       'https://shop.example.com/orders/42',
     ]);

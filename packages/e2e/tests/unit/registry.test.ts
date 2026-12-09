@@ -880,15 +880,17 @@ describe('test.extend', () => {
   it('refuses a cycle and a worker fixture that names a test fixture, where they are declared', () => {
     const needs = (name: string) => new Function(`return async ({ ${name} }, use) => { await use(${name}); };`)() as typeof fixture;
     expect(() => test.extend({ a: needs('b'), b: needs('a') } as never)).toThrow(/fixtures depend on each other in a cycle: "a" -> "b" -> "a"/);
-    // A fixture that names itself extends one of its name, which may be an engine's: decided per target.
-    expect(() => test.extend({ a: needs('a') } as never)).not.toThrow();
+    // A fixture that names itself extends one of its name: a built-in, or one earlier in the chain.
+    expect(() => test.extend({ app: needs('app') } as never)).not.toThrow();
+    expect(() => test.extend({ a: fixture }).extend({ a: needs('a') } as never)).not.toThrow();
+    // No engine adds fixtures, so a name neither the chain nor the built-ins have fails where it is declared.
+    expect(() => test.extend({ a: needs('a') } as never)).toThrow(/no fixture is called "a"/);
+    expect(() => test.extend({ cache: [needs('device'), { scope: 'worker' }] } as never)).toThrow(/no fixture is called "device"/);
     const withPage = test.extend<{ page: string }>({ page: [fixture, { scope: 'test' }] });
     expect(() => withPage.extend({ cache: [needs('page'), { scope: 'worker' }] } as never)).toThrow(/worker fixture "cache" names "page", a test fixture/);
-    // A plain function is a test fixture, even if it extends an engine's worker fixture of its name.
+    // A plain function is a test fixture.
     expect(() => test.extend({ page: fixture }).extend({ cache: [needs('page'), { scope: 'worker' }] } as never)).toThrow(/worker fixture "cache" names "page", a test fixture/);
-    expect(() => test.extend({ cache: [needs('session'), { scope: 'worker' }] } as never)).toThrow(/worker fixture "cache" names "session", a test fixture/);
-    // A name the chain lacks may be an engine's: left for the target to decide.
-    expect(() => test.extend({ cache: [needs('device'), { scope: 'worker' }] } as never)).not.toThrow();
+    expect(() => test.extend({ cache: [needs('app'), { scope: 'worker' }] } as never)).toThrow(/worker fixture "cache" names "app", a test fixture/);
     // Siblings may name each other in any order.
     expect(() => test.extend({ member: needs('owner'), owner: fixture } as never)).not.toThrow();
   });

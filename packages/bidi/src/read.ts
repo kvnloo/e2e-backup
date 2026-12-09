@@ -5,16 +5,18 @@
  * `observe` reads the observation projection and enters frames on the app's
  * site; `locate` reads every element with the single-node projection and
  * resolves the expression over that tree with core's resolver, entering a
- * frame only for a `frame` expression.
+ * frame only for a `frame` expression. The engine's two kinds of `custom`
+ * locator node are `selector` (a CSS or XPath selector, `value` its text)
+ * and `frame` (the query `source` inside the iframe `value` selects).
  */
 
 import {
   EngineError,
-  expressionSelectors,
   OBSERVED_NAME_LIMIT,
   OBSERVED_TEXT_LIMIT,
   resolveExpression,
   sameSite,
+  type CustomLocatorExpression,
   type EngineSnapshot,
   type LocatorExpression,
   type SemanticNode,
@@ -166,22 +168,44 @@ function isOnSiteFrame(url: string, site: string | undefined): boolean {
 }
 
 /** Reads the tab for an observation. */
-export async function observeTab(tab: Tab, context: ReadContext, deadline: number, tabs?: EngineSnapshot['tabs']): Promise<EngineSnapshot> {
+export async function observeTab(tab: Tab, context: ReadContext, deadline: number): Promise<EngineSnapshot> {
   const read = await capture({ tab, context, mode: 'tree', enterFrames: true, selectors: [], deadline }, tab.context, [], MAX_OBSERVED_NODES);
   return {
     location: read.answer.href,
     root: read.tree,
     viewport: read.answer.viewport,
     ...(read.truncated ? { truncated: true } : {}),
-    ...(tabs === undefined ? {} : { tabs }),
   };
 }
 
-/** Whether an expression has a `frame` part anywhere. */
+/** A `custom` node as this engine reads it: a page selector, or a frame and the query inside it. */
+type BidiNode = { readonly kind: 'selector'; readonly selector: string; readonly scope?: LocatorExpression } | { readonly kind: 'frame'; readonly selector: string; readonly source: LocatorExpression };
+
+/**
+ * What a `custom` node says, or `UNSUPPORTED_CAPABILITY` for one this engine
+ * did not make: another type, a selector that is no string, a frame with no
+ * query inside it, or a frame scoped to a match of the page around it.
+ */
+function bidiNode(expression: CustomLocatorExpression): BidiNode {
+  const { type, value } = expression;
+  if (typeof value !== 'string' || value === '') throw unsupported(`a bidi() ${JSON.stringify(type)} locator takes a selector string`);
+  if (type === 'selector' && expression.source === undefined) return { kind: 'selector', selector: value, ...(expression.scope === undefined ? {} : { scope: expression.scope }) };
+  if (type === 'frame' && expression.source !== undefined && expression.scope === undefined) return { kind: 'frame', selector: value, source: expression.source };
+  throw unsupported(`bidi() resolves no custom locator of type ${JSON.stringify(type)}${type === 'selector' || type === 'frame' ? ' in that shape' : ''}`);
+}
+
+/** A `selector` node for `selector`. */
+function selectorNode(selector: string): CustomLocatorExpression {
+  return { kind: 'custom', type: 'selector', value: selector };
+}
+
+/** Whether an expression has a `frame` part anywhere. Checks every `custom` node it passes. */
 function hasFrame(expression: LocatorExpression): boolean {
   switch (expression.kind) {
-    case 'frame':
-      return true;
+    case 'custom': {
+      const node = bidiNode(expression);
+      return node.kind === 'frame' || (node.scope !== undefined && hasFrame(node.scope));
+    }
     case 'query':
       return expression.scope !== undefined && hasFrame(expression.scope);
     case 'filter':
@@ -190,39 +214,41 @@ function hasFrame(expression: LocatorExpression): boolean {
       return hasFrame(expression.source);
     case 'union':
       return hasFrame(expression.left) || hasFrame(expression.right);
-    case 'selector':
-      return false;
   }
 }
 
 /**
  * Every selector the expression names, a `frame` part's own and those of the
- * parts inside it, which core's `expressionSelectors` does not enter: a
- * locate queries them all in one read of each document.
+ * parts inside it: a locate queries them all in one read of each document.
  */
-function frameSelectors(expression: LocatorExpression, into: Set<string>): Set<string> {
+function selectorsOf(expression: LocatorExpression, into: Set<string>): Set<string> {
   switch (expression.kind) {
-    case 'frame':
-      into.add(expression.selector);
-      frameSelectors(expression.source, into);
+    case 'custom': {
+      const node = bidiNode(expression);
+      if (node.kind === 'frame') {
+        into.add(node.selector);
+        selectorsOf(node.source, into);
+        break;
+      }
+      // The scope resolves before the selector is asked for.
+      if (node.scope !== undefined) selectorsOf(node.scope, into);
+      into.add(node.selector);
       break;
+    }
     case 'query':
-      if (expression.scope !== undefined) frameSelectors(expression.scope, into);
+      if (expression.scope !== undefined) selectorsOf(expression.scope, into);
       break;
     case 'filter':
-      frameSelectors(expression.source, into);
-      if (expression.has !== undefined) frameSelectors(expression.has, into);
-      if (expression.hasNot !== undefined) frameSelectors(expression.hasNot, into);
+      selectorsOf(expression.source, into);
+      if (expression.has !== undefined) selectorsOf(expression.has, into);
+      if (expression.hasNot !== undefined) selectorsOf(expression.hasNot, into);
       break;
     case 'index':
-      frameSelectors(expression.source, into);
+      selectorsOf(expression.source, into);
       break;
     case 'union':
-      frameSelectors(expression.left, into);
-      frameSelectors(expression.right, into);
-      break;
-    case 'selector':
-      into.add(expression.selector);
+      selectorsOf(expression.left, into);
+      selectorsOf(expression.right, into);
       break;
   }
   return into;
@@ -246,10 +272,10 @@ function framesAlong(expression: LocatorExpression): readonly string[] {
     case 'filter':
     case 'index':
       return framesAlong(expression.source);
-    case 'selector':
-      return [];
-    case 'frame':
-      return [expression.selector, ...framesAlong(expression.source)];
+    case 'custom': {
+      const node = bidiNode(expression);
+      return node.kind === 'selector' ? [] : [node.selector, ...framesAlong(node.source)];
+    }
   }
 }
 
@@ -266,7 +292,7 @@ const FRAME_MARK = '\u0000frame:';
 export async function locateInTab(tab: Tab, context: ReadContext, expression: LocatorExpression, deadline: number): Promise<{ readonly nodes: readonly SemanticNode[]; readonly screen: EngineSnapshot }> {
   const framed = hasFrame(expression);
   if (framed) framesAlong(expression);
-  const selectors = [...new Set([...expressionSelectors(expression), ...(framed ? frameSelectors(expression, new Set()) : [])])];
+  const selectors = [...selectorsOf(expression, new Set())];
   const read = await capture({ tab, context, mode: 'all', enterFrames: framed, selectors, deadline }, tab.context, [], MAX_LOCATE_NODES);
   const order = new Map<string, number>();
   const byId = new Map<string, SemanticNode>();
@@ -288,11 +314,14 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
    */
   const answerIn =
     (scope: string) =>
-    (selector: string, candidates: readonly SemanticNode[]): readonly SemanticNode[] => {
-      const ids = answers.get(selector);
+    (part: CustomLocatorExpression, candidates: readonly SemanticNode[]): readonly SemanticNode[] => {
+      const node = bidiNode(part);
+      // Every frame part was rewritten into a mark before the resolver runs.
+      if (node.kind === 'frame') throw unsupported('a frame locator resolves only through the frames it names');
+      const ids = answers.get(node.selector);
       if (ids === undefined) return [];
-      const marked = selector.startsWith(FRAME_MARK);
-      return candidates.filter((node) => ids.has(node.ref.id) && (marked || read.documentOf.get(node.ref.id) === scope)).toSorted((a, b) => position(a) - position(b));
+      const marked = node.selector.startsWith(FRAME_MARK);
+      return candidates.filter((each) => ids.has(each.ref.id) && (marked || read.documentOf.get(each.ref.id) === scope)).toSorted((a, b) => position(a) - position(b));
     };
   let frames = 0;
   const pruned = new Map<string, readonly SemanticNode[]>();
@@ -316,7 +345,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
     const mark = `${FRAME_MARK}${frames}`;
     answers.set(mark, new Set(matched.map((node) => node.ref.id)));
     markDocuments.set(mark, document);
-    return { kind: 'selector', selector: mark };
+    return selectorNode(mark);
   };
   /**
    * The document a rewritten part's matches are in, when a mark at its base
@@ -326,8 +355,8 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
    */
   const documentIn = (part: LocatorExpression): string | undefined => {
     switch (part.kind) {
-      case 'selector':
-        return markDocuments.get(part.selector);
+      case 'custom':
+        return typeof part.value === 'string' ? markDocuments.get(part.value) : undefined;
       case 'filter':
       case 'index':
         return documentIn(part.source);
@@ -359,19 +388,21 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
   /** Rewrites each `frame` part into a marked selector whose matches are its source's, resolved in the iframe's document. */
   const rewrite = (part: LocatorExpression, scope: string): LocatorExpression => {
     switch (part.kind) {
-      case 'frame': {
-        const iframes = [...(answers.get(part.selector) ?? [])].filter((id) => read.documentOf.get(id) === scope && byId.get(id)?.role !== 'document');
-        if (iframes.length === 0) throw new EngineError('FRAME_NOT_FOUND', `no frame matches ${JSON.stringify(part.selector)}`, { retryable: true });
-        if (iframes.length > 1) throw new EngineError('FRAME_AMBIGUOUS', `${iframes.length} frames match ${JSON.stringify(part.selector)}`, { retryable: false });
+      case 'custom': {
+        const node = bidiNode(part);
+        if (node.kind === 'selector') return part;
+        const iframes = [...(answers.get(node.selector) ?? [])].filter((id) => read.documentOf.get(id) === scope && byId.get(id)?.role !== 'document');
+        if (iframes.length === 0) throw new EngineError('FRAME_NOT_FOUND', `no frame matches ${JSON.stringify(node.selector)}`, { retryable: true });
+        if (iframes.length > 1) throw new EngineError('FRAME_AMBIGUOUS', `${iframes.length} frames match ${JSON.stringify(node.selector)}`, { retryable: false });
         const iframe = byId.get(iframes[0]!);
         const inner = read.frameContexts.get(iframes[0]!);
         const documents = (iframe?.children ?? []).filter((child) => read.documentOf.get(child.ref.id) === inner && inner !== undefined);
-        if (inner === undefined || documents.length === 0) throw new EngineError('FRAME_NOT_FOUND', `the frame ${JSON.stringify(part.selector)} has no document to read yet`, { retryable: true });
+        if (inner === undefined || documents.length === 0) throw new EngineError('FRAME_NOT_FOUND', `the frame ${JSON.stringify(node.selector)} has no document to read yet`, { retryable: true });
         scopeRoots.set(inner, documents);
-        const source = rewrite(part.source, inner);
+        const source = rewrite(node.source, inner);
         const within = documentIn(source) ?? inner;
         // Its selectors and queries already answer within this document; a mark of a frame inside it points into that frame's nodes.
-        return markOf(resolveExpression(source, documents, { textQuery: 'text', offTree, selector: answerIn(within) }), within);
+        return markOf(resolveExpression(source, documents, { textQuery: 'text', offTree, custom: answerIn(within) }), within);
       }
       case 'query': {
         // A role, text, or label query reads one document, as a selector does: never into a frame inside it. Scoped to a frame's matches, it reads that frame's.
@@ -379,7 +410,7 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
         if (within !== undefined) oneDocument(within, scope);
         const document = (within === undefined ? undefined : documentIn(within)) ?? scope;
         const query = within === undefined ? part : { ...part, scope: within };
-        return markOf(resolveExpression(query, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, selector: answerIn(document) }), document);
+        return markOf(resolveExpression(query, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, custom: answerIn(document) }), document);
       }
       case 'filter': {
         const source = rewrite(part.source, scope);
@@ -397,12 +428,10 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
         return { ...part, source: rewrite(part.source, scope) };
       case 'union':
         return { ...part, left: rewrite(part.left, scope), right: rewrite(part.right, scope) };
-      case 'selector':
-        return part;
     }
   };
   const resolved = framed ? rewrite(expression, tab.context) : expression;
-  const nodes = resolveExpression(resolved, [read.tree], { textQuery: 'text', offTree, selector: answerIn(documentIn(resolved) ?? tab.context) });
+  const nodes = resolveExpression(resolved, [read.tree], { textQuery: 'text', offTree, custom: answerIn(documentIn(resolved) ?? tab.context) });
   // A read cut at its node cap (or a frame that closed under it) can leave the one match out: no match is not proof of absence, so the locator reads again until its deadline.
   if (read.truncated && nodes.length === 0) throw stale(`the page was read only in part (more than ${MAX_LOCATE_NODES} elements, or a frame that changed under the read), so no match does not show the element is absent`);
   const screen: EngineSnapshot = { location: read.answer.href, root: read.tree, viewport: read.answer.viewport, ...(read.truncated ? { truncated: true } : {}) };

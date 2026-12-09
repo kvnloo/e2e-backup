@@ -3,14 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { createModelAdapter, isModelRefusal } from '@e2e-dev/core/lib/agent/model/sdk';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
+import { openEngineSession } from '../helpers/engine-session.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
 function contentFilterModel(text = '') {
   let attempts = 0;
@@ -94,8 +95,9 @@ describe('model refusal', () => {
     const engine = defineEngine({
       name: 'fake',
       version: '1',
-      spiVersion: 1,
+      spiVersion: 2,
       platform: 'custom',
+      start: idleStart,
       observe: async () => snapshot([{ ref: { id: 'root', revision: '1' }, role: 'document', text: 'page content' }]),
     });
     const config = resolveConfig(
@@ -111,7 +113,7 @@ describe('model refusal', () => {
     const { fixtures } = createFixtures({
       config,
       target: config.targets[0]!,
-      session: createEngineSession({ engine, targetName: 'fake' }),
+      session: await openEngineSession(engine),
       steps,
       budget: new AttemptBudget(signal, new Deadline(10_000)),
       runId: 'run',

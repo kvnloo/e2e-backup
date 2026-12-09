@@ -23,7 +23,7 @@ import { PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ browser }) => {
+  test('should work', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const [request] = await Promise.all([
       browser.waitForRequest(`${PREFIX}/digits/2.png`),
@@ -36,7 +36,7 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     expect(request.url).toBe(`${PREFIX}/digits/2.png`);
   });
 
-  test('should work with predicate', async ({ browser }) => {
+  test('should work with predicate', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const [request] = await Promise.all([
       browser.waitForRequest((candidate) => candidate.url === `${PREFIX}/digits/2.png`),
@@ -49,19 +49,19 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     expect(request.url).toBe(`${PREFIX}/digits/2.png`);
   });
 
-  test('should respect timeout', async ({ browser }) => {
+  test('should respect timeout', async ({ context: { browser } }) => {
     const error = await browser.waitForRequest(() => false, { timeout: 1 }).then(() => undefined, (caught: Error) => caught);
     expect(error?.message).toContain('waitForRequest');
     expect(error?.message).toMatch(/exceeded its timeout|timed out/);
   });
 
-  test('should log the url', async ({ browser }) => {
+  test('should log the url', async ({ context: { browser } }) => {
     const pattern = 'long-long-long-long-long-long-long-long-long-long-long-long-long-long.css';
     const error = await browser.waitForRequest(pattern, { timeout: 1000 }).catch((caught: Error) => caught);
     expect((error as Error).message).toContain(`"${pattern}"`);
   });
 
-  test('should work with no timeout', async ({ browser }) => {
+  test('should work with no timeout', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const [request] = await Promise.all([
       browser.waitForRequest(`${PREFIX}/digits/2.png`, { timeout: 0 }),
@@ -74,7 +74,7 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     expect(request.url).toBe(`${PREFIX}/digits/2.png`);
   });
 
-  test('should work with url match', async ({ browser }) => {
+  test('should work with url match', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const [request] = await Promise.all([
       browser.waitForRequest(/digits\/\d\.png/),
@@ -85,7 +85,7 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     expect(request.url).toBe(`${PREFIX}/digits/1.png`);
   });
 
-  test('should work with url match regular expression from a different context', async ({ browser }) => {
+  test('should work with url match regular expression from a different context', async ({ context: { browser } }) => {
     const context = vm.createContext();
     const regexp = vm.runInContext('new RegExp(/digits\\/\\d\\.png/)', context) as RegExp;
 

@@ -119,8 +119,9 @@ Full reference: docs/reference/mcp.mdx.
 Use `run_code` for most of the work in a session. One call reads the
 screen, computes on what it read, acts, and asserts, where single actions
 take one call each and an `observe` between them. `screen`, `app`,
-`expect`, `credentials`, `secrets`, `services`, and the engine's fixture
-(`browser` or `device`) are in scope; there is no `page`.
+`expect`, `credentials`, `secrets`, `services`, and `context` with the
+engine's members (`context.browser` or `context.device`) are in scope;
+there is no `page`.
 
 - A step that repeats (rows of a list, a form with many fields): loop over
   it in one call.
@@ -129,8 +130,8 @@ take one call each and an `observe` between them. `screen`, `app`,
   JavaScript, and `return` the answer.
 - A flow of several steps you already know: write them as one call, with
   the `expect` that checks the outcome at the end.
-- Something `screen` does not reach: call the engine's fixture, such as
-  `await browser.evaluate(() => document.title)`.
+- Something `screen` does not reach: call the engine's member, such as
+  `await context.browser.evaluate(() => document.title)`.
 
 ```js
 const rows = screen.getByRole('listitem');
@@ -237,8 +238,8 @@ screen looks: `run_code` reads the accessibility tree, not pixels.
 Pass only `attach` to `open_session`, with the ID from the pause header,
 from the test run's directory and the same e2e version:
 `open_session {attach: "k3f9"}`. The session has the normal tools on that
-target, `run_code` with the engine's fixture (`desktop`, `browser`,
-`device`) included, and its `test_lines` belong at the pause point of the
+target, `run_code` with `context` and the engine's members
+(`context.desktop`, `context.browser`, `context.device`) included, and its `test_lines` belong at the pause point of the
 held test.
 `close_session` detaches and leaves the test held; Enter, or
 `npx e2e run --step next`, resumes the test and ends the attachment.

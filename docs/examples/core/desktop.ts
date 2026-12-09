@@ -6,5 +6,5 @@ await using session = await myApp.newSession();
 await session.app.open();
 await session.screen.getByRole('textbox', 'Username').fill('ada');
 await session.screen.getByRole('button', 'Sign in').tap();
-const windows = await session.desktop.windows();
+const windows = await session.context.desktop.windows();
 console.log(await Promise.all(windows.map((window) => window.title())));

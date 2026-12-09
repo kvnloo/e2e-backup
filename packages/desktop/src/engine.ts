@@ -2,15 +2,17 @@
  * The desktop engine for e2e: a desktop body built with the public
  * `defineEngine`, validated by the same rules and graded by the same
  * capabilities as any other engine. Core imports nothing from here; this
- * package imports the contract from `@e2e-dev/core/engine` and contributes the
- * `desktop` fixture the way the browser engine contributes `browser`.
+ * package imports the contract from `@e2e-dev/core/engine` and adds
+ * `context.desktop` the way the browser engine adds `context.browser`.
  */
 
 import { createRequire } from 'node:module';
-import { ConfigurationError, defineEngine, type EngineAppCheckInfo, type EngineAppDeclaration, type EngineHandle, type EngineIsolation, type LocatorActionKind, type PointerActionKind } from '@e2e-dev/core/engine';
-import { createDesktopFixture } from './desktop.ts';
-import type { DesktopFixtures } from './fixtures.ts';
-import { hostPlatform, requireSupportedOS, resolveOptions, unsupportedPlatform, type DesktopOptions, type DesktopPlatform } from './options.ts';
+import { defineEngine, EngineError, type EngineDisposeOptions, type EngineHandle, type LocatorActionKind, type PointerActionKind } from '@e2e-dev/core/engine';
+import { validateDesktopApp } from './app.ts';
+import { createDesktop } from './desktop.ts';
+import { loadNativeDriver, type DesktopDriver } from './driver.ts';
+import type { DesktopContextMembers } from './fixtures.ts';
+import { hostPlatform, requireSupportedOS, resolveOptions, unsupportedPlatform, type DesktopOptions, type DesktopPlatform, type ResolvedDesktopOptions } from './options.ts';
 import { DesktopSurface } from './surface.ts';
 
 /**
@@ -27,105 +29,116 @@ const ACTIONS: readonly LocatorActionKind[] = ['tap', 'secondaryTap', 'fill', 'c
 const PHYSICAL_ACTIONS: readonly LocatorActionKind[] = [...ACTIONS, 'doubleTap', 'hover'];
 const PHYSICAL_POINTER_ACTIONS: readonly PointerActionKind[] = ['tap', 'doubleTap', 'secondaryTap', 'hover'];
 
+/** What `prepare` hands the one worker: nothing, since it drives this machine's own screen. */
+export type DesktopWorkerData = Readonly<Record<string, never>>;
+
+/** One context open on a desktop worker. Its operations fail with `INVALID_STATE` once it is disposed. */
+export class DesktopHandle {
+  private opened: DesktopSurface | undefined;
+
+  constructor(surface: DesktopSurface) {
+    this.opened = surface;
+  }
+
+  /** The worker's surface, while this handle is open. */
+  get surface(): DesktopSurface {
+    if (this.opened === undefined) throw new EngineError('INVALID_STATE', 'the desktop context is closed', { retryable: false });
+    return this.opened;
+  }
+
+  /** Quits the app the context launched and frees the worker for the next one. */
+  async dispose({ signal }: EngineDisposeOptions): Promise<void> {
+    const surface = this.opened;
+    this.opened = undefined;
+    await surface?.close(signal);
+  }
+}
+
 /**
  * The handle `desktop()` returns. Declared here so a config's inferred type
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface DesktopEngine<Platform extends string = string, Isolation extends EngineIsolation = EngineIsolation>
-  extends EngineHandle<DesktopFixtures, Platform, Isolation> {}
+export interface DesktopEngine<Platform extends string = string> extends EngineHandle<DesktopHandle, DesktopWorkerData, Platform, DesktopContextMembers> {}
 
 /**
  * Creates one desktop engine: it drives the target's app on this machine,
- * a macOS or a Windows one, one worker at a time. Its platform label is the
- * OS the config loads on (`macos` or `windows`), so a test's `platforms`
- * picks the OS it runs on. A test launches the app with `app.open()`;
- * every test ends with the app quit. A config that names it loads on any OS,
- * and its other targets run elsewhere when `--target` picks them; a run that
- * includes this target stops before any test starts on any other OS.
+ * a macOS or a Windows one, one worker and one context at a time. Its
+ * platform label is the OS the config loads on (`macos` or `windows`), so a
+ * test's `platforms` picks the OS it runs on. A test launches the app with
+ * `app.open()`; every context ends with the app quit. A config that names it
+ * loads on any OS, and its other targets run elsewhere when `--target` picks
+ * them; a run that includes this target stops before any test starts on any
+ * other OS.
  */
-export function desktop(options: DesktopOptions = {}): DesktopEngine<DesktopPlatform, 'attempt'> {
-  const resolved = resolveOptions(options);
+export function desktop(options: DesktopOptions = {}): DesktopEngine<DesktopPlatform> {
   // Off macOS and Windows the label is never used: the run stops in `prepare`.
-  const platform = hostPlatform() ?? 'macos';
-  const surface = new DesktopSurface(resolved, platform);
+  return defineDesktop(resolveOptions(options), hostPlatform() ?? 'macos', loadNativeDriver);
+}
+
+/** `desktop()` over options already resolved and a given driver loader; tests pass a scripted one. */
+export function defineDesktop(resolved: ResolvedDesktopOptions, platform: DesktopPlatform, loadDriver: () => DesktopDriver): DesktopEngine<DesktopPlatform> {
   const physical = resolved.physicalInput;
-  return defineEngine<DesktopFixtures, DesktopPlatform, 'attempt'>({
+  return defineEngine<DesktopHandle, DesktopWorkerData, DesktopPlatform, DesktopContextMembers>({
     name: 'desktop',
     version: ownVersion(),
-    spiVersion: 1,
+    spiVersion: 2,
     platform,
-    workers: 1,
-    launchArgumentValues: true,
-    prepare: () => {
+    validate: (app, validateOptions) => validateDesktopApp(app, validateOptions),
+    doctor: async (doctorOptions) =>
+      hostPlatform() === undefined ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }] : await new DesktopSurface(resolved, platform, loadDriver).doctor(doctorOptions),
+    prepare: async () => {
       requireSupportedOS();
-      return surface.prepare();
+      // Loaded once in the runner, so a machine without the driver fails before any test starts.
+      loadDriver();
+      // One worker per target: two would share one screen and one app.
+      return { workers: [{}] };
     },
-    doctor: async (info) =>
-      hostPlatform() === undefined ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }] : await surface.doctor(info),
-    init: (info) => {
+    start: async (startOptions) => {
       requireSupportedOS();
-      return surface.init(info);
+      const surface = new DesktopSurface(resolved, platform, loadDriver);
+      try {
+        await surface.start({ ...startOptions, env: process.env });
+      } catch (cause) {
+        // No worker reaches core to dispose: the private state directory goes here.
+        await surface.dispose(startOptions.signal).catch(() => undefined);
+        throw cause;
+      }
+      return {
+        open: async (openOptions) => {
+          surface.open(openOptions);
+          return new DesktopHandle(surface);
+        },
+        dispose: ({ signal }) => surface.dispose(signal),
+      };
     },
-    startAttempt: (context) => surface.startAttempt(context),
-    endAttempt: (context) => surface.endAttempt(context),
-    dispose: (context) => surface.dispose(context),
-    observe: (operation, observeOptions) => surface.observe(operation, observeOptions),
-    locate: (expression, operation) => surface.locate(expression, operation),
-    perform: (ref, action, operation) => surface.perform(ref, action, operation),
-    actions: physical ? PHYSICAL_ACTIONS : ACTIONS,
+    observe: (handle, observeOptions, call) => handle.surface.observe(call, observeOptions),
+    locate: (handle, expression, call) => handle.surface.locate(expression, call),
+    perform: (handle, ref, action, call) => handle.surface.perform(ref, action, call),
+    actions: { kinds: physical ? PHYSICAL_ACTIONS : ACTIONS },
     ...(physical
-      ? { performAt: (point, action, operation) => surface.performAt(point, action, operation), pointerActions: PHYSICAL_POINTER_ACTIONS }
+      ? { performAt: (handle: DesktopHandle, point, action, call) => handle.surface.performAt(point, action, call), pointerActions: { kinds: PHYSICAL_POINTER_ACTIONS } }
       : {}),
+    info: async (handle) => handle.surface.info(),
+    // No `navigate`: a desktop app has no URL, so the runner serves `app.open()`
+    // with `restart`, a fresh launch of the target's app.
+    restart: (handle, call) => handle.surface.restart(call),
     // Keystrokes into whatever has focus: into the app's event queue, or with `physicalInput` through the real keyboard.
     keyboard: {
-      type: (text, keyboardOptions, operation) => surface.typeText(text, keyboardOptions, operation),
-      press: (key, operation) => surface.pressKey(key, operation),
-    },
-    validateApp: (app, info) => validateApp(app, info),
-    // No `open`: a desktop app has no URL, so the runner serves `app.open()`
-    // with `restart`, a fresh launch of the target's app.
-    session: {
-      restart: (operation) => surface.restart(operation),
+      type: (handle, { text, replace }, call) => handle.surface.typeText(text, { replace: replace === true }, call),
+      press: (handle, { key, modifiers }, call) => handle.surface.pressKey([...(modifiers ?? []), key].join('+'), call),
     },
     artifacts: {
-      screenshot: (label, operation) => surface.screenshot(label, operation),
+      screenshot: (handle, screenshotOptions, call) => handle.surface.screenshot(screenshotOptions, call),
     },
     // No `open`: only the app opens a window.
     screens: {
-      list: (operation) => surface.screens(operation),
-      activate: (id, operation) => surface.activateScreen(id, operation),
-      close: (id, operation) => surface.closeScreen(id, operation),
+      list: (handle, call) => handle.surface.screens(call),
+      focus: (handle, { id }, call) => handle.surface.activateScreen(id, call),
+      close: (handle, { id }, call) => handle.surface.closeScreen(id, call),
     },
-    fixtures: {
-      desktop: (context) => createDesktopFixture(surface, context),
-    },
+    extend: (handle, step) => ({ context: { desktop: createDesktop(handle, step) } }),
   });
-}
-
-/**
- * A desktop target launches an app: `bundleId` names an installed one (a
- * bundle id or an app name on macOS, an executable's name on Windows), or
- * `appPath` names a built `.app` bundle or `.exe`. Either extension passes
- * here, since a config loads on any OS; `init` refuses the other OS's.
- */
-function validateApp(app: EngineAppDeclaration, { targetName }: EngineAppCheckInfo): void {
-  const where = `target "${targetName}"`;
-  if (app.url !== undefined) {
-    throw new ConfigurationError('INVALID_CONFIG', `${where} declares app.url, but a desktop() target drives an installed app; name it with app.bundleId or app.appPath`);
-  }
-  if (app.bundleId === undefined && app.appPath === undefined) {
-    throw new ConfigurationError(
-      'INVALID_CONFIG',
-      `${where} needs app.bundleId or app.appPath: desktop() launches an installed app, such as app: { bundleId: 'com.example.app' } or app: { appPath: 'build/Example.app' }`,
-    );
-  }
-  if (app.appPath !== undefined && !/\.app[/\\]?$/.test(app.appPath) && !/\.exe$/i.test(app.appPath)) {
-    throw new ConfigurationError('INVALID_CONFIG', `${where} app.appPath must name a macOS .app bundle or a Windows .exe, got ${JSON.stringify(app.appPath)}`);
-  }
-  if (app.permissions !== undefined) {
-    throw new ConfigurationError('INVALID_CONFIG', `${where} declares app.permissions, which a desktop() target cannot set`);
-  }
 }
 
 /** This package's published version, read through require resolution. */

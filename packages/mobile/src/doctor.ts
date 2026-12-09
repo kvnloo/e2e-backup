@@ -6,7 +6,8 @@
 
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { obj, type EngineDoctorCheck, type EngineDoctorInfo } from '@e2e-dev/core/engine';
+import { obj, type EngineDoctorCheck } from '@e2e-dev/core/engine';
+import type { MobileApp } from './app.ts';
 import { runCommand } from './errors.ts';
 import type { AgentDeviceClient, ClientFactory, MobileOptions } from './options.ts';
 import { deviceSelection, type SlotBinding } from './bindings.ts';
@@ -26,19 +27,29 @@ const DROPPED_CHECKS = new Set(['metro', 'target-app-device']);
 
 const CHECK_ID = /^[a-z][a-z0-9-]*$/;
 
+/** What the checks read: the target's app, where its paths resolve, and the doctor's signal and progress lines. */
+export interface DoctorInfo {
+  readonly app: MobileApp;
+  readonly projectRoot: string;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+  /** Whether a device's agent-device session is one this engine names for it, and so one a run resumes. */
+  readonly ownsSession: (device: { readonly id: string; readonly claimedBy: string }) => boolean;
+}
+
 /**
  * Runs agent-device's doctor once per device the target names (once with no
  * device, for the booted one a run picks) and checks the build `appPath`
  * names. A provider's devices are not on this machine, and the provider
  * reads `appPath` its own way, so neither is checked for one.
  */
-export async function mobileDoctor(options: MobileOptions, createClient: ClientFactory, session: string, info: EngineDoctorInfo): Promise<readonly EngineDoctorCheck[]> {
+export async function mobileDoctor(options: MobileOptions, createClient: ClientFactory, session: string, info: DoctorInfo): Promise<readonly EngineDoctorCheck[]> {
   const { device } = options;
   const devices = device === undefined ? [undefined] : typeof device === 'string' ? [device] : isDeviceList(device) ? device : undefined;
   if (devices === undefined) return [{ id: 'device', status: 'skip', message: `devices and the build come from the "${(device as DeviceProvider).name}" provider` }];
   const targetApp = info.app.appPath === undefined ? info.app.bundleId : undefined;
   const client = createClient(session);
-  const build = await buildCheck(options, devices, client, session, info);
+  const build = await buildCheck(options, devices, client, info);
   const checks: EngineDoctorCheck[] = [...build];
   const reported = new Set<string>();
   const bindings = await doctorBindings(devices, options, client, info.signal);
@@ -106,8 +117,7 @@ type IosTargetKind = 'simulator' | 'device' | 'unknown';
 async function classifyIosTarget(
   devices: readonly (string | undefined)[],
   client: AgentDeviceClient,
-  session: string,
-  signal: AbortSignal,
+  { signal, ownsSession }: DoctorInfo,
 ): Promise<IosTargetKind> {
   const configured = devices.filter((name): name is string => name !== undefined);
   let inventory: unknown;
@@ -135,16 +145,14 @@ async function classifyIosTarget(
   }
   const booted = entries.filter((entry) => entry.platform === 'ios' && entry.booted === true);
   if (booted.length === 0) return 'simulator';
-  const free = booted.filter((entry) => typeof entry.claimedBy?.session !== 'string' || isOwnSlotSession(session, entry.claimedBy.session));
+  const free = booted.filter((entry) => {
+    const claimed = entry.claimedBy?.session;
+    return typeof claimed !== 'string' || (typeof entry.id === 'string' && ownsSession({ id: entry.id, claimedBy: claimed }));
+  });
   if (free.length === 0) return 'unknown';
   if (free.every((entry) => entry.kind === 'simulator')) return 'simulator';
   if (free.every((entry) => entry.kind === 'device')) return 'device';
   return 'unknown';
-}
-
-function isOwnSlotSession(slot0Session: string, claimedSession: string): boolean {
-  const prefix = slot0Session.replace(/-\d+$/, '');
-  return claimedSession === slot0Session || (claimedSession.startsWith(`${prefix}-`) && /^\d+$/.test(claimedSession.slice(prefix.length + 1)));
 }
 
 function normalizeDeviceName(name: string): string {
@@ -170,8 +178,7 @@ async function buildCheck(
   options: MobileOptions,
   devices: readonly (string | undefined)[],
   client: AgentDeviceClient,
-  session: string,
-  info: EngineDoctorInfo,
+  info: DoctorInfo,
 ): Promise<readonly EngineDoctorCheck[]> {
   const { appPath } = info.app;
   if (appPath === undefined) return [];
@@ -198,7 +205,7 @@ async function buildCheck(
   const platforms = Array.isArray(rawPlatforms) ? rawPlatforms.filter((entry): entry is string => typeof entry === 'string') : undefined;
   // iPhoneSimulator, AppleTVSimulator, XRSimulator: any simulator platform is a simulator build.
   if (platforms !== undefined && !platforms.some((platform) => platform.endsWith('Simulator'))) {
-    const targetKind = await classifyIosTarget(devices, client, session, info.signal);
+    const targetKind = await classifyIosTarget(devices, client, info);
     if (targetKind === 'simulator') {
       const sdk = platforms.map((platform) => SIMULATOR_SDK[platform]).find((entry) => entry !== undefined) ?? 'iphonesimulator';
       const detail = platforms.length > 0

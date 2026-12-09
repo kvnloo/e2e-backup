@@ -22,7 +22,6 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
-import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { defineService } from '../../src/index.ts';
 import type { AgentToolEntry, CommandConfig, E2EConfig, RunEvent, Service } from '../../src/index.ts';
@@ -1633,12 +1632,6 @@ test('reads each type', async ({ services }) => {
 
     expect(digest({ services: { service }, targets: [{ name: 'fake', engine, app }] })).toBe(plain);
     expect(digest({ targets: [{ name: 'fake', engine, app: { ...app, command: { ...app.command, env: () => ({}) } } }] })).toBe(plain);
-  });
-
-  it('refuses an engine fixture named services', () => {
-    expect(() => defineEngine({ name: 'shadow', version: '1.0.0', spiVersion: 1, platform: 'shadow', fixtures: { services: () => ({}) } })).toThrow(
-      'fixture name "services" shadows a universal fixture',
-    );
   });
 
   it("gives an agent tool built from the services the services' data and functions in a worker process", async () => {

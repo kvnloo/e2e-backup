@@ -54,9 +54,13 @@ await serveEngine((options) => {
   return defineEngine({
     name: 'toy-server',
     version: '1.0.0',
-    spiVersion: 1,
+    spiVersion: 2,
     platform: 'toy',
-    actions: ['tap'],
+    actions: { kinds: ['tap'] },
+    async start({ worker, onNotice }) {
+      onNotice(`start worker ${JSON.stringify(worker ?? null)}`);
+      return { open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined };
+    },
     async observe() {
       if (crashOnObserve) await crash(crashMode);
       return {
@@ -66,15 +70,12 @@ await serveEngine((options) => {
       };
     },
     async perform() {},
-    async init(info) {
-      info.log(`init slot ${String(info.workerSlot)}`);
-    },
     ...(hangDoctor
       ? {
-          async doctor(info) {
+          async doctor({ onNotice }) {
             process.on('SIGTERM', () => {});
             setInterval(() => {}, 1000);
-            info.log(`pid:${String(process.pid)}`);
+            onNotice(`pid:${String(process.pid)}`);
             return new Promise(() => {});
           },
         }

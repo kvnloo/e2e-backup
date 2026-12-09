@@ -28,10 +28,10 @@ import { FAKE_APP } from '../../helpers/fake-engine.ts';
 const hanging = defineEngine({
   name: 'slow',
   version: '1.0.0',
-  spiVersion: 1,
+  spiVersion: 2,
   platform: 'fake',
-  observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'root' }, viewport: { width: 1, height: 1 } }),
-  doctor: (info) => new Promise((resolve) => info.signal.addEventListener('abort', () => resolve([]))),
+  start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+  doctor: (options) => new Promise((resolve) => options.signal.addEventListener('abort', () => resolve([]))),
 });
 const inner = loopbackTransport(hanging);
 const transport: EngineTransport = {

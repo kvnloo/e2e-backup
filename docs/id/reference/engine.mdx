@@ -92,7 +92,7 @@ Setiap fungsi pada handle terikat pada spesifikasi asalnya, sehingga instance
 kelas sama validnya dengan object literal sebagai isi.
 
 `Fixtures` menentukan tipe apa yang disumbangkan
-[`fixtures`](#contributed-fixtures) engine, seperti `{ browser: Browser }`.
+[`fixtures`](#extensions) engine, seperti `{ browser: Browser }`.
 Compiler mewajibkan pabrik di `fixtures` untuk setiap fixture yang disebut,
 yang mengembalikan fixture itu; `screen`, `app`, dan `platform` tidak
 memerlukannya, karena setiap sesi memilikinya. Tidak ada yang memeriksanya saat
@@ -175,20 +175,20 @@ Isi dari satu target. Setiap anggota selain `name`, `version`, `spiVersion`, dan
 | [`tapModifiers`](#capabilities) | `boolean` |
 | [`selectsDevice`](#capabilities) | `boolean` |
 | [`grantsAllPermissions`](#capabilities) | `boolean` |
-| [`launchArgumentValues`](#engineappinfo) | `boolean` |
+| [`launchArgumentValues`](#engineapp) | `boolean` |
 | [`fileApps`](#capabilities) | `boolean` |
 | [`fullPageScreenshots`](#capabilities) | `boolean` |
 | [`keyboard`](#keyboard) | `EngineKeyboard` |
 | [`screens`](#screens) | `EngineScreens` |
-| [`fixtures`](#contributed-fixtures) | pabrik |
+| [`fixtures`](#extensions) | pabrik |
 | [`members`](#context-and-screen-members) | pabrik |
-| [`sibling`](#sibling) | metode |
-| [`isolation`](#fixture-isolation) | `'attempt' \| 'worker'` |
-| [`state`](#state) | `EngineStateCapability` |
+| [`sibling`](#open) | metode |
+| [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
+| [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | metode |
-| [`secrets`](#startattempt) | `Secret[]` |
-| [`session`](#session) | `EngineSession` |
+| [`secrets`](#open) | `Secret[]` |
+| [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | hook |
 
 ```ts
@@ -495,12 +495,12 @@ bersifat opsional. Entri tiap hook di bawah menyatakan kontraknya.
 | Hook | Berjalan |
 | --- | --- |
 | [`prepare(info)`](#prepare) | Sekali per target, sebelum worker mana pun |
-| [`finish(info)`](#finish) | Setelah worker terakhir target selesai |
+| [`finish(info)`](#dispose) | Setelah worker terakhir target selesai |
 | [`doctor(info)`](#doctor) | Sekali per target di `e2e doctor`, tidak pernah dalam eksekusi |
-| [`init(info)`](#init) | Sekali per worker, sebelum langkah pertamanya |
-| [`startAttempt(context)`](#startattempt) | Sebelum setiap percobaan |
-| [`settleAttempt(context)`](#settleattempt) | Setelah isi tes dan setelah teardown |
-| [`endAttempt(context)`](#endattempt) | Setelah setiap percobaan |
+| [`init(info)`](#start) | Sekali per worker, sebelum langkah pertamanya |
+| [`startAttempt(context)`](#open) | Sebelum setiap percobaan |
+| [`settleAttempt(context)`](#flush) | Setelah isi tes dan setelah teardown |
+| [`endAttempt(context)`](#dispose) | Setelah setiap percobaan |
 | [`dispose(context)`](#dispose) | Saat worker berhenti |
 
 #### `prepare`
@@ -560,7 +560,7 @@ export interface EnginePrepareInfo extends EngineHostIdentity {
 | `result.workers` | Menurunkan batas worker target untuk eksekusi ini, dari `1` sampai `info.slots`. |
 | `result.env` | Variabel yang dipakai untuk memulai setiap worker target ini, di atas environment eksekusi: cara `prepare` menyerahkan apa yang disediakannya ke `init` setiap worker. Variabel milik eksekusi menang jika bentrok. |
 | `info.hostId` | Diatur ketika host `launch()` memegang target: token yang tidak dimiliki host lain. Host menamai target mereka dengan cara yang sama, sehingga engine yang menamai apa yang dipegangnya mengikuti target, seperti sesi perangkat, menambahkan ini untuk memisahkan host. `init` dan `finish` juga menerimanya. |
-| `info.projectRoot` | Direktori tempat jalur relatif di konfigurasi diselesaikan, seperti di [`init`](#init). |
+| `info.projectRoot` | Direktori tempat jalur relatif di konfigurasi diselesaikan, seperti di [`init`](#start). |
 | `info.app` | Aplikasi yang dideklarasikan target, seperti yang diterima `init`: apa yang dipasang atau dipanaskan perangkat di sini. |
 | `info.slots` | Slot worker yang akan dimulai eksekusi untuk target ini, `0` sampai `slots - 1`: yang terkecil di antara batas worker eksekusi, `workers` yang dideklarasikan engine, dan unit kerja yang dipilih untuk target. `0` ketika tidak ada yang berjalan di target sementara target lain punya pekerjaan. Sediakan tepat untuk slot ini; `init` kemudian menemukannya siap. |
 | `info.env` | Environment eksekusi: apa yang dipakai untuk memulai setiap worker. Host boleh memberi eksekusi environment selain milik proses runner sendiri, jadi selesaikan dan jalankan terhadap ini, bukan `process.env`. |
@@ -645,7 +645,7 @@ export interface EngineDoctorCheck {
 
 | Field | Deskripsi |
 | --- | --- |
-| `info.projectRoot` | Direktori tempat jalur relatif di konfigurasi diselesaikan, seperti di [`init`](#init). |
+| `info.projectRoot` | Direktori tempat jalur relatif di konfigurasi diselesaikan, seperti di [`init`](#start). |
 | `info.app` | Aplikasi yang dideklarasikan target, seperti yang diterima `prepare`. |
 | `info.env` | Environment yang dipakai eksekusi untuk memulai. |
 | `info.headed` | Apakah eksekusi akan menampilkan permukaan (`--headed`). |
@@ -689,7 +689,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 | Field | Deskripsi |
 | --- | --- |
 | `projectRoot` | Direktori tempat jalur relatif di konfigurasi diselesaikan: direktori file konfigurasi, atau `cwd` eksekusi untuk konfigurasi programatik. Selesaikan opsi engine yang menyebut file, seperti build yang akan dipasang, di sini dan jangan pernah terhadap `process.cwd()`, yang tidak diubah oleh eksekusi dalam proses. |
-| `app` | Aplikasi yang dideklarasikan target; lihat [`EngineAppInfo`](#engineappinfo). |
+| `app` | Aplikasi yang dideklarasikan target; lihat [`EngineAppInfo`](#engineapp). |
 | `env` | Environment worker ini: milik eksekusi, ditambah apa yang dikembalikan `prepare` target ini di `env` hasilnya. Baca apa yang disediakan `prepare` dari sini, jangan pernah dari `process.env`: worker dalam proses berbagi prosesnya dengan runner dan setiap target lain. |
 | `headed` | Apakah eksekusi meminta permukaan yang terlihat (`--headed`). |
 | `liveSession` | `true` ketika worker melayani sesi langsung yang dikendalikan coding agent (`e2e mcp`), tidak pernah untuk eksekusi tes (`e2e run`, `openHost`, host `launch()`, atau `open_session {test}`, yang menjalankan tes lebih dulu). Engine dapat menawarkan kepada sesi apa yang tidak boleh dilakukan tes, seperti mengendalikan aplikasi yang sudah dibuka pengguna. Harness lama tidak menyertakannya: anggap tidak ada sebagai eksekusi tes. Tersedia mulai `e2e` 0.27.0. |
@@ -700,7 +700,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 #### `startAttempt`
 
 Berjalan sebelum setiap percobaan, untuk menyiapkan isolasi per tes yang
-dibongkar oleh [`endAttempt`](#endattempt).
+dibongkar oleh [`endAttempt`](#dispose).
 
 ```ts
 async startAttempt(context) {
@@ -1211,7 +1211,7 @@ export function parseKey(key: string): ParsedKey | undefined;
 Aplikasi yang diuji dideklarasikan pada target (`targets: [{ engine, app }]`,
 lihat [aplikasi yang diuji](/reference/config#the-app-under-test)); engine
 hanya mengendalikannya. Harness memeriksa bentuk setiap field. Lalu harness
-menyerahkan deklarasinya ke [`validateApp`](#validateapp) saat konfigurasi
+menyerahkan deklarasinya ke [`validateApp`](#validate) saat konfigurasi
 dimuat.
 
 | Field target | Sampai ke engine sebagai |
@@ -1452,7 +1452,7 @@ members: {
 
 - Setiap pabrik mendeklarasikan anggotanya lewat
   `context.fixture('context', ...)` atau `context.fixture('screen', ...)`,
-  seperti [fixture](#contributed-fixtures).
+  seperti [fixture](#extensions).
 - `screen` berjalan sekali per screen, dan `context.operation()` di sana
   menyebut screen itu. Memerlukan `screens`.
 - Anggota yang bernama sama dengan anggota inti gagal dengan `INVALID_CONFIG`.
@@ -2250,7 +2250,7 @@ Pabrik berjalan sekali per percobaan dengan `EngineFixtureContext`:
 | Anggota | Kegunaan |
 | --- | --- |
 | `targetName` | Target yang dilayani fixture. |
-| [`fixture(name, surface, operations)`](#declaring-operations) | Mendeklarasikan metode mana yang menjadi langkah terekam. |
+| [`fixture(name, surface, operations)`](#steps) | Mendeklarasikan metode mana yang menjadi langkah terekam. |
 | `app` | Aplikasi yang sudah diselesaikan, ditambah `resolveUrl(url)`, yang menyelesaikan target navigasi terhadap URL dasar. |
 | `timeouts` | Anggaran `test`, `action`, dan `assertion`. |
 | `signal` | Sinyal fase yang sedang berjalan: milik percobaan sampai `beforeEach` dan isi tes, lalu yang baru untuk setiap hook `afterEach`, sehingga teardown masih dapat mengendalikan aplikasi setelah batas waktu isi tes. Bacalah per panggilan; pabrik yang menangkapnya sekali menyimpan sinyal yang sudah mati saat teardown. |
@@ -2489,7 +2489,7 @@ seperti platform merangkai satu selector setelah yang lain. `scope` tersedia
 mulai `e2e` 0.27.0. Engine web memakai `scope.locator(selector)` milik
 Playwright, dan `resolveExpression` mencari keturunan scope.
 `browser.locator(selector, { within })` membangunnya lewat
-[`expressionOf`](#contributed-fixtures). Engine yang menyelesaikan ekspresi
+[`expressionOf`](#extensions). Engine yang menyelesaikan ekspresi
 sendiri harus menghormati `scope`: yang mengabaikannya mencocokkan seluruh
 screen.
 

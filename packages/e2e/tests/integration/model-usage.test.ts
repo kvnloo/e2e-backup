@@ -7,7 +7,9 @@ import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, runExisting } from '../helpers/run-project.ts';
 import { createScriptedInstance, scriptedResult } from '../helpers/scripted-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
+/** A worker whose handles hold nothing, for an engine that only reads. */
 describe('reported model usage', () => {
   it('keeps run totals representable when separate steps overflow their sum', async () => {
     const project = createProject({ 'tests/usage.e2e.ts': `import { test } from 'e2e';
@@ -23,7 +25,7 @@ describe('reported model usage', () => {
     try {
       const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
         targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
-          name: 'fake', version: '1', spiVersion: 1, observe: async () => snapshot([]),
+          name: 'fake', version: '1', spiVersion: 2, start: idleStart, observe: async () => snapshot([]),
         }) }], agents: { default: { model } }, cache: 'off',
       } });
       expect(outcome.status).toBe('passed');
@@ -49,7 +51,7 @@ describe('reported model usage', () => {
     try {
       const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
         targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
-          name: 'fake', version: '1', spiVersion: 1, observe: async () => snapshot([]),
+          name: 'fake', version: '1', spiVersion: 2, start: idleStart, observe: async () => snapshot([]),
         }) }], agents: { default: { model } }, cache: 'off',
       } });
       expect(outcome.status).toBe('passed');

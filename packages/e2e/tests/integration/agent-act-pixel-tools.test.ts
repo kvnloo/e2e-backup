@@ -17,7 +17,9 @@ import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { installFakeLoopModel, loopCalls, type LoopCall } from '../helpers/fake-loop-model.ts';
 import { resultByTitle, runProject, type FixtureProject } from '../helpers/run-project.ts';
 import type { RunOutcome } from '../helpers/run-project.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
+/** A worker whose handles hold nothing, for an engine that only reads and acts. */
 const SUITE = `import { test, credentials, expect } from 'e2e';
 
 test('taps a canvas pin the tree does not list', async ({ app, agent, screen }) => {
@@ -554,9 +556,10 @@ describe('actions.tapAt on an engine that taps listed nodes only', () => {
   beforeAll(async () => {
     const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
     const engine = defineEngine({
-      name: 'node-taps-only', version: '1', spiVersion: 1, platform: 'fixture',
-      actions: ['tap'],
-      perform: async (ref: NodeRef) => { performed.push(ref.id); },
+      name: 'node-taps-only', version: '1', spiVersion: 2, platform: 'fixture',
+      start: idleStart,
+      actions: { kinds: ['tap'] },
+      perform: async (_handle, ref: NodeRef) => { performed.push(ref.id); },
       observe: async () => ({
         root: {
           ref: { id: 'root', revision: '' },
@@ -623,9 +626,10 @@ describe('actions.dragAt on an engine that drags listed nodes only', () => {
   beforeAll(async () => {
     const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
     const engine = defineEngine({
-      name: 'node-drags-only', version: '1', spiVersion: 1, platform: 'fixture',
-      actions: ['dragTo'],
-      perform: async (ref: NodeRef, action: LocatorAction) => { performed.push(action.kind === 'dragTo' ? `${ref.id} onto ${action.target.id}` : ref.id); },
+      name: 'node-drags-only', version: '1', spiVersion: 2, platform: 'fixture',
+      start: idleStart,
+      actions: { kinds: ['dragTo'] },
+      perform: async (_handle, ref: NodeRef, action: LocatorAction) => { performed.push(action.kind === 'dragTo' ? `${ref.id} onto ${action.target.id}` : ref.id); },
       observe: async () => ({
         root: {
           ref: { id: 'root', revision: '' },

@@ -65,6 +65,8 @@ const shop = await launch(web(), {
 | `cwd` | `string` | `process.cwd()` |
 | `env` | `NodeJS.ProcessEnv` | `process.env` |
 | `onNotice` | `(message: string) => void` | - |
+| `onEvent` | `(event: EngineEvent) => void` | - |
+| `onError` | `(error: unknown) => void` | - |
 
 - `secrets`: values by name, 6 characters or more each. See
   [Pass secrets](/core#pass-secrets).
@@ -77,8 +79,19 @@ const shop = await launch(web(), {
   `cwd`. The default directory is deleted when the host closes.
 - `cwd`: what upload paths, `artifactsDir`, and an agent's cache directory
   resolve from.
+- `env`: the environment `secrets` and the app resolve against. The engine
+  reads `process.env` itself. From `@e2e-dev/core` 0.27.0: earlier releases
+  handed `env` to the engine too.
 - `onNotice`: progress outside operations, such as a browser download or a
   device lease.
+- `onEvent`: what the app did on its own, on any session of the host: a
+  console line, an uncaught page error, a network outcome, a system log line,
+  a navigation. The text is the app's, unredacted. Available from
+  `@e2e-dev/core` 0.27.0.
+- `onError`: a failure the engine met on a path no call awaited, such as a
+  throwing route handler. The session's next call fails with it too.
+  Available from `@e2e-dev/core` 0.27.0.
+- `onNotice`, `onEvent`, and `onError` must not throw.
 
 | Throws | When |
 | --- | --- |
@@ -95,6 +108,7 @@ What `app.open()` opens on a browser, or launches on a device or a Mac.
 | Field | For | Meaning |
 | --- | --- | --- |
 | `url` | `web()` | The app's URL. `app.open(path)` resolves against it. |
+| `basicAuth` | `web()` | HTTP Basic credentials for the origin of `url`. See [config](/reference/config#basicauth). |
 | `bundleId` | `mobile()`, `desktop()` | The installed app to launch. |
 | `appPath` | `mobile()`, `desktop()` | The app build the program runs against, a `.app` or an `.apk` (`desktop()` takes a `.app` only). See [config](/reference/config#apppath). |
 | `linkBase` | `mobile()` | What `app.open(path)` joins the path to and opens as a link. See [config](/reference/config#linkbase). |
@@ -170,9 +184,6 @@ is also disposable: `await using` closes it. A cleanup that fails throws an
 | `app` | [`App`](/reference/app) |
 | [`context`](#context) | `SessionContext` |
 | `platform` | `string` |
-| `browser` | [`Browser`](/reference/web), with `web()` |
-| `device` | [`Device`](/reference/mobile), with `mobile()` |
-| `desktop` | [`Desktop`](/reference/desktop), with `desktop()` |
 | [`saveState`](#savestate) | `Promise<SessionState>` |
 | [`setDefaultTimeout`](#setdefaulttimeout) | `void` |
 | `close` | `Promise<void>` |
@@ -190,8 +201,11 @@ with `CANCELLED`, and so does every operation after `close`.
 Available from `@e2e-dev/core` 0.27.0.
 
 The session as a [`context`](/reference/context): its `name`, `target`,
-`app`, and `screen`, and on an engine with tabs or windows, `screens()` and
-`waitForScreen()`. `session.screen` stays on the first tab or window.
+`app`, and `screen`, what the engine adds (`context.browser` with `web()`,
+`context.device` with `mobile()`, `context.desktop` with `desktop()`), and on
+an engine with tabs or windows, `screens()` and `waitForScreen()`.
+`session.screen` stays on the first tab or window. Earlier releases have
+`session.browser`, `session.device`, and `session.desktop` instead.
 
 ```ts
 const receipt = await session.context.waitForScreen(() => session.screen.getByRole('link', 'Receipt').tap());

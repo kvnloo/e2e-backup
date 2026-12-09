@@ -1,5 +1,9 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { electron } from '../../src/engine.ts';
+import type { ElectronSurface } from '../../src/surface.ts';
 import { checkCwd, checkLaunchArguments, checkLaunchOptions, ownedArgument, resolveOptions } from '../../src/options.ts';
 
 describe('electron()', () => {
@@ -7,38 +11,70 @@ describe('electron()', () => {
     const engine = electron();
     expect(engine.name).toBe('electron');
     expect(engine.platform).toBe('electron');
-    expect([...engine.capabilities]).toEqual(expect.arrayContaining(['observation', 'actions', 'location', 'pointer', 'keyboard', 'artifacts', 'electron']));
-    expect(engine.actions).toContain('setInputFiles');
-    expect(engine.actions).toContain('setInputFilePayloads');
+    expect(engine.spiVersion).toBe(2);
+    expect([...engine.capabilities]).toEqual(expect.arrayContaining(['observation', 'actions', 'location', 'pointer', 'keyboard', 'artifacts']));
+    expect(engine.actions?.kinds).toContain('setInputFiles');
+    expect(engine.actions?.kinds).toContain('setInputFilePayloads');
+    expect(engine.actions?.modifiers).toBe(true);
+    expect(engine.pointerActions?.kinds).toContain('swipeTo');
     expect([...engine.capabilities]).toEqual(expect.arrayContaining(['computed-style', 'viewport-intersection']));
     expect(engine.artifacts?.startVideo).toBeTypeOf('function');
     expect(engine.artifacts?.stopVideo).toBeTypeOf('function');
-    expect(engine.session?.back).toBeTypeOf('function');
-    expect(engine.session?.restart).toBeTypeOf('function');
-    expect(engine.session?.open).toBeUndefined();
+    expect(engine.back).toBeTypeOf('function');
+    expect(engine.restart).toBeTypeOf('function');
+    expect(engine.reset).toBeTypeOf('function');
+    expect(engine.flush).toBeTypeOf('function');
+    expect(engine.info).toBeTypeOf('function');
+    // No `navigate`: the app loads its own pages, so the runner serves app.open() with restart.
+    expect(engine.navigate).toBeUndefined();
     // Its windows are screens a call can name; only the app opens one.
     expect([...engine.capabilities]).toContain('screens');
     expect(engine.screens?.list).toBeTypeOf('function');
-    expect(engine.screens?.activate).toBeTypeOf('function');
+    expect(engine.screens?.focus).toBeTypeOf('function');
     expect(engine.screens?.close).toBeTypeOf('function');
     expect(engine.screens?.open).toBeUndefined();
-    expect(engine.members?.screen).toBeTypeOf('function');
-    expect(engine.members?.context).toBeUndefined();
+    expect(engine.extend).toBeTypeOf('function');
   });
 
-  it('needs app.appPath unless a packaged app names its own', () => {
-    const info = { targetName: 'desktop' };
-    expect(() => electron().validateApp?.({}, info)).toThrow(/needs app\.appPath/);
-    expect(() => electron().validateApp?.({ appPath: '.' }, info)).not.toThrow();
-    expect(() => electron({ executablePath: 'dist/My App' }).validateApp?.({}, info)).not.toThrow();
+  it('needs app.appPath unless a packaged app names its own, and names the app by it', () => {
+    expect(() => electron().validate?.({}, {})).toThrow(/needs app\.appPath/);
+    expect(electron().validate?.({ appPath: './app/' }, {})).toEqual({ appIdentity: 'app/' });
+    expect(electron().validate?.({ appPath: `apps${path.sep}desktop${path.sep}.${path.sep}main.js` }, {})).toEqual({ appIdentity: 'apps/desktop/main.js' });
+    // A packaged app's executable path is where this machine installed it, not the app.
+    expect(electron({ executablePath: '/Applications/My App.app/Contents/MacOS/My App' }).validate?.({}, {})).toEqual({});
   });
 
-  it('refuses app fields an Electron app has no use for', () => {
-    const info = { targetName: 'desktop' };
-    expect(() => electron().validateApp?.({ appPath: '.', url: 'http://localhost:3000' }, info)).toThrow(/loads its own pages/);
-    expect(() => electron().validateApp?.({ bundleId: 'com.example.app' }, info)).toThrow(/app\.bundleId/);
-    expect(() => electron().validateApp?.({ appPath: '.', permissions: { camera: 'granted' } } as never, info)).toThrow(/app\.permissions/);
-    expect(() => electron().validateApp?.({ appPath: '.', launchArguments: ['--user-data-dir=/tmp/shared'] }, info)).toThrow(/--user-data-dir/);
+  it('refuses app fields an Electron app has no use for, and a file for its URL', () => {
+    expect(() => electron().validate?.({ appPath: '.', url: 'http://localhost:3000' }, {})).toThrow(/loads its own pages/);
+    expect(() => electron().validate?.({ appPath: '.', url: 'file:///tmp/index.html' }, { fileApp: true })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/loads its own pages/) }));
+    expect(() => electron().validate?.({ bundleId: 'com.example.app' }, {})).toThrow(/app\.bundleId/);
+    expect(() => electron().validate?.({ appPath: '.', permissions: { camera: 'granted' } }, {})).toThrow(/app\.permissions/);
+    expect(() => electron().validate?.({ appPath: '.', launchArguments: ['--user-data-dir=/tmp/shared'] }, {})).toThrow(/--user-data-dir/);
+    expect(() => electron().validate?.({ appPath: '.', launchArguments: { lang: 'de' } }, {})).toThrow(/list of strings/);
+  });
+
+  it('opens handles that each launch an app of their own, on a user-data directory of their own', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'e2e-electron-worker-'));
+    const binary = path.join(root, process.platform === 'win32' ? 'electron.exe' : 'electron');
+    writeFileSync(binary, '', { mode: 0o755 });
+    try {
+      const engine = electron({ executablePath: binary });
+      const signal = new AbortController().signal;
+      const worker = await engine.start({ app: { declared: {} }, projectRoot: root, headed: false, signal, onNotice: () => undefined });
+      const first = await worker.open({ signal });
+      const second = await worker.open({ signal });
+      const [one, two] = [(first as ElectronSurface).dataDirectory(), (second as ElectronSurface).dataDirectory()];
+      expect(one).not.toBe(two);
+      expect(existsSync(one) && existsSync(two)).toBe(true);
+      await first.dispose({ signal });
+      expect(existsSync(one)).toBe(false);
+      expect(existsSync(two)).toBe(true);
+      // The worker closes what it opened and the test did not.
+      await worker.dispose({ signal });
+      expect(existsSync(two)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 
@@ -124,7 +160,6 @@ describe('checkLaunchOptions', () => {
   });
 
   it('refuses owned switches with one dash, surrounding whitespace, any letter case, or other inspector flags', () => {
-    const info = { targetName: 'desktop' };
     for (const flag of [
       '-user-data-dir=/tmp/x',
       '-user-data-dir',
@@ -142,7 +177,7 @@ describe('checkLaunchOptions', () => {
       '-remote-debugging-port=9222',
       '--REMOTE-DEBUGGING-PIPE',
     ]) {
-      expect(() => electron().validateApp?.({ appPath: '.', launchArguments: [flag] }, info), flag).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
+      expect(() => electron().validate?.({ appPath: '.', launchArguments: [flag] }, {}), flag).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
       expect(() => checkLaunchArguments([flag]), flag).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
       expect(() => checkLaunchOptions({ launchArguments: [flag] }, root), flag).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
     }

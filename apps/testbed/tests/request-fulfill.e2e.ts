@@ -33,7 +33,7 @@ const waitForFunction = (expression: string): string =>
   `() => new Promise((resolve) => { const check = () => (${expression}) ? resolve(true) : setTimeout(check, 20); check(); })`;
 
 test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ browser }) => {
+  test('should work', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.fulfill({ status: 201, headers: { foo: 'bar' }, contentType: 'text/html', body: 'Yo, page!' }));
     const [response] = await Promise.all([browser.waitForResponse('**/empty.html'), browser.goto(EMPTY_PAGE)]);
     expect(response.status).toBe(201);
@@ -41,21 +41,21 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(await browser.evaluate('() => document.body.textContent')).toBe('Yo, page!');
   });
 
-  test('should work with buffer as body', async ({ browser }) => {
+  test('should work with buffer as body', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: Buffer.from('Yo, page!') }));
     const [response] = await Promise.all([browser.waitForResponse('**/empty.html'), browser.goto(EMPTY_PAGE)]);
     expect(response.status).toBe(200);
     expect(await browser.evaluate('() => document.body.textContent')).toBe('Yo, page!');
   });
 
-  test('should work with status code 422', async ({ browser }) => {
+  test('should work with status code 422', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.fulfill({ status: 422, body: 'Yo, page!' }));
     const [response] = await Promise.all([browser.waitForResponse('**/empty.html'), browser.goto(EMPTY_PAGE)]);
     expect(response.status).toBe(422);
     expect(await browser.evaluate('() => document.body.textContent')).toBe('Yo, page!');
   });
 
-  test('should fulfill with unuassigned status codes', async ({ browser }) => {
+  test('should fulfill with unuassigned status codes', async ({ context: { browser } }) => {
     const fulfilled = deferred<Error | undefined>();
     await browser.route('**/data.json', async (route) => {
       fulfilled.resolve(await route.fulfill({ status: 430, body: 'Yo, page!' }).then(() => undefined, (caught: Error) => caught));
@@ -71,7 +71,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(response.statusText).toBe('Unknown');
   });
 
-  test('should not throw if request was cancelled by the page', async ({ browser }) => {
+  test('should not throw if request was cancelled by the page', async ({ context: { browser } }) => {
     const routed = deferred();
     const release = deferred();
     await browser.route('**/data.json', async (route) => {
@@ -90,7 +90,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     await browser.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
   });
 
-  test('should allow mocking svg with charset', async ({ browser }) => {
+  test('should allow mocking svg with charset', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/*', (route) => route.fulfill({
       contentType: 'image/svg+xml ; charset=utf-8',
@@ -105,7 +105,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(size).toEqual([50, 50]);
   });
 
-  test('should work with file path', async ({ browser }) => {
+  test('should work with file path', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/*', (route) => route.fulfill({ contentType: 'shouldBeIgnored', path: asset('pptr.png') }));
     const size = await browser.evaluate(`(PREFIX) => {
@@ -117,7 +117,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(size).toEqual([69, 100]);
   });
 
-  test('should stringify intercepted request response headers', async ({ browser }) => {
+  test('should stringify intercepted request response headers', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.fulfill({ status: 200, headers: { foo: 'true' }, body: 'Yo, page!' }));
     const [response] = await Promise.all([browser.waitForResponse('**/empty.html'), browser.goto(EMPTY_PAGE)]);
     expect(response.status).toBe(200);
@@ -125,7 +125,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(await browser.evaluate('() => document.body.textContent')).toBe('Yo, page!');
   });
 
-  test('should not modify the headers sent to the server', async ({ browser }) => {
+  test('should not modify the headers sent to the server', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.route(`${PREFIX}/unused`, (route) => route.continue());
     const fetchServed = 'async (url) => { const data = await fetch(url); return data.text(); }';
@@ -140,7 +140,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(after.headers).toEqual(before.headers);
   });
 
-  test('should include the origin header', async ({ browser }) => {
+  test('should include the origin header', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     let origin: string | undefined;
     await browser.route(`${CROSS}/something`, async (route) => {
@@ -152,7 +152,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(origin).toEqual(PREFIX);
   });
 
-  test('should fetch original request and fulfill', async ({ browser }) => {
+  test('should fetch original request and fulfill', async ({ context: { browser } }) => {
     await browser.route('**/*', async (route) => {
       const response = await route.fetch();
       await route.fulfill({ status: response.status, headers: { ...response.headers }, body: await response.text() });
@@ -162,7 +162,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(await browser.title()).toEqual('Woof-Woof');
   });
 
-  test('should fulfill with multiple set-cookie', async ({ browser }) => {
+  test('should fulfill with multiple set-cookie', async ({ context: { browser } }) => {
     const cookies = ['a=b', 'c=d'];
     await browser.route('**/multiple-set-cookie.html', (route) => route.fulfill({
       status: 200,
@@ -179,7 +179,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(response.headers['x-header-2']).toBe('v2');
   });
 
-  test('should fulfill with fetch response that has multiple set-cookie', async ({ browser }) => {
+  test('should fulfill with fetch response that has multiple set-cookie', async ({ context: { browser } }) => {
     await browser.route('**/respond?*', async (route) => {
       const response = await route.fetch();
       await route.fulfill({ status: response.status, headers: { ...response.headers }, body: await response.text() });
@@ -190,7 +190,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(cookie.split(';').map((s) => s.trim()).toSorted()).toEqual(['a=b', 'c=d']);
   });
 
-  test('should fulfill preload link requests', async ({ browser }) => {
+  test('should fulfill preload link requests', async ({ context: { browser } }) => {
     let intercepted = false;
     await browser.route('**/one-style.css', async (route) => {
       intercepted = true;
@@ -208,7 +208,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     await expect.poll(() => browser.evaluate('() => window.getComputedStyle(document.body).backgroundColor')).toBe('rgb(0, 128, 0)');
   });
 
-  test('should fulfill json', async ({ browser }) => {
+  test('should fulfill json', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/data.json', (route) => route.fulfill({ status: 201, headers: { foo: 'bar' }, json: { bar: 'baz' } }));
     const [response, body] = await Promise.all([
@@ -220,7 +220,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(body).toBe(JSON.stringify({ bar: 'baz' }));
   });
 
-  test('should not go to the network for fulfilled requests body', async ({ browser }) => {
+  test('should not go to the network for fulfilled requests body', async ({ context: { browser } }) => {
     const key = `fulfilled-${Date.now()}-${Math.random()}`;
     await browser.route(`**/count?key=${key}`, (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not Found! (mocked)' }));
     const [response] = await Promise.all([
@@ -233,7 +233,7 @@ test.describe('page request fulfill', { platforms: ['web'], tags: ['playwright']
     expect(serverHits).toBe('11');
   });
 
-  test('should return body for fulfilled responses', async ({ browser }) => {
+  test('should return body for fulfilled responses', async ({ context: { browser } }) => {
     for (const status of [100, 200, 404, 500]) {
       const bodyOverride = `Custom body ${status}`;
       await browser.route('**/one-style.css', (route) => route.fulfill({ status, contentType: 'text/plain', body: bodyOverride }));

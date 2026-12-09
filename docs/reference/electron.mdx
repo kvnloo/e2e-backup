@@ -1,12 +1,12 @@
 ---
 title: Electron
-description: "API reference for @e2e-dev/electron, the experimental engine for Electron apps, with its options, launch arguments and environment, and the electron fixture and its windows."
+description: "API reference for @e2e-dev/electron, the experimental engine for Electron apps, with its options, launch arguments and environment, and context.electron and its windows."
 keywords: [desktop app, Chromium]
 ---
 
 `@e2e-dev/electron` is the engine for Electron apps. It starts the app, reads
 each window's page the way the web engine reads one, and drives it with trusted input. It
-contributes the `electron` fixture.
+adds `context.electron`.
 `agent`, `app`, `screen`, and `expect` work as they do everywhere; this page
 covers what is specific to an Electron target.
 
@@ -255,19 +255,22 @@ Neither layer can set `ELECTRON_RUN_AS_NODE` or `NODE_OPTIONS`.
 | `keyboard` | `type` and `press` into whatever has focus in a window: [`screen.keyboard`](/reference/screen#keyboard) on that screen's window, the agent on the active one. |
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `url`, `locator`, `evaluate`, `isClosed`, `activate`, and `close`. No `newScreen`: only the app opens a window. `context.create()` starts a second app process on a user-data directory of its own. |
 | `locate` | Every `screen` query, and CSS selectors through [`electron.locator`](#locator). |
-| `readStyle`, `viewportIntersection` | Declared: computed CSS values of a node, and [`toBeInViewport`](/reference/expect#tobeinviewport). |
-| `validateApp` | See [The app under test](#the-app-under-test). |
-| `session` | `back`, `restart`, `reset`, and the agent's tab verbs, which switch between and close windows. No `open`: `app.open()` is served with `restart`, a fresh launch. The agent cannot close the app's only window. |
+| `readStyle`, `measureViewportIntersection` | Declared: computed CSS values of a node, and [`toBeInViewport`](/reference/expect#tobeinviewport). |
+| `validate` | See [The app under test](#the-app-under-test). |
+| `back`, `restart`, `reset` | And the agent's tab verbs, which switch between and close windows. No `navigate`: `app.open()` is served with `restart`, a fresh launch. The agent cannot close the app's only window. |
 | `artifacts` | Screenshots of the window, or with `fullPage` of the whole page, with password fields painted black, and video as `video/video.webm`. A recording a test starts later in the same attempt is `video/video-part<n>.webm`. |
-| `state` | Not declared. `test.setup` and `session:` are unavailable. |
+| `storage` | Not declared. `test.setup` and `session:` are unavailable. |
 
-### The electron fixture
+### `context.electron`
 
-`electron` is what a test asks of the app itself, not of a control in a
+Available from `@e2e-dev/electron` 0.2.0. Earlier releases have it as the
+`electron` fixture.
+
+`context.electron` is what a test asks of the app itself, not of a control in a
 window.
 
 ```ts
-test('opens on saved settings', async ({ electron, screen }) => {
+test('opens on saved settings', async ({ screen, context: { electron } }) => {
   await electron.launch({ launchArguments: ['--skip-onboarding'] });
   await expect(screen.getByRole('heading', 'Projects')).toBeVisible();
 });
@@ -431,7 +434,7 @@ await main.activate();
   windows that start loading at about the same time can come in either order.
 - A window is a `BrowserWindow`, a `WebContentsView`, or a `<webview>` guest.
   A DevTools window the app opens is not listed.
-- The same window is the same object for as long as the app runs.
+- Within one test, the same window is the same object for as long as the app runs.
 - [Windows](#windows-and-the-active-window) lists what a window can do.
 
 #### `activeWindow`
@@ -513,9 +516,9 @@ const file = await electron.waitForDownload(() => screen.getByRole('link', 'Expo
 expect(file.suggestedFilename).toBe('report.csv');
 ```
 
-- It registers the file as a `download` artifact, saved as
-  `downloads/<NNN>-<name>`, and returns that relative `path`, the
-  `absolutePath` of the saved copy, and `suggestedFilename`.
+- It returns the file where the app saved it as `absolutePath`, the same
+  value as `path`, and `suggestedFilename`. The report keeps a copy as a
+  `download` artifact.
 - The engine saves a download in the `Downloads` folder of the test's
   [user-data directory](#userdatadir), not your own Downloads folder. A name
   already taken there gets a number, as `note (1).txt`: by a file there at
@@ -736,8 +739,8 @@ await expect(electron).not.toHaveTitle('Sign in');
 
 #### Windows and the active window
 
-Windows work like [tabs in a browser test](/reference/web#tabs). The
-`electron` fixture, `expect(electron)`, and the agent act on one active
+Windows work like [tabs in a browser test](/reference/web#tabs).
+`context.electron`, `expect(electron)`, and the agent act on one active
 window, starting with the window that loaded when the app launched. A window
 the app opens does not become active on its own: `activate()` on its
 screen makes it so.
@@ -857,8 +860,8 @@ These hold on an Electron target and differ from a web target.
 `ElectronMouse`, `ElectronExpectation`, `ElectronLaunchOptions`, `ElectronMainModule`, `WindowMatcher`, `Dialog`, and
 `DialogHandler` are exported from `@e2e-dev/electron`. The runtime exports
 are `electron`, also the default export, and `test`, `describe`,
-`beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed with the
-`electron` fixture and with `context` and `screen` as
+`beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed with
+`context.electron` and with `context` and `screen` as
 [`ElectronContext` and `ElectronScreen`](/reference/context#types).
 
 `@e2e-dev/electron/engine` exports `electron` and the types without `test`,
@@ -869,7 +872,7 @@ when used.
 
 Each `ElectronOptions` member is declared in its
 [Options](#options) entry, and each `Electron` member in its
-[fixture](#the-electron-fixture) entry.
+[`context.electron`](#context-electron) entry.
 
 ```ts
 export interface ElectronWindow {

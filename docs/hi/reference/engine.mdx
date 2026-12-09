@@ -95,7 +95,7 @@ export interface EngineHandle<
 हैंडल पर हर फ़ंक्शन उसी स्पेक से बाइंड होता है जिससे वह आया है, इसलिए क्लास इंस्टेंस भी
 ऑब्जेक्ट लिटरल जितना ही वैध है।
 
-`Fixtures` उन फ़िक्स्चर्स का टाइप बताता है जो इंजन के [`fixtures`](#contributed-fixtures)
+`Fixtures` उन फ़िक्स्चर्स का टाइप बताता है जो इंजन के [`fixtures`](#extensions)
 देते हैं, जैसे `{ browser: Browser }`। कंपाइलर को इसमें बताए गए हर फ़िक्स्चर के लिए
 `fixtures` में एक फ़ैक्ट्री चाहिए होती है जो वही फ़िक्स्चर लौटाए; `screen`, `app`, और
 `platform` के लिए किसी फ़ैक्ट्री की ज़रूरत नहीं, क्योंकि हर सेशन में ये होते हैं। रनटाइम
@@ -171,16 +171,16 @@ export interface EngineHandle<
 | [`tapModifiers`](#capabilities) | `boolean` |
 | [`selectsDevice`](#capabilities) | `boolean` |
 | [`grantsAllPermissions`](#capabilities) | `boolean` |
-| [`launchArgumentValues`](#engineappinfo) | `boolean` |
+| [`launchArgumentValues`](#engineapp) | `boolean` |
 | [`fileApps`](#capabilities) | `boolean` |
 | [`keyboard`](#keyboard) | `EngineKeyboard` |
-| [`fixtures`](#contributed-fixtures) | फ़ैक्ट्रीज़ |
-| [`isolation`](#fixture-isolation) | `'attempt' \| 'worker'` |
-| [`state`](#state) | `EngineStateCapability` |
+| [`fixtures`](#extensions) | फ़ैक्ट्रीज़ |
+| [`isolation`](#lifecycle) | `'attempt' \| 'worker'` |
+| [`state`](#storage) | `EngineStateCapability` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
 | [`validateApp`](#app) | मेथड |
-| [`secrets`](#startattempt) | `Secret[]` |
-| [`session`](#session) | `EngineSession` |
+| [`secrets`](#open) | `Secret[]` |
+| [`session`](#navigation) | `EngineSession` |
 | [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | हुक्स |
 
 ```ts
@@ -656,12 +656,12 @@ export interface EngineKeyboard {
 | हुक | कब चलता है |
 | --- | --- |
 | [`prepare(info)`](#prepare) | हर टारगेट के लिए एक बार, किसी भी वर्कर से पहले |
-| [`finish(info)`](#finish) | टारगेट के आखिरी वर्कर के जाने के बाद |
+| [`finish(info)`](#dispose) | टारगेट के आखिरी वर्कर के जाने के बाद |
 | [`doctor(info)`](#doctor) | `e2e doctor` में हर टारगेट के लिए एक बार, रन में कभी नहीं |
-| [`init(info)`](#init) | हर वर्कर के लिए एक बार, उसके पहले स्टेप से पहले |
-| [`startAttempt(context)`](#startattempt) | हर अटेम्प्ट से पहले |
-| [`settleAttempt(context)`](#settleattempt) | बॉडी के बाद और टियरडाउन के बाद |
-| [`endAttempt(context)`](#endattempt) | हर अटेम्प्ट के बाद |
+| [`init(info)`](#start) | हर वर्कर के लिए एक बार, उसके पहले स्टेप से पहले |
+| [`startAttempt(context)`](#open) | हर अटेम्प्ट से पहले |
+| [`settleAttempt(context)`](#flush) | बॉडी के बाद और टियरडाउन के बाद |
+| [`endAttempt(context)`](#dispose) | हर अटेम्प्ट के बाद |
 | [`dispose(context)`](#dispose) | वर्कर बंद होते समय |
 
 #### `prepare`
@@ -917,7 +917,7 @@ export interface EngineInitInfo extends EngineHostIdentity {
 #### `startAttempt`
 
 हर अटेम्प्ट से पहले चलता है, वह पर-टेस्ट आइसोलेशन सेटअप करने के लिए जिसे
-[`endAttempt`](#endattempt) हटाता है।
+[`endAttempt`](#dispose) हटाता है।
 
 ```ts
 async startAttempt(context) {
@@ -1474,7 +1474,7 @@ export function parseKey(key: string): ParsedKey | undefined;
 टेस्ट हो रहा ऐप टारगेट पर डिक्लेयर होता है (`targets: [{ engine, app }]`,
 [टेस्ट हो रहा ऐप](/reference/config#the-app-under-test) देखें); इंजन सिर्फ़ उसे चलाता
 है। हार्नेस हर फ़ील्ड का शेप चेक करता है। फिर कॉन्फ़िग लोड पर वह डिक्लेरेशन को
-[`validateApp`](#validateapp) को सौंपता है।
+[`validateApp`](#validate) को सौंपता है।
 
 | टारगेट फ़ील्ड | इंजन तक इस रूप में पहुँचता है |
 | --- | --- |
@@ -2388,7 +2388,7 @@ test('prints a receipt', { platforms: ['kiosk'] }, async ({ printer }) => {
 | मेंबर | काम |
 | --- | --- |
 | `targetName` | वह टारगेट जिसे फ़िक्स्चर सर्व करता है। |
-| [`fixture(name, surface, operations)`](#declaring-operations) | डिक्लेयर करता है कि कौन से मेथड रिकॉर्ड होने वाले स्टेप हैं। |
+| [`fixture(name, surface, operations)`](#steps) | डिक्लेयर करता है कि कौन से मेथड रिकॉर्ड होने वाले स्टेप हैं। |
 | `app` | रिज़ॉल्व किया गया ऐप, साथ में `resolveUrl(url)`। |
 | `timeouts` | `test`, `action`, और `assertion` बजट। |
 | `signal` | चल रहे फ़ेज़ का सिग्नल। इसे हर कॉल पर पढ़ें। |

@@ -6,137 +6,142 @@
  * ends with `shutdown`/`exit`, and the server announces what it answers in
  * its manifest the way a language server announces its capabilities.
  *
- * Each engine member is one request whose params are the member's arguments
- * as JSON. The harness is the client; the engine is the server. What an
- * engine calls back into the harness (`appLog`, `resolveSecret`, `log`) are
- * server-to-client messages. An `AbortSignal` crosses as an id the client
- * aborts with a `$/abort` notification; pixels cross as base64.
+ * The lifecycle crosses as fixed methods (`lifecycle/start`, `worker/open`,
+ * `handle/dispose`, ...) and each optional engine member as one request whose
+ * params are the member's arguments by name: the handle as the opaque id
+ * `worker/open` named, the `EngineCall` as `call`. The harness is the client;
+ * the engine is the server. What an engine reports unprompted (`onNotice`,
+ * `onEvent`, `onError`) crosses as server-to-client notifications. An
+ * `AbortSignal` crosses as an id the client aborts with a `$/abort`
+ * notification; bytes (pixels, screenshots, storage, file payloads) cross as
+ * base64.
  */
 
 import { E2EError, ConfigurationError, ERROR_CATEGORIES, InfrastructureError, TestError, asEngineError, isE2EError } from '../../internal/errors.ts';
 import { ENGINE_ERROR_CODES, EngineError, type EngineErrorCode, type EngineSpiVersion, type LocatorAction, type LocatorActionKind, type PointerActionKind } from '../contract.ts';
-import type { Engine, EngineSnapshot, ObservationPixels } from '../index.ts';
+import type { EngineApp, EngineAppDeclaration, EngineEvent, EngineHandle, EngineSnapshot, EngineStorageData, ObservationPixels } from '../index.ts';
 import { RPC_ERRORS, isRpcErrorObject, type RpcErrorObject } from './connection.ts';
 
 /** The protocol version this runner speaks; `initialize` refuses any other. */
-export const ENGINE_PROTOCOL_VERSION = 1;
+export const ENGINE_PROTOCOL_VERSION = 2;
 
-/** A method that carries one engine operation: the member it calls and that member's arguments by name, in order. */
+/**
+ * A method that carries one engine operation: the member it calls and that
+ * member's arguments between the handle and the call, by name, in order.
+ */
 export interface OperationMethod {
   readonly kind: 'operation';
-  /** The engine member: a top-level one (`observe`) or a hook of a nested one (`keyboard.type`). */
+  /** The engine member: a top-level one (`observe`) or a hook of a group (`keyboard.type`). */
   readonly member: string;
-  /** The member's arguments, named as the params carry them; `operation` is its `OperationContext`. */
+  /** The member's arguments after the handle and before the call, named as the params carry them. */
   readonly args: readonly string[];
-  /**
-   * A result the client decodes rather than passes through: a snapshot's
-   * pixels cross as base64, a screenshot may cross as its bytes, and a
-   * video's file paths are checked against the attempt's directory.
-   */
-  readonly result?: 'snapshot' | 'screenshot' | 'video';
+  /** A result the client decodes rather than passes through: base64 bytes, or video files it checks. */
+  readonly result?: 'snapshot' | 'bytes' | 'storage' | 'video';
 }
 
-/** A method that carries one lifecycle hook, whose single argument is an info or cleanup object. */
-export interface LifecycleMethod {
-  readonly kind: 'lifecycle';
-  readonly member: 'prepare' | 'finish' | 'doctor' | 'init' | 'startAttempt' | 'settleAttempt' | 'endAttempt' | 'dispose';
+/** A method that carries one optional run-level hook: `prepare` or `doctor`. */
+export interface HookMethod {
+  readonly kind: 'hook';
+  readonly member: 'prepare' | 'doctor';
 }
 
 const operation = (member: string, args: readonly string[], result?: OperationMethod['result']): OperationMethod =>
   result === undefined ? { kind: 'operation', member, args } : { kind: 'operation', member, args, result };
 
-const lifecycle = (member: LifecycleMethod['member']): LifecycleMethod => ({ kind: 'lifecycle', member });
-
 /**
- * Every engine method a server may answer, one per engine member: the one
- * table the manifest, the client, and the server are all read off.
+ * Every optional engine method a server may answer, one per optional engine
+ * member: the one table the manifest, the client, and the server are all
+ * read off. The lifecycle every engine has crosses as `LIFECYCLE_METHODS`.
  */
 export const METHODS = {
-  'engine/observe': operation('observe', ['operation', 'options'], 'snapshot'),
-  'engine/readStyle': operation('readStyle', ['ref', 'properties', 'operation']),
-  'engine/viewportIntersection': operation('viewportIntersection', ['ref', 'operation']),
-  'engine/locate': operation('locate', ['expression', 'operation']),
-  'engine/perform': operation('perform', ['ref', 'action', 'operation']),
-  'engine/performAt': operation('performAt', ['point', 'action', 'operation']),
-  'keyboard/type': operation('keyboard.type', ['text', 'options', 'operation']),
-  'keyboard/press': operation('keyboard.press', ['key', 'operation']),
-  'keyboard/dismiss': operation('keyboard.dismiss', ['operation']),
-  'screens/list': operation('screens.list', ['operation']),
-  'screens/activate': operation('screens.activate', ['id', 'operation']),
-  'screens/close': operation('screens.close', ['id', 'operation']),
-  'screens/open': operation('screens.open', ['operation']),
-  'state/capture': operation('state.capture', ['operation']),
-  'state/restore': operation('state.restore', ['state', 'operation']),
-  'artifacts/screenshot': operation('artifacts.screenshot', ['label', 'operation', 'options'], 'screenshot'),
-  'artifacts/startVideo': operation('artifacts.startVideo', ['operation']),
-  'artifacts/stopVideo': operation('artifacts.stopVideo', ['operation'], 'video'),
-  'session/open': operation('session.open', ['url', 'operation']),
-  'session/openLink': operation('session.openLink', ['url', 'operation']),
-  'session/back': operation('session.back', ['operation']),
-  'session/resize': operation('session.resize', ['size', 'operation']),
-  'session/switchTab': operation('session.switchTab', ['index', 'operation']),
-  'session/closeTab': operation('session.closeTab', ['index', 'operation']),
-  'session/restart': operation('session.restart', ['operation']),
-  'session/reset': operation('session.reset', ['operation']),
-  'lifecycle/prepare': lifecycle('prepare'),
-  'lifecycle/finish': lifecycle('finish'),
-  'lifecycle/doctor': lifecycle('doctor'),
-  'lifecycle/init': lifecycle('init'),
-  'lifecycle/startAttempt': lifecycle('startAttempt'),
-  'lifecycle/settleAttempt': lifecycle('settleAttempt'),
-  'lifecycle/endAttempt': lifecycle('endAttempt'),
-  'lifecycle/dispose': lifecycle('dispose'),
-} as const satisfies Readonly<Record<string, OperationMethod | LifecycleMethod>>;
+  'lifecycle/prepare': { kind: 'hook', member: 'prepare' },
+  'lifecycle/doctor': { kind: 'hook', member: 'doctor' },
+  'engine/observe': operation('observe', ['options'], 'snapshot'),
+  'engine/locate': operation('locate', ['expression']),
+  'engine/perform': operation('perform', ['ref', 'action']),
+  'engine/performAt': operation('performAt', ['point', 'action']),
+  'engine/readStyle': operation('readStyle', ['ref', 'properties']),
+  'engine/measureViewportIntersection': operation('measureViewportIntersection', ['ref']),
+  'engine/info': operation('info', []),
+  'engine/navigate': operation('navigate', ['options']),
+  'engine/back': operation('back', []),
+  'engine/resize': operation('resize', ['size']),
+  'engine/restart': operation('restart', []),
+  'engine/reset': operation('reset', []),
+  'engine/flush': operation('flush', []),
+  'keyboard/type': operation('keyboard.type', ['options']),
+  'keyboard/press': operation('keyboard.press', ['options']),
+  'keyboard/dismiss': operation('keyboard.dismiss', []),
+  'screens/list': operation('screens.list', []),
+  'screens/focus': operation('screens.focus', ['options']),
+  'screens/close': operation('screens.close', ['options']),
+  'screens/open': operation('screens.open', []),
+  'storage/get': operation('storage.get', [], 'storage'),
+  'storage/set': operation('storage.set', ['storage']),
+  'artifacts/screenshot': operation('artifacts.screenshot', ['options'], 'bytes'),
+  'artifacts/startVideo': operation('artifacts.startVideo', []),
+  'artifacts/stopVideo': operation('artifacts.stopVideo', [], 'video'),
+} as const satisfies Readonly<Record<string, OperationMethod | HookMethod>>;
 
-/** One engine method. */
+/** One optional engine method. */
 export type EngineMethod = keyof typeof METHODS;
 
-/** Every engine method a server may answer, in protocol order. */
+/** Every optional engine method a server may answer, in protocol order. */
 export const ENGINE_METHODS = Object.freeze(Object.keys(METHODS)) as readonly EngineMethod[];
 
-/** Methods `serveEngine` answers for any engine: it tracks the attempt whether or not the engine has hooks for it. */
-export const SERVED_METHODS: ReadonlySet<EngineMethod> = new Set(['lifecycle/startAttempt', 'lifecycle/endAttempt']);
+/**
+ * The lifecycle every server answers, whatever its engine declares:
+ * `lifecycle/prepareDispose` with `lifecycle/prepare`, the rest always.
+ */
+export const LIFECYCLE_METHODS = {
+  prepareDispose: 'lifecycle/prepareDispose',
+  start: 'lifecycle/start',
+  open: 'worker/open',
+  workerDispose: 'worker/dispose',
+  handleDispose: 'handle/dispose',
+} as const;
+
+/** Server-to-client notifications. */
+export const NOTIFICATIONS = {
+  /** `{ line }`: one line of the connection's hook (`doctor`, `prepare`, `start`) for its `onNotice`. */
+  notice: 'engine/notice',
+  /** `{ handle, event }`: one `EngineEvent` of a handle for its `onEvent`. */
+  event: 'handle/event',
+  /** `{ handle, error }`: one failure of a handle for its `onError`, as an error object. */
+  error: 'handle/error',
+} as const;
 
 /** An engine member's function, read off a `member` path of `METHODS`; undefined when the engine lacks it. */
-export function engineMember(engine: Engine, member: string): ((...args: unknown[]) => Promise<unknown>) | undefined {
-  const [group, hook] = member.split('.') as [keyof Engine, string | undefined];
-  const owner: unknown = hook === undefined ? engine : engine[group];
+export function engineMember(engine: EngineHandle, member: string): ((...args: unknown[]) => Promise<unknown>) | undefined {
+  const [group, hook] = member.split('.') as [string, string | undefined];
+  const owner: unknown = hook === undefined ? engine : Reflect.get(engine, group);
   const fn = typeof owner === 'object' && owner !== null ? (owner as Record<string, unknown>)[hook ?? group] : undefined;
   return typeof fn === 'function' ? (fn as (...args: unknown[]) => Promise<unknown>) : undefined;
 }
 
+/** What `perform` and `performAt` honor, on the wire as in the engine. */
+export interface WireActions {
+  readonly kinds: readonly LocatorActionKind[];
+  readonly modifiers?: boolean;
+}
+
 /**
  * What an engine server is, as JSON: the static members of an engine and
- * the methods it answers. The client declares it at config load, where the
- * harness needs an engine's capabilities synchronously, and the server
- * returns its own from `initialize`; the two must agree.
+ * the optional methods it answers. The client declares it at config load,
+ * where the harness needs an engine's capabilities synchronously, and the
+ * server returns its own from `initialize`; the two must agree.
  */
 export interface EngineManifest {
   readonly name: string;
   readonly version: string;
   readonly spiVersion: EngineSpiVersion;
   readonly platform: string;
-  readonly workers?: number;
-  /** The engine methods the server answers; a method left out is a capability the engine lacks. */
+  /** The optional engine methods the server answers; a method left out is a capability the engine lacks. */
   readonly methods: readonly EngineMethod[];
   /** Required with `engine/perform`; see `Engine.actions`. */
-  readonly actions?: readonly LocatorActionKind[];
+  readonly actions?: WireActions;
   /** Required with `engine/performAt`; see `Engine.pointerActions`. */
-  readonly pointerActions?: readonly PointerActionKind[];
-  /** See `Engine.tapModifiers`. */
-  readonly tapModifiers?: boolean;
-  /** See `Engine.selectsDevice`. */
-  readonly selectsDevice?: boolean;
-  /** See `Engine.grantsAllPermissions`. */
-  readonly grantsAllPermissions?: boolean;
-  /** See `Engine.launchArgumentValues`. */
-  readonly launchArgumentValues?: boolean;
-  /** See `Engine.fileApps`. */
-  readonly fileApps?: boolean;
-  /** See `Engine.fullPageScreenshots`. */
-  readonly fullPageScreenshots?: boolean;
-  /** See `Engine.isolation`; left out for `attempt`. */
-  readonly isolation?: 'worker';
+  readonly pointerActions?: { readonly kinds: readonly PointerActionKind[] };
 }
 
 /** What a connection serves: a run's provisioning, a worker, or `e2e doctor`'s checks. */
@@ -147,10 +152,10 @@ export interface InitializeParams {
   readonly protocolVersion: number;
   readonly clientInfo: { readonly name: string; readonly version: string };
   /**
-   * `run` for the runner's connection, which only ever carries `prepare` and
-   * `finish`; `worker` for a worker's, which carries everything from `init`
-   * to `dispose`; `doctor` for `e2e doctor`'s, which carries `doctor` alone
-   * and must not install, launch, or lease anything.
+   * `run` for a `prepare` connection, which carries `prepare` and its
+   * dispose; `worker` for a `start` connection, which carries the worker,
+   * its handles, and every operation; `doctor` for `e2e doctor`'s, which
+   * carries `doctor` alone and must not install, launch, or lease anything.
    */
   readonly role: ConnectionRole;
   /** Engine options the config passed through, as JSON. */
@@ -166,9 +171,9 @@ export interface InitializeResult {
 /**
  * An `AbortSignal` on the wire. The client mints one id per signal and sends
  * `$/abort` with it once the signal aborts; a signal already aborted when it
- * is sent says so itself. `reason` is the abort reason as an error object,
- * when the harness aborted with an error of its own (a test timeout), so an
- * engine that rethrows `signal.reason` raises what it would in process.
+ * is sent says so itself. `reason` is the abort reason as an error object
+ * (an `EngineCall`'s `OPERATION_TIMEOUT` among them), so an engine that
+ * rethrows `signal.reason` raises what it would in process.
  */
 export interface WireSignal {
   readonly id: number;
@@ -176,20 +181,73 @@ export interface WireSignal {
   readonly reason?: RpcErrorObject;
 }
 
-/** `OperationContext` on the wire. */
-export interface WireOperation {
+/** `EngineCall` on the wire. */
+export interface WireCall {
   readonly signal: WireSignal;
   readonly timeoutMs: number;
-  readonly runId: string;
-  readonly attemptId: string;
   readonly origin: 'test' | 'agent';
-  readonly screen?: string;
+  readonly screenId?: string;
 }
 
-/** `EngineCleanupContext` on the wire. */
-export interface WireCleanup {
+/** `EngineDisposeOptions` on the wire. */
+export interface WireDispose {
   readonly signal: WireSignal;
-  readonly timeoutMs: number;
+  /** Live while the replacement may keep what this dispose leaves; `$/abort` revokes it. */
+  readonly reuseSignal?: WireSignal;
+}
+
+/**
+ * `EngineApp` on the wire: the declaration without `basicAuth`, whose
+ * password may be a secret handle; an engine across the protocol receives
+ * the resolved credentials on `worker/open`, as every engine does.
+ */
+export type WireApp = Omit<EngineApp, 'declared'> & { readonly declared: Omit<EngineAppDeclaration, 'basicAuth'> };
+
+/** Params of `lifecycle/prepare`. */
+export interface WirePrepareParams {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly app: WireApp;
+  readonly projectRoot: string;
+  readonly headed: boolean;
+  readonly maxWorkers: number;
+  readonly signal: WireSignal;
+}
+
+/** Params of `lifecycle/doctor`. */
+export interface WireDoctorParams {
+  readonly app: WireApp;
+  readonly projectRoot: string;
+  readonly headed: boolean;
+  readonly signal: WireSignal;
+}
+
+/** Params of `lifecycle/start`. */
+export interface WireStartParams {
+  readonly app: WireApp;
+  readonly projectRoot: string;
+  /** This worker's entry of what `prepare` returned, as JSON. */
+  readonly worker?: unknown;
+  readonly headed: boolean;
+  readonly signal: WireSignal;
+  /**
+   * A directory the client made for this worker. A file the server hands
+   * back by path (a video segment, a download) must be in it: the client
+   * refuses any other path. `serveEngine` moves its engine's files there
+   * when the directory is on its disk; a server on another machine writes
+   * them there itself, through a shared mount or a transport that stages
+   * them.
+   */
+  readonly stagingDir: string;
+}
+
+/** Params of `worker/open`. The client mints `handle`, so events the engine reports while it opens reach the right handle. */
+export interface WireOpenParams {
+  readonly worker: string;
+  readonly handle: string;
+  readonly basicAuth?: { readonly username: string; readonly password: string };
+  readonly traced?: boolean;
+  readonly signal: WireSignal;
 }
 
 /** `ObservationPixels` on the wire: `data` is base64. */
@@ -197,6 +255,15 @@ export type WirePixels = Omit<ObservationPixels, 'data'> & { readonly data: stri
 
 /** `EngineSnapshot` on the wire. */
 export type WireSnapshot = Omit<EngineSnapshot, 'pixels'> & { readonly pixels?: WirePixels };
+
+/** `EngineStorageData` on the wire: `data` is base64. */
+export interface WireStorage {
+  readonly data: string;
+  readonly expiresAt?: string;
+}
+
+/** `EngineEvent` on the wire: a snapshot's pixels as base64. */
+export type WireEvent = Exclude<EngineEvent, { type: 'snapshot' }> | { readonly type: 'snapshot'; readonly snapshot: WireSnapshot };
 
 type FilePayloadAction = Extract<LocatorAction, { kind: 'setInputFilePayloads' }>;
 
@@ -206,22 +273,46 @@ export type WireLocatorAction = Exclude<LocatorAction, FilePayloadAction> | {
   readonly files: readonly (Omit<FilePayloadAction['files'][number], 'buffer'> & { readonly buffer: string })[];
 };
 
+/** Bytes as base64. */
+export function encodeBytes(bytes: Uint8Array): string {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+}
+
+/** Base64 as bytes. */
+export function decodeBytes(base64: string): Uint8Array {
+  return new Uint8Array(Buffer.from(base64, 'base64'));
+}
+
 /** Encodes file payload bytes without changing other locator actions. */
 export function encodeLocatorAction(action: LocatorAction): WireLocatorAction {
   if (action.kind !== 'setInputFilePayloads') return action;
-  return { ...action, files: action.files.map((file) => ({ ...file, buffer: Buffer.from(file.buffer.buffer, file.buffer.byteOffset, file.buffer.byteLength).toString('base64') })) };
+  return { ...action, files: action.files.map((file) => ({ ...file, buffer: encodeBytes(file.buffer) })) };
 }
 
 /** Restores file payload bytes at the engine protocol boundary. */
 export function decodeLocatorAction(action: WireLocatorAction): LocatorAction {
   if (action.kind !== 'setInputFilePayloads') return action;
-  return { ...action, files: action.files.map((file) => ({ ...file, buffer: new Uint8Array(Buffer.from(file.buffer, 'base64')) })) };
+  return { ...action, files: action.files.map((file) => ({ ...file, buffer: decodeBytes(file.buffer) })) };
 }
 
-/** Params of `attempt/deriveSecret`: the value the client resolved, for the forms the engine derives from it. */
-export interface DeriveSecretParams {
-  readonly derivation: number;
-  readonly plaintext: string;
+/** Encodes an app for the wire, leaving out `basicAuth`; see `WireApp`. */
+export function encodeApp(app: EngineApp): WireApp {
+  const { basicAuth: _basicAuth, ...declared } = app.declared;
+  return { ...app, declared };
+}
+
+/** Encodes storage for the wire. */
+export function encodeStorage(storage: EngineStorageData): WireStorage {
+  return { data: encodeBytes(storage.data), ...(storage.expiresAt === undefined ? {} : { expiresAt: storage.expiresAt }) };
+}
+
+/** Decodes storage off the wire, held to its shape. */
+export function decodeStorage(wire: unknown): EngineStorageData {
+  const { data, expiresAt } = (typeof wire === 'object' && wire !== null ? wire : {}) as Partial<Record<keyof WireStorage, unknown>>;
+  if (typeof data !== 'string' || (expiresAt !== undefined && typeof expiresAt !== 'string')) {
+    throw new EngineError('ENGINE_FAILURE', 'engine server answered storage without base64 data', { retryable: false });
+  }
+  return { data: decodeBytes(data), ...(expiresAt === undefined ? {} : { expiresAt }) };
 }
 
 /** Params of `$/abort`. */
@@ -243,14 +334,24 @@ export function encodeAbortReason(reason: unknown): RpcErrorObject | undefined {
 export function encodeSnapshot(snapshot: EngineSnapshot): WireSnapshot {
   const { pixels, ...rest } = snapshot;
   if (pixels === undefined) return rest;
-  return { ...rest, pixels: { ...pixels, data: Buffer.from(pixels.data).toString('base64') } };
+  return { ...rest, pixels: { ...pixels, data: encodeBytes(pixels.data) } };
 }
 
 /** Decodes a snapshot off the wire. */
 export function decodeSnapshot(wire: WireSnapshot): EngineSnapshot {
   const { pixels, ...rest } = wire;
   if (pixels === undefined) return rest;
-  return { ...rest, pixels: { ...pixels, data: new Uint8Array(Buffer.from(pixels.data, 'base64')) } };
+  return { ...rest, pixels: { ...pixels, data: decodeBytes(pixels.data) } };
+}
+
+/** Encodes an event for the wire. */
+export function encodeEvent(event: EngineEvent): WireEvent {
+  return event.type === 'snapshot' ? { type: 'snapshot', snapshot: encodeSnapshot(event.snapshot) } : event;
+}
+
+/** Decodes an event off the wire. */
+export function decodeEvent(wire: WireEvent): EngineEvent {
+  return wire.type === 'snapshot' ? { type: 'snapshot', snapshot: decodeSnapshot(wire.snapshot) } : wire;
 }
 
 /** Where an error came from, carried beside any error so a report shows the engine's own stack and causes. */

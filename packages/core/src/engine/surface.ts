@@ -9,13 +9,13 @@
  */
 
 import type {
+  EngineCall,
   LocatorAction,
   LocatorActionKind,
   LocatorExpression,
   Momentum,
   NodeRef,
   ObservationPixels,
-  OperationContext,
   PointerAction,
   PointerActionKind,
   ScrollDirection,
@@ -24,12 +24,42 @@ import type {
   ViewportPoint,
   ViewportSize,
 } from './contract.ts';
-import type { AppLogEntry, EngineObserveOptions, EngineScreen, EngineScreenshotOptions, EngineSnapshot, EngineState, EngineTabs, VideoSegment } from './index.ts';
+import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { ComputedStyleProperty, ComputedStyleValues } from './computed-style.ts';
+import type { Screen } from '../types.ts';
 
 export type * from './contract.ts';
 export { EngineError } from './contract.ts';
-export type { EngineObserveOptions, EngineScreen, EngineState, VideoSegment } from './index.ts';
+export type { EngineObserveOptions, EngineScreen, EngineStorageData } from './index.ts';
+
+/**
+ * One operation as the harness builds it: the `EngineCall` an engine
+ * receives, before the session adapter adds the timeout to its signal.
+ */
+export type OperationContext = EngineCall;
+
+/** Where an app log entry came from. */
+export type AppLogSource = 'console' | 'error' | 'network' | 'system';
+
+/** One line of what the app did during an attempt, as the trace keeps it. */
+export interface AppLogEntry {
+  /** Where it came from: the app's `console`, an `error` nothing caught, the `network`, or the `system` the app runs on. */
+  readonly source: AppLogSource;
+  readonly level: 'error' | 'warning' | 'info';
+  /** One line, such as `GET /api/todos 500` or `TypeError: x is undefined`; the trace clips it. */
+  readonly text: string;
+}
+
+/** The open tabs of a handle, when more than one is: how many, and the focused one's zero-based position. */
+export interface ObservedTabs {
+  readonly count: number;
+  readonly active: number;
+}
+
+/** A video segment as the session hands it on: a file under the attempt's artifact directory, by relative path, or a link. */
+export type SessionVideoSegment =
+  | { readonly path: string; readonly startedAt: string }
+  | { readonly url: string; readonly mediaType: string; readonly startedAt: string };
 
 /**
  * The agent's action grammar, by verb. A session derives which verbs its
@@ -60,11 +90,11 @@ export type GrammarVerb =
   | 'upload'
   | 'navigate'
   | 'back'
-  /** Sets the viewport size (`session.resize`), for checking a layout at another width. */
+  /** Sets the viewport size (`Engine.resize`), for checking a layout at another width. */
   | 'resize'
-  /** Shows another open tab (`session.switchTab`), for a flow that crosses between tabs. */
+  /** Shows another open tab (`screens.focus`), for a flow that crosses between tabs. */
   | 'switchTab'
-  /** Closes an open tab (`session.closeTab`), such as one the app opened that does not close itself. */
+  /** Closes an open tab (`screens.close`), such as one the app opened that does not close itself. */
   | 'closeTab'
   | 'tapAt'
   | 'hoverAt'
@@ -108,8 +138,8 @@ interface ObservationMetadata {
   readonly root: NodeRef;
   /** Where the surface was when captured, when the platform has a location. */
   readonly location?: string;
-  /** The open tabs, when more than one is (`EngineSnapshot.tabs`). */
-  readonly tabs?: EngineTabs;
+  /** The open tabs, when more than one is, read off `screens.list`. */
+  readonly tabs?: ObservedTabs;
   readonly revision: string;
   readonly capturedAt: string;
   readonly viewport: ViewportSize;
@@ -125,17 +155,15 @@ interface ObservationMetadata {
 }
 
 export interface SessionApp {
-  /** Opens the app at one resolved URL. */
+  /** Opens the app at one resolved URL, or one checked link into it (`Engine.navigate`). */
   open(url: string, operation: OperationContext): Promise<void>;
-  /** Opens one checked link in the app under test. */
-  openLink(url: string, operation: OperationContext): Promise<void>;
   /** Navigates back once. */
   back(operation: OperationContext): Promise<void>;
   /** Sets the viewport size in CSS pixels. */
   resize(size: ViewportSize, operation: OperationContext): Promise<void>;
-  /** Shows the open tab at a zero-based index, in the order the tabs opened. */
+  /** Focuses the open screen at a zero-based index, in the order the screens opened. */
   switchTab(index: number, operation: OperationContext): Promise<void>;
-  /** Closes the open tab at a zero-based index, in the order the tabs opened. */
+  /** Closes the open screen at a zero-based index, in the order the screens opened. */
   closeTab(index: number, operation: OperationContext): Promise<void>;
   /** Recreates the app context without clearing persisted state; shows nothing until `open`. */
   restart(operation: OperationContext): Promise<void>;
@@ -155,36 +183,47 @@ export interface SessionWindows {
   readonly opens: boolean;
   /** The open screens, the first one (`EngineScreen.first`) at the front, the rest in the engine's order. */
   list(operation: OperationContext): Promise<readonly EngineScreen[]>;
-  activate(id: string, operation: OperationContext): Promise<void>;
+  focus(id: string, operation: OperationContext): Promise<void>;
   close(id: string, operation: OperationContext): Promise<void>;
   open(operation: OperationContext): Promise<EngineScreen>;
 }
 
 export interface SessionArtifacts {
   /**
-   * Captures a redacted screenshot and returns an artifact-relative path;
-   * `options` fails with `UNSUPPORTED_CAPABILITY` on an engine that does not
-   * declare `fullPageScreenshots`.
+   * Captures a redacted screenshot, writes it under the attempt's artifact
+   * directory, and returns its artifact-relative path.
    */
   screenshot(label: string | undefined, operation: OperationContext, options?: EngineScreenshotOptions): Promise<string>;
   /** Starts video recording. */
   startVideo?(operation: OperationContext): Promise<void>;
-  /** Stops video recording and returns the segments written, in order. */
-  stopVideo?(operation: OperationContext): Promise<readonly VideoSegment[]>;
+  /** Stops video recording and returns the segments, each file moved under the attempt's artifact directory. */
+  stopVideo?(operation: OperationContext): Promise<readonly SessionVideoSegment[]>;
 }
 
 /**
- * Where the engine's app log goes. The engine reports from `startAttempt`
- * on, before any step records; what arrives before a sink is set waits, up
+ * Where the engine's app log goes. The engine reports from `open` on,
+ * before any step records; what arrives before a sink is set waits, up
  * to a bound, and a serial group's members each point it at their own steps.
  */
 export interface AppLogRoute {
   /** Takes one entry from the engine, checked: a malformed one is dropped. */
   push(entry: AppLogEntry): void;
-  /** Takes one line saying where the app went (`EngineAttemptContext.navigation`); a blank one is dropped. */
+  /** Takes one line saying where the app went (a `navigation` event); a blank one is dropped. */
   navigated(line: string): void;
   /** Sends everything from now on, and everything still waiting, to `sink`; undefined holds it again. */
   route(sink: ((event: AppEvent, at: string) => void) | undefined): void;
+}
+
+/**
+ * Where the files the app downloads go. The engine reports each by absolute
+ * path; what arrives before a sink is set waits, and the sink moves each into
+ * the attempt's folder and registers it, redacted.
+ */
+export interface DownloadRoute {
+  /** Takes one download the engine reported. */
+  push(download: { readonly path: string; readonly suggestedFilename?: string }): void;
+  /** Sends every download from now on, and every one still waiting, to `sink`. */
+  route(sink: ((download: { readonly path: string; readonly suggestedFilename?: string }) => void) | undefined): void;
 }
 
 /** What the app did on its own, as the session passes it on: a log line, or where it went. */
@@ -192,8 +231,7 @@ export type AppEvent = { readonly kind: 'log'; readonly entry: AppLogEntry } | {
 
 /**
  * Where the screens of an attempt go for its trace: what the engine handed
- * over (`EngineAttemptContext.screen`) and every observation the session
- * took. Without a sink they are dropped; nothing waits for them.
+ * over (a `snapshot` event) and every observation the session took. Without a sink they are dropped; nothing waits for them.
  */
 export interface ScreenRoute {
   /** Whether the attempt keeps a trace; without one, nothing is pushed or routed, and the engine is not asked. */
@@ -204,7 +242,7 @@ export interface ScreenRoute {
   route(sink: ((observation: Observation) => void) | undefined): void;
 }
 
-/** What the engine said the attempt runs on (`EngineAttemptContext.environment`), bounded. */
+/** What the engine said the handle runs on (`Engine.info`), bounded. */
 export interface EnvironmentFacts {
   /** Merges facts in, checked: a non-string value is dropped. */
   push(facts: Readonly<Record<string, string>>): void;
@@ -219,9 +257,9 @@ export interface TargetSession {
   readonly actions: ReadonlySet<LocatorActionKind>;
   /** Pointer action kinds the engine declared for `performAt`; empty without the pointer capability. */
   readonly pointerActions: ReadonlySet<PointerActionKind>;
-  /** Whether the engine declared `tapModifiers`, so the tap actions may carry `modifiers`. */
+  /** Whether the engine declared `actions.modifiers`, so the tap actions may carry `modifiers`. */
   readonly tapModifiers: boolean;
-  /** Whether the engine implements `viewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
+  /** Whether the engine implements `measureViewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
   readonly measuresViewport: boolean;
   /** Captures one atomic agent observation; the harness redacts it downstream. */
   observe(operation: OperationContext, options?: EngineObserveOptions): Promise<Observation>;
@@ -264,12 +302,25 @@ export interface TargetSession {
   readonly appLog: AppLogRoute;
   readonly screens: ScreenRoute;
   readonly environment: EnvironmentFacts;
-  /** Captures immutable app state for a session envelope. */
-  captureState?(operation: OperationContext): Promise<EngineState>;
-  /** Replaces current app state with an immutable captured state. */
-  restoreState?(state: EngineState, operation: OperationContext): Promise<void>;
-  /** Rethrows a failure the engine collected on a path no step awaited; a no-op without the hook. */
+  /** Where the files the app downloads go; see `DownloadRoute`. */
+  readonly downloads: DownloadRoute;
+  /** Reads the handle's persisted storage for a session envelope. */
+  captureState?(operation: OperationContext): Promise<EngineStorageData>;
+  /** Replaces the handle's persisted storage with what `captureState` read. */
+  restoreState?(state: EngineStorageData, operation: OperationContext): Promise<void>;
+  /**
+   * Waits for the engine's background handlers (`Engine.flush`), then
+   * rethrows the first failure the engine reported through `onError` that
+   * no settle threw yet.
+   */
   settle(operation: OperationContext): Promise<void>;
-  /** Ends the attempt's isolation within the operation's budget. Idempotent. */
+  /** Disposes the handle within the operation's budget. Idempotent. */
   close(operation: OperationContext): Promise<void>;
+  /**
+   * What the engine adds over the handle (`Engine.extend`), its shape
+   * checked, with `step` bound to the caller's recorder and budgets and
+   * `screen` the focused screen of the caller's. Undefined when the engine
+   * adds nothing.
+   */
+  extend(step: EngineStepFactory, screen: Screen): EngineExtension | undefined;
 }

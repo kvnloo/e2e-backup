@@ -6,7 +6,7 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('files an expense and waits out the async save', async ({ browser, agent, screen }) => {
+test('files an expense and waits out the async save', async ({ context: { browser }, agent, screen }) => {
   await browser.goto('/');
   await agent.act(
     'reset all expenses using the reset_expenses tool, reload the page, then file an expense ' +
@@ -16,7 +16,7 @@ test('files an expense and waits out the async save', async ({ browser, agent, s
   await expect(screen.getByRole('status', 'Total')).toHaveText('Total: $42.50');
 });
 
-test('recovers from client-side validation', async ({ browser, agent, screen }) => {
+test('recovers from client-side validation', async ({ context: { browser }, agent, screen }) => {
   await browser.goto('/');
   await agent.act(
     'reset all expenses and reload, then try to file an expense with description "Taxi" and ' +
@@ -27,7 +27,7 @@ test('recovers from client-side validation', async ({ browser, agent, screen }) 
 });
 
 test('seeds data with a project tool and deletes through the confirm modal', async ({
-  browser,
+  context: { browser },
   agent,
   screen,
 }) => {
@@ -40,7 +40,7 @@ test('seeds data with a project tool and deletes through the confirm modal', asy
   await expect(screen.getByRole('status', 'Total')).toHaveText('Total: $20.00');
 });
 
-test('filters with the category select', async ({ browser, agent, screen }) => {
+test('filters with the category select', async ({ context: { browser }, agent, screen }) => {
   await browser.goto('/');
   await agent.act(
     'reset all expenses, seed exactly 4 expenses, reload, then set the filter so only Travel ' +

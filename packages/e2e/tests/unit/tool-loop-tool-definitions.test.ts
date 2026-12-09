@@ -13,7 +13,6 @@ import { grammarTools } from '@e2e-dev/core/lib/agent/primitives';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
 import { createToolLoopExecutor } from '@e2e-dev/core/lib/agent/tool-loop';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
@@ -23,8 +22,9 @@ import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { ToolSet } from 'ai';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
-import { createFakeEngine } from '../helpers/fake-engine.ts';
+import { createFakeEngine, idleStart } from '../helpers/fake-engine.ts';
 import { createScriptedInstance, scriptedResult } from '../helpers/scripted-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 
@@ -83,7 +83,7 @@ async function act(options: {
   ]));
   const engine = options.fullGrammar === true
     ? createFakeEngine().engine
-    : defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([]) });
+    : defineEngine({ name: 'fake', version: '1', spiVersion: 2, platform: 'custom', start: idleStart, observe: async () => snapshot([]) });
   const executorTools = options.executorTools;
   const config = resolveConfig({
     targets: [{ name: 'fake', engine }],
@@ -97,7 +97,7 @@ async function act(options: {
   }, { projectRoot: process.cwd(), env: {} });
   const signal = new AbortController().signal;
   const steps = new StepRecorder('attempt');
-  const session = createEngineSession({ engine, targetName: 'fake' });
+  const session = await openEngineSession(engine);
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,

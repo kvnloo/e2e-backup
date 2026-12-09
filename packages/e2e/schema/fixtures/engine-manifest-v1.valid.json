@@ -1,41 +1,35 @@
 {
   "name": "android",
   "version": "0.1.0",
-  "spiVersion": 1,
+  "spiVersion": 2,
   "platform": "android",
-  "workers": 1,
   "methods": [
+    "lifecycle/prepare",
+    "lifecycle/doctor",
     "engine/observe",
-    "engine/readStyle",
-    "engine/viewportIntersection",
     "engine/locate",
     "engine/perform",
     "engine/performAt",
+    "engine/readStyle",
+    "engine/measureViewportIntersection",
+    "engine/info",
+    "engine/navigate",
+    "engine/back",
+    "engine/restart",
+    "engine/reset",
     "keyboard/type",
     "keyboard/press",
     "keyboard/dismiss",
     "screens/list",
-    "screens/activate",
+    "screens/focus",
     "screens/close",
     "screens/open",
-    "artifacts/screenshot",
-    "session/back",
-    "session/switchTab",
-    "session/closeTab",
-    "session/restart",
-    "session/reset",
-    "lifecycle/prepare",
-    "lifecycle/doctor",
-    "lifecycle/init",
-    "lifecycle/startAttempt",
-    "lifecycle/endAttempt"
+    "artifacts/screenshot"
   ],
-  "actions": ["tap", "doubleTap", "multiTap", "longPress", "fill", "clear", "press", "check", "uncheck", "focus", "scrollIntoView", "dragTo", "swipe", "scrollTo"],
-  "pointerActions": ["tap", "doubleTap", "longPress", "dragTo", "swipe", "swipeTo"],
-  "selectsDevice": true,
-  "grantsAllPermissions": true,
-  "launchArgumentValues": true,
-  "fileApps": true,
-  "fullPageScreenshots": true,
-  "isolation": "worker"
+  "actions": {
+    "kinds": ["tap", "doubleTap", "multiTap", "longPress", "fill", "clear", "press", "check", "uncheck", "focus", "scrollIntoView", "dragTo", "swipe", "scrollTo"]
+  },
+  "pointerActions": {
+    "kinds": ["tap", "doubleTap", "longPress", "dragTo", "swipe", "swipeTo"]
+  }
 }

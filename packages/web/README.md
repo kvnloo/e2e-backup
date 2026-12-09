@@ -114,18 +114,20 @@ engine: web({
 });
 ```
 
-## The `browser` fixture
+## `context.browser`
 
-The engine contributes `browser`: navigation, routes, cookies, dialogs, frames,
-downloads, keyboard and mouse, the page clock (`browser.clock`), plus `expect(browser).toHaveURL()` and
-`toHaveTitle()` and `toHaveClass()`. Import `test` from this package to have it
-typed; it is the same runtime `test` as `e2e`'s.
+The engine adds `context.browser`: navigation, routes, cookies, dialogs,
+downloads, keyboard and mouse, the page clock (`browser.clock`), plus
+`expect(browser).toHaveURL()` and `toHaveTitle()` and `toHaveClass()`. CSS and
+XPath selectors and frames are on the screen: `screen.locator()` and
+`screen.frameLocator()`. Import `test` from this package to have it typed; it is
+the same runtime `test` as `e2e`'s.
 
 ```ts
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('signs in', async ({ app, screen, browser }) => {
+test('signs in', async ({ app, screen, context: { browser } }) => {
   await app.open('/login');
   await screen.getByLabel('Email').fill('user@example.test');
   await expect(browser).toHaveURL('/dashboard');

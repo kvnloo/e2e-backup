@@ -126,12 +126,7 @@ export function unreachable(cause: unknown): unknown {
   return cause;
 }
 
-/** A tab the step named by its 0-based index is not open; the message counts from 1, as the web engine's does, so the model reads one numbering. */
-export function noTab(index: number, open: number): TestError {
-  return new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(open)} tab${open === 1 ? ' is' : 's are'} open`);
-}
-
-/** The failure of work that outlived its operation: a newer attempt, or a newer clear of its state, holds the browser now. */
+/** The failure of work that outlived its call: the handle closed, or a newer clear of its state replaced its browser context. */
 export function superseded(): EngineError {
-  return invalidState("the attempt ended, or its browser context was replaced, while a fresh one opened");
+  return invalidState('the browser context closed, or was replaced, while a fresh one opened');
 }

@@ -852,7 +852,7 @@ test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }
 - 测试作用域的测试夹具属于一次测试尝试。测试主体、`beforeEach` 和 `afterEach` 可以得到它。
 - 工作进程测试夹具比测试存在得更久。`beforeAll`、`afterAll` 和[工作进程测试夹具](#worker-fixtures)也可以得到它。
 
-你自己的引擎通过 [`isolation`](/reference/engine#fixture-isolation) 设置作用域。
+你自己的引擎通过 [`isolation`](/reference/engine#lifecycle) 设置作用域。
 
 `session` 仅用于 `test.setup` 主体。[`TestFixtures`](#testfixtures) 描述了每个核心测试夹具。其余测试夹具都是[你自己的测试夹具](#your-own-fixtures)。
 

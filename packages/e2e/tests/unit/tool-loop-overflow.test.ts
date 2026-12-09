@@ -5,21 +5,22 @@ import { createProjectTools } from '@e2e-dev/core/lib/agent/default-agent';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { defineEngine, type EngineHandle } from '@e2e-dev/core/lib/engine/index';
-import { createEngineSession } from '@e2e-dev/core/lib/engine/session';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
 import type { E2EConfig } from '../../src/run-types.ts';
+import { openEngineSession } from '../helpers/engine-session.ts';
 import { runAgentStepsOnFakeTime } from '../helpers/agent-fake-time.ts';
 import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
 runAgentStepsOnFakeTime();
 
 /** A real fixture graph with an in-memory engine and no runner process or model provider. */
-function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}) {
+async function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}) {
   const config = resolveConfig(
     { targets: [{ name: 'fake', engine }], cache: 'off', ...overrides },
     { projectRoot: process.cwd(), env: {} },
@@ -29,7 +30,7 @@ function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}) {
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,
-    session: createEngineSession({ engine, targetName: 'fake' }),
+    session: await openEngineSession(engine),
     steps,
     budget: new AttemptBudget(signal, new Deadline(10_000)),
     runId: 'run',
@@ -45,15 +46,16 @@ function runtime(engine: EngineHandle, overrides: Partial<E2EConfig> = {}) {
   return { fixtures, steps };
 }
 
-const engine = () => defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([]) });
+const engine = () => defineEngine({ name: 'fake', version: '1', spiVersion: 2, platform: 'custom', start: idleStart, observe: async () => snapshot([]) });
 
 /** A screen whose text is far longer than the overflow clip, as a dense page is. */
 const bigScreen = () =>
   defineEngine({
     name: 'fake',
     version: '1',
-    spiVersion: 1,
+    spiVersion: 2,
     platform: 'custom',
+    start: idleStart,
     observe: async () =>
       snapshot(Array.from({ length: 600 }, (_, i) => ({ ref: { id: `n${String(i)}`, revision: '' }, role: 'text', name: `row ${String(i)} ${'x'.repeat(40)}` }))),
   });
@@ -63,9 +65,10 @@ const changingBigScreen = (variant: () => number) =>
   defineEngine({
     name: 'fake',
     version: '1',
-    spiVersion: 1,
+    spiVersion: 2,
     platform: 'custom',
-    observe: async (_context, options) =>
+    start: idleStart,
+    observe: async (_handle, options) =>
       snapshot(
         Array.from({ length: 600 }, (_, i) => ({
           ref: { id: `n${String(i)}`, revision: '' },
@@ -91,7 +94,7 @@ describe('tool loop context overflow', () => {
       return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'read the rows' } }];
     });
     const executor = kind === 'assert' ? createToolLoopExecutor({ name: 'custom-loop', tools: context => createProjectTools(context, { peek }), buildPrompt: async context => (await context.observe()).text }) : undefined;
-    const { fixtures, steps } = runtime(bigScreen(), { agents: { default: executor === undefined ? { tools: { peek }, model } : { executor, model } } });
+    const { fixtures, steps } = await runtime(bigScreen(), { agents: { default: executor === undefined ? { tools: { peek }, model } : { executor, model } } });
 
     await fixtures.agent[kind]('read the big output');
 
@@ -113,7 +116,7 @@ describe('tool loop context overflow', () => {
       if (turn === 1) throw new Error(OVERFLOW);
       return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'read the rows' } }];
     });
-    const { fixtures } = runtime(bigScreen(), { agents: { default: { model, maxModelCalls: 5 } } });
+    const { fixtures } = await runtime(bigScreen(), { agents: { default: { model, maxModelCalls: 5 } } });
 
     await fixtures.agent.act('read the big output');
 
@@ -131,7 +134,7 @@ describe('tool loop context overflow', () => {
       if (turn === 3) throw new Error(OVERFLOW);
       return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'read the rows' } }];
     });
-    const { fixtures, steps } = runtime(changingBigScreen(() => variant), { agents: { default: { model } } });
+    const { fixtures, steps } = await runtime(changingBigScreen(() => variant), { agents: { default: { model } } });
 
     await fixtures.agent.act('read the big output');
 
@@ -155,7 +158,7 @@ describe('tool loop context overflow', () => {
       if (turn === 1) return [{ toolName: 'peek', input: {} }];
       throw new Error(OVERFLOW);
     });
-    const { fixtures } = runtime(bigScreen(), { agents: { default: { tools: { peek }, model } } });
+    const { fixtures } = await runtime(bigScreen(), { agents: { default: { tools: { peek }, model } } });
 
     await expect(fixtures.agent.act('read the big output')).rejects.toMatchObject({
       code: 'CONTEXT_OVERFLOW',
@@ -168,7 +171,7 @@ describe('tool loop context overflow', () => {
     const model = installFakeLoopModel(() => {
       throw new Error(OVERFLOW);
     });
-    const { fixtures } = runtime(engine(), { agents: { default: { model } } });
+    const { fixtures } = await runtime(engine(), { agents: { default: { model } } });
 
     await expect(fixtures.agent.act('do the thing')).rejects.toMatchObject({
       code: 'CONTEXT_OVERFLOW',
@@ -184,7 +187,7 @@ describe('tool loop context overflow', () => {
       if (turn === 1) return [{ toolName: 'peek', input: {} }];
       throw new Error('Rate limit reached for requests');
     });
-    const { fixtures } = runtime(engine(), { agents: { default: { tools: { peek }, model } } });
+    const { fixtures } = await runtime(engine(), { agents: { default: { tools: { peek }, model } } });
 
     await expect(fixtures.agent.act('read the big output')).rejects.toMatchObject({ code: 'MODEL_PROVIDER_FAILED' });
     expect(loopCalls).toHaveLength(2);
@@ -199,7 +202,7 @@ it('fails an overflow as inconclusive without shrinking the history when inconcl
     tools: () => ({}),
     buildPrompt: async context => (await context.observe()).text,
   });
-  const { fixtures } = runtime(bigScreen(), { agents: { default: { model, executor } } });
+  const { fixtures } = await runtime(bigScreen(), { agents: { default: { model, executor } } });
   await expect(fixtures.agent.assert('inspect the evidence')).rejects.toMatchObject({ code: 'ASSERTION_INCONCLUSIVE' });
   expect(loopCalls).toHaveLength(1);
 });
@@ -208,7 +211,7 @@ describe('act observation budget', () => {
   /** The bytes of the opening screen one act step on the big screen sends under a 20,000-token ceiling. */
   async function openingScreenBytes(instruction: string, params?: Record<string, string>): Promise<number> {
     const model = installFakeLoopModel(() => [{ toolName: 'complete_step', input: { status: 'passed', summary: 'read the rows' } }]);
-    const { fixtures, steps } = runtime(bigScreen(), { agents: { default: { model, maxInputTokens: 20_000 } } });
+    const { fixtures, steps } = await runtime(bigScreen(), { agents: { default: { model, maxInputTokens: 20_000 } } });
     await fixtures.agent.act(instruction, params === undefined ? {} : { params });
     return steps.all()[0]!.metrics!.observationBytes;
   }

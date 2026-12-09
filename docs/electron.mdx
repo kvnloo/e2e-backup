@@ -84,7 +84,7 @@ the same data, or `app.clearState()` to relaunch on empty data.
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 
-test('signs in and opens settings', async ({ app, screen, context, electron }) => {
+test('signs in and opens settings', async ({ app, screen, context }) => {
   const ada = credentials.user('ada');
   await app.open();
   await screen.getByRole('textbox', 'Username').fill(ada.username);
@@ -95,16 +95,16 @@ test('signs in and opens settings', async ({ app, screen, context, electron }) =
   const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
   await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
 
-  const userData = await electron.evaluate(({ app: main }) => main.getPath('userData'));
+  const userData = await context.electron.evaluate(({ app: main }) => main.getPath('userData'));
   expect(userData).toContain('e2e-electron-');
 });
 ```
 
-## The electron fixture
+## `context.electron`
 
-The `electron` fixture controls the app itself: its launch, windows, main
+`context.electron` controls the app itself: its launch, windows, main
 process, keys, dialogs, and downloads. The sections below show each one. The
-[Electron engine reference](/reference/electron#the-electron-fixture) lists
+[Electron engine reference](/reference/electron#context-electron) lists
 every member with its parameters, defaults, and errors.
 
 ## Launch with per-test arguments
@@ -122,7 +122,7 @@ data in it first:
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-test('opens on saved settings', async ({ electron, screen }) => {
+test('opens on saved settings', async ({ screen, context: { electron } }) => {
   writeFileSync(path.join(electron.userDataDir, 'settings.json'), '{"theme":"dark"}');
   await electron.launch({
     launchArguments: ['--skip-onboarding'],
@@ -163,7 +163,7 @@ window the app opens by itself, wait for it by title or URL:
 const updates = await context.waitForScreen({ title: 'Updates' });
 ```
 
-The `electron` fixture, `expect(electron)`, and the agent act on one active
+`context.electron`, `expect(electron)`, and the agent act on one active
 window instead, starting with the first that loads. A window the app opens
 doesn't become active on its own: `activate()` on its screen or the agent
 makes it active. The agent sees
@@ -434,7 +434,7 @@ details.
 
 <CardGroup cols={2}>
   <Card title="Electron engine reference" icon="book" href="/reference/electron">
-    Every option and `electron` fixture member, with defaults and errors.
+    Every option and `context.electron` member, with defaults and errors.
   </Card>
   <Card title="Agent steps" icon="robot" href="/agent-steps">
     Let the agent fill a form or check the screen.

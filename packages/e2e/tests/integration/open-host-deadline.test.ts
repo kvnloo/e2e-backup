@@ -2,7 +2,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
 import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { gate, hostHarness, sdkExpect, sdkTest } from '../helpers/open-host.ts';
 
@@ -19,9 +18,9 @@ describe('openHost: deadline', { timeout: 60_000 }, () => {
     let reads = 0;
     await sdkExpect.poll(() => ++reads, { intervals: [5], timeout: 500 }).toBeGreaterThan(2);
     await second.fixtures.app.open();
-    const operation = fake.operations.find((entry) => entry.attemptId === second.attemptId);
+    // The second session runs on the second handle the engine opened.
+    const operation = fake.operations.find((entry) => entry.handle === 1);
     expect(operation?.timeoutMs).toBeGreaterThan(200);
-    expect(operation?.runId).toBe(opened.runId);
     expect(await second.close()).toEqual([]);
   });
 
@@ -48,27 +47,26 @@ describe('openHost: deadline', { timeout: 60_000 }, () => {
   });
 
   it('caps contributed fixture calls at the session deadline and refuses dispatch after expiry', async () => {
-    const fake = createFakeEngine({ fixtures: true });
+    const fake = createFakeEngine({ gadget: true });
     const opened = await host(fake.engine);
     const session = await opened.openSession({ name: 'contributed deadline', timeout: 10 });
-    await expect(session.fixtures.gadget.slow()).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
-    await expect(session.fixtures.gadget.poke('too late')).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
-    expect(fake.fixtureCalls).toEqual(['slow']);
+    await expect(session.fixtures.context.gadget.slow()).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
+    await expect(session.fixtures.context.gadget.poke('too late')).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
+    expect(fake.extensionCalls).toEqual(['slow']);
     expect(session.steps()).toContainEqual(expect.objectContaining({ api: 'gadget.slow', status: 'failed', error: expect.objectContaining({ code: 'TEST_TIMEOUT' }) }));
     await session.close();
     expect(readFileSync(session.tracePath, 'utf8')).toContain('timed out');
   });
 
   it('keeps the session deadline when a contributed operation disables its own timeout', async () => {
-    const fake = createFakeEngine();
-    const engine: EngineHandle = { ...fake.engine, fixtures: {
-      gadget: (context) => context.fixture('gadget', {
-        hang: async () => new Promise<never>(() => undefined),
-      }, { hang: { kind: 'resource', timeout: false } }),
-    } };
-    const opened = await host(engine);
+    const fake = createFakeEngine({
+      extend: () => (_handle, step) => ({
+        context: { gadget: { hang: step({ name: 'gadget.hang', timeout: false }, async () => new Promise<never>(() => undefined)) } },
+      }),
+    });
+    const opened = await host(fake.engine);
     const session = await opened.openSession({ name: 'disabled operation timeout', timeout: 15 });
-    await expect(session.fixtures.gadget.hang()).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
+    await expect(session.fixtures.context.gadget.hang()).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
     expect(await session.close()).toEqual([expect.objectContaining({ code: 'TEST_TIMEOUT' })]);
   });
 
@@ -92,7 +90,7 @@ describe('openHost: deadline', { timeout: 60_000 }, () => {
     for (const timeout of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       await expect(opened.openSession({ name: 'bad timeout', timeout })).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
     }
-    expect(fake.stats().attemptsStarted).toBe(0);
+    expect(fake.stats().opens).toBe(0);
     const session = await opened.openSession({ name: 'default timeout' });
     expect(await session.close()).toEqual([]);
   });
@@ -109,7 +107,7 @@ describe('openHost: deadline', { timeout: 60_000 }, () => {
     await expect(session.fixtures.agent.act('unsupported operation')).rejects.toMatchObject({ code: 'AUTOMATION_UNSUPPORTED' });
     expect(session.steps().at(-1)?.status).toBe('blocked');
     await session.close();
-    expect(readFileSync(path.join(session.artifactsDir, 'video/fake.webm'))).toBeDefined();
+    expect(readFileSync(path.join(session.artifactsDir, 'video/001.webm'))).toBeDefined();
     const trace = readFileSync(session.tracePath, 'utf8');
     expect(trace).toContain('AUTOMATION_UNSUPPORTED');
     expect(trace.split('\n')[0]).not.toContain('passed');
@@ -117,16 +115,16 @@ describe('openHost: deadline', { timeout: 60_000 }, () => {
 
   it('records a cancelled fixture as interrupted and retains failure-only video', async () => {
     const controller = new AbortController();
-    const fake = createFakeEngine({ video: true, fixtures: true });
+    const fake = createFakeEngine({ video: true, gadget: true });
     const opened = await host(fake.engine, { config: config(fake.engine, { video: 'retain-on-failure' }) });
     const session = await opened.openSession({ name: 'cancelled operation', signal: controller.signal });
-    const pending = session.fixtures.gadget.hang();
+    const pending = session.fixtures.context.gadget.hang();
     const rejected = expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
     controller.abort();
     await rejected;
     expect(session.steps().at(-1)?.status).toBe('cancelled');
     await session.close();
-    expect(readFileSync(path.join(session.artifactsDir, 'video/fake.webm'))).toBeDefined();
+    expect(readFileSync(path.join(session.artifactsDir, 'video/001.webm'))).toBeDefined();
     const trace = readFileSync(session.tracePath, 'utf8');
     expect(trace).toContain('interrupted');
     expect(trace).toContain('CANCELLED');
@@ -179,11 +177,11 @@ describe('openHost: deadline', { timeout: 60_000 }, () => {
     else await session.close();
     expect(await poll).toBe('cancelled');
     await session.close();
-    expect(fake.stats().attemptsEnded).toBe(1);
+    expect(fake.stats().closes).toBe(1);
   });
 
   it('records abandoned polls and steps without unhandled rejections or reads after close', async () => {
-    const fake = createFakeEngine({ fixtures: true });
+    const fake = createFakeEngine({ gadget: true });
     const opened = await host(fake.engine);
     const session = await opened.openSession({ name: 'abandoned work' });
     let reads = 0;
@@ -192,7 +190,7 @@ describe('openHost: deadline', { timeout: 60_000 }, () => {
     process.on('unhandledRejection', onUnhandled);
     try {
       sdkExpect.poll(() => ++reads, { timeout: 30_000, intervals: [5] }).toBe(-1);
-      session.fixtures.gadget.hang();
+      session.fixtures.context.gadget.hang();
       const failures = await session.close();
       expect(failures.map((failure) => failure.code)).toContain('STEP_NOT_AWAITED');
       expect(failures.map((failure) => failure.message).join('\n')).toContain('expect.poll');

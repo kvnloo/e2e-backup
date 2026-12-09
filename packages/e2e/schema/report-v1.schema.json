@@ -667,7 +667,7 @@
           "properties": {
             "name": { "type": "string", "minLength": 1, "maxLength": 256 },
             "version": { "type": "string", "minLength": 1, "maxLength": 128 },
-            "spiVersion": { "const": 1 }
+            "spiVersion": { "enum": [1, 2] }
           }
         },
         "capabilities": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },

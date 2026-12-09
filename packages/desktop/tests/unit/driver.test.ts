@@ -42,6 +42,19 @@ describe('call', () => {
     expect(started).toBe(false);
   });
 
+  it("reports the call's timeout abort as a timeout, never a cancel, and an input it cut off as possibly committed", async () => {
+    const timedOut = (): AbortSignal => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false })), 50);
+      return controller.signal;
+    };
+    await expect(call(() => later({ ok: true, data: {} }, 2_000), { label: 'click', input: true, signal: timedOut(), timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(call(() => later({ ok: true, data: {} }, 2_000), { label: 'read', input: false, signal: timedOut(), timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    // Out of budget before it started: nothing was sent, so even an input is only a timeout.
+    const spent = AbortSignal.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false }));
+    await expect(call(() => later({ ok: true, data: {} }, 10), { label: 'click', input: true, signal: spent, timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+  });
+
   it('reports a native call that threw as an engine failure', async () => {
     await expect(call(() => Promise.reject(new Error('addon crashed')), { label: 'read', input: false, signal, timeoutMs: 1_000 })).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/addon crashed/) });
   });

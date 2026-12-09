@@ -1,4 +1,4 @@
-/** The fixtures a `mobile()` target contributes, as types only. */
+/** What a `mobile()` target adds to a test's fixtures, as types only. */
 
 import type { ActionOptions, Context, Keyboard, Screen } from '@e2e-dev/core';
 import type { Device } from './device.ts';
@@ -14,20 +14,19 @@ export interface MobileScreen extends Screen {
   readonly keyboard: MobileKeyboard;
 }
 
-/** `context` on a mobile target: the app on one device, with its one screen. Without `create()`: the engine hosts one context per test. */
-export interface MobileContext extends Omit<Context, 'create'> {
+/**
+ * `context` on a mobile target: the app on one device, with its one screen
+ * and the device itself. `create()` makes another context on another free
+ * device of the target's pool.
+ */
+export interface MobileContext extends Context {
   readonly screen: MobileScreen;
+  /** Deterministic device management on this context's device. */
+  readonly device: Device;
 }
 
-/** What a session on a `mobile()` target holds: the `device` fixture, and its own `context` and `screen`. */
+/** The fixtures a test on a `mobile()` target reads with mobile types: its `context` and `screen`. */
 export interface MobileFixtures {
-  readonly device: Device;
   readonly context: MobileContext;
   readonly screen: MobileScreen;
 }
-
-/** The fixtures of a `mobile()` target that last for a test: `context` is made per test, over the worker's device. */
-export type MobileTestFixtures = Pick<MobileFixtures, 'context'>;
-
-/** The fixtures of a `mobile()` target that a worker keeps between tests, as the device keeps its state. */
-export type MobileWorkerFixtures = Omit<MobileFixtures, 'context'>;

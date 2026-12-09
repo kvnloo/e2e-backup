@@ -5,17 +5,25 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import type { OperationContext } from '@e2e-dev/core/engine';
-import { TestError } from '@e2e-dev/core/engine';
+import { TestError, type EngineCall, type EngineOpenOptions } from '@e2e-dev/core/engine';
 import { PlaywrightSurface } from '../../src/surface.ts';
+import { webSettings, type WebWorker } from '../../src/worker.ts';
+import { appAt, call } from '../helpers/harness.ts';
 
-function operation(signal = new AbortController().signal): OperationContext {
-  return { signal, timeoutMs: 1_000, runId: 'run', attemptId: 'a1', origin: 'test' };
+function operation(signal = new AbortController().signal): EngineCall {
+  return call({ signal, timeoutMs: 1_000 });
+}
+
+/** A handle with no session behind it: what `guard` runs before a browser context exists. */
+function unopened(): PlaywrightSurface {
+  const worker = { settings: webSettings({}, undefined), app: appAt(undefined), configuredInitScripts: () => [] };
+  const construct = PlaywrightSurface as unknown as new (worker: WebWorker, options: EngineOpenOptions, dir: string) => PlaywrightSurface;
+  return new construct(worker as unknown as WebWorker, { signal: new AbortController().signal }, '/nonexistent');
 }
 
 describe('PlaywrightSurface.guard', () => {
   it('rethrows a latched error once, with its own classification, before running anything', async () => {
-    const surface = new PlaywrightSurface({});
+    const surface = unopened();
     const violation = new TestError('ACTION_FAILED', 'route handler returned without deciding');
     surface.latch.latch(violation);
     let ran = 0;
@@ -30,7 +38,7 @@ describe('PlaywrightSurface.guard', () => {
   });
 
   it('fails an operation with the error a handler latched while it ran, which caused it', async () => {
-    const surface = new PlaywrightSurface({});
+    const surface = unopened();
     const refused = new TestError('INVALID_ARGUMENT', 'route.fulfill has an invalid header name: "bad name"');
     const step = surface.guard(operation(), 'navigation', async () => {
       surface.latch.latch(refused);
@@ -41,7 +49,7 @@ describe('PlaywrightSurface.guard', () => {
   });
 
   it('refuses an already-cancelled operation as CANCELLED', async () => {
-    const surface = new PlaywrightSurface({});
+    const surface = unopened();
     const controller = new AbortController();
     controller.abort();
     await expect(surface.guard(operation(controller.signal), 'step', async () => 1)).rejects.toMatchObject({
@@ -51,7 +59,7 @@ describe('PlaywrightSurface.guard', () => {
   });
 
   it('stops waiting on a call once the operation aborts mid-flight', async () => {
-    const surface = new PlaywrightSurface({});
+    const surface = unopened();
     const controller = new AbortController();
     const pending = surface.guard(
       operation(controller.signal),

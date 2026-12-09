@@ -4,15 +4,29 @@ import { DialogRouter, type Dialog, type OpenedDialog } from '../../src/dialogs.
 const opened = (message: string): OpenedDialog => ({ type: 'alert', message, defaultValue: '', answer: () => Promise.resolve() });
 
 describe('DialogRouter', () => {
-  it('latches an unhandled dialog for the next step, once', () => {
-    const router = new DialogRouter();
+  it('holds an unhandled dialog, the first of several, for the next step, once', () => {
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     router.dispatch(opened('hello'));
+    router.dispatch(opened('again'));
     expect(router.take()?.message).toMatch(/unhandled alert dialog: hello/);
+    expect(router.take()).toBeUndefined();
+    expect(reported).toEqual([]);
+  });
+
+  it('reports through onError, once, the failure no step took', () => {
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
+    router.dispatch(opened('hello'));
+    router.report();
+    router.report();
+    expect(reported.map(({ message }) => message)).toEqual([expect.stringMatching(/unhandled alert dialog: hello/)]);
     expect(router.take()).toBeUndefined();
   });
 
   it('sends one answer per dialog, and fails a second one the handler gives', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     router.add(async (dialog) => {
       await dialog.accept();
@@ -28,7 +42,8 @@ describe('DialogRouter', () => {
   });
 
   it('sends one answer when a handler calls accept and dismiss at once', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     router.add(async (dialog) => {
       await Promise.all([dialog.accept(), dialog.dismiss()]);
@@ -43,7 +58,8 @@ describe('DialogRouter', () => {
   });
 
   it('reports an answer a handler started without awaiting it, once that answer failed', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     router.add((dialog) => {
       void dialog.accept();
@@ -59,7 +75,8 @@ describe('DialogRouter', () => {
   });
 
   it('reports a second answer a handler started without awaiting either', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     router.add((dialog) => {
       void dialog.accept();
@@ -75,7 +92,8 @@ describe('DialogRouter', () => {
   });
 
   it('refuses a kept callback once the router dismissed the dialog itself', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     let kept: Dialog | undefined;
     router.add((dialog) => {
@@ -92,7 +110,8 @@ describe('DialogRouter', () => {
   });
 
   it('refuses a kept callback once the router dismissed the dialog of a failed handler', async () => {
-    const router = new DialogRouter();
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
     const answers: boolean[] = [];
     let kept: Dialog | undefined;
     router.add((dialog) => {
@@ -109,18 +128,24 @@ describe('DialogRouter', () => {
     expect(answers).toEqual([false]);
   });
 
-  it('keeps a handler of an earlier attempt out of the next one', async () => {
-    const router = new DialogRouter();
-    let fail: (error: Error) => void = () => undefined;
-    router.add(() => new Promise<void>((_resolve, reject) => {
-      fail = reject;
-    }));
-    router.dispatch(opened('slow'));
-    router.reset();
-    // The next attempt's settle does not wait on the earlier attempt's handler.
+  it('reports nothing once the handle closed, from a handler still running', async () => {
+    const reported: Error[] = [];
+    const router = new DialogRouter((error) => reported.push(error));
+    let release: () => void = () => undefined;
+    router.add(async () => {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      throw new Error('late handler failure');
+    });
+    router.dispatch(opened('late'));
+    router.close();
+    release();
     await router.settled();
-    fail(new Error('late failure'));
-    await new Promise((resolve) => setImmediate(resolve));
+    router.dispatch(opened('after'));
+    await router.settled();
+    router.report();
     expect(router.take()).toBeUndefined();
+    expect(reported).toEqual([]);
   });
 });

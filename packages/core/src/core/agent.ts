@@ -130,7 +130,7 @@ export function createAgent(session: Session, options: CreateAgentOptions): Cach
   const selection: AgentSelection = {
     name: AGENT_NAME,
     config: resolved,
-    executor: resolved.executor ?? lazyBuiltInAgent(resolved, () => resolved.tools),
+    executor: resolved.executor ?? lazyBuiltInAgent(resolved, () => attempt.agentRuntime.withEngineTools(resolved.tools, 'createAgent')),
     customExecutor: resolved.executor !== undefined,
     judge: lazily(() => models.judge(resolved, AGENT_NAME, attempt.agentRuntime.attempt)),
     agentContext: resolved.context,

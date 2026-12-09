@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { connect } from 'node:net';
 import { PassThrough, Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { EngineAppInfo, EngineHandle } from '../index.ts';
+import type { EngineApp, EngineHandle } from '../index.ts';
 import type { MessageStreams } from './connection.ts';
 import type { ConnectionRole } from './protocol.ts';
 import { serveEngine } from './server.ts';
@@ -17,17 +17,15 @@ import { serveEngine } from './server.ts';
 export interface TransportContext {
   /** The connection's role; see `InitializeParams.role`. */
   readonly role: ConnectionRole;
-  /** The environment the harness would start a worker with. */
-  readonly env: Readonly<Record<string, string | undefined>>;
   /** The project root, where relative paths resolve. */
   readonly cwd: string;
   /**
-   * The app the target declares, as `prepare`, `init`, and `doctor` receive it: what a
-   * transport that provisions a machine installs there (a build at
-   * `appPath`, relative to `cwd`), since a server elsewhere cannot read the
-   * project's files. Absent for a connection opened outside those hooks.
+   * The app the target declares, as `prepare`, `start`, and `doctor` receive
+   * it: what a transport that provisions a machine installs there (a build
+   * the declaration names, relative to `cwd`), since a server elsewhere
+   * cannot read the project's files.
    */
-  readonly app?: EngineAppInfo;
+  readonly app?: EngineApp;
   /** Aborts when opening must stop; it never aborts once `open` has resolved. */
   readonly signal: AbortSignal;
 }
@@ -52,7 +50,7 @@ export interface SpawnTransportOptions {
   /** The server executable. */
   readonly command: string;
   readonly args?: readonly string[];
-  /** Variables added to the worker's environment for the server. */
+  /** Variables added to this process's environment for the server. */
   readonly env?: Readonly<Record<string, string>>;
   /** Working directory; defaults to the project root. */
   readonly cwd?: string;
@@ -94,7 +92,7 @@ export function spawnTransport(options: SpawnTransportOptions): EngineTransport 
     async open(context) {
       const child = spawn(options.command, [...(options.args ?? [])], {
         cwd: options.cwd ?? context.cwd,
-        env: { ...context.env, ...options.env },
+        env: { ...process.env, ...options.env },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       let stderr = '';
@@ -181,9 +179,9 @@ export function socketTransport(options: SocketTransportOptions): EngineTranspor
 
 /**
  * Serves `engine` in this process over in-memory streams. Every call still
- * crosses the protocol, serialized as on any other transport, so a suite
- * run through it proves an engine and the harness need nothing the
- * protocol cannot carry.
+ * crosses the protocol, serialized as on any other transport: for tests of
+ * an engine server and of the protocol. The harness drives an engine in its
+ * own process directly, never through it.
  */
 export function loopbackTransport(engine: EngineHandle): EngineTransport {
   return {

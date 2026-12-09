@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach } from 'vitest';
-import type { EngineHandle, EnginePrepareInfo, EngineFinishInfo } from '@e2e-dev/core/lib/engine/index';
+import type { EngineDisposeOptions, EngineHandle, EnginePrepareOptions } from '@e2e-dev/core/lib/engine/index';
 import type { E2EConfig } from '../../src/index.ts';
 import type { OpenHostOptions } from '../../src/runner.ts';
 import { FAKE_APP, type FakeEngineHandle } from './fake-engine.ts';
@@ -19,13 +19,13 @@ export const ENGINES = '__e2eOpenHostTestEngines';
 
 export interface Gadget {
   poke(what: string): Promise<string>;
-  dropFile(): Promise<string>;
   hang(): Promise<never>;
   slow(options?: { timeout?: number }): Promise<string>;
   describe(): string;
 }
 
-export type GadgetFixtures = { gadget: Gadget };
+/** What the fake engine's `gadget` option adds to `context`. */
+export type GadgetFixtures = { context: { gadget: Gadget } };
 
 /** A gate makes lifecycle races independent of how fast the engine starts. */
 export function gate() {
@@ -34,26 +34,30 @@ export function gate() {
   return { promise, resolve };
 }
 
-/** Add run-level hooks without changing the fake engine's attempt instrumentation. */
+/** The worker entry a `provisioned` engine's `prepare` hands its one worker. */
+export const PREPARED_WORKER = { lease: 'prepared' } as const;
+
+/** Add run-level hooks without changing the fake engine's handle instrumentation. */
 export function provisioned(fake: FakeEngineHandle) {
-  const prepares: EnginePrepareInfo[] = [];
-  const finishes: EngineFinishInfo[] = [];
+  const prepares: EnginePrepareOptions[] = [];
+  const disposals: EngineDisposeOptions[] = [];
   const events: string[] = [];
   const engine: EngineHandle = {
     ...fake.engine,
-    async prepare(info) {
-      prepares.push(info);
+    async prepare(options) {
+      prepares.push(options);
       events.push('prepare');
-      info.log('pool ready');
-      return { env: { FROM_PREPARE: 'prepared', OVERRIDE: 'prepared' } };
-    },
-    async finish(info) {
-      finishes.push(info);
-      events.push('finish');
-      info.log('pool released');
+      options.onNotice('pool ready');
+      return {
+        workers: [PREPARED_WORKER],
+        async dispose(disposeOptions: EngineDisposeOptions) {
+          disposals.push(disposeOptions);
+          events.push('prepare.dispose');
+        },
+      };
     },
   };
-  return { engine, prepares, finishes, events };
+  return { engine, prepares, disposals, events };
 }
 
 /**

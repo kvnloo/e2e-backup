@@ -6,7 +6,7 @@ test.describe('native dialogs', () => {
     await app.open('/e/native-dialogs');
   });
 
-  test('answers the confirm, prompt, and alert chain', async ({ screen, browser }) => {
+  test('answers the confirm, prompt, and alert chain', async ({ screen, context: { browser } }) => {
     const seen: string[] = [];
     const dispose = await browser.onDialog(async (dialog) => {
       seen.push(dialog.message);
@@ -22,14 +22,14 @@ test.describe('native dialogs', () => {
     await dispose();
   });
 
-  test('dismissing the confirm cancels the order', async ({ screen, browser }) => {
+  test('dismissing the confirm cancels the order', async ({ screen, context: { browser } }) => {
     const dispose = await browser.onDialog('dismiss');
     await screen.getByRole('button', 'Place order').tap();
     await expect(screen.getByTestId('error-message')).toHaveText('Order was cancelled');
     await dispose();
   });
 
-  test('a wrong gift code is rejected', async ({ screen, browser }) => {
+  test('a wrong gift code is rejected', async ({ screen, context: { browser } }) => {
     const dispose = await browser.onDialog(async (dialog) => {
       await dialog.accept(dialog.message === 'Enter your gift code' ? 'GIFT-9' : undefined);
     });

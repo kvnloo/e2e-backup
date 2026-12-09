@@ -4,7 +4,7 @@
  * grants them on each context the attempt opens.
  */
 
-import { ConfigurationError, rejectUnknownKeys, type AppPermissionState, type EngineAppInfo } from '@e2e-dev/core/engine';
+import { ConfigurationError, rejectUnknownKeys, type AppPermissionState } from '@e2e-dev/core/engine';
 import type { BrowserName } from './browser-connection.ts';
 
 /** The permission names Playwright grants on each browser (playwright-core 1.65). */
@@ -24,8 +24,8 @@ const BROWSER_PERMISSIONS = {
  * leaves out, so neither `deny` nor `reset` can mean what it does on a
  * device. The harness has checked the map's shape and states already.
  */
-export function validatePermissions(targetName: string, browser: BrowserName, permissions: Readonly<Record<string, AppPermissionState>>): void {
-  const where = `target "${targetName}" app.permissions`;
+export function validatePermissions(browser: BrowserName, permissions: Readonly<Record<string, AppPermissionState>>): void {
+  const where = 'app.permissions';
   rejectUnknownKeys(`${where} on ${browser}`, permissions, BROWSER_PERMISSIONS[browser]);
   for (const [name, state] of Object.entries(permissions)) {
     if (state !== 'grant') {
@@ -37,9 +37,10 @@ export function validatePermissions(targetName: string, browser: BrowserName, pe
   }
 }
 
-/** The permission names a context on `browser` is granted: each one `browser` grants for `'all'` (`allPermissions`), else the map's names. */
-export function grantedPermissions(browser: BrowserName, app: Pick<EngineAppInfo, 'permissions' | 'allPermissions'>): readonly string[] {
-  return app.allPermissions === true ? BROWSER_PERMISSIONS[browser] : Object.keys(app.permissions ?? {});
+/** The permission names a context on `browser` is granted for the app's declared `permissions`: each one `browser` grants for `'all'`, else the map's names. */
+export function grantedPermissions(browser: BrowserName, permissions: unknown): readonly string[] {
+  if (permissions === 'all') return BROWSER_PERMISSIONS[browser];
+  return typeof permissions === 'object' && permissions !== null ? Object.keys(permissions) : [];
 }
 
 /**

@@ -6,7 +6,9 @@ import { installFakeLoopModel } from '../helpers/fake-loop-model.ts';
 import { installFakeModel, judgment } from '../helpers/fake-model.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { resultByTitle, runProject, type FixtureProject, type RunOutcome } from '../helpers/run-project.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
+/** A worker whose handles hold nothing, for an engine that only reads. */
 const SUITE = `import { test } from 'e2e';
 
 test('reports a truncated act observation', async ({ agent }) => {
@@ -39,7 +41,7 @@ describe('agent observation report fields', () => {
     const engine = defineEngine({
       name: 'truncated-observation-fixture',
       version: '1',
-      spiVersion: 1,
+      spiVersion: 2, start: idleStart,
       platform: 'fixture',
       observe: async () => truncatedSnapshot(),
     });

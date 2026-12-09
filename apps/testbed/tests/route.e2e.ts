@@ -38,7 +38,7 @@ function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => voi
 }
 
 test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should intercept @smoke', async ({ browser }) => {
+  test('should intercept @smoke', async ({ context: { browser } }) => {
     let intercepted = false;
     await browser.route('**/empty.html', async (route) => {
       expect(route.request.url).toContain('empty.html');
@@ -53,7 +53,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(intercepted).toBe(true);
   });
 
-  test('should not support ? in glob pattern', async ({ browser }) => {
+  test('should not support ? in glob pattern', async ({ context: { browser } }) => {
     // The testbed server has no /index routes; the oldest route stands in for it, since routes run newest first.
     await browser.route('**/index*', (route) => route.fulfill({ body: `server ${route.request.url.slice(PREFIX.length)}` }));
     await browser.route('**/index?hello', (route) => route.fulfill({ body: 'intercepted any character' }));
@@ -69,7 +69,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(await browser.evaluate<string>('document.body.textContent')).toBe('server /index1hello');
   });
 
-  test('should unroute', async ({ browser }) => {
+  test('should unroute', async ({ context: { browser } }) => {
     let intercepted: number[] = [];
     await browser.route('**/*', async (route) => {
       intercepted.push(1);
@@ -101,7 +101,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(intercepted).toEqual([1]);
   });
 
-  test('should work when POST is redirected with 302', async ({ browser }) => {
+  test('should work when POST is redirected with 302', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/*', (route) => route.continue());
     await browser.goto(content(`
@@ -115,12 +115,12 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     ]);
   });
 
-  test('should work when header manipulation headers with redirect', async ({ browser }) => {
+  test('should work when header manipulation headers with redirect', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.continue({ headers: { ...route.request.headers, foo: 'bar' } }));
     await browser.goto('/redirect?to=/empty.html');
   });
 
-  test('should be able to remove headers', async ({ browser }) => {
+  test('should be able to remove headers', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/*', async (route) => {
       const headers = { ...route.request.headers };
@@ -134,7 +134,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(served.headers['foo']).toBe(undefined);
   });
 
-  test('should contain referer header', async ({ browser }) => {
+  test('should contain referer header', async ({ context: { browser } }) => {
     const requests: WebRoute['request'][] = [];
     await browser.route('**/*', async (route) => {
       requests.push(route.request);
@@ -145,7 +145,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(requests[1]!.headers['referer']).toContain('/one-style.html');
   });
 
-  test('should properly return navigation response when URL has cookies', async ({ browser }) => {
+  test('should properly return navigation response when URL has cookies', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.setCookies([{ url: EMPTY_PAGE, name: 'foo', value: 'bar' }]);
     await browser.route('**/*', (route) => route.continue());
@@ -153,7 +153,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(response.status).toBe(200);
   });
 
-  test('should not override cookie header', async ({ browser }) => {
+  test('should not override cookie header', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.evaluate("() => { document.cookie = 'original=value'; }");
     let cookieValueInRoute: string | undefined;
@@ -169,7 +169,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(served.headers['cookie']).toBe('original=value');
   });
 
-  test('should work with redirect inside sync XHR', async ({ browser }) => {
+  test('should work with redirect inside sync XHR', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     let continued = false;
     await browser.route('**/*', async (route) => {
@@ -186,7 +186,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(continued).toBe(true);
   });
 
-  test('should pause intercepted XHR until continue', async ({ browser }) => {
+  test('should pause intercepted XHR until continue', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const routed = deferred();
     const release = deferred();
@@ -212,7 +212,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(await statusPromise).toBe(200);
   });
 
-  test('should pause intercepted fetch request until continue', async ({ browser }) => {
+  test('should pause intercepted fetch request until continue', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const routed = deferred();
     const release = deferred();
@@ -233,14 +233,14 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(await statusPromise).toBe(200);
   });
 
-  test('should be abortable', async ({ browser }) => {
+  test('should be abortable', async ({ context: { browser } }) => {
     await browser.route(/\.css$/, (route) => route.abort());
     const [response] = await Promise.all([browser.waitForResponse('**/one-style.html'), browser.goto('/one-style.html')]);
     expect(response.status).toBe(200);
     expect(await browser.evaluate('getComputedStyle(document.body).backgroundColor')).not.toBe('rgb(255, 192, 203)');
   });
 
-  test('should not throw if request was cancelled by the page', async ({ browser }) => {
+  test('should not throw if request was cancelled by the page', async ({ context: { browser } }) => {
     const routed = deferred();
     const release = deferred();
     await browser.route('**/data.json', async (route) => {
@@ -259,14 +259,14 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     await browser.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
   });
 
-  test('should fail navigation when aborting main resource', async ({ browser }) => {
+  test('should fail navigation when aborting main resource', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.abort());
     const error = await browser.goto(EMPTY_PAGE).catch((caught: Error) => caught);
     expect(error).toBeTruthy();
     expect((error as Error).message).toContain('net::ERR_FAILED');
   });
 
-  test('should not work with redirects', async ({ browser }) => {
+  test('should not work with redirects', async ({ context: { browser } }) => {
     const intercepted: WebRoute['request'][] = [];
     await browser.route('**/*', async (route) => {
       await route.continue();
@@ -282,7 +282,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(intercepted[0]!.url).toContain('/non-existing-page.html');
   });
 
-  test('should work with redirects for subresources', async ({ browser }) => {
+  test('should work with redirects for subresources', async ({ context: { browser } }) => {
     const intercepted: WebRoute['request'][] = [];
     await browser.route('**/*', async (route) => {
       await route.continue();
@@ -300,7 +300,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(intercepted[1]!.url).toContain('/one-style.css');
   });
 
-  test('should work with equal requests', async ({ browser }) => {
+  test('should work with equal requests', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const key = `equal-${Date.now()}-${Math.random()}`;
     let spinner = false;
@@ -315,7 +315,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(results).toEqual(['11', 'FAILED', '22']);
   });
 
-  test('should be able to fetch dataURL and not fire dataURL requests', async ({ browser }) => {
+  test('should be able to fetch dataURL and not fire dataURL requests', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const requests: WebRoute['request'][] = [];
     await browser.route('**/*', async (route) => {
@@ -327,7 +327,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(requests.length).toBe(0);
   });
 
-  test('should navigate to URL with hash and and fire requests without hash', async ({ browser }) => {
+  test('should navigate to URL with hash and and fire requests without hash', async ({ context: { browser } }) => {
     const requests: WebRoute['request'][] = [];
     await browser.route('**/*', async (route) => {
       requests.push(route.request);
@@ -340,19 +340,19 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(requests[0]!.url).toBe(EMPTY_PAGE);
   });
 
-  test('should work with encoded server', async ({ browser }) => {
+  test('should work with encoded server', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.continue());
     const [response] = await Promise.all([browser.waitForResponse(/nonexisting/), browser.goto(`${PREFIX}/some nonexisting page`)]);
     expect(response.status).toBe(404);
   });
 
-  test('should work with badly encoded server', async ({ browser }) => {
+  test('should work with badly encoded server', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.continue());
     const [response] = await Promise.all([browser.waitForResponse(/rnd=/), browser.goto(`${PREFIX}/status?rnd=%911`)]);
     expect(response.status).toBe(200);
   });
 
-  test('should work with encoded server - 2', async ({ browser }) => {
+  test('should work with encoded server - 2', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const requests: WebRoute['request'][] = [];
     await browser.route('**/*', async (route) => {
@@ -367,7 +367,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(response.status).toBe(404);
   });
 
-  test('should not throw "Invalid Interception Id" if the request was cancelled', async ({ browser }) => {
+  test('should not throw "Invalid Interception Id" if the request was cancelled', async ({ context: { browser } }) => {
     await browser.goto(content('<iframe></iframe>'));
     const routed = deferred();
     const release = deferred();
@@ -383,7 +383,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     await browser.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
   });
 
-  test('should intercept main resource during cross-process navigation', async ({ browser }) => {
+  test('should intercept main resource during cross-process navigation', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     let intercepted = false;
     await browser.route(`${CROSS}/empty.html`, async (route) => {
@@ -395,7 +395,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(intercepted).toBe(true);
   });
 
-  test('should fulfill with redirect status', async ({ browser }) => {
+  test('should fulfill with redirect status', async ({ context: { browser } }) => {
     await browser.goto('/title.html');
     await browser.route('**/*', async (route) => {
       if (route.request.url !== `${PREFIX}/redirect_this`) return route.continue();
@@ -405,7 +405,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(text).toBe('foo');
   });
 
-  test('should support cors with GET', async ({ browser }) => {
+  test('should support cors with GET', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/cars*', async (route) => {
       const headers = { 'access-control-allow-origin': route.request.url.endsWith('allow') ? '*' : 'none' };
@@ -417,7 +417,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect((error as Error).message).toContain('Failed');
   });
 
-  test('should add Access-Control-Allow-Origin by default when fulfill', async ({ browser }) => {
+  test('should add Access-Control-Allow-Origin by default when fulfill', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/cars', (route) => route.fulfill({ contentType: 'application/json', status: 200, body: JSON.stringify(['electric', 'gas']) }));
     const [result, response] = await Promise.all([
@@ -436,7 +436,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(response.headers['access-control-allow-origin']).toBe(PREFIX);
   });
 
-  test('should allow null origin for about:blank', async ({ browser }) => {
+  test('should allow null origin for about:blank', async ({ context: { browser } }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
     await browser.goto('about:blank');
     await browser.route('**/something', (route) => route.fulfill({ contentType: 'text/plain', status: 200, body: 'done' }));
@@ -451,7 +451,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(response.headers['access-control-allow-origin']).toBe('null');
   });
 
-  test('should respect cors overrides', async ({ browser }) => {
+  test('should respect cors overrides', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/something', (route) => route.fulfill({
       contentType: 'text/plain',
@@ -466,7 +466,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect((error as Error).message).toContain('Failed to fetch');
   });
 
-  test('should not auto-intercept non-preflight OPTIONS without network interception', async ({ browser }) => {
+  test('should not auto-intercept non-preflight OPTIONS without network interception', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const key = `options-${Date.now()}-${Math.random()}`;
     const [text1, text2] = await browser.evaluate<string[], string>(`async (url) => {
@@ -481,7 +481,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(await browser.evaluate('(key) => fetch(`/options-log?key=${key}`).then((response) => response.json())', key)).toEqual(['OPTIONS:/options', 'OPTIONS:/options', 'GET:/options']);
   });
 
-  test('should not auto-intercept non-preflight OPTIONS with network interception', async ({ browser }) => {
+  test('should not auto-intercept non-preflight OPTIONS with network interception', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const key = `options-${Date.now()}-${Math.random()}`;
     await browser.route('**/options?*', (route) => route.continue());
@@ -498,7 +498,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(requests).toEqual(['OPTIONS:/options', 'GET:/options']);
   });
 
-  test('should support cors with POST', async ({ browser }) => {
+  test('should support cors with POST', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/cars', (route) => route.fulfill({
       contentType: 'application/json',
@@ -518,7 +518,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(resp).toEqual(['electric', 'gas']);
   });
 
-  test('should support cors with credentials', async ({ browser }) => {
+  test('should support cors with credentials', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/cars', (route) => route.fulfill({
       contentType: 'application/json',
@@ -539,7 +539,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(resp).toEqual(['electric', 'gas']);
   });
 
-  test('should not abort preflighted cross-origin redirect when a route is registered', async ({ browser }) => {
+  test('should not abort preflighted cross-origin redirect when a route is registered', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/never-matches', (route) => route.continue());
     const result = await browser.evaluate<string, string>(`async (url) => {
@@ -550,7 +550,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(result).toBe('200 GET 1.2.3');
   });
 
-  test('should reject cors with disallowed credentials', async ({ browser }) => {
+  test('should reject cors with disallowed credentials', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/cars', (route) => route.fulfill({
       contentType: 'application/json',
@@ -571,7 +571,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(error).toBeTruthy();
   });
 
-  test('should support cors for different methods', async ({ browser }) => {
+  test('should support cors for different methods', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/cars', (route) => route.fulfill({
       contentType: 'application/json',
@@ -596,7 +596,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect(remove).toEqual(['DELETE', 'electric', 'gas']);
   });
 
-  test('should contain raw request header', async ({ browser }) => {
+  test('should contain raw request header', async ({ context: { browser } }) => {
     let headers: Readonly<Record<string, string>> | undefined;
     await browser.route('**/*', async (route) => {
       headers = route.request.headers;
@@ -607,7 +607,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   for (const method of ['fulfill', 'continue', 'fallback', 'abort'] as const) {
-    test(`route.${method} should throw if called twice`, async ({ browser }) => {
+    test(`route.${method} should throw if called twice`, async ({ context: { browser } }) => {
       const handled = deferred<Error>();
       await browser.route('**/*', async (route) => {
         const decide = (): Promise<void> => (method === 'fulfill' ? route.fulfill({}) : route[method]());
@@ -621,7 +621,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     });
   }
 
-  test('should intercept when postData is more than 1MB', async ({ browser }) => {
+  test('should intercept when postData is more than 1MB', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const intercepted = deferred<string | undefined>();
     const POST_BODY = '0'.repeat(2 * 1024 * 1024);

@@ -9,28 +9,51 @@ import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { contentsUnder } from '../helpers/run-project.ts';
 import { installFakeLoopModel } from '../helpers/fake-loop-model.ts';
 import { registerProviderKey } from '@e2e-dev/core/lib/run/secrecy';
-import { credentials, ENGINES, gate, hostHarness, openHost, provisioned, sdkModule, secrets, type GadgetFixtures } from '../helpers/open-host.ts';
+import { credentials, ENGINES, gate, hostHarness, openHost, sdkModule, secrets, type GadgetFixtures } from '../helpers/open-host.ts';
 
 describe('openHost: redaction', { timeout: 60_000 }, () => {
   const { host, config, dir } = hostHarness();
 
-  it('redacts provider-valued session opening errors before an external runner can report them', async () => {
-    const plaintext = 'opening-provider-secret-19JX';
-    const token = secrets.get('openingToken');
+  it('redacts session opening errors before an external runner can report them', async () => {
+    const plaintext = 'opening-static-secret-19JX';
     const fake = createFakeEngine({
-      secrets: [token],
-      onStartAttempt: async (context) => {
-        const value = await context.resolveSecret(token);
-        throw new Error(`start failed with ${value}`, { cause: new Error(`nested cause ${value}`) });
+      onOpen: () => {
+        throw new Error(`start failed with ${plaintext}`, { cause: new Error(`nested cause ${plaintext}`) });
       },
     });
-    const opened = await host(fake.engine, { config: config(fake.engine, { secrets: { openingToken: () => plaintext } }) });
+    const opened = await host(fake.engine, { config: config(fake.engine, { secrets: { openingToken: plaintext } }) });
     const error: unknown = await opened.openSession({ name: 'failed launch' }).catch((cause: unknown) => cause);
     expect(error).toMatchObject({ category: 'infrastructure', code: 'ENGINE_FAILURE' });
     expect(inspect(error, { depth: 10 })).not.toContain(plaintext);
     expect(JSON.stringify(error)).not.toContain(plaintext);
     expect((error as Error).cause).toBeUndefined();
-    expect(fake.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 0 });
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 0 });
+  });
+
+  it('redacts a provider-valued basicAuth password an opening error quotes before an external runner can report them', async () => {
+    const plaintext = 'opening-provider-secret-27KQ';
+    const encoded = Buffer.from(`ada:${plaintext}`).toString('base64');
+    const fake = createFakeEngine({
+      onOpen: ({ basicAuth }) => {
+        const header = Buffer.from(`${basicAuth?.username}:${basicAuth?.password}`).toString('base64');
+        throw new Error(`start failed with ${basicAuth?.password} (${header})`, { cause: new Error(`nested cause ${basicAuth?.password}`) });
+      },
+    });
+    const opened = await host(fake.engine, {
+      config: {
+        targets: [{ name: 'kiosk', engine: fake.engine, app: { ...FAKE_APP, basicAuth: { username: 'ada', password: secrets.get('openingToken') } } }],
+        secrets: { openingToken: () => plaintext },
+      },
+    });
+    const error: unknown = await opened.openSession({ name: 'failed launch' }).catch((cause: unknown) => cause);
+    expect(fake.opens[0]?.basicAuth).toEqual({ username: 'ada', password: plaintext });
+    expect(error).toMatchObject({ category: 'infrastructure', code: 'ENGINE_FAILURE' });
+    for (const text of [inspect(error, { depth: 10 }), JSON.stringify(error)]) {
+      expect(text).not.toContain(plaintext);
+      expect(text).not.toContain(encoded);
+    }
+    expect((error as Error).cause).toBeUndefined();
+    expect(fake.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 0 });
   });
 
   it('throws an agent step\'s provider failure redacted and without its raw cause', async () => {
@@ -52,34 +75,36 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
 
   it('redacts static secrets from host initialization errors', async () => {
     const plaintext = 'host-init-secret-81XX';
-    const fake = createFakeEngine({ onInit: () => { throw new Error(`init failed ${plaintext}`); } });
+    const fake = createFakeEngine({ onStart: () => { throw new Error(`init failed ${plaintext}`); } });
     const error: unknown = await openHost({ cwd: dir(), env: {}, config: config(fake.engine, { secrets: { initToken: plaintext } }) }).catch((cause: unknown) => cause);
     expect(error).toMatchObject({ category: 'infrastructure', code: 'ENGINE_FAILURE' });
     expect(inspect(error, { depth: 10 })).not.toContain(plaintext);
-    expect(fake.stats().disposes).toBe(1);
+    // A start that threw returned no worker to dispose.
+    expect(fake.events).toEqual(['start']);
   });
 
-  it('redacts provider values resolved by an attempt from host finish failures and notices', async () => {
+  it('redacts provider values a session resolved from the failures and notices of releasing what prepare provisioned', async () => {
     const plaintext = 'provider-finish-secret-8Zq-22';
-    const handle = secrets.get('finishToken');
-    let resolved = '';
     let finishes = 0;
     const notices: string[] = [];
-    const fake = createFakeEngine({ secrets: [handle], onStartAttempt: async (context) => {
-      resolved = await context.resolveSecret(handle);
-    } });
-    const pool = provisioned(fake);
-    const engine: EngineHandle = { ...pool.engine, async finish(info) {
-      finishes += 1;
-      info.log(`releasing ${resolved}`);
-      throw new Error(`finish refused ${resolved}`);
+    const fake = createFakeEngine({ scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }] });
+    const engine: EngineHandle = { ...fake.engine, async prepare(options) {
+      return {
+        async dispose() {
+          finishes += 1;
+          options.onNotice(`releasing ${plaintext}`);
+          throw new Error(`finish refused ${plaintext}`);
+        },
+      };
     } };
     const opened = await host(engine, {
       config: config(engine, { secrets: { finishToken: () => plaintext } }),
       onNotice: (_target, message) => notices.push(message),
     });
-    const session = await opened.openSession({ name: 'resolved during launch' });
-    expect(resolved).toBe(plaintext);
+    const session = await opened.openSession({ name: 'resolved during the session' });
+    await session.fixtures.app.open();
+    await session.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('finishToken'));
+    expect(fake.callsOf(0, 'perform')).toContainEqual(expect.objectContaining({ action: expect.objectContaining({ value: plaintext }) }));
     expect(await session.close()).toEqual([]);
     const failures = await opened.close();
     expect(failures).toHaveLength(1);
@@ -102,15 +127,15 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
   it.each(['short', '180-character'] as const)('never puts a %s provider-valued session name in paths or a clipped trace title', async (length) => {
     const plaintext = length === 'short' ? 'provider-path-secret-5Jx-12' : 'ProviderTitleSecret-'.repeat(10).slice(0, 180);
     if (length === '180-character') expect(plaintext).toHaveLength(180);
-    const handle = secrets.get('titleToken');
-    const resolved: string[] = [];
-    const fake = createFakeEngine({ secrets: [handle], onStartAttempt: async (context) => {
-      resolved.push(await context.resolveSecret(handle));
-    } });
+    const fake = createFakeEngine({ scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }] });
     const opened = await host(fake.engine, { config: config(fake.engine, { secrets: { titleToken: () => plaintext } }) });
     const directories: string[] = [];
     for (let index = 0; index < 2; index += 1) {
       const session = await opened.openSession({ name: `${plaintext} readable suffix` });
+      // The session resolves the provider value before its trace is written.
+      await session.fixtures.app.open();
+      await session.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('titleToken'));
+      expect(fake.callsOf(index, 'perform').at(-1)?.action).toMatchObject({ value: plaintext });
       const segment = path.relative(path.join(dir(), '.e2e', 'results', 'host'), session.artifactsDir);
       expect(segment.split(path.sep)).toHaveLength(1);
       expect(segment).toMatch(/^host-session-[a-f0-9]+$/);
@@ -124,7 +149,6 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
       expect(trace).not.toContain(plaintext.slice(0, 18));
       directories.push(session.artifactsDir);
     }
-    expect(resolved).toEqual([plaintext, plaintext]);
     expect(directories[0]).not.toBe(directories[1]);
     for (const [file, content] of contentsUnder(path.join(dir(), '.e2e'))) {
       expect(file.toLowerCase()).not.toContain(plaintext.slice(0, 18).toLowerCase());
@@ -134,15 +158,12 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
 
   it.each(['before A opens', 'while A is live'] as const)('keeps A credentials, secrets and deferred purpose when B is constructed %s', async (timing) => {
     const deferredPassword = secrets.get('purposeProbe.password');
-    const token = secrets.get('onlyA');
     const first = createFakeEngine({
       scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }],
-      secrets: [token],
-      onStartAttempt: async (context) => {
+      onOpen: () => {
         expect(credentials.user('registryAccount').username).toBe('account-A');
         expect(secrets.get('onlyA').name).toBe('onlyA');
         expect(deferredPassword.purpose).toBe('password');
-        expect(await context.resolveSecret(token)).toBe('registry-token-A-91');
       },
     });
     const second = createFakeEngine();
@@ -167,7 +188,7 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
     expect(() => secrets.get('onlyB')).toThrow(expect.objectContaining({ code: 'SECRET_UNAVAILABLE' }));
     await sessionA.fixtures.app.open();
     await sessionA.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('onlyA'));
-    expect(first.callsOf(sessionA.attemptId, 'perform')).toContainEqual(expect.objectContaining({
+    expect(first.callsOf(0, 'perform')).toContainEqual(expect.objectContaining({
       action: expect.objectContaining({ kind: 'fill', value: 'registry-token-A-91' }),
     }));
     expect(await sessionA.close()).toEqual([]);
@@ -193,10 +214,7 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
     const entered = gate();
     const proceed = gate();
     const shared: Record<string, unknown> = { entered, proceed };
-    const second = createFakeEngine({ onStartAttempt: async (context) => {
-      const token = shared.token as Parameters<typeof context.resolveSecret>[0];
-      expect(await context.resolveSecret(token)).toBe('file-registry-value-B');
-    } });
+    const second = createFakeEngine({ scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }] });
     shared.two = second.engine;
     (globalThis as Record<string, unknown>)[ENGINES] = shared;
     const filename = path.join(dir(), 'registry-config.mts');
@@ -205,10 +223,9 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
       shared.token = secrets.get('onlyB');
       shared.entered.resolve();
       await shared.proceed.promise;
-      const reference = secrets.get('onlyB');
       export default {
         secrets: { onlyB: 'file-registry-value-B' },
-        targets: [{ name: 'kiosk', engine: { ...shared.two, secrets: [reference] }, app: ${JSON.stringify(FAKE_APP)} }]
+        targets: [{ name: 'kiosk', engine: shared.two, app: ${JSON.stringify(FAKE_APP)} }]
       };`);
     const opening = host(second.engine, { config: filename });
     try {
@@ -228,6 +245,10 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
     }
     const sessionB = await b.openSession({ name: 'B own file-config reference' });
     expect(secrets.get('onlyB').name).toBe('onlyB');
+    // The reference B's config took while it loaded resolves to B's value.
+    await sessionB.fixtures.app.open();
+    await sessionB.fixtures.screen.getByRole('textbox', 'Token').fill(shared.token as ReturnType<typeof secrets.get>);
+    expect(second.callsOf(0, 'perform').at(-1)?.action).toMatchObject({ value: 'file-registry-value-B' });
     expect(await sessionB.close()).toEqual([]);
   });
 });

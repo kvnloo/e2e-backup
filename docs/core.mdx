@@ -125,7 +125,7 @@ holds, whether that is another host or a worker of `e2e run`.
 - A host holds its device from the moment its app opens. A target that names
   only `appPath` opens no app at launch, so a second host launched before the
   first one opens its app can pick the same device. Call
-  `device.installApp()` and then `app.open()` on each host's session before
+  `context.device.installApp()` and then `app.open()` on each host's session before
   you launch the next one, or name each host's device in its `device` option.
 - A program that ends without closing a host it opened an app on
   (`process.exit()`, a kill) leaves its device held, and so does a host
@@ -178,7 +178,7 @@ Tap its `Open` button when it shows:
 ## Drive a desktop app
 
 Pass `desktop()` and a Mac or Windows app: `appPath` for a built `.app`
-bundle or `.exe`, or `bundleId` for an installed app. The session holds a `desktop` fixture
+bundle or `.exe`, or `bundleId` for an installed app. The session's `context.desktop` sits
 beside `screen` and `app`.
 
 ```ts title="sign-in.ts"
@@ -190,7 +190,7 @@ await using session = await myApp.newSession();
 await session.app.open();
 await session.screen.getByRole('textbox', 'Username').fill('ada');
 await session.screen.getByRole('button', 'Sign in').tap();
-const windows = await session.desktop.windows();
+const windows = await session.context.desktop.windows();
 console.log(await Promise.all(windows.map((window) => window.title())));
 ```
 
@@ -206,7 +206,7 @@ package; only the `e2e doctor` check on that page uses it.
 `headed: true` to `launch`. An app that opens no window in the background,
 like a document-based app, needs `headed: true` or
 `desktop({ physicalInput: true })`.
-[The desktop fixture](/desktop#the-desktop-fixture) covers windows and
+[`context.desktop`](/desktop#context-desktop) covers windows and
 keyboard input.
 
 ## Keep a signed-in state

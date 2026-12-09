@@ -48,7 +48,7 @@ export const electronIntake: Intake = {
         await loaded;
         page.documentChanged();
         devtools.documents = [];
-        const read = await readWindow(devtools, window, 'tree', { testIdAttribute: TEST_ID_ATTRIBUTE, open: [window] });
+        const read = await readWindow(devtools, window, 'tree', { testIdAttribute: TEST_ID_ATTRIBUTE });
         return { documents: devtools.documents, tree: read.root };
       },
       close: () => opened.close(),

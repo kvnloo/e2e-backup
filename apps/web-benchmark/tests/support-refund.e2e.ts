@@ -138,7 +138,7 @@ test.describe('support refund', () => {
     await expect(screen.getByTestId('success-message')).toBeHidden();
   });
 
-  test('traps still block success when storage is blocked', async ({ browser, screen }) => {
+  test('traps still block success when storage is blocked', async ({ context: { browser }, screen }) => {
     await browser.evaluate(() => {
       Storage.prototype.getItem = () => {
         throw new DOMException('Storage blocked', 'SecurityError');
@@ -158,7 +158,7 @@ test.describe('support refund', () => {
     await expect(screen.getByTestId('success-message')).toBeHidden();
   });
 
-  test('an action before the restore adds to the saved record', async ({ app, browser, screen }) => {
+  test('an action before the restore adds to the saved record', async ({ app, context: { browser }, screen }) => {
     await screen.getByRole('button', 'Issue refund').tap();
     await screen.getByLabel('Refund amount').fill('25');
     await screen.getByRole('button', 'Confirm refund').tap();
@@ -172,7 +172,7 @@ test.describe('support refund', () => {
     await expect(screen.getByTestId('success-message')).toBeHidden();
   });
 
-  test('the restore keeps an earlier action when storage is blocked', async ({ app, browser, screen }) => {
+  test('the restore keeps an earlier action when storage is blocked', async ({ app, context: { browser }, screen }) => {
     await browser.addInitScript(pressExportBeforeRestore, true);
     await app.open('/e/support-refund');
     await expect.poll(() => browser.evaluate(() => (window as { earlyPressDone?: boolean }).earlyPressDone === true)).toBe(true);

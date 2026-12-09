@@ -2,69 +2,79 @@
  * The client half of the engine protocol: `connectEngine` turns an engine
  * server into an ordinary engine handle, so the harness drives a server in
  * another process, on another machine, or in another language exactly as it
- * drives an engine in its own process. Nothing past this file knows the
- * difference.
+ * drives an engine in its own process.
  *
  * A handle opens three kinds of connection, mirroring where the harness
- * calls an engine: a `run` connection per target from `prepare` to
- * `finish`, in the runner; a `worker` connection from `init` to `dispose`,
- * in each worker; and a `doctor` connection per target for `e2e doctor`'s
- * one call. None shares state with another, exactly as a runner and its
- * child-process workers share none.
+ * calls an engine: a `run` connection per `prepare`, until its result is
+ * disposed; a `worker` connection per `start`, until the worker is disposed,
+ * which carries every handle the worker opens; and a `doctor` connection
+ * per `doctor` call. None shares state with another, exactly as a runner and
+ * its child-process workers share none.
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { InfrastructureError } from '../../internal/errors.ts';
 import { obj } from '../../internal/objects.ts';
 import { packageVersion } from '../../internal/package-version.ts';
-import { joinInside } from '../../internal/paths.ts';
+import { isStrictlyInside } from '../../internal/paths.ts';
 import { abortError, cancelledError, NEVER_ABORTS, withAbort, withinCleanupBudget } from '../../internal/time.ts';
-import { secretHandle } from '../../secrets.ts';
-import { EngineError } from '../contract.ts';
-import { defineEngine } from '../manifest.ts';
+import { EngineError, type EngineCall, type LocatorAction } from '../contract.ts';
+import { defineEngine, type EngineSpec } from '../manifest.ts';
 import { resolveExpression } from '../resolve.ts';
 import type {
-  Engine,
-  EngineAppInfo,
-  EngineAttemptContext,
-  EngineCleanupContext,
-  EngineDisposeContext,
+  EngineApp,
+  EngineDisposable,
+  EngineDisposeOptions,
   EngineDoctorCheck,
-  EngineDoctorInfo,
-  EngineFinishInfo,
+  EngineDoctorOptions,
+  EngineEvent,
   EngineHandle,
-  EngineInitInfo,
-  EnginePrepareInfo,
+  EngineOpenOptions,
+  EnginePrepareOptions,
   EnginePrepareResult,
-  EngineSession,
+  EngineSnapshot,
+  EngineStartOptions,
+  EngineStorageData,
+  EngineValidateOptions,
+  EngineValidateResult,
+  EngineAppDeclaration,
+  EngineWorker,
   LocatorExpression,
-  LocatorAction,
-  OperationContext,
+  SemanticNode,
   VideoSegment,
 } from '../index.ts';
-import type { JsonValue, Secret } from '../../types.ts';
+import type { JsonValue } from '../../types.ts';
 import { Connection, RpcError, RPC_ERRORS } from './connection.ts';
-import { checkManifest, describeEngine, manifestMismatch } from './manifest.ts';
+import { checkManifest, manifestMismatch } from './manifest.ts';
 import {
   ENGINE_PROTOCOL_VERSION,
+  LIFECYCLE_METHODS,
   METHODS,
+  NOTIFICATIONS,
+  decodeBytes,
   decodeError,
+  decodeEvent,
   decodeSnapshot,
+  decodeStorage,
   encodeAbortReason,
+  encodeApp,
   encodeError,
   encodeLocatorAction,
+  encodeStorage,
   type ConnectionRole,
   type EngineManifest,
   type EngineMethod,
   type InitializeParams,
   type InitializeResult,
   type OperationMethod,
-  type WireOperation,
+  type WireDispose,
+  type WireEvent,
   type WireSignal,
   type WireSnapshot,
 } from './protocol.ts';
-import { loopbackTransport, type EngineTransport, type TransportConnection } from './transport.ts';
+import type { EngineTransport, TransportConnection } from './transport.ts';
 
 /** Options of `connectEngine`. */
 export interface ConnectEngineOptions {
@@ -74,24 +84,12 @@ export interface ConnectEngineOptions {
    * from `initialize` must match it.
    */
   readonly manifest: EngineManifest;
-  /** How to reach the server: `spawnTransport`, `socketTransport`, or `loopbackTransport`. */
+  /** How to reach the server: `spawnTransport` or `socketTransport`; `loopbackTransport` serves an in-process engine for tests. */
   readonly transport: EngineTransport;
   /** Engine options the server receives in `initialize`, as JSON. */
   readonly initializationOptions?: JsonValue;
-  /** The `secrets.get()` handles the server may resolve; see `Engine.secrets`. */
-  readonly secrets?: readonly Secret[];
-  /**
-   * Fixtures this process contributes; see `Engine.fixtures`. They run on
-   * the client, beside the test, and reach the server through methods of
-   * their own.
-   */
-  readonly fixtures?: Engine['fixtures'];
-  /** What this process adds to `context` and each `screen`; see `Engine.members`. They run on the client, as fixtures do. */
-  readonly members?: Engine['members'];
-  /** A fresh handle of this engine for a second, isolated host; see `Engine.sibling`. Called on the client; a connection that names none cannot host a second context. */
-  readonly sibling?: Engine['sibling'];
-  /** Checks the target's app at config load, on the client; see `Engine.validateApp`. */
-  readonly validateApp?: Engine['validateApp'];
+  /** Checks the target's app at config load, on the client; see `Engine.validate`. */
+  readonly validate?: (app: EngineAppDeclaration, options: EngineValidateOptions) => EngineValidateResult | void;
   /**
    * Answers locators on the client for a server without `engine/locate`:
    * each `locate` observes and resolves the expression over the tree with
@@ -99,22 +97,17 @@ export interface ConnectEngineOptions {
    * produce a tree.
    */
   readonly resolveLocators?: boolean;
-  /**
-   * Session hooks this process answers instead of the server, such as a
-   * relaunch the host makes from outside a device. Each one wins over the
-   * server's method of the same name.
-   */
-  readonly session?: EngineSession;
 }
 
 /**
- * The result of `artifacts/screenshot`: the path a server wrote under the
- * attempt's artifact directory, or, for a server that cannot reach it (on a
- * device, on another machine), the image itself for the client to write.
+ * A handle opened on an engine server: the opaque id the server knows it
+ * by, and its teardown. Operations on it go over its worker's connection.
  */
-type ScreenshotResult = { readonly path: string } | { readonly data: string; readonly mediaType: 'image/png' };
+export interface RemoteHandle extends EngineDisposable {
+  readonly id: string;
+}
 
-/** Budget of the `shutdown` handshake when a connection closes outside a cleanup hook. */
+/** Budget of the `shutdown` handshake when a connection closes. */
 const DEFAULT_CLOSE_MS = 5000;
 
 /** How long a server's `doctor` may take to stop once its signal aborted, before its connection closes. */
@@ -125,11 +118,12 @@ const CLIENT_VERSION = packageVersion(import.meta.url, '../../../package.json', 
 
 /** What opening a connection needs from the hook that opens it. */
 interface OpenContext {
-  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly role: ConnectionRole;
   readonly cwd: string;
+  readonly app: EngineApp;
   readonly signal: AbortSignal;
-  readonly app: EngineAppInfo;
-  readonly log: (line: string) => void;
+  /** Where the server's `engine/notice` lines go: the opening hook's `onNotice`. */
+  readonly onNotice: (line: string) => void;
 }
 
 /** One open connection and the state that lives exactly as long as it. */
@@ -137,6 +131,27 @@ interface Link {
   readonly connection: Connection;
   readonly transport: TransportConnection;
   readonly signals: SignalEncoder;
+  readonly onNotice: (line: string) => void;
+}
+
+/** A started worker on the client: its connection, its staging directory, and the handles open on it. */
+interface WorkerState {
+  readonly link: Link;
+  readonly id: string;
+  /** The staging directory's real path, which every file the server reports must be strictly inside. */
+  readonly stagingDir: string;
+  readonly handles: Map<string, HandleState>;
+  nextHandle: number;
+  disposed: boolean;
+}
+
+/** An open handle on the client: where its notifications go, delivered one at a time in order. */
+interface HandleState {
+  readonly worker: WorkerState;
+  readonly onEvent: ((event: EngineEvent) => void) | undefined;
+  readonly onError: ((error: unknown) => void) | undefined;
+  queue: Promise<void>;
+  disposed: boolean;
 }
 
 /**
@@ -145,179 +160,116 @@ interface Link {
  * and checked by `defineEngine`, so a manifest is held to every rule an
  * engine in this process is.
  */
-export function connectEngine(options: ConnectEngineOptions): EngineHandle {
-  const handle = defineEngine(new EngineClient(checkManifest(options.manifest), options).engine());
-  clients.add(handle);
-  return handle;
-}
-
-declare const engineClientBrand: unique symbol;
-
-/** An engine handle the harness drives over the protocol: one `connectEngine` made. The harness holds no other kind. */
-export type EngineClientHandle = EngineHandle & { readonly [engineClientBrand]: true };
-
-/** Handles `connectEngine` made, which already speak the protocol. */
-const clients = new WeakSet<EngineHandle>();
-
-function isEngineClient(engine: EngineHandle): engine is EngineClientHandle {
-  return clients.has(engine);
-}
-
-/** The client each in-process engine is served through, so every config load gets the same one. */
-const loopbacks = new WeakMap<EngineHandle, EngineClientHandle>();
-
-/**
- * The engine as the harness drives it: over the protocol. A `connectEngine`
- * handle already is; an engine in this process is served over
- * `loopbackTransport`, so every call crosses the wire format a remote engine
- * would receive. Fixtures, the app check, and the declared secrets stay the
- * engine's own: they belong to the client half of any engine. One engine
- * always gets the same client, so a handle two targets or two config loads
- * share stays one instance.
- */
-export function protocolEngine(engine: EngineHandle): EngineClientHandle {
-  if (isEngineClient(engine)) return engine;
-  let client = loopbacks.get(engine);
-  if (client === undefined) {
-    const connected = connectEngine(
-      obj({
-        manifest: describeEngine(engine),
-        transport: loopbackTransport(engine),
-        secrets: engine.secrets,
-        fixtures: engine.fixtures,
-        members: engine.members,
-        sibling: engine.sibling,
-        validateApp: engine.validateApp,
-      }),
-    );
-    if (!isEngineClient(connected)) throw new Error('connectEngine returned a handle it did not make');
-    client = connected;
-    loopbacks.set(engine, client);
-  }
-  return client;
+export function connectEngine(options: ConnectEngineOptions): EngineHandle<RemoteHandle, JsonValue> {
+  return defineEngine(new EngineClient(checkManifest(options.manifest), options).spec());
 }
 
 /** The engine half of `connectEngine`: one server's connections, and the engine members that drive them. */
 class EngineClient {
   readonly #manifest: EngineManifest;
   readonly #options: ConnectEngineOptions;
-  readonly #secrets: ReadonlyMap<string, Secret>;
-  /** One run connection per target: a handle two targets share is prepared and finished once for each. */
-  readonly #runs = new Map<string, Promise<Link>>();
-  /**
-   * Worker connections, oldest first. A handle one process shares (an MCP
-   * session closing while the next opens) runs `init` again before the
-   * previous `dispose`: calls go to the newest, `dispose` ends the oldest.
-   */
-  readonly #workers: Promise<Link>[] = [];
-  #attempt: EngineAttemptContext | undefined;
-  /** Attempts whose `endAttempt` has begun: a screenshot's bytes no longer land in them, though callbacks still reach them until it settles. */
-  readonly #ending = new WeakSet<EngineAttemptContext>();
-  #screenshots = 0;
+  readonly #handles = new WeakMap<RemoteHandle, HandleState>();
 
   constructor(manifest: EngineManifest, options: ConnectEngineOptions) {
     this.#manifest = manifest;
     this.#options = options;
-    this.#secrets = new Map((options.secrets ?? []).map((secret) => [secret.name, secret]));
   }
 
   /** The engine the manifest describes, each declared method one member; `defineEngine` checks it. */
-  engine(): Engine {
+  spec(): EngineSpec<RemoteHandle, JsonValue, string, {}> {
     const manifest = this.#manifest;
     const has = (method: EngineMethod): boolean => manifest.methods.includes(method);
     const members: Record<string, unknown> = {};
     for (const method of manifest.methods) {
       const spec = METHODS[method];
-      if (spec.kind === 'operation') setMember(members, spec.member, (...args: unknown[]) => this.#operate(method, spec, args));
+      if (spec.kind === 'operation') {
+        setMember(members, spec.member, (handle: RemoteHandle, ...args: unknown[]) => this.#operate(method, spec, handle, args));
+      }
     }
     if (members['locate'] === undefined && this.#options.resolveLocators === true && members['observe'] !== undefined) {
-      const observe = members['observe'] as NonNullable<Engine['observe']>;
-      members['locate'] = async (expression: LocatorExpression, operation: OperationContext) =>
-        resolveExpression(expression, (await observe(operation)).root.children ?? []);
+      const observe = members['observe'] as (handle: RemoteHandle, options: object, call: EngineCall) => Promise<EngineSnapshot>;
+      members['locate'] = async (handle: RemoteHandle, expression: LocatorExpression, call: EngineCall): Promise<readonly SemanticNode[]> =>
+        resolveExpression(expression, (await observe(handle, {}, call)).root.children ?? []);
     }
-    if (this.#options.session !== undefined) {
-      members['session'] = { ...(members['session'] as EngineSession | undefined), ...this.#options.session };
-    }
-    const runs = has('lifecycle/prepare') || has('lifecycle/finish');
-    const engine: Engine = {
+    return {
       ...obj({
         name: manifest.name,
         version: manifest.version,
         spiVersion: manifest.spiVersion,
         platform: manifest.platform,
-        workers: manifest.workers,
         actions: manifest.actions,
         pointerActions: manifest.pointerActions,
-        tapModifiers: manifest.tapModifiers,
-        selectsDevice: manifest.selectsDevice,
-        grantsAllPermissions: manifest.grantsAllPermissions,
-        launchArgumentValues: manifest.launchArgumentValues,
-        fileApps: manifest.fileApps,
-        fullPageScreenshots: manifest.fullPageScreenshots,
-        isolation: manifest.isolation,
-        secrets: this.#options.secrets,
-        fixtures: this.#options.fixtures,
-        members: this.#options.members,
-        sibling: this.#options.sibling,
-        validateApp: this.#options.validateApp,
-        prepare: runs ? (info: EnginePrepareInfo) => this.#prepare(info) : undefined,
-        finish: runs ? (info: EngineFinishInfo) => this.#finish(info) : undefined,
-        doctor: has('lifecycle/doctor') ? (info: EngineDoctorInfo) => this.#doctor(info) : undefined,
-        settleAttempt: has('lifecycle/settleAttempt')
-          ? (context: EngineCleanupContext) => this.#forward('lifecycle/settleAttempt', context)
-          : undefined,
+        validate: this.#options.validate,
+        prepare: has('lifecycle/prepare') ? (options: EnginePrepareOptions) => this.#prepare(options) : undefined,
+        doctor: has('lifecycle/doctor') ? (options: EngineDoctorOptions) => this.#doctor(options) : undefined,
       }),
-      ...members,
-      init: (info) => this.#init(info),
-      startAttempt: (context) => this.#startAttempt(context),
-      endAttempt: (context) => this.#endAttempt(context),
-      dispose: (context) => this.#dispose(context),
+      ...(members as Partial<EngineSpec<RemoteHandle, JsonValue, string, {}>>),
+      start: (options: EngineStartOptions<JsonValue>) => this.#start(options),
     };
-    return engine;
   }
 
-  /** Sends one operation method over the worker connection: its arguments by name, its result decoded. */
-  async #operate(method: EngineMethod, spec: OperationMethod, args: readonly unknown[]): Promise<unknown> {
-    const link = await this.#workerLink();
-    const params: Record<string, unknown> = {};
+  /** Sends one operation over the handle's worker connection: the handle, its arguments by name, the call last; its result decoded. */
+  async #operate(method: EngineMethod, spec: OperationMethod, handle: RemoteHandle, args: readonly unknown[]): Promise<unknown> {
+    const state = this.#handles.get(handle);
+    if (state === undefined || state.disposed) {
+      throw new EngineError('INVALID_STATE', `engine "${this.#manifest.name}" has no open handle ${JSON.stringify(handle?.id)}`, { retryable: false });
+    }
+    const { link } = state.worker;
+    const call = args[spec.args.length] as EngineCall;
+    const scoped = link.signals.scoped(call.signal);
+    const params: Record<string, unknown> = { handle: handle.id };
     spec.args.forEach((name, index) => {
-      if (name === 'operation') params[name] = encodeOperation(link, args[index] as OperationContext);
-      else if (name === 'action' && spec.member === 'perform') params[name] = encodeLocatorAction(args[index] as LocatorAction);
+      if (name === 'action' && spec.member === 'perform') params[name] = encodeLocatorAction(args[index] as LocatorAction);
+      else if (name === 'storage') params[name] = encodeStorage(args[index] as EngineStorageData);
       else params[name] = args[index];
     });
-    // The attempt that asked, before the server answers: a late answer must not land in the next one.
-    const attempt = this.#attempt;
-    const result = await this.#call(link, method, params);
-    if (spec.result === 'snapshot') return decodeSnapshot(result as WireSnapshot);
-    if (spec.result === 'screenshot') return this.#screenshot(attempt, result as ScreenshotResult, params['label'] as string | undefined);
-    if (spec.result === 'video') return decodeVideos(attempt, result);
-    return result ?? undefined;
-  }
-
-  async #prepare(info: EnginePrepareInfo): Promise<void | EnginePrepareResult> {
-    const { signal, log, ...rest } = info;
-    const pending = this.#open('run', { env: info.env, cwd: info.projectRoot, signal, app: info.app, log });
-    this.#runs.set(info.targetName, pending);
-    const link = await pending;
-    if (!this.#manifest.methods.includes('lifecycle/prepare')) return;
-    const result = await this.#call(link, 'lifecycle/prepare', { ...rest, signal: link.signals.encode(signal) });
-    return (result ?? undefined) as EnginePrepareResult | undefined;
-  }
-
-  async #finish(info: EngineFinishInfo): Promise<void> {
-    const pending = this.#runs.get(info.targetName);
-    this.#runs.delete(info.targetName);
-    const link = await pending?.catch(() => undefined);
-    if (link === undefined) return;
-    const deadline = Date.now() + info.timeoutMs;
+    params['call'] = obj({ signal: scoped.wire, timeoutMs: call.timeoutMs, origin: call.origin, screenId: call.screenId });
+    let result: unknown;
     try {
-      if (this.#manifest.methods.includes('lifecycle/finish')) {
-        const { signal, log: _log, ...rest } = info;
-        await this.#cleanupCall(link, 'lifecycle/finish', { ...rest, signal: link.signals.encode(signal) }, info);
-      }
+      result = await this.#call(link, method, params);
     } finally {
-      await this.#close(link, deadline - Date.now());
+      scoped.release();
+      // The server sent every event and failure before its answer, a failed flush's included; the runner reads the verdict once they are delivered.
+      if (spec.member === 'flush') await drained(state);
     }
+    switch (spec.result) {
+      case 'snapshot':
+        return decodeSnapshot(result as WireSnapshot);
+      case 'bytes':
+        return decodeScreenshot(result);
+      case 'storage':
+        return decodeStorage(result);
+      case 'video':
+        return decodeVideos(state.worker.stagingDir, result);
+      default:
+        return result ?? undefined;
+    }
+  }
+
+  /** Opens the `run` connection and prepares on it; disposing the result ends the connection. */
+  async #prepare(options: EnginePrepareOptions): Promise<EnginePrepareResult<JsonValue>> {
+    const { signal, onNotice, app, ...rest } = options;
+    const link = await this.#open({ role: 'run', cwd: options.projectRoot, app, signal, onNotice });
+    let answer: { readonly prepared: string; readonly workers?: readonly JsonValue[] };
+    try {
+      answer = (await this.#call(link, 'lifecycle/prepare', { ...rest, app: encodeApp(app), signal: link.signals.encode(signal) })) as typeof answer;
+    } catch (cause) {
+      await this.#close(link, DEFAULT_CLOSE_MS);
+      throw cause;
+    }
+    let disposed = false;
+    return obj({
+      workers: answer.workers,
+      dispose: async (dispose: EngineDisposeOptions) => {
+        if (disposed) return;
+        disposed = true;
+        try {
+          await this.#bounded(link, LIFECYCLE_METHODS.prepareDispose, { prepared: answer.prepared, ...this.#wireDispose(link, dispose) }, dispose.signal);
+        } finally {
+          await this.#close(link, DEFAULT_CLOSE_MS);
+        }
+      },
+    });
   }
 
   /**
@@ -325,11 +277,11 @@ class EngineClient {
    * `e2e doctor` starts no run. At the signal the server is told to stop and
    * gets `DOCTOR_ABORT_GRACE_MS` to answer before the connection closes.
    */
-  async #doctor(info: EngineDoctorInfo): Promise<readonly EngineDoctorCheck[]> {
-    const { signal, log, ...rest } = info;
+  async #doctor(options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]> {
+    const { signal, onNotice, app, ...rest } = options;
     if (signal.aborted) throw abortError(signal, cancelledError);
-    const link = await this.#open('doctor', { env: info.env, cwd: info.projectRoot, signal, app: info.app, log });
-    const call = this.#call(link, 'lifecycle/doctor', { ...rest, signal: link.signals.encode(signal) });
+    const link = await this.#open({ role: 'doctor', cwd: options.projectRoot, app, signal, onNotice });
+    const call = this.#call(link, 'lifecycle/doctor', { ...rest, app: encodeApp(app), signal: link.signals.encode(signal) });
     try {
       return (await withAbort(call, signal, cancelledError)) as readonly EngineDoctorCheck[];
     } catch (cause) {
@@ -340,146 +292,135 @@ class EngineClient {
     }
   }
 
-  async #init(info: EngineInitInfo): Promise<void> {
-    const { signal, log, ...rest } = info;
-    const pending = this.#open('worker', { env: info.env, cwd: info.projectRoot, signal, app: info.app, log });
-    this.#workers.push(pending);
-    const link = await pending;
-    if (this.#manifest.methods.includes('lifecycle/init')) {
-      await this.#call(link, 'lifecycle/init', { ...rest, signal: link.signals.encode(signal) });
-    }
-  }
-
-  /** Tracks the attempt, which the server's callbacks and a screenshot's bytes land in, and forwards it when the server answers. */
-  async #startAttempt(context: EngineAttemptContext): Promise<void> {
-    this.#attempt = context;
-    this.#ending.delete(context);
-    this.#screenshots = 0;
-    if (!this.#manifest.methods.includes('lifecycle/startAttempt')) return;
-    const link = await this.#workerLink();
-    await this.#call(link, 'lifecycle/startAttempt', {
-      attemptId: context.attemptId,
-      artifactsDir: context.artifactsDir,
-      signal: link.signals.encode(context.signal),
-      screens: context.screen !== undefined,
-    });
-  }
-
-  async #endAttempt(context: EngineCleanupContext): Promise<void> {
-    // A hook that outlived its budget settles after the next attempt
-    // started: it retires only the attempt it ended.
-    const ending = this.#attempt;
-    // The runner may stop waiting for a server that never answers; bytes it sends meanwhile have no attempt to land in.
-    if (ending !== undefined) this.#ending.add(ending);
+  /**
+   * Starts a worker on a `worker` connection of its own, with a fresh
+   * staging directory the server writes videos and downloads into. The
+   * directory is removed when the worker is disposed, or when the start fails.
+   */
+  async #start(options: EngineStartOptions<JsonValue>): Promise<EngineWorker<RemoteHandle>> {
+    const { signal, onNotice, app, ...rest } = options;
+    const stagingDir = await realpath(await mkdtemp(path.join(tmpdir(), 'e2e-engine-')));
+    let link: Link | undefined;
+    let state: WorkerState | undefined;
     try {
-      if (this.#manifest.methods.includes('lifecycle/endAttempt')) await this.#forward('lifecycle/endAttempt', context);
-    } finally {
-      if (this.#attempt === ending) this.#attempt = undefined;
+      const handles = new Map<string, HandleState>();
+      link = await this.#open({ role: 'worker', cwd: options.projectRoot, app, signal, onNotice }, handles);
+      const answer = (await this.#call(link, LIFECYCLE_METHODS.start, { ...rest, app: encodeApp(app), signal: link.signals.encode(signal), stagingDir })) as {
+        readonly worker: string;
+      };
+      state = { link, id: answer.worker, stagingDir, handles, nextHandle: 1, disposed: false };
+    } catch (cause) {
+      if (link !== undefined) await this.#close(link, DEFAULT_CLOSE_MS);
+      await rm(stagingDir, { recursive: true, force: true });
+      throw cause;
     }
+    const worker = state;
+    return {
+      open: (open) => this.#openHandle(worker, open),
+      dispose: (dispose) => this.#disposeWorker(worker, dispose),
+    };
   }
 
   /**
-   * Ends the oldest worker connection. A worker that never called `init`
-   * has no connection, and a fresh connection's engine has nothing to
-   * release, so the server gets no `lifecycle/dispose` for it.
+   * Opens a handle under an id the client mints, registered before the
+   * request goes out: the server may report events while it opens.
    */
-  async #dispose(context: EngineDisposeContext): Promise<void> {
-    const pending = this.#workers.shift();
-    if (this.#workers.length === 0) this.#attempt = undefined;
-    const link = await pending?.catch(() => undefined);
-    if (link === undefined) return;
-    const deadline = Date.now() + context.timeoutMs;
+  async #openHandle(worker: WorkerState, options: EngineOpenOptions): Promise<RemoteHandle> {
+    if (worker.disposed) throw new EngineError('INVALID_STATE', `engine "${this.#manifest.name}" worker is disposed`, { retryable: false });
+    const id = `h${String(worker.nextHandle)}`;
+    worker.nextHandle += 1;
+    const state: HandleState = { worker, onEvent: options.onEvent, onError: options.onError, queue: Promise.resolve(), disposed: false };
+    worker.handles.set(id, state);
+    const opening = this.#call(worker.link, LIFECYCLE_METHODS.open, obj({
+      worker: worker.id,
+      handle: id,
+      basicAuth: options.basicAuth,
+      traced: options.traced === true ? true : undefined,
+      signal: worker.link.signals.encode(options.signal),
+    }));
     try {
-      if (this.#manifest.methods.includes('lifecycle/dispose')) {
-        const params = {
-          signal: link.signals.encode(context.signal),
-          timeoutMs: context.timeoutMs,
-          ...(context.reuseSignal === undefined ? {} : { reuseSignal: link.signals.encode(context.reuseSignal) }),
-        };
-        await this.#cleanupCall(link, 'lifecycle/dispose', params, context);
-      }
+      // Bounded by its own signal: a server that ignores the abort must not hold the attempt.
+      await withAbort(opening, options.signal, cancelledError);
+    } catch (cause) {
+      state.disposed = true;
+      worker.handles.delete(id);
+      // A server that still finishes the open has a handle no one will dispose: dispose it when it answers.
+      void opening.then(
+        () => (worker.disposed ? undefined : this.#bounded(worker.link, LIFECYCLE_METHODS.handleDispose, { handle: id, ...this.#wireDispose(worker.link, { signal: AbortSignal.timeout(DEFAULT_CLOSE_MS) }) }, AbortSignal.timeout(DEFAULT_CLOSE_MS))),
+        () => undefined,
+      ).catch(() => undefined);
+      throw cause;
+    }
+    const handle: RemoteHandle = {
+      id,
+      dispose: async (dispose) => {
+        if (state.disposed) return;
+        state.disposed = true;
+        worker.handles.delete(id);
+        if (worker.disposed) return;
+        await this.#bounded(worker.link, LIFECYCLE_METHODS.handleDispose, { handle: id, ...this.#wireDispose(worker.link, dispose) }, dispose.signal);
+      },
+    };
+    this.#handles.set(handle, state);
+    return handle;
+  }
+
+  /** Disposes a worker on the server, ends its connection, and removes its staging directory. */
+  async #disposeWorker(worker: WorkerState, options: EngineDisposeOptions): Promise<void> {
+    if (worker.disposed) return;
+    worker.disposed = true;
+    for (const handle of worker.handles.values()) handle.disposed = true;
+    worker.handles.clear();
+    try {
+      await this.#bounded(worker.link, LIFECYCLE_METHODS.workerDispose, { worker: worker.id, ...this.#wireDispose(worker.link, options) }, options.signal);
     } finally {
-      await this.#close(link, Math.min(DEFAULT_CLOSE_MS, deadline - Date.now()));
+      await this.#close(worker.link, DEFAULT_CLOSE_MS);
+      await rm(worker.stagingDir, { recursive: true, force: true });
     }
   }
 
-  /** Sends a cleanup hook over the worker connection. */
-  async #forward(method: 'lifecycle/settleAttempt' | 'lifecycle/endAttempt', context: EngineCleanupContext): Promise<void> {
-    const link = await this.#workerLink();
-    await this.#call(link, method, { signal: link.signals.encode(context.signal), timeoutMs: context.timeoutMs });
+  #wireDispose(link: Link, options: EngineDisposeOptions): WireDispose {
+    return obj({ signal: link.signals.encode(options.signal), reuseSignal: options.reuseSignal === undefined ? undefined : link.signals.encode(options.reuseSignal) });
   }
 
   /**
-   * Sends a hook that ends a connection, bounded by its own signal and
-   * budget: a server that ignores both must not keep the connection, or its
-   * process, open past them.
+   * Sends a teardown bounded by its own signal: a server that ignores it
+   * must not keep the connection, or its process, open past it.
    */
-  async #cleanupCall(link: Link, method: 'lifecycle/finish' | 'lifecycle/dispose', params: object, context: { readonly signal: AbortSignal; readonly timeoutMs: number }): Promise<void> {
-    const bound = AbortSignal.any([context.signal, AbortSignal.timeout(Math.max(0, context.timeoutMs))]);
+  async #bounded(link: Link, method: string, params: object, signal: AbortSignal): Promise<void> {
     const timedOut = (): Error =>
-      new EngineError('OPERATION_TIMEOUT', `engine server ${this.#options.transport.label} did not answer ${method} within ${String(context.timeoutMs)}ms`, {
-        retryable: false,
-      });
-    await withAbort(this.#call(link, method, params), bound, timedOut);
+      new EngineError('OPERATION_TIMEOUT', `engine server ${this.#options.transport.label} did not answer ${method} before its signal aborted`, { retryable: false });
+    await withAbort(this.#call(link, method, params), signal, timedOut);
   }
 
   /**
-   * Where a screenshot landed: a path the server wrote, which must stay under
-   * the artifact directory of the attempt that asked for it, or the bytes it
-   * returned, written there by the client until that attempt starts ending.
+   * Opens a connection: the transport, then `initialize`, whose manifest
+   * must match the declared one. `handles` routes a worker connection's
+   * handle notifications; other connections carry none.
    */
-  async #screenshot(attempt: EngineAttemptContext | undefined, result: ScreenshotResult, label: string | undefined): Promise<string> {
-    if (typeof result !== 'object' || result === null || ('path' in result ? typeof result.path !== 'string' : typeof result.data !== 'string' || result.mediaType !== 'image/png')) {
-      throw new EngineError('ENGINE_FAILURE', 'engine server answered artifacts/screenshot with neither a path nor PNG data', { retryable: false });
-    }
-    if (attempt === undefined) throw new EngineError('INVALID_STATE', 'screenshot outside an attempt', { retryable: false });
-    if ('path' in result) {
-      if (joinInside(attempt.artifactsDir, result.path) === undefined) {
-        throw new EngineError('ENGINE_FAILURE', `engine server wrote a screenshot outside the attempt's artifact directory: ${JSON.stringify(result.path)}`, { retryable: false });
-      }
-      return result.path;
-    }
-    if (attempt !== this.#attempt || this.#ending.has(attempt)) throw new EngineError('INVALID_STATE', 'screenshot answered after its attempt ended', { retryable: false });
-    this.#screenshots += 1;
-    const name = (label ?? 'screenshot').replaceAll(/[^A-Za-z0-9._-]/g, '_').slice(0, 64) || 'screenshot';
-    const relative = path.join('screenshots', `${String(this.#screenshots).padStart(3, '0')}-${name}.png`);
-    await mkdir(path.join(attempt.artifactsDir, 'screenshots'), { recursive: true });
-    await writeFile(path.join(attempt.artifactsDir, relative), Buffer.from(result.data, 'base64'));
-    return relative;
-  }
-
-  #workerLink(): Promise<Link> {
-    const newest = this.#workers.at(-1);
-    if (newest === undefined) {
-      throw new EngineError('INVALID_STATE', `engine "${this.#manifest.name}" is not initialized: init opens its connection`, { retryable: false });
-    }
-    return newest;
-  }
-
-  /** Opens a connection: the transport, then `initialize`, whose manifest must match the declared one. */
-  async #open(role: ConnectionRole, context: OpenContext): Promise<Link> {
+  async #open(context: OpenContext, handles?: ReadonlyMap<string, HandleState>): Promise<Link> {
     const { transport } = this.#options;
     // The transport's signal covers opening only: the hook's own signal can
-    // abort long after (a worker's init signal aborts with the worker).
+    // abort long after (a worker's start signal aborts with the worker).
     const opening = new AbortController();
     const forward = (): void => opening.abort(context.signal.reason);
     if (context.signal.aborted) forward();
     else context.signal.addEventListener('abort', forward, { once: true });
     let streams: TransportConnection;
     try {
-      streams = await transport.open({ role, env: context.env, cwd: context.cwd, signal: opening.signal, app: context.app });
+      streams = await transport.open({ role: context.role, cwd: context.cwd, app: context.app, signal: opening.signal });
     } finally {
       context.signal.removeEventListener('abort', forward);
     }
     const signals = new SignalEncoder();
-    const connection = this.#connection(streams, context.log, () => signals.dispose());
+    const connection = this.#connection(streams, context.onNotice, handles, () => signals.dispose());
     signals.attach(connection);
-    const link: Link = { connection, transport: streams, signals };
+    const link: Link = { connection, transport: streams, signals, onNotice: context.onNotice };
     try {
       const params: InitializeParams = obj({
         protocolVersion: ENGINE_PROTOCOL_VERSION,
         clientInfo: { name: 'e2e', version: CLIENT_VERSION },
-        role,
+        role: context.role,
         initializationOptions: this.#options.initializationOptions,
       });
       const result = (await withAbort(this.#call(link, 'initialize', params), context.signal, cancelledError)) as InitializeResult;
@@ -505,61 +446,53 @@ class EngineClient {
     }
   }
 
-  /** A connection over `streams` that routes the server's callbacks to the live attempt and its log lines to `log`. */
-  #connection(streams: TransportConnection, log: (line: string) => void, onClose: () => void): Connection {
-    const attempt = (attemptId: string): EngineAttemptContext | undefined =>
-      this.#attempt?.attemptId === attemptId ? this.#attempt : undefined;
-    const requireAttempt = (attemptId: string): EngineAttemptContext => {
-      const live = attempt(attemptId);
-      if (live === undefined) throw new Error(`attempt ${attemptId} is not running`);
-      return live;
+  /** A connection over `streams` that sends notices to `onNotice` and each handle's events and failures to that handle. */
+  #connection(streams: TransportConnection, onNotice: (line: string) => void, handles: ReadonlyMap<string, HandleState> | undefined, onClose: () => void): Connection {
+    const label = this.#options.transport.label;
+    // A handle disposed, or one this connection never opened, gets nothing.
+    const live = (id: unknown): HandleState | undefined => {
+      const state = typeof id === 'string' ? handles?.get(id) : undefined;
+      return state === undefined || state.disposed ? undefined : state;
     };
-    // An undeclared name still reaches the harness, which refuses it with
-    // the message it gives an engine in its own process.
-    const secretNamed = (name: string): Secret => this.#secrets.get(name) ?? secretHandle({ name, purpose: 'generic-secret' });
-    // The server derives a secret's redacted forms itself, asked back while
-    // the value resolves, so the provider runs once.
-    const derive = async (derivation: number, plaintext: string): Promise<readonly string[]> => {
-      try {
-        const { values } = (await connection.request('attempt/deriveSecret', { derivation, plaintext })) as { values: string[] };
-        return values;
-      } catch (cause) {
-        throw cause instanceof RpcError ? decodeError(cause) : cause;
-      }
+    // In order, and never into a handle disposed while an earlier one was being checked.
+    const deliver = (state: HandleState, work: () => Promise<void> | void): void => {
+      state.queue = state.queue.then(async () => {
+        if (!state.disposed) await work();
+      }).catch((cause: unknown) => onNotice(`engine server ${label}: a handle callback failed: ${cause instanceof Error ? cause.message : String(cause)}`));
     };
-    const connection: Connection = new Connection(streams, {
+    return new Connection(streams, {
       encodeError,
       onClose,
       onNotificationError: (method, cause) =>
-        log(`engine server ${this.#options.transport.label} sent a malformed "${method}" notification: ${cause instanceof Error ? cause.message : String(cause)}`),
+        onNotice(`engine server ${label} sent a malformed "${method}" notification: ${cause instanceof Error ? cause.message : String(cause)}`),
       notifications: {
-        'engine/log': (params) => log((params as { line: string }).line),
-        'attempt/appLog': (params) => {
-          const { attemptId, entry } = params as { attemptId: string; entry: Parameters<EngineAttemptContext['appLog']>[0] };
-          attempt(attemptId)?.appLog(entry);
+        [NOTIFICATIONS.notice]: (params) => onNotice(String((params as { line: unknown }).line)),
+        [NOTIFICATIONS.event]: (params) => {
+          const { handle, event } = params as { handle: unknown; event: WireEvent };
+          const state = live(handle);
+          if (state?.onEvent === undefined) return;
+          const decoded = decodeEvent(event);
+          const onEvent = state.onEvent;
+          deliver(state, async () => {
+            if (decoded.type !== 'download') return onEvent(decoded);
+            const staged = await stagedFile(state.worker.stagingDir, decoded.path);
+            if (staged === undefined) {
+              onNotice(`engine server ${label} reported a download outside the worker's staging directory, dropped: ${JSON.stringify(decoded.path)}`);
+              return;
+            }
+            if (!state.disposed) onEvent({ ...decoded, path: staged });
+          });
         },
-        'attempt/navigation': (params) => {
-          const { attemptId, line } = params as { attemptId: string; line: string };
-          attempt(attemptId)?.navigation(line);
-        },
-        'attempt/environment': (params) => {
-          const { attemptId, facts } = params as { attemptId: string; facts: Record<string, string> };
-          attempt(attemptId)?.environment(facts);
-        },
-        'attempt/screen': (params) => {
-          const { attemptId, snapshot } = params as { attemptId: string; snapshot: WireSnapshot };
-          attempt(attemptId)?.screen?.(decodeSnapshot(snapshot));
-        },
-      },
-      requests: {
-        'attempt/resolveSecret': async (params) => {
-          const { attemptId, name, derivation } = params as { attemptId: string; name: string; derivation?: number };
-          const options = derivation === undefined ? undefined : { derived: (plaintext: string) => derive(derivation, plaintext) };
-          return { value: await requireAttempt(attemptId).resolveSecret(secretNamed(name), options) };
+        [NOTIFICATIONS.error]: (params) => {
+          const { handle, error } = params as { handle: unknown; error: Parameters<typeof decodeError>[0] };
+          const state = live(handle);
+          if (state?.onError === undefined) return;
+          const onError = state.onError;
+          const decoded = decodeError(error);
+          deliver(state, () => onError(decoded));
         },
       },
     });
-    return connection;
   }
 
   /** Ends a connection: `shutdown`, `exit`, then the transport, all within `timeoutMs`. */
@@ -596,7 +529,15 @@ class EngineClient {
   }
 }
 
-/** Sets a `member` path of `METHODS` on an engine being built: a top-level member, or a hook of a nested one. */
+/** Resolves once every event and failure queued for a handle so far, and any queued while waiting, has been delivered. */
+async function drained(state: HandleState): Promise<void> {
+  for (let queue = state.queue; ; queue = state.queue) {
+    await queue;
+    if (queue === state.queue) return;
+  }
+}
+
+/** Sets a `member` path of `METHODS` on an engine being built: a top-level member, or a member of a group. */
 function setMember(engine: Record<string, unknown>, member: string, value: unknown): void {
   const [group, hook] = member.split('.') as [string, string | undefined];
   if (hook === undefined) {
@@ -608,52 +549,67 @@ function setMember(engine: Record<string, unknown>, member: string, value: unkno
 }
 
 /**
- * The segments `artifacts/stopVideo` answered, held to `VideoSegment`: a
- * file whose path stays under the artifact directory of the attempt that
- * asked, since the harness deletes, moves, and reads it, or a link, whose
- * URL is checked where it is registered. Anything else fails the stop.
- * Each `startedAt` is rewritten as a UTC ISO timestamp.
+ * The real path of a file the server reported, when it is strictly inside
+ * the worker's staging directory (itself a real path); undefined for any
+ * other path, a missing file included. The harness moves and deletes what it
+ * gets, so a server may hand over only what it wrote there.
  */
-function decodeVideos(attempt: EngineAttemptContext | undefined, result: unknown): readonly VideoSegment[] {
+async function stagedFile(stagingDir: string, file: unknown): Promise<string | undefined> {
+  if (typeof file !== 'string' || !path.isAbsolute(file) || file.includes('\0')) return undefined;
+  try {
+    const real = await realpath(file);
+    return isStrictlyInside(stagingDir, real) ? real : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The PNG bytes `artifacts/screenshot` answered as `{ data }`, base64. */
+function decodeScreenshot(result: unknown): Uint8Array {
+  const data = typeof result === 'object' && result !== null ? (result as { data?: unknown }).data : undefined;
+  if (typeof data !== 'string') throw new EngineError('ENGINE_FAILURE', 'engine server answered artifacts/screenshot without base64 PNG data', { retryable: false });
+  return decodeBytes(data);
+}
+
+/**
+ * The segments `artifacts/stopVideo` answered, held to `VideoSegment`: a
+ * file strictly inside the worker's staging directory, since the harness
+ * moves and reads it, or a link, whose URL is checked where it is
+ * registered. Anything else fails the stop. Each `startedAt` is rewritten
+ * as a UTC ISO timestamp.
+ */
+async function decodeVideos(stagingDir: string, result: unknown): Promise<readonly VideoSegment[]> {
   if (!Array.isArray(result)) throw malformedVideos();
-  return result.map((segment: unknown): VideoSegment => {
-    if (typeof segment !== 'object' || segment === null) throw malformedVideos();
-    const { path: file, url, mediaType, startedAt: started } = segment as Record<string, unknown>;
-    if (typeof started !== 'string' || Number.isNaN(Date.parse(started))) throw malformedVideos();
-    // The report takes one spelling of a time; a server in another language may send an offset.
-    const startedAt = new Date(started).toISOString();
-    if (typeof file === 'string') {
-      if (attempt === undefined) throw new EngineError('INVALID_STATE', 'video stopped outside an attempt', { retryable: false });
-      if (joinInside(attempt.artifactsDir, file) === undefined) {
-        throw new EngineError('ENGINE_FAILURE', `engine server wrote a video outside the attempt's artifact directory: ${JSON.stringify(file)}`, { retryable: false });
+  return Promise.all(
+    result.map(async (segment: unknown): Promise<VideoSegment> => {
+      if (typeof segment !== 'object' || segment === null) throw malformedVideos();
+      const { path: file, url, mediaType, startedAt: started } = segment as Record<string, unknown>;
+      if (typeof started !== 'string' || Number.isNaN(Date.parse(started))) throw malformedVideos();
+      // The report takes one spelling of a time; a server in another language may send an offset.
+      const startedAt = new Date(started).toISOString();
+      if (file !== undefined) {
+        const staged = await stagedFile(stagingDir, file);
+        if (staged === undefined) {
+          throw new EngineError('ENGINE_FAILURE', `engine server reported a video outside the worker's staging directory: ${JSON.stringify(file)}`, { retryable: false });
+        }
+        return { path: staged, startedAt };
       }
-      return { path: file, startedAt };
-    }
-    if (typeof url === 'string' && typeof mediaType === 'string' && mediaType.trim() !== '') return { url, mediaType, startedAt };
-    throw malformedVideos();
-  });
+      if (typeof url === 'string' && typeof mediaType === 'string' && mediaType.trim() !== '') return { url, mediaType, startedAt };
+      throw malformedVideos();
+    }),
+  );
 }
 
 function malformedVideos(): EngineError {
   return new EngineError('ENGINE_FAILURE', 'engine server answered artifacts/stopVideo with something other than a list of video files and links', { retryable: false });
 }
 
-function encodeOperation(link: Link, operation: OperationContext): WireOperation {
-  return {
-    signal: link.signals.encode(operation.signal),
-    timeoutMs: operation.timeoutMs,
-    runId: operation.runId,
-    attemptId: operation.attemptId,
-    origin: operation.origin,
-    ...(operation.screen === undefined ? {} : { screen: operation.screen }),
-  };
-}
-
 /**
- * Mints one id per `AbortSignal` a connection carries and sends `$/abort`
- * when it aborts. The server forgets an id when its signal aborts or when
- * the attempt it was first seen in ends. Disposed when the connection
- * closes, which detaches it from every signal it listened to.
+ * Mints ids for the `AbortSignal`s a connection carries and sends `$/abort`
+ * when one aborts. A lifecycle signal keeps one id for the connection's
+ * life; an operation's call signal gets a fresh id per call, released once
+ * the call settles, as the server forgets it then. Disposed when the
+ * connection closes, which detaches it from every signal it listened to.
  */
 class SignalEncoder {
   readonly #ids = new WeakMap<AbortSignal, number>();
@@ -671,21 +627,37 @@ class SignalEncoder {
     this.#disposed.abort();
   }
 
+  /** The wire form of a lifecycle signal: one id per signal, for the connection's life. */
   encode(signal: AbortSignal): WireSignal {
     let id = this.#ids.get(signal);
     if (id === undefined) {
-      id = this.#next;
-      this.#next += 1;
+      id = this.#mint();
       this.#ids.set(signal, id);
-      if (!signal.aborted) {
-        const abortedId = id;
-        signal.addEventListener(
-          'abort',
-          () => this.#connection?.notify('$/abort', obj({ id: abortedId, reason: encodeAbortReason(signal.reason) })),
-          { once: true, signal: this.#disposed.signal },
-        );
-      }
+      this.#listen(signal, id, this.#disposed.signal);
     }
+    return this.#wire(signal, id);
+  }
+
+  /** The wire form of one call's signal, under a fresh id whose listener `release` removes. */
+  scoped(signal: AbortSignal): { readonly wire: WireSignal; release(): void } {
+    const id = this.#mint();
+    const scope = new AbortController();
+    this.#listen(signal, id, AbortSignal.any([this.#disposed.signal, scope.signal]));
+    return { wire: this.#wire(signal, id), release: () => scope.abort() };
+  }
+
+  #mint(): number {
+    const id = this.#next;
+    this.#next += 1;
+    return id;
+  }
+
+  #listen(signal: AbortSignal, id: number, until: AbortSignal): void {
+    if (signal.aborted) return;
+    signal.addEventListener('abort', () => this.#connection?.notify('$/abort', obj({ id, reason: encodeAbortReason(signal.reason) })), { once: true, signal: until });
+  }
+
+  #wire(signal: AbortSignal, id: number): WireSignal {
     if (!signal.aborted) return { id };
     return obj({ id, aborted: true as const, reason: encodeAbortReason(signal.reason) });
   }

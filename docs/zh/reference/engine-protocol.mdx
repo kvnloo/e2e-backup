@@ -141,7 +141,7 @@ export function loopbackTransport(engine: EngineHandle): EngineTransport;
 | --- | --- |
 | `fixtures` | 测试夹具工厂，例如 `device` 测试夹具。它们通过引擎成员与服务器通信。 |
 | `members` | 引擎向 `context` 和每个 `screen` 添加的成员。参阅[上下文与屏幕成员](/reference/engine#context-and-screen-members)。 |
-| `sibling` | 用于 `context.create()` 的同一引擎的新连接。参阅 [`sibling`](/reference/engine#sibling)。 |
+| `sibling` | 用于 `context.create()` 的同一引擎的新连接。参阅 [`sibling`](/reference/engine#open)。 |
 | `validateApp` | 加载配置时的应用检查。 |
 | `secrets` | 服务器可以解析的 `secrets.get()` 句柄。 |
 | `session` | 替换服务器同名方法的会话钩子，例如使用 `simctl` 重新启动应用。 |

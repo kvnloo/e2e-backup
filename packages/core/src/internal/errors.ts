@@ -29,6 +29,11 @@ export function setErrorRedactor(redact: ((text: string) => string) | undefined)
   else redactorSlot.set(globalThis, redact);
 }
 
+/** The process-wide redactor, or text unchanged when none is installed: for diagnostics built with no session at hand. */
+export function redactDiagnostic(text: string): string {
+  return redactorSlot.get(globalThis)?.(text) ?? text;
+}
+
 /** Installs `redact` as that redactor unless one is installed already. */
 export function ensureErrorRedactor(redact: (text: string) => string): void {
   if (redactorSlot.get(globalThis) === undefined) redactorSlot.set(globalThis, redact);

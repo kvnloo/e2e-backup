@@ -10,7 +10,7 @@ test.describe('file round trip', () => {
     await app.open('/e/file-round-trip');
   });
 
-  test('downloads the issued voucher and verifies the same file uploaded back', async ({ screen, browser }) => {
+  test('downloads the issued voucher and verifies the same file uploaded back', async ({ screen, context: { browser } }) => {
     const download = await browser.waitForDownload(() => screen.getByTestId('download-button').tap());
     expect(download.suggestedFilename).toBe('voucher.txt');
     expect(readFileSync(download.absolutePath, 'utf8')).toBe('VOUCHER:WEB-5521');
@@ -20,7 +20,7 @@ test.describe('file round trip', () => {
     await expect(screen.getByTestId('success-message')).toHaveText('Voucher verified');
   });
 
-  test('rejects a file that is not the voucher, then accepts the issued one', async ({ screen, browser }) => {
+  test('rejects a file that is not the voucher, then accepts the issued one', async ({ screen, context: { browser } }) => {
     const download = await browser.waitForDownload(() => screen.getByTestId('download-button').tap());
     await screen.getByTestId('upload-input').setInputFiles('fixtures/not-the-voucher.txt');
     await expect(screen.getByTestId('error-message')).toHaveText('That is not the voucher we issued');

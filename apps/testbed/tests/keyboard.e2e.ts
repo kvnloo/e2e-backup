@@ -35,7 +35,7 @@ const captureLastKeydown = `() => {
 const isMac = process.platform === 'darwin';
 
 test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should type into a textarea', async ({ browser }) => {
+  test('should type into a textarea', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.evaluate("() => { const textarea = document.createElement('textarea'); document.body.appendChild(textarea); textarea.focus(); }");
     const text = 'Hello world. I am the text that was typed!';
@@ -43,9 +43,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe(text);
   });
 
-  test('should move with the arrow keys', async ({ browser }) => {
+  test('should move with the arrow keys', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
-    await browser.locator('textarea').pressSequentially('Hello World!');
+    await screen.locator('textarea').pressSequentially('Hello World!');
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('Hello World!');
     for (let i = 0; i < 'World!'.length; i++) await browser.keyboard.press('ArrowLeft');
     await browser.keyboard.type('inserted ');
@@ -57,9 +57,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('Hello World!');
   });
 
-  test('should send a character with ElementHandle.press', async ({ browser }) => {
+  test('should send a character with ElementHandle.press', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
-    const textarea = browser.locator('textarea');
+    const textarea = screen.locator('textarea');
     await textarea.press('a');
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('a');
 
@@ -69,9 +69,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('a');
   });
 
-  test('should not type text with Alt modifier', async ({ browser }) => {
+  test('should not type text with Alt modifier', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<input><textarea></textarea><div contenteditable></div>'));
-    for (const locator of [browser.locator('input'), browser.locator('textarea'), browser.locator('div')]) {
+    for (const locator of [screen.locator('input'), screen.locator('textarea'), screen.locator('div')]) {
       await locator.focus();
       await browser.keyboard.press('Alt+KeyA');
       await browser.keyboard.press('Alt+Digit1');
@@ -81,24 +81,24 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
       await browser.keyboard.up('Alt');
       await locator.press('c');
     }
-    await expect(browser.locator('input')).toHaveValue('c');
-    await expect(browser.locator('textarea')).toHaveValue('c');
-    await expect(browser.locator('div')).toHaveText('c');
+    await expect(screen.locator('input')).toHaveValue('c');
+    await expect(screen.locator('textarea')).toHaveValue('c');
+    await expect(screen.locator('div')).toHaveText('c');
   });
 
-  test('should emit keydown, keypress, textInput and input when typing a character', async ({ browser }) => {
+  test('should emit keydown, keypress, textInput and input when typing a character', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<input>'));
     await browser.evaluate(`() => {
       window.events = [];
       for (const type of ['keydown', 'keypress', 'textInput', 'input', 'keyup'])
         document.querySelector('input').addEventListener(type, () => window.events.push(type));
     }`);
-    await browser.locator('input').focus();
+    await screen.locator('input').focus();
     await browser.keyboard.press('f');
     expect(await browser.evaluate('events')).toEqual(['keydown', 'keypress', 'textInput', 'input', 'keyup']);
   });
 
-  test('should dispatch key events in separate tasks', async ({ browser }) => {
+  test('should dispatch key events in separate tasks', async ({ context: { browser } }) => {
     await browser.goto(content('<input>'));
     await browser.evaluate(`() => {
       window.log = [];
@@ -111,7 +111,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate('log')).toEqual(['keydown', 'microtask-keydown', 'keypress', 'microtask-keypress']);
   });
 
-  test('should report shiftKey', async ({ browser }) => {
+  test('should report shiftKey', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     const keyboard = browser.keyboard;
     const codeForKey = { 'Shift': 16, 'Alt': 18, 'Control': 17 };
@@ -129,7 +129,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     }
   });
 
-  test('should report multiple modifiers', async ({ browser }) => {
+  test('should report multiple modifiers', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     const keyboard = browser.keyboard;
     await keyboard.down('Control');
@@ -146,7 +146,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate('getResult()')).toBe('Keyup: Alt AltLeft LEFT []');
   });
 
-  test('should send proper codes while typing', async ({ browser }) => {
+  test('should send proper codes while typing', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     await browser.keyboard.type('!');
     expect(await browser.evaluate('getResult()')).toBe(
@@ -160,7 +160,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
         'Keyup: ^ Digit6 STANDARD []'].join('\n'));
   });
 
-  test('should send proper codes while typing with shift', async ({ browser }) => {
+  test('should send proper codes while typing with shift', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     const keyboard = browser.keyboard;
     await keyboard.down('Shift');
@@ -173,9 +173,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     await keyboard.up('Shift');
   });
 
-  test('should not type canceled events', async ({ browser }) => {
+  test('should not type canceled events', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
-    await browser.locator('textarea').focus();
+    await screen.locator('textarea').focus();
     await browser.evaluate(`() => {
       window.addEventListener('keydown', (event) => {
         event.stopPropagation();
@@ -190,7 +190,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('He Wrd!');
   });
 
-  test('should press plus', async ({ browser }) => {
+  test('should press plus', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     await browser.keyboard.press('+');
     expect(await browser.evaluate('getResult()')).toBe(
@@ -199,7 +199,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
         'Keyup: + Equal STANDARD []'].join('\n'));
   });
 
-  test('should press shift plus', async ({ browser }) => {
+  test('should press shift plus', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     await browser.keyboard.press('Shift++');
     expect(await browser.evaluate('getResult()')).toBe(
@@ -210,7 +210,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
         'Keyup: Shift ShiftLeft LEFT []'].join('\n'));
   });
 
-  test('should support plus-separated modifiers', async ({ browser }) => {
+  test('should support plus-separated modifiers', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     await browser.keyboard.press('Shift+~');
     expect(await browser.evaluate('getResult()')).toBe(
@@ -221,7 +221,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
         'Keyup: Shift ShiftLeft LEFT []'].join('\n'));
   });
 
-  test('should support multiple plus-separated modifiers', async ({ browser }) => {
+  test('should support multiple plus-separated modifiers', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     await browser.keyboard.press('Control+Shift+~');
     expect(await browser.evaluate('getResult()')).toBe(
@@ -233,7 +233,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
         'Keyup: Control ControlLeft LEFT []'].join('\n'));
   });
 
-  test('should shift raw codes', async ({ browser }) => {
+  test('should shift raw codes', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     await browser.keyboard.press('Shift+Digit3');
     expect(await browser.evaluate('getResult()')).toBe(
@@ -244,9 +244,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
         'Keyup: Shift ShiftLeft LEFT []'].join('\n'));
   });
 
-  test('should specify repeat property', async ({ browser }) => {
+  test('should specify repeat property', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
-    await browser.locator('textarea').focus();
+    await screen.locator('textarea').focus();
     await browser.evaluate(captureLastKeydown);
     await browser.keyboard.down('a');
     expect(await browser.evaluate('lastEvent.repeat')).toBe(false);
@@ -263,18 +263,18 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate('lastEvent.repeat')).toBe(false);
   });
 
-  test('should type all kinds of characters', async ({ browser }) => {
+  test('should type all kinds of characters', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
-    await browser.locator('textarea').focus();
+    await screen.locator('textarea').focus();
     const text = 'This text goes onto two lines.\nThis character is 嗨.';
     await browser.keyboard.type(text);
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe(text);
   });
 
-  test('should specify location', async ({ browser }) => {
+  test('should specify location', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
     await browser.evaluate(captureLastKeydown);
-    const textarea = browser.locator('textarea');
+    const textarea = screen.locator('textarea');
 
     await textarea.focus();
     await browser.keyboard.press('Digit5');
@@ -301,7 +301,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect.soft(await browser.evaluate('lastEvent.code')).toBe('NumpadSubtract');
   });
 
-  test('should specify numpad location on keyup', async ({ browser }) => {
+  test('should specify numpad location on keyup', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     await browser.keyboard.press('NumpadSubtract');
     expect(await browser.evaluate('getResult()')).toBe(
@@ -310,10 +310,10 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
         'Keyup: - NumpadSubtract NUMPAD []'].join('\n'));
   });
 
-  test('should press NumpadDecimal as Delete', async ({ browser }) => {
+  test('should press NumpadDecimal as Delete', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<textarea></textarea>'));
     await browser.evaluate(captureLastKeydown);
-    const textarea = browser.locator('textarea');
+    const textarea = screen.locator('textarea');
 
     await textarea.focus();
     await browser.keyboard.press('NumpadDecimal');
@@ -323,9 +323,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     await expect(textarea).toHaveValue('');
   });
 
-  test('should type numpad digits with Shift', async ({ browser }) => {
+  test('should type numpad digits with Shift', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<textarea></textarea>'));
-    const textarea = browser.locator('textarea');
+    const textarea = screen.locator('textarea');
     await textarea.focus();
     await browser.keyboard.press('Shift+Numpad1');
     await browser.keyboard.press('Shift+NumpadDecimal');
@@ -333,9 +333,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     await expect(textarea).toHaveValue('1.9');
   });
 
-  test('should press Enter', async ({ browser }) => {
+  test('should press Enter', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<textarea></textarea>'));
-    await browser.locator('textarea').focus();
+    await screen.locator('textarea').focus();
     await browser.evaluate(captureLastKeydown);
     for (const [key, expectedKey, expectedCode] of [
       ['Enter', 'Enter', 'Enter'],
@@ -351,9 +351,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     }
   });
 
-  test('should press audio and media control keys', async ({ browser }) => {
+  test('should press audio and media control keys', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<input autofocus>'));
-    await browser.locator('input').focus();
+    await screen.locator('input').focus();
     await browser.evaluate(captureLastKeydown);
     const mediaKeys = [
       { key: 'AudioVolumeMute', code: 'AudioVolumeMute' },
@@ -371,7 +371,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     }
   });
 
-  test('should throw on unknown keys', async ({ browser }) => {
+  test('should throw on unknown keys', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     let error = await browser.keyboard.press('NotARealKey').catch((caught: Error) => caught);
     expect((error as Error).message).toContain('Unknown key: "NotARealKey"');
@@ -383,13 +383,13 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(error && (error as Error).message).toContain('Unknown key: "😊"');
   });
 
-  test('should type emoji', async ({ browser }) => {
+  test('should type emoji', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
-    await browser.locator('textarea').pressSequentially('👹 Tokyo street Japan 🇯🇵');
+    await screen.locator('textarea').pressSequentially('👹 Tokyo street Japan 🇯🇵');
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('👹 Tokyo street Japan 🇯🇵');
   });
 
-  test('should type emoji into an iframe', async ({ browser }) => {
+  test('should type emoji into an iframe', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.evaluate(`() => new Promise((resolve) => {
       const frame = document.createElement('iframe');
@@ -398,13 +398,13 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
       frame.onload = () => resolve();
       document.body.appendChild(frame);
     })`);
-    await browser.frameLocator('#emoji-test').locator('textarea').pressSequentially('👹 Tokyo street Japan 🇯🇵');
+    await screen.frameLocator('#emoji-test').locator('textarea').pressSequentially('👹 Tokyo street Japan 🇯🇵');
     expect(await browser.evaluate("() => document.querySelector('#emoji-test').contentDocument.querySelector('textarea').value")).toBe('👹 Tokyo street Japan 🇯🇵');
   });
 
-  test('should handle selectAll', async ({ browser }) => {
+  test('should handle selectAll', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
-    await browser.locator('textarea').pressSequentially('some text');
+    await screen.locator('textarea').pressSequentially('some text');
     await browser.keyboard.down('ControlOrMeta');
     await browser.keyboard.press('a');
     await browser.keyboard.up('ControlOrMeta');
@@ -412,18 +412,18 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('');
   });
 
-  test('pressing Meta should not result in any text insertion on any platform', async ({ browser }) => {
+  test('pressing Meta should not result in any text insertion on any platform', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<input type="text" value="hello world">'));
-    const input = browser.locator('input');
+    const input = screen.locator('input');
     await expect(input).toHaveValue('hello world');
     await input.focus();
     await browser.keyboard.press('Meta');
     await expect(input).toHaveValue('hello world');
   });
 
-  test('should be able to prevent selectAll', async ({ browser }) => {
+  test('should be able to prevent selectAll', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/textarea.html');
-    await browser.locator('textarea').pressSequentially('some text');
+    await screen.locator('textarea').pressSequentially('some text');
     await browser.evaluate(`() => {
       document.querySelector('textarea').addEventListener('keydown', (event) => {
         if (event.key === 'a' && (event.metaKey || event.ctrlKey))
@@ -437,16 +437,16 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('some tex');
   });
 
-  test('should support MacOS shortcuts', async ({ browser }) => {
+  test('should support MacOS shortcuts', async ({ screen, context: { browser } }) => {
     test.skip(!isMac);
     await browser.goto('/input/textarea.html');
-    await browser.locator('textarea').pressSequentially('some text');
+    await screen.locator('textarea').pressSequentially('some text');
     await browser.keyboard.press('Shift+Control+Alt+KeyB');
     await browser.keyboard.press('Backspace');
     expect(await browser.evaluate("() => document.querySelector('textarea').value")).toBe('some ');
   });
 
-  test('should press the meta key', async ({ browser }) => {
+  test('should press the meta key', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.evaluate(captureLastKeydown);
     await browser.keyboard.press('Meta');
@@ -456,14 +456,14 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(metaKey).toBe(true);
   });
 
-  test('should work with keyboard events with empty.html', async ({ browser }) => {
+  test('should work with keyboard events with empty.html', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.evaluate(captureLastKeydown);
     await browser.keyboard.press('a');
     expect(await browser.evaluate('lastEvent.key')).toBe('a');
   });
 
-  test('should work after a cross origin navigation', async ({ browser }) => {
+  test('should work after a cross origin navigation', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto(`${CROSS}/empty.html`);
     await browser.evaluate(captureLastKeydown);
@@ -471,16 +471,16 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate('lastEvent.key')).toBe('a');
   });
 
-  test('should scroll with PageDown', async ({ browser }) => {
+  test('should scroll with PageDown', async ({ screen, context: { browser } }) => {
     await browser.goto('/input/scrollable.html');
-    await browser.locator('body').tap();
+    await screen.locator('body').tap();
     await browser.keyboard.press('PageDown');
     await expect.poll(() => browser.evaluate('scrollY > 0')).toBe(true);
   });
 
-  test('should move around the selection in a contenteditable', async ({ browser }) => {
+  test('should move around the selection in a contenteditable', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<div contenteditable></div>'));
-    await browser.locator('div').focus();
+    await screen.locator('div').focus();
     const modifier = isMac ? 'Alt' : 'Control';
     await browser.keyboard.type('Hello World');
     await browser.keyboard.down(modifier);
@@ -491,34 +491,34 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate('() => window.getSelection().toString()')).toBe('World');
   });
 
-  test('should move to the start of the document', async ({ browser }) => {
+  test('should move to the start of the document', async ({ screen, context: { browser } }) => {
     test.skip(!isMac);
     await browser.goto(content('<div contenteditable></div>'));
-    await browser.locator('div').focus();
+    await screen.locator('div').focus();
     await browser.keyboard.type('1\n2\n3\n');
     await browser.keyboard.press('Shift+Meta+ArrowUp');
     expect(await browser.evaluate('() => window.getSelection().toString()')).toBe('1\n2\n3\n');
   });
 
-  test('should dispatch a click event on a button when Space gets pressed', async ({ browser }) => {
+  test('should dispatch a click event on a button when Space gets pressed', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<button type="button">a11y</button>'));
     await browser.evaluate("() => { window.actual = { clicked: false }; document.querySelector('button').addEventListener('click', () => (window.actual.clicked = true)); }");
-    await browser.locator('button').focus();
+    await screen.locator('button').focus();
     await browser.keyboard.press('Space');
     expect(await browser.evaluate('actual.clicked')).toBe(true);
   });
 
-  test('should dispatch a click event on a button when Enter gets pressed', async ({ browser }) => {
+  test('should dispatch a click event on a button when Enter gets pressed', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<button type="button">a11y</button>'));
     await browser.evaluate("() => { window.actual = { clicked: false }; document.querySelector('button').addEventListener('click', () => (window.actual.clicked = true)); }");
-    await browser.locator('button').focus();
+    await screen.locator('button').focus();
     await browser.keyboard.press('Enter');
     expect(await browser.evaluate('actual.clicked')).toBe(true);
   });
 
-  test('should support simple copy-pasting', async ({ browser }) => {
+  test('should support simple copy-pasting', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<div contenteditable>123</div>'));
-    await browser.locator('div').focus();
+    await screen.locator('div').focus();
     await browser.keyboard.press('ControlOrMeta+KeyA');
     await browser.keyboard.press('ControlOrMeta+KeyC');
     await browser.keyboard.press('ControlOrMeta+KeyV');
@@ -526,9 +526,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate("() => document.querySelector('div').textContent")).toBe('123123');
   });
 
-  test('should support simple cut-pasting', async ({ browser }) => {
+  test('should support simple cut-pasting', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<div contenteditable>123</div>'));
-    await browser.locator('div').focus();
+    await screen.locator('div').focus();
     await browser.keyboard.press('ControlOrMeta+KeyA');
     await browser.keyboard.press('ControlOrMeta+KeyX');
     await browser.keyboard.press('ControlOrMeta+KeyV');
@@ -536,9 +536,9 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await browser.evaluate("() => document.querySelector('div').textContent")).toBe('123123');
   });
 
-  test('should support undo-redo', async ({ browser }) => {
+  test('should support undo-redo', async ({ screen, context: { browser } }) => {
     await browser.goto(content('<div contenteditable></div>'));
-    const div = browser.locator('div');
+    const div = screen.locator('div');
     await expect(div).toHaveText('');
     await div.pressSequentially('123');
     await expect(div).toHaveText('123');
@@ -548,7 +548,7 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
     await expect(div).toHaveText('123');
   });
 
-  test('should type repeatedly in contenteditable in shadow dom', async ({ browser }) => {
+  test('should type repeatedly in contenteditable in shadow dom', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <html>
         <body>
@@ -578,17 +578,17 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
       </html>
     `));
 
-    const editor = browser.locator('shadow-element > .editor').first();
+    const editor = screen.locator('shadow-element > .editor').first();
     await editor.pressSequentially('This is the first box.');
 
-    const sectionEditor = browser.locator('section .editor');
+    const sectionEditor = screen.locator('section .editor');
     await sectionEditor.pressSequentially('This is the second box.');
 
     expect(await editor.textContent()).toBe('This is the first box.');
     expect(await sectionEditor.textContent()).toBe('This is the second box.');
   });
 
-  test('should type repeatedly in contenteditable in shadow dom with nested elements', async ({ browser }) => {
+  test('should type repeatedly in contenteditable in shadow dom with nested elements', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <html>
         <body>
@@ -618,17 +618,17 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
       </html>
     `));
 
-    const editor = browser.locator('shadow-element > .editor').first();
+    const editor = screen.locator('shadow-element > .editor').first();
     await editor.pressSequentially('This is the first box: ');
 
-    const sectionEditor = browser.locator('section .editor');
+    const sectionEditor = screen.locator('section .editor');
     await sectionEditor.pressSequentially('This is the second box: ');
 
     expect(await editor.textContent()).toBe('This is the first box: hello');
     expect(await sectionEditor.textContent()).toBe('This is the second box: world');
   });
 
-  test('should type repeatedly in input in shadow dom', async ({ browser }) => {
+  test('should type repeatedly in input in shadow dom', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <html>
         <body>
@@ -658,29 +658,29 @@ test.describe('page keyboard', { platforms: ['web'], tags: ['playwright'] }, () 
       </html>
     `));
 
-    const editor = browser.locator('shadow-element > .editor').first();
+    const editor = screen.locator('shadow-element > .editor').first();
     await editor.pressSequentially('This is the first box.');
 
-    const sectionEditor = browser.locator('section .editor');
+    const sectionEditor = screen.locator('section .editor');
     await sectionEditor.pressSequentially('This is the second box.');
 
     expect(await editor.inputValue()).toBe('This is the first box.');
     expect(await sectionEditor.inputValue()).toBe('This is the second box.');
   });
 
-  test('type to non-focusable element should maintain old focus', async ({ browser }) => {
+  test('type to non-focusable element should maintain old focus', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <div id="focusable" tabindex="0">focusable div</div>
       <div id="non-focusable-and-non-editable">non-editable, non-focusable</div>
     `));
 
-    await browser.locator('#focusable').focus();
+    await screen.locator('#focusable').focus();
     expect(await browser.evaluate('() => document.activeElement?.id')).toBe('focusable');
-    await browser.locator('#non-focusable-and-non-editable').pressSequentially('foo');
+    await screen.locator('#non-focusable-and-non-editable').pressSequentially('foo');
     expect(await browser.evaluate('() => document.activeElement?.id')).toBe('focusable');
   });
 
-  test('should have correct Keydown/Keyup order when pressing Escape key', async ({ browser }) => {
+  test('should have correct Keydown/Keyup order when pressing Escape key', async ({ context: { browser } }) => {
     await browser.goto('/input/keyboard.html');
     await browser.keyboard.press('Escape');
     expect(await browser.evaluate('getResult()')).toBe(`
@@ -689,13 +689,13 @@ Keyup: Escape Escape STANDARD []
 `.trim());
   });
 
-  test('should close dialog on Escape key press in contenteditable', async ({ browser }) => {
+  test('should close dialog on Escape key press in contenteditable', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <dialog>
         <div contenteditable>Edit Me</div>
       </dialog>
     `));
-    const widget = browser.locator('dialog [contenteditable]');
+    const widget = screen.locator('dialog [contenteditable]');
     await browser.evaluate("() => document.querySelector('dialog').showModal()");
     await expect.poll(() => browser.evaluate("() => document.querySelector('dialog').open")).toBe(true);
     await expect(widget).toBeVisible();

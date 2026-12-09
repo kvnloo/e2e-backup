@@ -1,7 +1,7 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('observes the first navigation response', { platforms: ['web'], tags: ['network'] }, async ({ browser, screen }) => {
+test('observes the first navigation response', { platforms: ['web'], tags: ['network'] }, async ({ context: { browser }, screen }) => {
   const [response] = await Promise.all([
     browser.waitForResponse('**/network'),
     browser.goto('/network'),
@@ -36,7 +36,7 @@ test.describe('network', { platforms: ['web'], tags: ['network'] }, () => {
     await app.open('/network');
   });
 
-  test('loads users from the real API', async ({ screen, browser }) => {
+  test('loads users from the real API', async ({ screen, context: { browser } }) => {
     const [response] = await Promise.all([
       browser.waitForResponse('**/api/users'),
       screen.getByRole('button', 'Load users').tap(),
@@ -51,7 +51,7 @@ test.describe('network', { platforms: ['web'], tags: ['network'] }, () => {
     await expect(screen.getByText('Grace')).toBeVisible();
   });
 
-  test('evaluate inspects live page state', async ({ screen, browser }) => {
+  test('evaluate inspects live page state', async ({ screen, context: { browser } }) => {
     await screen.getByRole('button', 'Load users').tap();
     await expect(screen.getByRole('status', 'Network state')).toHaveText('loaded 3');
     const names = await browser.evaluate(() =>

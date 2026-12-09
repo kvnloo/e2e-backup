@@ -8,10 +8,10 @@ import { frontmost, TESTBED_APP } from './frontmost.ts';
  */
 const test = base.extend<{ controls: WindowScreen }>({
   controls: [
-    async ({ app, screen, context, desktop }, use) => {
+    async ({ app, screen, context }, use) => {
       await app.open();
-      // Through `desktop`, which makes the window active: `desktop.keyboard` and the window handles below act on the active one.
-      await desktop.waitForWindow(() => screen.getByRole('button', 'Controls…').tap());
+      // Through `context.desktop`, which makes the window active: `context.desktop.keyboard` and the window handles below act on the active one.
+      await context.desktop.waitForWindow(() => screen.getByRole('button', 'Controls…').tap());
       const [controls] = await context.screens({ title: 'Controls' });
       await use(controls!);
     },
@@ -25,28 +25,28 @@ const test = base.extend<{ controls: WindowScreen }>({
  * physical input, with the app in the background.
  */
 test.describe('controls window on Windows', () => {
-  test('reads the window the trigger opened as the active one, and switches back by title', async ({ screen, desktop }) => {
-    const signIn = await desktop.window({ title: /^Sign/ });
-    const controls = await desktop.window({ title: 'Controls' });
-    expect(await desktop.windows()).toHaveLength(2);
+  test('reads the window the trigger opened as the active one, and switches back by title', async ({ screen, context }) => {
+    const signIn = await context.desktop.window({ title: /^Sign/ });
+    const controls = await context.desktop.window({ title: 'Controls' });
+    expect(await context.desktop.windows()).toHaveLength(2);
     expect([await controls.isActive(), await signIn.isActive(), await controls.isClosed()]).toEqual([true, false, false]);
     await signIn.activate();
     expect([await controls.isActive(), await signIn.isActive()]).toEqual([false, true]);
     await expect(screen.getByRole('button', 'Sign in')).toBeVisible();
   });
 
-  test('closes the active window, and reads the focused one again', async ({ screen, desktop }) => {
-    const controls = await desktop.window({ title: 'Controls' });
+  test('closes the active window, and reads the focused one again', async ({ screen, context }) => {
+    const controls = await context.desktop.window({ title: 'Controls' });
     await controls.close();
     expect(await controls.isClosed()).toBe(true);
     await expect(screen.getByRole('button', 'Sign in')).toBeVisible();
-    expect(await desktop.windows()).toHaveLength(1);
+    expect(await context.desktop.windows()).toHaveLength(1);
   });
 
-  test('types into the focused field through the desktop keyboard', async ({ controls, desktop }) => {
+  test('types into the focused field through the desktop keyboard', async ({ controls, context }) => {
     const note = controls.getByRole('textbox', 'Note');
     await note.focus();
-    await desktop.keyboard.type('ada');
+    await context.desktop.keyboard.type('ada');
     await expect(note).toHaveValue('ada');
   });
 

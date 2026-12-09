@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Deadline, type OperationContext } from '@e2e-dev/core/engine';
+import { Deadline, type EngineCall } from '@e2e-dev/core/engine';
 import { performAtPoint, withModifiers, type ActionContext } from '../../src/actions.ts';
 import { Budget } from '../../src/budget.ts';
 import type { Session } from '../../src/cdp/connection.ts';
@@ -21,8 +21,8 @@ function slowWindow(): { readonly window: AppWindow; readonly events: string[]; 
   return { window, events, answer: () => waiting.shift()?.() };
 }
 
-function operation(signal: AbortSignal): OperationContext {
-  return { signal, timeoutMs: 5000, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
+function operation(signal: AbortSignal): EngineCall {
+  return { signal, timeoutMs: 5000, origin: 'test' };
 }
 
 describe('withModifiers', () => {

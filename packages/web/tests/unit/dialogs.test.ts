@@ -164,8 +164,9 @@ describe('ErrorLatch', () => {
     expect(() => latch.throwPending()).not.toThrow();
   });
 
-  it('settles with what a tracked path still running latches once it finishes', async () => {
-    const latch = new ErrorLatch();
+  it('reports what a tracked path still running latches once it finishes, and nothing on the next flush', async () => {
+    const reported: unknown[] = [];
+    const latch = new ErrorLatch((error) => reported.push(error));
     const router = new DialogRouter(latch);
     let release!: () => void;
     const waiting = new Promise<void>((resolve) => {
@@ -177,14 +178,17 @@ describe('ErrorLatch', () => {
       throw new TestError('ASSERTION_FAILED', 'late');
     });
     void router.dispatch(fakeDialog().dialog);
-    const settling = latch.settle(budget());
+    const flushing = latch.flush(budget());
     release();
-    await expect(settling).rejects.toThrowError(expect.objectContaining({ code: 'ASSERTION_FAILED' }));
-    await expect(latch.settle(budget())).resolves.toBeUndefined();
+    await expect(flushing).resolves.toBeUndefined();
+    expect(reported).toEqual([expect.objectContaining({ code: 'ASSERTION_FAILED' })]);
+    await latch.flush(budget());
+    expect(reported).toHaveLength(1);
   });
 
   it('fails closed with CLEANUP_TIMEOUT naming a handler that outlives the budget, and drops what it throws later', async () => {
-    const latch = new ErrorLatch();
+    const reported: unknown[] = [];
+    const latch = new ErrorLatch((error) => reported.push(error));
     const router = new DialogRouter(latch);
     router.add(async (dialog) => {
       await dialog.accept();
@@ -192,45 +196,57 @@ describe('ErrorLatch', () => {
       throw new TestError('ASSERTION_FAILED', 'too late to count');
     });
     const dispatched = router.dispatch(fakeDialog().dialog);
-    await expect(latch.settle({ timeoutMs: 20, signal: new AbortController().signal })).rejects.toThrowError(
+    await expect(latch.flush({ timeoutMs: 20, signal: new AbortController().signal })).resolves.toBeUndefined();
+    expect(reported).toEqual([
       expect.objectContaining({
         code: 'CLEANUP_TIMEOUT',
         category: 'infrastructure',
         message: expect.stringContaining('a dialog handler was still running'),
       }),
-    );
+    ]);
     await dispatched;
     expect(() => latch.throwPending()).not.toThrow();
-    await expect(latch.settle(budget())).resolves.toBeUndefined();
+    await latch.flush(budget());
+    expect(reported).toHaveLength(1);
   });
 
   it('waits only for the paths running when it was called, so one starting during the wait is no timeout', async () => {
-    const latch = new ErrorLatch();
+    const reported: unknown[] = [];
+    const latch = new ErrorLatch((error) => reported.push(error));
     let startNext!: () => void;
     const first = new Promise<void>((resolve) => {
       startNext = resolve;
     });
     latch.track('route', first);
     void first.then(() => latch.track('route', new Promise<void>((resolve) => setTimeout(resolve, 50))));
-    const settling = latch.settle(budget());
+    const flushing = latch.flush(budget());
     startNext();
-    await expect(settling).resolves.toBeUndefined();
+    await expect(flushing).resolves.toBeUndefined();
+    expect(reported).toEqual([]);
   });
 
   it('reports a latched error at once, ahead of handlers still running, and names every kind still running at the timeout', async () => {
-    const latch = new ErrorLatch();
+    const reported: unknown[] = [];
+    const latch = new ErrorLatch((error) => reported.push(error));
     latch.latch(new TestError('ASSERTION_FAILED', 'landed in time'));
     latch.track('route', new Promise<void>(() => undefined));
     latch.track('dialog', new Promise<void>(() => undefined));
-    await expect(latch.settle({ timeoutMs: 60_000, signal: new AbortController().signal })).rejects.toThrowError(
-      expect.objectContaining({ code: 'ASSERTION_FAILED' }),
-    );
-    const bare = new ErrorLatch();
+    await latch.flush({ timeoutMs: 60_000, signal: new AbortController().signal });
+    expect(reported).toEqual([expect.objectContaining({ code: 'ASSERTION_FAILED' })]);
+    const bareReported: unknown[] = [];
+    const bare = new ErrorLatch((error) => bareReported.push(error));
     bare.track('route', new Promise<void>(() => undefined));
     bare.track('dialog', new Promise<void>(() => undefined));
-    await expect(bare.settle({ timeoutMs: 20, signal: new AbortController().signal })).rejects.toThrowError(
-      expect.objectContaining({ message: expect.stringContaining('a dialog and route handler was still running') }),
-    );
+    await bare.flush({ timeoutMs: 20, signal: new AbortController().signal });
+    expect(bareReported).toEqual([expect.objectContaining({ message: expect.stringContaining('a dialog and route handler was still running') })]);
+  });
+
+  it('never fails the engine when its report listener throws', async () => {
+    const latch = new ErrorLatch(() => {
+      throw new Error('listener failed');
+    });
+    latch.latch(new TestError('ASSERTION_FAILED', 'reported'));
+    await expect(latch.flush(budget())).resolves.toBeUndefined();
   });
 });
 

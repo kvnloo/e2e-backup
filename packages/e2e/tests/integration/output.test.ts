@@ -400,7 +400,7 @@ test('${title}', async ({ app }) => {
       );
       try {
         expect(outcome.exitCode).toBe(2);
-        expect(fake.stats().attemptsStarted).toBe(0);
+        expect(fake.stats().opens).toBe(0);
         expect(outcome.report.run.errors[0]).toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('output "." is the project root') });
       } finally {
         project.cleanup();
@@ -438,7 +438,7 @@ describe('ArtifactStore.putLink', () => {
           },
         ]);
         // The file segment still goes to put, and the link never does.
-        expect(puts.filter((artifact) => artifact.kind === 'video').map((artifact) => artifact.path)).toEqual([expect.stringMatching(/video\/fake\.webm$/)]);
+        expect(puts.filter((artifact) => artifact.kind === 'video').map((artifact) => artifact.path)).toEqual([expect.stringMatching(/video\/001\.webm$/)]);
       } finally {
         project.cleanup();
       }

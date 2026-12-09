@@ -48,8 +48,8 @@ describe('host.openSession', { timeout: 60_000 }, () => {
 
   it('opens the target with its fixtures, streams steps, and closes each owner once', async () => {
     const cleanup: string[] = [];
-    const fake = createFakeEngine({ fixtures: true, artifacts: true, platform: 'kiosk', onDispose: (context) => {
-      cleanup.push(context.reuseSignal === undefined ? 'final' : 'reusable');
+    const fake = createFakeEngine({ gadget: true, artifacts: true, platform: 'kiosk', onDispose: (options) => {
+      cleanup.push(options.reuseSignal !== undefined && !options.reuseSignal.aborted ? 'reusable' : 'final');
     } });
     writeConfig({ kiosk: fake });
     const progress: StepProgress[] = [];
@@ -57,13 +57,13 @@ describe('host.openSession', { timeout: 60_000 }, () => {
     const session = await host.openSession({ name: 'home screen', onStep: (step) => progress.push(step) });
     expect(session.target).toBe('kiosk');
     expect(session.fixtures.platform).toBe('kiosk');
-    expect(session.fixtures.gadget).toBeDefined();
+    expect((session.fixtures.context as { gadget?: unknown }).gadget).toBeDefined();
     expect(session.runId).toBe(host.runId);
     expect(path.isAbsolute(session.artifactsDir)).toBe(true);
     expect(path.isAbsolute(session.tracePath)).toBe(true);
 
     const shotPath = await session.fixtures.app.screenshot('home');
-    expect(shotPath).toBe(path.join(session.artifactsDir, 'screenshots', 'fake.png'));
+    expect(shotPath).toBe(path.join(session.artifactsDir, 'screenshots', '001-home.png'));
     expect(existsSync(shotPath)).toBe(true);
     expect(progress.filter((step) => step.phase === 'start')).toHaveLength(1);
     expect(progress.filter((step) => step.phase === 'end')).toHaveLength(1);
@@ -74,7 +74,7 @@ describe('host.openSession', { timeout: 60_000 }, () => {
     expect(await session.close()).toEqual([]);
     expect(await session.close()).toEqual([]);
     expect(readFileSync(session.tracePath, 'utf8')).toContain('app.screenshot');
-    expect(fake.stats()).toMatchObject({ inits: 1, attemptsStarted: 1, attemptsEnded: 1, disposes: 0 });
+    expect(fake.stats()).toMatchObject({ starts: 1, opens: 1, closes: 1, disposes: 0 });
     expect(await host.close()).toEqual([]);
     expect(await host.close()).toEqual([]);
     expect(fake.stats().disposes).toBe(1);
@@ -85,10 +85,10 @@ describe('host.openSession', { timeout: 60_000 }, () => {
     let performing!: () => void;
     const started = new Promise<void>((resolve) => (performing = resolve));
     const fake = createFakeEngine({
-      perform: (_ref, _action, operation) =>
+      perform: (_ref, _action, call) =>
         new Promise<void>((_resolve, reject) => {
           performing();
-          operation.signal.addEventListener('abort', () => reject(operation.signal.reason), { once: true });
+          call.signal.addEventListener('abort', () => reject(call.signal.reason), { once: true });
         }),
     });
     writeConfig({ kiosk: fake });
@@ -103,13 +103,13 @@ describe('host.openSession', { timeout: 60_000 }, () => {
       code: 'STEP_NOT_AWAITED',
       message: 'the hosted session returned before locator.click "getByRole("button", name: "Submit")" finished; put `await` in front of every step call',
     });
-    expect(fake.stats()).toMatchObject({ attemptsEnded: 1, disposes: 0 });
+    expect(fake.stats()).toMatchObject({ closes: 1, disposes: 0 });
     await host.close();
     expect(fake.stats().disposes).toBe(1);
   });
 
   it('returns cleanup failures from close and throws them from session disposal', async () => {
-    const fake = createFakeEngine({ onEndAttempt: () => Promise.reject(new Error('device stuck')) });
+    const fake = createFakeEngine({ onClose: () => Promise.reject(new Error('device stuck')) });
     writeConfig({ kiosk: fake });
     const host = await open();
     const session = await host.openSession({ name: 'cleanup failure' });
@@ -122,7 +122,7 @@ describe('host.openSession', { timeout: 60_000 }, () => {
       expect(disposable.target).toBe('kiosk');
     })();
     await expect(disposed).rejects.toBeInstanceOf(AggregateError);
-    expect(fake.stats()).toMatchObject({ inits: 1, attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    expect(fake.stats()).toMatchObject({ starts: 1, opens: 1, closes: 1, disposes: 1 });
     await expect(host.openSession({ name: 'unsafe reuse' })).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
   });
 
@@ -135,12 +135,10 @@ describe('host.openSession', { timeout: 60_000 }, () => {
       await using session = await host.openSession({ name: 'config value' });
       expect(session.target).toBe('kiosk');
       expect(session.artifactsDir.startsWith(dir + path.sep)).toBe(true);
-      expect(fake.inits[0]?.projectRoot).toBe(dir);
-      // A test in another runner is a test run, not a live session.
-      expect(fake.inits[0]?.liveSession).toBeUndefined();
-      expect(fake.stats().inits).toBe(1);
+      expect(fake.starts[0]?.projectRoot).toBe(dir);
+      expect(fake.stats().starts).toBe(1);
     }
-    expect(fake.stats()).toMatchObject({ attemptsEnded: 1, disposes: 0 });
+    expect(fake.stats()).toMatchObject({ closes: 1, disposes: 0 });
   });
 
   it('needs a target when the config declares several, and opens the one named', async () => {
@@ -153,7 +151,7 @@ describe('host.openSession', { timeout: 60_000 }, () => {
     await using host = await open({ target: 'two' });
     await using session = await host.openSession({ name: 'second target' });
     expect(session.target).toBe('two');
-    expect(one.stats().inits).toBe(0);
-    expect(two.stats().inits).toBe(1);
+    expect(one.stats().starts).toBe(0);
+    expect(two.stats().starts).toBe(1);
   });
 });

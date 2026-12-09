@@ -6,13 +6,15 @@ import { describe, expect, it } from 'vitest';
 import { defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { runProject } from '../helpers/run-project.ts';
 import { snapshot } from '../helpers/snapshot.ts';
+import { idleStart } from '../helpers/fake-engine.ts';
 
+/** A worker whose handles hold nothing, for an engine that only reads. */
 const SUITE = { 'tests/noop.e2e.ts': `import { test } from 'e2e';
   test('does nothing', async () => {});` };
 const APP_URL = 'http://127.0.0.1:4599';
 
 function fakeEngine() {
-  return defineEngine({ name: 'fake', version: '1', spiVersion: 1, platform: 'custom', observe: async () => snapshot([]) });
+  return defineEngine({ name: 'fake', version: '1', spiVersion: 2, start: idleStart, platform: 'custom', observe: async () => snapshot([]) });
 }
 
 describe('all-dot names', () => {

@@ -1,5 +1,5 @@
 /**
- * A secret an engine option holds. `e2e.config.ts` calls `secrets.get()`
+ * A secret the target's app.basicAuth holds. `e2e.config.ts` calls `secrets.get()`
  * while it evaluates, in the runner and again in every worker, before any
  * run exists; the handle is a reference by name that the web engine resolves
  * when an attempt starts, to answer a basic-auth challenge. The value comes
@@ -15,10 +15,8 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { web } from '@e2e-dev/web';
-import type { E2EConfig } from '../../src/index.ts';
 import type { RunOutcome } from '../../src/run/runner.ts';
 import { secrets } from '@e2e-dev/core/lib/secrets';
-import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { fakeCalls, installFakeModel, judgment } from '../helpers/fake-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { contentsUnder, resultByTitle, runProject, runProjectWithConfigFile, type FixtureProject } from '../helpers/run-project.ts';
@@ -35,8 +33,8 @@ export default {
   targets: [
     {
       name: 'web',
-      engine: web({ basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } }),
-      app: { url: process.env.APP_URL! },
+      engine: web(),
+      app: { url: process.env.APP_URL!, basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } },
     },
   ],
   workers: 2,
@@ -62,9 +60,10 @@ test('fails on the echoed Authorization header', async ({ app, screen }) => {
   await expect(screen.getByTestId('header')).toHaveText('something else', { timeout: 500 });
 });
 
-test('downloads the echoed headers', async ({ app, browser }) => {
+test('downloads the echoed headers', async ({ app, context, screen }) => {
+  const { browser } = context;
   await app.open('/basic-auth');
-  await browser.waitForDownload(() => browser.locator('a[download]').tap());
+  await browser.waitForDownload(() => screen.locator('a[download]').tap());
 });
 
 test('takes a screenshot of the page with an engine-held secret', async ({ app }) => {
@@ -144,8 +143,8 @@ test('judges the echo with vision on', async ({ app, agent }) => {
           targets: [
             {
               name: 'web',
-              engine: web({ basicAuth: { username: 'ada', password: secrets.get('stagingPassword') as never } }) as never,
-              app: { url: app.url },
+              engine: web(),
+              app: { url: app.url, basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } },
             },
           ],
           agents: { default: { model } },
@@ -169,42 +168,4 @@ test('judges the echo with vision on', async ({ app, agent }) => {
       await app.close();
     }
   }, 120_000);
-});
-
-describe('resolving an engine secret', () => {
-  it('hands the engine a declared value and refuses one it did not declare', async () => {
-    const resolved: string[] = [];
-    const fake = createFakeEngine({
-      platform: 'web',
-      secrets: [secrets.get('declared')],
-      async onStartAttempt(context, attemptIndex) {
-        resolved.push(await context.resolveSecret(secrets.get(attemptIndex === 0 ? 'declared' : 'undeclared')));
-      },
-    });
-    const { outcome, project } = await runProject(
-      {
-        'tests/first.e2e.ts': `import { test } from 'e2e';\ntest('first', async () => {});\n`,
-        'tests/second.e2e.ts': `import { test } from 'e2e';\ntest('second', async () => {});\n`,
-      },
-      {
-        appUrl: FAKE_APP_URL,
-        config: {
-          targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
-          workers: 1,
-          secrets: { declared: () => 'declared-value', undeclared: 'undeclared-value' },
-        } as Partial<E2EConfig>,
-      },
-    );
-    try {
-      expect(resolved).toEqual(['declared-value']);
-      const refused = outcome.results.find((result) => result.status !== 'passed')!;
-      expect(refused.attempts[0]!.error).toMatchObject({
-        code: 'SECRET_UNAVAILABLE',
-        message: expect.stringContaining('asked for secret "undeclared", which it did not declare in its secrets'),
-      });
-      expect(outcome.results.filter((result) => result.status === 'passed')).toHaveLength(1);
-    } finally {
-      project.cleanup();
-    }
-  });
 });

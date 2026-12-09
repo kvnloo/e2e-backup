@@ -23,7 +23,7 @@ const HINT = 'screen stays on the first screen, and "Receipt" is active: take it
 /** An attempt whose app opened a second screen titled `title`, active when `activate` says so. */
 async function withSecondScreen(title: string, activate: boolean, behavior: FakeEngineBehavior = { screens: {} }, signal?: AbortSignal) {
   const fake = createFakeEngine({ locate, ...behavior });
-  const { fixtures } = attemptFixtures(fake.engine, signal === undefined ? {} : { signal });
+  const { fixtures } = await attemptFixtures(fake.engine, signal === undefined ? {} : { signal });
   const context = fixtures.context as WindowContext;
   if (fake.screens !== undefined) {
     fake.screens.add(title);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { bidi } from '../../src/engine.ts';
 import { resolveOptions, type BidiOptions } from '../../src/options.ts';
 
 describe('resolveOptions', () => {
@@ -60,5 +61,23 @@ describe('resolveOptions', () => {
     [{ unknownOption: true }, /unknownOption/],
   ])('refuses %j', (options, message) => {
     expect(() => resolveOptions(options as unknown as BidiOptions)).toThrow(message);
+  });
+});
+
+describe('bidi().validate', () => {
+  const { validate } = bidi();
+  const url = 'http://localhost:3000';
+  const refused = (message: RegExp) => expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(message) });
+
+  it('takes an http(s) app.url and refuses an app it cannot open as declared', () => {
+    expect(() => validate!({ url }, {})).not.toThrow();
+    expect(() => validate!({}, {})).toThrow(refused(/needs app\.url/));
+    expect(() => validate!({ url, bundleId: 'com.example' }, {})).toThrow(refused(/declares app\.bundleId/));
+    expect(() => validate!({ url, permissions: { geolocation: 'grant' } }, {})).toThrow(refused(/app\.permissions/));
+  });
+
+  it('refuses a file app and basic-auth credentials rather than open the one or drop the other', () => {
+    expect(() => validate!({ url: 'file:///tmp/site/index.html' }, { fileApp: true })).toThrow(refused(/names a file for app\.url/));
+    expect(() => validate!({ url, basicAuth: { username: 'ada', password: 'synthetic' } }, {})).toThrow(refused(/app\.basicAuth/));
   });
 });

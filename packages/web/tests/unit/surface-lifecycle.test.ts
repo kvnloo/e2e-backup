@@ -1,14 +1,12 @@
-/** Attempt transitions isolate callbacks and retain finalized artifacts after setup failure. */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+/** Handles isolate callbacks and retain finalized artifacts after setup failure. */
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Browser, Dialog, Route } from 'playwright-core';
-import { secrets } from 'e2e';
-import type { EngineFixtureContext, OperationContext } from '@e2e-dev/core/engine';
+import type { EngineWorker } from '@e2e-dev/core/engine';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PlaywrightSurface } from '../../src/surface.ts';
-import { createBrowserFixture } from '../../src/browser.ts';
-import { ignoreTrace, noSecrets } from '../helpers/secrets.ts';
+import type { PlaywrightSurface } from '../../src/surface.ts';
+import { createBrowser } from '../../src/browser.ts';
+import { appAt, call, openHandle, startWorker, testStep, type OpenedHandle } from '../helpers/harness.ts';
 
 const acquire = vi.hoisted(() => vi.fn());
 vi.mock('../../src/browser-connection.ts', async (importOriginal) => ({
@@ -17,9 +15,9 @@ vi.mock('../../src/browser-connection.ts', async (importOriginal) => ({
   connectCdp: vi.fn(),
 }));
 
-const operation = (): OperationContext => ({ timeoutMs: 1_000, signal: new AbortController().signal, runId: 'run', attemptId: 'a1', origin: 'test' });
-const cleanup = () => ({ timeoutMs: 1_000, signal: new AbortController().signal });
-let artifactsDir: string;
+const operation = () => call({ timeoutMs: 1_000 });
+let worker: EngineWorker<PlaywrightSurface>;
+let opened: OpenedHandle;
 let surface: PlaywrightSurface;
 let registered: ((route: Route) => Promise<void>) | undefined;
 let browser: Browser;
@@ -30,7 +28,6 @@ let attach: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
 let send: ReturnType<typeof vi.fn<(method: string, params: { type: string; key: string }) => Promise<void>>>;
 
 beforeEach(async () => {
-  artifactsDir = mkdtempSync(path.join(tmpdir(), 'e2e-surface-lifecycle-'));
   registered = undefined;
   focus = vi.fn(async () => true);
   press = vi.fn(async (_key: string) => undefined);
@@ -66,22 +63,21 @@ beforeEach(async () => {
     })),
   } as unknown as Browser;
   acquire.mockResolvedValue(browser);
-  surface = new PlaywrightSurface({});
-  await surface.init({ runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal: new AbortController().signal, log: () => undefined });
-  await surface.startAttempt({ attemptId: 'a1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+  ({ worker } = await startWorker({}, { app: appAt('http://127.0.0.1:3000/') }));
+  opened = await openHandle(worker);
+  surface = opened.handle;
 });
 
 afterEach(async () => {
-  await surface.dispose(cleanup());
-  rmSync(artifactsDir, { recursive: true, force: true });
+  await worker.dispose({ signal: AbortSignal.timeout(1_000) });
 });
 
-it('names no handle mix-up when a started surface is read between attempts', async () => {
-  await surface.endAttempt(cleanup());
-  expect(() => surface.requireContext()).toThrow(/^no attempt is running$/);
+it('says the context closed when a handle is read after it was disposed', async () => {
+  await opened.close();
+  expect(() => surface.requireContext()).toThrow(/^the context this browser belongs to has closed$/);
 });
 
-it.each(['dialog', 'route'] as const)('keeps a late %s failure on the attempt that registered it', async (kind) => {
+it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle that registered it', async (kind) => {
   let release!: () => void;
   const waiting = new Promise<void>((resolve) => { release = resolve; });
   const oldLatch = surface.latch;
@@ -90,24 +86,19 @@ it.each(['dialog', 'route'] as const)('keeps a late %s failure on the attempt th
     surface.dialogs.add(async () => { await waiting; throw new Error('old handler failed'); });
     pending = surface.dialogs.dispatch({ type: () => 'confirm', message: () => 'old', dismiss: async () => undefined } as unknown as Dialog);
   } else {
-    const fixture = createBrowserFixture(surface, {
-      operation,
-      fixture: (_name: string, value: unknown) => value,
-      expectable: (value: unknown) => value,
-      app: { resolveUrl: (url: string) => url },
-    } as unknown as EngineFixtureContext);
+    const fixture = createBrowser(surface, testStep(), (url) => url);
     await fixture.route('**/*', async () => { await waiting; throw new Error('old handler failed'); });
     pending = registered!({
       request: () => ({ postData: () => null, url: () => 'https://example.test/', method: () => 'GET', headers: () => ({}) }),
       abort: async () => undefined,
     } as unknown as Route);
   }
-  await surface.endAttempt(cleanup());
-  await surface.startAttempt({ attemptId: 'a2', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+  await opened.close();
+  const next = await openHandle(worker);
   release();
   await pending;
   expect(() => oldLatch.throwPending()).toThrow(/old handler failed/);
-  await expect(surface.guard(operation(), 'next attempt', async () => 'clean')).resolves.toBe('clean');
+  await expect(next.handle.guard(operation(), 'next handle', async () => 'clean')).resolves.toBe('clean');
 });
 
 it('collects saved video segments after ordinary context replacement fails', async () => {
@@ -116,13 +107,13 @@ it('collects saved video segments after ordinary context replacement fails', asy
   await expect(surface.reset(operation())).rejects.toThrow(/replacement failed/);
   const videos = await surface.stopVideo(operation());
   expect(videos).toHaveLength(1);
-  expect(videos[0]).toMatchObject({ path: 'video/video.webm' });
-  expect(readFileSync(path.join(artifactsDir, 'video/video.webm'), 'utf8')).toBe('recording');
-  await expect(surface.open('https://example.test/', operation())).rejects.toThrow(/replacement failed/);
+  expect(videos[0]).toMatchObject({ path: path.join(surface.dir, 'video.webm') });
+  expect(readFileSync(path.join(surface.dir, 'video.webm'), 'utf8')).toBe('recording');
+  await expect(surface.navigate('https://example.test/', operation())).rejects.toThrow(/replacement failed/);
 });
 
 it.each(['focus', 'select-all', 'delete'] as const)('stops remaining typing after cancellation during %s', async (stage) => {
-  await surface.open('https://example.test/', operation());
+  await surface.navigate('https://example.test/', operation());
   let release!: () => void;
   let entered!: () => void;
   const paused = new Promise<void>((resolve) => { release = resolve; });
@@ -151,7 +142,7 @@ it.each(['focus', 'select-all', 'delete'] as const)('stops remaining typing afte
 });
 
 it('rejects a focus read from a context replaced before typing dispatches', async () => {
-  await surface.open('https://example.test/', operation());
+  await surface.navigate('https://example.test/', operation());
   let release!: () => void;
   let entered!: () => void;
   const paused = new Promise<void>((resolve) => { release = resolve; });
@@ -175,7 +166,7 @@ it.each([
   ['past its deadline', 'ACTION_MAY_HAVE_COMMITTED'],
   ['on a replaced context', 'NODE_STALE'],
 ] as const)('sends no key of a character press when its CDP session opens %s', async (ending, code) => {
-  await surface.open('https://example.test/', operation());
+  await surface.navigate('https://example.test/', operation());
   let release!: () => void;
   let entered!: () => void;
   const paused = new Promise<void>((resolve) => { release = resolve; });
@@ -198,37 +189,17 @@ it.each([
 });
 
 it('sends a character press as CDP key events once its session opens on the live context', async () => {
-  await surface.open('https://example.test/', operation());
+  await surface.navigate('https://example.test/', operation());
   await surface.pressKey('é', operation());
   expect(send.mock.calls.map(([method, params]) => `${method} ${params.type} ${params.key}`)).toEqual(['Input.dispatchKeyEvent keyDown é', 'Input.dispatchKeyEvent keyUp é']);
   expect(press).not.toHaveBeenCalled();
 });
 
-it('refuses headers or basicAuth from a runner that passes no app origin', async () => {
-  for (const options of [{ headers: { 'x-gate': 'on' } }, { basicAuth: { username: 'ada', password: 'pw' } }]) {
-    const unscoped = new PlaywrightSurface(options);
-    await expect(
-      unscoped.init({ runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal: new AbortController().signal, log: () => undefined }),
-    ).rejects.toMatchObject({ code: 'INVALID_CONFIG' });
-  }
-});
-
-it('opens no session for an attempt the runner gave up on while its basic-auth password resolved', async () => {
-  const protectedSurface = new PlaywrightSurface({ basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } });
-  await protectedSurface.init({ runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: { origin: 'http://127.0.0.1:3000' }, env: {}, headed: false, workerSlot: 0, signal: new AbortController().signal, log: () => undefined });
+it('scopes the basic-auth credentials the handle opens with to the app origin', async () => {
+  const protectedHandle = await openHandle(worker, { basicAuth: { username: 'ada', password: 'pw' } });
   try {
-    let resolvePassword!: (value: string) => void;
-    const slow = new Promise<string>((resolve) => { resolvePassword = resolve; });
-    const controller = new AbortController();
-    const starting = protectedSurface.startAttempt({ attemptId: 'slow', artifactsDir, signal: controller.signal, resolveSecret: () => slow, ...ignoreTrace });
-    controller.abort();
-    await expect(starting).rejects.toMatchObject({ code: 'CANCELLED' });
-    await protectedSurface.endAttempt(cleanup());
-    resolvePassword('late-password');
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await protectedSurface.startAttempt({ attemptId: 'next', artifactsDir, signal: new AbortController().signal, resolveSecret: async () => 'next-password', ...ignoreTrace });
-    expect(vi.mocked(browser.newContext).mock.lastCall?.[0]).toMatchObject({ httpCredentials: [{ username: 'ada', password: 'next-password', origin: 'http://127.0.0.1:3000' }] });
+    expect(vi.mocked(browser.newContext).mock.lastCall?.[0]).toMatchObject({ httpCredentials: [{ username: 'ada', password: 'pw', origin: 'http://127.0.0.1:3000' }] });
   } finally {
-    await protectedSurface.dispose(cleanup());
+    await protectedHandle.close();
   }
 });

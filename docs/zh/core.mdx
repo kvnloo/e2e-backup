@@ -157,7 +157,7 @@ console.log(await Promise.all(windows.map((window) => window.title())));
 桌面引擎目前处于[实验阶段](/desktop)，支持 macOS 13 及以上版本和 Windows 10 及以上版本（x64）。在 macOS 上，启动脚本的程序需要辅助功能（Accessibility）和屏幕录制（Screen Recording）权限：参阅[桌面端](/desktop#set-up)。Core 本身不需要 `e2e` 包；只有该页面中的 `e2e doctor` 检查需要用到它。
 </Note>
 
-除非向 `launch` 传入 `headed: true`，否则 `app.open()` 会在后台启动应用。在后台不打开窗口的应用（例如基于文档的应用）需要 `headed: true` 或 `desktop({ physicalInput: true })`。[desktop 测试夹具](/desktop#the-desktop-fixture)介绍了窗口和键盘输入。
+除非向 `launch` 传入 `headed: true`，否则 `app.open()` 会在后台启动应用。在后台不打开窗口的应用（例如基于文档的应用）需要 `headed: true` 或 `desktop({ physicalInput: true })`。[desktop 测试夹具](/desktop#context-desktop)介绍了窗口和键盘输入。
 
 ## 保留登录状态
 

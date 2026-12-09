@@ -198,7 +198,7 @@ for (const scenario of SCENARIOS) {
   }
 }
 
-test('act filters the list and the URL carries the filter', async ({ app, agent, browser }) => {
+test('act filters the list and the URL carries the filter', async ({ app, agent, context: { browser } }) => {
   await app.open('/e/filter-deep-link');
   await agent.act('filter the product list down to the mug');
   await expect(browser).toHaveURL('/e/filter-deep-link?q=mug');

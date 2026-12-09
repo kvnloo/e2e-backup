@@ -6,12 +6,12 @@
  * provision differently.
  */
 
-import { engineAppInfo, returnedEnv } from '../config/app.ts';
+import { engineApp, returnedEnv } from '../config/app.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { EnginePrepareResult } from '../engine/index.ts';
-import type { EngineSpiVersion } from '../engine/contract.ts';
+import { EngineError, type EngineSpiVersion } from '../engine/contract.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, isE2EError, translateProvisioningError } from '../internal/errors.ts';
+import { validateJsonEntries } from '../internal/json-value.ts';
 import { Deadline, NEVER_ABORTS, sleep, withScopedBudget } from '../internal/time.ts';
 import { portOf } from '../internal/urls.ts';
 import { isRetryMode, pairRecording, recordsOnSomeAttempt, type RecordingKind, type ResolvedRecording } from '../internal/recording-modes.ts';
@@ -55,7 +55,7 @@ export function describeTarget(target: ResolvedTarget): TargetProvenance {
     },
     capabilities: [...engine.capabilities].toSorted(),
     artifactCapabilities,
-    stateCapability: engine.state !== undefined,
+    stateCapability: engine.storage !== undefined,
   };
 }
 
@@ -162,97 +162,106 @@ function retryOnlyNotice(
 
 export interface PrepareScope {
   readonly runId: string;
-  /** The `launch()` host preparing its target; see `EnginePrepareInfo.hostId`. */
-  readonly hostId?: string | undefined;
   /** The config's directory, where an engine resolves a relative option (a build path). */
   readonly projectRoot: string;
-  /** The same `env` the workers are started with: what prepare provisions must be where a launch will look for it. */
-  readonly env: NodeJS.ProcessEnv;
   readonly signal: AbortSignal;
   /** Whether the run asked for a visible surface, so a hook provisions for the browser it will launch. */
   readonly headed: boolean;
-  /** The device `e2e run --device` names, and the one target it binds. */
-  readonly device?: { readonly target: string; readonly name: string } | undefined;
   /** Where a hook's progress lines go, under the target they concern. */
   readonly notice: (targetName: string, line: string) => void;
 }
 
-export interface FinishScope {
-  readonly runId: string;
-  readonly hostId?: string | undefined;
-  readonly env: NodeJS.ProcessEnv;
+export interface PreparedDisposeScope {
   /** The cleanup budget every prepared target shares. */
   readonly timeoutMs: number;
-  readonly notice: (targetName: string, line: string) => void;
   /** Takes every failure; none skips another target's release. */
   readonly onFailure: (cause: unknown) => void;
 }
 
+/** What `Engine.prepare` provisioned for one target, kept until the run ends. */
+interface PreparedTarget {
+  readonly target: ResolvedTarget;
+  dispose(options: { readonly signal: AbortSignal }): Promise<void>;
+}
+
 /**
- * The prepare/finish pairing of a run or a standalone attempt, in one place:
- * every target whose `prepare` hook was called gets its `finish`, whatever
- * happened in between, so what a hook acquired before it failed is still
- * released. Both entry points hold one of these instead of re-deriving the
- * protocol.
+ * The prepare/dispose pairing of a run or a standalone attempt, in one place:
+ * every target whose `prepare` returned a `dispose` gets it called, whatever
+ * happened in between. A `prepare` that throws part-way rolls back its own
+ * partial leases. Both entry points hold one of these instead of re-deriving
+ * the protocol.
  */
 export class PreparedEngines {
-  private readonly targets: ResolvedTarget[] = [];
+  private readonly prepared: PreparedTarget[] = [];
 
   /**
-   * Runs one target's `prepare` hook for `slots` worker slots, streaming its
-   * progress lines as notices. Resolves to nothing when the engine declares
-   * no hook. Callers run targets in turn: two engines provisioning the same
-   * toolchain would race, and the notices of one download read better than
-   * two interleaved.
+   * Runs one target's `prepare` hook for at most `maxWorkers` workers,
+   * streaming its progress lines as notices, and returns the `WorkerData`
+   * entry of each worker it can serve, at most `maxWorkers` of them.
+   * Undefined when the engine declares no hook or hands over no entries:
+   * the worker count is then the run's own. Callers run targets in turn:
+   * two engines provisioning the same toolchain would race, and the notices
+   * of one download read better than two interleaved.
    */
-  async prepare(target: ResolvedTarget, slots: number, scope: PrepareScope): Promise<EnginePrepareResult | void> {
+  async prepare(target: ResolvedTarget, maxWorkers: number, scope: PrepareScope): Promise<readonly unknown[] | undefined> {
     const engine = target.engine;
-    if (engine.prepare === undefined) return;
-    // Registered before the hook runs: a `prepare` that throws part-way still gets its `finish`.
-    this.targets.push(target);
+    if (engine.prepare === undefined) return undefined;
+    const label = ` while preparing engine ${engine.name} for target "${target.name}"`;
+    let result: unknown;
     try {
-      return await engine.prepare({
+      result = await engine.prepare({
         runId: scope.runId,
         targetName: target.name,
-        ...(scope.hostId === undefined ? {} : { hostId: scope.hostId }),
+        app: engineApp(target.app),
         projectRoot: scope.projectRoot,
         headed: scope.headed,
-        ...(scope.device?.target === target.name ? { device: scope.device.name } : {}),
-        app: engineAppInfo(target.app),
-        slots,
-        env: scope.env,
+        maxWorkers,
         signal: scope.signal,
-        log: (line) => scope.notice(target.name, line),
+        onNotice: (line) => scope.notice(target.name, line),
       });
     } catch (cause) {
-      throw translateProvisioningError(cause, ` while preparing engine ${engine.name} for target "${target.name}"`);
+      throw translateProvisioningError(cause, label);
     }
+    if (result === undefined) return undefined;
+    const { workers, dispose } = (typeof result === 'object' && result !== null ? result : {}) as { readonly workers?: unknown; readonly dispose?: unknown };
+    if (typeof dispose === 'function') {
+      this.prepared.push({ target, dispose: (options) => (dispose as PreparedTarget['dispose']).call(result, options) });
+    }
+    if (typeof result !== 'object' || result === null || (dispose !== undefined && typeof dispose !== 'function') || (workers !== undefined && !Array.isArray(workers))) {
+      throw translateProvisioningError(new EngineError('ENGINE_FAILURE', 'prepare() must return { workers?, dispose? }, workers an array', { retryable: false }), label);
+    }
+    if (workers === undefined) return undefined;
+    if (workers.length === 0) {
+      throw translateProvisioningError(new EngineError('ENGINE_FAILURE', 'prepare() returned no worker entry: the run has nothing to start a worker with', { retryable: false }), label);
+    }
+    // An entry crosses to a worker process as JSON in `e2e run`; `launch()` holds it to the same rule, so an engine fails alike in both.
+    // The whole array, holes included, before any of it is used; what it provisioned is in `prepared`, which the run disposes.
+    try {
+      validateJsonEntries(workers, (index) => `prepare() worker entry ${index}`);
+    } catch (cause) {
+      throw translateProvisioningError(new EngineError('ENGINE_FAILURE', errorMessage(cause), { retryable: false }), label);
+    }
+    return (workers as readonly unknown[]).slice(0, Math.max(1, maxWorkers));
   }
 
   /**
-   * Runs the `finish` hook of every prepared target, all at once under one
+   * Disposes what every prepared target provisioned, all at once under one
    * cleanup deadline: releases are independent, and a run should not wait
-   * one budget per target. Each hook is bounded like engine disposal: it is
-   * never cancelled by an interrupt, and one that ignores its signal is
-   * abandoned at the deadline with `CLEANUP_TIMEOUT`.
+   * one budget per target. Each is bounded like engine disposal: it is never
+   * cancelled by an interrupt, and one that ignores its signal is abandoned
+   * at the deadline with `CLEANUP_TIMEOUT`.
    */
-  async finish(scope: FinishScope): Promise<void> {
+  async dispose(scope: PreparedDisposeScope): Promise<void> {
     const deadline = new Deadline(scope.timeoutMs);
     await Promise.all(
-      this.targets.splice(0).map(async (target) => {
-        const engine = target.engine;
-        if (engine.finish === undefined) return;
-        // A handle's members are bound at `defineEngine`, so the hook travels on its own.
-        const { finish } = engine;
-        const timeoutMs = deadline.remaining();
-        const label = `finishing engine ${engine.name} for target "${target.name}"`;
-        const info = { runId: scope.runId, targetName: target.name, ...(scope.hostId === undefined ? {} : { hostId: scope.hostId }), env: scope.env, timeoutMs, log: (line: string) => scope.notice(target.name, line) };
+      this.prepared.splice(0).map(async ({ target, dispose }) => {
+        const label = `releasing what engine ${target.engine.name} prepared for target "${target.name}"`;
         try {
           await withScopedBudget(
-            timeoutMs,
+            deadline.remaining(),
             NEVER_ABORTS,
             () => new InfrastructureError('CLEANUP_TIMEOUT', `${label} timed out`),
-            (signal) => finish({ ...info, signal }),
+            (signal) => dispose({ signal }),
           );
         } catch (cause) {
           scope.onFailure(translateProvisioningError(cause, ` while ${label}`));

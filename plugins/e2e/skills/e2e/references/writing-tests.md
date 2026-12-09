@@ -17,13 +17,13 @@ https://e2e.com/docs/<path>.
 - Sign-in sessions
 - Start near the screen under test
 - Popups, windows, and a second user
-- The browser fixture (browser only)
+- `context.browser` (browser only)
 - Habits
 
 Always read "A complete file", "Structure", "Cases", and "Review" first. Load
 later API sections (`Registration`, `Fixtures`, `Locators`, `expect`,
 `Sign-in sessions`, `Popups, windows, and a second user`,
-`The browser fixture`) only as needed: each keeps the
+`context.browser`) only as needed: each keeps the
 rules that trip agents up and names the docs page with the full API.
 
 ## A complete file
@@ -119,7 +119,7 @@ Write every test so a failing title names what broke.
     - Never move a pre-reload or pre-navigation assertion past a reload or
       navigation (split the earlier phase into its own test instead). Never
       stash one-shot reads (`isVisible()`, `isEnabled()`, `count()`,
-      `inputValue()`, `textContent()`, `getAttribute()`, `browser.evaluate()`)
+      `inputValue()`, `textContent()`, `getAttribute()`, `context.browser.evaluate()`)
       mid-flow into local variables just to assert them at the end: leave a
       precondition as `.waitFor()` alone with no extra `expect`, split earlier
       phases so retrying matchers run on the live screen, or use
@@ -183,9 +183,9 @@ Write every test so a failing title names what broke.
   - **Client vs. server state:** browsers isolate contexts per test (restoring
     `session` state without leaking earlier tests' client changes); on Android
     and iOS simulators, reset with `app.clearState()` (plus
-    `device.clearKeychain()` on iOS simulator when sign-in uses keychain; on a
+    `context.device.clearKeychain()` on iOS simulator when sign-in uses keychain; on a
     physical iPhone, `app.clearState()` is simulator-only, so reinstall with
-    `device.installApp(path, { reinstall: true })`). If the device provider
+    `context.device.installApp(path, { reinstall: true })`). If the device provider
     supplies a remote agent-device daemon, a path absolute on the runner can
     name a build on that daemon.
   - **Fixture-owned server data:** create shared server records with a
@@ -313,10 +313,9 @@ test.setup('sign in', { sessions: ['admin'] }, async ({ app, screen, session }) 
   (`async` is a `COLLECTION_ERROR`).
 - `test.only` and `describe.only` are for local runs: CI fails with
   `ONLY_IN_CI`.
-- `beforeAll` and `afterAll` get worker fixtures only. On web, `browser`,
-  `app`, and `screen` are test fixtures, so UI setup goes in `beforeEach`;
-  on mobile, `device`, `app`, and `screen` are worker fixtures and keep
-  their state between tests. Naming a test fixture in a suite hook is a
+- `beforeAll` and `afterAll` get worker fixtures only. `context`, `app`,
+  and `screen` are test fixtures on every engine, so UI setup goes in
+  `beforeEach`. Naming a test fixture in a suite hook is a
   `COLLECTION_ERROR`.
 - `test.skip`, `test.fixme`, `test.fail`, `test.slow`, `test.setTimeout`, `test.step`,
   `test.for`, `serial` and `parallel` groups, and every test option:
@@ -479,7 +478,7 @@ user"). Check the outcome on the screen of the user who should see it.
 import { test } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 
-test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, screen, session, browser }) => {
+test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, screen, session, context: { browser } }) => {
   const admin = credentials.user('admin');
   await app.open('/login');
   await screen.getByLabel('Email').fill(admin.username);
@@ -533,7 +532,7 @@ Full reference: docs/authentication.mdx.
 
 Begin each test as close to its screen as the app allows:
 
-- Declare `session` for auth on web (devices have no named sessions; sign in per test), open routes directly (`app.open('/projects/42/settings')`; on devices use `app.linkBase` or `device.openLink(...)`), and seed data via the app's API in a `test.extend` fixture (`browser.cookies(url)` returns only the cookies the browser sends to that URL; check create and delete statuses).
+- Declare `session` for auth on web (devices have no named sessions; sign in per test), open routes directly (`app.open('/projects/42/settings')`; on devices use `app.linkBase` or `context.device.openLink(...)`), and seed data via the app's API in a `test.extend` fixture (`context.browser.cookies(url)` returns only the cookies the browser sends to that URL; check create and delete statuses).
 
 ```ts
 import { randomUUID } from 'node:crypto';
@@ -542,7 +541,7 @@ import { expect } from 'e2e';
 import { z } from 'zod';
 
 const projectTest = test.extend<{ project: { id: string } }>({
-  project: async ({ app, browser, request }, use) => {
+  project: async ({ app, context: { browser }, request }, use) => {
     const cookies = await browser.cookies(`${app.baseUrl}/api/projects`);
     if (cookies.length === 0) throw new Error('not signed in: the app has no cookies');
     const headers = { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
@@ -606,10 +605,10 @@ test('pays in the popup', async ({ app, screen, context }) => {
   `locator(css)`, `evaluate()`, `reload()`.
 - `screen.keyboard.type(text)` and `screen.keyboard.press(key)` send keys
   to whatever has focus on that screen, on every engine.
-- The agent and the engine fixtures (`browser`, `electron`, `desktop`) act
-  on the active screen, which a popup does not become. Call
-  `popup.activate()` before an `agent.act` that works in it. The fixtures'
-  own tab and window methods (`browser.waitForPopup`, `electron.window`,
+- The agent and the engine members (`context.browser`, `context.electron`,
+  `context.desktop`) act on the active screen, which a popup does not
+  become. Call `popup.activate()` before an `agent.act` that works in it.
+  Their own tab and window methods (`browser.waitForPopup`, `electron.window`,
   `desktop.windows`, and the like) are deprecated: use `context`.
   `context.waitForScreen({ title })` waits for a screen the app opens on its
   own.
@@ -617,8 +616,9 @@ test('pays in the popup', async ({ app, screen, context }) => {
   `screen.keyboard.dismiss()` hides the on-screen keyboard.
 
 A second user in the same test is `context.create()`: a second browser
-context in the test's own browser (a second browser on bidi, a second app
-process on Electron), with its own cookies, `app`, `screen`, and `agent`.
+context in the test's own browser (a second app process on Electron,
+another free device of the pool on mobile), with its own cookies, `app`,
+`screen`, `agent`, and engine members.
 
 ```ts
 test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ app, screen, context }) => {
@@ -638,17 +638,17 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
   letters, numbers, `_`, `-`, or `.`, unique in the test whatever the case,
   never `default`, `video`, or `launch-<n>`.
 - It closes with the test, or earlier with `reviewer.close()`.
-- Web, bidi, and Electron only (`UNSUPPORTED_CAPABILITY` on mobile, desktop,
-  and a web target on `connect.reconnectEndpoint` or an attempt-scoped
-  provider). There, or for a user on another device, open a host with
+- `UNSUPPORTED_CAPABILITY` on desktop, on mobile with no other free device
+  or a leased pool, and on a web target on `connect.reconnectEndpoint` or
+  an attempt-scoped provider. There, open a host with
   `launch` from `@e2e-dev/core`: see the
   [chat example](https://e2e.com/docs/core#open-a-host-inside-a-test).
 
 Full reference: docs/reference/context.mdx.
 
-## The browser fixture (browser only)
+## `context.browser` (browser only)
 
-Prefer `app` and `screen`; `browser` is for what only a browser has, and a
+Prefer `app` and `screen`; `context.browser` is for what only a browser has, and a
 portable suite declares `platforms: ['web']`. Page methods act on the one
 active tab, which is the first tab unless a test activates another. For a
 tab the app opens (`target="_blank"`), see "Popups, windows, and a second
@@ -663,8 +663,7 @@ user".
   `setNetwork('offline')` cuts the network until `setNetwork('online')`
   restores it or the test ends.
 - **Page:** `evaluate(fn, arg?)` runs in the page (JSON in and out, no
-  closures); `addInitScript` and `clock.install()` go before `app.open`;
-  `frameLocator(css)` scopes a `Screen` to an iframe.
+  closures); `addInitScript` and `clock.install()` go before `app.open`.
 - **State:** `cookies(url?)`, `setCookies`, `clearCookies`, `setViewport`,
   `emulateMedia({ colorScheme, reducedMotion })`.
 - **Dialogs and downloads:** register `onDialog('accept' | 'dismiss' |
@@ -674,10 +673,11 @@ user".
   saved file through `absolutePath`.
 - **Identity:** `name` (`'chromium'`, `'firefox'`, or `'webkit'`; always
   `'chromium'` over CDP) and `version` are properties. Skip on a browser in
-  the body: `test.skip(browser.name === 'firefox', 'reason')`.
-- `locator(css, { within? })` and `keyboard`/`mouse` are last resorts:
-  prefer a `screen` locator. `within: row` runs the selector inside another
-  locator, like Playwright's `row.locator(css)`.
+  the body: `test.skip(context.browser.name === 'firefox', 'reason')`.
+- `screen.frameLocator(css)` scopes a `Screen` to an iframe.
+- `screen.locator(css, { within? })` and `keyboard`/`mouse` are last
+  resorts: prefer a role or label locator. `within: row` runs the selector
+  inside another locator, like Playwright's `row.locator(css)`.
 
 Patterns use Playwright's glob grammar (`*` within one path segment, `**`
 across `/`); a relative one resolves against the base URL. In strings that
@@ -688,8 +688,8 @@ docs/reference/web.mdx.
 
 ## Habits
 
-- Prefer user-visible names (roles, labels, text) over `browser.locator` or `getByTestId` (last resort).
-- APIs live in the same suite: `request.get('/api/users')` (relative to `app.baseUrl`; `request` sends no browser cookies, so serialize `browser.cookies(url)` into `headers.cookie` as `name=value` pairs joined by `; `, as in the fixture above) plus value matchers on `response.status` and `await response.json()`.
+- Prefer user-visible names (roles, labels, text) over `screen.locator` or `getByTestId` (last resort).
+- APIs live in the same suite: `request.get('/api/users')` (relative to `app.baseUrl`; `request` sends no browser cookies, so serialize `context.browser.cookies(url)` into `headers.cookie` as `name=value` pairs joined by `; `, as in the fixture above) plus value matchers on `response.status` and `await response.json()`.
 - No sleeps or polling loops: wait for state via locators, `expect` `{ timeout }`, or `agent.waitFor(...)`.
 - `await` every step, `expect.poll`, and `toPass`, else `STEP_NOT_AWAITED`.
 - Assert required literal fragments with `toContain`, and semantic outcomes (where negation or phrasing can flip meaning) with `agent.assert`.

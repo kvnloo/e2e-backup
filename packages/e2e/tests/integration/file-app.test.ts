@@ -15,7 +15,8 @@ import { contentsUnder, createProject, resultByTitle, runExisting, type FixtureP
 const SUITE = `import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('opens the file and a page beside it', async ({ app, browser, screen }) => {
+test('opens the file and a page beside it', async ({ app, context, screen }) => {
+  const { browser } = context;
   await app.open();
   await expect(screen.getByRole('heading', 'Home')).toBeVisible();
   await app.open('pages/about.html');
@@ -32,12 +33,14 @@ for (const target of ['../secret.html', '/etc/hosts', 'file:///etc/hosts', '..%2
   });
 }
 
-test('browser.goto refuses a file outside the directory', async ({ app, browser }) => {
+test('browser.goto refuses a file outside the directory', async ({ app, context }) => {
+  const { browser } = context;
   await app.open();
   await browser.goto('../secret.html');
 });
 
-test('a failure after the page left the directory', async ({ app, browser, screen }) => {
+test('a failure after the page left the directory', async ({ app, context, screen }) => {
+  const { browser } = context;
   await app.open();
   await screen.getByRole('link', 'Notes').tap();
   await browser.waitForURL(/secret\\.html$/);
@@ -73,7 +76,8 @@ test('refuses a judgment from pixels alone', async ({ app, agent }) => {
 
 const EXECUTOR_SUITE = `import { test } from '@e2e-dev/web';
 
-test('an executor judgment after the page left the directory', async ({ app, agent, browser, screen }) => {
+test('an executor judgment after the page left the directory', async ({ app, agent, context, screen }) => {
+  const { browser } = context;
   await app.open();
   await screen.getByRole('link', 'Notes').tap();
   await browser.waitForURL(/secret\\.html$/);

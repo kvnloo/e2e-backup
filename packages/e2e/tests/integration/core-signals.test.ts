@@ -14,7 +14,7 @@ const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
 const FAKE_ENGINE = path.join(import.meta.dirname, '..', 'helpers', 'fake-engine.ts');
 
 interface Interrupt {
-  /** The engine refuses to end the attempt. */
+  /** The engine refuses to close the session's handle. */
   readonly failClose?: boolean;
   readonly signal?: NodeJS.Signals;
   /** Code the program runs before it is ready, such as its own signal listener. */
@@ -36,9 +36,9 @@ import { createFakeEngine, FAKE_APP } from ${JSON.stringify(FAKE_ENGINE)};
 
 const fake = createFakeEngine({
   // A browser driver listens for a hangup to close its browsers, and its listener stays after they are closed.
-  onInit: () => { process.on('SIGHUP', () => undefined); },
+  onStart: () => { process.on('SIGHUP', () => undefined); },
   onDispose: () => writeFileSync(${JSON.stringify(marker)}, 'disposed'),
-  ${failClose ? "onEndAttempt: () => { throw new Error('the device would not let go'); }," : ''}
+  ${failClose ? "onClose: () => { throw new Error('the device would not let go'); }," : ''}
   ${opening ? "onNavigate: () => { process.stdout.write('READY\\n'); return new Promise(() => undefined); }," : ''}
 });
 const host = await launch(fake.engine, { app: FAKE_APP, cwd: ${JSON.stringify(dir)}, env: {} });

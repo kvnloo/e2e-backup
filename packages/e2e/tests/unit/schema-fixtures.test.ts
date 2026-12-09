@@ -62,39 +62,37 @@ describe.each(schemas)('%s schema', (name) => {
   }
 
   if (name === 'engine-manifest-v1') {
+    const web = (methods: readonly string[], extra: Record<string, unknown> = {}) => ({ name: 'web', version: '0.1.0', spiVersion: 2, platform: 'web', methods, ...extra });
+
     it('accepts a web manifest declaring payload uploads', () => {
-      expect(validate({
-        name: 'web', version: '0.1.0', spiVersion: 1, platform: 'web',
-        methods: ['engine/observe', 'engine/perform'],
-        actions: ['setInputFiles', 'setInputFilePayloads'],
-      })).toBe(true);
+      expect(validate(web(['engine/observe', 'engine/perform'], { actions: { kinds: ['setInputFiles', 'setInputFilePayloads'], modifiers: true } }))).toBe(true);
     });
 
     it('rejects the duplicate payload action specifically', () => {
-      expect(validate({
-        name: 'web', version: '0.1.0', spiVersion: 1, platform: 'web',
-        methods: ['engine/observe', 'engine/perform'],
-        actions: ['setInputFiles', 'setInputFilePayloads', 'setInputFilePayloads'],
-      })).toBe(false);
-      expect(validate.errors).toEqual([expect.objectContaining({ instancePath: '/actions', keyword: 'uniqueItems' })]);
+      expect(validate(web(['engine/observe', 'engine/perform'], { actions: { kinds: ['setInputFiles', 'setInputFilePayloads', 'setInputFilePayloads'] } }))).toBe(false);
+      expect(validate.errors).toEqual([expect.objectContaining({ instancePath: '/actions/kinds', keyword: 'uniqueItems' })]);
     });
 
-    it('rejects the invalid fixture for a missing platform, viewportIntersection without engine/observe, a non-boolean fileApps or fullPageScreenshots, and an unknown action kind', () => {
+    it('rejects the invalid fixture for a missing platform, an old spiVersion, a retired field, an unknown action kind, and methods without the ones they need', () => {
       expect(validate(readJson('fixtures', 'engine-manifest-v1.invalid.json'))).toBe(false);
-      expect(validate.errors).toEqual(
+      const errors = validate.errors ?? [];
+      expect(errors).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ instancePath: '', keyword: 'required', params: { missingProperty: 'platform' } }),
-          expect.objectContaining({ instancePath: '/methods', keyword: 'contains' }),
-          // `screens/list` alone: `screens/activate` and `screens/close` are missing.
-          expect.objectContaining({ instancePath: '/methods', schemaPath: expect.stringMatching(/methods\/allOf\/1\/contains$/) }),
-          expect.objectContaining({ instancePath: '/methods', schemaPath: expect.stringMatching(/methods\/allOf\/2\/contains$/) }),
-          expect.objectContaining({ instancePath: '/fileApps', keyword: 'type' }),
-          expect.objectContaining({ instancePath: '/fullPageScreenshots', keyword: 'type' }),
-          expect.objectContaining({ instancePath: '/actions/1', keyword: 'enum' }),
+          expect.objectContaining({ instancePath: '/spiVersion', keyword: 'const', params: { allowedValue: 2 } }),
+          expect.objectContaining({ instancePath: '', keyword: 'additionalProperties', params: { additionalProperty: 'fileApps' } }),
+          expect.objectContaining({ instancePath: '/actions/kinds/1', keyword: 'enum' }),
         ]),
       );
+      // `actions` without `engine/perform`, `screens/list` without `engine/observe`,
+      // `engine/measureViewportIntersection` without `engine/locate`, and
+      // `screens/list` without `screens/focus` and `screens/close`.
+      const missing = errors
+        .filter((error) => error.instancePath === '/methods' && error.keyword === 'contains')
+        .map((error) => errors.find((other) => other.schemaPath === `${error.schemaPath}/const`)?.params['allowedValue']);
+      expect(missing.toSorted()).toEqual(['engine/locate', 'engine/observe', 'engine/perform', 'screens/close', 'screens/focus']);
       // `scrollTo`, the newest kind, is in the enum; only the made-up kind beside it fails.
-      expect(validate.errors?.some((error) => error.instancePath === '/actions/0')).toBe(false);
+      expect(errors.some((error) => error.instancePath === '/actions/kinds/0')).toBe(false);
     });
 
     it('rejects a method listed twice', () => {
@@ -103,28 +101,37 @@ describe.each(schemas)('%s schema', (name) => {
       expect(validate(manifest)).toBe(false);
     });
 
-    it('rejects selectsDevice without lifecycle/prepare', () => {
-      const manifest = readJson('fixtures', 'engine-manifest-v1.valid.json') as { methods: string[]; selectsDevice: boolean };
-      expect(manifest.selectsDevice).toBe(true);
-      manifest.methods = manifest.methods.filter((method) => method !== 'lifecycle/prepare');
-      expect(validate(manifest)).toBe(false);
-    });
-
-    it('takes screens only with observe, and list, activate, and close together', () => {
-      const manifest = (...screens: string[]) => ({ name: 'web', version: '0.1.0', spiVersion: 1, platform: 'web', methods: ['engine/observe', ...screens] });
-      expect(validate(manifest('screens/list', 'screens/activate', 'screens/close'))).toBe(true);
-      expect(validate(manifest('screens/list', 'screens/activate', 'screens/close', 'screens/open'))).toBe(true);
-      for (const partial of [['screens/list'], ['screens/open'], ['screens/list', 'screens/activate'], ['screens/activate', 'screens/close', 'screens/open']]) {
-        expect(validate(manifest(...partial)), partial.join(' ')).toBe(false);
+    it('takes screens only with observe, and list, focus, and close together', () => {
+      expect(validate(web(['engine/observe', 'screens/list', 'screens/focus', 'screens/close']))).toBe(true);
+      expect(validate(web(['engine/observe', 'screens/list', 'screens/focus', 'screens/close', 'screens/open']))).toBe(true);
+      for (const partial of [['screens/list'], ['screens/open'], ['screens/list', 'screens/focus'], ['screens/focus', 'screens/close', 'screens/open']]) {
+        expect(validate(web(['engine/observe', ...partial])), partial.join(' ')).toBe(false);
       }
-      expect(validate({ ...manifest(), methods: ['screens/list', 'screens/activate', 'screens/close'] })).toBe(false);
+      expect(validate(web(['screens/list', 'screens/focus', 'screens/close']))).toBe(false);
+      expect(validate(web(['engine/observe', 'screens/list', 'screens/activate', 'screens/close']))).toBe(false);
     });
 
-    it('rejects fullPageScreenshots without artifacts/screenshot', () => {
-      const manifest = readJson('fixtures', 'engine-manifest-v1.valid.json') as { methods: string[]; fullPageScreenshots: boolean };
-      expect(manifest.fullPageScreenshots).toBe(true);
-      manifest.methods = manifest.methods.filter((method) => method !== 'artifacts/screenshot');
-      expect(validate(manifest)).toBe(false);
+    it('takes actions with engine/perform and pointerActions with engine/performAt, each as an object of kinds', () => {
+      expect(validate(web(['engine/observe', 'engine/perform', 'engine/performAt'], { actions: { kinds: ['tap'] }, pointerActions: { kinds: ['swipeTo'] } }))).toBe(true);
+      for (const refused of [
+        web(['engine/observe', 'engine/perform']),
+        web(['engine/observe'], { actions: { kinds: ['tap'] } }),
+        web(['engine/observe', 'engine/perform'], { actions: ['tap'] }),
+        web(['engine/observe', 'engine/perform'], { actions: { kinds: [] } }),
+        web(['engine/observe', 'engine/perform'], { actions: { kinds: ['tap'], tapModifiers: true } }),
+        web(['engine/observe', 'engine/performAt']),
+        web(['engine/observe'], { pointerActions: { kinds: ['tap'] } }),
+        web(['engine/observe', 'engine/performAt'], { pointerActions: { kinds: ['fill'] } }),
+      ]) {
+        expect(validate(refused), JSON.stringify(refused)).toBe(false);
+      }
+    });
+
+    it('takes video only beside a screenshot, start and stop together, and storage get and set together', () => {
+      expect(validate(web(['artifacts/screenshot', 'artifacts/startVideo', 'artifacts/stopVideo', 'storage/get', 'storage/set']))).toBe(true);
+      for (const partial of [['artifacts/startVideo', 'artifacts/stopVideo'], ['artifacts/screenshot', 'artifacts/startVideo'], ['artifacts/screenshot', 'artifacts/stopVideo'], ['storage/get'], ['storage/set']]) {
+        expect(validate(web(partial)), partial.join(' ')).toBe(false);
+      }
     });
   }
 

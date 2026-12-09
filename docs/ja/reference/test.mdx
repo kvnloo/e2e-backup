@@ -852,7 +852,7 @@ test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }
 - テストフィクスチャは、1 回のテスト試行に属します。テスト本体、`beforeEach`、`afterEach` が受け取ります。
 - ワーカーフィクスチャは、テストより長く存続します。`beforeAll`、`afterAll`、[ワーカーフィクスチャ](#worker-fixtures)も受け取ります。
 
-独自のエンジンでは、[`isolation`](/reference/engine#fixture-isolation) でスコープを設定します。
+独自のエンジンでは、[`isolation`](/reference/engine#lifecycle) でスコープを設定します。
 
 `session` は `test.setup` の本体だけに渡されます。コアのフィクスチャの説明は [`TestFixtures`](#testfixtures) にあります。それ以外のフィクスチャは、[独自のフィクスチャ](#your-own-fixtures)です。
 

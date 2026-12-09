@@ -228,7 +228,9 @@ export interface PollReadsOptions extends Omit<PollConditionOptions, 'evaluate'>
  *
  * A read the deadline cut off (an `OPERATION_TIMEOUT` on a read that started
  * with under one poll tick left) after an earlier one completed saw nothing:
- * the poll ends there with the caller's error.
+ * the poll ends there with the caller's error. So does a poll whose signal
+ * aborts with an `OPERATION_TIMEOUT` (its call's budget ran out) after a
+ * read completed.
  */
 export function pollCondition(options: PollConditionOptions): Promise<void> {
   return pollReads({ ...options, reads: new ReadWindow(options.deadline) });
@@ -251,14 +253,29 @@ export async function pollReads(options: PollReadsOptions): Promise<void> {
       value = await options.evaluate(reads);
       sampled = true;
     } catch (cause) {
-      if (!sampled || !reads.cutOff(cause)) throw cause;
+      if (!sampled || !(reads.cutOff(cause) || budgetRanOut(options.signal))) throw cause;
       throw await options.onTimeout(cause);
     }
     if (value === !negated) return;
     const now = Date.now();
     if (deadline.expired(now)) throw await options.onTimeout();
-    await sleep(Math.min(pollDelay(now - startedAt), deadline.remaining(now)), options.signal);
+    try {
+      await sleep(Math.min(pollDelay(now - startedAt), deadline.remaining(now)), options.signal);
+    } catch (cause) {
+      if (!budgetRanOut(options.signal)) throw cause;
+      throw await options.onTimeout();
+    }
   }
+}
+
+/**
+ * Whether `signal` aborted because its call's budget ran out. An
+ * `EngineCall`'s signal does at the moment a deadline of the same budget
+ * ends, and its timer can fire first: the poll ends then with its own
+ * failure, as at its deadline, not with the bare timeout.
+ */
+function budgetRanOut(signal: AbortSignal): boolean {
+  return signal.aborted && isOperationTimeout(signal.reason);
 }
 
 /**

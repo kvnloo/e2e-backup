@@ -25,7 +25,7 @@ one Node package. `@e2e-dev/mobile` drives iOS simulators, Android
 emulators, and connected phones through
 [agent-device](https://github.com/callstack/agent-device), which it
 includes. Capabilities become a target in `e2e.config.ts`, and `driver`
-commands become the `app` and `device` fixtures. Your app build and its
+commands become the `app` fixture and `context.device`. Your app build and its
 accessibility ids stay as they are.
 
 The examples use WebdriverIO. A Java or Python client maps the same way.
@@ -263,7 +263,7 @@ await expect($('~order-title')).toHaveText('Order #42');
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('opens an order from a link', async ({ app, device, screen }) => {
+test('opens an order from a link', async ({ app, context: { device }, screen }) => {
   await device.setPermission('location', 'grant');
   await app.open();
   await device.openLink('myapp://orders/42');
@@ -383,6 +383,6 @@ is not a step, so it skips the report and secret redaction.
     Configure your app, devices, and hosted devices.
   </Card>
   <Card title="Mobile engine reference" icon="book" href="/reference/mobile">
-    Every option, the `device` fixture, and the agent tools.
+    Every option, `context.device`, and the agent tools.
   </Card>
 </CardGroup>

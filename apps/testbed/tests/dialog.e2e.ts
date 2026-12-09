@@ -29,7 +29,7 @@ async function failure(act: () => unknown): Promise<unknown> {
 }
 
 test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should fire', async ({ browser }) => {
+  test('should fire', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.onDialog(async (dialog) => {
       expect(dialog.type).toBe('alert');
@@ -39,7 +39,7 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
     await browser.evaluate("() => alert('yo')");
   });
 
-  test('should allow accepting prompts', async ({ browser }) => {
+  test('should allow accepting prompts', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.onDialog(async (dialog) => {
       expect(dialog.type).toBe('prompt');
@@ -50,14 +50,14 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
     expect(result).toBe('answer!');
   });
 
-  test('should dismiss the prompt', async ({ browser }) => {
+  test('should dismiss the prompt', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.onDialog((dialog) => dialog.dismiss());
     const result = await browser.evaluate("() => prompt('question?')");
     expect(result).toBe(null);
   });
 
-  test('should accept the confirm prompt', async ({ browser }) => {
+  test('should accept the confirm prompt', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.onDialog(async (dialog) => {
       await dialog.accept();
@@ -66,7 +66,7 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
     expect(result).toBe(true);
   });
 
-  test('should dismiss the confirm prompt', async ({ browser }) => {
+  test('should dismiss the confirm prompt', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.onDialog(async (dialog) => {
       await dialog.dismiss();
@@ -75,7 +75,7 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
     expect(result).toBe(false);
   });
 
-  test('should handle multiple alerts', async ({ browser }) => {
+  test('should handle multiple alerts', async ({ screen, context: { browser } }) => {
     await browser.onDialog(async (dialog) => {
       await dialog.accept().catch(() => {});
     });
@@ -87,10 +87,10 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
         alert('Please dismiss this dialog');
       </script>
     `));
-    expect(await browser.locator('p').textContent()).toBe('Hello World');
+    expect(await screen.locator('p').textContent()).toBe('Hello World');
   });
 
-  test('should handle multiple confirms', async ({ browser }) => {
+  test('should handle multiple confirms', async ({ screen, context: { browser } }) => {
     await browser.onDialog(async (dialog) => {
       await dialog.accept().catch(() => {});
     });
@@ -102,20 +102,20 @@ test.describe('page dialog', { platforms: ['web'], tags: ['playwright'] }, () =>
         confirm('Please confirm me?');
       </script>
     `));
-    expect(await browser.locator('p').textContent()).toBe('Hello World');
+    expect(await screen.locator('p').textContent()).toBe('Hello World');
   });
 
-  test('should auto-dismiss the prompt without listeners', async ({ browser }) => {
+  test('should auto-dismiss the prompt without listeners', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     const result = await browser.evaluate("() => prompt('question?')");
     expect(result).toBe(null);
     expect(String(await failure(() => browser.title()))).toContain('unhandled prompt dialog: question?');
   });
 
-  test('should auto-dismiss the alert without listeners', async ({ browser }) => {
+  test('should auto-dismiss the alert without listeners', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`<div onclick="window.alert(123); window._clicked=true">Click me</div>`));
     const error = await failure(async () => {
-      await browser.locator('div').tap();
+      await screen.locator('div').tap();
       await browser.title();
     });
     expect(String(error)).toContain('unhandled alert dialog: 123');

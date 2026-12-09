@@ -9,8 +9,8 @@ test written against `screen`, `expect`, `app`, and `agent` runs on a desktop
 target unchanged.
 
 > [!NOTE]
-> **Desktop support is experimental.** The `desktop()` options, the `desktop`
-> fixture, and how the engine behaves can change in any release, including a
+> **Desktop support is experimental.** The `desktop()` options,
+> `context.desktop`, and how the engine behaves can change in any release, including a
 > patch, until it's stable. Pin `@e2e-dev/desktop` to an exact version in
 > `package.json`, with no `^`, and read the
 > [release notes](https://github.com/e2e-inc/e2e/releases) before you upgrade.

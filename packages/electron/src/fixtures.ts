@@ -1,7 +1,7 @@
 /**
- * The `electron` fixture an `electron()` target contributes, as types only:
- * what the package's public entries declare, apart from the engine's own
- * modules.
+ * What an `electron()` target adds to a test's `context` and to each of its
+ * screens, as types only: what the package's public entries declare, apart
+ * from the engine's own modules.
  */
 
 import type { Expectable, Locator, TextMatch } from '@e2e-dev/core/engine';
@@ -19,7 +19,7 @@ export interface ElectronWindow {
   title(): Promise<string>;
   /** The page's current URL. */
   url(): Promise<string>;
-  /** Whether this is the active window, the one the `electron` fixture and the agent act on. A test's `screen` stays on the first window. */
+  /** Whether this is the active window, the one `context.electron` and the agent act on. A test's `screen` stays on the first window. */
   isActive(): boolean;
   /** Whether the window has closed. */
   isClosed(): boolean;
@@ -106,11 +106,11 @@ export interface ElectronExpectation {
   toHaveClass(target: Locator, expected: TextMatch, options?: { readonly timeout?: number }): Promise<void>;
 }
 
-/** Deterministic Electron app management exposed to tests as `electron`. */
+/** Deterministic Electron app management, exposed to tests as `context.electron`. */
 export interface Electron extends Expectable<ElectronExpectation> {
   /**
-   * The directory the app keeps its data in for this test, empty until the
-   * app writes to it. It exists before the app is launched, so a test can
+   * The directory the app keeps its data in for this context, empty until
+   * the app writes to it. It exists before the app is launched, so a test can
    * put data in it first, or pass it on with `launch({ env })`.
    */
   readonly userDataDir: string;
@@ -123,7 +123,7 @@ export interface Electron extends Expectable<ElectronExpectation> {
    */
   launch(options?: ElectronLaunchOptions): Promise<void>;
   /**
-   * The active window, the one the `electron` fixture and the agent act on. Throws `INVALID_STATE` when the app has no open window.
+   * The active window, the one `context.electron` and the agent act on. Throws `INVALID_STATE` when the app has no open window.
    * @deprecated Use `isActive()` on the screens `context.screens()` gives. Removed no earlier than June 7, 2027.
    */
   activeWindow(): ElectronWindow;
@@ -170,8 +170,10 @@ export interface Electron extends Expectable<ElectronExpectation> {
   window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
   /**
    * Runs `trigger` and waits for the download it starts to finish, up to
-   * `timeout` milliseconds or else the action timeout. The file is copied
-   * into the attempt's artifacts: `path` is relative to them.
+   * `timeout` milliseconds or else the action timeout. `path` and
+   * `absolutePath` both name the file where the app saved it, in this
+   * context's user-data directory unless the app chose another place; the
+   * report keeps a copy as a `download` artifact.
    */
   waitForDownload(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<{ readonly path: string; readonly absolutePath: string; readonly suggestedFilename: string }>;
   /**
@@ -182,8 +184,8 @@ export interface Electron extends Expectable<ElectronExpectation> {
    */
   onDialog(handler: DialogHandler): Promise<() => Promise<void>>;
   /**
-   * A locator for a CSS selector in the active window, for an element
-   * no role, label, text, or test id names. It matches in the window's
+   * A locator for a CSS selector in the active window, for an element no
+   * role, label, text, or test id names. It matches in the window's
    * document and in each shadow root (an open one, or a closed one a script
    * attached), one root at a time, and never enters a frame.
    */
@@ -216,12 +218,17 @@ export interface ElectronScreen extends WindowScreen {
   reload(): Promise<void>;
 }
 
-/** The test's `context` on an `electron()` target: the app, and each of its windows as a screen. */
-export type ElectronContext = WindowContext<ElectronScreen>;
-
-/** What a session on an `electron()` target holds beside `app`: the `electron` fixture, and `context` and `screen` with each window's own members. */
-export interface ElectronFixtures {
+/** What an `electron()` target adds to the test's `context`. */
+export interface ElectronContextMembers {
+  /** The app itself, rather than a control in one of its windows. */
   readonly electron: Electron;
+}
+
+/** The test's `context` on an `electron()` target: the app, each of its windows as a screen, and `electron`. */
+export type ElectronContext = WindowContext<ElectronScreen> & ElectronContextMembers;
+
+/** What a session on an `electron()` target holds beside `app`: `context` and `screen` with each window's own members. */
+export interface ElectronFixtures {
   readonly context: ElectronContext;
   readonly screen: ElectronScreen;
 }

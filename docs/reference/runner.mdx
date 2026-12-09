@@ -329,18 +329,28 @@ await session.fixtures.app.open('/checkout');
 | `signal` | `controller.signal` | `AbortSignal` | - |
 | `headed` | `true` | `boolean` | `false` |
 | `onNotice` | `(target, message) => {}` | `(target: string, message: string) => void` | - |
+| `onEvent` | `(event) => {}` | `(event: EngineEvent) => void` | - |
+| `onError` | `(error) => {}` | `(error: unknown) => void` | - |
 
 - `config` is a config file path relative to `cwd`, or an `E2EConfig` value.
   Omit it to discover the config from `cwd`, the same walk `list` does.
 - `cwd` is the directory for config discovery, and the project root of a
   config value.
 - `target` is required when the config declares several targets.
-- `env` is the environment the config, engines, and providers read.
+- `env` is the environment the config and its secrets resolve against. Engines
+  and providers read `process.env`. From `e2e` 0.27.0: earlier releases handed
+  `env` to the engine too.
 - `signal` cancels host provisioning, a pending session open, or live
   fixture calls.
 - `headed` runs a browser engine headed.
 - `onNotice` receives progress outside a step, like provisioning, a service,
   or an app process. It must not throw.
+- `onEvent` receives what the app did on its own, on any session of the host:
+  a console line, an uncaught page error, a network outcome, a system log
+  line, a navigation, unredacted. `onError` receives a failure the engine met
+  on a path no call awaited, such as a throwing route handler; the session's
+  next settle fails with it too. Neither may throw. Both are available from
+  `e2e` 0.27.0.
 
 A host given a config path loads the file and its project-file imports fresh. Package
 imports stay shared, so their singleton state is not recreated per host. A
@@ -473,8 +483,8 @@ if (failures.length > 0) throw new AggregateError(failures, 'e2e host close fail
 | `tracePath` | `string` |
 | [`session.close`](#session-close) | `Promise<readonly SerializedError[]>` |
 
-- `fixtures` holds `agent`, `app`, `screen`, `platform`, `request`, and the
-  engine's fixtures.
+- `fixtures` holds `agent`, `app`, `screen`, `context`, `platform`, and
+  `request`. The engine's members are on `context`.
 - `runId` and `target` are the host's run and target; `attemptId` is unique
   to this attempt.
 - `steps()` returns read-only `StepRecord`s for steps run so far, as the
@@ -566,9 +576,9 @@ A worker-scoped host and a test-scoped session:
 ```ts title="tests/fixtures.ts"
 import { test as base } from '@playwright/test';
 import { openHost, type E2EHost, type E2ESession } from 'e2e/runner';
-import type { Device } from '@e2e-dev/mobile';
+import type { MobileContext } from '@e2e-dev/mobile';
 
-type Fixtures = { device: Device };
+type Fixtures = { context: MobileContext };
 
 const test = base.extend<
   { e2e: E2ESession<Fixtures> },

@@ -5,61 +5,60 @@
  * implements the same messages; this file is their reference implementation.
  */
 
+import { randomBytes } from 'node:crypto';
+import { copyFile, rename, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { errorMessage } from '../../internal/errors.ts';
+import { validateJsonEntries } from '../../internal/json-value.ts';
 import { obj } from '../../internal/objects.ts';
-import { ENGINE_SPI_VERSION } from '../contract.ts';
+import { isStrictlyInside } from '../../internal/paths.ts';
+import { withinCleanupBudget } from '../../internal/time.ts';
+import { ENGINE_SPI_VERSION, EngineError, type EngineCall } from '../contract.ts';
 import { isEngineHandle } from '../manifest.ts';
 import type {
-  EngineAttemptContext,
-  EngineDoctorInfo,
-  EngineFinishInfo,
+  EngineDisposable,
+  EngineDisposeOptions,
+  EngineEvent,
   EngineHandle,
-  EngineInitInfo,
-  EnginePrepareInfo,
+  EnginePrepareResult,
   EngineSnapshot,
-  OperationContext,
-  ResolveSecretOptions,
+  EngineStorageData,
+  EngineWorker,
+  VideoSegment,
 } from '../index.ts';
-import type { Secret } from '../../types.ts';
 import { Connection, RPC_ERRORS, RpcError, type MessageStreams } from './connection.ts';
 import { describeEngine } from './manifest.ts';
 import {
   ENGINE_METHODS,
   ENGINE_PROTOCOL_VERSION,
+  LIFECYCLE_METHODS,
   METHODS,
-  SERVED_METHODS,
+  NOTIFICATIONS,
   decodeError,
   decodeLocatorAction,
+  decodeStorage,
+  encodeBytes,
   encodeError,
+  encodeEvent,
   encodeSnapshot,
+  encodeStorage,
   engineMember,
   type AbortParams,
-  type DeriveSecretParams,
   type InitializeParams,
   type InitializeResult,
-  type LifecycleMethod,
   type OperationMethod,
-  type WireCleanup,
+  type WireCall,
+  type WireDispose,
+  type WireDoctorParams,
   type WireLocatorAction,
-  type WireOperation,
+  type WireOpenParams,
+  type WirePrepareParams,
   type WireSignal,
+  type WireStartParams,
 } from './protocol.ts';
 
 /** Builds the engine to serve from the options the client passed to `initialize`. */
 type EngineFactory = (initializationOptions: unknown) => EngineHandle | Promise<EngineHandle>;
-
-/** A hook's info on the wire: its signal as a wire signal, its `log` routed back to the client. */
-type WireInfo<T> = Omit<T, 'signal' | 'log'> & { readonly signal: WireSignal };
-
-/** Params of `lifecycle/startAttempt`. */
-interface StartAttemptParams {
-  readonly attemptId: string;
-  readonly artifactsDir: string;
-  readonly signal: WireSignal;
-  readonly screens: boolean;
-}
-
-/** Answers one lifecycle method: decodes its params into the hook's argument and calls the hook with it. */
-type LifecycleHandler = (hook: (argument: unknown) => Promise<unknown>, params: unknown) => Promise<unknown>;
 
 /**
  * Serves one engine over one connection until the client sends `exit` or
@@ -77,22 +76,62 @@ export function serveEngine(
   return new EngineServer(engine, streams).closed;
 }
 
-/** The attempt a worker connection runs, between `startAttempt` and `endAttempt`. */
-interface ServedAttempt {
-  readonly attemptId: string;
-  /** Ids of the signals first seen during the attempt, forgotten when it ends. */
-  readonly signals: Set<number>;
+/** A worker the server started, and the staging directory its files go into. */
+interface ServedWorker {
+  readonly worker: EngineWorker<EngineDisposable>;
+  readonly stagingDir: string;
 }
+
+/** A handle the server opened, and the worker it is open on. */
+interface ServedHandle {
+  readonly handle: EngineDisposable;
+  readonly workerId: string;
+}
+
+/** A local signal for one wire signal id, kept while a request that carries it runs. */
+interface ServedSignal {
+  readonly controller: AbortController;
+  /** Requests still running with it; the signal is forgotten when the last settles. */
+  users: number;
+  /** Of those, the disposes: a disconnect leaves their signal to the cleanup deadline rather than aborting it. */
+  disposes: number;
+  /** Of those, the disposes it is the reuse permission of: a disconnect revokes it at once, since no client is left to reuse anything. */
+  reuses: number;
+}
+
+/** What a request holds a signal as: its own signal, a dispose's cleanup signal, or a dispose's reuse permission. */
+type SignalUse = 'request' | 'dispose' | 'reuse';
+
+/**
+ * How long a server cleans up after a client that vanished: every handle,
+ * then every worker, then every prepared run, each disposed under a signal
+ * that aborts at this deadline. A `prepare`, `start`, or `open` that finishes
+ * after the client vanished disposes what it made under a deadline this long
+ * of its own.
+ */
+const DISCONNECT_CLEANUP_MS = 30_000;
 
 class EngineServer {
   readonly #source: EngineHandle | EngineFactory;
   readonly #connection: Connection;
-  readonly #signals = new Map<number, AbortController>();
-  /** The `derived` option of each `resolveSecret` in flight, by the id the client asks back with. */
-  readonly #derivations = new Map<number, NonNullable<ResolveSecretOptions['derived']>>();
-  #nextDerivation = 1;
+  readonly #signals = new Map<number, ServedSignal>();
+  readonly #prepared = new Map<string, EnginePrepareResult<unknown>>();
+  readonly #workers = new Map<string, ServedWorker>();
+  readonly #handles = new Map<string, ServedHandle>();
+  /** Handles whose events still go to the client: from the start of `worker/open` until `handle/dispose`. */
+  readonly #live = new Set<string>();
+  /** Downloads each handle is still moving into its worker's staging directory, which `flush` waits for. */
+  readonly #staging = new Map<string, Set<Promise<void>>>();
+  /** `prepare`, `start`, and `open` requests still running, which a disconnect cleanup waits for. */
+  readonly #opening = new Set<Promise<unknown>>();
+  /** The client's disposes still running, which a disconnect cleanup waits for until its deadline. */
+  readonly #disposals = new Set<Promise<unknown>>();
+  /** Disposes of what finished opening after the client vanished, each bounded by a deadline of its own, which a disconnect cleanup waits for. */
+  readonly #lateDisposals = new Set<Promise<unknown>>();
+  /** Set once the client vanished: what an `open`, `start`, or `prepare` returns after it is disposed at once. */
+  #abandoned = false;
+  #nextId = 1;
   #engine: EngineHandle | undefined;
-  #attempt: ServedAttempt | undefined;
   #shutdown = false;
   /** Settles once the connection is closed. */
   readonly closed: Promise<void>;
@@ -106,20 +145,26 @@ class EngineServer {
     this.#connection = new Connection(streams, {
       encodeError,
       onClose: () => {
-        // A client that vanished cannot abort what it started; one that shut
-        // down cleanly has nothing left running, and its signals stay as it left them.
-        if (!this.#shutdown) for (const controller of this.#signals.values()) controller.abort();
+        this.#live.clear();
+        // One that shut down cleanly disposed what it started, and its signals stay as it left them.
+        if (this.#shutdown) {
+          this.#signals.clear();
+          onClose();
+          return;
+        }
+        // A client that vanished can neither abort nor dispose what it started: the server does both.
+        this.#abandoned = true;
+        const deadline = AbortSignal.timeout(DISCONNECT_CLEANUP_MS);
+        for (const { controller, disposes, reuses } of this.#signals.values()) {
+          // A dispose already running keeps its signal until the deadline: aborting it would cut short the cleanup it is.
+          if (disposes > 0 && reuses === 0) deadline.addEventListener('abort', () => controller.abort(deadline.reason), { once: true });
+          else controller.abort();
+        }
         this.#signals.clear();
-        onClose();
+        void this.#cleanUp(deadline).finally(onClose);
       },
       requests: {
         initialize: (params) => this.#initialize(params as InitializeParams),
-        'attempt/deriveSecret': async (params) => {
-          const { derivation, plaintext } = params as DeriveSecretParams;
-          const derive = this.#derivations.get(derivation);
-          if (derive === undefined) throw new Error(`no secret is being resolved as derivation ${String(derivation)}`);
-          return { values: await derive(plaintext) };
-        },
         shutdown: async () => {
           this.#shutdown = true;
           return null;
@@ -130,7 +175,7 @@ class EngineServer {
         exit: () => this.#connection.close('the client sent exit'),
         '$/abort': (params) => {
           const { id, reason } = params as AbortParams;
-          this.#signals.get(id)?.abort(reason === undefined ? undefined : decodeError(reason));
+          this.#signals.get(id)?.controller.abort(reason === undefined ? undefined : decodeError(reason));
           this.#signals.delete(id);
         },
       },
@@ -154,154 +199,346 @@ class EngineServer {
     return { protocolVersion: ENGINE_PROTOCOL_VERSION, manifest: describeEngine(this.#engine) };
   }
 
-  /**
-   * Registers one request handler per method `engine` answers. The attempt
-   * hooks are always answered: the server tracks the attempt for its
-   * callbacks and signals whether or not the engine has hooks of its own.
-   */
+  /** Registers the lifecycle every engine has, and one request handler per optional method `engine` answers. */
   #register(engine: EngineHandle): void {
-    const lifecycle = this.#lifecycleHandlers();
+    // The connection hands over parsed JSON; each handler names the shape its method carries.
+    const on = <Params,>(method: string, handler: (params: Params) => Promise<unknown>): void =>
+      this.#connection.onRequest(method, (params) => handler((params ?? {}) as Params));
+    const onNotice = (line: string): void => this.#connection.notify(NOTIFICATIONS.notice, { line });
     for (const method of ENGINE_METHODS) {
       const spec = METHODS[method];
-      const member = engineMember(engine, spec.member) ?? (SERVED_METHODS.has(method) ? async () => {} : undefined);
+      const member = engineMember(engine, spec.member);
       if (member === undefined) continue;
-      this.#connection.onRequest(
-        method,
-        spec.kind === 'operation'
-          ? async (params) => encodeResult(spec, await member(...this.#operationArgs(spec, params)))
-          : (params) => lifecycle[spec.member](member, params),
-      );
+      if (spec.kind === 'operation') {
+        on<Readonly<Record<string, unknown>>>(method, (params) => this.#operate(spec, member, params));
+        continue;
+      }
+      if (spec.member === 'prepare') {
+        on<WirePrepareParams>(method, (wire) => this.#opened(wire.signal, async (signal) => {
+          const result = ((await member({ ...wire, signal, onNotice })) ?? {}) as EnginePrepareResult<unknown>;
+          const dispose = result.dispose === undefined ? undefined : (options: EngineDisposeOptions) => result.dispose!(options);
+          this.#refuseIfAbandoned(dispose);
+          await this.#refuseInvalidWorkers(result.workers, dispose);
+          const id = this.#mint('p');
+          this.#prepared.set(id, result);
+          return obj({ prepared: id, workers: result.workers });
+        }));
+        on<WireDispose & { readonly prepared: string }>(LIFECYCLE_METHODS.prepareDispose, (params) => this.#disposing(params, async (options) => {
+          const id = String(params.prepared);
+          const prepared = this.#prepared.get(id);
+          this.#prepared.delete(id);
+          await prepared?.dispose?.(options);
+          return null;
+        }));
+        continue;
+      }
+      on<WireDoctorParams>(method, (wire) => this.#using(wire.signal, (signal) => member({ ...wire, signal, onNotice })));
+    }
+    on<WireStartParams>(LIFECYCLE_METHODS.start, ({ stagingDir, signal: wire, ...rest }) => this.#opened(wire, async (signal) => {
+      const worker = await engine.start({ ...rest, signal, onNotice });
+      this.#refuseIfAbandoned((options) => worker.dispose(options));
+      const id = this.#mint('w');
+      this.#workers.set(id, { worker, stagingDir });
+      return { worker: id };
+    }));
+    on<WireOpenParams>(LIFECYCLE_METHODS.open, (params) => this.#opened(params.signal, (signal) => this.#open(params, signal)));
+    on<WireDispose & { readonly worker: string }>(LIFECYCLE_METHODS.workerDispose, (params) => this.#disposing(params, async (options) => {
+      const id = String(params.worker);
+      const served = this.#workers.get(id);
+      this.#workers.delete(id);
+      for (const [handleId, handle] of this.#handles) {
+        if (handle.workerId !== id) continue;
+        this.#handles.delete(handleId);
+        this.#forget(handleId);
+      }
+      await served?.worker.dispose(options);
+      return null;
+    }));
+    on<WireDispose & { readonly handle: string }>(LIFECYCLE_METHODS.handleDispose, (params) => this.#disposing(params, async (options) => {
+      const id = String(params.handle);
+      const served = this.#handles.get(id);
+      this.#handles.delete(id);
+      this.#forget(id);
+      await served?.handle.dispose(options);
+      return null;
+    }));
+  }
+
+  /**
+   * Runs a dispose with its cleanup signal and, when given, its reuse
+   * permission, each held while it runs, and tracked until it settles so a
+   * disconnect cleanup waits for it.
+   */
+  #disposing(wire: WireDispose, work: (options: EngineDisposeOptions) => Promise<null>): Promise<null> {
+    const running = this.#using(wire.signal, (signal) => {
+      const reuse = wire.reuseSignal;
+      return reuse === undefined ? work({ signal }) : this.#using(reuse, (reuseSignal) => work({ signal, reuseSignal }), 'reuse');
+    }, 'dispose');
+    track(this.#disposals, running);
+    return running;
+  }
+
+  /**
+   * Fails a `prepare` whose worker entries would not cross as JSON (a hole,
+   * `undefined`, a non-finite number, a BigInt, anything not plain), before
+   * any of it is serialized, and disposes what it provisioned: the client
+   * never learns its id, so it could never dispose it.
+   */
+  async #refuseInvalidWorkers(workers: unknown, dispose: ((options: EngineDisposeOptions) => Promise<void>) | undefined): Promise<void> {
+    if (workers === undefined) return;
+    try {
+      if (!Array.isArray(workers)) throw new Error('prepare() must return workers as an array');
+      validateJsonEntries(workers, (index) => `prepare() worker entry ${index}`);
+    } catch (cause) {
+      const signal = AbortSignal.timeout(DISCONNECT_CLEANUP_MS);
+      if (dispose !== undefined) await withinCleanupBudget(dispose({ signal }), { signal, timeoutMs: DISCONNECT_CLEANUP_MS });
+      throw new EngineError('ENGINE_FAILURE', errorMessage(cause), { retryable: false });
     }
   }
 
-  /** The member's arguments, in order, read off its params by name. */
-  #operationArgs(spec: OperationMethod, params: unknown): unknown[] {
-    const named = params as Readonly<Record<string, unknown>>;
-    return spec.args.map((name) => {
-      if (name === 'operation') return this.#operation(named['operation'] as WireOperation);
-      if (name === 'action' && spec.member === 'perform') return decodeLocatorAction(named[name] as WireLocatorAction);
-      return named[name];
+  /** Stops a handle's events, and forgets its pending downloads. */
+  #forget(id: string): void {
+    this.#live.delete(id);
+    this.#staging.delete(id);
+  }
+
+  /** Runs a `prepare`, `start`, or `open`, which a disconnect cleanup waits for before it disposes what they made. */
+  #opened<T>(wire: WireSignal, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const running = this.#using(wire, work);
+    track(this.#opening, running);
+    return running;
+  }
+
+  /**
+   * Disposes what an `open`, `start`, or `prepare` returned after the client
+   * vanished, under a cleanup deadline of its own (the disconnect's may be
+   * spent by then), and fails the request, which no one reads any more.
+   */
+  #refuseIfAbandoned(dispose: ((options: EngineDisposeOptions) => Promise<void>) | undefined): void {
+    if (!this.#abandoned) return;
+    if (dispose !== undefined) {
+      const signal = AbortSignal.timeout(DISCONNECT_CLEANUP_MS);
+      track(this.#lateDisposals, withinCleanupBudget(dispose({ signal }), { signal, timeoutMs: DISCONNECT_CLEANUP_MS }));
+    }
+    throw new EngineError('INVALID_STATE', 'the client disconnected before this finished opening', { retryable: false });
+  }
+
+  /**
+   * Cleans up after a client that vanished, by `deadline`: disposes every
+   * handle, then every worker, then every prepared run at once, never
+   * waiting first for a `prepare`, `start`, or `open` still running (their
+   * signals are aborted; each disposes what it made when it finishes, by
+   * `#refuseIfAbandoned`). Then waits for those requests and for every
+   * dispose still running: the client's own, under their signals, and those
+   * of late opens, under deadlines of their own.
+   */
+  async #cleanUp(deadline: AbortSignal): Promise<void> {
+    const within = (work: Promise<unknown>): Promise<void> => withinCleanupBudget(work, { signal: deadline, timeoutMs: DISCONNECT_CLEANUP_MS });
+    const handles = [...this.#handles.values()];
+    this.#handles.clear();
+    this.#staging.clear();
+    await within(Promise.allSettled(handles.map(({ handle }) => attempt(() => handle.dispose({ signal: deadline })))));
+    const workers = [...this.#workers.values()];
+    this.#workers.clear();
+    await within(Promise.allSettled(workers.map(({ worker }) => attempt(() => worker.dispose({ signal: deadline })))));
+    const prepared = [...this.#prepared.values()];
+    this.#prepared.clear();
+    await within(Promise.allSettled(prepared.map((result) => attempt(() => result.dispose?.({ signal: deadline })))));
+    await within(Promise.allSettled(this.#disposals));
+    await within(Promise.allSettled(this.#opening));
+    // Each bounded by its own deadline, so this loop ends.
+    while (this.#lateDisposals.size > 0) await Promise.allSettled(this.#lateDisposals);
+  }
+
+  /**
+   * Opens a handle under the id the client minted. Its events and failures
+   * go back as notifications from the moment `open` starts, so what the
+   * engine reports while it opens is not lost, and stop once it is disposed.
+   */
+  async #open(params: WireOpenParams, signal: AbortSignal): Promise<null> {
+    const served = this.#workers.get(params.worker);
+    if (served === undefined) throw new EngineError('INVALID_STATE', `no worker ${JSON.stringify(params.worker)} is started on this connection`, { retryable: false });
+    if (this.#live.has(params.handle) || this.#handles.has(params.handle)) {
+      throw new EngineError('INVALID_STATE', `handle ${JSON.stringify(params.handle)} is already open`, { retryable: false });
+    }
+    const id = params.handle;
+    this.#live.add(id);
+    const onEvent = (event: EngineEvent): void => {
+      if (!this.#live.has(id)) return;
+      if (event.type !== 'download') {
+        this.#connection.notify(NOTIFICATIONS.event, { handle: id, event: encodeEvent(event) });
+        return;
+      }
+      // Tracked until its notification is sent: `flush` answers only after every download reached the client.
+      const moving = stage(event.path, served.stagingDir).then((staged) => {
+        if (this.#live.has(id)) this.#connection.notify(NOTIFICATIONS.event, { handle: id, event: encodeEvent({ ...event, path: staged }) });
+      });
+      let pending = this.#staging.get(id);
+      if (pending === undefined) this.#staging.set(id, (pending = new Set()));
+      const tracked = pending;
+      tracked.add(moving);
+      void moving.finally(() => tracked.delete(moving));
+    };
+    const onError = (error: unknown): void => {
+      if (this.#live.has(id)) this.#connection.notify(NOTIFICATIONS.error, { handle: id, error: encodeError(error) });
+    };
+    try {
+      const handle = await served.worker.open(obj({
+        basicAuth: params.basicAuth,
+        traced: params.traced === true ? true : undefined,
+        onEvent,
+        onError,
+        signal,
+      }));
+      this.#refuseIfAbandoned((options) => handle.dispose(options));
+      if (this.#workers.get(params.worker) !== served) {
+        // The client disposed the worker while this opened: nothing would ever dispose the handle.
+        const cleanup = AbortSignal.timeout(DISCONNECT_CLEANUP_MS);
+        const disposing = withinCleanupBudget(attempt(() => handle.dispose({ signal: cleanup })), { signal: cleanup, timeoutMs: DISCONNECT_CLEANUP_MS });
+        track(this.#lateDisposals, disposing);
+        await disposing;
+        throw new EngineError('INVALID_STATE', `worker ${JSON.stringify(params.worker)} was disposed while this handle opened`, { retryable: false });
+      }
+      this.#handles.set(id, { handle, workerId: params.worker });
+      return null;
+    } catch (cause) {
+      this.#forget(id);
+      throw cause;
+    }
+  }
+
+  /** Waits until every download a handle reported so far has been staged and its notification sent. */
+  async #drainStaging(id: string): Promise<void> {
+    for (let pending = this.#staging.get(id); pending !== undefined && pending.size > 0; pending = this.#staging.get(id)) {
+      await Promise.allSettled(pending);
+    }
+  }
+
+  /** Answers one operation: the handle, the arguments by name, the call last; the call's signal is forgotten once it settles. */
+  async #operate(spec: OperationMethod, member: (...args: unknown[]) => Promise<unknown>, params: Readonly<Record<string, unknown>>): Promise<unknown> {
+    const id = String(params['handle']);
+    const served = this.#handles.get(id);
+    if (served === undefined) throw new EngineError('INVALID_STATE', `no handle ${JSON.stringify(id)} is open on this connection`, { retryable: false });
+    const wire = params['call'] as WireCall;
+    const args = spec.args.map((name) => {
+      if (name === 'action' && spec.member === 'perform') return decodeLocatorAction(params[name] as WireLocatorAction);
+      if (name === 'storage') return decodeStorage(params[name]);
+      return params[name];
+    });
+    return this.#using(wire.signal, async (signal) => {
+      let result: unknown;
+      try {
+        result = await member(served.handle, ...args, callOf(wire, signal));
+      } finally {
+        // A download reported before the flush reaches the client before its answer does, a failed flush's included.
+        if (spec.member === 'flush') await this.#drainStaging(id);
+      }
+      return this.#encodeResult(spec, result, served.workerId);
     });
   }
 
-  #lifecycleHandlers(): Readonly<Record<LifecycleMethod['member'], LifecycleHandler>> {
-    const log = (line: string): void => this.#connection.notify('engine/log', { line });
-    const info = <T>(params: unknown): unknown => {
-      const { signal, ...rest } = params as WireInfo<T>;
-      return { ...rest, signal: this.#signal(signal), log };
-    };
-    return {
-      prepare: (hook, params) => hook(info<EnginePrepareInfo>(params)),
-      finish: (hook, params) => hook(info<EngineFinishInfo>(params)),
-      doctor: (hook, params) => hook(info<EngineDoctorInfo>(params)),
-      init: (hook, params) => hook(info<EngineInitInfo>(params)),
-      startAttempt: (hook, params) => {
-        const { attemptId, artifactsDir, signal, screens } = params as StartAttemptParams;
-        this.#attempt = { attemptId, signals: new Set() };
-        return hook(this.#attemptContext(attemptId, artifactsDir, this.#signal(signal), screens));
-      },
-      settleAttempt: (hook, params) => hook(this.#cleanup(params as WireCleanup)),
-      endAttempt: async (hook, params) => {
-        // A hook that outlived its budget settles after the next attempt
-        // started: it retires only the attempt it ended.
-        const ending = this.#attempt;
-        try {
-          return await hook(this.#cleanup(params as WireCleanup));
-        } finally {
-          for (const id of ending?.signals ?? []) this.#signals.delete(id);
-          if (this.#attempt === ending) this.#attempt = undefined;
-        }
-      },
-      dispose: (hook, params) => {
-        const { reuseSignal, ...cleanup } = params as WireCleanup & { readonly reuseSignal?: WireSignal };
-        return hook(obj({ ...this.#cleanup(cleanup), reuseSignal: reuseSignal === undefined ? undefined : this.#signal(reuseSignal) }));
-      },
-    };
+  /** An operation's result as JSON: bytes as base64, video files staged where the client reads them. */
+  async #encodeResult(spec: OperationMethod, value: unknown, workerId: string): Promise<unknown> {
+    switch (spec.result) {
+      case 'snapshot':
+        return encodeSnapshot(value as EngineSnapshot);
+      case 'bytes':
+        return { data: encodeBytes(value as Uint8Array) };
+      case 'storage':
+        return encodeStorage(value as EngineStorageData);
+      case 'video': {
+        const stagingDir = this.#workers.get(workerId)?.stagingDir;
+        const segments = (value ?? []) as readonly VideoSegment[];
+        return Promise.all(segments.map(async (segment) => ('path' in segment && stagingDir !== undefined ? { ...segment, path: await stage(segment.path, stagingDir) } : segment)));
+      }
+      default:
+        return value ?? null;
+    }
   }
 
-  /** The attempt context an engine's `startAttempt` receives, its callbacks routed to the client. */
-  #attemptContext(attemptId: string, artifactsDir: string, signal: AbortSignal, screens: boolean): EngineAttemptContext {
-    const send = (method: string, params: object): void => {
-      if (this.#attempt?.attemptId === attemptId) this.#connection.notify(method, { attemptId, ...params });
-    };
-    return {
-      attemptId,
-      artifactsDir,
-      signal,
-      resolveSecret: async (secret: Secret, options) => {
-        const derived = options?.derived;
-        if (derived === undefined) return this.#resolveSecret({ attemptId, name: secret.name });
-        const derivation = this.#nextDerivation;
-        this.#nextDerivation += 1;
-        this.#derivations.set(derivation, derived);
-        try {
-          return await this.#resolveSecret({ attemptId, name: secret.name, derivation });
-        } finally {
-          this.#derivations.delete(derivation);
-        }
-      },
-      appLog: (entry) => send('attempt/appLog', { entry }),
-      navigation: (line) => send('attempt/navigation', { line }),
-      environment: (facts) => send('attempt/environment', { facts }),
-      ...(screens ? { screen: (snapshot: EngineSnapshot) => send('attempt/screen', { snapshot: encodeSnapshot(snapshot) }) } : {}),
-    };
+
+  /** A fresh opaque id for something this connection holds. */
+  #mint(prefix: string): string {
+    const id = `${prefix}${String(this.#nextId)}`;
+    this.#nextId += 1;
+    return id;
   }
 
   /**
-   * Resolves a secret on the client. With a `derivation`, the client asks
-   * back for the forms the engine derives from the value
-   * (`attempt/deriveSecret`) and redacts them before it answers, so the
-   * provider runs once.
+   * Runs one request with the local signal for its wire signal: one per id
+   * while requests that carry it run, so concurrent requests on one client
+   * signal share one local signal. It is forgotten once the last of them
+   * settles, so a long connection holds none for requests long done; an
+   * abort after that has nothing left to reach.
    */
-  async #resolveSecret(params: { attemptId: string; name: string; derivation?: number }): Promise<string> {
-    const { value } = (await this.#call('attempt/resolveSecret', params)) as { value: string };
-    return value;
-  }
-
-  /** Calls the client, rethrowing its failure as the error the harness raised. */
-  async #call(method: string, params: object): Promise<unknown> {
+  async #using<T>(wire: WireSignal, work: (signal: AbortSignal) => Promise<T>, use: SignalUse = 'request'): Promise<T> {
+    if (wire.aborted === true) return work(AbortSignal.abort(wire.reason === undefined ? undefined : decodeError(wire.reason)));
+    let served = this.#signals.get(wire.id);
+    if (served === undefined) {
+      served = { controller: new AbortController(), users: 0, disposes: 0, reuses: 0 };
+      this.#signals.set(wire.id, served);
+    }
+    const counts = (held: ServedSignal, by: number): void => {
+      if (use !== 'request') held.disposes += by;
+      if (use === 'reuse') held.reuses += by;
+    };
+    served.users += 1;
+    counts(served, 1);
+    const held = served;
     try {
-      return await this.#connection.request(method, params);
-    } catch (cause) {
-      throw cause instanceof RpcError ? decodeError(cause) : cause;
+      return await work(held.controller.signal);
+    } finally {
+      held.users -= 1;
+      counts(held, -1);
+      if (held.users === 0 && this.#signals.get(wire.id) === held) this.#signals.delete(wire.id);
     }
-  }
-
-  #operation(wire: WireOperation): OperationContext {
-    return {
-      signal: this.#signal(wire.signal),
-      timeoutMs: wire.timeoutMs,
-      runId: wire.runId,
-      attemptId: wire.attemptId,
-      origin: wire.origin,
-      ...(typeof wire.screen === 'string' ? { screen: wire.screen } : {}),
-    };
-  }
-
-  #cleanup(wire: WireCleanup): { signal: AbortSignal; timeoutMs: number } {
-    return { signal: this.#signal(wire.signal), timeoutMs: wire.timeoutMs };
-  }
-
-  /**
-   * The local signal for a wire signal: one per id, so an engine comparing
-   * signals sees the client's identity. One first seen during an attempt is
-   * forgotten when the attempt ends; the rest live as long as the connection.
-   */
-  #signal(wire: WireSignal): AbortSignal {
-    if (wire.aborted === true) return AbortSignal.abort(wire.reason === undefined ? undefined : decodeError(wire.reason));
-    let controller = this.#signals.get(wire.id);
-    if (controller === undefined) {
-      controller = new AbortController();
-      this.#signals.set(wire.id, controller);
-      this.#attempt?.signals.add(wire.id);
-    }
-    return controller.signal;
   }
 }
 
-/** An operation's result as JSON: a snapshot's pixels as base64, a screenshot as the path the engine wrote. */
-function encodeResult(spec: OperationMethod, value: unknown): unknown {
-  if (spec.result === 'snapshot') return encodeSnapshot(value as EngineSnapshot);
-  if (spec.result === 'screenshot') return { path: value };
-  return value;
+/** Runs a dispose so that one that throws at once rejects instead, never skipping the disposes beside it. */
+async function attempt(dispose: () => Promise<unknown> | undefined): Promise<unknown> {
+  return dispose();
+}
+
+/** Holds a running promise in `set` until it settles. */
+function track(set: Set<Promise<unknown>>, running: Promise<unknown>): void {
+  set.add(running);
+  const settle = (): void => void set.delete(running);
+  running.then(settle, settle);
+}
+
+/** An operation's call, its signal the local one for its wire signal. */
+function callOf(wire: WireCall, signal: AbortSignal): EngineCall {
+  return {
+    signal,
+    timeoutMs: wire.timeoutMs,
+    origin: wire.origin,
+    ...(typeof wire.screenId === 'string' ? { screenId: wire.screenId } : {}),
+  };
+}
+
+
+/**
+ * Moves a file the engine wrote into the client's staging directory, when
+ * that directory is on this machine, and returns where it is now. A file
+ * already in it, or a directory this machine cannot see (a server on another
+ * machine), leaves the path as the engine gave it: the client refuses a path
+ * outside its staging directory.
+ */
+async function stage(file: string, stagingDir: string): Promise<string> {
+  try {
+    if (!path.isAbsolute(file) || isStrictlyInside(stagingDir, file)) return file;
+    if (!(await stat(stagingDir)).isDirectory()) return file;
+    const target = path.join(stagingDir, `${randomBytes(6).toString('hex')}-${path.basename(file)}`);
+    try {
+      await rename(file, target);
+    } catch (cause) {
+      if ((cause as { code?: unknown }).code !== 'EXDEV') throw cause;
+      await copyFile(file, target);
+      await rm(file, { force: true });
+    }
+    return target;
+  } catch {
+    return file;
+  }
 }

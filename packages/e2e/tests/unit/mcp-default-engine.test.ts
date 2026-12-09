@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadEngine } from '../../src/mcp/default-engine.ts';
 
 /** A module whose default export returns what `defineEngine` brands, carrying the options it was called with. */
-const FACTORY = `export default (options) => ({ [Symbol.for('e2e.engine.v1')]: true, spiVersion: 1, name: 'fake', options });\n`;
+const FACTORY = `export default (options) => ({ [Symbol.for('e2e.engine.v2')]: true, spiVersion: 2, name: 'fake', options });\n`;
 
 let root: string;
 let lookup: { cwd: string; enginesDir: string };
@@ -146,7 +146,7 @@ describe('loadEngine', () => {
   it('refuses an export that is no factory, one that returns no engine, and an engine on another contract', async () => {
     install(lookup.cwd, 'named-only', `export const engine = () => ({});\nexport const limit = 3;\n`);
     install(lookup.cwd, 'not-an-engine', `export default () => ({ name: 'plain object' });\n`);
-    install(lookup.cwd, 'old-contract', FACTORY.replace('spiVersion: 1', 'spiVersion: 0'));
+    install(lookup.cwd, 'old-contract', FACTORY.replace('spiVersion: 2', 'spiVersion: 0'));
     await expect(loadEngine({ package: 'named-only' }, lookup)).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message: expect.stringContaining('is not a function, so there is nothing to call; its functions: engine. Name one with export'),

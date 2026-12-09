@@ -3,7 +3,7 @@ import { expect } from 'e2e';
 
 // Role names match exactly unless told otherwise; the home links' names carry
 // the scenario description too, so these opt into substring matching.
-test('home lists the scenarios and opens one', { tags: ['smoke'] }, async ({ app, screen, browser }) => {
+test('home lists the scenarios and opens one', { tags: ['smoke'] }, async ({ app, screen, context: { browser } }) => {
   await app.open();
   await expect(browser).toHaveTitle('e2e Web Benchmark');
   await expect(screen.getByRole('heading', 'Benchmark Examples')).toBeVisible();

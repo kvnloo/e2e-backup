@@ -117,13 +117,13 @@ test('leaves a step of the second session running', async ({ app }) => {
 
 test('never awaits the session it opens', async ({ app }) => {
   await app.open();
-  const host = await open({ onStartAttempt: () => new Promise((resolve) => setTimeout(resolve, 300)) });
+  const host = await open({ onOpen: () => new Promise((resolve) => setTimeout(resolve, 300)) });
   host.newSession();
 });
 
 test('never awaits the host it launches', async ({ app }) => {
   await app.open();
-  open({ onInit: () => new Promise((resolve) => setTimeout(resolve, 300)) });
+  open({ onStart: () => new Promise((resolve) => setTimeout(resolve, 300)) });
 });
 
 // Each opening below is awaited and its rejection caught: the test meets the failure, so it has nothing of it left in flight.
@@ -143,7 +143,7 @@ test('catches a launch refused for its options', async ({ app }) => {
 
 test('catches a launch whose engine fails to start', async ({ app }) => {
   await app.open();
-  globalThis.launchReportRefused.init = await refusal(open({ onInit: () => { throw new Error('no device left'); } }));
+  globalThis.launchReportRefused.start = await refusal(open({ onStart: () => { throw new Error('no device left'); } }));
 });
 
 test('catches a launch whose working directory cannot be resolved', async ({ app }) => {
@@ -189,7 +189,7 @@ test('catches a launch that fails to start and then to remove its output directo
   mkdirSync(root);
   try {
     // A file in place of the output directory's parent once the directory is made, so removing it fails with ENOTDIR, for root too.
-    globalThis.launchReportRefused.cleanup = await refusal(launchUnder(root, () => open({ onInit: () => {
+    globalThis.launchReportRefused.cleanup = await refusal(launchUnder(root, () => open({ onStart: () => {
       renameSync(root, path.join(scratch, 'moved'));
       writeFileSync(root, '');
       throw Object.assign(new Error('no device left'), { code: 'NO_DEVICE' });
@@ -208,8 +208,8 @@ test('catches a session refused for its state', async ({ app }) => {
 
 test('catches a session whose engine fails to start it', async ({ app }) => {
   await app.open();
-  const host = await open({ onStartAttempt: () => { throw new Error('the app crashed on launch'); } });
-  globalThis.launchReportRefused.start = await refusal(host.newSession());
+  const host = await open({ onOpen: () => { throw new Error('the app crashed on launch'); } });
+  globalThis.launchReportRefused.open = await refusal(host.newSession());
   await host.close();
 });
 
@@ -425,7 +425,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
     expect(attempt.cleanup).toBe('complete');
     expect(sessionVideos('never closes the host and session it opened')).toHaveLength(1);
     const left = (globalThis as { launchReportLeftOpen?: FakeEngineHandle }).launchReportLeftOpen!;
-    expect(left.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    expect(left.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
   });
 
   it('records the steps a session opened outside every test runs in each test that uses it, and leaves its end to the file', () => {
@@ -485,9 +485,9 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
     expect(titles.flatMap((title) => attemptOf(title).secondaryErrors)).toEqual([]);
     // Each opening did fail, and the test caught what it failed with.
     const refused = (globalThis as { launchReportRefused?: Record<string, string> }).launchReportRefused;
-    expect(refused).toEqual({ options: 'INVALID_ARGUMENT', init: expect.any(String), cwd: 'ERR_INVALID_ARG_TYPE', getter: 'NO_MOUNT', mkdtemp: 'ENOENT', cleanup: expect.any(String), state: 'INVALID_ARGUMENT', start: expect.any(String) });
+    expect(refused).toEqual({ options: 'INVALID_ARGUMENT', start: expect.any(String), cwd: 'ERR_INVALID_ARG_TYPE', getter: 'NO_MOUNT', mkdtemp: 'ENOENT', cleanup: expect.any(String), state: 'INVALID_ARGUMENT', open: expect.any(String) });
     // The engine's failure, not the cleanup's that came after it.
-    expect(refused!.cleanup).toBe(refused!.init);
+    expect(refused!.cleanup).toBe(refused!.start);
     expect(Object.values(refused!)).not.toContain('opened');
   });
 
@@ -531,14 +531,14 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
       expect(sessionVideos(title)).toEqual([]);
     }
     // One session served both tests, and ended when the worker did.
-    expect((globalThis as { launchReportWorkerFixture?: FakeEngineHandle }).launchReportWorkerFixture!.stats()).toMatchObject({ attemptsStarted: 1, attemptsEnded: 1, disposes: 1 });
+    expect((globalThis as { launchReportWorkerFixture?: FakeEngineHandle }).launchReportWorkerFixture!.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
   });
 
   it('owns a host a hook of the test launched, and closes it with the test', () => {
     const attempt = attemptOf('uses the session its hook opened');
     expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
     expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, '/'], ['launch-1', '/from-the-hook']]);
-    expect((globalThis as { launchReportFromHook?: FakeEngineHandle }).launchReportFromHook!.stats()).toMatchObject({ attemptsEnded: 1, disposes: 1 });
+    expect((globalThis as { launchReportFromHook?: FakeEngineHandle }).launchReportFromHook!.stats()).toMatchObject({ closes: 1, disposes: 1 });
   });
 
   it('records each attempt\'s own session when the test retries', () => {

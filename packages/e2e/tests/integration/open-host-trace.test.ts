@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { contentsUnder } from '../helpers/run-project.ts';
-import { hostHarness, sdkExpect, secrets } from '../helpers/open-host.ts';
+import { hostHarness, sdkExpect } from '../helpers/open-host.ts';
 
 describe('openHost: trace', { timeout: 60_000 }, () => {
   const { host, config, dir } = hostHarness();
@@ -19,7 +19,7 @@ describe('openHost: trace', { timeout: 60_000 }, () => {
     const failures = await session.close();
     expect(failures.map((failure) => failure.code)).toEqual(status === 'failed' ? ['ASSERTION_FAILED'] : []);
     expect(fake.operations.filter((operation) => operation.method === 'artifacts.stopVideo')).toHaveLength(1);
-    const video = path.join(session.artifactsDir, 'video', 'fake.webm');
+    const video = path.join(session.artifactsDir, 'video', '001.webm');
     expect(existsSync(video)).toBe(status === 'failed');
     const trace = readFileSync(session.tracePath, 'utf8');
     if (status === 'failed') {
@@ -27,23 +27,20 @@ describe('openHost: trace', { timeout: 60_000 }, () => {
       const links = [...trace.matchAll(/\]\(([^)]+)\)/g)].map((match) => decodeURIComponent(match[1]!));
       expect(links.some((link) => path.resolve(path.dirname(session.tracePath), link) === video)).toBe(true);
       expect(trace).toContain('ASSERTION_FAILED');
-    } else expect(trace).not.toContain('fake.webm');
+    } else expect(trace).not.toContain('.webm');
     expect(await opened.close()).toEqual([]);
   });
 
   it('writes safe per-session trace pages with readable artifact links and redacted names and errors', async () => {
     const secret = 'host-secret-7Xq-91';
-    const handle = secrets.get('hostToken');
-    const fake = createFakeEngine({ fixtures: true, artifacts: true, secrets: [handle],
-      onStartAttempt: async (context) => { await context.resolveSecret(handle); },
-    });
+    const fake = createFakeEngine({ gadget: true, artifacts: true });
     const opened = await host(fake.engine, { config: config(fake.engine, { secrets: { hostToken: secret } }) });
     const name = `../../escape\\folder/<script>\u001b[31m ${secret}`;
     const traces: string[] = [];
     for (let index = 0; index < 2; index += 1) {
       const session = await opened.openSession({ name });
       await session.fixtures.app.screenshot(`home ${secret}`);
-      await session.fixtures.gadget.dropFile();
+      await session.fixtures.context.gadget.poke(`knob ${secret}`);
       sdkExpect.soft(secret, `private ${secret}`).toBe('not the token');
       const failures = await session.close();
       const steps = session.steps();
@@ -56,7 +53,7 @@ describe('openHost: trace', { timeout: 60_000 }, () => {
       expect(relative).not.toContain(secret);
       const trace = readFileSync(session.tracePath, 'utf8');
       expect(trace).toContain('app.screenshot');
-      expect(trace).toContain('gadget.dropFile');
+      expect(trace).toContain('gadget.poke');
       expect(trace).toContain('ASSERTION_FAILED');
       expect(trace).not.toContain(secret);
       expect(trace).not.toContain('\u001b');
@@ -67,7 +64,6 @@ describe('openHost: trace', { timeout: 60_000 }, () => {
       for (const link of localLinks) {
         expect(readFileSync(path.resolve(path.dirname(session.tracePath), decodeURIComponent(link)))).toBeDefined();
       }
-      expect(readFileSync(path.join(session.artifactsDir, 'gadget', 'log.txt'), 'utf8')).toBe('gadget log\n');
       traces.push(session.tracePath);
     }
     expect(traces[0]).not.toBe(traces[1]);

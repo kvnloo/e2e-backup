@@ -1,4 +1,4 @@
-import { Deadline, EngineError, ReadWindow, type OperationContext } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, isTimeoutReason, ReadWindow, type EngineCall } from '@e2e-dev/core/engine';
 import { DriverFailure } from './driver.ts';
 import { LAUNCH_POLL_MS, sleep } from './launch-ownership.ts';
 import { describeLastRead, handOffClause, type WindowsRead } from './launch-report.ts';
@@ -16,7 +16,7 @@ export interface LaunchedApp {
   readonly app: string;
   /** Whether the app was launched in the foreground. */
   readonly foreground: boolean;
-  /** Whether the app is a copy the user already ran, which an `e2e mcp` session attached to instead of launching one. */
+  /** Whether the app is a copy the user already ran, which a session with `desktop({ attach: true })` attached to instead of launching one. */
   readonly attached: boolean;
   /** The copies of the app that ran before the launch. */
   readonly runningBefore: readonly number[];
@@ -46,7 +46,7 @@ export interface LaunchedApp {
  * open it opens on an empty screen, as after a test closes its last one,
  * and one it has must be readable as a launched app's must.
  */
-export async function windowReadable(operation: OperationContext, launched: LaunchedApp): Promise<void> {
+export async function windowReadable(operation: EngineCall, launched: LaunchedApp): Promise<void> {
   const { app } = launched;
   const opened = launched.attached ? 'runs' : 'launched';
   const operationMs = operation.timeoutMs;
@@ -64,7 +64,9 @@ export async function windowReadable(operation: OperationContext, launched: Laun
   // What the newest read that finished came to, for the error of a window that never became readable.
   let last: WindowsRead | DriverFailure | undefined;
   while (!deadline.expired()) {
-    if (operation.signal.aborted) throw new EngineError('CANCELLED', `opening ${app} was cancelled`, { retryable: false });
+    if (operation.signal.aborted && !isTimeoutReason(operation.signal.reason)) throw new EngineError('CANCELLED', `opening ${app} was cancelled`, { retryable: false });
+    // The open's budget ran out: reported below, as the deadline's end is.
+    if (operation.signal.aborted) break;
     let screen: ProjectedScreen | undefined;
     let current: WindowsRead | undefined;
     // Whether this read finished and the app showed no window to read.
@@ -106,7 +108,7 @@ export async function windowReadable(operation: OperationContext, launched: Laun
     await sleep(Math.min(LAUNCH_POLL_MS, deadline.remaining()), operation.signal);
   }
   // The open's own budget ran out first: that is a timeout, not a window that cannot be read.
-  if (budgetBound) throw new EngineError('OPERATION_TIMEOUT', `${app} ${opened}, but the open ran out of time before its window could be read`, { retryable: false });
+  if (budgetBound || operation.signal.aborted) throw new EngineError('OPERATION_TIMEOUT', `${app} ${opened}, but the open ran out of time before its window could be read`, { retryable: false });
   // The surface's read refuses a locked screen, but a read that ran out of time never got that far, so the OS is asked.
   if (launched.screenLocked() === true) throw lockedScreen(app);
   if (!sawWindow && listedNone && !launched.foreground) {

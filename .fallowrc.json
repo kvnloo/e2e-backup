@@ -24,6 +24,7 @@
     "apps/electron-testbed/tests*/**/*.ts",
     "apps/electron-testbed/app/*.{cjs,js}",
     "packages/e2e/tests/types/sdk-types.ts",
+    "packages/core/tests/types/define-engine.ts",
     "packages/web/tests/types/connection.ts",
     "packages/web/tests/types/init-scripts.ts",
     "packages/web/tests/types/keyboard.ts",

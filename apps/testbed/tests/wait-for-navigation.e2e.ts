@@ -22,7 +22,7 @@ import { content, CROSS, PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ browser }) => {
+  test('should work', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await Promise.all([
       browser.waitForURL('/grid.html'),
@@ -31,7 +31,7 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     expect(await browser.url()).toContain('grid.html');
   });
 
-  test('should respect timeout', async ({ browser }) => {
+  test('should respect timeout', async ({ context: { browser } }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
     await browser.goto('/one-style.html');
     const promise = browser.waitForURL('/frame.html', { timeout: 5000 });
@@ -41,18 +41,18 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     expect((error as Error).message).toContain(EMPTY_PAGE);
   });
 
-  test('should work with clicking on anchor links', async ({ browser }) => {
+  test('should work with clicking on anchor links', async ({ screen, context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const page = content("<a href='#foobar'>foobar</a>");
     await browser.goto(page);
     await Promise.all([
       browser.waitForURL(`${page}#foobar`),
-      browser.locator('a').tap(),
+      screen.locator('a').tap(),
     ]);
     expect(await browser.url()).toBe(`${PREFIX}${page}#foobar`);
   });
 
-  test('should work with history.pushState()', async ({ browser }) => {
+  test('should work with history.pushState()', async ({ screen, context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content(`
       <a onclick='javascript:pushState()'>SPA</a>
@@ -62,12 +62,12 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     `));
     await Promise.all([
       browser.waitForURL('/wow.html'),
-      browser.locator('a').tap(),
+      screen.locator('a').tap(),
     ]);
     expect(await browser.url()).toBe(`${PREFIX}/wow.html`);
   });
 
-  test('should work with history.replaceState()', async ({ browser }) => {
+  test('should work with history.replaceState()', async ({ screen, context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content(`
       <a onclick='javascript:replaceState()'>SPA</a>
@@ -77,12 +77,12 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     `));
     await Promise.all([
       browser.waitForURL('/replaced.html'),
-      browser.locator('a').tap(),
+      screen.locator('a').tap(),
     ]);
     expect(await browser.url()).toBe(`${PREFIX}/replaced.html`);
   });
 
-  test('should work with DOM history.back()/history.forward()', async ({ browser }) => {
+  test('should work with DOM history.back()/history.forward()', async ({ screen, context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.goto(content(`
       <a id=back onclick='javascript:goBack()'>back</a>
@@ -97,17 +97,17 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     expect(await browser.url()).toBe(`${PREFIX}/second.html`);
     await Promise.all([
       browser.waitForURL('/first.html'),
-      browser.locator('a#back').tap(),
+      screen.locator('a#back').tap(),
     ]);
     expect(await browser.url()).toBe(`${PREFIX}/first.html`);
     await Promise.all([
       browser.waitForURL('/second.html'),
-      browser.locator('a#forward').tap(),
+      screen.locator('a#forward').tap(),
     ]);
     expect(await browser.url()).toBe(`${PREFIX}/second.html`);
   });
 
-  test('should work with url match', async ({ browser }) => {
+  test('should work with url match', async ({ context: { browser } }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
     await browser.goto(content('<p>blank</p>'));
     let response1 = false;
@@ -141,7 +141,7 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     await browser.goto('/empty.html');
   });
 
-  test('should work with url match for same document navigations', async ({ browser }) => {
+  test('should work with url match for same document navigations', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     let resolved = false;
     const waitPromise = browser.waitForURL(/third\.html/).then(() => (resolved = true));
@@ -155,7 +155,7 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     expect(resolved).toBe(true);
   });
 
-  test('should work for cross-process navigations', async ({ browser }) => {
+  test('should work for cross-process navigations', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const url = `${CROSS}/empty.html`;
     const waitPromise = browser.waitForURL(url);

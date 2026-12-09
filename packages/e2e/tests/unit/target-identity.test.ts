@@ -19,7 +19,7 @@ const ROOT = '/tmp/e2e-target-identity';
 
 /** An engine standing in for web() or mobile(): only its name, version, and platform reach the identity. */
 function engine(name: string, platform: string) {
-  return defineEngine({ name, version: '1.2.3', spiVersion: 1, platform });
+  return defineEngine({ name, version: '1.2.3', spiVersion: 2, platform, start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });
 }
 
 /** The project id `resolveConfig` gives a project at `projectRoot` declaring `projectId`. */
@@ -56,7 +56,7 @@ describe('target identity', () => {
       targetId: target.name,
       engineName: target.engine.name,
       engineVersion: '1.2.3',
-      spiVersion: 1,
+      spiVersion: 2,
       platform: target.engine.platform,
       appIdentity,
     });

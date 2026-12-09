@@ -11,7 +11,7 @@
 import { mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { hostedVideoUrl } from '../engine/recording.ts';
-import { EngineError, type OperationContext, type TargetSession, type VideoSegment } from '../engine/surface.ts';
+import { EngineError, type OperationContext, type SessionVideoSegment, type TargetSession } from '../engine/surface.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
 import type { RecordedVideo } from '../types.ts';
 import { artifactFile } from './artifacts.ts';
@@ -49,7 +49,7 @@ class SessionRecordings {
   }
 
   /** Stops the attempt's video and returns its segments. */
-  async stopAttemptVideo(operation: OperationContext): Promise<readonly VideoSegment[]> {
+  async stopAttemptVideo(operation: OperationContext): Promise<readonly SessionVideoSegment[]> {
     if (this.holder === 'attempt') this.holder = undefined;
     return this.session.artifacts.stopVideo!(operation);
   }

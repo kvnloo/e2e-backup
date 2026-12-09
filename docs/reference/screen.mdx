@@ -314,7 +314,7 @@ and `waitFor()`: what renders, as Playwright reads it.
 - It works with scopes, `filter`, `first`, `last`, and `nth`:
   `getByText('Save', { visible: true }).first()` is the first visible match.
 
-Prefer it over `browser.locator('p:visible')`, which ties the test to CSS.
+Prefer it over `screen.locator('p:visible')`, which ties the test to CSS.
 
 ### Refinement
 
@@ -612,7 +612,7 @@ inside the page, call it on the list: [`scrollTo`](#scrollto).
 - On the web, it resolves at once when the container is already at the edge
   or nothing scrolls. On a device it still sends one drag to confirm, which
   can trigger pull-to-refresh.
-- A frame's screen (`browser.frameLocator()`) refuses it. Call it on a
+- A frame's screen (`screen.frameLocator()`) refuses it. Call it on a
   locator inside the frame.
 
 | Throws | When |
@@ -890,7 +890,7 @@ await screen.getByText('Shipping address').tap({ count: 3 });
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | An unknown or repeated modifier, `modifiers` beside `position`, a `count` that is not a positive safe integer, or a `count` above 1 beside `position`. |
-| `UNSUPPORTED_CAPABILITY` | `modifiers` on an engine that does not declare `tapModifiers`, the mobile engine among them; thrown before it acts. |
+| `UNSUPPORTED_CAPABILITY` | `modifiers` on an engine whose `actions` do not declare `modifiers`, the mobile engine among them; thrown before it acts. |
 | `UNSUPPORTED_CAPABILITY` | A `count` of 3 or more on an engine without the `multiTap` action, or above the engine's limit (200 on the mobile engine); thrown before it acts. |
 | `UNSUPPORTED_CAPABILITY` | `position` on an engine without the `tap` pointer action. |
 | `ACTION_FAILED` | `position` on a node the browser engine cannot bring into view; its scroll waits for visibility. Other engines fail as they report it. |

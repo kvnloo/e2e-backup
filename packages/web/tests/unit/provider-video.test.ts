@@ -16,7 +16,7 @@ describe('ProviderVideo', () => {
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
-  const artifactsDir = () => {
+  const videoDir = () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'e2e-provider-video-'));
     dirs.push(dir);
     return dir;
@@ -44,7 +44,8 @@ describe('ProviderVideo', () => {
       () => new Promise<LeaseRecording>((resolve) => { land = resolve; }),
       async () => recording('second', stopped),
     ];
-    const video = new ProviderVideo(async () => starts.shift()!(), artifactsDir());
+    const dir = videoDir();
+    const video = new ProviderVideo(async () => starts.shift()!(), dir);
     const timedOut = new AbortController();
     const first = video.arm(PAGE, timedOut.signal);
     timedOut.abort();
@@ -52,12 +53,12 @@ describe('ProviderVideo', () => {
     land(recording('first', stopped));
     await expect(first).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(stopped).toEqual(['first']);
-    expect((await video.stop(new AbortController().signal)).map((segment) => ('path' in segment ? segment.path : segment.url))).toEqual(['video/second.mp4']);
+    expect((await video.stop(new AbortController().signal)).map((segment) => ('path' in segment ? segment.path : segment.url))).toEqual([path.join(dir, 'second.mp4')]);
   });
 
   it('keeps the handle of a recording whose stop failed on abandon, so a later stop still ends it', async () => {
     const stopped: string[] = [];
-    const video = new ProviderVideo(async () => recording('clip', stopped, 1), artifactsDir());
+    const video = new ProviderVideo(async () => recording('clip', stopped, 1), videoDir());
     await video.arm(PAGE, new AbortController().signal);
     await video.abandon(new AbortController().signal);
     expect(stopped).toEqual(['clip']);

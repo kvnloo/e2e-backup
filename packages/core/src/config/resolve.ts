@@ -18,7 +18,8 @@ import { boundedInt, describeValue, optionalBoolean, timerMs } from './validate.
 import type { ArtifactStore, ArtifactsConfig, CacheMode, ModelInstance, PassOptions, SecretProvider, SecretPurpose, RecordingMode, CacheStore, ProjectConfig } from '../types.ts';
 import { isModelInstance, resolveAgentConfig, runLimits, type ResolvedAgentConfig, type ResolvedLimits } from './agent.ts';
 import { bindTargets, digestTargets, resolveTargets, TARGET_NAME_PATTERN, type PortAssignments, type ResolvedTarget } from './targets.ts';
-import { credentialNamed, credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
+import { basicAuthPasswords, checkBasicAuthSecrets, declaredBasicAuthPasswords, registerBasicAuthPasswords, type BasicAuthPassword } from './basic-auth.ts';
+import { credentialSecretName, envName, isSecretValue, secretValueProblem } from './secrets.ts';
 import { resolveSnapshotPathTemplate } from './snapshot-path.ts';
 
 export type { ResolvedAgentConfig, ResolvedLimits } from './agent.ts';
@@ -308,8 +309,8 @@ export function resolveProjectConfig(
   const artifactStore = resolveArtifactStore(raw);
 
   const projectId = resolveProjectId(raw.projectId, options.projectRoot);
-  const { credentials, secrets, allSecrets } = resolveSecrets(raw, env);
-  checkEngineSecrets(targets, secrets, credentials);
+  const { credentials, secrets, allSecrets } = resolveSecrets(raw, env, basicAuthPasswords(targets));
+  checkBasicAuthSecrets(targets, secrets, credentials);
   const { agents, agentNames, agent } = resolveAgents(raw.agents, cli.agents);
   const limits = runLimits(agents.values());
   const { cache, source: cacheSource } = resolveCacheConfig(raw, ci, options.projectRoot, cli, env);
@@ -809,25 +810,26 @@ function resolveProjectId(explicit: string | undefined, projectRoot: string): st
 type SecretConfig = Pick<ProjectConfig, 'credentials' | 'secrets'>;
 type ResolvedSecrets = Pick<ResolvedConfig, 'credentials' | 'secrets' | 'allSecrets'>;
 
-function resolveSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv): ResolvedSecrets {
-  const { values, missing, invalid } = collectSecrets(raw, env);
+function resolveSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv, passwords: readonly BasicAuthPassword[]): ResolvedSecrets {
+  const { values, missing, invalid } = collectSecrets(raw, env, passwords);
   const problem = missing[0] ?? invalid;
   if (problem !== undefined) throw problem.cause;
   return values;
 }
 
 /** Publisher jobs can redact each available value, including passwords without usernames. */
-export function resolveAvailableSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv): ResolvedSecrets['allSecrets'] {
-  const { values, invalid } = collectSecrets(raw, env);
+export function resolveAvailableSecrets(raw: SecretConfig & { readonly targets?: unknown }, env: NodeJS.ProcessEnv): ResolvedSecrets['allSecrets'] {
+  const { values, invalid } = collectSecrets(raw, env, declaredBasicAuthPasswords(raw.targets));
   if (invalid !== undefined) throw invalid.cause;
   return values.allSecrets;
 }
 
 /**
  * Credentials and secrets have separate namespaces. A credential password
- * also appears under its named handle in allSecrets for redaction.
+ * also appears under its named handle in allSecrets for redaction, and so
+ * does each target's plain-string basic-auth password.
  */
-function collectSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv) {
+function collectSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv, passwords: readonly BasicAuthPassword[]) {
   const credentials = new Map<string, ResolvedCredential>();
   const secrets = new Map<string, ResolvedSecret>();
   const allSecrets = new Map<string, ResolvedSecret>();
@@ -883,6 +885,7 @@ function collectSecrets(raw: SecretConfig, env: NodeJS.ProcessEnv) {
         missing.push({ name, cause });
       }
     }
+    registerBasicAuthPasswords(allSecrets, passwords);
     return { values, missing, invalid: undefined };
   } catch (cause) {
     // A normal run still reports an earlier missing value first. Publishers
@@ -945,31 +948,6 @@ function checkEnvNameCollisions(prefix: 'E2E_USER' | 'E2E_SECRET', namespace: st
       'INVALID_CONFIG',
       `${namespace} ${entries} share ${variables}, so one value set there would replace all of them; rename all but one`,
     );
-  }
-}
-
-/**
- * Every secret an engine's options hold (a `secrets.get()` the config
- * evaluated before any run existed) names a configured secret, so a typo
- * fails the config load instead of the first attempt that resolves it.
- */
-function checkEngineSecrets(
-  targets: readonly ResolvedTarget[],
-  secrets: ResolvedConfig['secrets'],
-  credentials: ResolvedConfig['credentials'],
-): void {
-  for (const target of targets) {
-    for (const secret of target.engine.secrets ?? []) {
-      if (secrets.has(secret.name)) continue;
-      const credential = credentialNamed(secret.name, credentials);
-      const hint = credential === undefined
-        ? didYouMean(secret.name, [...secrets.keys()])
-        : `; credential "${credential.name}" is not a secrets entry, and an engine option takes one: declare the value under config.secrets`;
-      throw new ConfigurationError(
-        'INVALID_CONFIG',
-        `target "${target.name}" engine ${target.engine!.name} uses secrets.get(${JSON.stringify(secret.name)}), which is not configured; add it to config.secrets${hint}`,
-      );
-    }
   }
 }
 
@@ -1068,7 +1046,8 @@ function computeConfigDigest(
   // isn't included in the digest either. `telemetry` decides only what the
   // CLI sends about the run.
   // `targets` digest by declaration below and never enter the clone: an
-  // engine holds `secrets.get()` handles, which refuse to serialize.
+  // engine handle holds live functions, and `app.basicAuth` may hold a
+  // `secrets.get()` handle, which refuses to serialize.
   const {
     expect: matchers,
     failOnSkippedFailure: _failOnSkippedFailure,

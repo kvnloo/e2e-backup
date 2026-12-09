@@ -5,7 +5,7 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { EngineSpiVersion, EngineState } from '../engine/surface.ts';
+import type { EngineSpiVersion, EngineStorageData } from '../engine/surface.ts';
 import { writeFileAtomic } from '../internal/atomic-write.ts';
 import { ConfigurationError, E2EError } from '../internal/errors.ts';
 import { canonicalDigest, canonicalJson, timestamp } from '../internal/ids.ts';
@@ -43,10 +43,12 @@ export function targetIdentity(target: ResolvedTarget): SessionIdentity {
   };
 }
 
-/** A sealed document's `state`: the engine state's format, then its AES-256-GCM ciphertext, IV, and tag. */
+/**
+ * A sealed document's `state`: the AES-256-GCM ciphertext of the engine's
+ * storage bytes, with its IV and tag. The envelope's engine identity says
+ * whose bytes they are; nothing else does.
+ */
 export interface SealedState {
-  format: string;
-  version: number;
   algorithm: 'A256GCM';
   iv: string;
   tag: string;
@@ -70,13 +72,13 @@ interface SessionEnvelope {
 
 /** What one saved session holds once decrypted. */
 export interface SavedSession {
-  readonly state: EngineState;
+  readonly state: EngineStorageData;
   readonly secrets: SavedSecrets;
 }
 
-/** The encrypted payload: the engine's state data beside the secret values the envelope names. */
+/** The encrypted payload: the engine's storage bytes, as base64, beside the secret values the envelope names. */
 interface SessionPayload {
-  data: unknown;
+  data: string;
   secrets: [string, string][];
 }
 
@@ -84,8 +86,8 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 /**
- * Seals a state into a `session-1` or `session-state-1` document: encrypts
- * the state's data and the secret values under `key` (AES-256-GCM, a fresh
+ * Seals a state into a `session-1` or `session-state-2` document: encrypts
+ * the storage bytes and the secret values under `key` (AES-256-GCM, a fresh
  * random IV) and authenticates the rest of the document, `envelope` plus the
  * secret names and the clear part of `state`, as its canonical JSON. The
  * returned document keeps `envelope`'s keys first, in order, so its JSON
@@ -93,7 +95,7 @@ const TAG_BYTES = 16;
  */
 export function sealSessionPayload<Envelope extends Record<string, unknown>>(
   envelope: Envelope,
-  state: Pick<EngineState, 'format' | 'version' | 'data'>,
+  data: Uint8Array,
   secrets: SavedSecrets,
   key: Buffer,
 ): Envelope & { secrecy: { names: string[] }; state: SealedState } {
@@ -102,15 +104,13 @@ export function sealSessionPayload<Envelope extends Record<string, unknown>>(
     ...envelope,
     secrecy: { names: [...new Set(secrets.map(([secretName]) => secretName))] },
     state: {
-      format: state.format,
-      version: state.version,
       algorithm: 'A256GCM' as const,
       iv: iv.toString('base64'),
     },
   };
   const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_BYTES });
   cipher.setAAD(Buffer.from(canonicalJson(unsealed), 'utf8'));
-  const payload: SessionPayload = { data: state.data, secrets: secrets.map(([secretName, value]) => [secretName, value]) };
+  const payload: SessionPayload = { data: Buffer.from(data).toString('base64'), secrets: secrets.map(([secretName, value]) => [secretName, value]) };
   const ciphertext = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(payload), 'utf8')), cipher.final()]);
   return {
     ...unsealed,
@@ -153,6 +153,11 @@ export function openSessionPayload(
   return parseSessionPayload(plaintext, messages.invalidPayload);
 }
 
+/** The storage bytes a payload carries. */
+export function payloadData(payload: SessionPayload): Uint8Array {
+  return new Uint8Array(Buffer.from(payload.data, 'base64'));
+}
+
 /**
  * Collects states saved by one setup attempt and owns the setup session
  * contract: each declared name saved exactly once, nothing undeclared.
@@ -163,7 +168,7 @@ export class SessionStaging {
   constructor(private readonly declared: readonly string[]) {}
 
   /** Stages one captured state with the secret values of the session it came from, rejecting duplicate or undeclared names. */
-  stage(name: string, state: EngineState, secrets: SavedSecrets): void {
+  stage(name: string, state: EngineStorageData, secrets: SavedSecrets): void {
     if (this.staged.has(name)) {
       throw new E2EError('test', 'SESSION_CONTRACT', `session "${name}" saved twice`);
     }
@@ -272,7 +277,7 @@ export class SessionStore {
         createdAt,
         expiresAt,
       },
-      state,
+      state.data,
       secrets,
       this.key,
     );
@@ -338,12 +343,7 @@ export class SessionStore {
       invalidPayload: `session "${name}" has an unexpected payload`,
     });
     return {
-      state: {
-        format: envelope.state.format,
-        version: envelope.state.version,
-        data: payload.data,
-        expiresAt: envelope.expiresAt,
-      },
+      state: { data: payloadData(payload), expiresAt: envelope.expiresAt },
       secrets: payload.secrets,
     };
   }
@@ -421,6 +421,7 @@ function parseSessionPayload(text: string, invalidMessage: string): SessionPaylo
     typeof parsed !== 'object' ||
     parsed === null ||
     !('data' in parsed) ||
+    typeof parsed.data !== 'string' ||
     !('secrets' in parsed) ||
     !Array.isArray(parsed.secrets) ||
     !parsed.secrets.every(

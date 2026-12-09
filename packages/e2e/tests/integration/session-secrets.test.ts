@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { defineEngine, LOCATOR_ACTION_KINDS } from '@e2e-dev/core/lib/engine/index';
-import type { EngineState } from '@e2e-dev/core/lib/engine/index';
+import type { EngineStorageData } from '@e2e-dev/core/lib/engine/index';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, runExisting } from '../helpers/run-project.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -39,12 +39,16 @@ describe('session secrecy across save and restore', () => {
       const engine = defineEngine({
         name: 'fake',
         version: '1',
-        spiVersion: 1,
+        spiVersion: 2,
         platform: 'custom',
-        startAttempt: async () => {
-          echo = '';
-        },
-        observe: async (_operation, options) =>
+        start: async () => ({
+          open: async () => {
+            echo = '';
+            return { dispose: async () => undefined };
+          },
+          dispose: async () => undefined,
+        }),
+        observe: async (_handle, options) =>
           snapshot(
             [{ ref: { id: 'echo', revision: '' }, role: 'status', text: echo }],
             options?.pixels
@@ -55,14 +59,14 @@ describe('session secrecy across save and restore', () => {
           echo === ''
             ? [{ ref: { id: 'field', revision: '' }, role: 'textbox' }]
             : [{ ref: { id: 'echo', revision: '' }, role: 'status', text: echo }],
-        actions: LOCATOR_ACTION_KINDS,
-        perform: async (_ref, action) => {
+        actions: { kinds: LOCATOR_ACTION_KINDS },
+        perform: async (_handle, _ref, action) => {
           if (action.kind === 'fill') echo = action.value;
         },
-        state: {
-          capture: async (): Promise<EngineState> => ({ format: 'fake-state', version: 1, data: { stored: echo } }),
-          restore: async (state) => {
-            echo = (state.data as { stored: string }).stored;
+        storage: {
+          get: async (): Promise<EngineStorageData> => ({ data: new TextEncoder().encode(echo) }),
+          set: async (_handle, storage) => {
+            echo = new TextDecoder().decode(storage.data);
           },
         },
       });

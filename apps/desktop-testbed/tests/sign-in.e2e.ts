@@ -68,26 +68,26 @@ test.describe('sign-in form', () => {
     await expect(screen.getByTestId('status')).toHaveText('Signed in as Ada on Pro (password: 7 characters)');
   });
 
-  test('refuses a shortcut whose menu item is disabled in the background, and sends one that is enabled', async ({ screen, desktop }) => {
+  test('refuses a shortcut whose menu item is disabled in the background, and sends one that is enabled', async ({ screen, context }) => {
     // A headed or physical-input run brings the app forward, where Format › Mark is enabled.
     test.skip(frontmost() === TESTBED_APP, 'the app is in front');
     // Format › Mark needs a key window, which an app in the background has none of: AppKit would drop its key.
-    const refused = await desktop.keyboard.press('Meta+b').then(
+    const refused = await context.desktop.keyboard.press('Meta+b').then(
       () => undefined,
       (cause: unknown) => cause,
     );
     expect(refused).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('"Format › Mark" is disabled') });
     await expect(screen.getByTestId('status')).toHaveText('Not signed in');
-    await desktop.keyboard.press('Meta+j');
+    await context.desktop.keyboard.press('Meta+j');
     await expect(screen.getByTestId('status')).toHaveText('Stamped');
   });
 
-  test('puts the keyboard in the password field when it is tapped', async ({ screen, desktop }) => {
+  test('puts the keyboard in the password field when it is tapped', async ({ screen, context }) => {
     // AppKit's password field offers a confirm action too: a tap must focus it, so the keys after it go there.
     await screen.getByRole('textbox', 'Username').tap();
     await screen.getByRole('textbox', 'Password').tap();
     await expect(screen.getByRole('textbox', 'Password')).toBeFocused();
-    await desktop.keyboard.press('x');
+    await context.desktop.keyboard.press('x');
     await expect(screen.getByRole('textbox', 'Username')).toHaveValue('');
     // The key reached the password field: signing in counts one character there.
     await screen.getByRole('button', 'Sign in').tap();
@@ -103,12 +103,12 @@ test.describe('sign-in form', () => {
     await expect(screen.getByTestId('status')).toHaveText('Password is required');
   });
 
-  test('starts every test from a fresh launch', async ({ screen, desktop }) => {
-    expect(desktop.platform).toBe('macos');
+  test('starts every test from a fresh launch', async ({ screen, context }) => {
+    expect(context.desktop.platform).toBe('macos');
     await expect(screen.getByTestId('username')).toHaveValue('');
     await expect(screen.getByRole('checkbox', 'Remember me')).not.toBeChecked();
     await expect(screen.getByRole('combobox', 'Plan')).toHaveValue('Pro');
-    const windows = await desktop.windows();
+    const windows = await context.desktop.windows();
     expect(await Promise.all(windows.map((window) => window.title()))).toEqual(['Sign In']);
   });
 

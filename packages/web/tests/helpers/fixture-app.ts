@@ -1,7 +1,7 @@
 /**
  * Minimal HTTP fixture for engine-level integration tests.
  *
- * Engine tests assert on the engine's own behaviour: pooling, attempt
+ * Engine tests assert on the engine's own behaviour: pooling, handle
  * lifecycle, navigation, location, state, artifacts. They need a reachable
  * origin and a few stable pages, not the runner's full multi-page fixture app.
  */

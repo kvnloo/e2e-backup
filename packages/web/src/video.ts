@@ -14,15 +14,15 @@
  * when set, else at its page's viewport size when it starts (the window's
  * under `viewport: null`, so a page `browser.setViewport` sized is recorded at
  * that size), and carries the instant it began, so a consumer can place step
- * timestamps on it. The first segment is `video/video.webm`; later ones are
- * `video/video-part<n>.webm`. Without a recording, every hook here is a no-op.
+ * timestamps on it. The first segment is `video.webm` in the handle's own
+ * video directory; later ones are `video-part<n>.webm`, each by absolute path. Without a recording, every hook here is a no-op.
  */
 
 import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from 'playwright-core';
 import { EngineError, type VideoFile, type VideoSegment } from '@e2e-dev/core/engine';
-import type { WebScreencastOptions } from './surface.ts';
+import type { WebScreencastOptions } from './options.ts';
 import { currentViewport, message } from './support.ts';
 
 /**
@@ -76,7 +76,7 @@ export class VideoRecorder implements AttemptVideo {
   private lost: { readonly relative: string; readonly cause: unknown } | undefined;
 
   constructor(
-    private readonly artifactsDir: string,
+    private readonly dir: string,
     private readonly options: WebScreencastOptions = {},
   ) {}
 
@@ -141,8 +141,8 @@ export class VideoRecorder implements AttemptVideo {
     await this.end();
     this.count += 1;
     const name = this.count === 1 ? 'video' : `video-part${String(this.count)}`;
-    const relative = path.posix.join('video', `${name}.webm`);
-    const absolute = path.join(this.artifactsDir, relative);
+    const relative = `${name}.webm`;
+    const absolute = path.join(this.dir, relative);
     mkdirSync(path.dirname(absolute), { recursive: true });
     const { quality } = this.options;
     const size = this.options.size ?? await currentViewport(page);
@@ -180,7 +180,7 @@ export class VideoRecorder implements AttemptVideo {
       }
     }
     if (existsSync(segment.absolute)) {
-      this.finished.push({ path: segment.relative, startedAt: segment.startedAt });
+      this.finished.push({ path: segment.absolute, startedAt: segment.startedAt });
     }
   }
 }

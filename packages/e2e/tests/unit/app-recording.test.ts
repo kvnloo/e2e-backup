@@ -8,11 +8,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { OperationContext, TargetSession, VideoSegment } from '@e2e-dev/core/lib/engine/surface';
+import type { OperationContext, SessionVideoSegment, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
 
-const operation: OperationContext = { signal: new AbortController().signal, timeoutMs: 1_000, runId: 'run', attemptId: 'attempt', origin: 'test' };
+const operation: OperationContext = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
 
 describe('app recordings', () => {
   let dir: string;
@@ -33,7 +33,7 @@ describe('app recordings', () => {
                 calls.push('start');
                 if (failStart) throw new Error('device refused to record');
               },
-              stopVideo: async (): Promise<readonly VideoSegment[]> => {
+              stopVideo: async (): Promise<readonly SessionVideoSegment[]> => {
                 calls.push('stop');
                 return written.map((relative) => {
                   if (relative.startsWith('https://')) return { url: relative, mediaType: 'video/mp4', startedAt: '2026-10-27T10:00:00.000Z' };

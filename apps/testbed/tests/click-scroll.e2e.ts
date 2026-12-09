@@ -18,7 +18,7 @@ import { expect } from 'e2e';
 import { content, CROSS } from './helpers.ts';
 
 test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should not hit scroll bar', async ({ screen, browser }) => {
+  test('should not hit scroll bar', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <style>
         .categories { width: 180px; display: flex; overflow-x: scroll; }
@@ -37,7 +37,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     await screen.getByText('Story', { exact: false }).tap({ timeout: 2000 });
   });
 
-  test('should scroll into view display:contents', async ({ screen, browser }) => {
+  test('should scroll into view display:contents', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <div style="background:red;height:2000px">filler</div>
       <div>
@@ -49,7 +49,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     expect(await browser.evaluate('window._clicked')).toBe(true);
   });
 
-  test('should scroll into view display:contents with a child', async ({ screen, browser }) => {
+  test('should scroll into view display:contents with a child', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <div style="background:red;height:2000px">filler</div>
       Example text, and button here:
@@ -59,25 +59,25 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     expect(await browser.evaluate('window._clicked')).toBe(true);
   });
 
-  test('should scroll into view span element', async ({ browser }) => {
+  test('should scroll into view span element', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <div id=big style="height: 10000px;"></div>
       <span id=small>foo</span>
     `));
-    await browser.locator('#small').scrollIntoView();
+    await screen.locator('#small').scrollIntoView();
     expect(await browser.evaluate<number>('() => window.scrollY')).toBeGreaterThan(9000);
   });
 
-  test('should scroll into view element in iframe', async ({ browser }) => {
+  test('should scroll into view element in iframe', async ({ screen, context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.goto(content(`
       <div id=big style="height: 10000px;"></div>
       <iframe src='${CROSS}/input/button.html'></iframe>
     `));
-    await browser.frameLocator('iframe').getByRole('button').tap({ timeout: 5000 });
+    await screen.frameLocator('iframe').getByRole('button').tap({ timeout: 5000 });
   });
 
-  test('should scroll instantly on retry when scroll-behavior is smooth', async ({ browser }) => {
+  test('should scroll instantly on retry when scroll-behavior is smooth', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <style>
         html { scroll-behavior: smooth; }
@@ -95,7 +95,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
         addEventListener('scroll', () => window.scrolls.push(window.scrollY));
       </script>
     `));
-    await browser.locator('button').tap();
+    await screen.locator('button').tap();
     expect(await browser.evaluate('window.clicked')).toBe(true);
     const scrolls = await browser.evaluate<number[]>("() => window['scrolls']");
     expect(scrolls.length).toBeLessThanOrEqual(2);

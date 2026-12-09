@@ -38,19 +38,19 @@ async function fetched(browser: Browser, url: string, init = '{}'): Promise<Serv
 }
 
 test.describe('page request continue', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ browser }) => {
+  test('should work', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.continue());
     await browser.goto(EMPTY_PAGE);
   });
 
-  test('should amend HTTP headers', async ({ browser }) => {
+  test('should amend HTTP headers', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.continue({ headers: { ...route.request.headers, FOO: 'bar' } }));
     await browser.goto(EMPTY_PAGE);
     const request = await fetched(browser, '/cors-echo');
     expect(request.headers['foo']).toBe('bar');
   });
 
-  test('should not allow to override unsafe HTTP headers', async ({ browser }) => {
+  test('should not allow to override unsafe HTTP headers', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.continue({ headers: { ...route.request.headers, host: 'bar', trailer: 'baz' } }));
     await browser.goto('/cors-echo');
     const serverRequest = await served(browser);
@@ -58,7 +58,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['host']).toBe(new URL(EMPTY_PAGE).host);
   });
 
-  test('should delete header with undefined value', async ({ browser }) => {
+  test('should delete header with undefined value', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.route(`${PREFIX}/cors-echo`, (route) => route.continue({
       headers: { ...route.request.headers, foo: undefined },
@@ -69,21 +69,21 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['bar']).toBe('b');
   });
 
-  test('should amend method', async ({ browser }) => {
+  test('should amend method', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/*', (route) => route.continue({ method: 'POST' }));
     const request = await fetched(browser, '/cors-echo');
     expect(request.method).toBe('POST');
   });
 
-  test('should override request url', async ({ browser }) => {
+  test('should override request url', async ({ context: { browser } }) => {
     await browser.route('**/foo', (route) => route.continue({ url: `${PREFIX}/global-var.html` }));
     const [response] = await Promise.all([browser.waitForResponse(/\/(foo|global-var\.html)$/), browser.goto(`${PREFIX}/foo`)]);
     expect(response.url).toBe(`${PREFIX}/global-var.html`);
     expect(await browser.evaluate("() => window['globalVar']")).toBe(123);
   });
 
-  test('should not allow changing protocol when overriding url', async ({ browser }) => {
+  test('should not allow changing protocol when overriding url', async ({ context: { browser } }) => {
     const failed = deferred<Error | null>();
     await browser.route('**/*', async (route) => {
       try {
@@ -101,7 +101,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     await navigation;
   });
 
-  test('should not throw if request was cancelled by the page', async ({ browser }) => {
+  test('should not throw if request was cancelled by the page', async ({ context: { browser } }) => {
     const routed = deferred();
     const release = deferred();
     await browser.route('**/data.json', async (route) => {
@@ -120,27 +120,27 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     await browser.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
   });
 
-  test('should override method along with url', async ({ browser }) => {
+  test('should override method along with url', async ({ context: { browser } }) => {
     await browser.route('**/foo', (route) => route.continue({ url: `${PREFIX}/cors-echo`, method: 'POST' }));
     await browser.goto(`${PREFIX}/foo`);
     expect((await served(browser)).method).toBe('POST');
   });
 
-  test('should amend method on main request', async ({ browser }) => {
+  test('should amend method on main request', async ({ context: { browser } }) => {
     await browser.route('**/*', (route) => route.continue({ method: 'POST' }));
     await browser.goto('/cors-echo');
     expect((await served(browser)).method).toBe('POST');
   });
 
   test.describe('post data', () => {
-    test('should amend post data', async ({ browser }) => {
+    test('should amend post data', async ({ context: { browser } }) => {
       await browser.goto(EMPTY_PAGE);
       await browser.route('**/*', (route) => route.continue({ postData: 'doggo' }));
       const serverRequest = await fetched(browser, '/cors-echo', "{ method: 'POST', body: 'birdy' }");
       expect(serverRequest.body).toBe('doggo');
     });
 
-    test('should compute content-length from post data', async ({ browser }) => {
+    test('should compute content-length from post data', async ({ context: { browser } }) => {
       await browser.goto(EMPTY_PAGE);
       const data = 'a'.repeat(7500);
       await browser.route('**/*', (route) => route.continue({ postData: data, headers: { ...route.request.headers, 'content-type': 'application/json' } }));
@@ -150,7 +150,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
       expect(serverRequest.headers['content-type']).toBe('application/json');
     });
 
-    test('should amend method and post data', async ({ browser }) => {
+    test('should amend method and post data', async ({ context: { browser } }) => {
       await browser.goto(EMPTY_PAGE);
       await browser.route('**/*', (route) => route.continue({ method: 'POST', postData: 'doggo' }));
       const serverRequest = await fetched(browser, '/cors-echo', "{ method: 'GET' }");
@@ -158,7 +158,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
       expect(serverRequest.body).toBe('doggo');
     });
 
-    test('should amend utf8 post data', async ({ browser }) => {
+    test('should amend utf8 post data', async ({ context: { browser } }) => {
       await browser.goto(EMPTY_PAGE);
       await browser.route('**/*', (route) => route.continue({ postData: 'пушкин' }));
       const serverRequest = await fetched(browser, '/cors-echo', "{ method: 'POST', body: 'birdy' }");
@@ -166,7 +166,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
       expect(serverRequest.body).toBe('пушкин');
     });
 
-    test('should amend longer post data', async ({ browser }) => {
+    test('should amend longer post data', async ({ context: { browser } }) => {
       await browser.goto(EMPTY_PAGE);
       await browser.route('**/*', (route) => route.continue({ postData: 'doggo-is-longer-than-birdy' }));
       const serverRequest = await fetched(browser, '/cors-echo', "{ method: 'POST', body: 'birdy' }");
@@ -174,7 +174,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
       expect(serverRequest.body).toBe('doggo-is-longer-than-birdy');
     });
 
-    test('should use content-type from original request', async ({ browser }) => {
+    test('should use content-type from original request', async ({ context: { browser } }) => {
       await browser.goto(EMPTY_PAGE);
       await browser.route(`${PREFIX}/cors-echo`, (route) => route.continue({ postData: '{"b":2}' }));
       const request = await fetched(browser, `${PREFIX}/cors-echo`, `{ method: 'POST', body: '{"a":1}', headers: { 'content-type': 'application/json' } }`);
@@ -183,7 +183,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     });
   });
 
-  test('should not delete the origin header', async ({ browser }) => {
+  test('should not delete the origin header', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     let interceptedOrigin: string | undefined;
     await browser.route(`${CROSS}/cors-echo`, async (route) => {
@@ -198,7 +198,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['origin']).toBe(PREFIX);
   });
 
-  test('should continue preload link requests', async ({ browser }) => {
+  test('should continue preload link requests', async ({ context: { browser } }) => {
     let intercepted = false;
     await browser.route('**/one-style.css', async (route) => {
       intercepted = true;
@@ -211,7 +211,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     await expect.poll(() => browser.evaluate('() => window.getComputedStyle(document.body).backgroundColor')).toBe('rgb(255, 192, 203)');
   });
 
-  test('should respect set-cookie in redirect response', async ({ browser }) => {
+  test('should respect set-cookie in redirect response', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/bounce?**', (route) => route.continue({ headers: { ...route.request.headers } }));
     await browser.goto(`/bounce?cookie=${encodeURIComponent('foo=bar;  max-age=36000')}&to=/cors-echo`);
@@ -219,7 +219,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(await browser.evaluate('() => document.cookie')).toBe('foo=bar');
   });
 
-  test('continue should not propagate cookie override to redirects', async ({ browser }) => {
+  test('continue should not propagate cookie override to redirects', async ({ context: { browser } }) => {
     await browser.goto('/set-cookie?cookie=foo=bar;');
     expect(await browser.evaluate('() => document.cookie')).toBe('foo=bar');
     await browser.route('**/redirect?**', (route) => route.continue({ headers: { ...route.request.headers, cookie: 'override' } }));
@@ -227,7 +227,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect((await served(browser)).headers['cookie']).toBe('foo=bar');
   });
 
-  test('continue should not override cookie', async ({ browser }) => {
+  test('continue should not override cookie', async ({ context: { browser } }) => {
     await browser.goto('/set-cookie?cookie=foo=bar;');
     expect(await browser.evaluate('() => document.cookie')).toBe('foo=bar');
     await browser.route('**', (route) => route.continue({ headers: { ...route.request.headers, cookie: 'override', custom: 'value' } }));
@@ -237,7 +237,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['custom']).toBe('value');
   });
 
-  test('continue with headers should send fresh cookie from the browser cookie store', async ({ browser }) => {
+  test('continue with headers should send fresh cookie from the browser cookie store', async ({ context: { browser } }) => {
     await browser.goto('/set-cookie?cookie=foo=v1;');
     expect(await browser.evaluate('() => document.cookie')).toBe('foo=v1');
     await browser.route('**/cors-echo', async (route) => {
@@ -248,7 +248,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect((await served(browser)).headers['cookie']).toBe('foo=v2');
   });
 
-  test('continue with headers should send fresh cookie after a redirect', async ({ browser }) => {
+  test('continue with headers should send fresh cookie after a redirect', async ({ context: { browser } }) => {
     await browser.goto('/set-cookie?cookie=foo=v1;');
     expect(await browser.evaluate('() => document.cookie')).toBe('foo=v1');
     await browser.route('**/bounce?**', (route) => route.continue({ headers: route.request.headers }));
@@ -256,7 +256,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect((await served(browser)).headers['cookie']).toBe('foo=v2');
   });
 
-  test('redirect after continue should be able to delete cookie', async ({ browser }) => {
+  test('redirect after continue should be able to delete cookie', async ({ context: { browser } }) => {
     await browser.goto('/set-cookie?cookie=foo=bar;');
     expect(await browser.evaluate('() => document.cookie')).toBe('foo=bar');
     await browser.route('**/redirect?**', (route) => route.continue({ headers: { ...route.request.headers } }));
@@ -265,13 +265,13 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect((await served(browser)).headers['cookie']).toBeFalsy();
   });
 
-  test('continue should propagate headers to redirects', async ({ browser }) => {
+  test('continue should propagate headers to redirects', async ({ context: { browser } }) => {
     await browser.route('**/redirect?**', (route) => route.continue({ headers: { ...route.request.headers, custom: 'value' } }));
     await browser.goto('/redirect?to=/cors-echo');
     expect((await served(browser)).headers['custom']).toBe('value');
   });
 
-  test('continue should drop content-length on redirects', async ({ browser }) => {
+  test('continue should drop content-length on redirects', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     await browser.route('**/redirect?**', (route) => route.continue({ headers: { ...route.request.headers, custom: 'value' } }));
     const serverRequest = await fetched(browser, `${PREFIX}/redirect?to=/cors-echo`, "{ method: 'POST', body: 'foo' }");
@@ -281,7 +281,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['custom']).toBe('value');
   });
 
-  test('continue should delete headers on redirects', async ({ browser }) => {
+  test('continue should delete headers on redirects', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.route('**/redirect?**', (route) => route.continue({
       headers: { ...route.request.headers, foo: undefined },
@@ -291,7 +291,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['foo']).toBeFalsy();
   });
 
-  test('propagate headers same origin redirect', async ({ browser }) => {
+  test('propagate headers same origin redirect', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.evaluate("() => { document.cookie = 'a=b'; }");
     const serverRequest = await fetched(
@@ -304,7 +304,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['custom']).toBe('foo');
   });
 
-  test('propagate headers cross origin', async ({ browser }) => {
+  test('propagate headers cross origin', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     const serverRequest = await fetched(
       browser,
@@ -315,7 +315,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['custom']).toBe('foo');
   });
 
-  test('propagate headers cross origin redirect', async ({ browser }) => {
+  test('propagate headers cross origin redirect', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.evaluate("() => { document.cookie = 'a=b'; }");
     const serverRequest = await fetched(
@@ -328,7 +328,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['custom']).toBe('foo');
   });
 
-  test('propagate headers cross origin redirect after interception', async ({ browser }) => {
+  test('propagate headers cross origin redirect after interception', async ({ context: { browser } }) => {
     await browser.goto('/empty.html');
     await browser.evaluate("() => { document.cookie = 'a=b'; }");
     await browser.route('**/bounce?**', (route) => route.continue({ headers: { ...route.request.headers, authorization: 'credentials', custom: 'foo' } }));
@@ -342,7 +342,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(serverRequest.headers['custom']).toBe('foo');
   });
 
-  test('continue should pass on 307 cross-origin redirect', async ({ browser }) => {
+  test('continue should pass on 307 cross-origin redirect', async ({ screen, context: { browser } }) => {
     const final = `${PREFIX}${content('<!doctype html><title>final</title><p>ok</p>')}`;
     await browser.goto('/empty.html');
     await browser.goto(content(`
@@ -352,12 +352,12 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     await browser.route('**/*', (route) => route.continue());
     await Promise.all([
       browser.waitForURL(final),
-      browser.locator('input').tap(),
+      screen.locator('input').tap(),
     ]);
-    await expect(browser.locator('p')).toHaveText('ok');
+    await expect(screen.locator('p')).toHaveText('ok');
   });
 
-  test('should intercept css variable with background url', async ({ browser }) => {
+  test('should intercept css variable with background url', async ({ screen, context: { browser } }) => {
     const intercepted = deferred();
     let interceptedRequests = 0;
     await browser.route(`${PREFIX}/pptr.png`, async (route) => {
@@ -378,13 +378,13 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
       }
     </style>
     <div>Yo!</div>`));
-    expect(await browser.locator('div').textContent()).toBe('Yo!');
+    expect(await screen.locator('div').textContent()).toBe('Yo!');
     await intercepted.promise;
     await new Promise((resolve) => setTimeout(resolve, 1000));
     expect(interceptedRequests).toBe(1);
   });
 
-  test('continue should not change multipart/form-data body', async ({ browser }) => {
+  test('continue should not change multipart/form-data body', async ({ context: { browser } }) => {
     await browser.goto(EMPTY_PAGE);
     const sendFormData = async (): Promise<string> => {
       const [status, body] = await browser.evaluate<[number, string]>(`async () => {
@@ -410,7 +410,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     expect(reqAfter).toContain(fileContent);
   });
 
-  test('should not forward Host header on cross-origin redirect', async ({ browser }) => {
+  test('should not forward Host header on cross-origin redirect', async ({ context: { browser } }) => {
     await browser.route('**/*', async (route) => {
       const headers = route.request.headers;
       expect(headers).not.toHaveProperty('host');

@@ -9,7 +9,7 @@ import { expect } from 'e2e';
 import { z } from 'zod';
 
 test('assert judges seeded state, mixed with deterministic steps', async ({
-  browser,
+  context: { browser },
   agent,
   screen,
 }) => {
@@ -23,7 +23,7 @@ test('assert judges seeded state, mixed with deterministic steps', async ({
 });
 
 test('assert fails when one of two displayed totals contradicts it', async ({
-  browser,
+  context: { browser },
   agent,
   screen,
 }) => {
@@ -39,7 +39,7 @@ test('assert fails when one of two displayed totals contradicts it', async ({
 });
 
 test('assert holds for a claim about some item when another item differs', async ({
-  browser,
+  context: { browser },
   agent,
   screen,
 }) => {
@@ -54,7 +54,7 @@ test('assert holds for a claim about some item when another item differs', async
 });
 
 test('assert holds for one value when a different value is stale', async ({
-  browser,
+  context: { browser },
   agent,
   screen,
 }) => {
@@ -65,7 +65,7 @@ test('assert holds for one value when a different value is stale', async ({
 });
 
 test('assert holds for the named instance when another instance is stale', async ({
-  browser,
+  context: { browser },
   agent,
   screen,
 }) => {
@@ -77,7 +77,7 @@ test('assert holds for the named instance when another instance is stale', async
 });
 
 test('assert reads a sentence whole across its inline link and emphasis', async ({
-  browser,
+  context: { browser },
   agent,
   screen,
 }) => {
@@ -90,7 +90,7 @@ test('assert reads a sentence whole across its inline link and emphasis', async 
   );
 });
 
-test('waitFor polls until the loaded users appear', async ({ browser, agent, screen }) => {
+test('waitFor polls until the loaded users appear', async ({ context: { browser }, agent, screen }) => {
   await browser.goto('/network');
   await screen.getByRole('button', 'Load users').click();
   await agent.waitFor('the list shows the three users Ada, Grace, and Margaret', {
@@ -100,7 +100,7 @@ test('waitFor polls until the loaded users appear', async ({ browser, agent, scr
 });
 
 test('extract returns schema-validated data from the screen', async ({
-  browser,
+  context: { browser },
   agent,
   screen,
 }) => {
@@ -117,14 +117,14 @@ test('extract returns schema-validated data from the screen', async ({
   expect(data.todos).toContain('Water the plants');
 });
 
-test('act and a judgment cooperate in one flow', async ({ browser, agent, screen }) => {
+test('act and a judgment cooperate in one flow', async ({ context: { browser }, agent, screen }) => {
   await browser.goto('/forms');
   await agent.act('fill the profile with the name "Ada Lovelace" and the team "Platform", then save');
   await agent.assert('the profile form reports it was saved');
   await expect(screen.getByLabel('Full name')).toHaveValue('Ada Lovelace');
 });
 
-test('a vision judgment reads drawn pixels the tree cannot show', async ({ browser, agent }) => {
+test('a vision judgment reads drawn pixels the tree cannot show', async ({ context: { browser }, agent }) => {
   await browser.goto('/canvas');
   // The chart exists only as canvas pixels, so the tree alone cannot answer.
   await agent.assert('the bar chart trends upward from left to right', { vision: true });

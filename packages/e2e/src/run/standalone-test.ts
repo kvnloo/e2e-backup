@@ -177,12 +177,10 @@ type RunPhase = 'beforeAll' | 'beforeEach' | 'body';
 
 /**
  * What a run leaves for its teardown: the realm whose scopes it entered, and
- * its fixtures with what they leave to clean up, when it got as far as
- * binding them.
+ * what its fixtures leave to clean up, when it got as far as binding them.
  */
 interface Started {
   readonly realm: Realm;
-  readonly fixtures?: TestAttemptFixtures | undefined;
   readonly teardowns: readonly AttemptCleanup[];
 }
 
@@ -237,7 +235,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       lateErrors.push(serialize(error, 'body'));
     },
   };
-  const operation = (signal: AbortSignal, timeoutMs: number): OperationContext => ({ signal, timeoutMs, runId: env.runId, attemptId, origin: 'test' });
+  const operation = (signal: AbortSignal, timeoutMs: number): OperationContext => ({ signal, timeoutMs, origin: 'test' });
 
   const execute = async (): Promise<{ started: Started | undefined; outcome: StandaloneTestOutcome }> => {
     const startedMs = Date.now();
@@ -274,8 +272,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
     // A rejection nobody handled is charged to this turn, as a run's worker charges the attempt in flight.
     strayInTurn = (cause) => (cutBody === undefined ? fail(cause, phase) : cutBody(cause));
 
-    // The suite hooks run on this attempt: an engine runs one at a time.
-    const hookFailure = await executor.realms.enterScopes(realm, registered, env.session);
+    const hookFailure = await executor.realms.enterScopes(realm, registered);
     let fixtures: TestAttemptFixtures | undefined;
     if (hookFailure !== undefined) {
       fail(new E2EError('test', hookFailure.code, hookFailure.message), 'beforeAll');
@@ -312,8 +309,6 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         },
         publication.signal,
       );
-      // Worker fixtures read their built-ins off this attempt while its code runs.
-      const leaveWorkerFixtures = attemptFixtures.enter();
       // The session's recorder is the test's while it runs, and the session's again after.
       const sessionOwner = steps.owner;
       // Whatever happens below, the slot is free for the next test once the body is done.
@@ -386,7 +381,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         if (lateSoft !== undefined) fail(lateSoft, 'body');
         // A callback the engine ran for the body (a route handler) fails on a path no step awaits.
         try {
-          await executor.settleAttempt(env.session, attemptId);
+          await executor.settleAttempt(env.session);
         } catch (cause) {
           fail(cause, 'body');
         }
@@ -394,7 +389,6 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         steps.phase = undefined;
         steps.owner = sessionOwner;
         publication.abort();
-        leaveWorkerFixtures();
       }
     }
 
@@ -449,7 +443,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       durationMs: Date.now() - startedMs,
       steps: steps.all().slice(0, stepsRan),
     };
-    return { started: { realm, fixtures, teardowns: fixtures?.cleanup() ?? [] }, outcome };
+    return { started: { realm, teardowns: fixtures?.cleanup() ?? [] }, outcome };
   };
 
   const run = (): Promise<StandaloneTestOutcome> => {
@@ -484,7 +478,6 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         // As after a run's body: a soft matcher in a teardown hook finds the collection closed.
         soft.close();
         const publication = new AbortController();
-        const leaveWorkerFixtures = started.fixtures?.enter();
         try {
           publishAttempt({
             attemptId, owner: 'host', testKind: 'test', assertionTimeout: config.assertionTimeout, toPass: config.toPass,
@@ -502,11 +495,10 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
               errors.push(serialize(cause, 'afterEach'));
             }
           }
-          await executor.settleAttempt(env.session, attemptId).catch((cause: unknown) => errors.push(serialize(cause, 'afterEach')));
+          await executor.settleAttempt(env.session).catch((cause: unknown) => errors.push(serialize(cause, 'afterEach')));
           publication.abort();
-          await executor.realms.leave(started.realm, env.session).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
+          await executor.realms.leave(started.realm).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
         } finally {
-          leaveWorkerFixtures?.();
           budget.end();
           steps.phase = undefined;
           publication.abort();

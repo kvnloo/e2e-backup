@@ -23,7 +23,7 @@ async function labels(locator: Locator): Promise<(string | null)[]> {
 }
 
 test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should detect roles', async ({ screen, browser }) => {
+  test('should detect roles', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <button>Hello</button>
       <select multiple="" size="2"></select>
@@ -43,7 +43,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('menuitem').allTextContents()).toEqual([]);
   });
 
-  test('should support selected', async ({ screen, browser }) => {
+  test('should support selected', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <select>
         <option>Hi</option>
@@ -58,7 +58,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('option', { selected: false }).allTextContents()).toEqual(['Hi', 'Hello']);
   });
 
-  test('should support checked', async ({ screen, browser }) => {
+  test('should support checked', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <input type=checkbox>
       <input type=checkbox checked>
@@ -83,7 +83,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     await expect(screen.getByRole('checkbox')).toHaveCount(6);
   });
 
-  test('should support pressed', async ({ screen, browser }) => {
+  test('should support pressed', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <button>Hi</button>
       <button aria-pressed="true">Hello</button>
@@ -95,7 +95,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('button').allTextContents()).toEqual(['Hi', 'Hello', 'Bye', 'Mixed']);
   });
 
-  test('should support expanded', async ({ screen, browser }) => {
+  test('should support expanded', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <div role="treeitem">Hi</div>
       <div role="treeitem" aria-expanded="true">Hello</div>
@@ -105,10 +105,10 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('treeitem').allTextContents()).toEqual(['Hi', 'Hello', 'Bye']);
     expect(await screen.getByRole('treeitem', { expanded: true }).allTextContents()).toEqual(['Hello']);
     expect(await screen.getByRole('treeitem', { expanded: false }).allTextContents()).toEqual(['Bye']);
-    expect(await browser.locator('[role=treeitem]:not([aria-expanded])').allTextContents()).toEqual(['Hi']);
+    expect(await screen.locator('[role=treeitem]:not([aria-expanded])').allTextContents()).toEqual(['Hi']);
   });
 
-  test('should support disabled', async ({ screen, browser }) => {
+  test('should support disabled', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <button>Hi</button>
       <button disabled>Bye</button>
@@ -134,23 +134,23 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('option').allTextContents()).toEqual(['one', 'two', 'three']);
   });
 
-  test('should inherit disabled from the ancestor', async ({ browser }) => {
+  test('should inherit disabled from the ancestor', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <span aria-disabled="true">
         <button>Click me!</button>
       </span>
     `));
-    await expect(browser.locator('button')).toBeDisabled();
+    await expect(screen.locator('button')).toBeDisabled();
 
     await browser.goto(content(`
       <span aria-disabled="true">
         <h1>Heading</h1>
       </span>
     `));
-    await expect(browser.locator('h1')).not.toBeDisabled();
+    await expect(screen.locator('h1')).not.toBeDisabled();
   });
 
-  test('should support disabled fieldset', async ({ screen, browser }) => {
+  test('should support disabled fieldset', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <fieldset disabled>
         <input></input>
@@ -192,7 +192,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     await expect.soft(screen.getByTestId('deep-button')).toBeDisabled();
   });
 
-  test('should support level', async ({ screen, browser }) => {
+  test('should support level', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <h1>Hello</h1>
       <h3>Hi</h3>
@@ -203,7 +203,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('heading', { level: 5 }).allTextContents()).toEqual(['Bye']);
   });
 
-  test('should filter hidden, unless explicitly asked for', async ({ screen, browser }) => {
+  test('should filter hidden, unless explicitly asked for', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <button>Hi</button>
       <button hidden>Hello</button>
@@ -252,7 +252,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('option').allTextContents()).toEqual(['One', 'Three']);
   });
 
-  test('should support name', async ({ screen, browser }) => {
+  test('should support name', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <div role="button" aria-label=" Hello "></div>
       <div role="button" aria-label="Hallo"></div>
@@ -268,7 +268,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await labels(screen.getByRole('button', { name: /h.*o/i }))).toEqual([' Hello ', 'Hallo']);
   });
 
-  test('should support option name with html whitespace', async ({ screen, browser }) => {
+  test('should support option name with html whitespace', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <select>
         <option value="html">&nbsp;HTML</option>
@@ -277,7 +277,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     await expect(screen.getByRole('option', { name: 'HTML', exact: false })).toHaveCount(1);
   });
 
-  test('hidden with shadow dom slots', async ({ screen, browser }) => {
+  test('hidden with shadow dom slots', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <div make-hidden>
         <button>hidden1</button>
@@ -301,12 +301,12 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('button').allTextContents()).toEqual(['visible1', 'visible2']);
   });
 
-  test('should support output accessible name', async ({ screen, browser }) => {
+  test('should support output accessible name', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`<label>Output1<output>output</output></label>`));
     await expect(screen.getByRole('status', { name: 'Output1', exact: false })).toBeVisible();
   });
 
-  test('should not match scope by default', async ({ screen, browser }) => {
+  test('should not match scope by default', async ({ screen, context: { browser } }) => {
     await browser.goto(content(`
       <ul>
         <li aria-label="Parent list">

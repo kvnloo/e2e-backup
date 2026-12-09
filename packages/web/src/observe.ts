@@ -1,7 +1,7 @@
 /** Masked pixel capture for an observation. */
 
 import type { Locator, Page } from 'playwright-core';
-import { readPngSize, type ObservationPixels, type OperationContext, type ViewportSize } from '@e2e-dev/core/engine';
+import { readPngSize, type ObservationPixels, type EngineCall, type ViewportSize } from '@e2e-dev/core/engine';
 import { CaptureScope } from './capture-scope.ts';
 import { CLOSED_SHADOW_SELECTOR_ENGINE } from './closed-shadow.ts';
 import { readableFrames } from './frame-document.ts';
@@ -69,7 +69,7 @@ export interface PixelCapture {
  */
 export async function capturePixels(
   page: Page,
-  operation: OperationContext,
+  operation: EngineCall,
   viewport: ViewportSize,
   { fullPage = false }: { readonly fullPage?: boolean } = {},
 ): Promise<PixelCapture> {

@@ -2,7 +2,7 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('browser.clock', { platforms: ['web'], tags: ['browser'] }, () => {
-  test('a paused clock moves only when the test runs it', async ({ app, screen, browser }) => {
+  test('a paused clock moves only when the test runs it', async ({ app, screen, context: { browser } }) => {
     await browser.clock.install({ time: new Date('2024-02-02T08:00:00Z') });
     await browser.clock.pauseAt(new Date('2024-02-02T09:00:00Z'));
     await app.open('/clock');
@@ -23,7 +23,7 @@ test.describe('browser.clock', { platforms: ['web'], tags: ['browser'] }, () => 
     await expect(screen.getByLabel('Session')).toHaveText('Session expired');
   });
 
-  test('a fixed time holds the date while the page\'s timers keep running', async ({ app, screen, browser }) => {
+  test('a fixed time holds the date while the page\'s timers keep running', async ({ app, screen, context: { browser } }) => {
     await browser.clock.setFixedTime('2030-12-31T23:59:59Z');
     await app.open('/clock');
     await expect(screen.getByLabel('Today')).toHaveText('December 31, 2030');

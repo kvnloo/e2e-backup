@@ -1,7 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
-import { FIRST_SCREEN, type OperationContext } from '@e2e-dev/core/engine';
+import { FIRST_SCREEN, type EngineCall } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 import { desktop } from '../../src/engine.ts';
 import { resolveOptions } from '../../src/options.ts';
@@ -12,13 +9,13 @@ const signal = new AbortController().signal;
 const surfaces: DesktopSurface[] = [];
 
 afterEach(async () => {
-  for (const surface of surfaces.splice(0)) await surface.dispose({ signal, timeoutMs: 2_000 }).catch(() => undefined);
+  for (const surface of surfaces.splice(0)) await surface.dispose(signal, 2_000).catch(() => undefined);
   killSpawned();
 });
 
 /** An operation, on the window `screen` names when it is given. */
-function operation(screen?: string): OperationContext {
-  return { signal, timeoutMs: 10_000, runId: 'run', attemptId: 'attempt', origin: 'test', ...(screen === undefined ? {} : { screen }) };
+function operation(screen?: string): EngineCall {
+  return { signal, timeoutMs: 10_000, origin: 'test', ...(screen === undefined ? {} : { screenId: screen }) };
 }
 
 const ok = (data: unknown): Answer => ({ ok: true, data });
@@ -56,7 +53,7 @@ async function launched(initial: readonly Window[], { physicalInput = false, kee
   const fake = fakeDriver(scenario);
   const surface = new DesktopSurface(resolveOptions({ settle: false, physicalInput }), 'macos', () => fake);
   surfaces.push(surface);
-  await surface.init({ runId: 'run', targetName: 'macos', projectRoot: process.cwd(), app: { bundleId: 'dev.e2e.spike.form' }, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
+  await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.form' } }, env: {}, headed: false, signal, onNotice: () => undefined });
   await surface.restart(operation());
   return { surface, fake, app, scenario };
 }
@@ -143,17 +140,12 @@ describe('DesktopSurface: the screen a call names', () => {
       snapshot: [(_fake, args) => form((args[0] as { windowId: string }).windowId)],
       screenshot: [{ ok: true, writePng: { width, height }, data: { scale_factor: 1 } }],
     });
-    const artifactsDir = mkdtempSync(path.join(tmpdir(), 'artifacts-'));
-    await surface.startAttempt({ attemptId: 'a', artifactsDir, resolveSecret: async () => '', signal, appLog: () => undefined, navigation: () => undefined, environment: () => undefined });
-    try {
-      await surface.screenshot('panel', operation('102'));
-      expect(fake.of('screenshot').map((call) => (call.args[0] as { windowId: string }).windowId)).toEqual(['102']);
-      app.open = [MAIN];
-      await expect(surface.screenshot('panel', operation('102'))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-      expect(fake.of('screenshot')).toHaveLength(1);
-    } finally {
-      rmSync(artifactsDir, { recursive: true, force: true });
-    }
+    surface.open({});
+    await surface.screenshot({}, operation('102'));
+    expect(fake.of('screenshot').map((call) => (call.args[0] as { windowId: string }).windowId)).toEqual(['102']);
+    app.open = [MAIN];
+    await expect(surface.screenshot({}, operation('102'))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    expect(fake.of('screenshot')).toHaveLength(1);
   });
 
   it('refuses a node read in one window when the call names another', async () => {
@@ -237,9 +229,9 @@ describe('DesktopSurface: the screen a call names', () => {
     });
     const surface = new DesktopSurface(resolveOptions({ settle: false }), 'macos', () => fake);
     surfaces.push(surface);
-    await surface.init({ runId: 'run', targetName: 'macos', projectRoot: process.cwd(), app: { bundleId: 'dev.e2e.spike.form' }, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined });
+    await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.form' } }, env: {}, headed: false, signal, onNotice: () => undefined });
     await surface.restart(operation());
-    expect(await surface.screens(operation())).toEqual([{ id: '2', title: 'Main', location: 'SpikeForm › Main', active: true, first: true }]);
+    expect(await surface.screens(operation())).toEqual([{ id: '2', title: 'Main', location: 'SpikeForm › Main', focused: true, first: true }]);
     await surface.observe(operation(FIRST_SCREEN), undefined);
     expect(read(fake)).toBe('2');
   });
@@ -298,12 +290,12 @@ describe('DesktopSurface: keys to a named window', () => {
 describe('DesktopSurface: screens', () => {
   it('lists the readable windows with the first one first and the rest in the order they opened', async () => {
     const { surface, app } = await launched([{ ...PANEL, id: '99' }, MAIN, { id: '50', title: 'Siri', system: true }, { id: '60', title: 'Ghost', accessible: false }]);
-    const main = { id: '101', title: 'Main', location: 'SpikeForm › Main', active: true, first: true };
-    const panel = { id: '99', title: 'Panel', location: 'SpikeForm › Panel', active: false, first: false };
+    const main = { id: '101', title: 'Main', location: 'SpikeForm › Main', focused: true, first: true };
+    const panel = { id: '99', title: 'Panel', location: 'SpikeForm › Panel', focused: false, first: false };
     expect(await surface.screens(operation())).toEqual([main, panel]);
     // A window that opens later comes last whatever its place in the listing, and the others keep theirs.
     app.open = [{ id: '103' }, { ...PANEL, id: '99' }, MAIN];
-    expect(await surface.screens(operation())).toEqual([main, panel, { id: '103', title: '', location: 'SpikeForm', active: false, first: false }]);
+    expect(await surface.screens(operation())).toEqual([main, panel, { id: '103', title: '', location: 'SpikeForm', focused: false, first: false }]);
   });
 
   it('orders windows one listing shows for the first time by their window server ids', async () => {
@@ -311,10 +303,10 @@ describe('DesktopSurface: screens', () => {
     expect((await surface.screens(operation())).map((screen) => screen.id)).toEqual(['101', '200', '300']);
   });
 
-  it('activates a screen by id or as FIRST_SCREEN, which the list then marks active', async () => {
+  it('focuses a screen by id or as FIRST_SCREEN, which the list then marks focused', async () => {
     const { surface, fake } = await launched([MAIN, PANEL]);
     await surface.activateScreen('102', operation());
-    expect((await surface.screens(operation())).map((screen) => [screen.id, screen.active, screen.first])).toEqual([['101', false, true], ['102', true, false]]);
+    expect((await surface.screens(operation())).map((screen) => [screen.id, screen.focused, screen.first])).toEqual([['101', false, true], ['102', true, false]]);
     await surface.observe(operation(), undefined);
     expect(read(fake)).toBe('102');
     await surface.activateScreen(FIRST_SCREEN, operation());
