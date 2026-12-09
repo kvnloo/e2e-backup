@@ -115,13 +115,13 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
         cache: config.cache, projectRoot: config.projectRoot, projectId: config.projectId, testId: test.pair.test.id,
         target: targetIdentity(target), attemptIndex: 0, recordings: storedRecordingsFor(config.cache),
       });
-      const { fixtures } = createFixtures({
+      const { fixtures, engineMembers } = createFixtures({
         ...fixtureBase, attempt: { ...fixtureBase.attempt, titlePath: test.pair.test.titlePath }, budget: testBudget, agentContext: test.pair.options.agentContext,
         ...(cache === undefined ? {} : { cache }),
         test: { file: test.pair.test.file, titlePath: test.pair.test.titlePath, writtenScreenshots: new WrittenScreenshots(artifacts.dir) },
       });
       return createStandaloneTestRun({
-        config, target, executor, runId, attemptId, session, steps, budget: testBudget, fixtures,
+        config, target, executor, runId, attemptId, session, steps, budget: testBudget, fixtures, engineMembers,
         artifacts: artifacts.sink, cache, signal, redact,
       }, test);
     },

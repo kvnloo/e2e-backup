@@ -1,7 +1,8 @@
 /**
  * One pool for every fixture a piece of test code reads: the built-in ones
- * (`agent`, `app`, `screen`, `context`, `platform`, `request`, `services`) and
- * the `test.extend()` chain it was registered through. Each has a scope, and
+ * (`agent`, `app`, `screen`, `context`, `platform`, `request`, `services`, and
+ * each member the engine adds to `context`, under its own name) and the
+ * `test.extend()` chain it was registered through. Each has a scope, and
  * code sees the fixtures that live at least as long as it does: a test and
  * its per-test hooks see test and worker fixtures, a suite hook and a worker
  * fixture see worker fixtures only. A chain fixture is set up on demand: for
@@ -340,6 +341,30 @@ export function bindFixtures(options: BindOptions): BoundFixtures {
   };
 }
 
+/** What one attempt's fixtures are bound to. */
+export interface AttemptFixturesOptions {
+  /** The attempt's built-in fixtures, `createFixtures`' object. */
+  readonly builtIns: object;
+  /** What the engine adds to `context`, each a built-in of its name too (`AttemptFixtures.engineMembers`). */
+  readonly engineMembers: () => Readonly<Record<string, unknown>>;
+  readonly pool: WorkerFixturePool;
+  readonly signal: AbortSignal;
+}
+
+/**
+ * Refuses, before any fixture is set up, a name the plan left to the attempt
+ * (`FixturePlan.deferred`) that the engine does not add to `context`: only
+ * the attempt knows what it adds.
+ */
+function checkDeferred(plan: FixturePlan, target: BuiltInTarget, engineMembers: () => Readonly<Record<string, unknown>>): void {
+  for (const { name, what, available } of plan.deferred) {
+    const members = engineMembers();
+    if (Object.hasOwn(members, name)) continue;
+    const known = [...new Set([...available, ...Object.keys(members)])].toSorted();
+    throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${what} names "${name}": ${builtInFixtures(target).missing(name, known)}`);
+  }
+}
+
 /** The `beforeEach` and `afterEach` hooks that apply to one test, each list in the order it runs. */
 export interface AttemptHooks {
   readonly beforeEach: readonly TestHook[];
@@ -384,10 +409,11 @@ export function planAttemptFixtures(
   target: BuiltInTarget,
   test: RegisteredTest,
   hooks: AttemptHooks,
-): { open(options: { readonly builtIns: object; readonly pool: WorkerFixturePool; readonly signal: AbortSignal }): TestAttemptFixtures } {
+): { open(options: AttemptFixturesOptions): TestAttemptFixtures } {
   const plan = planAttempt(target, test, [...hooks.beforeEach, ...hooks.afterEach]);
   return {
-    open({ builtIns, pool, signal }) {
+    open({ builtIns, engineMembers, pool, signal }) {
+      checkDeferred(plan, target, engineMembers);
       const bound = bindFixtures({ plan, builtIns: attemptBuiltIns(builtIns), pool, signal });
       return {
         async run(running, stop) {

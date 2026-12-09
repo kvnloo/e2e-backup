@@ -71,4 +71,9 @@ export interface WebFixtures {
   readonly app: WebApp;
   readonly context: WebContext;
   readonly screen: WebScreen;
+  /**
+   * The browser this context drives, the same object as `context.browser`.
+   * @deprecated Use `context.browser`.
+   */
+  readonly browser: Browser;
 }

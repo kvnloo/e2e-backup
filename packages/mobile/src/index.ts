@@ -16,7 +16,8 @@ export { default } from './engine-entry.ts';
 
 /**
  * `test` typed with what this engine adds: `context.device`, and `screen`
- * with its `keyboard.dismiss`. The same runtime `test` as `e2e`'s; only the
+ * with its `keyboard.dismiss`. `device` is a fixture too, the deprecated
+ * alias of `context.device`. The same runtime `test` as `e2e`'s; only the
  * fixture types differ.
  */
 export const test = runnerTest().extend<MobileFixtures>();

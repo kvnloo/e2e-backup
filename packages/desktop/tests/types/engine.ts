@@ -11,8 +11,12 @@ void (fixtures.context.waitForScreen({ title: 'Settings' }) satisfies Promise<Wi
 void (fixtures.context.desktop satisfies Desktop);
 // @ts-expect-error a desktop worker serves one context at a time, so its context has no create().
 void fixtures.context.create({ name: 'second' });
-// @ts-expect-error the desktop is a member of context, not a fixture of its own.
-void fixtures.desktop;
+// The desktop is a fixture too, the deprecated alias of `context.desktop`.
+void (fixtures.desktop satisfies Desktop);
+test('the desktop fixture is context.desktop', async ({ desktop: alias, context }) => {
+  void (alias satisfies Desktop);
+  void (alias === context.desktop);
+});
 test('a desktop context has no create()', async ({ context }) => {
   await context.desktop.keyboard.press('Enter');
   await context.close();

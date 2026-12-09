@@ -205,7 +205,9 @@ The session as a [`context`](/reference/context): its `name`, `target`,
 `context.device` with `mobile()`, `context.desktop` with `desktop()`), and on
 an engine with tabs or windows, `screens()` and `waitForScreen()`.
 `session.screen` stays on the first tab or window. Earlier releases have
-`session.browser`, `session.device`, and `session.desktop` instead.
+`session.browser`, `session.device`, and `session.desktop` instead. They still
+work, deprecated, as the same objects as `session.context.browser` and the
+others.
 
 ```ts
 const receipt = await session.context.waitForScreen(() => session.screen.getByRole('link', 'Receipt').tap());

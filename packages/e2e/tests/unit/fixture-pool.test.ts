@@ -2,8 +2,8 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { checkDeclaredFixtures, planAttempt, planSuiteHook, type FixturePlan } from '../../src/collect/fixture-plan.ts';
-import type { FixtureDefinition, SuiteHook, TestBody, TestHook } from '../../src/collect/registry.ts';
-import { attemptBuiltIns, attemptlessBuiltIns, bindFixtures, WorkerFixturePool, type BoundFixtures } from '../../src/run/fixture-pool.ts';
+import type { FixtureDefinition, RegisteredTest, SuiteHook, TestBody, TestHook } from '../../src/collect/registry.ts';
+import { attemptBuiltIns, attemptlessBuiltIns, bindFixtures, planAttemptFixtures, WorkerFixturePool, type BoundFixtures } from '../../src/run/fixture-pool.ts';
 import type { BuiltInTarget } from '@e2e-dev/core/lib/run/fixtures';
 import type { FixtureScope } from '@e2e-dev/core/lib/types';
 
@@ -233,22 +233,50 @@ describe('planning', () => {
   it('names the cycle when fixtures need each other', () => {
     const chain = [logged([], 'a', 'A', { uses: ['b'] }), logged([], 'b', 'B', { uses: ['c'] }), logged([], 'c', 'C', { uses: ['a'] }), logged([], 'd', 'D', { uses: ['d'] })];
     expect(() => planAttempt(toyTarget(), testNaming(chain, ['b']), [])).toThrow(planError('fixtures depend on each other in a cycle: "b" -> "c" -> "a" -> "b"'));
-    // A fixture that names itself extends the one before it, and here there is none.
-    expect(() => planAttempt(toyTarget(), testNaming(chain, ['d']), [])).toThrow(planError('fixture "d" names "d": target "toy" has no "d" fixture; available: a, agent, app, b, c, context, platform, request, screen, services, session'));
+    // A fixture that names itself extends the one before it, and here there is none: an engine member of its name, or none, the attempt decides.
+    expect(planAttempt(toyTarget(), testNaming(chain, ['d']), []).deferred).toEqual([expect.objectContaining({ name: 'd', what: 'fixture "d"' })]);
     // Found where the fixtures are declared too, before any target is known.
     expect(() => checkDeclaredFixtures(chain, chain)).toThrow(planError('cycle: "a" -> "b" -> "c" -> "a"'));
     // A cycle nothing names is not this test's.
     expect(plannedNames(planAttempt(toyTarget(), testNaming([...chain, logged([], 'e', 'E', { layer: 1 })], ['e']), []))).toEqual(['e']);
   });
 
-  it('refuses a name the target has no fixture for, with the nearest name or the e2e way', () => {
-    const chain = [logged([], 'workspace', 'W')];
-    expect(() => planAttempt(toyTarget(), testNaming(chain, ['workspce']), [])).toThrow(
-      planError('test "suite > case" names "workspce": target "toy" has no "workspce" fixture; available: agent, app, context, platform, request, screen, services, session, workspace (engine toy adds its members to context, not fixtures); did you mean "workspace"?'),
+  it('refuses a name a suite hook or worker fixture reads that no fixture has, with the nearest name or the e2e way', () => {
+    const chain = [logged([], 'workspace', 'W', { scope: 'worker' })];
+    expect(() => planSuiteHook(toyTarget(), suiteHook(chain, ['workspce']))).toThrow(
+      planError('beforeAll hook names "workspce": target "toy" has no "workspce" fixture; available: agent, app, context, platform, request, screen, services, session, workspace; did you mean "workspace"?; if the engine adds it to context, it is a test fixture'),
     );
-    expect(() => planAttempt(toyTarget(), testNaming(chain, ['page']), [])).toThrow(planError('there is no Playwright page: open the app with app.open()'));
-    expect(() => planAttempt(toyTarget(), testNaming([], []), [hookNaming('beforeEach', chain, ['workspace'])])).toThrow(planError('beforeEach hook names "workspace": target "toy" has no "workspace" fixture'));
-    expect(() => planAttempt(toyTarget(), testNaming([logged([], 'a', 'A', { uses: ['nope'] })], ['a']), [])).toThrow(planError('fixture "a" names "nope": target "toy" has no "nope" fixture'));
+    expect(() => planSuiteHook(toyTarget(), suiteHook(chain, ['page']))).toThrow(planError('there is no Playwright page: open the app with app.open()'));
+    expect(() => planSuiteHook(toyTarget(), suiteHook([logged([], 'a', 'A', { scope: 'worker', uses: ['nope'] })], ['a']))).toThrow(planError('worker fixture "a" names "nope": target "toy" has no "nope" fixture'));
+  });
+
+  it('leaves a name test code reads that no fixture here has to the attempt: an engine member it holds, else refused before any setup', async () => {
+    const log: string[] = [];
+    const chain = [logged(log, 'workspace', 'W'), logged(log, 'a', 'A', { uses: ['gadget'] })];
+    const hooks = { beforeEach: [hookNaming('beforeEach', chain, ['gadget'])], afterEach: [] };
+    const typo = testNaming(chain, ['workspce', 'a']);
+    const core = ['agent', 'app', 'context', 'platform', 'request', 'screen', 'services', 'session'];
+    expect(planAttempt(toyTarget(), typo, hooks.beforeEach).deferred).toEqual([
+      { name: 'gadget', what: 'beforeEach hook', available: [...core, 'a', 'workspace'].toSorted() },
+      { name: 'workspce', what: 'test "suite > case"', available: [...core, 'a', 'workspace'].toSorted() },
+      { name: 'gadget', what: 'fixture "a"', available: [...core, 'workspace'].toSorted() },
+    ]);
+    const gadget = { poke: () => 'poked' };
+    // Stands in for the attempt's fixtures: the engine's members beside the core ones.
+    const builtIns = { platform: 'toy', gadget };
+    const open = (test: ReturnType<typeof testNaming>) =>
+      planAttemptFixtures(toyTarget(), test as unknown as RegisteredTest, hooks).open({ builtIns, engineMembers: () => ({ gadget }), pool: new WorkerFixturePool(toyTarget()), signal: new AbortController().signal });
+    expect(() => open(typo)).toThrow(
+      expect.objectContaining({
+        code: 'UNSUPPORTED_CAPABILITY',
+        message: 'test "suite > case" names "workspce": target "toy" has no "workspce" fixture; available: a, agent, app, context, gadget, platform, request, screen, services, session, workspace; did you mean "workspace"?',
+      }),
+    );
+    expect(log).toEqual([]);
+    const named = testNaming(chain, ['gadget', 'a']);
+    await open(named).run(() => undefined, new AbortController().signal);
+    expect(log).toEqual(['setup:a']);
+    expect(received.get(named.fn)).toEqual({ gadget, a: 'A' });
   });
 
   it('refuses a fixture that names one a later extend() declares', () => {
@@ -269,7 +297,7 @@ describe('planning', () => {
   });
 
   it('carries where the offending code was declared', () => {
-    const chain = [logged([], 'a', 'A', { uses: ['nope'] })];
+    const chain = [logged([], 'a', 'A', { scope: 'worker', uses: ['nope'] })];
     const declaredAt = (plan: () => unknown): unknown => {
       try {
         plan();
@@ -279,7 +307,6 @@ describe('planning', () => {
       return undefined;
     };
     expect(declaredAt(() => planAttempt(toyTarget(), testNaming(chain, ['a']), []))).toEqual({ file: '/repo/tests/support.ts', line: 7, column: 1 });
-    expect(declaredAt(() => planAttempt(toyTarget(), testNaming(chain, ['nope']), []))).toEqual({ file: '/repo/tests/a.e2e.ts', line: 3, column: 1 });
     expect(declaredAt(() => planSuiteHook(toyTarget(), suiteHook(chain, ['app'])))).toEqual({ file: '/repo/tests/a.e2e.ts', line: 9, column: 1 });
   });
 });
@@ -429,13 +456,15 @@ describe('fixtures that extend a built-in', () => {
     expect(planAttempt(toyTarget(), testNaming(eager, []), []).order.map((planned) => planned.definition)).toEqual(eager);
   });
 
-  it('refuses an override of a built-in no target has, where it is declared and where code names it', () => {
-    const chain = [wrapping([], 'device', 'override')];
+  it('extends an engine member, which the attempt holds under its own name, and hands the override to everyone', async () => {
+    const log: string[] = [];
+    const chain = [wrapping(log, 'device', 'override')];
     expect(planAttempt(toyTarget(), testNaming(chain, ['app']), []).order).toEqual([]);
-    expect(() => checkDeclaredFixtures(chain, chain)).toThrow(planError('fixture "device" names "device": no fixture is called "device"'));
-    expect(() => planAttempt(toyTarget(), testNaming(chain, ['device']), [])).toThrow(
-      planError('fixture "device" names "device": target "toy" has no "device" fixture; available: agent, app, context, platform, request, screen, services, session (engine toy adds its members to context, not fixtures)'),
-    );
+    expect(() => checkDeclaredFixtures(chain, chain)).not.toThrow();
+    expect(planAttempt(toyTarget(), testNaming(chain, ['device']), []).deferred).toEqual([expect.objectContaining({ name: 'device', what: 'fixture "device"' })]);
+    const bound = attempt(chain, ['device'], { builtIns: { platform: 'toy', device: 'engine device' } });
+    await bound.setUp();
+    expect(await bound.body()).toEqual({ device: { wraps: 'engine device', by: 'override' } });
   });
 });
 

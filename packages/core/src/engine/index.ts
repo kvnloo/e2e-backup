@@ -777,7 +777,12 @@ export interface VideoLink {
 
 /** What `extend(handle, step, screen)` returns. */
 export interface EngineExtension<Context extends object = Record<string, unknown>> {
-  /** Members copied onto the test's `context`. A member may not shadow a core one. */
+  /**
+   * Members copied onto the test's `context`. Each is a test fixture of its
+   * name too, and on a `launch()` session, the same object: the deprecated
+   * alias of `context.<name>`. A member may not shadow a core one, nor take
+   * a core fixture's name (`INVALID_CONFIG`).
+   */
   readonly context?: Context;
   /**
    * Members copied onto each screen of the handle, built once per screen.

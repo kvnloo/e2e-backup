@@ -883,9 +883,11 @@ describe('test.extend', () => {
     // A fixture that names itself extends one of its name: a built-in, or one earlier in the chain.
     expect(() => test.extend({ app: needs('app') } as never)).not.toThrow();
     expect(() => test.extend({ a: fixture }).extend({ a: needs('a') } as never)).not.toThrow();
-    // No engine adds fixtures, so a name neither the chain nor the built-ins have fails where it is declared.
-    expect(() => test.extend({ a: needs('a') } as never)).toThrow(/no fixture is called "a"/);
-    expect(() => test.extend({ cache: [needs('device'), { scope: 'worker' }] } as never)).toThrow(/no fixture is called "device"/);
+    // A test fixture's name neither the chain nor the core built-ins have may be a member the engine adds to context: the attempt decides.
+    expect(() => test.extend({ a: needs('a') } as never)).not.toThrow();
+    expect(() => test.extend({ device: needs('device') } as never)).not.toThrow();
+    // A worker fixture sees none: an engine member is a test fixture.
+    expect(() => test.extend({ cache: [needs('device'), { scope: 'worker' }] } as never)).toThrow(/no fixture is called "device"; if the engine adds it to context, it is a test fixture/);
     const withPage = test.extend<{ page: string }>({ page: [fixture, { scope: 'test' }] });
     expect(() => withPage.extend({ cache: [needs('page'), { scope: 'worker' }] } as never)).toThrow(/worker fixture "cache" names "page", a test fixture/);
     // A plain function is a test fixture.

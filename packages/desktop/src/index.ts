@@ -15,7 +15,8 @@ export * from './engine-entry.ts';
 export { default } from './engine-entry.ts';
 
 /**
- * `test` typed with this engine's `context` and `screen`. The same runtime
+ * `test` typed with this engine's `context` and `screen`. `desktop` is a
+ * fixture too, the deprecated alias of `context.desktop`. The same runtime
  * `test` as `e2e`'s; only the fixture types differ.
  */
 export const test: TestAPI<Omit<TestFixtures, 'context'> & DesktopFixtures, WorkerFixtures> = runnerTest().extend<DesktopFixtures>();

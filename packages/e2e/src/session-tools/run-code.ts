@@ -2,7 +2,8 @@
  * The session's `run_code`: JavaScript run against the live app, in the
  * server's own Node process, on the objects a test body gets. `screen`,
  * `app`, `expect`, `credentials`, `secrets`, `services`, and `context` with
- * what the engine adds to it are the real ones, so a line waits,
+ * what the engine adds to it (each member under its own name too, the
+ * deprecated alias a test body still gets) are the real ones, so a line waits,
  * matches, and fails as it does in a test, and a line that passes here is
  * one a test can hold. `code-recorder.ts` stands between the code and those
  * objects only to write down the test line each call spells, for the result
@@ -100,8 +101,7 @@ export function runCodeApi(session: RunCodeSession): readonly string[] {
 function contextLine(session: RunCodeSession): string {
   let members: readonly string[] = [];
   try {
-    const context: unknown = session.attempt(undefined).fixtures.context;
-    if (typeof context === 'object' && context !== null) members = Object.keys(context).filter((name) => !CONTEXT_OWN.has(name));
+    members = contextMembers(session.attempt(undefined).fixtures.context);
   } catch {
     // Members that cannot be built now fail where the code first calls one, with their own error.
   }
@@ -110,6 +110,11 @@ function contextLine(session: RunCodeSession): string {
 
 /** What core puts on `context`, which the engine's members are listed apart from. */
 const CONTEXT_OWN: ReadonlySet<string> = new Set(['name', 'target', 'app', 'agent', 'screen', 'create', 'close', 'screens', 'waitForScreen']);
+
+/** The names of the members the engine adds to `context`: a test's whole context, or the members alone on a held test. */
+function contextMembers(context: unknown): readonly string[] {
+  return typeof context === 'object' && context !== null ? Object.keys(context).filter((name) => !CONTEXT_OWN.has(name)) : [];
+}
 
 const RUN_CODE_API: readonly string[] = [
   'These are the objects an e2e test body gets; there is no page.',
@@ -170,7 +175,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const stray: { readonly cause: unknown }[] = [];
   const soft = new SoftFailures();
   const plain = (value: unknown): unknown => redacted(value, redact, (item) => recorder.textOf(item));
-  const scope = { ...objects(options, attempt, args.timeout, recorder, soft), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
+  const own = { ...objects(options, attempt, args.timeout, recorder, soft), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
+  // In scope, but never named to the code: what it is told it has is `context`.
+  const aliases = memberAliases(own, attempt);
+  const scope = { ...aliases, ...own };
   // Aborted when the call ends the code itself, at its timeout or an error nothing caught; with the caller's cancel it is what ends the operation the code is in the middle of.
   const stop = new AbortController();
   const cut = signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]);
@@ -184,7 +192,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   // The limit holds for the lines the code left running too, which the call waits for after the code returned.
   const deadline = setTimeout(() => stop.abort(), PROGRAM_TIMEOUT_MS);
   try {
-    const body = compile(args.code, Object.keys(scope));
+    const body = compile(args.code, Object.keys(own), Object.keys(aliases));
     const call = asRunCodeCall(
       (cause) => {
         stray.push({ cause });
@@ -217,7 +225,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const softFailure = soft.close();
   // What the code threw first; then a failure it never waited on, which reached nothing in it.
   const failure = thrown ?? lost ?? stray[0] ?? (softFailure === undefined ? undefined : { cause: softFailure });
-  const ended: Ended = { value: failure === undefined ? plain(value) : undefined, error: failure === undefined ? undefined : describe(failure.cause, Object.keys(scope)), logs, notes };
+  const ended: Ended = { value: failure === undefined ? plain(value) : undefined, error: failure === undefined ? undefined : describe(failure.cause, Object.keys(own)), logs, notes };
   const { outcomes } = recorder;
   if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR');
   options.record?.(outcomes.flatMap((outcome) => ('error' in outcome || outcome.read ? [] : [outcome.source])));
@@ -232,7 +240,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
 
 /**
  * The objects the code has in scope, each wrapped so its calls are recorded:
- * the attempt's `app`, `services`, and engine fixtures, a `screen` wired
+ * the attempt's `app`, `services`, and `context`, a `screen` wired
  * like the attempt's, with lines that wait `timeout` by default, and
  * `expect`, `credentials`, and `secrets` as a test imports them.
  */
@@ -284,6 +292,20 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
       return [name, value];
     }),
   );
+}
+
+/**
+ * Each member the engine adds to `context` under its own name, the deprecated
+ * alias a test body still gets, for code written that way. Read through the
+ * code's wrapped `context` (`objects`), so `browser` is `context.browser`,
+ * the same wrapper, and its lines spell `context.browser`. A name the scope
+ * holds already keeps its own.
+ */
+function memberAliases(scope: Readonly<Record<string, unknown>>, attempt: RunCodeAttempt): Record<string, unknown> {
+  const context = scope['context'];
+  if (typeof context !== 'object' || context === null) return {};
+  const names = contextMembers(attempt.fixtures.context).filter((name) => !Object.hasOwn(scope, name));
+  return Object.fromEntries(names.map((name) => [name, Reflect.get(context, name)]));
 }
 
 /** How `EngineExtension.screen` sees the code's screen: the first one, as it sees a test's `screen`. */
@@ -349,17 +371,24 @@ const AsyncFunction = (async () => undefined).constructor as new (...parameters:
 /** The lines ahead of the code in the function it is compiled into: the two the constructor writes, and the one below. */
 const HEAD_LINES = 3;
 
-/** The code as an async function of its scope. Strict, so an assignment to a name it never declared throws and leaves nothing on the server's globals. */
-function compile(code: string, names: readonly string[]): (scope: Record<string, unknown>) => Promise<unknown> {
-  const head = `'use strict'; const { ${names.join(', ')} } = __scope;`;
+/**
+ * The code as an async function of its scope. Strict, so an assignment to a
+ * name it never declared throws and leaves nothing on the server's globals.
+ * `names` are declared where the code runs; `outer` (the engine members'
+ * deprecated aliases) a block outside it, so the code may declare one, as
+ * `const { browser } = context`, without a clash.
+ */
+function compile(code: string, names: readonly string[], outer: readonly string[] = []): (scope: Record<string, unknown>) => Promise<unknown> {
+  const head = `'use strict';${outer.length === 0 ? '' : ` const { ${outer.join(', ')} } = __scope;`} { const { ${names.join(', ')} } = __scope;`;
+  const body = `${head}\n${code}\n}`;
   try {
-    return new AsyncFunction('__scope', `${head}\n${code}`);
+    return new AsyncFunction('__scope', body);
   } catch (cause) {
     if (!(cause instanceof SyntaxError)) throw cause;
     // The scope's names are declared where the code runs, so the code cannot declare one again.
     const declared = /^Identifier '(.+)' has already been declared$/.exec(cause.message)?.[1];
     const hint = declared !== undefined && names.includes(declared) ? `; ${declared} is in scope already, so pick another name` : '';
-    throw new TestError('INVALID_ARGUMENT', `run_code: the code does not parse${syntaxLine(`async (__scope) => { ${head}\n${code}\n}`)}: ${cause.message}${hint}`);
+    throw new TestError('INVALID_ARGUMENT', `run_code: the code does not parse${syntaxLine(`async (__scope) => { ${body}\n}`)}: ${cause.message}${hint}`);
   }
 }
 

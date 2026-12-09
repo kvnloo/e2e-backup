@@ -231,4 +231,9 @@ export type ElectronContext = WindowContext<ElectronScreen> & ElectronContextMem
 export interface ElectronFixtures {
   readonly context: ElectronContext;
   readonly screen: ElectronScreen;
+  /**
+   * The app itself, the same object as `context.electron`.
+   * @deprecated Use `context.electron`.
+   */
+  readonly electron: Electron;
 }

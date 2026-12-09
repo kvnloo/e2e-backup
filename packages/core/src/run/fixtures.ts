@@ -137,6 +137,12 @@ export interface AttemptFixtures {
   readonly fixtures: TestFixtures & { readonly session: SetupSession };
   /** The runtime behind `fixtures.agent`, for a host that opens steps itself (`e2e mcp`). */
   readonly agentRuntime: AgentContext;
+  /**
+   * What the engine adds to `context` (`EngineExtension.context`), built on
+   * first read. Each member is a fixture of its own name too, the one
+   * `context` holds, for a `launch()` session to hold beside it.
+   */
+  readonly engineMembers: () => Readonly<Record<string, unknown>>;
 }
 
 /** What a screen over one engine session is wired to. */
@@ -246,7 +252,8 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
   });
   const { engine } = screenContext;
   /** What the engine adds over the session (`Engine.extend`), built on first read, with its steps in this attempt. */
-  const extension = lazily(() => environment.session.extend(engineStepFactory(environment, engine), createScreen(screenContext)));
+  const extension = lazily(() => checkedExtension(environment.session.extend(engineStepFactory(environment, engine), createScreen(screenContext)), environment.target.engine.name));
+  const engineMembers = (): Readonly<Record<string, unknown>> => extension()?.context ?? {};
 
   /**
    * The agents this attempt can run with, resolved once each: the test's pin
@@ -335,7 +342,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
     Object.defineProperty(fixtures, name, { enumerable: true, get: lazily(create) });
   }
 
-  return { fixtures: gateUnknownFixtures(fixtures, environment), agentRuntime };
+  return { fixtures: withEngineMembers(fixtures, environment, engineMembers), agentRuntime, engineMembers };
 }
 
 /** How long a core fixture lives: one test attempt or the worker. */
@@ -436,8 +443,10 @@ type CoreFixture<Value> = {
 /**
  * The fixtures every attempt has, whatever its engine: each one's name, its
  * scope, and how it is built. `createFixtures` builds them through this
- * table; everything else reads it through `builtInFixtures`. An engine adds
- * no fixture: what it adds is on `context` and each screen (`Engine.extend`).
+ * table; everything else reads it through `builtInFixtures`. What an engine
+ * adds is on `context` and each screen (`Engine.extend`), and each `context`
+ * member is a test fixture of its name too (`withEngineMembers`), which only
+ * the attempt knows.
  */
 export const CORE_FIXTURES: { readonly [Name in keyof CoreFixtureValues]: CoreFixture<CoreFixtureValues[Name]> } = {
   agent: {
@@ -581,26 +590,47 @@ const FOREIGN_FIXTURE_HINTS: Readonly<Record<string, string>> = {
 function unknownFixtureMessage(target: BuiltInTarget, property: string, available: readonly string[]): string {
   const foreign = FOREIGN_FIXTURE_HINTS[property];
   const hint = foreign === undefined ? didYouMean(property, available) : `; ${foreign}`;
-  return `target "${target.name}" has no "${property}" fixture; available: ${available.join(', ')} (engine ${target.engine.name} adds its members to context, not fixtures)${hint}`;
+  return `target "${target.name}" has no "${property}" fixture; available: ${available.join(', ')}${hint}`;
 }
 
 /**
- * Reaching for a fixture that isn't on any target in the config fails at the
- * first touch with the earliest honest error: the engine's name and what it
- * does declare, instead of a TypeError three lines later.
+ * The attempt's fixtures with each member the engine adds to `context` beside
+ * them under its own name: `browser` is `context.browser`, the same object.
+ * A deprecated alias of the `context` member, kept so tests written before
+ * members moved to `context` still run. Reaching for any other fixture fails
+ * at the first touch with the earliest honest error, what the target does
+ * have, instead of a TypeError three lines later.
  */
-function gateUnknownFixtures<T extends object>(fixtures: T, environment: AttemptEnvironment): T {
+function withEngineMembers<T extends CoreFixtureValues>(fixtures: T, environment: AttemptEnvironment, members: () => Readonly<Record<string, unknown>>): T {
   return new Proxy(fixtures, {
     get(target, property, receiver) {
       if (typeof property !== 'string' || property in target || PROBED_KEYS.has(property)) {
         return Reflect.get(target, property, receiver) as unknown;
       }
+      const own = members();
+      if (Object.hasOwn(own, property)) return Reflect.get(target.context, property) as unknown;
       throw new ConfigurationError(
         'UNSUPPORTED_CAPABILITY',
-        unknownFixtureMessage(environment.target, property, Object.keys(target).toSorted()),
+        unknownFixtureMessage(environment.target, property, [...Object.keys(target), ...Object.keys(own)].toSorted()),
       );
     },
+    has(target, property) {
+      return Reflect.has(target, property) || (typeof property === 'string' && Object.hasOwn(members(), property));
+    },
   });
+}
+
+/**
+ * `extension` with none of its `context` members named after a core fixture,
+ * since each is a fixture of its own name too (`withEngineMembers`).
+ */
+function checkedExtension(extension: EngineExtension | undefined, engineName: string): EngineExtension | undefined {
+  for (const name of Object.keys(extension?.context ?? {})) {
+    if (coreFixture(name) !== undefined) {
+      throw new ConfigurationError('INVALID_CONFIG', `engine ${engineName}: the context member "${name}" would replace the core fixture of that name; rename it`);
+    }
+  }
+  return extension;
 }
 
 /** What an engine's context members are built from: the session, and the step recorder and budget their calls run under. */
@@ -628,7 +658,7 @@ export function createEngineMembers(environment: EngineMemberEnvironment): Reado
     redaction: ledger,
     appOrigin: target.app.base?.origin,
   });
-  return environment.session.extend(engineStepFactory(environment, screenContext.engine), createScreen(screenContext))?.context ?? {};
+  return checkedExtension(environment.session.extend(engineStepFactory(environment, screenContext.engine), createScreen(screenContext)), target.engine.name)?.context ?? {};
 }
 
 /**

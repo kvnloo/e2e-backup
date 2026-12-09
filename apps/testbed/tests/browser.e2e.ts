@@ -22,6 +22,12 @@ test.describe('context.browser', { platforms: ['web'], tags: ['browser'] }, () =
     await expect(browser).toHaveURL(/about$/);
   });
 
+  test('the deprecated browser fixture is context.browser', async ({ browser, context }) => {
+    expect(browser === context.browser).toBe(true);
+    await browser.goto('/about');
+    await expect(context.browser).toHaveURL('/about');
+  });
+
   test('a negated matcher passes on the first read that sees the negation', async ({ screen, context: { browser } }) => {
     // Each save hides the banner and renames the page for 900 ms, then puts both back.
     await browser.goto(

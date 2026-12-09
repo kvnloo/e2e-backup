@@ -497,8 +497,8 @@ export const test = base.extend<{ workspace: string }>({
     expect(collectionError({ 'tests/a.e2e.ts': `${header}test.describe('group', () => {\n  test.afterEach(async ({ workspace, ...rest }) => void [workspace, rest]);\n  test('one', () => {});\n});\n` })).toMatch(
       /^tests\/a\.e2e\.ts:4: afterEach hook takes the rest property "\.\.\.rest"/,
     );
-    expect(collectionError({ 'tests/a.e2e.ts': `${header}test('one', () => {});\n\ntest('typo', async ({ workspce }) => void workspce);\n` })).toMatch(
-      /^tests\/a\.e2e\.ts:5: test "typo" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, platform, request, screen, services, session, workspace \(engine fake adds its members to context, not fixtures\); did you mean "workspace"\?$/,
+    expect(collectionError({ 'tests/a.e2e.ts': `${header}test('one', () => {});\n\ntest.afterAll(({ workspce }) => void workspce);\n` })).toMatch(
+      /^tests\/a\.e2e\.ts:5: afterAll hook names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, platform, request, screen, services, session, workspace; did you mean "workspace"\?; if the engine adds it to context, it is a test fixture/,
     );
     expect(collectionError({ 'tests/a.e2e.ts': `${header}test.beforeAll(({ platform }) => void platform);\n\ntest.beforeAll(({ app }) => void app);\ntest('one', () => {});\n` })).toMatch(
       /^tests\/a\.e2e\.ts:5: beforeAll hook names "app", a test fixture on target "fake"/,
@@ -508,9 +508,9 @@ export const test = base.extend<{ workspace: string }>({
     expect(collectionError({ 'tests/cyclic.ts': cyclic, 'tests/a.e2e.ts': `import { test } from './cyclic.ts';\ntest('one', () => {});\n` })).toMatch(
       /^tests\/cyclic\.ts:3: fixtures depend on each other in a cycle: "a" -> "b" -> "a"/,
     );
-    const late = `import { test as base } from 'e2e';\n\nexport const test = base\n  .extend({\n    early: async ({ platform, nope }, use) => use(String(platform) + String(nope)),\n  });\n`;
+    const late = `import { test as base } from 'e2e';\n\nexport const test = base\n  .extend({\n    early: [async ({ platform, nope }, use) => use(String(platform) + String(nope)), { scope: 'worker' }],\n  });\n`;
     expect(collectionError({ 'tests/late.ts': late, 'tests/a.e2e.ts': `import { test } from './late.ts';\ntest('unused is fine', () => {});\ntest('one', ({ early }) => void early);\n` })).toMatch(
-      /^tests\/late\.ts:\d: fixture "early" names "nope": no fixture is called "nope"/,
+      /^tests\/late\.ts:\d: worker fixture "early" names "nope": no fixture is called "nope"/,
     );
   });
 });

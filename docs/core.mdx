@@ -58,7 +58,8 @@ the full `e2e` package.
 
 `launch` prepares an engine and returns a host. A session is one isolated
 browser context on that host, and it holds the built-in fixtures `screen`,
-`app`, and `platform`, and the one the engine contributes, here `browser`.
+`app`, `platform`, and `context`, with what the engine adds on `context`, here
+`context.browser`.
 
 ```ts title="prices.ts"
 import { launch } from '@e2e-dev/core';

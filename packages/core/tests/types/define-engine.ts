@@ -66,6 +66,10 @@ export async function launched(): Promise<void> {
   assertType<Equal<ReturnType<typeof session.context.pageName>, string>>();
   // @ts-expect-error: the engine adds no such member
   session.context.missing();
+  // Each member is on the session too, the deprecated alias of the context's.
+  assertType<Equal<typeof session.pageName, typeof session.context.pageName>>();
+  // @ts-expect-error: the engine adds no such member, on the session either
+  session.missing();
 }
 
 defineEngine({

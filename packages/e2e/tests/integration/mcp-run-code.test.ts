@@ -248,6 +248,17 @@ return (await context.browser.reload()) === undefined;`);
     expect(drafted.text).toContain('async ({ app, screen, context }) => { ... }');
   });
 
+  it('gives the code each context member under its own name too, the same object, written down as the context member', async () => {
+    const result = await runCode('const same = browser === context.browser;\nawait browser.reload();\nreturn same;');
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toMatch(/^Returned: true\n/);
+    expect(result.text).toContain('await context.browser.reload();\n');
+    expect(result.text).not.toMatch(/^(?:\d+\. )?await browser\./m);
+    // The code may still declare the name for itself, as a test body destructures context.
+    const declared = await runCode('const { browser } = context;\nreturn typeof browser.reload;');
+    expect(declared.text).toMatch(/^Returned: "function"\n/);
+  });
+
   it('drafts a page script that may change the page', async () => {
     const titled = await runCode("return await context.browser.evaluate(() => { document.title = 'Changed'; return document.title; });");
     expect(titled.text).toMatch(/^Returned: "Changed"\n/);

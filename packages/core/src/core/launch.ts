@@ -113,8 +113,17 @@ export interface NewSessionOptions {
 /**
  * One isolated session: a browser context, or the app on a device. Holds
  * `screen`, `app`, `platform`, and `context` with what the engine adds to it.
+ * Each of those members is on the session too, the same object:
+ * `session.browser` is `session.context.browser`, a deprecated alias kept
+ * for programs written before members moved to `context`.
  */
-export type Session<Members extends object = {}> = CoreFixtures<Members> & SessionControls;
+export type Session<Members extends object = {}> = CoreFixtures<Members> & SessionMembers<Members> & SessionControls;
+
+/**
+ * What the engine adds to `context`, on the session itself: deprecated
+ * aliases of `session.context`'s members. Use `session.context.<name>`.
+ */
+export type SessionMembers<Members extends object> = Readonly<Omit<Members, keyof CoreFixtures | keyof SessionControls>>;
 
 /** The methods every session has beside its fixtures. */
 export interface SessionControls extends AsyncDisposable {
@@ -331,7 +340,15 @@ async function launchHost<Members extends object>(engine: EngineHandle<EngineDis
       environment: () => ({ contextOwner: { kind: 'session' } }),
     });
     failures.watch(attempt.steps);
-    const session = coreSession<Members>(attempt, config, identity, target, failures, guest, timeout, () => {
+    // The engine's `context` members are on the session too, so they are built now: a failure there ends the session it would have opened.
+    let members: readonly string[];
+    try {
+      members = Object.keys(attempt.engineMembers());
+    } catch (cause) {
+      await attempt.close();
+      throw cause;
+    }
+    const session = coreSession<Members>(attempt, config, identity, target, members, failures, guest, timeout, () => {
       if (closeOpen === session.close) closeOpen = undefined;
     });
     closeOpen = session.close;
@@ -370,6 +387,7 @@ function coreSession<Members extends object>(
   config: ResolvedConfig,
   identity: StateIdentity,
   target: ResolvedTarget,
+  members: readonly string[],
   failures: FailureWatch,
   guest: SessionGuest,
   timeout: number | undefined,
@@ -413,6 +431,10 @@ function coreSession<Members extends object>(
     Object.defineProperty(session, name, { enumerable: true, get: () => Reflect.get(fixtures, name) as unknown });
   }
   Object.defineProperties(session, Object.getOwnPropertyDescriptors(controls));
+  // Each the one `context` holds. Core refused a member named after a core fixture; one named after a control stays on `context` only.
+  for (const name of members) {
+    if (!Object.hasOwn(session, name)) Object.defineProperty(session, name, { enumerable: true, get: () => Reflect.get(fixtures, name) as unknown });
+  }
   Object.freeze(session);
   registerSession(session, {
     attempt, config, target, closers,

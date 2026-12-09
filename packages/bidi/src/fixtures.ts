@@ -22,6 +22,11 @@ export interface BidiFixtures {
   readonly app: BidiApp;
   readonly context: BidiContext;
   readonly screen: BidiScreen;
+  /**
+   * The browser this context drives, the same object as `context.browser`.
+   * @deprecated Use `context.browser`.
+   */
+  readonly browser: BidiBrowser;
 }
 
 /** What a bidi target adds to each screen: `url`, `goto`, and `evaluate` as `context.browser` has them, and selector queries. */

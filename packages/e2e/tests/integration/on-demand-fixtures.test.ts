@@ -302,19 +302,9 @@ export const test = base.extend<{ gadget: unknown; workspace: string }, { databa
       'test "signs in as Ada" must destructure parameter 2, where it takes the fixtures, as in ({ app, screen }) => {}; it takes "fixtures". e2e sets up only the fixtures a function names there',
     ],
     [
-      'a test.for body that names a fixture the target does not have',
-      `${IMPORT}test.for([[1, 2]])('pair %#', async ([a, b], { workspce }: { workspce: unknown }) => void [a, b, workspce]);\n`,
-      'test "pair 0" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, database, platform, request, screen, services, session, workspace (engine fake adds its members to context, not fixtures); did you mean "workspace"?',
-    ],
-    [
-      'an unknown fixture name',
-      `${IMPORT}test('typo', async ({ workspce }: { workspce: unknown }) => void workspce);\n`,
-      'test "typo" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, database, platform, request, screen, services, session, workspace (engine fake adds its members to context, not fixtures); did you mean "workspace"?',
-    ],
-    [
-      "another runner's fixture",
-      `${IMPORT}test.afterEach(async ({ page }: { page: unknown }) => void page);\ntest('ported', () => {});\n`,
-      'afterEach hook names "page": target "fake" has no "page" fixture; available: agent, app, context, database, platform, request, screen, services, session, workspace (engine fake adds its members to context, not fixtures); there is no Playwright page: open the app with app.open() and find elements through screen; what only a browser does is on context, as the engine adds it',
+      'a suite hook that names a fixture no target has',
+      `${IMPORT}test.beforeAll(async ({ databse }: { databse: unknown }) => void databse);\ntest('one', () => {});\n`,
+      'beforeAll hook names "databse": target "fake" has no "databse" fixture; available: agent, app, context, database, platform, request, screen, services, session, workspace; did you mean "database"?; if the engine adds it to context, it is a test fixture: beforeAll, afterAll, and worker fixtures see worker fixtures only, since a test fixture is set up for one test. Use it in beforeEach, or save the state it builds with test.setup()',
     ],
     [
       'a suite hook that names a test fixture',
@@ -334,6 +324,29 @@ export const test = base.extend<{ gadget: unknown; workspace: string }, { databa
     expect(events).toEqual([]);
     expect(results).toEqual([]);
     expect(exitCode).toBe(2);
+  }, 120_000);
+
+  // Only the engine knows what it adds to context, a fixture of its name too, so test code's other names are checked as the attempt starts.
+  it.each([
+    [
+      'a test.for body that names a fixture the target does not have',
+      `${IMPORT}test.for([[1, 2]])('pair %#', async ([a, b], { workspce }: { workspce: unknown }) => void [a, b, workspce]);\n`,
+      'test "pair 0" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace; did you mean "workspace"?',
+    ],
+    [
+      'an unknown fixture name',
+      `${IMPORT}test('typo', async ({ workspce }: { workspce: unknown }) => void workspce);\n`,
+      'test "typo" names "workspce": target "fake" has no "workspce" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace; did you mean "workspace"?',
+    ],
+    [
+      "another runner's fixture",
+      `${IMPORT}test.afterEach(async ({ page }: { page: unknown }) => void page);\ntest('ported', () => {});\n`,
+      'afterEach hook names "page": target "fake" has no "page" fixture; available: agent, app, context, database, gadget, platform, request, screen, services, session, workspace; there is no Playwright page: open the app with app.open() and find elements through screen; what only a browser does is on context, as the engine adds it',
+    ],
+  ])('%s fails the test before any fixture is set up', async (_, source, message) => {
+    const { errors, results } = await collect({ 'tests/a.e2e.ts': source });
+    expect(errors).toEqual([]);
+    expect(results.map((result) => result.attempts[0]?.error)).toEqual([expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY', message })]);
   }, 120_000);
 
   it('a fixture function, a cycle, and a worker fixture that names a test fixture, at the extend() call in the module that declares them', async () => {

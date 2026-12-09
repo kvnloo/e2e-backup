@@ -1034,8 +1034,10 @@ on every engine. What an engine adds goes on `context` and `screen`:
 | [`session`](#test-setup) | `SetupSession` | test |
 
 From `e2e` 0.27.0, `browser`, `device`, `desktop`, and `electron` are members
-of `context` instead of fixtures of their own, and `app` and `screen` are test
-fixtures on mobile too.
+of `context`, and `app` and `screen` are test fixtures on mobile too. Each
+member is still a test fixture of its name, deprecated: `async ({ browser })`
+gets `context.browser`, the same object. A `test.extend()` override of one
+replaces the fixture, not the `context` member.
 
 The scope decides which code can use a built-in fixture:
 
@@ -1058,7 +1060,8 @@ destructuring their first parameter: `async ({ app, screen }) => {}`. A
 
 | Throws | When |
 | --- | --- |
-| `COLLECTION_ERROR` | A test that runs on a target, or one of its hooks, names a fixture that isn't on any target in the config. No test runs. |
+| `COLLECTION_ERROR` | A `beforeAll` or `afterAll` hook, or a worker fixture, names a fixture that isn't on any target in the config. No test runs. |
+| `UNSUPPORTED_CAPABILITY` | A test body, a `beforeEach` or `afterEach` hook, or a test fixture names a fixture that is neither a built-in, nor one of [your own](#your-own-fixtures), nor a `context` member of the target's engine. Only the engine knows its members, so this fails the test when its attempt starts, before any fixture is set up. |
 | `COLLECTION_ERROR` | A test body, a hook, or a fixture function takes the whole object (`async (fixtures) => {}`), a rest property (`{ app, ...rest }`), or a computed property, or is a bound function (`fn.bind()`), whose parameters cannot be read. |
 
 <Note>
@@ -1277,7 +1280,9 @@ test('signs out', async ({ app, platform, context }) => {
 - The fixtures are typed as a union with one member per target, told apart
   by `platform`. Each member has the `context` and `screen` of the target's
   engine. A `context` member that only other targets have is typed as
-  `undefined`.
+  `undefined`. The deprecated fixture of a member, such as `device`, is typed
+  on its engine's targets only, and reading it on another target fails with
+  `UNSUPPORTED_CAPABILITY`: read `context.device` instead.
 - If a target's platform type is `string`, for example when the engine
   factory types it as `string`, a `platform` check does not narrow
   fixtures. Check the member instead (`context.device !== undefined`).

@@ -15,7 +15,8 @@ export { default } from './engine-entry.ts';
 
 /**
  * `test` typed with this engine's `app`, and its `context` (with
- * `context.browser`) and `screen`, whose screens are tabs. The same runtime
+ * `context.browser`) and `screen`, whose screens are tabs. `browser` is a
+ * fixture too, the deprecated alias of `context.browser`. The same runtime
  * `test` as `e2e`'s; only the fixture types differ.
  */
 export const test = runnerTest().extend<WebFixtures>();

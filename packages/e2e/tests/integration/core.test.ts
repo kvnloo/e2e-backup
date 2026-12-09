@@ -91,8 +91,11 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const first = await opened.newSession();
     await first.app.open('/');
     expect(await first.screen.getByTestId('sale-price').textContent()).toBe('39,000');
-    expect(Object.keys(first).toSorted()).toEqual(['app', 'close', 'context', 'platform', 'saveState', 'screen', 'setDefaultTimeout']);
-    expect((first.context as { gadget?: { describe(): string } }).gadget?.describe()).toBe('gadget on handle 0');
+    expect(Object.keys(first).toSorted()).toEqual(['app', 'close', 'context', 'gadget', 'platform', 'saveState', 'screen', 'setDefaultTimeout']);
+    const { gadget } = first.context as { gadget?: { describe(): string } };
+    expect(gadget?.describe()).toBe('gadget on handle 0');
+    // The engine's member is on the session too, the deprecated alias of the same object.
+    expect((first as { gadget?: unknown }).gadget).toBe(gadget);
     expect('agent' in first).toBe(false);
     await expect(opened.newSession()).rejects.toMatchObject({ code: 'WORKER_PROTOCOL' });
     await first.close();

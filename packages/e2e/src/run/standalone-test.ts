@@ -137,6 +137,7 @@ interface StandaloneTestEnvironment {
   /** The test's own budget, which only `fixtures` read; the session's tools have another. */
   readonly budget: AttemptBudget;
   readonly fixtures: AttemptFixtures['fixtures'];
+  readonly engineMembers: AttemptFixtures['engineMembers'];
   readonly artifacts: ArtifactSink;
   readonly cache: AgentCacheContext | undefined;
   /** The attempt's cancellation: the body's budget and every teardown hook's follow it. */
@@ -284,7 +285,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       const attemptFixtures = planAttemptFixtures(env.target, registered, {
         beforeEach: executor.realms.hooksFor(realm, registered, 'beforeEach'),
         afterEach: executor.realms.hooksFor(realm, registered, 'afterEach'),
-      }).open({ builtIns: env.fixtures, pool: executor.workerFixtures, signal: budget.signal });
+      }).open({ builtIns: env.fixtures, engineMembers: env.engineMembers, pool: executor.workerFixtures, signal: budget.signal });
       fixtures = attemptFixtures;
       const soft = new SoftFailures();
       const polls = new PollScope('the test body');

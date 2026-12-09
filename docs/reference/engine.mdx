@@ -2221,14 +2221,14 @@ export interface EngineExtension<Context extends object = Record<string, unknown
 
 | Member | Description |
 | --- | --- |
-| `context` | Members copied onto the test's `context`, such as `context.browser` or `context.device`. |
+| `context` | Members copied onto the test's `context`, such as `context.browser` or `context.device`. Each is a test fixture of its name too, and a property of a `launch()` session, the same object: the deprecated alias of `context.<name>`. |
 | [`screen`](#context-and-screen-members) | Members copied onto each screen of the handle. |
 | [`agentTools`](#agent-tools) | Platform-specific tools offered to the agent beside the built-in grammar. |
 
 | Throws | When |
 | --- | --- |
 | `ENGINE_FAILURE` | `extend` returns anything but an object, a `context` or `agentTools` that is not a plain object, or a `screen` that is not a function. |
-| `INVALID_CONFIG` | A member has the name of a core one, `screen` returns anything but an object, or an agent tool fails the checks a project tool gets. |
+| `INVALID_CONFIG` | A member has the name of a core one, a `context` member the name of a core fixture (`agent`, `app`, `screen`, `context`, `platform`, `request`, `services`, `session`), `screen` returns anything but an object, or an agent tool fails the checks a project tool gets. |
 
 Type the members with `defineEngine`'s `Context` parameter, so a config's
 tests and `launch` sessions read them; see

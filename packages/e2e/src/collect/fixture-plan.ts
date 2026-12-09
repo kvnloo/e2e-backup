@@ -1,9 +1,12 @@
 /**
  * Which fixtures a piece of test code needs, and in what order: the ones its
  * functions name, the ones those fixtures name in turn, and the `auto` ones.
- * Planning runs no fixture, so the rules it enforces (a name some target has,
- * a suite hook or worker fixture that reads worker fixtures only, no cycle)
- * fail at collection, and again in the worker before anything is set up.
+ * Planning runs no fixture, so the rules it enforces (a suite hook or worker
+ * fixture that reads worker fixtures only, a name it has, no cycle) fail at
+ * collection, and again in the worker before anything is set up. A test
+ * fixture's name no fixture here has may be a member the engine adds to
+ * `context`, which only the attempt knows: the plan defers it to the attempt
+ * (`FixturePlan.deferred`).
  */
 
 import { builtInFixtures, DECLARED_BUILT_INS, type BuiltInFixtures, type BuiltInTarget } from '@e2e-dev/core/lib/run/fixtures';
@@ -49,12 +52,22 @@ export interface FixturePlan {
   readonly order: readonly PlannedFixture[];
   /** What each function of the code receives, by the test or hook it was registered as. */
   readonly inputs: ReadonlyMap<FixtureUser, FixtureInputs>;
+  /**
+   * The built-ins named that no core fixture is: members the engine adds to
+   * `context`, which the attempt holds under their own names too, or names
+   * the attempt refuses. `what` is the code that names it, for the error.
+   */
+  readonly deferred: readonly DeferredFixture[];
+}
+
+/** A name the plan left to the attempt, the code that names it, and the fixtures that code sees beside what the engine adds. */
+export interface DeferredFixture {
+  readonly name: string;
+  readonly what: string;
+  readonly available: readonly string[];
 }
 
 const SCOPE_RULE = 'beforeAll, afterAll, and worker fixtures see worker fixtures only, since a test fixture is set up for one test. Use it in beforeEach, or save the state it builds with test.setup()';
-
-/** A scope the planner may not know yet: before a target is, a fixture that follows the engine is `unresolved`. */
-type PlannedScope = FixtureScope | 'unresolved';
 
 /**
  * Walks the fixtures a plan needs, each after the fixtures it names.
@@ -64,6 +77,8 @@ type PlannedScope = FixtureScope | 'unresolved';
 class Planner {
   /** Every fixture visited, with what each name its function reads resolved to. */
   readonly inputs = new Map<FixtureDefinition, FixtureInputs>();
+  /** The names left to the attempt, each once per code that names it. */
+  readonly deferred: DeferredFixture[] = [];
   private readonly state = new Map<FixtureDefinition, 'visiting' | 'done'>();
 
   constructor(
@@ -103,13 +118,18 @@ class Planner {
    * fixture reading it, which sees the fixtures of its own `test.extend()`
    * call and of the ones before it, and every fixture that extends a built-in.
    */
-  resolve(name: string, what: string, source: SourceLocation | undefined, scope: PlannedScope, from?: FixtureDefinition): FixtureDefinition | undefined {
+  resolve(name: string, what: string, source: SourceLocation | undefined, scope: FixtureScope, from?: FixtureDefinition): FixtureDefinition | undefined {
     const builtIn = this.builtIns.scope(name);
     const definition = this.declared(name, from);
     const visible = this.chain.filter((each) => from === undefined || each.layer <= from.layer);
     if (definition === undefined && builtIn === undefined) {
       const available = [...new Set([...this.builtIns.names, ...visible.filter((each) => each !== from).map((each) => each.name)])].toSorted();
-      throw new FixtureUseError(`${what} names "${name}": ${this.builtIns.missing(name, available)}`, source);
+      // Maybe a member the engine adds to `context`, a test fixture of its name too, known once the attempt runs.
+      if (scope === 'test') {
+        if (!this.deferred.some((each) => each.name === name && each.what === what)) this.deferred.push({ name, what, available });
+        return undefined;
+      }
+      throw new FixtureUseError(`${what} names "${name}": ${this.builtIns.missing(name, available)}; if the engine adds it to context, it is a test fixture: ${SCOPE_RULE}`, source);
     }
     if (definition !== undefined && builtIn === undefined && !visible.some((each) => each.name === name)) {
       throw new FixtureUseError(
@@ -206,7 +226,7 @@ function planFixtures(request: PlanRequest): FixturePlan {
     return planned;
   };
   for (const definition of chain) if (planner.inputs.has(definition)) place(definition);
-  return { order, inputs };
+  return { order, inputs, deferred: planner.deferred };
 }
 
 /**

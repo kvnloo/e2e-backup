@@ -145,7 +145,9 @@ export type PickEach<Worker, Names extends PropertyKey> = Worker extends unknown
 /**
  * Test or worker fixture types for each target in `Config`, the third type
  * argument of `test.extend`. Each union member is one target, its `context`
- * with the members that target's engine adds (`EngineExtension.context`).
+ * with the members that target's engine adds (`EngineExtension.context`),
+ * and each of those members a test fixture of its name too, the deprecated
+ * alias of `context.<name>`.
  *
  * `app`, `screen`, and `context` are test fixtures on every target.
  * `platform` is in both halves, so an intersection of members with
@@ -157,7 +159,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
   : Engine extends unknown
     ? { readonly platform: EnginePlatformOf<Engine> }
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
-      & (Half extends 'test' ? Pick<TestFixtures, 'app' | 'screen'> & { readonly context: TestFixtures['context'] & EngineContextOf<Engine> } : {})
+      & (Half extends 'test' ? Pick<TestFixtures, 'app' | 'screen'> & { readonly context: TestFixtures['context'] & EngineContextOf<Engine> } & EngineAliasesOf<Engine> : {})
     : never;
 
 /**
@@ -165,7 +167,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
  * this, a fixture typed on the base `test` would keep that type on every
  * target, whatever the target's engine adds.
  */
-export type ConfigBase<Base, Config> = {} extends Config ? Base : Omit<Base, 'app' | 'screen' | 'context' | 'services'>;
+export type ConfigBase<Base, Config> = {} extends Config ? Base : Omit<Base, 'app' | 'screen' | 'context' | 'services' | ConfigMemberNames<ConfigEngines<Config>>>;
 
 /** Mapped service values from `Config`, keyed by name. Empty when the config doesn't declare any services. */
 type ConfigServices<Config> = Config extends { readonly services?: infer Services } ? ServiceValues<NonNullable<Services>> : {};
@@ -225,6 +227,12 @@ type ConfigEngines<Config> = Config extends { readonly targets: readonly (infer 
 
 /** The members an engine adds to `context` (`EngineExtension.context`), from its handle's type. */
 type EngineContextOf<Engine> = Engine extends { readonly [engineExtension]?: infer Context } ? (unknown extends Context ? {} : NonNullable<Context>) : {};
+
+/** The members an engine adds to `context`, as top-level test fixtures: none takes a core fixture's name. */
+type EngineAliasesOf<Engine> = Readonly<Omit<EngineContextOf<Engine>, keyof TestFixtures | keyof WorkerFixtures>>;
+
+/** The names of the members any of `Engine` adds to `context`. */
+type ConfigMemberNames<Engine> = Engine extends unknown ? keyof EngineContextOf<Engine> : never;
 
 /** The platform label of an engine, from its handle's type. */
 type EnginePlatformOf<Engine> = Engine extends { readonly platform: infer Platform extends string } ? Platform : string;

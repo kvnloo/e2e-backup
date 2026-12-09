@@ -14,11 +14,13 @@ test('a window the app opens on its own is a screen, waited for by title or URL'
   void ((await context.screens())[0] satisfies ElectronScreen | undefined);
 });
 
-test('the app itself is `context.electron`, and no fixture of its own', async ({ context }) => {
+test('the app itself is `context.electron`', async ({ context }) => {
   void (context.electron satisfies Electron);
   void (context.electron.userDataDir satisfies string);
   void (context.electron.launch({ launchArguments: ['--lang=de'] }) satisfies Promise<void>);
 });
 
-// @ts-expect-error the `electron` fixture is gone: the app is `context.electron`
-test('no electron fixture', async ({ electron: removed }) => void removed);
+test('the electron fixture is context.electron, deprecated', async ({ electron: alias, context }) => {
+  void (alias satisfies Electron);
+  void (alias === context.electron);
+});

@@ -8,7 +8,7 @@
 '@e2e-dev/desktop': minor
 ---
 
-**Breaking:** What an engine adds to a test now lives on `context`. `browser`, `device`, `desktop`, and `electron` are no longer fixtures of their own: read them as `context.browser`, `context.device`, `context.desktop`, and `context.electron`. On web and bidi, `browser.locator()` and `browser.frameLocator()` move to the screen: `screen.locator()` and `screen.frameLocator()`, on the test's `screen` and on every tab's screen.
+**Breaking:** On web and bidi, `browser.locator()` and `browser.frameLocator()` move to the screen: `screen.locator()` and `screen.frameLocator()`, on the test's `screen` and on every tab's screen. What an engine adds to a test now lives on `context`: read it as `context.browser`, `context.device`, `context.desktop`, and `context.electron`. The `browser`, `device`, `desktop`, and `electron` fixtures still work as deprecated aliases of the same objects.
 
 ```ts
 // Before
@@ -26,7 +26,9 @@ test('exports a report', async ({ app, screen, context: { browser } }) => {
 });
 ```
 
-A `launch()` session from `@e2e-dev/core` follows: `session.context.desktop` instead of `session.desktop`. `run_code` in `e2e mcp` gets `context` instead of `browser`, `device`, `desktop`, or `electron`.
+A `launch()` session from `@e2e-dev/core` follows: `session.context.desktop`, with `session.desktop` kept as a deprecated alias. `run_code` in `e2e mcp` gets `context` beside the aliases, and the test lines it records use `context.browser`.
+
+A fixture name that no built-in or `test.extend()` fixture has is now checked when the test's attempt starts, not at collection: only the engine knows what it adds. A typo still fails the test before any fixture is set up. A member only another target's engine adds, such as `device` on a web target, fails with `UNSUPPORTED_CAPABILITY` instead of reading `undefined`; read `context.device`, which is `undefined` there.
 
 More changes for tests and configs:
 
@@ -48,5 +50,5 @@ For engine authors, the engine contract is now `spiVersion: 2`, a clean break wi
 - Every operation takes the handle first and an `EngineCall` (was `OperationContext`) last. `open()` gets `onEvent`, `onError`, `traced`, and the resolved `basicAuth`; `prepare`, `start`, and `doctor` get `onNotice`. `flush(handle, call)` waits for background handlers before the verdict, and `info(handle, call)` describes what the handle runs on.
 - `session` is flattened onto the engine: `navigate({ url })`, `back`, `resize`, `restart`, `reset`. Capability groups are `keyboard.{type, press, dismiss}`, `screens.{list, focus, close, open}` with `EngineScreen.focused`, `storage.{get, set}` with `EngineStorageData` (was `state.capture` and `state.restore`), and `artifacts.screenshot`, which returns PNG bytes.
 - `validate(app, { fileApp })` replaces `validateApp` and may return an `appIdentity`. Core now accepts a `file:` app for any engine, and an engine that can't read the runner's disk refuses it there; `fileApps` is gone. `secrets`, `resolveSecret`, `tapModifiers` (now `actions.modifiers`), `pointerActions` as a list (now `{ kinds }`), `viewportIntersection` (now `measureViewportIntersection`), `fullPageScreenshots`, `selectsDevice`, `grantsAllPermissions`, and `launchArgumentValues` are gone.
-- `extend(handle, step, screen)` replaces `fixtures` and `members`: it returns `context` and `screen` members and `agentTools`, builds recorded steps with `step`, and locators on the focused screen over `screen`. `expectable`, `customLocator`, and `scopeScreen` from `@e2e-dev/core/engine` build matchers and locators. A `LocatorExpression` takes an open `{ kind: 'custom', type, value, source?, scope? }` node in place of `selector` and `frame`.
+- `extend(handle, step, screen)` replaces `fixtures` and `members`: it returns `context` and `screen` members and `agentTools`, builds recorded steps with `step`, and locators on the focused screen over `screen`. Core also gives each `context` member to tests as a fixture of its name, and a member named after a core fixture is `INVALID_CONFIG`. `expectable`, `customLocator`, and `scopeScreen` from `@e2e-dev/core/engine` build matchers and locators. A `LocatorExpression` takes an open `{ kind: 'custom', type, value, source?, scope? }` node in place of `selector` and `frame`.
 - The harness calls an engine in its own process directly. The engine protocol carries contract 2 for an engine in another process, with `prepare`, `start`, and `open` results as opaque ids and bytes as padded base64; `artifacts/screenshot` answers `{ data, mediaType: 'image/png' }`. `extend` doesn't cross it. `loopbackTransport` remains for testing an engine server. When a client disconnects without `shutdown`, `serveEngine` aborts its signals and disposes every handle, worker, and `prepare` result still open within 30 seconds before it resolves; a dispose the client already started keeps its signal until then, and what an open still running returns later is disposed under 30 seconds of its own. `prepare` worker entries must be JSON values, in `launch()` as in `e2e run`.

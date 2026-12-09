@@ -1346,6 +1346,17 @@ configTest('narrows on the platform', async ({ app, platform, context }) => {
 configTest('narrows on the member', async ({ context }) => {
   if ('handset' in context) await context.handset.closeApp();
 });
+// Each member is a test fixture of its name too, the deprecated alias of the context's, on the targets whose engine adds it.
+const paneConfig = { targets: [{ engine: paneEngine }] } satisfies E2EConfig;
+const paneTest = test.extend<{}, {}, typeof paneConfig>();
+paneTest('reads the member as a fixture', async ({ pane, context }) => {
+  void (pane satisfies Pane);
+  void (pane === context.pane);
+});
+// @ts-expect-error the handset fixture is the phone target's, which a web target does not have
+configTest('reads another target\'s member as a fixture', async ({ handset }) => { await handset.closeApp(); });
+// @ts-expect-error a member alias is a test fixture, which never reaches a suite hook
+paneTest.beforeAll(async ({ pane }) => { void pane; });
 // Every target's context keeps the core members.
 configTest('reads the core context', async ({ context }) => { void (context.screen satisfies Screen); });
 // @ts-expect-error handset is missing on the web target
@@ -1374,9 +1385,13 @@ test.extend<{}, { warmed: boolean }, typeof mixedConfig>({
   // @ts-expect-error a worker fixture never sees a context: engine members are the test's
   warmed: [async ({ context }, use) => { void context; await use(true); }, { scope: 'worker' }],
 });
-// A fixture a base test declares keeps its type on every target: only app, screen, context, and services are per target.
+// A fixture a base test declares keeps its type on every target: only app, screen, context, services, and engine members are per target.
+const sharedBase = test.extend<{ shared: Pane }>().extend<{}, {}, typeof mixedConfig>();
+sharedBase('reads a base fixture on any target', async ({ shared }) => { await shared.goto('/'); });
+// A base fixture an engine adds too is that engine's member, on its targets only.
 const paneBase = test.extend<{ pane: Pane }>().extend<{}, {}, typeof mixedConfig>();
-paneBase('reads a base fixture on any target', async ({ pane }) => { await pane.goto('/'); });
+// @ts-expect-error the phone target's engine adds no pane
+paneBase('reads an engine member on any target', async ({ pane }) => { await pane.goto('/'); });
 // A test's platforms option narrows the context to the targets it keeps.
 configTest('runs on web', { platforms: ['web'] }, async ({ platform, context }) => {
   platform satisfies 'web';
@@ -2264,8 +2279,9 @@ void (gadgetHost satisfies Host<{ readonly gadget: Gadget }>);
 const gadgetSession = await gadgetHost.newSession();
 await gadgetSession.context.gadget.poke('typed without an argument');
 void (gadgetSession.screen satisfies Screen);
-// @ts-expect-error engine members live on the session's context, never the session itself
-void gadgetSession.gadget;
+// Each engine member is on the session too, the deprecated alias of the context's.
+void (gadgetSession.gadget satisfies Gadget);
+void (gadgetSession.gadget === gadgetSession.context.gadget);
 // @ts-expect-error a session holds no agent: @e2e-dev/core/agent creates one over it
 void gadgetSession.agent;
 const steppedSession = await (await launch(steppedEngine)).newSession();
@@ -2275,6 +2291,8 @@ void steppedSession.context.poke(1);
 const plainSession: Session = gadgetSession;
 // @ts-expect-error a session typed by no engine has no engine members on its context
 void plainSession.context.gadget;
+// @ts-expect-error a session typed by no engine has no engine members on it either
+void plainSession.gadget;
 // @ts-expect-error saved state leaves only encrypted, under a key
 void (await gadgetSession.saveState()).data;
 await SessionState.import(new Uint8Array(), { key: new Uint8Array(32) });

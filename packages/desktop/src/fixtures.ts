@@ -21,4 +21,9 @@ export interface DesktopFixtures {
   readonly context: DesktopContext;
   /** The app's first window, for the whole test. */
   readonly screen: WindowScreen;
+  /**
+   * The desktop itself, the same object as `context.desktop`.
+   * @deprecated Use `context.desktop`.
+   */
+  readonly desktop: Desktop;
 }

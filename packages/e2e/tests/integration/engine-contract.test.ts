@@ -747,7 +747,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
   );
 
   it(
-    'reaching a fixture the engine does not contribute is a configuration error',
+    'reaching a fixture the engine does not add fails the test before it opens the app',
     async () => {
       const fake = createFakeEngine();
       const file = `import { test } from 'e2e';
@@ -761,16 +761,14 @@ test('needs browser', async ({ app, browser }) => {
         { 'tests/no-browser.e2e.ts': file },
         { appUrl: APP_URL, config: engineConfig(fake.engine) },
       );
-      // Named in the test's parameter, so it is refused at collection, before the engine starts.
-      expect(outcome.report.run.errors.map(({ code, category, message }) => ({ code, category, message }))).toEqual([
-        {
-          code: 'COLLECTION_ERROR',
-          category: 'configuration',
-          message: expect.stringContaining('test "needs browser" names "browser": target "fake" has no "browser" fixture'),
-        },
-      ]);
-      expect(outcome.results).toEqual([]);
-      expect(fake.events).toEqual([]);
+      // Only the engine knows what it adds to context, so the name is checked once the attempt runs, before any fixture or the body.
+      expect(outcome.report.run.errors).toEqual([]);
+      expect(resultByTitle(outcome, 'needs browser').attempts[0]!.error).toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY',
+        category: 'configuration',
+        message: expect.stringContaining('test "needs browser" names "browser": target "fake" has no "browser" fixture'),
+      });
+      expect(fake.callsOf(0, 'session')).toEqual([]);
       project.cleanup();
     },
     60_000,
@@ -811,6 +809,63 @@ test('pokes the gadget where there is one', async ({ app, platform, context }) =
         'plain: pokes the gadget where there is one: passed',
       ]);
       expect(gadgets.extensionCalls).toEqual(['poke:once']);
+      assertValidReport(outcome.report);
+      project.cleanup();
+    },
+    60_000,
+  );
+
+  it(
+    'gives each context member as a fixture of its name too, the same object, which an override replaces alone, and refuses a name the engine does not add',
+    async () => {
+      const plain = createFakeEngine({ platform: 'plain' });
+      const gadgets = createFakeEngine({ gadget: true, platform: 'gadgets' });
+      const file = `import { test } from 'e2e';
+
+type Gadget = { poke(what: string): Promise<string> };
+
+test('reads the member as a fixture', { targets: ['gadgets'] }, async ({ gadget, context }: { gadget: Gadget; context: { gadget: Gadget } }) => {
+  if (gadget !== context.gadget) throw new Error('the gadget fixture is not context.gadget');
+  await gadget.poke('fixture');
+});
+
+test.extend({ gadget: async ({ gadget }: { gadget: Gadget }, use: (value: { wraps: Gadget }) => Promise<void>) => { await use({ wraps: gadget }); } })(
+  'an override replaces the fixture, not the context member',
+  { targets: ['gadgets'] },
+  async ({ gadget, context }: { gadget: { wraps: Gadget }; context: { gadget: Gadget } }) => {
+    if (gadget.wraps !== context.gadget) throw new Error('the override did not extend the engine member');
+  },
+);
+
+test('names a fixture no engine adds', { targets: ['gadgets'] }, async ({ gadjet }: { gadjet: unknown }) => void gadjet);
+
+test('names a member another target adds', { targets: ['plain'] }, async ({ gadget }: { gadget: unknown }) => void gadget);
+`;
+      const { outcome, project } = await runProject(
+        { 'tests/aliases.e2e.ts': file },
+        {
+          appUrl: APP_URL,
+          config: {
+            targets: [
+              { name: 'plain', engine: plain.engine, app: FAKE_APP },
+              { name: 'gadgets', engine: gadgets.engine, app: FAKE_APP },
+            ],
+          },
+        },
+      );
+      const on = (target: string, title: string) => outcome.results.find((result) => result.target.name === target && result.test.title === title)!;
+      expect(outcome.report.run.errors).toEqual([]);
+      expect(on('gadgets', 'reads the member as a fixture').status).toBe('passed');
+      expect(on('gadgets', 'an override replaces the fixture, not the context member').status).toBe('passed');
+      expect(gadgets.extensionCalls).toEqual(['poke:fixture']);
+      expect(on('gadgets', 'names a fixture no engine adds').attempts[0]!.error).toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY',
+        message: 'test "names a fixture no engine adds" names "gadjet": target "gadgets" has no "gadjet" fixture; available: agent, app, context, gadget, platform, request, screen, services, session; did you mean "gadget"?',
+      });
+      expect(on('plain', 'names a member another target adds').attempts[0]!.error).toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY',
+        message: expect.stringContaining('test "names a member another target adds" names "gadget": target "plain" has no "gadget" fixture'),
+      });
       assertValidReport(outcome.report);
       project.cleanup();
     },

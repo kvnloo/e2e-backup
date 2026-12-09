@@ -29,4 +29,9 @@ export interface MobileContext extends Context {
 export interface MobileFixtures {
   readonly context: MobileContext;
   readonly screen: MobileScreen;
+  /**
+   * Deterministic device management, the same object as `context.device`.
+   * @deprecated Use `context.device`.
+   */
+  readonly device: Device;
 }

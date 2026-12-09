@@ -77,6 +77,8 @@ export interface StandaloneAttempt<Extra = unknown> {
   readonly attemptId: string;
   readonly fixtures: TestFixtures;
   readonly agentRuntime: AgentContext;
+  /** What the engine adds to `context`, each member a fixture of its name too (`AttemptFixtures.engineMembers`). */
+  readonly engineMembers: () => Readonly<Record<string, unknown>>;
   readonly session: TargetSession;
   readonly steps: StepRecorder;
   readonly budget: AttemptBudget;
@@ -378,7 +380,7 @@ export async function launchAttempt<Sessions extends EngineSessions, Extra>(
     return ending;
   };
   return {
-    runId, attemptId, fixtures: acquired.fixtures, agentRuntime: acquired.agentRuntime, session: opened, steps, budget,
+    runId, attemptId, fixtures: acquired.fixtures, agentRuntime: acquired.agentRuntime, engineMembers: acquired.engineMembers, session: opened, steps, budget,
     artifactsDir: artifacts.dir, tracePath, extra, close,
     videos: () => artifacts.records.flatMap((artifact): SessionVideo[] => {
       if (artifact.kind !== 'video') return [];

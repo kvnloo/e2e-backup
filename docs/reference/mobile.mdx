@@ -411,7 +411,8 @@ timeout; the next attempt waits for them to finish.
 
 `context.device` is deterministic device management. A test calls it
 directly to arrange or assert device state. Available from
-`@e2e-dev/mobile` 0.14.0: earlier releases have it as the `device` fixture.
+`@e2e-dev/mobile` 0.14.0: earlier releases have it as the `device` fixture,
+which still works, deprecated, as the same object.
 
 ```ts
 test('offline banner', { platforms: ['android'] }, async ({ app, screen, context: { device } }) => {

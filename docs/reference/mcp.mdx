@@ -279,7 +279,7 @@ call {tool: "run_code", args: {code: "const rows = screen.getByRole('listitem');
 
 | Input | Does |
 | --- | --- |
-| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members (`context.browser`, `context.device`, `context.desktop`, or `context.electron`) are in scope, in a session attached to a held test too. From `e2e` 0.27.0: earlier releases have `browser`, `device`, `desktop`, or `electron` in scope instead. |
+| `code` | The body of an async function. `screen`, `app`, `expect`, `credentials`, `secrets`, `services`, `console`, and `context` with the engine's members (`context.browser`, `context.device`, `context.desktop`, or `context.electron`) are in scope, in a session attached to a held test too. From `e2e` 0.27.0: earlier releases have `browser`, `device`, `desktop`, or `electron` in scope instead. Those names still work, deprecated, as the same objects, and the test lines the code records spell `context.browser`. |
 | `timeout` | Optional. How long each action or matcher on `screen` waits by default, in ms, 1 through 120000. |
 
 ```txt

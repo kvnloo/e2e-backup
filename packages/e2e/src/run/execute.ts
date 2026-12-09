@@ -784,7 +784,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
         test: { file: pair.test.file, titlePath: pair.test.titlePath, writtenScreenshots: this.writtenScreenshots },
         services: this.services,
       };
-      const { fixtures: builtIns, agentRuntime } = createFixtures({
+      const { fixtures: builtIns, agentRuntime, engineMembers } = createFixtures({
         ...environment,
         contextOwner: { kind: 'test', contexts: new MadeContexts(environment, {
           guests: guests.offer,
@@ -869,7 +869,7 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
         attemptEnd.signal,
       );
 
-      const fixtures = fixturePlan.open({ builtIns, pool: this.workerFixtures, signal: attemptAbort.signal });
+      const fixtures = fixturePlan.open({ builtIns, engineMembers, pool: this.workerFixtures, signal: attemptAbort.signal });
 
       /**
        * Steps and polls the body left running when it settled were not
