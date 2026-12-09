@@ -90,7 +90,7 @@ export async function runActStep(
 ): Promise<ActResult> {
   const normalized = validateInstruction(instruction, 'agent.act');
   validateActOptions(options, extraArguments);
-  const { projected, secrets, templates } = validateParams(options?.params, 'agent.act');
+  const { projected, secrets, templates } = validateParams(options?.params, 'agent.act', runtime.config);
   const tools = resolveTools(options?.tools, 'agent.act options', (message) => new TestError('INVALID_ARGUMENT', message));
   const agent = runtime.select(options?.agent);
   const offered = Object.keys(tools).length > 0;
@@ -134,7 +134,7 @@ export async function runAssertStep(
 ): Promise<void> {
   const normalized = validateInstruction(assertion, 'agent.assert');
   // Assertions may scroll, but their secrets are never fillable.
-  const { projected, templates } = validateParams(options?.params, 'agent.assert');
+  const { projected, templates } = validateParams(options?.params, 'agent.assert', runtime.config);
   const agent = runtime.select(options?.agent);
   const vision = resolveVision(options?.vision);
   if (options?.vision !== undefined && agent.executor.vision !== true) {

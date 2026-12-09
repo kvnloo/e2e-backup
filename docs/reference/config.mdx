@@ -1709,22 +1709,30 @@ The declarations are under [`SecretConfig`](#secretconfig). See
 
 #### `secrets.get()`
 
-Returns the opaque `Secret` for a configured entry.
+Returns an opaque `Secret` reference by name for an entry in `config.secrets`.
 
 ```ts
 await screen.getByLabel('API key').fill(secrets.get('apiKey'));
 ```
 
-- It has no plaintext accessor and is accepted only by `locator.fill` and
-  `agent.act` params.
-- The runner fills the field, masks the value in every observation, and
-  redacts it from logs, traces, and the report.
-- An unconfigured name throws `SECRET_UNAVAILABLE`.
+- It has no plaintext accessor and is accepted only by `locator.fill`,
+  `agent.act`, `agent.assert`, and `agent.waitFor` params, and
+  `app.basicAuth.password`.
+- `locator.fill`, `agent.act`, and `app.basicAuth` resolve the reference against
+  the active run's `config.secrets`, masking the value in every observation and
+  redacting it from logs, traces, and the report. `agent.assert` and
+  `agent.waitFor` params only verify that the name is configured; their secrets
+  are never filled.
+- An unconfigured name (including a credential's password, which is
+  `credentials.user(name).password`) throws `SECRET_UNAVAILABLE` when used in a
+  test step.
+- Turned into a string or JSON (a template literal, `String()`, `+`,
+  `JSON.stringify`), the reference throws `INVALID_CONFIG`.
 
 #### Secrets in `app.basicAuth`
 
-While `e2e.config.ts` evaluates, before any run exists, `secrets.get(name)`
-returns a reference by name that [`app.basicAuth`](#basicauth) can hold.
+`secrets.get(name)` returns a reference by name that
+[`app.basicAuth`](#basicauth) can hold.
 
 ```ts
 app: { url, basicAuth: { username, password: secrets.get('previewPassword') } },
@@ -1737,11 +1745,10 @@ app: { url, basicAuth: { username, password: secrets.get('previewPassword') } },
   again every time. The value then joins the attempt's redaction. It goes to
   the engine, not onto the page, so it brings none of a fill's screenshot
   restrictions.
-- The reference is not the value. Turned into a string (a template literal,
-  `String()`, `+`, `JSON.stringify`), it throws `INVALID_CONFIG`. So does a
-  reference in an `args` entry or `env` value of `app.command`, which takes
-  strings and placeholders only. Read a value a string needs, such as an
-  app's API key, from `process.env` yourself.
+- An `args` entry or `env` value of `app.command` takes strings and
+  placeholders only, so passing a `secrets.get()` reference there throws
+  `INVALID_CONFIG`. Read a value a string needs, such as an app's API key,
+  from `process.env` yourself.
 
 ### cache
 

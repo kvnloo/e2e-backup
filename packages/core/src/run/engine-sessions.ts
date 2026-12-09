@@ -315,7 +315,7 @@ export class EngineSessions {
     const { username } = declared;
     const name = typeof declared.password === 'string' ? `${this.target.name}.basicAuth.password` : declared.password.name;
     const password =
-      typeof declared.password === 'string' ? declared.password : await resolveSecretValue(declared.password, this.config.allSecrets, ledger);
+      typeof declared.password === 'string' ? declared.password : await resolveSecretValue(declared.password, this.config, ledger);
     const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
     registerDerivedSecrets(name, [password, encoded, encoded.replace(/=+$/, '')], ledger);
     return { username, password };

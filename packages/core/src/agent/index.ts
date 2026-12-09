@@ -152,7 +152,7 @@ export function createAgentFixture(runtime: AgentContext): Agent {
     params: AgentParams | undefined,
     api: string,
   ): Readonly<Record<string, JsonValue>> | undefined => {
-    const { projected, templates } = validateParams(params, api);
+    const { projected, templates } = validateParams(params, api, runtime.config);
     return projected === undefined ? undefined : redactParams(projected, templates, runtime.redact, api).params;
   };
 

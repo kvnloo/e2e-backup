@@ -423,9 +423,8 @@ export class SessionHost {
     // here when installed. Without it the catalog reads the tools' Standard
     // Schemas, and only a model-backed call needs the package.
     await loadAiSdkIfInstalled();
-    // The config is claimed before it evaluates: its top-level code resolves
-    // secrets against the registry an open session installed, which only
-    // knows that session's config.
+    // Claim the config before it evaluates so open sessions stay on one config
+    // (credentials resolve through a single process-wide registry).
     const source = this.configSource(options);
     this.sessions.claimConfig(id, 'file' in source ? `config ${source.file}` : ENGINE_DEFAULTS);
     const withhold = this.options.withholdOutput ?? ((load) => load());

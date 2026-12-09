@@ -156,7 +156,7 @@ describe('generic secrets', () => {
     try {
       const handle = secrets.get('stripe-key');
       expect(handle).toMatchObject({ name: 'stripe-key', purpose: 'generic-secret' });
-      expect(JSON.stringify(handle)).not.toContain(apiKey);
+      expect(Object.values(handle)).not.toContain(apiKey);
       await fixtures.screen.getByLabel('API key').fill(handle);
       expect(filled).toBe(apiKey);
       expect(JSON.stringify(steps.all())).not.toContain(apiKey);
@@ -201,17 +201,32 @@ describe('generic secrets', () => {
     }
   });
 
-  it('fails a secret the config does not declare with SECRET_UNAVAILABLE', async () => {
-    const { config } = await runtime(empty(), { secrets: { known: 'known-value' } });
+  it('fails filling a secret the config does not declare with SECRET_UNAVAILABLE', async () => {
+    const engine = engineOf({
+      observe: async () => snapshot([]),
+      locate: async () => [{ ref: { id: 'key', revision: '' }, role: 'textbox', name: 'API key' }],
+      actions: { kinds: LOCATOR_ACTION_KINDS },
+      perform: async () => undefined,
+    });
+    const { fixtures, config } = await runtime(engine, {
+      secrets: { known: 'known-value' },
+      credentials: { admin: { username: 'ada', password: 'admin-password' } },
+    });
     setSecretRegistry(config);
     try {
-      expect(() => secrets.get('unknown')).toThrow(expect.objectContaining({ code: 'SECRET_UNAVAILABLE' }));
-      expect(() => secrets.get('unknown')).toThrow(/E2E_SECRET_UNKNOWN/);
+      // secrets.get() always returns an opaque reference without throwing; resolution fails at use.
+      expect(secrets.get('unknown').name).toBe('unknown');
+      await expect(fixtures.screen.getByLabel('API key').fill(secrets.get('unknown'))).rejects.toMatchObject({
+        code: 'SECRET_UNAVAILABLE',
+        message: expect.stringMatching(/E2E_SECRET_UNKNOWN/),
+      });
+      await expect(fixtures.screen.getByLabel('API key').fill(secrets.get('admin.password'))).rejects.toMatchObject({
+        code: 'SECRET_UNAVAILABLE',
+        message: expect.stringContaining('credential "admin"\'s password is credentials.user("admin").password'),
+      });
     } finally {
       setSecretRegistry(undefined);
     }
-    // Outside a run the handle is a reference by name, which the config load checks.
-    expect(secrets.get('unknown').name).toBe('unknown');
   });
 });
 

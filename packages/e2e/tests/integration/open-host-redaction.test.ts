@@ -156,52 +156,59 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
     }
   });
 
-  it.each(['before A opens', 'while A is live'] as const)('keeps A credentials, secrets and deferred purpose when B is constructed %s', async (timing) => {
-    const deferredPassword = secrets.get('purposeProbe.password');
+  it.each(['before A opens', 'while A is live'] as const)('keeps A credentials and secrets isolated when B is constructed %s', async (timing) => {
     const first = createFakeEngine({
       scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }],
       onOpen: () => {
         expect(credentials.user('registryAccount').username).toBe('account-A');
         expect(secrets.get('onlyA').name).toBe('onlyA');
-        expect(deferredPassword.purpose).toBe('password');
       },
     });
-    const second = createFakeEngine();
+    const second = createFakeEngine({
+      scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }],
+    });
     const a = await host(first.engine, { config: config(first.engine, {
       credentials: {
         registryAccount: { username: 'account-A', password: 'registry-password-A-91' },
-        purposeProbe: { username: 'purpose-A', password: 'purpose-password-A-91' },
       },
       secrets: { onlyA: 'registry-token-A-91' },
     }) });
     const openB = () => host(second.engine, { config: config(second.engine, {
       credentials: { registryAccount: { username: 'account-B', password: 'registry-password-B-42' } },
-      secrets: { onlyB: 'registry-token-B-42', 'purposeProbe.password': 'generic-purpose-B-42' },
+      secrets: { onlyB: 'registry-token-B-42' },
     }) });
     let b: E2EHost<GadgetFixtures> | undefined;
     if (timing === 'before A opens') b = await openB();
     const sessionA = await a.openSession({ name: 'registry A' });
     if (timing === 'while A is live') b = await openB();
     expect(credentials.user('registryAccount').username).toBe('account-A');
-    expect(deferredPassword.purpose).toBe('password');
     expect(secrets.get('onlyA').purpose).toBe('generic-secret');
-    expect(() => secrets.get('onlyB')).toThrow(expect.objectContaining({ code: 'SECRET_UNAVAILABLE' }));
     await sessionA.fixtures.app.open();
     await sessionA.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('onlyA'));
+    await expect(sessionA.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('onlyB'))).rejects.toMatchObject({
+      code: 'SECRET_UNAVAILABLE',
+    });
     expect(first.callsOf(0, 'perform')).toContainEqual(expect.objectContaining({
       action: expect.objectContaining({ kind: 'fill', value: 'registry-token-A-91' }),
     }));
     expect(await sessionA.close()).toEqual([]);
     const sessionB = await b!.openSession({ name: 'registry B' });
     expect(credentials.user('registryAccount').username).toBe('account-B');
-    expect(secrets.get('onlyB').name).toBe('onlyB');
-    expect(deferredPassword.purpose).toBe('generic-secret');
-    expect(() => secrets.get('onlyA')).toThrow(expect.objectContaining({ code: 'SECRET_UNAVAILABLE' }));
+    await sessionB.fixtures.app.open();
+    await sessionB.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('onlyB'));
+    await expect(sessionB.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('onlyA'))).rejects.toMatchObject({
+      code: 'SECRET_UNAVAILABLE',
+    });
+    expect(second.callsOf(0, 'perform')).toContainEqual(expect.objectContaining({
+      action: expect.objectContaining({ kind: 'fill', value: 'registry-token-B-42' }),
+    }));
     expect(await sessionB.close()).toEqual([]);
   });
 
   it.each(['alone', 'dormant A', 'live A'] as const)('evaluates B file-config secret references independently with %s', async (timing) => {
-    const first = createFakeEngine();
+    const first = createFakeEngine({
+      scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }],
+    });
     let a: E2EHost<GadgetFixtures> | undefined;
     let sessionA: Awaited<ReturnType<E2EHost<GadgetFixtures>['openSession']>> | undefined;
     if (timing !== 'alone') {
@@ -231,20 +238,23 @@ describe('openHost: redaction', { timeout: 60_000 }, () => {
     try {
       await Promise.race([entered.promise, opening.then(() => undefined)]);
       if (a !== undefined) {
-        expect(secrets.get('onlyA').name).toBe('onlyA');
         expect(credentials.user('registryAccount').username).toBe('account-A');
-        expect(() => secrets.get('onlyB')).toThrow(expect.objectContaining({ code: 'SECRET_UNAVAILABLE' }));
+      }
+      if (sessionA !== undefined) {
+        await sessionA.fixtures.app.open();
+        await expect(sessionA.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('onlyB'))).rejects.toMatchObject({
+          code: 'SECRET_UNAVAILABLE',
+        });
       }
     } finally {
       proceed.resolve();
     }
     const b = await opening;
     if (sessionA !== undefined) {
-      expect(secrets.get('onlyA').name).toBe('onlyA');
+      await sessionA.fixtures.screen.getByRole('textbox', 'Token').fill(secrets.get('onlyA'));
       await sessionA.close();
     }
     const sessionB = await b.openSession({ name: 'B own file-config reference' });
-    expect(secrets.get('onlyB').name).toBe('onlyB');
     // The reference B's config took while it loaded resolves to B's value.
     await sessionB.fixtures.app.open();
     await sessionB.fixtures.screen.getByRole('textbox', 'Token').fill(shared.token as ReturnType<typeof secrets.get>);

@@ -4,6 +4,7 @@ import { redactParams, validateActOptions, validateParams, validateVerdict } fro
 import { AgentError, isAgentError } from '@e2e-dev/core/lib/agent/error';
 import { templateParams } from '@e2e-dev/core/lib/cache/template';
 import { unique } from '@e2e-dev/core/lib/params';
+import { credentials, secrets, setSecretRegistry, type RegisteredSecret, type SecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 
 describe('validateActOptions', () => {
@@ -95,6 +96,33 @@ describe('validateParams', () => {
   it('names an undefined value as the problem however many there are', () => {
     const params = Object.fromEntries(Array.from({ length: 70_000 }, (_, index) => [`k${String(index)}`, undefined]));
     expect(() => validateParams(params as never, 'agent.act')).toThrow('must be JSON-safe');
+  });
+
+  it('validates every secret occurrence before deduplication so a credential handle cannot mask a secrets.get() collision', () => {
+    const acctPassword: RegisteredSecret = { name: 'acct.password', purpose: 'password' };
+    const apiKey: RegisteredSecret = { name: 'apiKey', purpose: 'generic-secret' };
+    const store: SecretRegistry = {
+      credentials: new Map([['acct', { name: 'acct', username: 'ada', password: acctPassword }]]),
+      secrets: new Map([[apiKey.name, apiKey]]),
+      allSecrets: new Map([[acctPassword.name, acctPassword], [apiKey.name, apiKey]]),
+    };
+    setSecretRegistry(store);
+    try {
+      const password = credentials.user('acct').password;
+      const missingRef = secrets.get('acct.password');
+      const expectedError = expect.objectContaining({
+        code: 'SECRET_UNAVAILABLE',
+        message: expect.stringContaining('credential "acct"\'s password is credentials.user("acct").password'),
+      });
+      expect(() => validateParams({ ref: missingRef, password }, 'agent.act', store)).toThrow(expectedError);
+      expect(() => validateParams({ password, ref: missingRef }, 'agent.act', store)).toThrow(expectedError);
+
+      // Repeated references to a configured generic secret still pass and deduplicate cleanly.
+      const valid = validateParams({ a: secrets.get('apiKey'), b: secrets.get('apiKey') }, 'agent.act', store);
+      expect([...valid.secrets.keys()]).toEqual(['apiKey']);
+    } finally {
+      setSecretRegistry(undefined);
+    }
   });
 });
 

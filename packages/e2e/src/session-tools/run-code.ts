@@ -27,10 +27,9 @@ import type { EngineScreen } from '@e2e-dev/core/lib/engine/index';
 import { createScreen, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { engineStepFactory } from '@e2e-dev/core/lib/run/engine-steps';
 import { createScreenContext, pinnedScreenContext } from '@e2e-dev/core/lib/run/fixtures';
-import type { Screen } from '@e2e-dev/core/lib/types';
 import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
-import { credentialIn, secretIn } from '@e2e-dev/core/lib/secrets';
-import type { Credentials, Secrets } from '@e2e-dev/core/lib/types';
+import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
+import type { Credentials, Screen } from '@e2e-dev/core/lib/types';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import { expect } from '../expect/index.ts';
 import { KeptFailure, Recorder, type Outcome } from './code-recorder.ts';
@@ -264,9 +263,9 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
   // On the first screen, as a test's `screen` is, so a line the agent ran and the same line in the test it writes reach one window.
   const pinned = pinnedScreenContext(screenContext);
   const screen = withEngineScreenMembers(createScreen(pinned), pinned, attempt);
-  // The session's own config, not the registry the process holds: with several sessions open that is the newest one's.
+  // Credentials come from the session's own config, not the registry the process holds: with several sessions open that is the newest one's.
+  // `secrets.get()` returns pure references that resolve against this session's config at fill time.
   const credentials: Credentials = { user: (name) => credentialIn(config, name) };
-  const secrets: Secrets = { get: (name) => secretIn(config, name) };
   // A soft failure is the call's, not the attempt's: on a held test the attempt's own would fail the test once it goes on.
   const softly = (actual: unknown, message?: string): unknown => softened(Reflect.apply(expect, undefined, [actual, message]) as object, soft);
 

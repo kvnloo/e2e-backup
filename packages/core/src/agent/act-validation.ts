@@ -7,7 +7,7 @@
 import { ConfigurationError, TestError } from '../internal/errors.ts';
 import { validateJsonValue } from '../internal/json-value.ts';
 import { paramPointer, type ParamTemplate } from '../cache/template.ts';
-import { isSecret } from '../secrets.ts';
+import { isSecret, requireSecret, type SecretStore } from '../secrets.ts';
 import { isUnique } from '../params.ts';
 import type { ActOptions, AgentParams, JsonValue, Secret } from '../types.ts';
 import { AgentError, isAgentErrorCode } from './error.ts';
@@ -106,7 +106,7 @@ export function validateActOptions(options: ActOptions | undefined, extraArgumen
  * executor sees, so a getter or proxy cannot change values — or run code —
  * during later serialization. `api` names the call in error messages.
  */
-export function validateParams(params: AgentParams | undefined, api: string): {
+export function validateParams(params: AgentParams | undefined, api: string, store?: SecretStore): {
   projected: Readonly<Record<string, JsonValue>> | undefined;
   secrets: ReadonlyMap<string, Secret>;
   templates: readonly ParamTemplate[];
@@ -115,7 +115,7 @@ export function validateParams(params: AgentParams | undefined, api: string): {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
     throw new TestError('INVALID_ARGUMENT', `${api} params must be a plain object`);
   }
-  const found: FoundParams = { secrets: new Map(), templates: [], minBytes: 0 };
+  const found: FoundParams = { secrets: new Map(), secretOccurrences: [], templates: [], minBytes: 0 };
   const projectedRaw = projectParams(params, '', found, new Set(), api);
   validateJsonValue(projectedRaw, `${api} params`, { maxDepth: MAX_PARAMS_DEPTH });
   const canonical = JSON.stringify(projectedRaw);
@@ -125,6 +125,9 @@ export function validateParams(params: AgentParams | undefined, api: string): {
       'INVALID_ARGUMENT',
       `${api} params are ${bytes} canonical bytes; the maximum is ${MAX_PARAMS_BYTES}`,
     );
+  }
+  if (store !== undefined) {
+    for (const secret of found.secretOccurrences) requireSecret(secret, store);
   }
   return {
     // oxlint-disable-next-line e2e/no-unchecked-json -- canonical is this function's own JSON.stringify of a plain object validateJsonValue just checked
@@ -202,6 +205,8 @@ function redactJson(
 /** The marked leaves one walk of the params found, and the fewest canonical bytes what it visited takes. */
 interface FoundParams {
   readonly secrets: Map<string, Secret>;
+  /** Every Secret leaf encountered before name-based deduplication, so mixed-namespace collisions are still validated. */
+  readonly secretOccurrences: Secret[];
   readonly templates: ParamTemplate[];
   minBytes: number;
 }
@@ -244,6 +249,7 @@ function projectParams(value: unknown, pointer: string, found: FoundParams, ance
     }
   }
   if (isSecret(value)) {
+    found.secretOccurrences.push(value);
     found.secrets.set(value.name, value);
     return { kind: 'secret', name: value.name, purpose: value.purpose };
   }

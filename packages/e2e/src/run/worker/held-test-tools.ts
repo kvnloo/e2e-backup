@@ -387,7 +387,7 @@ export class HeldTestTools {
       steps: new StepRecorder(this.attemptId, { redact }),
     };
     const agent = config.agent;
-    const { projected, secrets } = validateParams(sessionSecretParams(config), 'session');
+    const { projected, secrets } = validateParams(sessionSecretParams(config), 'session', config);
     const { accounting, bindings } = createStepExecution(runtime, {
       accounting: {
         api: 'attachment',

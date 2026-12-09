@@ -7,7 +7,7 @@ import { sharedSecretsBrand } from '../internal/brands.ts';
 import { ConfigurationError, ensureErrorRedactor, setErrorRedactor } from '../internal/errors.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
 import { createRedactor, SecretLedger, type SecretList, type SecretsBeside } from '../internal/redact.ts';
-import { unavailableCode } from '../secrets.ts';
+import { requireSecret, unavailableCode } from '../secrets.ts';
 import type { Secret } from '../types.ts';
 
 /**
@@ -397,13 +397,10 @@ function learn(ledger: SecretLedger, name: string, value: string): void {
  */
 export async function resolveSecretValue(
   secret: Secret,
-  secrets: ResolvedConfig['allSecrets'],
+  store: Pick<ResolvedConfig, 'credentials' | 'secrets' | 'allSecrets'>,
   ledger: SecretLedger,
 ): Promise<string> {
-  const registered = secrets.get(secret.name);
-  if (registered === undefined) {
-    throw new ConfigurationError(unavailableCode(secret), `secret "${secret.name}" is not configured`);
-  }
+  const registered = requireSecret(secret, store);
   const value = registered.value;
   const plaintext = typeof value === 'function' ? await value() : value;
   if (typeof plaintext !== 'string' || secretLength(plaintext) < MIN_SECRET_LENGTH) {

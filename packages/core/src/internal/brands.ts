@@ -16,6 +16,8 @@ function brand<const Name extends string>(name: Name): Name {
 }
 
 export const secretBrand = brand('e2e.secret');
+/** Runtime-only brand marking handles created by `secrets.get()`, which resolve only against `config.secrets`. */
+export const secretReferenceBrand: unique symbol = Symbol.for('e2e.secret.reference.v1');
 export const credentialBrand = brand('e2e.credential');
 export const uniqueBrand = brand('e2e.unique');
 export const testCaseBrand = brand('e2e.testCase');

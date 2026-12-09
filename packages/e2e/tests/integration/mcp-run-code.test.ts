@@ -469,6 +469,9 @@ return { array: Array.isArray(items), texts: await Promise.all(items.map((item) 
       expect(unconfigured.text).toContain('AUTH_CREDENTIAL_UNAVAILABLE: credential "ghost" is not configured');
       const unknown = await runCode("await screen.getByLabel('Email').fill(secrets.get('stripeKey'));");
       expect(unknown.text).toContain('SECRET_UNAVAILABLE: secret "stripeKey" is not configured');
+      const coerced = await runCode("return `Bearer ${secrets.get('apiKey')}`;");
+      expect(coerced.isError).toBe(true);
+      expect(coerced.text).toContain('INVALID_CONFIG: secrets.get("apiKey") is a reference to a secret, not its value');
       const signedIn = await runCode(`await screen.getByLabel('Email').fill(credentials.user('admin').username);
 await screen.getByLabel('Password').fill(credentials.user('admin').password);`);
       expect(signedIn.isError, signedIn.text).toBe(false);

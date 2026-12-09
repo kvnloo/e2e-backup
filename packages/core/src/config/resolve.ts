@@ -86,7 +86,7 @@ export interface ResolvedConfig {
   /** `toHaveScreenshot` passes without reading the screen: `--ignore-snapshots`, else the config's `ignoreSnapshots`. */
   readonly ignoreSnapshots: boolean;
   readonly credentials: ReadonlyMap<string, ResolvedCredential>;
-  /** The `config.secrets` entries by name: what `secrets.get()` and an engine option take. */
+  /** The `config.secrets` entries by name: what `secrets.get()` and `app.basicAuth` take. */
   readonly secrets: ReadonlyMap<string, ResolvedSecret>;
   /**
    * Every secret the run holds, by name: the `config.secrets` entries and
