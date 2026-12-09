@@ -27,6 +27,7 @@ import { createFixtures } from './fixtures.ts';
 import { routeDownloads } from '@e2e-dev/core/lib/run/downloads';
 import { createLaunch } from './test-launch.ts';
 import { testArtifacts, WrittenScreenshots } from './screenshots.ts';
+import { failsOnAppError, requireAppErrors, uncaughtAppErrorFailure } from './app-errors.ts';
 import { publishAttempt } from '../expect/attempt.ts';
 import { PollScope, runInPollScope } from '../expect/poll-scope.ts';
 import { SoftFailures } from '../expect/soft.ts';
@@ -738,6 +739,11 @@ export class TargetExecutor implements SerialHost {
     // afterEach cleanup, teardown — must not confirm traces the failure
     // implicated (a cleanup assertion says nothing about the failed flow).
     let lastVerifiedAtFailure = -1;
+    // What had been verified when the body ended with an uncaught app error:
+    // an afterEach assertion that passes later says nothing about the flow
+    // that threw, whether the verdict is the app error or a teardown failure,
+    // and the app error implicates what the body replayed in either case.
+    let verifiedAtAppError: number | undefined;
     // Whether any failure, primary or later, says something about the app:
     // one where no model answered does not, but an afterEach assertion
     // failing after it still implicates the flows nothing confirmed.
@@ -753,7 +759,7 @@ export class TargetExecutor implements SerialHost {
         );
         return;
       }
-      lastVerifiedAtFailure = steps.lastVerifiedStepIndex;
+      lastVerifiedAtFailure = verifiedAtAppError ?? steps.lastVerifiedStepIndex;
       failure = classified;
       failurePhase = atPhase;
     };
@@ -763,14 +769,14 @@ export class TargetExecutor implements SerialHost {
     // Once per attempt: a screen that yielded nothing within the budget is
     // not asked again, so a hung app costs the budget once.
     let evidenceTried = false;
-    const captureEvidence = async (): Promise<void> => {
-      if (failure === undefined || evidenceTried || openSession === null || this.interruptSignal.aborted) return;
+    const captureEvidence = async (error = failure): Promise<void> => {
+      if (error === undefined || evidenceTried || openSession === null || this.interruptSignal.aborted) return;
       // An exploration refused before its first step would capture an unrelated screen.
-      if (inMemory !== undefined && failure.code === 'UNSUPPORTED_CAPABILITY' && steps.all().length === 0) return;
+      if (inMemory !== undefined && error.code === 'UNSUPPORTED_CAPABILITY' && steps.all().length === 0) return;
       evidenceTried = true;
       const evidence = await captureFailureEvidence({
         session: openSession,
-        error: failure,
+        error,
         ownStep: isOwnStep(steps.all().findLast((step) => step.status !== 'passed') ?? {}),
         ledger: sessionLedger(openSession, this.config.allSecrets),
         config: this.config,
@@ -824,6 +830,8 @@ export class TargetExecutor implements SerialHost {
         shared?.session ??
         (await this.launchSession({ attemptId, session: pair.options.session, recordings }, artifacts.dir, attemptAbort.signal, record));
       openSession = session;
+      // Whether the session reports errors is known once its handle opens: a test that fails on them needs one that does.
+      requireAppErrors(pair, this.target, session);
       // A serial group's session serves one member at a time; what the app
       // logs from here is this attempt's.
       session.appLog.route((event, at) => {
@@ -916,6 +924,7 @@ export class TargetExecutor implements SerialHost {
           restore: (name) => this.options.sessionStore.load(name, this.sessionIdentity),
           recordings: contextRecordings,
           engine,
+          failOnAppError: failsOnAppError(pair, this.target),
           ...(notice === undefined ? {} : { notice }),
         }),
       });
@@ -1130,6 +1139,18 @@ export class TargetExecutor implements SerialHost {
         recordFailure(cause, 'body');
         await captureEvidence();
       }
+      // An error the app threw during the body fails the test only once
+      // teardown is over, since one thrown there counts too and a teardown
+      // failure comes first. The screen it threw on is the one to look at,
+      // so the evidence is taken now, before a teardown navigates away.
+      if (failure === undefined && skipped === undefined && failsOnAppError(pair, this.target)) {
+        const appErrors = uncaughtAppErrorFailure([steps.appLogs, ...guests.appLogStores()]);
+        if (appErrors !== undefined) {
+          verifiedAtAppError = steps.lastVerifiedStepIndex;
+          implicatesUnconfirmed = true;
+          await captureEvidence(appErrors);
+        }
+      }
 
       enter('afterEach');
       // Each teardown gets its own cleanup budget: a body that timed out or
@@ -1151,6 +1172,19 @@ export class TargetExecutor implements SerialHost {
       // Flush callbacks twice even with no teardown. Only user code between the flushes calls for another environment read.
       const settled = this.engine.settleAttempt(session, { refreshFacts: teardowns.length > 0 });
       for (const cause of await guests.settlePhase(settled)) recordFailure(cause, 'afterEach');
+
+      // Read once every hook and teardown settled, so an error the app threw
+      // during an `afterEach` counts too. The failure that came first, a
+      // skip, or an interrupt stays the verdict. The clients the test
+      // launched and left open close first, so an error one reports while it
+      // closes counts as it would have had the test disposed of it.
+      if (failure === undefined && skipped === undefined && !this.interruptSignal.aborted && failsOnAppError(pair, this.target)) {
+        await guests.closeAll();
+        const appErrors = uncaughtAppErrorFailure([steps.appLogs, ...guests.appLogStores()]);
+        if (appErrors !== undefined) {
+          recordFailure(appErrors, verifiedAtAppError === undefined ? 'afterEach' : 'body');
+        }
+      }
     } catch (cause) {
       recordFailure(cause, phase);
     } finally {

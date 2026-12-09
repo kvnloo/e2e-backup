@@ -16,6 +16,7 @@ import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
 import type { AttemptArtifacts, ContextArtifacts } from './artifacts.ts';
 import type { TestArtifacts } from './screenshots.ts';
 import type { AttemptRecord } from './records.ts';
+import type { AppLogStore } from '@e2e-dev/core/lib/run/log-stream';
 import type { StepRecorder, StepRecorderOptions } from '@e2e-dev/core/lib/run/steps';
 
 /** Where an attempt's videos go, beside its own `video.webm`; a report path, so POSIX. */
@@ -120,6 +121,11 @@ export class AttemptGuestSessions {
   async quiesce(): Promise<void> {
     this.cancelOpenings();
     await Promise.all(this.sessions.filter(({ opened }) => opened.busy()).map((session) => this.close(session)));
+  }
+
+  /** What each client the test launched keeps of the app's console and errors, a disposed one's too: what `failOnAppError` reads beside the test's own. */
+  appLogStores(): readonly AppLogStore[] {
+    return this.recorders.map((recorder) => recorder.appLogs);
   }
 
   /** Stop accepting launches and wait for both open and opening contexts to close. */

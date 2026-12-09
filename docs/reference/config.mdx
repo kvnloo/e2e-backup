@@ -86,6 +86,7 @@ export function defineConfig<const Config extends E2EConfig>(config: Config): Co
 | [`cleanupTimeout`](#cleanuptimeout) | `number` | `30000` |
 | [`retries`](#retries) | `number` | `0`, `1` in CI |
 | [`failOnSkippedFailure`](#failonskippedfailure) | `boolean` | `false` |
+| [`failOnAppError`](#failonapperror) | `boolean` | `false` |
 | [`maxDuration`](#maxduration) | `number` | - |
 | [`workers`](#workers) | `number` | half the cores, `1` in CI |
 | [`fullyParallel`](#fullyparallel) | `boolean` | `false` |
@@ -318,6 +319,36 @@ A skip after a failed `expect.soft` needs no option: it
 [fails the attempt](/reference/test#members).
 </Note>
 
+#### `failOnAppError`
+
+Fails a test with `APP_ERROR` when the app threw an error nothing caught
+while the test ran.
+
+```ts
+failOnAppError: true, // default: false
+```
+
+- It counts what [`app.errors`](/reference/app#errors) reads, in the test's
+  own context and every client it opened with
+  [`launch`](/reference/context#launch). A `console.error` doesn't count.
+- e2e checks after the body, `afterEach` hooks, and fixture teardowns, and
+  closes the clients the test left open first. A test that already failed,
+  skipped, timed out, or was interrupted keeps that result. When the app
+  threw during the body, the failure screenshot shows the screen as the body
+  ended, before teardown.
+- The message gives the count of errors and quotes the first three, secrets
+  redacted.
+- It retries under [`retries`](#retries), and passes a test marked
+  [`test.fail`](/reference/test#test-fail). Each member of a serial group is
+  checked on its own errors.
+- A target's `failOnAppError` wins over the config's, and a test's or
+  group's [`failOnAppError`](/reference/test#failonapperror) wins over both.
+- On a target whose engine doesn't report errors, such as `@e2e-dev/mobile`,
+  a test with it on fails with `UNSUPPORTED_CAPABILITY`. So does its
+  `launch` of a client on such a target.
+- `e2e mcp`'s `open_session { test }` applies it too. See
+  [Running a test](/reference/mcp#running-a-test).
+
 #### `maxDuration`
 
 The wall-clock budget for running the tests, in milliseconds.
@@ -492,6 +523,7 @@ targets: [
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
 | [`fullyParallel`](#fullyparallel) | `boolean` | the config's |
+| [`failOnAppError`](#failonapperror) | `boolean` | the config's |
 
 - `{ engine: web(), app: { url } }` is a complete target.
 - A test whose `platforms` leaves out the target's platform, or whose
@@ -2085,6 +2117,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   cleanupTimeout?: number;
   retries?: number;
   failOnSkippedFailure?: boolean;
+  failOnAppError?: boolean;
   maxDuration?: number;
   workers?: number;
   fullyParallel?: boolean;
@@ -2116,6 +2149,7 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   trace?: RecordingMode;
   video?: RecordingMode;
   fullyParallel?: boolean;
+  failOnAppError?: boolean;
 }
 ```
 
