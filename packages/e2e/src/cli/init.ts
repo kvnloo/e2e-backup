@@ -386,7 +386,28 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   const scaffold = newEngines === undefined ? undefined : createScaffold(newEngines, model, app === undefined ? undefined : { app, manager });
   // The scaffold's config and example read APP_URL.
   const needsAppUrl = scaffold?.needsAppUrl === true;
-  // The example belongs to a new config: beside an existing one, a test that is gone was deleted on purpose.
+  // The typed test fixture and examples belong to a new config: beside an existing one, files that are gone were deleted on purpose.
+  const fixtureFile = scaffold === undefined ? undefined : { relative: path.join('fixtures', 'test.ts'), content: scaffold.fixture };
+  const fixturePath = fixtureFile === undefined ? undefined : path.join(cwd, fixtureFile.relative);
+  const fixtureLink = fixturePath === undefined ? undefined : linkOnPath(cwd, fixturePath);
+  const fixtureParentPath = fixturePath === undefined ? undefined : path.dirname(fixturePath);
+  const fixtureParentIsFile = fixtureParentPath !== undefined && fixtureLink === undefined && existsSync(fixtureParentPath) && !statSync(fixtureParentPath).isDirectory();
+  const fixtureExists = fixturePath !== undefined && fixtureLink === undefined && !fixtureParentIsFile && existsSync(fixturePath);
+  const fixtureIsDir = fixtureExists && statSync(fixturePath).isDirectory();
+  const plannedFixture: PlannedFile | undefined = fixtureFile !== undefined && fixtureLink === undefined && !fixtureParentIsFile && !fixtureIsDir
+    ? { ...fixtureFile, action: fixtureExists ? 'overwrite' : 'create' }
+    : undefined;
+  if (example === undefined && fixtureFile !== undefined) {
+    if (fixtureLink !== undefined) {
+      clack.log.warn(`Symlink, not touching: ${fixtureLink.relative} -> ${fixtureLink.target} (${fixtureFile.relative}); example tests expect ${fixtureFile.relative}`);
+    } else if (fixtureParentIsFile) {
+      clack.log.warn(`Exists (file), not touching: fixtures (${fixtureFile.relative}); example tests expect ${fixtureFile.relative}`);
+    } else if (fixtureIsDir) {
+      clack.log.warn(`Exists (directory), not touching: ${fixtureFile.relative}; example tests expect ${fixtureFile.relative}`);
+    } else if (fixtureExists) {
+      clack.log.warn(`Exists, will overwrite: ${fixtureFile.relative}`);
+    }
+  }
   const tests = scaffold === undefined
     ? []
     : scaffold.tests.map((test) => ({ relative: path.join('tests', `${test.name}.e2e.ts`), content: test.content }));
@@ -456,10 +477,11 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   // An example's package.json, config, and tests stay as the example has them.
   const files: readonly PlannedFile[] = example !== undefined ? [] : [
     ...(pkg.original === undefined || dependencies.additions.length > 0 || scripts.length > 0
-      ? [{ relative: 'package.json', content: serializePackage(manifest, pkg.original), existing: pkg.original !== undefined }]
+      ? [{ relative: 'package.json', content: serializePackage(manifest, pkg.original), action: (pkg.original !== undefined ? 'update' : 'create') as PlannedFile['action'] }]
       : []),
-    ...(scaffold === undefined ? [] : [{ relative: 'e2e.config.ts', content: scaffold.config, existing: false }]),
-    ...newTests.map((test) => ({ ...test, existing: false })),
+    ...(scaffold === undefined ? [] : [{ relative: 'e2e.config.ts', content: scaffold.config, action: 'create' as const }]),
+    ...(plannedFixture === undefined ? [] : [plannedFixture]),
+    ...newTests.map((test) => ({ ...test, action: 'create' as const })),
   ];
 
   if (
@@ -473,7 +495,7 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   if (!options.yes) {
     const actions = [
       ...(example === undefined ? [] : [`Keep the ${example.id} example in ${options.directory ?? 'this directory'} (cancelling removes it)`]),
-      ...files.map((file) => `${file.existing ? 'Update' : 'Create'} ${file.relative}`),
+      ...files.map((file) => `${file.action === 'overwrite' ? 'Overwrite' : file.action === 'update' ? 'Update' : 'Create'} ${file.relative}`),
       ...skillInstalls.map((install) => install.kind === 'link'
         ? `Link ${install.relative} -> ${install.target}${linkReplaces(install, 'replacing')}`
         : `${install.links.length > 0 ? 'Replace' : install.existing ? 'Update' : 'Create'} ${install.relative}/`),
@@ -522,7 +544,7 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
     return done('install-failed', installed.signal === 'SIGINT' ? 130 : 2);
   }
   if (!javascript && !existsSync(path.join(cwd, 'tsconfig.json'))) {
-    clack.log.info('No tsconfig.json; add one for editor completions on e2e.config.ts and tests/');
+    clack.log.info('No tsconfig.json; add one for editor completions on e2e.config.ts, fixtures/, and tests/');
   }
   // The script init adds, unless the project already had one of its own under that name.
   const runCommand = /^e2e run(?:\s|$)/u.test(manifest.scripts?.[RUN_SCRIPT] ?? '')

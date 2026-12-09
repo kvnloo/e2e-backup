@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { ctrf, json, junit, line, list as listReporter, markdown } from '../../src/reporters.ts';
 import {
   credentials,
+  createTest,
   defineConfig,
   defineService,
   expect,
@@ -1532,6 +1533,77 @@ defineEngine({ name: 'tv', version: '1.0.0', start: toyStart });
 // @ts-expect-error an engine declares no fixtures: extend() adds members to the test's context
 defineEngine({ name: 'tv', version: '1.0.0', platform: 'tv', start: toyStart, fixtures: {} });
 
+// createTest(config) infers the config's target, platform, and service types directly from its argument.
+const mixedDefined = defineConfig({
+  targets: [
+    { name: 'pane', engine: paneEngine },
+    { name: 'handset', engine: handsetEngine },
+  ],
+});
+const createdTest = createTest(mixedDefined);
+createdTest('narrows on platform or fixture', async ({ app, platform, pane, handset }) => {
+  await app.open('/');
+  if (platform === 'web') {
+    await pane.goto('/');
+    return;
+  }
+  await handset.closeApp();
+});
+createdTest('narrows on fixture truthiness', async ({ pane, handset }) => {
+  if (pane) await pane.goto('/');
+  if (handset) await handset.closeApp();
+});
+// @ts-expect-error handset is undefined on the web target
+createdTest('reads handset without narrowing', async ({ handset }) => { await handset.closeApp(); });
+// @ts-expect-error pane is undefined on the ios target
+createdTest('reads pane without narrowing', async ({ pane }) => { await pane.goto('/'); });
+createdTest('narrows with platforms option', { platforms: ['web'] }, async ({ pane, platform }) => {
+  platform satisfies 'web';
+  await pane.goto('/');
+});
+createdTest.beforeAll(async ({ platform, handset }) => {
+  if (platform === 'ios') await handset.closeApp();
+});
+// @ts-expect-error pane is a test fixture on web and unavailable in beforeAll
+createdTest.beforeAll(async ({ pane }) => { void pane; });
+// Custom fixtures chain onto createTest(config) via .extend().
+createdTest.extend<{ extra: string }>({
+  extra: async ({ platform, pane, handset }, use) => {
+    if (platform === 'web') await pane.goto('/');
+    else await handset.closeApp();
+    await use('ok');
+  },
+})('uses custom fixture beside inferred targets', async ({ extra, handset }) => {
+  extra satisfies string;
+  if (handset) await handset.closeApp();
+});
+// createTest works with inline literals, `as const satisfies E2EConfig`, and plain `satisfies E2EConfig` too.
+createTest({ targets: [{ name: 'pane', engine: paneEngine }] })('infers inline literal targets', async ({ pane, platform }) => {
+  platform satisfies 'web';
+  await pane.goto('/');
+});
+createTest(constConfig)('infers const config platforms', async ({ platform, handset }) => {
+  platform satisfies 'api' | 'plain' | 'ios';
+  if (platform === 'ios') await handset.closeApp();
+});
+createTest(mixedConfig)('infers satisfies config targets', async ({ pane, handset }) => {
+  if (pane) await pane.goto('/');
+  if (handset) await handset.closeApp();
+});
+// createTest rejects annotated configs, annotated targets, and non-config values.
+// @ts-expect-error the annotated config type is rejected
+createTest(annotatedConfig);
+// @ts-expect-error a target spread from an annotated Target has no engine type either
+createTest(spreadConfig);
+// @ts-expect-error an inline array holding an annotated Target has no engine type either
+createTest({ targets: [annotatedTarget] });
+// @ts-expect-error a target without an engine is rejected
+createTest({ targets: [{ name: 'bad' }] });
+// @ts-expect-error createTest requires a config with targets
+createTest({});
+// @ts-expect-error createTest requires a config object
+createTest(42);
+
 // defineConfig types the services an app.command.env function receives from
 // the config's services. Data keeps its type, and each function of a
 // service's value becomes an async function.
@@ -1581,6 +1653,12 @@ const servicesConfig = defineConfig({
 
 // The config type passed to test.extend types the services fixture in tests, hooks, and fixtures of both scopes.
 const servicesTest = test.extend<{}, {}, typeof servicesConfig>();
+createTest(servicesConfig)('infers service types through createTest', async ({ services, pane }) => {
+  services.mailbox.url satisfies string;
+  await services.mailbox.clear();
+  (await services.mailbox.admin.reset()) satisfies boolean;
+  await pane.goto('/');
+});
 
 servicesTest.beforeEach(async ({ services }) => {
   await services.mailbox.clear();

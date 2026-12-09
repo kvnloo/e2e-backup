@@ -172,12 +172,13 @@ export interface WatchRoot {
 /**
  * The directories the scope's files live under: the literal prefix of each
  * `tests` glob (`tests/**\/*.e2e.ts` watches `tests/`), climbed to the
- * nearest directory that exists so a prefix created later is seen too, and
- * the config's own directory. A glob that starts at the project root
- * (`**\/*.e2e.ts`) watches the root flat and each of its directories, not
- * `node_modules` or a dot directory: Linux registers a watch per file
- * under a recursive root, and installed packages would exhaust them. A
- * root under a recursive root is dropped.
+ * nearest directory that exists so a prefix created later is seen too, the
+ * project's `fixtures/` directory when it exists, and the config's own
+ * directory. A glob that starts at the project root (`**\/*.e2e.ts`) watches
+ * the root flat and each of its directories, not `node_modules` or a dot
+ * directory: Linux registers a watch per file under a recursive root, and
+ * installed packages would exhaust them. A root under a recursive root is
+ * dropped.
  */
 export function watchRoots(scope: WatchScope, globs: CompiledGlobList): WatchRoot[] {
   const roots: WatchRoot[] = [];
@@ -190,6 +191,10 @@ export function watchRoots(scope: WatchScope, globs: CompiledGlobList): WatchRoo
     } else {
       roots.push({ dir, recursive: true });
     }
+  }
+  const fixturesDir = path.join(scope.projectRoot, 'fixtures');
+  if (isDirectory(fixturesDir) && !scope.written.some((out) => isInside(out, fixturesDir))) {
+    roots.push({ dir: fixturesDir, recursive: true });
   }
   if (scope.configPath !== undefined) roots.push({ dir: path.dirname(scope.configPath), recursive: false });
   return roots.filter(

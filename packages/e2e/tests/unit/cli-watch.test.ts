@@ -92,6 +92,7 @@ describe('classifyChange and watchRoots', () => {
     expect(at('e2e.config.ts')).toEqual({ kind: 'config' });
     expect(at('tests', 'helpers.ts')).toEqual({ kind: 'source', file: 'tests/helpers.ts' });
     expect(at('tests', 'fixtures', 'users.json')).toEqual({ kind: 'source', file: 'tests/fixtures/users.json' });
+    expect(at('fixtures', 'test.ts')).toEqual({ kind: 'source', file: 'fixtures/test.ts' });
     expect(at('tests', 'README.md')).toBeUndefined();
     expect(at('tests', 'wip', 'draft.e2e.ts')).toBeUndefined();
     expect(at('node_modules', 'pkg', 'x.e2e.ts')).toBeUndefined();
@@ -147,6 +148,32 @@ describe('classifyChange and watchRoots', () => {
   it("a literal glob watches the file's directory", () => {
     const literal: WatchScope = { ...scope, configPath: undefined, tests: ['tests/agent/signup.e2e.ts'] };
     expect(watchRoots(literal, compileGlobList(literal.tests))).toEqual([{ dir: path.join(root, 'tests', 'agent'), recursive: true }]);
+  });
+
+  it('watches fixtures/ recursively when it exists and is not written by the run', () => {
+    mkdirSync(path.join(root, 'fixtures'));
+    expect(watchRoots(scope, compileGlobList(scope.tests))).toEqual([
+      { dir: path.join(root, 'tests'), recursive: true },
+      { dir: path.join(root, 'fixtures'), recursive: true },
+      { dir: root, recursive: false },
+    ]);
+    const writtenFixtures: WatchScope = { ...scope, written: [...scope.written, path.join(root, 'fixtures')] };
+    expect(watchRoots(writtenFixtures, compileGlobList(writtenFixtures.tests))).toEqual([
+      { dir: path.join(root, 'tests'), recursive: true },
+      { dir: root, recursive: false },
+    ]);
+  });
+
+  it('starts watching fixtures/ when it is created during a watch session', () => {
+    const listeners = new Map<string, (event: string, filename: string | null) => void>();
+    const bursts: unknown[] = [];
+    const watcher = new ChangeWatcher(scope, (changes) => bursts.push(changes), () => undefined, fakeWatch(listeners));
+    watcher.start();
+    expect(listeners.has(path.join(root, 'fixtures'))).toBe(false);
+    mkdirSync(path.join(root, 'fixtures'));
+    listeners.get(root)!('rename', 'fixtures');
+    expect(listeners.has(path.join(root, 'fixtures'))).toBe(true);
+    watcher.close();
   });
 
   it('triggerOf runs the files that still exist, a source change over them, and the config over everything', () => {

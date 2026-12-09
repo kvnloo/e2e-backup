@@ -188,6 +188,8 @@ describe('initializing standalone projects', () => {
     const scaffold = createScaffold(['mobile'], { gateway: GATEWAYS.find((gateway) => gateway.id === 'vercel')! });
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: scaffold.dependencies }));
     writeFileSync(path.join(dir, 'e2e.config.ts'), scaffold.config);
+    mkdirSync(path.join(dir, 'fixtures'));
+    writeFileSync(path.join(dir, 'fixtures', 'test.ts'), scaffold.fixture);
     mkdirSync(path.join(dir, 'tests'));
     for (const test of scaffold.tests) writeFileSync(path.join(dir, 'tests', `${test.name}.e2e.ts`), test.content);
     linkPackages('e2e', 'mobile');
@@ -214,6 +216,8 @@ describe('initializing standalone projects', () => {
     const scaffold = createScaffold(['web', 'mobile'], undefined);
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: scaffold.dependencies }));
     writeFileSync(path.join(dir, 'e2e.config.ts'), scaffold.config);
+    mkdirSync(path.join(dir, 'fixtures'));
+    writeFileSync(path.join(dir, 'fixtures', 'test.ts'), scaffold.fixture);
     mkdirSync(path.join(dir, 'tests'));
     for (const test of scaffold.tests) writeFileSync(path.join(dir, 'tests', `${test.name}.e2e.ts`), test.content);
     linkPackages('e2e', 'web', 'mobile');
@@ -344,6 +348,14 @@ describe('initializing standalone projects', () => {
   it('tells a project that skipped npm install to run it, naming its package manager', async () => {
     await execFileAsync(process.execPath, [CLI, 'init', '--yes'], { cwd: dir });
     writeFileSync(path.join(dir, 'pnpm-lock.yaml'), 'lockfileVersion: 9.0\n');
+    await expect(execFileAsync(process.execPath, [CLI, 'run'], { cwd: dir })).rejects.toMatchObject({
+      code: 2,
+      stdout: expect.stringMatching(
+        /Cannot find package 'e2e' imported from [\s\S]*?e2e is declared in \S+package\.json but is not installed: run pnpm install/,
+      ),
+    });
+    // Once e2e itself is present, the missing engine package still gets the install hint.
+    linkPackages('e2e', 'core');
     await expect(execFileAsync(process.execPath, [CLI, 'run'], { cwd: dir })).rejects.toMatchObject({
       code: 2,
       stdout: expect.stringMatching(

@@ -123,6 +123,14 @@ function exampleTests(engines: NonEmpty<EnginePreset>, ai: boolean): ScaffoldTes
   });
 }
 
+/** The local typed `test` module written to `fixtures/test.ts`. */
+const TEST_FIXTURE = `import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
+`;
+
 /** The runner, the dev dependency every project gets, whether init writes its config or the project keeps its own. */
 export function runnerDependency(): Readonly<Record<string, string>> {
   return { e2e: dependencyRange(packageVersion(import.meta.url, '../../../package.json', '0.0.0')) };
@@ -138,7 +146,7 @@ export function createScaffold(engineIds: NonEmpty<EngineId>, model: ScaffoldMod
   const engines: NonEmpty<EnginePreset> = [getEnginePreset(first), ...rest.map(getEnginePreset)];
   const gateway = model?.gateway;
   const imports = [
-    "import type { E2EConfig } from 'e2e';",
+    "import { defineConfig } from 'e2e';",
     ...engines.flatMap((engine) => engine.imports),
     ...(gateway === undefined ? [] : [gateway.import]),
   ];
@@ -161,10 +169,11 @@ export function createScaffold(engineIds: NonEmpty<EngineId>, model: ScaffoldMod
     },
     config: `${imports.join('\n')}
 
-${preamble}export default {
+${preamble}export default defineConfig({
 ${configFields.join('\n')}
-} satisfies E2EConfig;
+});
 `,
+    fixture: TEST_FIXTURE,
     tests: exampleTests(engines, gateway !== undefined),
     // A detected app's target has its own URL.
     needsAppUrl: engines.some((engine) => engine.needsAppUrl && !(engine.id === 'web' && webApp !== undefined)),

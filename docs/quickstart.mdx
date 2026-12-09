@@ -69,7 +69,9 @@ need Xcode with an iOS simulator runtime, or the Android SDK with an emulator.
   Choose **Web** or **Mobile**, then a
   subscription, a model provider, or **Skip for now** for tests without AI. The
   wizard writes a config and an example test, adds dependencies, and offers
-  to set up your coding agent. It keeps existing files.
+  to set up your coding agent. It keeps existing configs and tests (from
+  `e2e` 0.27.0, a new config also writes `fixtures/test.ts` with
+  [`createTest`](/reference/test#createtest)).
 
   <Tabs>
     <Tab title="Web">

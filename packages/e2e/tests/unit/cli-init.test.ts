@@ -135,6 +135,16 @@ describe('e2e init', () => {
     expect(read('tests/example.e2e.ts')).toContain('// With the model key in the environment, uncomment:');
     expect(read('e2e.config.ts')).toContain("engine: web(),\n    app: {\n      url: process.env.APP_URL ?? 'http://localhost:3000',");
     expect(read('e2e.config.ts')).toContain('// command: {');
+    expect(read('e2e.config.ts')).toContain("import { defineConfig } from 'e2e';");
+    expect(read('e2e.config.ts')).toContain('export default defineConfig({');
+    expect(read('fixtures/test.ts')).toBe(`import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
+`);
+    expect(read('tests/example.e2e.ts')).toContain("import { expect } from 'e2e';");
+    expect(read('tests/example.e2e.ts')).toContain("import { test } from '../fixtures/test.js';");
     expect(read('tests/example.e2e.ts')).toContain("test('app opens'");
     expect(read('tests/example.e2e.ts')).toContain("await app.open('/');");
     expect(read('tests/example.e2e.ts')).toContain("await expect(screen.locator('body')).toBeVisible();");
@@ -291,16 +301,16 @@ describe('e2e init', () => {
     expect(read('e2e.config.ts').includes('// OpenRouter serves the model id and reads OPENROUTER_API_KEY.')).toBe(ai);
     expect(clack.text).not.toHaveBeenCalled();
     expect(read('e2e.config.ts').includes('@e2e-dev/web')).toBe(engine === 'web');
-    expect(read('tests/example.e2e.ts').includes('@e2e-dev/web')).toBe(engine === 'web');
     expect(read('e2e.config.ts').includes('@e2e-dev/mobile')).toBe(device);
-    expect(read('tests/example.e2e.ts').includes('@e2e-dev/mobile')).toBe(device);
     expect(read('e2e.config.ts').includes("engine: electron(), app: { appPath: '.' }")).toBe(engine === 'electron');
-    expect(read('tests/example.e2e.ts').includes("import { test } from '@e2e-dev/electron';")).toBe(engine === 'electron');
     // The scaffold uses no deprecated member: windows are the context's screens.
     expect(read('tests/example.e2e.ts').includes('expect((await context.screens()).length).toBeGreaterThan(0);')).toBe(engine === 'electron');
     expect(read('tests/example.e2e.ts')).not.toContain('windows()');
     expect(read('e2e.config.ts').includes("{ name: 'macos', engine: desktop(), app: { bundleId: 'com.apple.calculator' } }")).toBe(engine === 'desktop');
-    expect(read('tests/example.e2e.ts').includes("import { test } from '@e2e-dev/desktop';")).toBe(engine === 'desktop');
+    expect(read('fixtures/test.ts')).toContain('export const test = createTest(config);');
+    expect(read('tests/example.e2e.ts')).toContain("import { expect } from 'e2e';");
+    expect(read('tests/example.e2e.ts')).toContain("import { test } from '../fixtures/test.js';");
+    expect(read('tests/example.e2e.ts').includes('@e2e-dev/')).toBe(false);
     // A digit key reads the same in every system language, where a named key such as All Clear is translated.
     expect(read('tests/example.e2e.ts').includes("await expect(screen.getByRole('button', '7')).toBeVisible();")).toBe(engine === 'desktop');
     expect(read('tests/example.e2e.ts').includes("// test('the agent adds two numbers', async ({ agent, app }) => {")).toBe(engine === 'desktop');
@@ -486,6 +496,7 @@ describe('e2e init', () => {
             { ...provider, id: 'digit-first', import: "import { 1acme } from '@acme/ai';", expression: '1acme({model})' },
             { ...provider, id: 'strict-mode', import: "import { eval } from '@acme/ai';", expression: 'eval({model})' },
             { ...provider, id: 'config-type', import: "import { E2EConfig } from '@acme/ai';", expression: 'E2EConfig({model})' },
+            { ...provider, id: 'define-config', import: "import { defineConfig } from '@acme/ai';", expression: 'defineConfig({model})' },
             { ...provider, id: 'ci-flag', import: "import { ci } from '@acme/ai';", expression: 'ci({model})' },
             { ...provider, id: 'engine-name', import: "import { web } from '@acme/ai';", expression: 'web({model})' },
             { ...provider, id: 'node-global', import: "import { process } from '@acme/ai';", expression: 'process({model})' },
@@ -701,9 +712,49 @@ describe('e2e init', () => {
     });
     expect(read('e2e.config.ts')).not.toContain('agents: {');
     expect(JSON.parse(read('package.json')).devDependencies).not.toHaveProperty('ai');
-    expect(readdirSync(dir).toSorted()).toEqual(['.gitignore', 'e2e.config.ts', 'package.json', 'tests']);
+    expect(readdirSync(dir).toSorted()).toEqual(['.gitignore', 'e2e.config.ts', 'fixtures', 'package.json', 'tests']);
+    expect(read('fixtures/test.ts')).toContain('createTest(config)');
     expect(output()).toContain('Skipped the agent skill');
     expect(output()).toContain('Skipped the MCP server');
+  });
+
+  it('warns and overwrites an existing fixtures/test.ts when creating a new config, and creates none beside an existing config', async () => {
+    mkdirSync(path.join(dir, 'fixtures'), { recursive: true });
+    writeFileSync(path.join(dir, 'fixtures', 'test.ts'), '// custom fixture\n');
+    // Cancelling in interactive mode keeps the existing file intact.
+    vi.mocked(clack.confirm).mockResolvedValueOnce(false);
+    expect((await init(dir, { engines: ['web'], gateway: 'none', skills: [], mcp: [], ci: 'none', install: false })).result).toBe('cancelled');
+    expect(output()).toContain('Exists, will overwrite: fixtures/test.ts');
+    expect(output()).toContain('Overwrite fixtures/test.ts');
+    expect(read('fixtures/test.ts')).toBe('// custom fixture\n');
+
+    expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
+    expect(read('fixtures/test.ts')).toContain('createTest(config)');
+    expect(output()).toContain('Exists, will overwrite: fixtures/test.ts');
+    expect(output()).toContain('Overwrote fixtures/test.ts');
+
+    rmSync(path.join(dir, 'fixtures'), { recursive: true, force: true });
+    expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).result).toBe('already-initialized');
+    expect(existsSync(path.join(dir, 'fixtures', 'test.ts'))).toBe(false);
+  });
+
+  it.skipIf(!symlinks)('never writes fixtures/test.ts through a symlinked fixtures directory', async () => {
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-outside-'));
+    try {
+      symlinkSync(outside, path.join(dir, 'fixtures'), 'junction');
+      expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
+      expect(existsSync(path.join(outside, 'test.ts'))).toBe(false);
+      expect(output()).toContain('Symlink, not touching: fixtures ->');
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('warns without crashing when fixtures is a regular file', async () => {
+    writeFileSync(path.join(dir, 'fixtures'), 'not a directory\n');
+    expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
+    expect(read('fixtures')).toBe('not a directory\n');
+    expect(output()).toContain('Exists (file), not touching: fixtures');
   });
 
   it.each([
@@ -1945,7 +1996,7 @@ describe('e2e init', () => {
       expect(read('e2e.config.ts')).toContain(`// e2e reads CI the same way: unset, '', '0', and 'false' mean a local run.
 const ci = !['', '0', 'false'].includes(process.env.CI?.trim().toLowerCase() ?? '');
 
-export default {`);
+export default defineConfig({`);
       expect(read('e2e.config.ts')).toContain(`  targets: [{
     engine: web(),
     app: {

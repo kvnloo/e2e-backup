@@ -26,12 +26,18 @@ const GITIGNORE_ENTRIES = [
   '.e2e/videos/',
 ];
 
-/** A project file init creates or rewrites whole. */
+/** A project file init creates, updates, or overwrites whole. */
 export interface PlannedFile {
   readonly relative: string;
   readonly content: string;
-  readonly existing: boolean;
+  readonly action: 'create' | 'update' | 'overwrite';
 }
+
+const APPLIED_VERB: Readonly<Record<PlannedFile['action'], string>> = {
+  create: 'Created',
+  update: 'Updated',
+  overwrite: 'Overwrote',
+};
 
 /** The project's `.gitignore` and the entries init would append to it. */
 export interface GitignorePlan {
@@ -71,7 +77,7 @@ export function writeChanges(writes: InitWrites): void {
     const absolute = path.join(cwd, file.relative);
     mkdirSync(path.dirname(absolute), { recursive: true });
     writeFileSync(absolute, file.content, 'utf8');
-    clack.log.success(`${file.existing ? 'Updated' : 'Created'} ${file.relative}`);
+    clack.log.success(`${APPLIED_VERB[file.action]} ${file.relative}`);
   }
   for (const skill of writes.skillInstalls) writeSkill(cwd, skill);
   if (writes.skillDirs.length === 0) {

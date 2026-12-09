@@ -50,8 +50,8 @@ export function getEnginePresets() {
 }`,
       settings: [],
       file: 'web',
-      example: (options: string) => `import { test } from '@e2e-dev/web';
-import { expect } from 'e2e';
+      example: (options: string) => `import { expect } from 'e2e';
+import { test } from '../fixtures/test.js';
 
 test('app opens', ${options}async ({ app, screen }) => {
   await app.open('/');
@@ -81,8 +81,8 @@ test('app opens', ${options}async ({ app, screen }) => {
         : "{ name: 'android', engine: mobile({ platform: 'android' }), app: { bundleId: 'com.android.settings' } }",
       settings: ['  workers: 1,'],
       file: 'mobile',
-      example: (options: string) => `import { test } from '@e2e-dev/mobile';
-import { expect } from 'e2e';
+      example: (options: string) => `import { expect } from 'e2e';
+import { test } from '../fixtures/test.js';
 
 test('Settings opens', ${options}async ({ app, screen }) => {
   await app.open();
@@ -120,8 +120,8 @@ test('Settings opens', ${options}async ({ app, screen }) => {
       target: "{ name: 'electron', engine: electron(), app: { appPath: '.' } }",
       settings: [],
       file: 'electron',
-      example: (options: string) => `import { test } from '@e2e-dev/electron';
-import { expect } from 'e2e';
+      example: (options: string) => `import { expect } from 'e2e';
+import { test } from '../fixtures/test.js';
 
 test('app opens', ${options}async ({ app, context }) => {
   await app.open();
@@ -151,8 +151,8 @@ test('app opens', ${options}async ({ app, context }) => {
       target: "{ name: 'macos', engine: desktop(), app: { bundleId: 'com.apple.calculator' } }",
       settings: [],
       file: 'desktop',
-      example: (options: string) => `import { test } from '@e2e-dev/desktop';
-import { expect } from 'e2e';
+      example: (options: string) => `import { expect } from 'e2e';
+import { test } from '../fixtures/test.js';
 
 test('Calculator opens', ${options}async ({ app, screen }) => {
   await app.open();
