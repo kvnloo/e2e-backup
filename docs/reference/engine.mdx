@@ -2253,6 +2253,7 @@ export interface EngineStepOptions<Args extends unknown[]> {
   readonly kind?: 'resource' | 'assertion';
   readonly label?: (...args: Args) => string;
   readonly timeout?: 'action' | 'assertion' | 'test' | number | false | ((...args: Args) => number | undefined);
+  readonly extraTime?: (...args: Args) => number;
   readonly verifies?: boolean;
 }
 ```
@@ -2263,6 +2264,7 @@ export interface EngineStepOptions<Args extends unknown[]> {
 | `kind` | `'resource'` or `'assertion'` | `'resource'` |
 | `label` | `(...args) => string` | none |
 | `timeout` | `'action'`, `'assertion'`, `'test'`, milliseconds, `false`, or a function of the arguments | `'action'` |
+| `extraTime` | `(...args) => number`, milliseconds | none |
 | `verifies` | `boolean` | `true` for assertions |
 
 - `name` is the step's API name in reports and traces. Anything else is
@@ -2271,6 +2273,9 @@ export interface EngineStepOptions<Args extends unknown[]> {
 - `timeout: false` means the step owns its deadline; only the running
   phase's bounds it. A function that returns `undefined` takes the action
   timeout.
+- `extraTime` adds time the arguments ask for to the `timeout` budget, such as
+  a typing delay per character. It is ignored with `timeout: false`, and a
+  value that is not a finite number of 0 or more is `INVALID_CONFIG`.
 - A step that exceeds its budget fails with `ACTION_FAILED`, and one the
   attempt cancels with `CANCELLED`. An `EngineError` it throws is mapped by
   the [error table](#errors).

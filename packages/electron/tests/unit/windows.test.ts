@@ -351,3 +351,20 @@ describe('inDocument', () => {
     await expect(inDocument(windowAt(page), 4, navigate(() => Promise.reject(new Error('Cannot find context with specified id'))))).rejects.toMatchObject({ code: 'NODE_STALE' });
   });
 });
+
+describe('electron.keyboard.type', () => {
+  it('takes the action timeout plus its delays, one per character', async () => {
+    const budgets: number[] = [];
+    const surface = {
+      input: (_api: string, _act: unknown, call: EngineCall) => {
+        budgets.push(call.timeoutMs);
+        return Promise.resolve();
+      },
+    } as unknown as ElectronSurface;
+    const { electron } = electronExtension(surface, testSteps(5_000), {} as Screen).context!;
+    await electron.keyboard.type('héllo', { delay: 100 });
+    await electron.keyboard.type('héllo');
+    expect(budgets).toEqual([5_500, 5_000]);
+  });
+});
+

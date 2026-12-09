@@ -371,6 +371,19 @@ describe('dialogs', () => {
     expect(dialogErrors).toEqual([]);
   });
 
+  it('fails window.evaluate() and screen.evaluate() after a dialog nothing answered, once', async () => {
+    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
+    await launch();
+    await expect.poll(() => windows.require().page.title()).toBe('false');
+    const surface = surfaceOver();
+    Object.assign(surface, { app, windowList: windows, dialogs });
+    const operation = { signal: new AbortController().signal, timeoutMs: 3000, origin: 'test' } satisfies EngineCall;
+    await expect(surface.evaluateInWindow(windows.require(), () => document.title, undefined, operation, 'screen.evaluate')).rejects.toMatchObject({
+      code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled alert dialog: Heads up/),
+    });
+    await expect(surface.evaluateInWindow(windows.require(), () => document.title, undefined, operation)).resolves.toBe('false');
+  });
+
   it('answers every dialog as the newest handler says, until it is removed', async () => {
     const { windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${ASKING}; });`);
     dialogs.add('dismiss');
@@ -1237,8 +1250,10 @@ describe('a display: contents wrapper', () => {
  * script, so none of its text becomes part of the script's code.
  */
 function pageApp(page: string, { width, height, scale }: { readonly width: number; readonly height: number; readonly scale: number }): Launched {
+  // No application menu: on Linux its bar attaches to a shown window after the page has laid out, shrinking the
+  // viewport (200 to 173 CSS pixels under xvfb) while a capture may be running, which paints the masks out of place.
   const launched = appWith(
-    `app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: ${width}, height: ${height} }).loadFile(require('node:path').join(__dirname, 'page.html')));`,
+    `require('electron').Menu.setApplicationMenu(null); app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: ${width}, height: ${height} }).loadFile(require('node:path').join(__dirname, 'page.html')));`,
     [`--force-device-scale-factor=${scale}`],
   );
   writeFileSync(path.join(launched.directory, 'page.html'), page);

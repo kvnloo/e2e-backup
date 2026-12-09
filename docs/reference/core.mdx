@@ -260,6 +260,11 @@ const bytes = await state.export({ key });
 The bytes name the engine, the platform, and the names of the secrets in the
 clear. The cookies, the storage, and the secret values are encrypted.
 
+| Throws | When |
+| --- | --- |
+| `SESSION_INVALID` | The state is past 48 MiB, more than `SessionState.import` reads back. |
+| `INVALID_ARGUMENT` | The key is not 32 bytes. |
+
 #### `SessionState.import`
 
 Decrypts bytes that `export` wrote.

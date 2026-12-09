@@ -107,6 +107,8 @@ function notActionable(text: string): EngineError {
   return new EngineError('NOT_ACTIONABLE', text, { retryable: false });
 }
 
+const FULL_PAGE_REFUSAL = 'a desktop window has no page beyond what it shows, so a full-page screenshot is not supported; take the window';
+
 function unsupported(text: string): EngineError {
   return new EngineError('UNSUPPORTED_CAPABILITY', text, { retryable: false });
 }
@@ -687,6 +689,7 @@ export class DesktopSurface {
   }
 
   async observe(context: EngineCall, options: EngineObserveOptions | undefined): Promise<EngineSnapshot> {
+    if (options?.pixels === true && options.fullPage === true) throw unsupported(FULL_PAGE_REFUSAL);
     const operation = withDeadline(context);
     const read = await this.readWindows(operation);
     const screen = this.readable(read);
@@ -1260,7 +1263,7 @@ export class DesktopSurface {
 
   /** A PNG of the window, secure fields masked, cut to `options.clip` when it names one. */
   async screenshot(options: EngineScreenshotOptions, context: EngineCall): Promise<Uint8Array> {
-    if (options.fullPage === true) throw unsupported('a desktop window has no page beyond what it shows, so a full-page screenshot is not supported; take the window');
+    if (options.fullPage === true) throw unsupported(FULL_PAGE_REFUSAL);
     const operation = withDeadline(context);
     const screen = await this.capture(operation);
     // `capture` already refused an app that quit and a locked screen, so with a launched process, the app runs with no window.

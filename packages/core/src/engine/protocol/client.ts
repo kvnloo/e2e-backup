@@ -151,6 +151,8 @@ interface HandleState {
   readonly onEvent: ((event: EngineEvent) => void) | undefined;
   readonly onError: ((error: unknown) => void) | undefined;
   queue: Promise<void>;
+  /** Set once its dispose starts: no operation is sent, but what the server reports until it answers is still delivered. */
+  closing: boolean;
   disposed: boolean;
 }
 
@@ -211,7 +213,7 @@ class EngineClient {
   /** Sends one operation over the handle's worker connection: the handle, its arguments by name, the call last; its result decoded. */
   async #operate(method: EngineMethod, spec: OperationMethod, handle: RemoteHandle, args: readonly unknown[]): Promise<unknown> {
     const state = this.#handles.get(handle);
-    if (state === undefined || state.disposed) {
+    if (state === undefined || state.disposed || state.closing) {
       throw new EngineError('INVALID_STATE', `engine "${this.#manifest.name}" has no open handle ${JSON.stringify(handle?.id)}`, { retryable: false });
     }
     const { link } = state.worker;
@@ -305,9 +307,9 @@ class EngineClient {
     try {
       const handles = new Map<string, HandleState>();
       link = await this.#open({ role: 'worker', cwd: options.projectRoot, app, signal, onNotice }, handles);
-      const answer = (await this.#call(link, LIFECYCLE_METHODS.start, { ...rest, app: encodeApp(app), signal: link.signals.encode(signal), stagingDir })) as {
-        readonly worker: string;
-      };
+      // Bounded by its own signal: a server that never answers must not hold the connection and the staging directory.
+      const starting = this.#call(link, LIFECYCLE_METHODS.start, { ...rest, app: encodeApp(app), signal: link.signals.encode(signal), stagingDir });
+      const answer = (await withAbort(starting, signal, cancelledError)) as { readonly worker: string };
       state = { link, id: answer.worker, stagingDir, handles, nextHandle: 1, disposed: false };
     } catch (cause) {
       if (link !== undefined) await this.#close(link, DEFAULT_CLOSE_MS);
@@ -329,7 +331,7 @@ class EngineClient {
     if (worker.disposed) throw new EngineError('INVALID_STATE', `engine "${this.#manifest.name}" worker is disposed`, { retryable: false });
     const id = `h${String(worker.nextHandle)}`;
     worker.nextHandle += 1;
-    const state: HandleState = { worker, onEvent: options.onEvent, onError: options.onError, queue: Promise.resolve(), disposed: false };
+    const state: HandleState = { worker, onEvent: options.onEvent, onError: options.onError, queue: Promise.resolve(), closing: false, disposed: false };
     worker.handles.set(id, state);
     const opening = this.#call(worker.link, LIFECYCLE_METHODS.open, obj({
       worker: worker.id,
@@ -354,11 +356,17 @@ class EngineClient {
     const handle: RemoteHandle = {
       id,
       dispose: async (dispose) => {
-        if (state.disposed) return;
-        state.disposed = true;
-        worker.handles.delete(id);
-        if (worker.disposed) return;
-        await this.#bounded(worker.link, LIFECYCLE_METHODS.handleDispose, { handle: id, ...this.#wireDispose(worker.link, dispose) }, dispose.signal);
+        if (state.closing || state.disposed) return;
+        state.closing = true;
+        try {
+          if (worker.disposed) return;
+          await this.#bounded(worker.link, LIFECYCLE_METHODS.handleDispose, { handle: id, ...this.#wireDispose(worker.link, dispose) }, dispose.signal);
+          // The server sent every download the handle reported before its answer: an engine without `flush` has no other drain.
+          await withinCleanupBudget(drained(state), { signal: dispose.signal, timeoutMs: dispose.timeoutMs ?? DEFAULT_CLOSE_MS });
+        } finally {
+          state.disposed = true;
+          worker.handles.delete(id);
+        }
       },
     };
     this.#handles.set(handle, state);

@@ -301,6 +301,23 @@ describe('engine extension members', () => {
     await expect(gadget.plain()).rejects.toThrow('plain failure');
   });
 
+  it('adds what extraTime asks for the arguments to the budget the step resolves, and refuses one that is not a duration', async () => {
+    const budgets: number[] = [];
+    const engine = extended((step) => ({
+      gadget: {
+        type: step({ name: 'gadget.type', extraTime: (text: string) => text.length * 100 }, async (call, _text: string) => void budgets.push(call.timeoutMs)),
+        wait: step({ name: 'gadget.wait', timeout: 'assertion', extraTime: () => 250 }, async (call) => void budgets.push(call.timeoutMs)),
+        broken: step({ name: 'gadget.broken', extraTime: () => Number.NaN }, async () => undefined),
+      },
+    }));
+    const { fixtures } = await runtime(engine, { actionTimeout: 2_000, assertionTimeout: 3_000 });
+    const { gadget } = fixtures.context as unknown as { gadget: { type(text: string): Promise<void>; wait(): Promise<void>; broken(): Promise<void> } };
+    await gadget.type('hello');
+    await gadget.wait();
+    expect(budgets).toEqual([2_500, 3_250]);
+    await expect(gadget.broken()).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('extraTime must return a finite number') });
+  });
+
   it('refuses a step named other than as a dotted lower-camel API', async () => {
     const { fixtures } = await runtime(extended((step) => ({ gadget: { bad: step({ name: 'Gadget Bad' }, async () => undefined) } })));
     expect(() => fixtures.context).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('dotted lower-camel') }));
@@ -795,10 +812,20 @@ describe('app steering hooks', () => {
 
   it('app.open() on a device launches the pinned app fresh through restart, as one app.open step', async () => {
     const { engine, calls } = device();
-    const { fixtures, steps } = await runtime(engine);
+    const { fixtures, steps } = await runtime(engine, {}, { bundleId: 'com.example.app' });
     await fixtures.app.open();
     expect(calls).toEqual(['restart']);
     expect(steps.all().map((step) => [step.api, step.status])).toEqual([['app.open', 'passed']]);
+  });
+
+  it('app.open() on an engine that navigates and relaunches, with no app URL and no pinned app, is APP_URL_REQUIRED and launches nothing', async () => {
+    const { engine, calls } = device();
+    const { fixtures } = await runtime(engine);
+    await expect(fixtures.app.open()).rejects.toMatchObject({
+      code: 'APP_URL_REQUIRED',
+      message: expect.stringContaining('pins no app to launch (app.bundleId or app.appPath)'),
+    });
+    expect(calls).toEqual([]);
   });
 
   it('app.open(path) on a device without a link base is APP_URL_REQUIRED and names app.linkBase', async () => {

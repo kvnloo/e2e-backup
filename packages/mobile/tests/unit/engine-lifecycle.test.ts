@@ -15,6 +15,7 @@ vi.mock('node:fs', async (original) => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe('lifecycle', () => {
@@ -165,6 +166,20 @@ describe('lifecycle', () => {
     // Named from the claim, never `qa-<n>`: those name the run's worker slots, which another worker's daemon session may be.
     expect(second.surface.boundDevice).toMatchObject({ session: expect.stringMatching(/^qa-[0-9a-f]{12}$/), deviceId: 'B' });
     expect(second.surface.boundDevice?.session).not.toMatch(/^qa-\d+$/);
+    await second.dispose(cleanup());
+  });
+
+  it('binds a worker to the device E2E_DEVICE names and a second context to another free one', async () => {
+    vi.stubEnv('E2E_DEVICE', 'A');
+    const booted = (id: string) => ({ platform: 'ios', id, name: id, booted: true });
+    const h = harness({ device: undefined });
+    h.fake.respond('devices.list', () => [booted('A'), booted('B')]);
+    h.fake.respond('devices.boot', (args) => ({ id: (args as { udid?: string; device?: string }).udid ?? (args as { device?: string }).device ?? 'A' }));
+    await openHandle(h, { worker: null });
+    expect(h.surface.boundDevice).toMatchObject({ deviceId: 'A' });
+    // The variable names the run's device, which the worker holds: a second context takes from the configured pool.
+    const second = await h.worker.open({ signal: new AbortController().signal });
+    expect(second.surface.boundDevice).toMatchObject({ deviceId: 'B' });
     await second.dispose(cleanup());
   });
 
@@ -469,5 +484,22 @@ describe('lifecycle', () => {
     const exhausted = new AbortController();
     exhausted.abort();
     await expect(h.worker.dispose({ signal: exhausted.signal })).resolves.toBeUndefined();
+  });
+
+  it('keeps the device a context claimed until a session close past the cleanup budget settles', async () => {
+    const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro'] });
+    await openHandle(h);
+    const second = await h.worker.open({ signal: new AbortController().signal });
+    expect(deviceOwner('iPhone 17 Pro')?.pid).toBe(process.pid);
+    let finish: (() => void) | undefined;
+    h.fake.respond('sessions.close', () => new Promise((resolve) => (finish = () => resolve({}))));
+    const exhausted = new AbortController();
+    exhausted.abort();
+    await second.dispose({ signal: exhausted.signal });
+    // The device's session is named after it: another run taking it now could resume the session the late close ends.
+    expect(finish).toBeDefined();
+    expect(deviceOwner('iPhone 17 Pro')?.pid).toBe(process.pid);
+    finish!();
+    await vi.waitFor(() => expect(deviceOwner('iPhone 17 Pro')).toBeUndefined());
   });
 });

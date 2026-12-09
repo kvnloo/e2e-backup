@@ -159,7 +159,7 @@ export function checkTargetApp(targetName: string, engine: EngineHandle, declare
   const appPath = nonEmptyString(app.appPath, `${where}.appPath`);
   const launchArguments = checkLaunchArguments(`${where}.launchArguments`, app.launchArguments);
   const permissions = checkPermissions(app.permissions, where);
-  const linkBase = checkLinkBase(app.linkBase, engine, where);
+  const linkBase = checkLinkBase(app.linkBase, engine, where, url);
   const identity = nonEmptyString(app.identity, `${where}.identity`);
   // Every field but the app process core runs (`command`, `readyUrl`), whose `env` may be a function.
   const engineDeclaration: EngineAppDeclaration = obj({ url, basicAuth, bundleId, appPath, linkBase, identity, environment, launchArguments, permissions });
@@ -268,11 +268,15 @@ function checkPermissions(declared: unknown, where: string): Readonly<Record<str
 /**
  * A link base: an absolute URL, or a bare custom scheme (`shopapp://`), with
  * no query or fragment for a path to land after, on an engine that opens
- * links. The message never echoes the value: it may carry a token.
+ * links and a target with no `app.url`. The message never echoes the value: it may carry a token.
  */
-function checkLinkBase(value: unknown, engine: EngineHandle, where: string): string | undefined {
+function checkLinkBase(value: unknown, engine: EngineHandle, where: string, appUrl: string | undefined): string | undefined {
   const linkBase = nonEmptyString(value, `${where}.linkBase`);
   if (linkBase === undefined) return undefined;
+  // With an app URL, `app.open(path)` opens the path against it and never reads the link base.
+  if (appUrl !== undefined) {
+    throw new ConfigurationError('INVALID_CONFIG', `${where}.linkBase is for a device app with no URL; with app.url, app.open(path) opens the path against it: drop one`);
+  }
   if (engine.navigate === undefined) {
     throw new ConfigurationError(
       'INVALID_CONFIG',

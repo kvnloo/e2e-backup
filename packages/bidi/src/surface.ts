@@ -651,6 +651,7 @@ export class BidiSurface implements EngineDisposable {
 
   /** Opens a blank tab and shows it. */
   async openTab(call: EngineCall): Promise<Tab> {
+    this.failOnDialog();
     return await withBudget(call, 'new tab', async () => {
       const { generation } = this;
       const tab = await this.newTab(generation);
@@ -790,18 +791,21 @@ export class BidiSurface implements EngineDisposable {
 
   /** The handle's cookies, as the browser stores them for its user context. */
   async cookies(call: EngineCall): Promise<readonly BrowserCookie[]> {
+    this.failOnDialog();
     const userContext = this.requireUserContext();
     return await withBudget(call, 'browser.cookies', () => storedCookies(this.connection(), userContext, this.worker.options.browser));
   }
 
   /** Sets cookies in the handle's user context. */
   async setCookies(cookies: readonly BrowserCookie[], call: EngineCall): Promise<void> {
+    this.failOnDialog();
     const userContext = this.requireUserContext();
     await withBudget(call, 'browser.setCookies', (budget) => storeCookies(this.connection(), userContext, cookies, budget));
   }
 
   /** Deletes cookies of the handle's user context: every one, or those listed. */
   async clearCookies(only: readonly BrowserCookie[] | undefined, call: EngineCall): Promise<void> {
+    this.failOnDialog();
     const userContext = this.requireUserContext();
     await withBudget(call, 'browser.clearCookies', (budget) => deleteCookies(this.connection(), userContext, only, budget));
   }

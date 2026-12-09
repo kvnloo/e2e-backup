@@ -29,6 +29,7 @@ import { createScreen, type ScreenContext, type SecretResolver } from '../locato
 import { joinLink, refusesLink } from '../config/app.ts';
 import { resolveAgentTools, resolveTools } from '../config/agent.ts';
 import type { ResolvedAgentConfig, ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
+import { launchesPinnedApp } from '../config/targets.ts';
 import type { AgentTool, App, AppScreenshotOptions, CommandConfig, Context, FixtureScope, RecordingOptions, SetupSession, TestFixtures } from '../types.ts';
 import type { StepRecord, StepRecorder } from './steps.ts';
 
@@ -809,6 +810,13 @@ export function createApp(
         throw new ConfigurationError(
           'UNSUPPORTED_CAPABILITY',
           `app.open() has nothing to open on target "${target.name}": it has no app URL, and engine ${target.engine.name} does not relaunch a pinned app`,
+        );
+      }
+      // An engine that navigates opens a URL; only a pinned app (a bundle id or app path) gives it something to launch instead.
+      if (!launchesPinnedApp(target)) {
+        throw new ConfigurationError(
+          'APP_URL_REQUIRED',
+          `app.open() needs an app URL and target "${target.name}" has none: engine ${target.engine.name} navigates, and the target pins no app to launch (app.bundleId or app.appPath)`,
         );
       }
       await engine.session.app.restart(engine.operation(lifecycleMs()));

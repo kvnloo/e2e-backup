@@ -9,6 +9,7 @@
 import {
   customLocator,
   Deadline,
+  EngineError,
   rejectUnknownOptions,
   resolveNavigationUrl,
   scopeScreen,
@@ -43,6 +44,17 @@ const WAIT_MARGIN_MS = 250;
 /** The deadline a wait inside a call of `timeoutMs` gives up at: a little before the call's own. */
 export function waitDeadline(timeoutMs: number): Deadline {
   return new Deadline(Math.max(0, timeoutMs - Math.min(WAIT_MARGIN_MS, timeoutMs / 10)));
+}
+
+/**
+ * Whether `call` ended because its own budget ran out, not because the test
+ * was cancelled. Under load the call's timer can fire before the earlier
+ * `waitDeadline` of a wait inside it, which then reports what it waited for
+ * rather than a bare cancellation.
+ */
+export function callTimedOut(call: EngineCall): boolean {
+  const reason: unknown = call.signal.reason;
+  return call.signal.aborted && reason instanceof EngineError && reason.code === 'OPERATION_TIMEOUT';
 }
 
 /** The timeout a call's options name, for a step whose budget they may set. */
@@ -91,7 +103,8 @@ function baseOf(app: EngineApp): Parameters<typeof resolveNavigationUrl>[1] {
   const parsed = new URL(written);
   if (parsed.protocol === 'file:') return { href: parsed.href, origin: FILE_ORIGIN, basePath: parsed.pathname };
   if (app.origin === undefined) return undefined;
-  return { href: new URL(parsed.pathname, app.origin).href, origin: app.origin, basePath: parsed.pathname };
+  // Joined, not resolved: a path of `//x` resolved against the origin would read as another host.
+  return { href: new URL(`${app.origin}${parsed.pathname}`).href, origin: app.origin, basePath: parsed.pathname };
 }
 
 function requireSelector(method: string, selector: unknown): string {

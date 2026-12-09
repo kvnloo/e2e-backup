@@ -54,9 +54,24 @@ function stepBudget<Args extends unknown[]>(
   name: string,
 ): number | false {
   const declared = typeof options.timeout === 'function' ? options.timeout(...args) : options.timeout;
+  if (declared === false) return false;
+  const budget = resolvedBudget(declared, engine, environment, name);
+  if (options.extraTime === undefined) return budget;
+  const extra = options.extraTime(...args);
+  if (typeof extra !== 'number' || !Number.isFinite(extra) || extra < 0) {
+    throw new ConfigurationError('INVALID_CONFIG', `step ${name} extraTime must return a finite number of milliseconds of 0 or more, got ${String(extra)}`);
+  }
+  return budget + extra;
+}
+
+/** The budget a step's `timeout` names, in milliseconds. */
+function resolvedBudget(
+  declared: 'action' | 'assertion' | 'test' | number | undefined,
+  engine: LocatorEngine,
+  environment: Pick<AttemptEnvironment, 'budget'>,
+  name: string,
+): number {
   switch (declared) {
-    case false:
-      return false;
     case undefined:
     case 'action':
       return engine.actionTimeout;

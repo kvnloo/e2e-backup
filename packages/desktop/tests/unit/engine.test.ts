@@ -148,13 +148,17 @@ describe('desktop(): worker and handles', () => {
     expect(events).toHaveLength(1);
   });
 
-  it('presses a key with its modifiers held, and refuses a full-page screenshot', async () => {
+  it('presses a key with its modifiers held, and refuses a full-page screenshot and observation', async () => {
     const { engine, worker, fake } = await started();
     const handle = await worker.open({ signal });
     await engine.restart?.(handle, call());
     await engine.keyboard?.press(handle, { key: 'a', modifiers: ['ControlOrMeta'] }, call());
     expect(fake.of('press').at(-1)?.args[0]).toMatchObject({ combo: 'cmd+a' });
     await expect(engine.artifacts?.screenshot(handle, { fullPage: true }, call())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    // An observation's pixels too, before anything is read.
+    const reads = fake.calls.length;
+    await expect(engine.observe!(handle, { pixels: true, fullPage: true }, call())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('full-page screenshot is not supported') });
+    expect(fake.calls).toHaveLength(reads);
   });
 
   it('times out, rather than cancels, an open whose budget ran out', async () => {

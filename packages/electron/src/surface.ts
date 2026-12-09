@@ -525,6 +525,7 @@ export class ElectronSurface {
 
   /** `window.evaluate()`, and a screen's `evaluate()` as `api`: runs test code in the window's page, with the app's own globals. */
   async evaluateInWindow<R, A>(window: AppWindow, fn: (arg: A) => R | Promise<R>, arg: A, operation: EngineCall, api = 'window.evaluate'): Promise<R> {
+    this.failOnDialog();
     if (window.page.isClosed()) throw new TestError('ACTION_FAILED', `${api}: the window has closed`);
     checkJsonArgument(arg, api);
     // Its message is the test's, never read for a pattern.

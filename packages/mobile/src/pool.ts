@@ -118,6 +118,16 @@ export async function bindConfiguredDevices(
   });
 }
 
+/**
+ * `binding` selecting the device by `deviceId` instead of its name. The key
+ * is dropped, never left `undefined`: a binding is worker data, which crosses
+ * as JSON and refuses an `undefined` value.
+ */
+function byId(binding: SlotBinding, deviceId: string): SlotBinding {
+  const { device: _name, ...rest } = binding;
+  return { ...rest, deviceId };
+}
+
 /** Whether the `device` option names a pool of devices rather than one device or a provider. */
 export function isDeviceList(device: unknown): device is readonly string[] {
   return Array.isArray(device);
@@ -289,17 +299,21 @@ class PreparedRun implements PreparedRunLedger {
 
   /**
    * Gives up a slot's device: closes the session `warm` opened on it, then
-   * releases its lock. In that order: once the lock is free another run may
-   * resume a session of the same name, which this run's dispose must never
-   * close.
+   * releases its lock, after the close settles even when `signal` stops the
+   * wait first. In that order: once the lock is free another run may resume
+   * a session of the same name, which this run's dispose must never close.
    */
   async abandon(device: string, session: string, signal: AbortSignal): Promise<void> {
     const client = this.warmed.get(session);
     this.warmed.delete(session);
+    const token = this.locks.get(device);
+    const closing = client === undefined ? Promise.resolve() : this.closeWarmed(client);
     try {
-      if (client !== undefined) await untilAborted(this.closeWarmed(client), signal);
+      await untilAborted(closing, signal);
     } finally {
-      this.release(device);
+      void closing.then(() => {
+        if (token !== undefined && this.locks.get(device) === token) this.release(device);
+      });
     }
   }
 
@@ -320,12 +334,15 @@ class PreparedRun implements PreparedRunLedger {
   async dispose(signal: AbortSignal, timeoutMs: number | undefined): Promise<void> {
     const sessions = [...this.warmed];
     this.warmed.clear();
-    const closing = untilAborted(Promise.all(sessions.map(([, client]) => this.closeWarmed(client))), signal);
+    const closed = Promise.all(sessions.map(([, client]) => this.closeWarmed(client)));
     try {
       const finishes = this.finishes.splice(0);
-      await Promise.all([closing, ...finishes.map((finish) => finish({ ...this.info, signal, timeoutMs }))]);
+      await Promise.all([untilAborted(closed, signal), ...finishes.map((finish) => finish({ ...this.info, signal, timeoutMs }))]);
     } finally {
-      for (const device of this.locks.keys()) this.release(device);
+      // As `abandon`: a close past the budget keeps its device until it settles.
+      void closed.then(() => {
+        for (const device of this.locks.keys()) this.release(device);
+      });
     }
   }
 }
@@ -515,7 +532,7 @@ export class DevicePool {
       }
       run.locks.set(device, lock);
     }
-    const worker: MobileWorkerData = obj({ binding: { ...binding, session }, session, lock, runId: info.runId, targetName: info.targetName });
+    const worker: MobileWorkerData = obj({ binding: obj({ ...binding, session }), session, lock, runId: info.runId, targetName: info.targetName });
     try {
       await this.warm(run, slot, bindings.length, binding, session, info, discovered);
     } catch (cause) {
@@ -534,11 +551,11 @@ export class DevicePool {
    * closed right after, so the device's own session can be named after it.
    */
   private async identify(binding: SlotBinding, signal: AbortSignal, log: (line: string) => void): Promise<SlotBinding> {
-    if (binding.device !== undefined && readsAsDeviceId(binding.device)) return { ...binding, deviceId: binding.device, device: undefined };
+    if (binding.device !== undefined && readsAsDeviceId(binding.device)) return byId(binding, binding.device);
     if (binding.device !== undefined) {
       const name = binding.device.toLowerCase();
       const booted = (await this.inventory(signal)).filter((device) => device.booted && device.name.toLowerCase() === name);
-      if (booted.length === 1) return { ...binding, deviceId: booted[0]!.id, device: undefined };
+      if (booted.length === 1) return byId(binding, booted[0]!.id);
     }
     const client = this.createClient(`e2e-boot-${randomUUID().slice(0, 8)}`, binding);
     const label = deviceLabel(binding) ?? `a ${this.options.platform} device`;
@@ -546,7 +563,7 @@ export class DevicePool {
     try {
       const booted = await runCommand('boot', () => client.devices.boot(bootRequest(deviceSelection(this.options.platform, binding))), signal);
       // A daemon that names no id leaves the device as configured, and its session named after that.
-      return typeof booted.id === 'string' && booted.id !== '' ? { ...binding, deviceId: booted.id, device: undefined } : binding;
+      return typeof booted.id === 'string' && booted.id !== '' ? byId(binding, booted.id) : binding;
     } finally {
       await client.sessions.close().catch(() => undefined);
     }
@@ -559,10 +576,12 @@ export class DevicePool {
    * claim takes. `undefined` for a leased pool, or when none is free. A
    * worker started without `prepare` acquires its own device under the
    * first slot's session (`primary`); any other acquisition is an extra
-   * handle's (`acquiredSessionFor`).
+   * handle's (`acquiredSessionFor`). Only the first follows `E2E_DEVICE`:
+   * the device it names is the run's, which the worker drives already, so
+   * an extra handle takes from the configured pool.
    */
   async acquire(driven: DrivenDevices, signal: AbortSignal, log: (line: string) => void, primary = false): Promise<AcquiredDevice | undefined> {
-    const source = this.runSource();
+    const source = primary ? this.runSource() : this.source;
     if (!(source instanceof BootedDevices || source instanceof ConfiguredDevices)) return undefined;
     for (const candidate of await source.candidates(signal, driven.devices)) {
       const binding = candidate.deviceId === undefined ? await this.identify(candidate, signal, log) : candidate;
@@ -571,7 +590,7 @@ export class DevicePool {
       const lock = lockToken();
       const session = primary ? this.sessionFor(binding, 0) : this.acquiredSessionFor(binding, lock);
       if (driven.sessions.has(session)) continue;
-      if (claimDevice(deviceLockKey(binding, session), lock)) return { binding: { ...binding, session }, session, lock };
+      if (claimDevice(deviceLockKey(binding, session), lock)) return { binding: obj({ ...binding, session }), session, lock };
     }
     return undefined;
   }

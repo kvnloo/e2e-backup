@@ -7,6 +7,7 @@
 import { writeFileSync } from 'node:fs';
 import { AppError } from 'agent-device';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { validateJsonEntries } from '@e2e-dev/core/lib/internal/json-value';
 import type { MobileWorkerData } from '../../src/bindings.ts';
 import { claimDevice, deviceOwner, lockFile, lockToken, releaseDevice } from '../../src/session-lock.ts';
 import { disposeHarnesses, harness, operation, type Harness } from '../helpers/harness.ts';
@@ -342,6 +343,21 @@ describe('prepare', () => {
     expect(offline.fake.methods()).not.toContain('devices.boot');
   });
 
+  it('keeps a warmed device until its session close settles, past the dispose budget', async () => {
+    const h = harness({ device: undefined });
+    h.fake.respond('devices.list', () => [booted('A')]);
+    const prepared = await h.prepare({ maxWorkers: 1 });
+    let finish: (() => void) | undefined;
+    h.fake.respond('sessions.close', () => new Promise((resolve) => (finish = () => resolve({}))));
+    const exhausted = new AbortController();
+    exhausted.abort();
+    await prepared.dispose!({ signal: exhausted.signal });
+    expect(finish).toBeDefined();
+    expect(deviceOwner('A')?.pid).toBe(process.pid);
+    finish!();
+    await vi.waitFor(() => expect(deviceOwner('A')).toBeUndefined());
+  });
+
   it('closes every session it warmed on dispose, logs one that will not close, and still lets go of the devices', async () => {
     const h = harness({ device: undefined });
     h.fake.respond('devices.list', () => [booted('A'), booted('B')]);
@@ -367,6 +383,33 @@ describe('prepare', () => {
     });
     await gonePrepared.dispose!({ signal: new AbortController().signal });
     expect(goneLines.some((line) => line.includes('did not close'))).toBe(false);
+  });
+
+  it('hands over worker data that crosses as JSON however each slot was bound: a UDID, a name the inventory or a boot resolves, or discovery', async () => {
+    const entries = (workers: readonly MobileWorkerData[] | undefined) => {
+      expect(workers?.length).toBeGreaterThan(0);
+      validateJsonEntries(workers!, (index) => `prepare() worker entry ${index}`);
+    };
+    // A UDID `E2E_DEVICE` names, as CI's `--device` does: bound by name, then selected by id.
+    vi.stubEnv('E2E_DEVICE', '6F1C7E2A-8D4B-4F3A-9C1E-2B7D5A9E0F13');
+    const udid = harness({ device: 'iPhone 16e' });
+    const fromUdid = await udid.prepare();
+    expect(fromUdid.workers?.[0]?.binding).toStrictEqual({ deviceId: '6F1C7E2A-8D4B-4F3A-9C1E-2B7D5A9E0F13', session: 'e2e-6F1C7E2A-8D4B-4F3A-9C1E-2B7D5A9E0F13' });
+    entries(fromUdid.workers);
+    await disposeHarnesses();
+    vi.unstubAllEnvs();
+    // A name a booted device lists, a name a boot resolves, and discovery.
+    const listed = harness({ device: ['iPhone 17'] });
+    listed.fake.respond('devices.list', () => [booted('U-17', 'iPhone 17')]);
+    entries((await listed.prepare()).workers);
+    await disposeHarnesses();
+    const resolved = harness({ device: 'iPhone 16e' });
+    resolved.fake.respond('devices.boot', (args) => ((args as { device?: string }).device === 'iPhone 16e' ? { id: 'U-16E', device: 'iPhone 16e' } : {}));
+    entries((await resolved.prepare()).workers);
+    await disposeHarnesses();
+    const discovered = harness({ device: undefined });
+    discovered.fake.respond('devices.list', () => [booted('U-A'), booted('U-B')]);
+    entries((await discovered.prepare({ maxWorkers: 2 })).workers);
   });
 });
 

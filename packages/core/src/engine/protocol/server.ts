@@ -263,8 +263,12 @@ class EngineServer {
       const id = String(params.handle);
       const served = this.#handles.get(id);
       this.#handles.delete(id);
+      // Downloads the last operation reported reach the client before the answer: an engine without `flush` has no other drain.
+      const startedMs = Date.now();
+      await withinCleanupBudget(this.#drainStaging(id), { signal: options.signal, timeoutMs: options.timeoutMs ?? DISCONNECT_CLEANUP_MS });
       this.#forget(id);
-      await served?.handle.dispose(options);
+      const remaining = options.timeoutMs === undefined ? {} : { timeoutMs: Math.max(0, options.timeoutMs - (Date.now() - startedMs)) };
+      await served?.handle.dispose({ ...options, ...remaining });
       return null;
     }));
   }

@@ -103,6 +103,10 @@ function createElectron(surface: ElectronSurface, step: EngineStepFactory, focus
   };
   const keyLabel = (key: unknown): string => String(key);
   const charsLabel = (value: unknown): string => `${typeof value === 'string' ? [...value].length : 0} chars`;
+  const typingDelays = (value: unknown, options?: { readonly delay?: number }): number => {
+    const delay = options?.delay;
+    return typeof value === 'string' && typeof delay === 'number' && Number.isFinite(delay) && delay > 0 ? [...value].length * delay : 0;
+  };
   const holdKey = (direction: 'down' | 'up') =>
     step({ name: `electron.keyboard.${direction}`, label: keyLabel }, async (call, key: string) => {
       const name = plainText(key, direction);
@@ -133,19 +137,16 @@ function createElectron(surface: ElectronSurface, step: EngineStepFactory, focus
       press: step({ name: 'electron.keyboard.press', label: keyLabel }, async (call, key: string) => surface.pressKey(plainText(key, 'press'), call)),
       down: holdKey('down'),
       up: holdKey('up'),
-      type: (() => {
-        const run = async (call: EngineCall, value: string, options?: { readonly delay?: number }): Promise<void> => {
+      type: step(
+        // The action timeout, plus the time its delays ask: one per character.
+        { name: 'electron.keyboard.type', label: (value: string) => charsLabel(value), extraTime: typingDelays },
+        async (call, value: string, options?: { readonly delay?: number }) => {
           const delay = options?.delay ?? 0;
           if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) throw new TestError('INVALID_ARGUMENT', 'electron.keyboard.type({ delay }) takes a number of milliseconds');
           const typed = plainText(value, 'type');
           await surface.input('keyboard.type', (window, budget) => typeKeys(window, typed, delay, budget), call);
-        };
-        // Typing with a delay takes the time its delays ask, which no action timeout knows of: it owns its deadline.
-        const label = (value: string, _options?: { readonly delay?: number }): string => charsLabel(value);
-        const paced = step({ name: 'electron.keyboard.type', label }, run);
-        const delayed = step({ name: 'electron.keyboard.type', label, timeout: false }, run);
-        return (value: string, options?: { readonly delay?: number }) => ((options?.delay ?? 0) === 0 ? paced : delayed)(value, options);
-      })(),
+        },
+      ),
       insertText: step({ name: 'electron.keyboard.insertText', label: charsLabel }, async (call, value: string) => {
         const inserted = plainText(value, 'insertText');
         await surface.input('keyboard.insertText', (window, budget) => budget.send(() => window.page.keyboard.insertText(inserted)), call);

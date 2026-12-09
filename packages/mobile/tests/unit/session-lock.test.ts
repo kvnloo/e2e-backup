@@ -33,6 +33,24 @@ function age(file: string): void {
   utimesSync(file, old, old);
 }
 
+/** A worker thread claiming `device`; it stays up after claiming unless `returns`. */
+function claimingThread(device: string, mode: 'claim' | 'claim-and-keep', returns = true) {
+  const script = fileURLToPath(new URL('../helpers/claim-device-thread.ts', import.meta.url));
+  const shared = new Int32Array(new SharedArrayBuffer(4));
+  const worker = new Worker(script, { workerData: { device, mode, stay: !returns, outcome: shared } });
+  const outcome = new Promise<string>((resolve, reject) => {
+    worker.once('error', reject);
+    const poll = (): void => {
+      const written = Atomics.load(shared, 0);
+      if (written === 0) setTimeout(poll, 5);
+      else resolve(written === 1 ? 'claimed' : 'refused');
+    };
+    poll();
+  });
+  const ended = new Promise<void>((resolve) => worker.once('exit', () => resolve()));
+  return { worker, outcome, ended };
+}
+
 describe('device locks', () => {
   it('holds a device for one claim at a time, the same claim included, until it is released', () => {
     const device = `device-${lockToken()}`;
@@ -128,26 +146,35 @@ describe('device locks', () => {
     releaseDevice(device, next);
   });
 
-  it('never takes a device a worker thread of this process holds, nor lets that thread take this one\'s', async () => {
+  it('never takes a device a live worker thread of this process holds, nor lets that thread take this one\'s', async () => {
     const device = `device-${lockToken()}`;
     const token = lockToken();
     expect(claimDevice(device, token)).toBe(true);
-    const script = fileURLToPath(new URL('../helpers/claim-device-thread.ts', import.meta.url));
-    const run = (mode: string) =>
-      new Promise<string>((resolve, reject) => {
-        const outcome = new Int32Array(new SharedArrayBuffer(4));
-        const worker = new Worker(script, { workerData: { device, mode, outcome } });
-        worker.once('exit', () => resolve(['none', 'claimed', 'refused'][Atomics.load(outcome, 0)]!));
-        worker.once('error', reject);
-      });
     // The thread's held tokens are its own: this thread's live claim must still read as live there.
-    expect(await run('claim')).toBe('refused');
+    const refused = claimingThread(device, 'claim');
+    expect(await refused.outcome).toBe('refused');
+    await refused.ended;
     releaseDevice(device, token);
     // A thread that claims and keeps the device: its lock is live here though this thread never held its token.
-    expect(await run('claim-and-keep')).toBe('claimed');
+    const keeper = claimingThread(device, 'claim-and-keep', false);
+    expect(await keeper.outcome).toBe('claimed');
     expect(deviceOwner(device)?.pid).toBe(process.pid);
     expect(claimDevice(device, lockToken())).toBe(false);
-    rmSync(lockFile(device), { force: true });
+    await keeper.worker.terminate();
+  });
+
+  it.skipIf(process.platform === 'win32')('takes over a claim a worker thread kept when that thread ends, terminated or not', async () => {
+    for (const end of ['terminate', 'return'] as const) {
+      const device = `device-${lockToken()}`;
+      const keeper = claimingThread(device, 'claim-and-keep', end === 'return');
+      expect(await keeper.outcome).toBe('claimed');
+      if (end === 'terminate') await keeper.worker.terminate();
+      await keeper.ended;
+      expect(deviceOwner(device)).toBeUndefined();
+      const next = lockToken();
+      expect(claimDevice(device, next)).toBe(true);
+      releaseDevice(device, next);
+    }
   });
 
   it('takes over a lock file it cannot read', () => {

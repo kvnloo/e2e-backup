@@ -297,13 +297,41 @@ interface OpenHandle {
   readonly onEvent: ((event: EngineEvent) => void) | undefined;
   /** Where this handle's recordings are written, made on the first one; the harness moves each file out. */
   videoDir: string | undefined;
+  /** Every recording started on the handle, for `close` to tell which files nobody collected. */
+  readonly recordings: Recording[];
 }
 
 /** One recording of the device: agent-device's screen recording, or the device provider's own. */
 type Recording = ScreenRecording | LeaseRecording;
 
+/** Who collects a recording's file: the `stopVideo` callers that waited for it, and whether one got it. */
+interface RecordingCollection {
+  /** The signals of the `stopVideo` calls that asked for the recording; one still live when the stop settles takes the file. */
+  collectors?: AbortSignal[];
+  /** A `stopVideo` call returned the recording's segment. */
+  delivered?: boolean;
+}
+
+/** Whether nobody takes a settled recording's file: no call got it, and none is still waiting for it. */
+function uncollected(recording: Recording): boolean {
+  return recording.delivered !== true && !(recording.collectors ?? []).some((signal) => !signal.aborted);
+}
+
+/** Removes a closed handle's video directory: whole when a file in it is nobody's, else only once the harness emptied it. */
+function clearVideoDir(directory: string, recordings: readonly Recording[]): void {
+  if (recordings.some(uncollected)) {
+    rmSync(directory, { recursive: true, force: true });
+    return;
+  }
+  try {
+    rmdirSync(directory);
+  } catch {
+    // Not empty, or already gone.
+  }
+}
+
 /** agent-device's screen recording: where its file lands, and when the device confirmed it was on. */
-interface ScreenRecording {
+interface ScreenRecording extends RecordingCollection {
   readonly kind: 'screen';
   readonly absolute: string;
   startedAt: string;
@@ -312,7 +340,7 @@ interface ScreenRecording {
 }
 
 /** The device provider's recording of the leased device, as its `record` is starting it or started it. */
-interface LeaseRecording {
+interface LeaseRecording extends RecordingCollection {
   readonly kind: 'lease';
   /** The directory a recording the provider writes as a file goes into. */
   readonly dir: string;
@@ -747,7 +775,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     } else if (recording?.kind === 'lease') {
       await this.stopLeaseRecording(recording, options.signal);
     }
-    this.handle = { attemptId: randomUUID(), traced: options.traced === true, onEvent: options.onEvent, videoDir: undefined };
+    this.handle = { attemptId: randomUUID(), traced: options.traced === true, onEvent: options.onEvent, videoDir: undefined, recordings: [] };
     this.generation = new Map();
     this.located.clear();
   }
@@ -762,6 +790,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async close(signal: AbortSignal): Promise<void> {
     const dangling = this.recording;
     const videoDir = this.handle?.videoDir;
+    const recordings = this.handle?.recordings ?? [];
     this.handle = undefined;
     this.generation = new Map();
     this.located.clear();
@@ -771,14 +800,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       await this.settleInflight(signal).catch(() => undefined);
       await this.stopScreenRecording(dangling, signal).catch(() => undefined);
     }
-    // The harness moves every segment out as `stopVideo` returns it; only a
-    // directory left empty goes, so a stop still settling keeps its file.
+    // The harness moves every segment out as `stopVideo` returns it. A stop
+    // every caller gave up on still writes its file once it settles, maybe
+    // after this close, and nobody takes it: the directory goes with it then.
     if (videoDir !== undefined) {
-      try {
-        rmdirSync(videoDir);
-      } catch {
-        // Not empty, or already gone.
-      }
+      const cleared = Promise.allSettled(recordings.map((recording) => recording.stopping)).then(() => clearVideoDir(videoDir, recordings));
+      await untilAborted(cleared, signal);
     }
     await this.restoreLocale(signal);
   }
@@ -870,6 +897,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // still records, and `close` must be able to stop it.
     const recording: ScreenRecording = { kind: 'screen', absolute, startedAt: new Date().toISOString() };
     this.recording = recording;
+    handle.recordings.push(recording);
     await this.command(
       'start video recording',
       // The whole screen: an app scope refuses to start while no app is open, before `app.open()` and after `closeApp()`.
@@ -893,10 +921,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.openHandle('stopVideo');
     const video = this.recording;
     if (video === undefined) return [];
+    (video.collectors ??= []).push(operation.signal);
     if (video.kind === 'lease') {
-      return [await this.stopLeaseRecording(video, operation.signal)];
+      const segment = await this.stopLeaseRecording(video, operation.signal);
+      video.delivered = true;
+      return [segment];
     }
     const result = await this.stopScreenRecording(video, operation.signal);
+    video.delivered = true;
     // The device may finalize the file under a path of its own choosing; the
     // segment names the file the recording was started for.
     const written = typeof result.outPath === 'string' ? result.outPath : video.absolute;
@@ -937,6 +969,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const started = recordLease(provider, lease, { runId, targetName, attemptId: handle.attemptId, env: process.env, signal });
     const video: LeaseRecording = { kind: 'lease', recorder, started, dir: this.videoDir(handle) };
     this.recording = video;
+    handle.recordings.push(video);
     void started.catch(() => {
       if (this.recording === video) this.recording = undefined;
     });
@@ -1003,15 +1036,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       : client.sessions.close().then(() => {
         if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
       }).catch(() => undefined);
+    let settling: Promise<unknown> = Promise.all([stopping, closing]);
     try {
-      await untilAborted(Promise.all([stopping, closing]), signal);
+      await untilAborted(settling, signal);
       if (keepSession && client !== undefined && revoked(reuseSignal)) {
-        await untilAborted(client.sessions.close().catch(() => undefined), signal);
+        settling = client.sessions.close().catch(() => undefined);
+        await untilAborted(settling, signal);
       }
     } finally {
       const owned = this.ownedLock;
       this.ownedLock = undefined;
-      if (owned !== undefined) releaseDevice(owned.device, owned.token);
+      // A close past the budget keeps the device until it settles: sessions are named after the device, so a run that took it sooner could resume one the late close then ends.
+      if (owned !== undefined) void settling.then(() => releaseDevice(owned.device, owned.token));
     }
     if (restoreFailure !== undefined) throw restoreFailure.cause;
   }

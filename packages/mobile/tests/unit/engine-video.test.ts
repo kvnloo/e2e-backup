@@ -1,6 +1,6 @@
 /** Reference lifetime, snapshot generations, and video, through the engine contract over a scripted client. */
 
-import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -327,6 +327,37 @@ describe('video', () => {
     expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(closes);
     await h.engine.artifacts!.startVideo!(h.handle, operation());
     await h.handle.dispose(cleanup());
+  });
+
+  it('removes the file of a stop every caller gave up on once it settles, after the handle closed', async () => {
+    const h = harness();
+    let releaseStop: (() => void) | undefined;
+    h.fake.respond('recording.record', (args) => {
+      const { action, path: file } = args as { action: 'start' | 'stop'; path?: string };
+      // The recorder writes its file as it records, so the directory is not empty when the handle closes.
+      if (action === 'start') {
+        writeFileSync(file!, 'mp4 header');
+        return { recording: 'started' };
+      }
+      return new Promise((resolve) => {
+        releaseStop = () => {
+          appendFileSync(requested(h), 'mp4 bytes');
+          resolve({ recording: 'stopped' });
+        };
+      });
+    });
+    await openHandle(h);
+    await h.engine.artifacts!.startVideo!(h.handle, operation());
+    const budget = new AbortController();
+    const stopping = h.engine.artifacts!.stopVideo!(h.handle, operation(budget.signal));
+    await vi.waitFor(() => expect(releaseStop).toBeDefined());
+    budget.abort();
+    await expect(stopping).rejects.toMatchObject({ code: 'CANCELLED' });
+    const exhausted = new AbortController();
+    exhausted.abort();
+    await h.handle.dispose({ signal: exhausted.signal });
+    releaseStop!();
+    await vi.waitFor(() => expect(existsSync(path.dirname(requested(h)))).toBe(false));
   });
 
   it.each([0, 2])('retries a stop that rejects %i promise turns before cleanup after its first caller cancels', async (turns) => {

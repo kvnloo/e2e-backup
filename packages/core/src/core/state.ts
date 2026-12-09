@@ -88,6 +88,13 @@ export class SessionState {
       saved.secrets,
       key,
     );
+    // Written only when `import` reads it back: the schema caps the ciphertext, the state and its base64 inside it.
+    if (document.state.ciphertext.length > CIPHERTEXT_MAX_CHARS) {
+      throw new ConfigurationError(
+        'SESSION_INVALID',
+        `the session state is ${mebibytes(document.state.ciphertext.length * 0.75)} MiB encrypted, past the ${mebibytes(CIPHERTEXT_MAX_CHARS * 0.75)} MiB a session-state-2 document holds; save less state, such as fewer or smaller cookies and storage entries`,
+      );
+    }
     return new TextEncoder().encode(`${JSON.stringify(document)}\n`);
   }
 
@@ -178,7 +185,10 @@ const TIMESTAMP_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2
 /** A 12-byte IV and a 16-byte tag in base64. */
 const IV_PATTERN = /^[A-Za-z0-9+/]{16}$/u;
 const TAG_PATTERN = /^[A-Za-z0-9+/]{22}==$/u;
+/** The base64 of 64 MiB, the most ciphertext `schema/session-state-v2.schema.json` admits: 48 MiB of state, base64 in the payload. */
 const CIPHERTEXT_MAX_CHARS = 89_478_488;
+
+const mebibytes = (bytes: number): string => (bytes / 1024 / 1024).toFixed(1).replace(/\.0$/, '');
 
 /**
  * Whether `text` is padded base64, checked one character at a time: a

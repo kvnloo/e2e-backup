@@ -822,6 +822,12 @@ export interface EngineStepOptions<Args extends unknown[]> {
    * of the arguments (undefined: the action timeout).
    */
   readonly timeout?: 'action' | 'assertion' | 'test' | number | false | ((...args: Args) => number | undefined);
+  /**
+   * Milliseconds added to the budget `timeout` resolves to, for the time
+   * these arguments ask on top of the action itself, such as the delays a
+   * paced `keyboard.type` waits through. Ignored with `timeout: false`.
+   */
+  readonly extraTime?: (...args: Args) => number;
   /** The step verifies something; assertions do by default. */
   readonly verifies?: boolean;
 }

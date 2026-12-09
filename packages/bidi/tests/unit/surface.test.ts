@@ -170,11 +170,11 @@ describe('BidiSurface handles', () => {
     expect(String(heard.errors[1])).toMatch(/the handler broke on again/);
   });
 
-  it('fails the viewport change and the screen list that follow a dialog nothing answered', async () => {
+  it('fails the viewport change, the screen list, the cookie calls, and a new tab that follow a dialog nothing answered', async () => {
     const fake = fakeBrowser();
     const surface = await started(fake);
     const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
-    const browser = createBrowser(surface, steps, (url) => url);
+    const browser = createBrowser(surface, steps, (url) => new URL(url, 'http://app/').href);
     // Waits for the decline, not a flush: a flush would report the failure instead of leaving it to the next step.
     const unanswered = async (message: string) => {
       const declined = fake.calls('browsingContext.handleUserPrompt').length;
@@ -189,6 +189,19 @@ describe('BidiSurface handles', () => {
 
     await unanswered('before the list');
     await expect(surface.listScreens(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: before the list' });
+
+    // The cookie calls and a new tab, each once: the step after the one it failed goes on.
+    for (const [message, run, method] of [
+      ['before the cookies', () => browser.cookies(), 'storage.getCookies'],
+      ['before setting cookies', () => browser.setCookies([{ name: 'a', value: 'b', url: 'http://app/' }]), 'storage.setCookie'],
+      ['before clearing cookies', () => browser.clearCookies(), 'storage.deleteCookies'],
+      ['before the new tab', () => browser.newTab(), 'browsingContext.create'],
+    ] as const) {
+      await unanswered(message);
+      const sent = fake.calls(method).length;
+      await expect(run()).rejects.toMatchObject({ code: 'INVALID_STATE', message: `unhandled alert dialog: ${message}` });
+      expect(fake.calls(method)).toHaveLength(sent);
+    }
   });
 
   it('fails every call of a handle whose browser went away, and says so on its events', async () => {

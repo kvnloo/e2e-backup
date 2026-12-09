@@ -44,6 +44,14 @@ describe('EngineApp.declared', () => {
   });
 });
 
+describe('app.linkBase', () => {
+  it('is refused beside app.url, which app.open(path) opens against instead', () => {
+    expect(() => checkTargetApp('web', recordingEngine([]), { url: 'http://127.0.0.1:3000', linkBase: 'shopapp://' })).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" app.linkBase is for a device app with no URL; with app.url, app.open(path) opens the path against it: drop one' }),
+    );
+  });
+});
+
 describe('app.basicAuth', () => {
   const engine = recordingEngine([]);
 

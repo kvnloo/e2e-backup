@@ -19,7 +19,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EventEmitter } from 'node:events';
 import type { Download, Page } from 'playwright-core';
-import { TestError, type EngineWorker } from '@e2e-dev/core/engine';
+import { EngineError, TestError, type EngineStepFactory, type EngineWorker } from '@e2e-dev/core/engine';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { createBrowser, type Browser, type WebRoute } from '../../src/browser.ts';
 import { urlResolver } from '../../src/page-members.ts';
@@ -248,6 +248,20 @@ describe('browser route and waitForResponse decisions', () => {
       code: 'ACTION_FAILED', message: expect.stringContaining('0 of 2 downloads'),
     });
     expect((page as unknown as EventEmitter).listenerCount('download')).toBe(listeners);
+  });
+
+  it('reports the downloads it waited for when the call budget runs out before the wait does', async () => {
+    // The call's own timer fires first, as it can under load; the wait still names the downloads, not a bare cancellation.
+    const budget = new AbortController();
+    const step: EngineStepFactory = (_options, run) => (...args) =>
+      run({ signal: budget.signal, timeoutMs: 5_000, origin: 'test' }, ...args);
+    const timing = createBrowser(surface, step, urlResolver(surface.worker.app));
+    const trigger = async (): Promise<void> => {
+      budget.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its 5000ms budget', { retryable: false }));
+    };
+    await expect(timing.waitForDownloads(trigger, { count: 2 })).rejects.toMatchObject({
+      code: 'ACTION_FAILED', message: expect.stringContaining('0 of 2 downloads'),
+    });
   });
 
   it.each(['waitForDownload', 'waitForDownloads'] as const)('%s bounds saving a download whose HTTP body never finishes', async (method) => {

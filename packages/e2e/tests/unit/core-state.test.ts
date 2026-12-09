@@ -46,6 +46,14 @@ describe('SessionState', () => {
     expect(Buffer.from(restoredStateFor(restored, identity).state.data).equals(Buffer.from(large))).toBe(true);
   });
 
+  it('refuses to export a state larger than import reads back, and exports one just under it', async () => {
+    // The payload holds the state in base64, so 48 MiB of state is the 64 MiB of ciphertext the schema admits.
+    const over = SessionState.captured(identity, { data: new Uint8Array(48 * 1024 * 1024 + 1024) }, []);
+    await expect(over.export({ key })).rejects.toMatchObject({ code: 'SESSION_INVALID', message: expect.stringMatching(/past the 64 MiB a session-state-2 document holds/) });
+    const under = SessionState.captured(identity, { data: new Uint8Array(48 * 1024 * 1024 - 1024) }, []);
+    await expect(SessionState.import(await under.export({ key }), { key })).resolves.toBeInstanceOf(SessionState);
+  });
+
   it('refuses another key, an edited document, and something that is not one as SESSION_INVALID', async () => {
     const bytes = await captured().export({ key });
     await expect(SessionState.import(bytes, { key: new Uint8Array(32).fill(2) })).rejects.toMatchObject({ code: 'SESSION_INVALID' });

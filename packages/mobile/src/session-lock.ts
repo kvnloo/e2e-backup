@@ -13,8 +13,12 @@
  * lock whose owner is gone is stale and taken over.
  *
  * A lock written by another thread of this process (a `worker_threads`
- * worker, whose held tokens this thread cannot see) is live while this
- * process is.
+ * worker, whose held tokens this thread cannot see) is live while that
+ * thread is: a worker that claims listens on a unix socket in the lock
+ * directory, which Node removes when the thread ends however it ends
+ * (`worker.terminate()` included, where no exit listener runs). Where there
+ * is no such socket (Windows, a path too long for one), the claim is live
+ * while this process is.
  *
  * Every claim reads and writes the lock inside a short critical section
  * guarded by an exclusively created guard file, so two processes that find
@@ -33,10 +37,11 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
 import path from 'node:path';
-import { threadId } from 'node:worker_threads';
+import { isMainThread, threadId } from 'node:worker_threads';
 import { EngineError } from '@e2e-dev/core/engine';
 
 /** Who wrote a lock or guard file. */
@@ -51,6 +56,8 @@ interface OwnerIdentity {
 /** What a lock file holds. */
 interface LockRecord extends OwnerIdentity {
   readonly token: string;
+  /** The writing worker thread's socket (see `threadBeacon`), there while that thread is. */
+  readonly beacon?: string;
 }
 
 /** A live owner of a device other than the caller's claim. */
@@ -77,6 +84,45 @@ const GUARD_GENERATIONS = 16;
  */
 const HELD: Set<string> = ((globalThis as Record<symbol, unknown>)[Symbol.for('e2e.mobile.sessionLocks')] ??= new Set<string>()) as Set<string>;
 
+/** The longest unix socket path every POSIX platform binds (macOS allows 104 bytes with the terminator). */
+const MAX_SOCKET_PATH = 100;
+
+/**
+ * This worker thread's beacon: a unix socket in the lock directory, bound
+ * synchronously on its first claim and unreferenced, so it never keeps the
+ * thread alive. Node unlinks it when the thread's handles close, which every
+ * way a thread ends does. Undefined on the main thread (its claims live with
+ * the process), on Windows, and where the socket cannot be bound. Shared by
+ * every copy of this package loaded in the thread, which would otherwise
+ * collide on its path.
+ */
+function threadBeacon(): string | undefined {
+  if (isMainThread || process.platform === 'win32') return undefined;
+  const shared = globalThis as Record<symbol, unknown>;
+  const key = Symbol.for('e2e.mobile.threadBeacon');
+  if (!(key in shared)) shared[key] = bindBeacon();
+  return shared[key] as string | undefined;
+}
+
+function bindBeacon(): string | undefined {
+  // Unique among live threads: thread ids are never reused within a process, and no other live process has this pid.
+  const name = `thread-${process.pid}-${threadId}.sock`;
+  const fits = (directory: string) => Buffer.byteLength(path.join(directory, name)) <= MAX_SOCKET_PATH;
+  // A temp directory too deep for a socket path (a per-run TMPDIR) falls back to /tmp, which every POSIX system has.
+  const directory = [lockDirectory(), path.join('/tmp', `e2e-mobile-threads-${process.getuid?.() ?? 0}`)].find(fits);
+  if (directory === undefined) return undefined;
+  ensurePrivateDirectory(directory, 'device lock');
+  const file = path.join(directory, name);
+  // Left by a killed earlier process this pid belonged to.
+  rmSync(file, { force: true });
+  const server = createServer();
+  server.on('error', () => {});
+  // `exclusive` binds in this process even in a cluster worker, so the socket exists once `listen` returns.
+  server.listen({ path: file, exclusive: true });
+  server.unref();
+  return existsSync(file) ? file : undefined;
+}
+
 /** A fresh token for one claim. */
 export function lockToken(): string {
   return randomUUID();
@@ -89,13 +135,16 @@ function lockDirectory(): string {
 
 /** Creates the lock directory, and on POSIX refuses one another user owns or that is not a plain directory. */
 function ensureLockDirectory(): void {
-  const directory = lockDirectory();
+  ensurePrivateDirectory(lockDirectory(), 'device lock');
+}
+
+function ensurePrivateDirectory(directory: string, what: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const uid = process.getuid?.();
   if (uid === undefined) return;
   const stats = lstatSync(directory);
   if (!stats.isDirectory() || stats.uid !== uid) {
-    throw new EngineError('ENGINE_FAILURE', `the device lock directory ${directory} is not a directory this user owns: remove it`, { retryable: false });
+    throw new EngineError('ENGINE_FAILURE', `the ${what} directory ${directory} is not a directory this user owns: remove it`, { retryable: false });
   }
   if ((stats.mode & 0o077) !== 0) chmodSync(directory, 0o700);
 }
@@ -111,13 +160,14 @@ function readRecord(file: string): LockRecord | undefined {
   try {
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
     if (typeof parsed !== 'object' || parsed === null) return undefined;
-    const { pid, startedAt, thread, token } = parsed as Record<string, unknown>;
+    const { pid, startedAt, thread, token, beacon } = parsed as Record<string, unknown>;
     if (typeof pid !== 'number' || typeof token !== 'string') return undefined;
     return {
       pid,
       token,
       ...(typeof startedAt === 'string' ? { startedAt } : {}),
       ...(typeof thread === 'number' ? { thread } : {}),
+      ...(typeof beacon === 'string' ? { beacon } : {}),
     };
   } catch {
     return undefined;
@@ -225,8 +275,8 @@ function isLive(record: LockRecord, probe: OwnerProbe | undefined): boolean | un
     // A pid this process reuses from one that held the lock before it.
     if (record.startedAt !== undefined && record.startedAt !== selfStartedAt()) return false;
     if ((record.thread ?? threadId) === threadId) return HELD.has(record.token);
-    // Another thread's held tokens are out of reach: its claim lives as long as this process.
-    return true;
+    // Another thread's held tokens are out of reach: its claim lives as long as its beacon, or this process.
+    return record.beacon === undefined || existsSync(record.beacon);
   }
   if (!processAlive(record.pid)) return false;
   if (record.startedAt === undefined) return true;
@@ -425,6 +475,7 @@ export function claimDevice(device: string, token: string): boolean {
   const file = lockFile(device);
   ensureLockDirectory();
   const startedAt = selfStartedAt();
+  const beacon = threadBeacon();
   return probedSection(file, (probe) => {
     const record = readRecord(file);
     const live = record === undefined ? false : isLive(record, probe);
@@ -434,7 +485,13 @@ export function claimDevice(device: string, token: string): boolean {
       HELD.add(token);
       return true;
     }
-    const next: LockRecord = { pid: process.pid, token, thread: threadId, ...(startedAt === undefined ? {} : { startedAt }) };
+    const next: LockRecord = {
+      pid: process.pid,
+      token,
+      thread: threadId,
+      ...(startedAt === undefined ? {} : { startedAt }),
+      ...(beacon === undefined ? {} : { beacon }),
+    };
     // Written aside and renamed over: a reader never sees half a record.
     const staged = `${file}.${token}.tmp`;
     writeFileSync(staged, JSON.stringify(next), { mode: 0o600 });

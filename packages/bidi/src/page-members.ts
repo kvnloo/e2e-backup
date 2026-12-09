@@ -67,7 +67,8 @@ function baseOf(app: EngineApp): Parameters<typeof resolveNavigationUrl>[1] {
   // A URL without a scheme (`localhost:3000/app`) is read as the harness reads it: a host first.
   const written = /^[a-z][a-z0-9+.-]*:(?!\d+(?:[/?#]|$))/i.test(declared) ? declared : `http://${declared}`;
   const pathname = URL.canParse(written) ? new URL(written).pathname : '/';
-  const href = new URL(pathname, app.origin).href;
+  // Joined, not resolved: a path of `//x` resolved against the origin would read as another host.
+  const href = new URL(`${app.origin}${pathname}`).href;
   return { href, origin: app.origin, basePath: pathname };
 }
 

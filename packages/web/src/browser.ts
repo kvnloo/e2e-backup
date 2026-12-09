@@ -50,7 +50,7 @@ import type { AttemptTab } from './attempt-session.ts';
 import type { DialogHandler } from './dialogs.ts';
 import { onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
 import { isTestErrorCode, message as causeMessage, sanitizeFilename, translatePwError } from './support.ts';
-import { pageMembers, timedStep, timeoutOption, waitDeadline, type GotoOptions } from './page-members.ts';
+import { callTimedOut, pageMembers, timedStep, timeoutOption, waitDeadline, type GotoOptions } from './page-members.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type WebMedia } from './media.ts';
 import { lowercaseNames } from './protected-app.ts';
@@ -528,6 +528,15 @@ function keepTriggerFailure(failure: () => { cause: unknown } | undefined): (cau
 }
 
 /**
+ * What a trigger wait that failed throws: the trigger's own failure as it
+ * was, else its timeout message when the call's budget ran out first.
+ */
+function timeoutUnlessTrigger(call: EngineCall, cause: unknown, triggerFailure: { cause: unknown } | undefined, timedOut: () => TestError): unknown {
+  if (triggerFailure !== undefined && Object.is(cause, triggerFailure.cause)) return cause;
+  return callTimedOut(call) ? timedOut() : cause;
+}
+
+/**
  * Runs `trigger` once and saves the first `count` downloads it starts, in
  * start order, into the handle's directory, and reports a copy of each as a
  * `download` event for the attempt's folder. One budget bounds the start,
@@ -604,6 +613,8 @@ async function collectDownloads(
       }
       return files;
     }, keepTriggerFailure(() => triggerFailure), 'test-code'), deadline.remaining(), timedOut);
+  } catch (cause) {
+    throw timeoutUnlessTrigger(call, cause, triggerFailure, timedOut);
   } finally {
     // The owner closes even when a trigger never settles; late work cannot report a download.
     scope.abort();
@@ -654,6 +665,8 @@ async function waitForTab(surface: PlaywrightSurface, call: EngineCall, trigger:
       triggerMs = Date.now() - triggerStart;
       return await opened;
     }, keepTriggerFailure(() => triggerFailure), 'test-code'), deadline.remaining(), timedOut);
+  } catch (cause) {
+    throw timeoutUnlessTrigger(call, cause, triggerFailure, timedOut);
   } finally {
     scope.abort();
   }

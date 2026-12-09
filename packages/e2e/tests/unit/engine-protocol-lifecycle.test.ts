@@ -4,11 +4,11 @@
  * reported, an open bounded by its signal, and a revocable reuse permission.
  */
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   connectEngine,
   defineEngine,
@@ -460,6 +460,72 @@ describe('engine protocol lifecycle', () => {
     release.resolve();
     await servers[0]!.closed;
     expect(events).toEqual(['worker', 'handle']);
+  });
+
+  it('bounds lifecycle/start by its signal: a start that never answers closes the connection and removes the staging directory at once', async () => {
+    // `tmpdir()` reads TMPDIR on each call, so the staging directory lands in one this test owns.
+    const staging = mkdtempSync(path.join(tmpdir(), 'e2e-start-'));
+    scratch.push(staging);
+    vi.stubEnv('TMPDIR', staging);
+    const entered = deferred();
+    const engine = defineEngine(toy({
+      start: async ({ signal }) => {
+        entered.resolve();
+        // Ignores its signal, as a hung engine would.
+        await new Promise(() => {});
+        throw signal.reason;
+      },
+    }));
+    const { remote, servers } = droppable(engine);
+    const controller = new AbortController();
+    try {
+      const starting = remote.start({ ...startOptions(), signal: controller.signal });
+      await entered.promise;
+      expect(readdirSync(staging)).toHaveLength(1);
+      controller.abort();
+      await expect(starting).rejects.toMatchObject({ code: 'CANCELLED' });
+      expect(readdirSync(staging)).toEqual([]);
+      // The connection is closed with it, not left to the start that never ends.
+      await servers[0]!.closed;
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('delivers a download an engine without flush reported during the last operation before the handle dispose resolves', async () => {
+    const outside = mkdtempSync(path.join(tmpdir(), 'e2e-dispose-'));
+    scratch.push(outside);
+    let emit: ((event: EngineEvent) => void) | undefined;
+    const engine = defineEngine(toy({
+      start: async () => ({
+        open: async ({ onEvent }) => {
+          emit = onEvent;
+          return { dispose: async () => {} };
+        },
+        dispose: async () => {},
+      }),
+      observe: async () => {
+        for (let index = 0; index < 3; index += 1) {
+          const file = path.join(outside, `report-${index}.csv`);
+          writeFileSync(file, 'a,b');
+          emit?.({ type: 'download', path: file, suggestedFilename: `report-${index}.csv` });
+        }
+        return { root: ROOT, viewport: VIEWPORT };
+      },
+    }));
+    const { remote } = droppable(engine);
+    expect(remote.flush).toBeUndefined();
+    const worker = await remote.start(startOptions());
+    const delivered: string[] = [];
+    const handle = await worker.open({
+      signal: new AbortController().signal,
+      onEvent: (event) => delivered.push(event.type === 'download' ? event.suggestedFilename ?? '' : event.type),
+    });
+    await remote.observe!(handle, {}, call());
+    await handle.dispose(disposal());
+    expect(delivered).toEqual(['report-0.csv', 'report-1.csv', 'report-2.csv']);
+    await expect(remote.observe!(handle, {}, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await worker.dispose(disposal());
   });
 
   it('delivers every download and failure the handle reported before a flush that fails', async () => {
