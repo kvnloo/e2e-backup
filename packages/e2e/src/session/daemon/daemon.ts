@@ -103,13 +103,20 @@ const PROTOCOL_KEYS: ReadonlySet<string> = new Set([
  * `call` drops one that holds a secret, so it passes through as written.
  */
 function skipProtocolField(key: string, parent: Record<string, unknown>): boolean {
-  return PROTOCOL_KEYS.has(key) || (key === 'data' && parent['type'] === 'image') || (key === 'outputDir' && parent['type'] === 'called');
+  return (
+    PROTOCOL_KEYS.has(key) ||
+    (key === 'data' && parent['type'] === 'image') ||
+    (key === 'outputDir' && parent['type'] === 'called') ||
+    // A catalog's contracts were redacted when the reply was built, down to the names their schemas declare.
+    (key === 'tools' && parent['kind'] === 'list') ||
+    (key === 'tool' && parent['kind'] === 'detail')
+  );
 }
 
 /** Redacts every user string in `reply` while preserving protocol discriminators and image bytes. */
 function writeReply(socket: net.Socket, reply: DaemonReply): Promise<void> {
   if (socket.destroyed || socket.writableEnded) return Promise.resolve();
-  const redacted = redactJsonValue(reply, redactError, skipProtocolField);
+  const redacted = redactJsonValue(reply, redactError, { skip: skipProtocolField });
   return new Promise((resolve) => {
     socket.write(`${JSON.stringify(redacted)}\n`, () => resolve());
   });
@@ -119,6 +126,11 @@ function writeReply(socket: net.Socket, reply: DaemonReply): Promise<void> {
 function errorReply(cause: unknown, requestId?: string): Extract<DaemonReply, { type: 'error' }> {
   const { category, code, message } = classifyError(cause);
   return { type: 'error', ...(requestId === undefined ? {} : { requestId }), category, code, message };
+}
+
+/** The refusal of a daemon that is shutting down, which the client may take to another daemon. */
+function stoppingReply(requestId?: string): Extract<DaemonReply, { type: 'error' }> {
+  return { ...errorReply(new ConfigurationError('SESSION_OPEN', DAEMON_STOPPING), requestId), stopping: true };
 }
 
 interface DaemonState {
@@ -183,6 +195,7 @@ async function dispatchDaemonRequest(
         type: 'called',
         requestId: request.requestId,
         sessionId: called.sessionId,
+        tool: request.tool,
         ...(outputDir === undefined ? {} : { outputDir }),
         ...(called.errorCode === undefined ? {} : { errorCode: called.errorCode }),
         ...(called.errorCategory === undefined ? {} : { errorCategory: called.errorCategory }),
@@ -246,6 +259,10 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     }
   };
 
+  let projectTelemetry: Promise<void> | undefined;
+  const readTelemetryOnce = (telemetry: Telemetry): Promise<void> =>
+    (projectTelemetry ??= readProjectTelemetry({ cwd: options.cwd, config: options.configPath, loaded: guard.loadedConfigs }, output, telemetry));
+
   // Resolved here so the metadata names the limit the host enforces, and `open` can refuse a conflicting --max-sessions.
   const maxSessions = onBun ? 1 : (options.maxSessions ?? SESSION_BOUNDS.default);
 
@@ -296,9 +313,14 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
     onSessionsChanged: updateMeta,
     onEmpty: checkAutoExit,
     onSessionEnd: (summary) => {
-      if (options.telemetry === undefined) return;
-      options.telemetry.record(liveSessionEvent(summary));
-      void options.telemetry.sendQueued();
+      const { telemetry } = options;
+      if (telemetry === undefined) return;
+      // An attach-only daemon loads no config, so the project's `telemetry` key is read before its first event leaves.
+      const ready = summary.attached && guard.loadedConfigs.size === 0 ? readTelemetryOnce(telemetry) : Promise.resolve();
+      void ready.then(() => {
+        telemetry.record(liveSessionEvent(summary));
+        return telemetry.sendQueued();
+      });
     },
   });
 
@@ -337,7 +359,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
       }
 
       if (stopping) {
-        await writeReply(client, errorReply(new ConfigurationError('SESSION_OPEN', DAEMON_STOPPING), request.requestId));
+        await writeReply(client, stoppingReply(request.requestId));
         return;
       }
 
@@ -403,7 +425,7 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
         }
         // Refused at the handshake, before any request, so `e2e session open` knows to wait for a replacement.
         if (stopping) {
-          void writeReply(client, errorReply(new ConfigurationError('SESSION_OPEN', DAEMON_STOPPING))).then(() => client.destroy());
+          void writeReply(client, stoppingReply()).then(() => client.destroy());
           return false;
         }
         clientVersion = hello.version;
@@ -472,9 +494,8 @@ export async function serveSessionDaemon(options: ServeSessionOptions): Promise<
       });
     });
 
-    if (options.telemetry !== undefined) {
-      await readProjectTelemetry({ cwd: options.cwd, config: options.configPath, loaded: guard.loadedConfigs }, output, options.telemetry);
-    }
+    // Shared with an attached session's event, which this then waits for.
+    if (options.telemetry !== undefined) await readTelemetryOnce(options.telemetry);
 
     if (!guard.crashed()) fs.rmSync(logPath, { force: true });
     return guard.crashed() ? 1 : 0;

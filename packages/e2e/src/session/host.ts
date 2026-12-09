@@ -3,20 +3,18 @@
  * standalone attempt or a connection to a held test.
  */
 
-import { AsyncLocalStorage } from 'node:async_hooks';
 import { loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { openInteractiveStep, type InteractiveStep } from '../agent/interactive-step.ts';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
-import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import { launchesPinnedApp } from '@e2e-dev/core/lib/config/targets';
-import { classifyError, ConfigurationError, errorMessage, InfrastructureError, serializeError, type ErrorCategory, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, errorMessage, InfrastructureError, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { checkAgentTools, resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
 import { NEVER_ABORTS, abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { allocateTargetPorts } from '../run/app-ports.ts';
 import { NO_HELD_TEST, type HeldTestAttachment } from '../run/step-attachment-wire.ts';
 import { SharedProcesses } from '@e2e-dev/core/lib/run/process-pool';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
 import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { engineInUse, openStandaloneAttempt, type OneShotAttempt } from './attempt.ts';
 import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from '../run/services.ts';
@@ -25,27 +23,28 @@ import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt
 import { isEngineOwned } from '@e2e-dev/core/lib/run/standalone';
 import { selectStandaloneTest, testLocation } from '../run/standalone-test.ts';
 import { createSessionCatalog, isGrammarVerb, type SessionCatalog } from '../session-tools/catalog.ts';
-import { sessionFills, sessionSecretLines, sessionSecretParams } from '../session-tools/secrets.ts';
-import { appLines } from './app-lines.ts';
+import { sessionFills, sessionSecretParams } from '../session-tools/secrets.ts';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
-import type { EngineSession, LoadedConfig } from './config.ts';
-import type { FactoryRef } from './default-engine.ts';
-import { SessionRecorder } from '../session-tools/recording.ts';
+import { selectSessionTarget, type EngineSession, type LoadedConfig } from './config.ts';
+import { attemptRecorder, type SessionRecorder } from '../session-tools/recording.ts';
 import { sessionHints, type SessionGateway, type SessionHints } from '../session-tools/surface.ts';
+import { CallFailure, reportCallFailure } from './call-failure.ts';
 import { SessionRegistry } from './registry.ts';
 import { describeTestOutcome } from './test-outcome.ts';
 import { SessionUsage, type McpSessionSummary, type SessionEndedBy } from './usage.ts';
 import {
   attachedCatalogInfo,
+  attachedOpeningText,
   standaloneCatalogInfo,
+  standaloneOpeningText,
   type CallResultWithMeta,
   type CatalogInfo,
   type OpenSessionResult,
   type SessionClose,
   type SessionInfo,
 } from './info.ts';
-import { runCodeApi } from '../session-tools/run-code.ts';
-import { actionResult, catalogLine, catalogTool, toolSignature, errorResult, firstScreenLine, invokeTool, redactResult, sessionScreen, unavailableSessionTool, type McpToolCallExtra } from '../session-tools/tools.ts';
+import { actionResult, catalogTool, errorResult, firstScreenLine, invokeTool, redactResult, sessionScreen, unavailableSessionTool, type McpToolCallExtra } from '../session-tools/tools.ts';
+import { validateOpenSessionOptions, type OpenSessionOptions } from './open-options.ts';
 
 /** How long one session may live, whatever happens. */
 const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
@@ -55,14 +54,6 @@ const SESSION_IDLE_MS = 30 * 60 * 1000;
 const CLOSE_GRACE_MS = 60 * 1000;
 /** What a close says when no session was open. */
 const NOTHING_OPEN = 'No session is open.';
-
-interface CallFailureRecord {
-  readonly code: string;
-  readonly category: ErrorCategory;
-}
-
-/** Per-call failure capture so grammar and `run_code` callbacks never share mutable state across calls. */
-const callFailureScope = new AsyncLocalStorage<{ current: CallFailureRecord | undefined }>();
 
 interface LiveSession {
   readonly id: string;
@@ -106,31 +97,6 @@ type AttachedSession = {
 };
 
 type Session = LiveSession | AttachedSession;
-
-export interface OpenSessionOptions {
-  /** Set to the ID in a pause header to attach to that test. */
-  readonly attach?: string | undefined;
-  /** Caller's working directory for `--attach` when the daemon serves a parent config directory. */
-  readonly cwd?: string | undefined;
-  /** The target to open; otherwise the server's `--target`, else the config's only target. */
-  readonly target?: string | undefined;
-  /** A config file to load instead of the server's default, absolute or relative to the server's working directory. */
-  readonly config?: string | undefined;
-  /** Whether this session shows its UI; otherwise the server's `headed`. */
-  readonly headed?: boolean | undefined;
-  /** One test to run in the session before it is handed over, named as `e2e run` takes a positional (`tests/a.e2e.ts:12`). */
-  readonly test?: string | undefined;
-  /** Where on the app's URL the session opens instead of its root, as `app.open(path)` takes it. Excludes `test`. */
-  readonly path?: string | undefined;
-  /**
-   * The engine to open on where the project has no config file: a package
-   * whose default export is its factory (`@e2e-dev/web`), or that factory
-   * call as data (`FactoryRef`). Excludes `target`, `config`, and `test`.
-   */
-  readonly engine?: string | FactoryRef | undefined;
-  /** The app of an `engine` session. */
-  readonly app?: EngineSession['app'];
-}
 
 /** Where a session's config comes from: the project's file, or the engine package the call names. */
 type ConfigSource = { readonly file: string } | { readonly engine: EngineSession };
@@ -209,32 +175,18 @@ export class SessionHost {
 
   /** Snapshot of currently live sessions, in admission order. */
   list(): readonly SessionInfo[] {
-    return this.sessions.list().map((live) =>
-      live.kind === 'standalone'
-        ? {
-            id: live.id,
-            kind: 'standalone',
-            target: live.target.name,
-            platform: live.target.platform,
-            engine: { name: live.target.engine.name, version: live.target.engine.version },
-            headed: live.headed,
-            actions: live.actions,
-            openedAt: live.openedAt,
-            lastActivityAt: live.lastActivityAt,
-            outputDir: live.outputDir,
-          }
-        : {
-            id: live.id,
-            kind: 'attached',
-            target: live.target.name,
-            platform: live.platform,
-            engine: live.engine,
-            headed: live.headed,
-            actions: live.actions,
-            openedAt: live.openedAt,
-            lastActivityAt: live.lastActivityAt,
-          },
-    );
+    return this.sessions.list().map((live) => ({
+      id: live.id,
+      kind: live.kind,
+      target: live.target.name,
+      platform: live.kind === 'standalone' ? live.target.platform : live.platform,
+      engine: live.kind === 'standalone' ? { name: live.target.engine.name, version: live.target.engine.version } : live.engine,
+      headed: live.headed,
+      actions: live.actions,
+      openedAt: live.openedAt,
+      lastActivityAt: live.lastActivityAt,
+      ...(live.kind === 'standalone' ? { outputDir: live.outputDir } : {}),
+    }));
   }
 
   private get maxSessions(): number {
@@ -253,21 +205,20 @@ export class SessionHost {
    * what it started.
    */
   open(options: OpenSessionOptions, signal?: AbortSignal): Promise<OpenSessionResult> {
-    const { attach, target, config, test, engine, app } = options;
+    const { attach } = options;
     const headed = attach === undefined ? options.headed ?? this.options.headed : false;
     const usage = new SessionUsage(this.sessions.liveCount, headed, attach !== undefined);
-    const clash = attach === undefined ? undefined : Object.entries({ target, config, test, engine, app, path: options.path, headed: options.headed })
-      .find(([, value]) => value !== undefined)?.[0];
 
-    const opening = clash === undefined
-      ? this.sessions.admit<OpenSessionResult>(async (id) => {
-          const opened = attach === undefined
-            ? await this.openSession(id, options, headed, usage, signal)
-            : await this.openAttachment(id, attach, options.cwd, usage, signal);
-          this.options.onSessionsChanged?.();
-          return opened;
-        })
-      : Promise.reject(new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: attach cannot be combined with ${clash}`));
+    const opening = (async () => {
+      validateOpenSessionOptions(options, this.hints);
+      return await this.sessions.admit<OpenSessionResult>(async (id) => {
+        const opened = attach === undefined
+          ? await this.openSession(id, options, headed, usage, signal)
+          : await this.openAttachment(id, attach, options.cwd, usage, signal);
+        this.options.onSessionsChanged?.();
+        return opened;
+      });
+    })();
 
     return opening.catch((cause: unknown) => {
       this.options.onSessionEnd?.(usage.openFailed(classifyError(cause).code));
@@ -446,23 +397,14 @@ export class SessionHost {
       throw error;
     }
     const redact = live.attempt.agentRuntime.redact;
-    return this.run(
-      live,
-      async () => {
-        const failureBox: { current: CallFailureRecord | undefined } = { current: undefined };
-        const raw = await callFailureScope.run(failureBox, () => invokeTool(name, tool, args, extra, this.hints.gateway));
-        return { raw, failure: failureBox.current };
-      },
-      extra.signal,
-    ).then(
-      ({ raw, failure }) => {
+    const failure = new CallFailure(live.usage);
+    return this.run(live, () => failure.run(() => invokeTool(name, tool, args, extra, this.hints.gateway)), extra.signal).then(
+      (raw) => {
         const result = isGrammarVerb(name) ? actionResult(name, raw) : raw;
         const failed = result.isError === true;
-        if (!isGrammarVerb(name) && failed && name !== 'run_code') {
-          live.usage.failed(undefined);
-        }
+        if (!isGrammarVerb(name) && failed && name !== 'run_code') failure.count(undefined);
         const errorInfo = failed
-          ? failure ?? (extra.signal.aborted ? { code: 'CANCELLED', category: 'infrastructure' as const } : undefined)
+          ? failure.current ?? (extra.signal.aborted ? { code: 'CANCELLED', category: 'infrastructure' as const } : undefined)
           : undefined;
         return {
           sessionId: live.id,
@@ -473,7 +415,8 @@ export class SessionHost {
       },
       (cause: unknown) => {
         const classified = classifyError(cause);
-        live.usage.failed(classified.code);
+        // A cancelled run_code reports its failure too, before or after this.
+        failure.count(classified.code);
         return {
           sessionId: live.id,
           outputDir: live.outputDir,
@@ -506,7 +449,7 @@ export class SessionHost {
       throw abortError(opening.aborted ? opening : attachment.signal, cancelledError);
     }
 
-    const { target, platform, engine, headed, summary, catalog, observation } = attachment.opening;
+    const { target, platform, engine, headed } = attachment.opening;
     usage.resolved(platform, engine, headed);
     const now = new Date().toISOString();
 
@@ -530,18 +473,7 @@ export class SessionHost {
       { once: true },
     );
 
-    const text = [
-      `Session ${id} open on target "${target}". ${summary}`,
-      this.hints.detachHint,
-      this.hints.passSession(id),
-      `Run a tool with ${this.hints.callSyntax}. Use ${this.hints.toolDetailExample()} to see its arguments.`,
-      ...catalog,
-      this.hints.writingGuide,
-      '',
-      observation,
-    ].join('\n');
-
-    return { id, target, platform, engine, headed, text };
+    return { id, target, platform, engine, headed, text: attachedOpeningText(id, attachment.opening, this.hints) };
   }
 
   private async openSession(
@@ -581,9 +513,6 @@ export class SessionHost {
     // Refused before services start; opening the worker checks again, since another owner can claim the engine meanwhile.
     if (isEngineOwned(target.engine)) throw engineInUse(target.name);
     // Selected before anything boots: a name that selects no test, or several, costs no engine.
-    if (options.path !== undefined && options.test !== undefined) {
-      throw new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: test leaves the session on the screen where the test stopped, so path has nothing to open; pass one or the other`);
-    }
     if (options.path !== undefined && target.app.base === undefined) {
       throw new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: path opens a page of the app URL, and target "${target.name}" declares no app.url`);
     }
@@ -671,7 +600,7 @@ export class SessionHost {
         reopenHint: this.hints.reopenHint,
       });
       const screen = sessionScreen();
-      const recorder = this.recorder(id, config, attempt);
+      const recorder = attemptRecorder(id, config, attempt, this.hints.closeName);
       const catalog = createSessionCatalog({
         gateway: this.hints.gateway,
         context: step.context,
@@ -696,16 +625,11 @@ export class SessionHost {
         }),
         warn: (message) => this.log('warning', message),
         onActionFailed: (cause) => {
-          const classified = classifyError(cause);
-          const box = callFailureScope.getStore();
-          if (box !== undefined) box.current = { code: classified.code, category: classified.category };
-          usage.failed(classified.code);
+          const { code, category } = classifyError(cause);
+          reportCallFailure(usage, { code, category });
         },
         onRunCodeFailed: (code, cause) => {
-          const classified = cause === undefined ? undefined : classifyError(cause);
-          const box = callFailureScope.getStore();
-          if (box !== undefined) box.current = { code, category: classified?.category ?? 'test' };
-          usage.failed(code);
+          reportCallFailure(usage, { code, category: cause === undefined ? 'test' : classifyError(cause).category });
         },
         runCode: { attempt: () => attempt, engineFixtures: Object.keys(target.engine.fixtures ?? {}) },
       });
@@ -734,7 +658,12 @@ export class SessionHost {
       // The code frame reads the test file as it is on disk, so the text passes the session's ledger like a tool result.
       const outcome = test === undefined || ran === undefined ? undefined : attempt.agentRuntime.redact(describeTestOutcome(test, ran, config.projectRoot, this.hints.gateway));
       // The screen a test stopped on is the one to show; only a fresh session opens the app URL.
-      const text = this.openingText(live, config, await this.firstScreen(live, outcome === undefined, options.path), outcome);
+      const shown = {
+        ...live,
+        services: Object.keys(attempt.fixtures.services),
+        runCode: { attempt: () => attempt, engineFixtures: Object.keys(target.engine.fixtures ?? {}) },
+      };
+      const text = standaloneOpeningText(shown, config, this.hints, await this.firstScreen(live, outcome === undefined, options.path), outcome);
       // A first screen that came back despite the cancel must not become a live session nobody asked for.
       if (abort.signal.aborted) throw new InfrastructureError('CANCELLED', `opening session ${id} was cancelled`);
       opening.removeEventListener('abort', cancel);
@@ -766,21 +695,10 @@ export class SessionHost {
     }
   }
 
-  /**
-   * The project's config file, or the engine the call names for a project
-   * without one. Naming an engine excludes what only a config file gives: a
-   * path to one, a target of it, a test it discovers.
-   */
+  /** The project's config file, or the engine the call names for a project without one; `open` refused what cannot go with an engine. */
   private configSource(options: OpenSessionOptions): ConfigSource {
     const { engine, app } = options;
-    if (engine === undefined) {
-      if (app !== undefined) throw new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: app describes the session engine opens; pass engine with it, or leave it out`);
-      return { file: this.options.locateConfig(options.config) };
-    }
-    const needsConfig = Object.entries({ config: options.config, target: options.target, test: options.test }).find(([, value]) => value !== undefined)?.[0];
-    if (needsConfig !== undefined) {
-      throw new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: ${needsConfig} names part of a config file, and engine opens a session without one; pass one or the other`);
-    }
+    if (engine === undefined) return { file: this.options.locateConfig(options.config) };
     return { engine: { ...(typeof engine === 'string' ? { package: engine } : engine), ...(app === undefined ? {} : { app }) } };
   }
 
@@ -789,28 +707,6 @@ export class SessionHost {
     if (!this.sessions.isLive(live.id)) return;
     this.log('warning', `session ${live.id} ended: ${why}`);
     this.close(why, live.id, endedBy).catch((cause: unknown) => this.log('error', `closing session ${live.id} failed: ${errorMessage(cause)}`));
-  }
-
-  /** A recorder writing to `<output>/videos/<session>/`, when the engine records video. */
-  private recorder(id: string, config: ResolvedConfig, attempt: StandaloneAttempt): SessionRecorder | undefined {
-    const { startVideo, stopVideo } = attempt.session.artifacts;
-    if (startVideo === undefined || stopVideo === undefined) return undefined;
-    return new SessionRecorder({
-      startVideo,
-      stopVideo,
-      attemptDir: attempt.artifactsDir,
-      outDir: outputLayout(config.output).videos(id),
-      // Not the attempt's signal: a session that hit its TTL still saves the recording on the way out.
-      operation: (timeoutMs) => ({
-        signal: AbortSignal.timeout(timeoutMs),
-        timeoutMs,
-        runId: attempt.runId,
-        attemptId: attempt.attemptId,
-        origin: 'test',
-      }),
-      timeoutMs: config.cleanupTimeout,
-      closeName: this.hints.closeName,
-    });
   }
 
   /**
@@ -852,36 +748,6 @@ export class SessionHost {
     return firstScreenLine(live.screen, observation, this.hints.gateway);
   }
 
-  /** The summary, the catalog, and the line that names the screen, after how the session's test ran when it ran one. */
-  private openingText(live: LiveSession, config: ResolvedConfig, screen: string, outcome: string | undefined): string {
-    const engine = live.target.engine;
-    const lines = [
-      ...(outcome === undefined ? [] : [outcome, '']),
-      `Session ${live.id} open on target "${live.target.name}" (platform ${live.target.platform}, engine ${engine.name} ${engine.version}), ${live.headed ? 'headed' : 'headless'}; ${live.origin}`,
-    ];
-    lines.push(...appLines(live.target, outcome !== undefined, Object.keys(live.attempt.fixtures.services), live.opened));
-    lines.push(...sessionSecretLines(config));
-    lines.push(this.hints.passSession(live.id));
-    // The actions go by name and arguments alone: there are many, each says what it does, and `tools` holds the rest.
-    const entries = Object.entries(live.catalog.tools);
-    const isAction = (name: string): boolean => isGrammarVerb(name) && name !== 'observe';
-    const actions = entries.filter(([name]) => isAction(name));
-    lines.push(
-      `Tools (run one with ${this.hints.callSyntax}; ${this.hints.toolDetailExample()} shows a tool's arguments):`,
-      ...entries.filter(([name]) => !isAction(name) && name !== 'run_code').map(([name, tool]) => catalogLine(name, tool, live.catalog.readOnly.has(name))),
-      ...(actions.length === 0 ? [] : [`- Single actions, each on a node id (target) or a point of the latest screenshot (x, y); ${this.hints.toolsName} lists what each does: ${actions.map(([name, tool]) => toolSignature(name, tool)).join('; ')}.`]),
-    );
-    const runCode = live.catalog.tools['run_code'];
-    if (runCode !== undefined) {
-      lines.push(`- ${toolSignature('run_code', runCode)}: JavaScript with loops, variables, and return values. Use it for most of the work: one call that reads, computes, acts, and asserts, in place of many single actions. A read's value shows in the result unless the code returns or logs. Its API:`, ...runCodeApi({ attempt: () => live.attempt, engineFixtures: Object.keys(live.target.engine.fixtures ?? {}) }, this.hints.gateway).map((line) => `  ${line}`));
-    }
-    lines.push(
-      `Node ids ("n42") come from the newest observation; an older id works only when exactly one node on the newest screen reads like its node. Every action prints the test line that repeats it. ${this.hints.closeWhenDone}`,
-      this.hints.writingGuide,
-    );
-    return `${lines.join('\n')}\n\n${screen}`;
-  }
-
   private touch(live: LiveSession): void {
     live.lastActivityAt = new Date().toISOString();
     if (live.idleTimer !== undefined) clearTimeout(live.idleTimer);
@@ -896,20 +762,4 @@ export class SessionHost {
     live.actions += 1;
     return live.step.run(body, signal);
   }
-}
-
-/** Selects the named target, or the only one the config declares. */
-function selectSessionTarget(config: ResolvedConfig, name: string | undefined, hint: string): ResolvedTarget {
-  const names = config.targets.map((target) => `"${target.name}"`).join(', ');
-  if (name !== undefined) {
-    const target = config.targets.find((candidate) => candidate.name === name);
-    if (target === undefined) throw new ConfigurationError('UNKNOWN_TARGET', `unknown target "${name}"; the config declares ${names}`);
-    return target;
-  }
-  const [only] = config.targets;
-  if (only === undefined) throw new ConfigurationError('INVALID_CONFIG', 'the config declares no targets');
-  if (config.targets.length > 1) {
-    throw new ConfigurationError('TARGET_REQUIRED', `the config declares several targets (${names}); ${hint}`);
-  }
-  return only;
 }

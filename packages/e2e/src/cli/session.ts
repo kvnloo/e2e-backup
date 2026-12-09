@@ -6,16 +6,13 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { classifyError, codedMessage, ConfigurationError, E2EError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import { cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
-import { onBun } from '../internal/runtime.ts';
 import {
-  daemonUnreached,
-  ensureDaemon,
   listAllSessions,
   listDaemonSessions,
+  openOnDaemon,
   requireLiveDaemon,
   resolveLiveDaemon,
   sendDaemonRequest,
@@ -23,9 +20,9 @@ import {
   type SkippedDaemon,
 } from '../session/daemon/client.ts';
 import { refuseEngineWithConfig } from '../session/config.ts';
-import type { OpenSessionOptions } from '../session/host.ts';
 import { ensureSessionDir, resolveSessionScope } from '../session/daemon/socket.ts';
-import { OpenSessionSchema, type DaemonReplyMap } from '../session/daemon/wire.ts';
+import { OpenSessionSchema, validateOpenSessionOptions, type OpenSessionOptions } from '../session/open-options.ts';
+import { sessionHints } from '../session-tools/surface.ts';
 import type { Telemetry } from '../telemetry/telemetry.ts';
 import {
   formatSavedImageLine,
@@ -88,11 +85,6 @@ export interface SessionServeFlags {
   readonly maxSessions?: number | undefined;
 }
 
-/** How often `open` tries again when the daemon it reached went away before it took the request. */
-const OPEN_ATTEMPTS = 5;
-/** The pause before `open` asks again, so a daemon that is shutting down can release its socket. */
-const OPEN_RETRY_MS = 50;
-
 function writeJson(value: unknown): void {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
@@ -143,31 +135,24 @@ function refuseCombined<F extends object>(command: string, flags: F, flag: FlagN
   }
 }
 
+/** The shorthands for `app` that only the command line has. */
 const APP_FLAGS: readonly FlagName<SessionOpenFlags>[] = [
-  ['app', '--app'],
   ['url', '--url'],
   ['bundleId', '--bundle-id'],
   ['appPath', '--app-path'],
 ];
 
-/** Refuses `e2e session open` flags that cannot go together, before any daemon starts. */
-function checkOpenFlags(flags: SessionOpenFlags): void {
-  refuseCombined('open', flags, ['attach', '--attach'], [
-    ['target', '--target'],
-    ['config', '--config'],
-    ['test', '--test'],
-    ['engine', '--engine'],
-    ...APP_FLAGS,
-    ['path', '--path'],
-    ['headed', '--headed'],
-    ['maxSessions', '--max-sessions'],
-  ]);
-  refuseCombined('open', flags, ['engine', '--engine'], [['config', '--config'], ['target', '--target'], ['test', '--test']]);
+/**
+ * Refuses the flags only `e2e session open` has, before any daemon starts:
+ * `--attach` with the daemon's `--max-sessions` or an `app` shorthand, and a
+ * shorthand without `--engine`. `validateOpenSessionOptions` checks the rest.
+ */
+function checkCliOpenFlags(flags: SessionOpenFlags): void {
+  refuseCombined('open', flags, ['attach', '--attach'], [...APP_FLAGS, ['maxSessions', '--max-sessions']]);
   const appFlag = APP_FLAGS.find(([key]) => flags[key] !== undefined);
   if (appFlag !== undefined && flags.engine === undefined) {
     throw new ConfigurationError('INVALID_ARGUMENT', `e2e session open: ${appFlag[1]} requires --engine`);
   }
-  refuseCombined('open', flags, ['path', '--path'], [['test', '--test']]);
 }
 
 /**
@@ -202,7 +187,7 @@ async function runSessionCommand(json: boolean, telemetry: Telemetry, body: (sig
 export function runSessionOpen(version: string, flags: SessionOpenFlags, telemetry: Telemetry): Promise<number> {
   const json = flags.json === true;
   return runSessionCommand(json, telemetry, async (signal) => {
-    checkOpenFlags(flags);
+    checkCliOpenFlags(flags);
     const cwd = process.cwd();
     const engine = flags.engine === undefined ? undefined : parseEngineOption(flags.engine);
     const app = parseAppOptions(
@@ -220,6 +205,7 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags, telemet
       ...(engine === undefined ? {} : { engine }),
       ...(app === undefined ? {} : { app }),
     };
+    validateOpenSessionOptions(openOptions, sessionHints('cli'));
     const checked = OpenSessionSchema.safeParse(openOptions);
     if (!checked.success) {
       const issues = checked.error.issues.map((issue) => `${issue.path.length > 0 ? `${issue.path.join('.')}: ` : ''}${issue.message}`);
@@ -231,51 +217,25 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags, telemet
     const scopeInfo = resolveSessionScope(cwd, resolvedConfig);
     // The canonical path, so a symlink to the config the daemon serves opens on it instead of claiming another config.
     const options = scopeInfo.configPath === undefined || resolvedConfig === undefined ? checked.data : { ...checked.data, config: scopeInfo.configPath };
-    const daemonOptions = {
-      version,
-      cwd,
-      scope: scopeInfo.scope,
-      configPath: scopeInfo.configPath,
-      maxSessions: flags.maxSessions,
-      env: process.env,
-      signal,
-    };
-
-    const closeAll = `e2e session close --all${flags.config === undefined ? '' : ` --config ${flags.config}`}`;
-    let reply: DaemonReplyMap['open'] | undefined;
-    for (let attempt = 1; reply === undefined; attempt += 1) {
-      try {
-        const { meta, reused } = await ensureDaemon(daemonOptions);
-
-        // On Bun every daemon holds one session, whatever --max-sessions asks.
-        const requestedMax = flags.maxSessions === undefined ? undefined : onBun ? 1 : flags.maxSessions;
-        if (reused && requestedMax !== undefined && requestedMax !== meta.maxSessions) {
-          throw new ConfigurationError(
-            'INVALID_ARGUMENT',
-            `--max-sessions ${flags.maxSessions} conflicts with the running session daemon (limit ${meta.maxSessions}); run ${closeAll} first`,
-          );
-        }
-        if (reused && !json) {
-          process.stderr.write(`Using running session daemon (pid ${meta.pid}, started with its initial environment).\n`);
-        }
-
-        reply = await sendDaemonRequest(
-          meta,
-          version,
-          { type: 'open', options },
-          {
-            signal,
-            onNotice: (level, message) => {
-              if (!json) process.stderr.write(`[${level}] ${message}\n`);
-            },
-          },
-        );
-      } catch (cause) {
-        // A daemon that stopped before it took the open, as one whose only session failed to open does, never ran it; the next pass starts or finds another.
-        if (!daemonUnreached(cause) || signal.aborted || attempt >= OPEN_ATTEMPTS) throw cause;
-        await sleep(OPEN_RETRY_MS, undefined, { signal }).catch(() => undefined);
-      }
-    }
+    const reply = await openOnDaemon(
+      {
+        version,
+        cwd,
+        scope: scopeInfo.scope,
+        configPath: scopeInfo.configPath,
+        maxSessions: flags.maxSessions,
+        env: process.env,
+        signal,
+        closeAllCommand: `e2e session close --all${flags.config === undefined ? '' : ` --config ${flags.config}`}`,
+        onReused: (meta) => {
+          if (!json) process.stderr.write(`Using running session daemon (pid ${meta.pid}, started with its initial environment).\n`);
+        },
+        onNotice: (level, message) => {
+          if (!json) process.stderr.write(`[${level}] ${message}\n`);
+        },
+      },
+      options,
+    );
 
     if (json) {
       writeJson({
@@ -431,9 +391,10 @@ export function runSessionCall(
 
     const failed = reply.result.isError === true;
     if (failed && reply.errorCode !== undefined) telemetry.failSession(reply.errorCode);
+    // The daemon's copy of the name, redacted with the rest of the reply.
     const shared = {
       sessionId: reply.sessionId,
-      tool,
+      tool: reply.tool,
       content: jsonContent,
       ...(savedImages.length > 0 ? { savedImages } : {}),
     };
@@ -442,7 +403,7 @@ export function runSessionCall(
         ok: false,
         code: reply.errorCode ?? 'ERROR',
         category: reply.errorCategory ?? 'test',
-        message: textLines.join('\n') || `${tool} failed`,
+        message: textLines.join('\n') || `${reply.tool} failed`,
         ...shared,
       });
     } else if (json) {

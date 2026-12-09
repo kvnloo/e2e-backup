@@ -21,10 +21,15 @@ function collectFile(value: string, previous: string[] = []): string[] {
   return [...previous, value];
 }
 
-/** Whether the command line asks for `--json`, read raw: a usage error can stop commander before it reaches the flag. */
-function wantsJson(argv: readonly string[]): boolean {
+/**
+ * Whether usage errors print as the `--json` failure envelope, read from the
+ * raw command line: a usage error can stop commander before it reaches the
+ * flag. Help asked for alongside `--json` prints as usual.
+ */
+function jsonUsageErrors(argv: readonly string[]): boolean {
   const end = argv.indexOf('--');
-  return (end === -1 ? argv : argv.slice(0, end)).includes('--json');
+  const flags = end === -1 ? argv : argv.slice(0, end);
+  return flags.includes('--json') && !flags.includes('--help') && !flags.includes('-h');
 }
 
 /** Prints commander's usage error as the failure envelope every `e2e session --json` failure prints. */
@@ -39,6 +44,7 @@ export function registerSessionCommand(
   version: string,
   telemetry: Telemetry,
   parseMaxSessions: (value: string) => number,
+  argv: readonly string[],
 ): void {
   const sessionCommand = program
     .command('session')
@@ -65,7 +71,7 @@ export function registerSessionCommand(
       ].join('\n'),
     );
   // Set before the subcommands are added, so each one inherits it.
-  if (wantsJson(process.argv)) {
+  if (jsonUsageErrors(argv)) {
     sessionCommand.configureOutput({
       outputError: writeUsageError,
       // Drops the usage hint commander adds on stderr after the error.
@@ -183,7 +189,7 @@ export function registerSessionCommand(
   sessionCommand
     .command('close')
     .summary('close an open session')
-    .description('Close one session (or all sessions with --all), saving any running recording and stopping its engine, app processes, and services. The background daemon exits automatically once no sessions remain.')
+    .description('Close one session (or all sessions with --all). A standalone session saves any running recording and stops its engine, app processes, and services; an attached session detaches and leaves the held test running. The background daemon exits automatically once no sessions remain.')
     .option('--session <id>', 'session ID from e2e session open; optional while one session is open')
     .option('--config <path>', 'config file (default: the nearest e2e.config.ts, .mts, .js, or .mjs)')
     .option('--all', 'close every open session on the current daemon')

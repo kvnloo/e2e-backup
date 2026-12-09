@@ -215,8 +215,9 @@ client kills the server isn't sent.
 
 Available from `e2e` 0.27.0.
 
-The `e2e session` daemon sends one for each `e2e session open`, when the
-session closes or the open fails. It has the properties of `e2e_mcp_session`
+The `e2e session` daemon sends one for each `e2e session open` that reaches
+its session host, when the session closes or the open fails there. An open
+the CLI refuses for its flags sends none. It has the properties of `e2e_mcp_session`
 without `client` and `client_version`; `ended_by` is `agent` for
 `e2e session close`, `close --all` included, and `server` when the daemon
 shut down. The `e2e session` command itself sends `e2e_cli_session` like any

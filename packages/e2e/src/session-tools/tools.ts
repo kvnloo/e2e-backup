@@ -243,13 +243,16 @@ const NAMED_SCHEMA_KEYWORDS: ReadonlySet<string> = new Set([
   'dependencies',
 ]);
 
-/** Redacts every string in a JSON Schema and every name it declares, leaving its keywords as they are. */
+/** JSON Schema keywords whose value is a JSON literal, where object keys are data as much as strings are. */
+const LITERAL_SCHEMA_KEYWORDS: ReadonlySet<string> = new Set(['default', 'const', 'enum', 'examples']);
+
+/** Redacts every string in a JSON Schema and every name it declares or literal it holds, leaving its keywords as they are. */
 function redactSchema(value: unknown, redact: (text: string) => string): unknown {
-  if (typeof value === 'string') return redact(value);
   if (Array.isArray(value)) return value.map((item) => redactSchema(item, redact));
-  if (typeof value !== 'object' || value === null) return value;
+  if (typeof value !== 'object' || value === null) return redactJsonValue(value, redact);
   return Object.fromEntries(
     Object.entries(value).map(([keyword, child]) => {
+      if (LITERAL_SCHEMA_KEYWORDS.has(keyword)) return [keyword, redactJsonValue(child, redact, { keys: true })];
       if (!NAMED_SCHEMA_KEYWORDS.has(keyword) || typeof child !== 'object' || child === null || Array.isArray(child)) {
         return [keyword, redactSchema(child, redact)];
       }
@@ -258,18 +261,24 @@ function redactSchema(value: unknown, redact: (text: string) => string): unknown
   );
 }
 
-/** Recursively redacts every string inside a JSON value, optionally skipping object keys matched by `skipKey`. */
-export function redactJsonValue(
-  value: unknown,
-  redact: (text: string) => string,
-  skipKey?: (key: string, parent: Record<string, unknown>) => boolean,
-): unknown {
+export interface RedactJsonOptions {
+  /** Leaves the value under a matched key as it is. */
+  readonly skip?: ((key: string, parent: Record<string, unknown>) => boolean) | undefined;
+  /** Redacts object keys too, for values whose keys are data. */
+  readonly keys?: boolean | undefined;
+}
+
+/** Recursively redacts every string inside a JSON value. */
+export function redactJsonValue(value: unknown, redact: (text: string) => string, options: RedactJsonOptions = {}): unknown {
   if (typeof value === 'string') return redact(value);
-  if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, redact, skipKey));
+  if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, redact, options));
   if (typeof value === 'object' && value !== null) {
     const obj = value as Record<string, unknown>;
     return Object.fromEntries(
-      Object.entries(obj).map(([k, v]) => [k, skipKey?.(k, obj) === true ? v : redactJsonValue(v, redact, skipKey)]),
+      Object.entries(obj).map(([k, v]) => [
+        options.keys === true ? redact(k) : k,
+        options.skip?.(k, obj) === true ? v : redactJsonValue(v, redact, options),
+      ]),
     );
   }
   return value;

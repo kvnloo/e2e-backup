@@ -15,8 +15,6 @@ import { ensurePrivateDir } from '../../internal/local-socket.ts';
 export interface SessionScope {
   /** Absolute canonical key hashed for the socket name (config file path, or resolved cwd). */
   readonly scope: string;
-  /** Project root directory (config directory when discovered, else resolved cwd). */
-  readonly root: string;
   /** Discovered config path, if any. */
   readonly configPath: string | undefined;
 }
@@ -54,10 +52,10 @@ export function resolveSessionScope(cwd: string, configPath?: string): SessionSc
   const discovered = discoverConfig(cwd, configPath);
   if (discovered.configPath !== undefined) {
     const resolved = canonicalPath(discovered.configPath);
-    return { scope: resolved, root: path.dirname(resolved), configPath: resolved };
+    return { scope: resolved, configPath: resolved };
   }
   const resolved = canonicalPath(cwd);
-  return { scope: resolved, root: resolved, configPath: undefined };
+  return { scope: resolved, configPath: undefined };
 }
 
 /** `target` with symlinks resolved, so every alias of one config or folder names one daemon scope. */

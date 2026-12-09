@@ -425,6 +425,16 @@ describe('e2e session CLI gateway', () => {
       expect(detail.status, detail.stderr).toBe(0);
       expect(detail.stdout).not.toContain(TOOL_SECRET);
       expect(JSON.parse(detail.stdout)).toMatchObject({ tool: { name: 'lookup_<secret:toolKey>', inputSchema: { properties: { '<secret:toolKey>': { type: 'string' } } } } });
+
+      // call --json names the tool as the daemon redacted it, on success and on failure.
+      const called = await runCli(['session', 'call', `lookup_${TOOL_SECRET}`, JSON.stringify({ [TOOL_SECRET]: 'x' }), ...config, '--json'], { cwd: project.dir, env });
+      expect(called.status, called.stderr).toBe(0);
+      expect(called.stdout).not.toContain(TOOL_SECRET);
+      expect(JSON.parse(called.stdout)).toMatchObject({ ok: true, tool: 'lookup_<secret:toolKey>' });
+      const failed = await runCli(['session', 'call', `lookup_${TOOL_SECRET}`, '{}', ...config, '--json'], { cwd: project.dir, env });
+      expect(failed.status).toBe(2);
+      expect(failed.stdout).not.toContain(TOOL_SECRET);
+      expect(JSON.parse(failed.stdout)).toMatchObject({ ok: false, code: 'INVALID_ARGUMENT', tool: 'lookup_<secret:toolKey>' });
     } finally {
       await runCli(['session', 'close', ...config, '--all'], { cwd: project.dir, env });
     }
@@ -532,7 +542,6 @@ describe('e2e session CLI gateway', () => {
     const sessionDir = makeSessionDir();
     const env = baseEnv(sessionDir);
     const bareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-cli-bare-'));
-    fs.symlinkSync(path.join(project.dir, 'node_modules'), path.join(bareDir, 'node_modules'), 'dir');
 
     try {
       const opened = await runCli(['session', 'open', '--engine', '@e2e-dev/web', '--url', app.url], { cwd: bareDir, env });
@@ -577,11 +586,12 @@ describe('e2e session CLI gateway', () => {
       [['open', '--attach', 'k3f9', '--target', 'web'], 'e2e session open: --attach cannot be combined with --target'],
       [['open', '--attach', 'k3f9', '--max-sessions', '2'], 'e2e session open: --attach cannot be combined with --max-sessions'],
       [['open', '--attach', 'k3f9', '--headed'], 'e2e session open: --attach cannot be combined with --headed'],
-      [['open', '--engine', '@e2e-dev/web', '--config', 'e2e.config.ts'], 'e2e session open: --engine cannot be combined with --config'],
-      [['open', '--engine', '@e2e-dev/web', '--test', 'tests/a.e2e.ts'], 'e2e session open: --engine cannot be combined with --test'],
+      [['open', '--engine', '@e2e-dev/web', '--config', 'e2e.config.ts'], 'e2e session open: --config names part of a config file, and --engine opens a session without one'],
+      [['open', '--engine', '@e2e-dev/web', '--test', 'tests/a.e2e.ts'], 'e2e session open: --test names part of a config file, and --engine opens a session without one'],
       [['open', '--url', 'http://localhost:3000'], 'e2e session open: --url requires --engine'],
       [['open', '--bundle-id', 'com.example.app'], 'e2e session open: --bundle-id requires --engine'],
-      [['open', '--path', '/settings', '--test', 'tests/a.e2e.ts'], 'e2e session open: --path cannot be combined with --test'],
+      [['open', '--app', '{"url":"http://localhost:3000"}'], 'e2e session open: --app describes the session --engine opens'],
+      [['open', '--path', '/settings', '--test', 'tests/a.e2e.ts'], 'e2e session open: --test leaves the session on the screen where the test stopped, so --path has nothing to open'],
       [['open', '--engine', '@e2e-dev/web', '--app', '{"url":5}'], 'e2e session open: app.url:'],
       [['open', '--engine', '@e2e-dev/web', '--url', 'http://localhost:3000'], 'e2e session open: --engine opens a session where there is no config file'],
       [['list', '--all', '--config', 'e2e.config.ts'], 'e2e session list: --all cannot be combined with --config'],
@@ -604,6 +614,10 @@ describe('e2e session CLI gateway', () => {
       expect(result.stderr, args.join(' ')).toBe('');
       expect(JSON.parse(result.stdout), args.join(' ')).toEqual({ ok: false, code: 'INVALID_ARGUMENT', category: 'configuration', message: expect.stringContaining(message) });
     }
+    // Help asked for with --json still prints as help.
+    const help = await runCli(['session', 'call', '--help', '--json'], { cwd: project.dir, env });
+    expect(help.status, help.stderr).toBe(0);
+    expect(help.stdout).toContain('Usage: e2e session call');
     const plainUsage = await runCli(['session', 'call'], { cwd: project.dir, env });
     expect(plainUsage.status).toBe(2);
     expect(plainUsage.stdout).toBe('');

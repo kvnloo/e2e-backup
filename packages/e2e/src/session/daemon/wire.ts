@@ -7,15 +7,12 @@
 
 import { z } from 'zod';
 import { ToolContractSchema } from '../../session-tools/tool-contract.ts';
-import { OpenSessionArgsSchema } from '../open-options.ts';
+import { OpenSessionSchema } from '../open-options.ts';
 
 export const SESSION_PROTOCOL = 1;
 
 const requestId = z.string().min(1);
 const ErrorCategorySchema = z.enum(['configuration', 'infrastructure', 'test', 'internal', 'interrupted']);
-
-/** `open_session`'s arguments plus the client's working directory, which `attach` resolves the held test from. */
-export const OpenSessionSchema = OpenSessionArgsSchema.extend({ cwd: z.string().min(1).optional() });
 
 export const ClientHello = z.object({
   type: z.literal('hello'),
@@ -138,6 +135,8 @@ const CalledReply = z.object({
   type: z.literal('called'),
   requestId,
   sessionId: z.string().min(1),
+  /** The tool the call named, redacted with the rest of the reply. */
+  tool: z.string(),
   outputDir: z.string().min(1).optional(),
   errorCode: z.string().optional(),
   errorCategory: ErrorCategorySchema.optional(),
@@ -174,6 +173,8 @@ export const DaemonReply = z.discriminatedUnion('type', [
     category: ErrorCategorySchema,
     code: z.string(),
     message: z.string(),
+    /** Set when the daemon refused because it is shutting down, before it took the request, so asking another daemon is safe. */
+    stopping: z.literal(true).optional(),
   }),
 ]);
 

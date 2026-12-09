@@ -637,6 +637,21 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(summaries[0]).toMatchObject({ projectToolCalls: 2, failedCalls: 1, errorCodes: new Map([['CANCELLED', 1]]) });
   });
 
+  it('counts a cancelled run_code as one failed call', async () => {
+    const summaries: McpSessionSummary[] = [];
+    const counted = host(engines().next, { onSessionEnd: (summary) => summaries.push(summary) });
+    const id = sessionId((await counted.open({})).text);
+    const cancelled = new AbortController();
+    const call = counted.call(id, 'run_code', { code: 'await new Promise(() => {});' }, { signal: cancelled.signal });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    cancelled.abort();
+    expect((await call).result.isError).toBe(true);
+    // run_code reports its own failure once its body has wound down, after the call answered.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await counted.close('done', id);
+    expect(summaries[0]).toMatchObject({ failedCalls: 1 });
+  });
+
   it('answers a cancelled in-flight call at once and starts the next call only after its body finishes', async () => {
     const started = gate();
     const released = gate();

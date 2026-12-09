@@ -270,7 +270,7 @@ describe('wire schemas & socket metadata', () => {
         ],
       },
       (text) => text.replaceAll('secret-val', '<redacted>'),
-      (key, parent) => key === 'data' && parent['type'] === 'image',
+      { skip: (key, parent) => key === 'data' && parent['type'] === 'image' },
     );
     expect(redacted).toEqual({
       target: '<redacted>',
@@ -390,6 +390,46 @@ describe('wire schemas & socket metadata', () => {
     });
   });
 
+  it('redacts object keys and strings inside a schema\'s default, const, enum, and examples', () => {
+    const redact = (text: string): string => text.replaceAll('hunter2', '<secret:key>');
+    const { inputSchema } = redactToolContract(
+      {
+        name: 'lookup',
+        description: 'Looks up a value.',
+        signature: 'lookup {query}',
+        readOnly: true,
+        project: true,
+        inputSchema: {
+          type: 'object',
+          properties: {
+            query: {
+              type: 'object',
+              default: { hunter2Key: 'hunter2', nested: [{ hunter2: true }] },
+              const: { hunter2: 1 },
+              enum: ['hunter2', { hunter2: 'x' }],
+              examples: [{ key: 'hunter2' }],
+            },
+          },
+          required: ['query'],
+        },
+      },
+      redact,
+    );
+    expect(inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        query: {
+          type: 'object',
+          default: { '<secret:key>Key': '<secret:key>', nested: [{ '<secret:key>': true }] },
+          const: { '<secret:key>': 1 },
+          enum: ['<secret:key>', { '<secret:key>': 'x' }],
+          examples: [{ key: '<secret:key>' }],
+        },
+      },
+      required: ['query'],
+    });
+  });
+
   it.skipIf(process.platform === 'win32')('gives a symlinked config and its target one daemon scope', () => {
     const dir = fs.realpathSync(makeTemp('e2e-cli-scope-'));
     const config = path.join(dir, 'e2e.config.ts');
@@ -400,7 +440,7 @@ describe('wire schemas & socket metadata', () => {
     fs.symlinkSync(dir, linkedDir, 'dir');
     temps.push(linkedDir);
 
-    expect(resolveSessionScope(dir, alias)).toEqual({ scope: config, root: dir, configPath: config });
+    expect(resolveSessionScope(dir, alias)).toEqual({ scope: config, configPath: config });
     expect(resolveSessionScope(linkedDir).scope).toBe(config);
     expect(resolveSessionScope(dir).scope).toBe(config);
   });

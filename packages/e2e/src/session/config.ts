@@ -4,6 +4,7 @@ import path from 'node:path';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { resolveConfig, type ResolvedRunConfig } from '../config/resolve-run.ts';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import type { ResolvedConfig, ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
 import type { TargetApp } from '@e2e-dev/core/lib/types';
 import { sessionHints, type SessionGateway } from '../session-tools/surface.ts';
 import { loadEngine, type EngineLookup, type FactoryRef } from './default-engine.ts';
@@ -74,4 +75,20 @@ export async function loadEngineConfig(
 export async function loadProjectConfig(configPath: string, env: NodeJS.ProcessEnv, graph: string): Promise<LoadedConfig> {
   const raw = await loadConfigModule(configPath, { graph });
   return { ...resolveConfig(raw, { projectRoot: path.dirname(configPath), configPath, env }), configPath };
+}
+
+/** Selects the named target, or the only one the config declares. */
+export function selectSessionTarget(config: ResolvedConfig, name: string | undefined, hint: string): ResolvedTarget {
+  const names = config.targets.map((target) => `"${target.name}"`).join(', ');
+  if (name !== undefined) {
+    const target = config.targets.find((candidate) => candidate.name === name);
+    if (target === undefined) throw new ConfigurationError('UNKNOWN_TARGET', `unknown target "${name}"; the config declares ${names}`);
+    return target;
+  }
+  const [only] = config.targets;
+  if (only === undefined) throw new ConfigurationError('INVALID_CONFIG', 'the config declares no targets');
+  if (config.targets.length > 1) {
+    throw new ConfigurationError('TARGET_REQUIRED', `the config declares several targets (${names}); ${hint}`);
+  }
+  return only;
 }

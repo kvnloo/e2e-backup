@@ -5,6 +5,8 @@
  */
 
 import { z } from 'zod';
+import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import type { SessionHints } from '../session-tools/surface.ts';
 
 /** A factory call written as data (`FactoryRef`): the engine of a session opened without a config file. */
 export const FactoryRefSchema = z
@@ -56,3 +58,43 @@ export const OpenSessionArgsSchema = z
       ),
   })
   .strict();
+
+/** `open_session`'s arguments plus the client's working directory, which `attach` resolves the held test from. */
+export const OpenSessionSchema = OpenSessionArgsSchema.extend({ cwd: z.string().min(1).optional() });
+
+/** What opens a session, over either gateway. */
+export type OpenSessionOptions = z.infer<typeof OpenSessionSchema>;
+
+/** The first of `names` that `options` sets. */
+function firstSet(options: OpenSessionOptions, names: readonly (keyof OpenSessionOptions)[]): keyof OpenSessionOptions | undefined {
+  return names.find((name) => options[name] !== undefined);
+}
+
+/**
+ * Refuses arguments that cannot go together, before anything loads or boots:
+ * `attach` with any other, `engine` with what only a config file gives (a
+ * path to one, a target of it, a test it discovers), `app` without `engine`,
+ * and `path` with `test`.
+ */
+export function validateOpenSessionOptions(options: OpenSessionOptions, hints: SessionHints): void {
+  const refuse = (message: string): never => {
+    throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: ${message}`);
+  };
+  const name = hints.argName;
+  if (options.attach !== undefined) {
+    const clash = firstSet(options, ['target', 'config', 'test', 'engine', 'app', 'path', 'headed']);
+    if (clash !== undefined) refuse(`${name('attach')} cannot be combined with ${name(clash)}`);
+    return;
+  }
+  if (options.engine === undefined) {
+    if (options.app !== undefined) refuse(`${name('app')} describes the session ${name('engine')} opens; pass ${name('engine')} with it, or leave it out`);
+  } else {
+    const needsConfig = firstSet(options, ['config', 'target', 'test']);
+    if (needsConfig !== undefined) {
+      refuse(`${name(needsConfig)} names part of a config file, and ${name('engine')} opens a session without one; pass one or the other`);
+    }
+  }
+  if (options.path !== undefined && options.test !== undefined) {
+    refuse(`${name('test')} leaves the session on the screen where the test stopped, so ${name('path')} has nothing to open; pass one or the other`);
+  }
+}

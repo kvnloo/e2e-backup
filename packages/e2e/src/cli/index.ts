@@ -451,8 +451,8 @@ function withSubcommands(command: Command): Command[] {
   return [command, ...command.commands.flatMap(withSubcommands)];
 }
 
-/** Builds the commander program. */
-function createProgram(version: string, telemetry: Telemetry, updateCheck: UpdateCheck): Command {
+/** Builds the commander program for `argv`, the command line `main` parses. */
+function createProgram(version: string, telemetry: Telemetry, updateCheck: UpdateCheck, argv: readonly string[]): Command {
   const program = new Command('e2e');
   // The help option, the error hint, and the help styles are copied into each
   // subcommand as it is created, so they are set before any `.command()`.
@@ -652,7 +652,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
       process.exitCode = await mcp(version, options, telemetry);
     });
 
-  registerSessionCommand(program, version, telemetry, parseBoundedInt(SESSION_BOUNDS));
+  registerSessionCommand(program, version, telemetry, parseBoundedInt(SESSION_BOUNDS), argv);
 
   const runCommand = program
     .command('run')
@@ -1246,7 +1246,7 @@ export async function main(argv: readonly string[]): Promise<void> {
   // Any command that loads the project config honors its `telemetry: false`: run, explore, mcp, list, doctor, cache, ...
   const stopFollowingConfigs = telemetry.followConfigs();
   const updateCheck = new UpdateCheck({ version, checkout });
-  const program = createProgram(version, telemetry, updateCheck);
+  const program = createProgram(version, telemetry, updateCheck, argv);
   try {
     await program.parseAsync(argv);
   } catch (cause) {

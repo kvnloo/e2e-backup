@@ -10,6 +10,8 @@ export interface SessionHints {
   readonly gateway: SessionGateway;
   readonly openName: string;
   readonly closeName: string;
+  /** How the gateway spells one of `open_session`'s arguments: `target` over MCP, `--target` on the command line. */
+  readonly argName: (name: string) => string;
   /** What a call to a session that has ended is told to do. */
   readonly reopenHint: string;
   /** How the gateway names listing a session's tools. */
@@ -42,6 +44,7 @@ const MCP_HINTS: SessionHints = {
   gateway: 'mcp',
   openName: 'open_session',
   closeName: 'close_session',
+  argName: (name) => name,
   reopenHint: 'open_session again',
   toolsName: 'tools',
   servedIn: 'over MCP',
@@ -72,6 +75,7 @@ const CLI_HINTS: SessionHints = {
   gateway: 'cli',
   openName: 'e2e session open',
   closeName: 'e2e session close',
+  argName: (name) => `--${name}`,
   reopenHint: 'run e2e session open again',
   toolsName: 'e2e session tools',
   servedIn: 'in e2e session',
