@@ -1604,6 +1604,51 @@ createTest({});
 // @ts-expect-error createTest requires a config object
 createTest(42);
 
+// Engines that narrow `context` (mobile with isolation: 'worker', desktop with isolation: 'attempt')
+// replace the base `context` type in tests and never expose `context` in `beforeAll`.
+type NarrowContext = Omit<Context, 'create'>;
+declare const mobileLikeEngine: EngineHandle<{ readonly device: { readonly closeApp: () => Promise<void> }; readonly context: NarrowContext }, 'ios', 'worker'>;
+declare const desktopLikeEngine: EngineHandle<{ readonly desktop: { readonly focus: () => Promise<void> }; readonly context: NarrowContext }, 'macos', 'attempt'>;
+const mobileLikeTest = createTest(defineConfig({ targets: [{ name: 'ios', engine: mobileLikeEngine }] }));
+mobileLikeTest('omits context.create on mobile-like engine', async ({ context, device }) => {
+  await device.closeApp();
+  void context.screen;
+  // @ts-expect-error mobile-like engine's context omits create()
+  await context.create({ name: 'second' });
+});
+mobileLikeTest.beforeAll(async ({ app, screen: mobileScreen, device }) => {
+  await app.open();
+  void mobileScreen;
+  await device.closeApp();
+});
+// @ts-expect-error context is always a test fixture, even on worker-isolation engines
+mobileLikeTest.beforeAll(async ({ context }) => { void context; });
+
+const desktopLikeTest = createTest(defineConfig({ targets: [{ name: 'macos', engine: desktopLikeEngine }] }));
+desktopLikeTest('omits context.create on desktop-like engine', async ({ context, desktop }) => {
+  await desktop.focus();
+  void context.screen;
+  // @ts-expect-error desktop-like engine's context omits create()
+  await context.create({ name: 'second' });
+});
+
+const mixedContextTest = createTest(defineConfig({
+  targets: [
+    { name: 'web', engine: paneEngine },
+    { name: 'ios', engine: mobileLikeEngine },
+  ],
+}));
+mixedContextTest('keeps context.create on web platform', { platforms: ['web'] }, async ({ context }) => {
+  await context.create({ name: 'second' });
+});
+mixedContextTest('omits context.create on ios platform', { platforms: ['ios'] }, async ({ context }) => {
+  void context.screen;
+  // @ts-expect-error ios target narrows context without create()
+  await context.create({ name: 'second' });
+});
+// @ts-expect-error context is unavailable in beforeAll on mixed configs too
+mixedContextTest.beforeAll(async ({ context }) => { void context; });
+
 // defineConfig types the services an app.command.env function receives from
 // the config's services. Data keeps its type, and each function of a
 // service's value becomes an async function.

@@ -137,14 +137,14 @@ describe('e2e init', () => {
     expect(read('e2e.config.ts')).toContain('// command: {');
     expect(read('e2e.config.ts')).toContain("import { defineConfig } from 'e2e';");
     expect(read('e2e.config.ts')).toContain('export default defineConfig({');
-    expect(read('fixtures/test.ts')).toBe(`import { createTest } from 'e2e';
+    expect(read('tests/fixtures.ts')).toBe(`import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `);
     expect(read('tests/example.e2e.ts')).toContain("import { expect } from 'e2e';");
-    expect(read('tests/example.e2e.ts')).toContain("import { test } from '../fixtures/test.js';");
+    expect(read('tests/example.e2e.ts')).toContain("import { test } from './fixtures.js';");
     expect(read('tests/example.e2e.ts')).toContain("test('app opens'");
     expect(read('tests/example.e2e.ts')).toContain("await app.open('/');");
     expect(read('tests/example.e2e.ts')).toContain("await expect(screen.locator('body')).toBeVisible();");
@@ -259,6 +259,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(await init(dir)).toMatchObject({ exitCode: 2, result: 'install-failed', engine: 'web', gateway: 'openrouter', install: true });
 
     rmSync(path.join(dir, 'e2e.config.ts'));
+    rmSync(path.join(dir, 'tests', 'fixtures.ts'));
     answers.engines = ['mobile', 'web'];
     vi.mocked(clack.select).mockResolvedValueOnce('none');
     vi.mocked(clack.confirm).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
@@ -307,9 +308,9 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(read('tests/example.e2e.ts').includes('expect((await context.screens()).length).toBeGreaterThan(0);')).toBe(engine === 'electron');
     expect(read('tests/example.e2e.ts')).not.toContain('windows()');
     expect(read('e2e.config.ts').includes("{ name: 'macos', engine: desktop(), app: { bundleId: 'com.apple.calculator' } }")).toBe(engine === 'desktop');
-    expect(read('fixtures/test.ts')).toContain('export const test = createTest(config);');
+    expect(read('tests/fixtures.ts')).toContain('export const test = createTest(config);');
     expect(read('tests/example.e2e.ts')).toContain("import { expect } from 'e2e';");
-    expect(read('tests/example.e2e.ts')).toContain("import { test } from '../fixtures/test.js';");
+    expect(read('tests/example.e2e.ts')).toContain("import { test } from './fixtures.js';");
     expect(read('tests/example.e2e.ts').includes('@e2e-dev/')).toBe(false);
     // A digit key reads the same in every system language, where a named key such as All Clear is translated.
     expect(read('tests/example.e2e.ts').includes("await expect(screen.getByRole('button', '7')).toBeVisible();")).toBe(engine === 'desktop');
@@ -495,7 +496,6 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
             { ...provider, id: 'second-package', dependencies: { '@acme/ai': '^1.0.0', 'left-pad': '^1.0.0' } },
             { ...provider, id: 'digit-first', import: "import { 1acme } from '@acme/ai';", expression: '1acme({model})' },
             { ...provider, id: 'strict-mode', import: "import { eval } from '@acme/ai';", expression: 'eval({model})' },
-            { ...provider, id: 'config-type', import: "import { E2EConfig } from '@acme/ai';", expression: 'E2EConfig({model})' },
             { ...provider, id: 'define-config', import: "import { defineConfig } from '@acme/ai';", expression: 'defineConfig({model})' },
             { ...provider, id: 'ci-flag', import: "import { ci } from '@acme/ai';", expression: 'ci({model})' },
             { ...provider, id: 'engine-name', import: "import { web } from '@acme/ai';", expression: 'web({model})' },
@@ -712,50 +712,57 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     });
     expect(read('e2e.config.ts')).not.toContain('agents: {');
     expect(JSON.parse(read('package.json')).devDependencies).not.toHaveProperty('ai');
-    expect(readdirSync(dir).toSorted()).toEqual(['.gitignore', 'e2e.config.ts', 'fixtures', 'package.json', 'tests']);
-    expect(read('fixtures/test.ts')).toContain('createTest(config)');
+    expect(readdirSync(dir).toSorted()).toEqual(['.gitignore', 'e2e.config.ts', 'package.json', 'tests']);
+    expect(read('tests/fixtures.ts')).toContain('createTest(config)');
     expect(output()).toContain('Skipped the agent skill');
     expect(output()).toContain('Skipped the MCP server');
   });
 
-  it('warns and overwrites an existing fixtures/test.ts when creating a new config, and creates none beside an existing config', async () => {
-    const fixtureRel = path.join('fixtures', 'test.ts');
-    mkdirSync(path.join(dir, 'fixtures'), { recursive: true });
-    writeFileSync(path.join(dir, 'fixtures', 'test.ts'), '// custom fixture\n');
-    // Cancelling in interactive mode keeps the existing file intact.
-    vi.mocked(clack.confirm).mockResolvedValueOnce(false);
-    expect((await init(dir, { engines: ['web'], gateway: 'none', skills: [], mcp: [], ci: 'none', install: false })).result).toBe('cancelled');
-    expect(output()).toContain(`Exists, will overwrite: ${fixtureRel}`);
-    expect(output()).toContain(`Overwrite ${fixtureRel}`);
-    expect(read('fixtures/test.ts')).toBe('// custom fixture\n');
+  it('refuses to scaffold without writing anything when tests/fixtures.ts already exists, and creates none beside an existing config', async () => {
+    mkdirSync(path.join(dir, 'tests'), { recursive: true });
+    writeFileSync(path.join(dir, 'tests', 'fixtures.ts'), '// existing fixture\n');
+    expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
+    expect(read('tests/fixtures.ts')).toBe('// existing fixture\n');
+    expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
+    expect(existsSync(path.join(dir, 'package.json'))).toBe(false);
+    expect(output()).toContain('tests/fixtures.ts already exists');
 
+    rmSync(path.join(dir, 'tests', 'fixtures.ts'));
     expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
-    expect(read('fixtures/test.ts')).toContain('createTest(config)');
-    expect(output()).toContain(`Exists, will overwrite: ${fixtureRel}`);
-    expect(output()).toContain(`Overwrote ${fixtureRel}`);
+    expect(read('tests/fixtures.ts')).toContain('createTest(config)');
 
-    rmSync(path.join(dir, 'fixtures'), { recursive: true, force: true });
+    rmSync(path.join(dir, 'tests', 'fixtures.ts'));
     expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).result).toBe('already-initialized');
-    expect(existsSync(path.join(dir, 'fixtures', 'test.ts'))).toBe(false);
+    expect(existsSync(path.join(dir, 'tests', 'fixtures.ts'))).toBe(false);
   });
 
-  it.skipIf(!symlinks)('never writes fixtures/test.ts through a symlinked fixtures directory', async () => {
+  it.skipIf(!symlinks)('refuses to scaffold through a symlinked tests directory and writes nothing', async () => {
     const outside = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-outside-'));
     try {
-      symlinkSync(outside, path.join(dir, 'fixtures'), 'junction');
-      expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
-      expect(existsSync(path.join(outside, 'test.ts'))).toBe(false);
-      expect(output()).toContain('Symlink, not touching: fixtures ->');
+      symlinkSync(outside, path.join(dir, 'tests'), 'junction');
+      expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
+      expect(existsSync(path.join(outside, 'fixtures.ts'))).toBe(false);
+      expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
+      expect(output()).toContain('Cannot write tests/fixtures.ts: symlink at tests ->');
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
   });
 
-  it('warns without crashing when fixtures is a regular file', async () => {
-    writeFileSync(path.join(dir, 'fixtures'), 'not a directory\n');
-    expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
-    expect(read('fixtures')).toBe('not a directory\n');
-    expect(output()).toContain('Exists (file), not touching: fixtures');
+  it('refuses to scaffold without writing anything when tests is a regular file', async () => {
+    writeFileSync(path.join(dir, 'tests'), 'not a directory\n');
+    expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
+    expect(read('tests')).toBe('not a directory\n');
+    expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
+    expect(output()).toContain('Cannot write tests/fixtures.ts: tests is not a directory');
+  });
+
+  it('refuses to scaffold createTest when package.json pins an older e2e release', async () => {
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'old-app', type: 'module', devDependencies: { e2e: '0.26.0' } }));
+    expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
+    expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
+    expect(existsSync(path.join(dir, 'tests', 'fixtures.ts'))).toBe(false);
+    expect(output()).toContain('package.json pins e2e@0.26.0, which predates createTest()');
   });
 
   it.each([
@@ -1707,7 +1714,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     stdoutSpy.mockClear();
     expect(await init(dir, { yes: true })).toMatchObject({ exitCode: 0, result: 'already-initialized' });
     expect(existsSync(path.join(dir, 'tests/example.e2e.ts'))).toBe(false);
-    expect(readdirSync(path.join(dir, 'tests')).toSorted()).toEqual(['mobile.e2e.ts', 'web.e2e.ts']);
+    expect(readdirSync(path.join(dir, 'tests')).toSorted()).toEqual(['fixtures.ts', 'mobile.e2e.ts', 'web.e2e.ts']);
   });
 
   it('preserves existing ignores and appends only missing entries', async () => {

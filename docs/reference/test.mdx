@@ -495,7 +495,7 @@ Returns the same runtime `test` as `e2e`, typed with the test and worker
 fixtures of every target and [`services`](/reference/config#services) entry in
 `config`.
 
-```ts title="fixtures/test.ts"
+```ts title="tests/fixtures.ts"
 import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
@@ -509,9 +509,12 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
   `as const satisfies E2EConfig` so the target types stay inferred.
 - Chain `.extend(...)` on the returned `test` to add custom fixtures on top of
   the inferred engine and service fixtures.
-- Only changes types: at runtime `createTest(config)` returns `e2e`'s `test`.
-- `e2e init` generates `fixtures/test.ts` beside a new config and imports
-  `test` from it in the scaffolded example tests.
+- Ties the fixture module to the config passed to `createTest(config)`: at
+  runtime it returns `e2e`'s `test` when `config` is the active run's config,
+  and throws `COLLECTION_ERROR` naming both files if the suite is collected
+  under a different `--config` file.
+- `e2e init` generates `tests/fixtures.ts` beside a new config and imports
+  `test` from `./fixtures.js` in the scaffolded example tests.
 
 #### `describe`
 

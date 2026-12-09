@@ -10,6 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { getStaticTOMLValue, parseTOML } from 'toml-eslint-parser';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dependencyRange } from '../../src/cli/init/versions.ts';
+import { linkPackageModules, linkWorkspacePackages } from '../helpers/link-workspace.ts';
 
 // Use the built modules, just as config and test imports use the installed packages.
 const loaderModule = '../../dist/config/load.js';
@@ -31,20 +32,12 @@ let dir: string;
 
 /** Links workspace packages into the fixture's node_modules, standing in for an install: the runner as `e2e`, everything else under `@e2e-dev`. */
 function linkPackages(...names: readonly string[]): void {
-  for (const name of names) {
-    const target = path.join(dir, 'node_modules', ...(name === 'e2e' ? [name] : ['@e2e-dev', name]));
-    mkdirSync(path.dirname(target), { recursive: true });
-    symlinkSync(path.resolve(PACKAGE_ROOT, '..', name), target, 'junction');
-  }
+  linkWorkspacePackages(dir, ...names);
 }
 
 /** Links provider packages the generated config imports (`ai`, a gateway's provider) from this package's own install. */
 function linkModules(...names: readonly string[]): void {
-  for (const name of names) {
-    const target = path.join(dir, 'node_modules', name);
-    mkdirSync(path.dirname(target), { recursive: true });
-    symlinkSync(path.join(PACKAGE_ROOT, 'node_modules', name), target, 'junction');
-  }
+  linkPackageModules(dir, ...names);
 }
 
 beforeEach(() => {
@@ -188,9 +181,8 @@ describe('initializing standalone projects', () => {
     const scaffold = createScaffold(['mobile'], { gateway: GATEWAYS.find((gateway) => gateway.id === 'vercel')! });
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: scaffold.dependencies }));
     writeFileSync(path.join(dir, 'e2e.config.ts'), scaffold.config);
-    mkdirSync(path.join(dir, 'fixtures'));
-    writeFileSync(path.join(dir, 'fixtures', 'test.ts'), scaffold.fixture);
     mkdirSync(path.join(dir, 'tests'));
+    writeFileSync(path.join(dir, 'tests', 'fixtures.ts'), scaffold.fixture);
     for (const test of scaffold.tests) writeFileSync(path.join(dir, 'tests', `${test.name}.e2e.ts`), test.content);
     linkPackages('e2e', 'mobile');
     linkModules('ai');
@@ -216,9 +208,8 @@ describe('initializing standalone projects', () => {
     const scaffold = createScaffold(['web', 'mobile'], undefined);
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: scaffold.dependencies }));
     writeFileSync(path.join(dir, 'e2e.config.ts'), scaffold.config);
-    mkdirSync(path.join(dir, 'fixtures'));
-    writeFileSync(path.join(dir, 'fixtures', 'test.ts'), scaffold.fixture);
     mkdirSync(path.join(dir, 'tests'));
+    writeFileSync(path.join(dir, 'tests', 'fixtures.ts'), scaffold.fixture);
     for (const test of scaffold.tests) writeFileSync(path.join(dir, 'tests', `${test.name}.e2e.ts`), test.content);
     linkPackages('e2e', 'web', 'mobile');
 

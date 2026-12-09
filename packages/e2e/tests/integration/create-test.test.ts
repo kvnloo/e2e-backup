@@ -1,11 +1,11 @@
 /**
- * `createTest(config)` runtime identity, type-checking of generated scaffolds,
- * and end-to-end execution when `fixtures/test.ts` imports `e2e.config.ts`
- * (including `secrets.get()`, `--config <other>`, Bun, and fresh-graph reloads).
+ * `createTest(config)` runtime identity, single-evaluation config reuse,
+ * mismatched `--config` rejection (Node and Bun), fresh-graph reload, and
+ * `tsc --noEmit` verification of generated multi-engine scaffolds.
  */
 
 import { execFile, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,13 +13,13 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTest, defineConfig, test as baseTest } from '../../src/index.ts';
 import { defineEngine } from '../../src/engine/index.ts';
+import { linkPackageModules, linkWorkspacePackages } from '../helpers/link-workspace.ts';
 
 const execFileAsync = promisify(execFile);
 const hasBun = spawnSync('bun', ['--version'], { stdio: 'ignore' }).status === 0;
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const REPO_ROOT = path.resolve(PACKAGE_ROOT, '../..');
 const CLI = path.join(PACKAGE_ROOT, 'dist', 'cli', 'bin.js');
-const TSC = path.join(REPO_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.cmd' : 'tsc');
+const TSC_BIN = path.join(PACKAGE_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
 
 const loaderModule = '../../dist/config/load.js';
 const { loadConfigModule } = (await import(loaderModule)) as typeof import('../../src/config/load.ts');
@@ -31,22 +31,6 @@ const secretsModule = '@e2e-dev/core/lib/secrets';
 const { setSecretRegistry } = (await import(secretsModule)) as typeof import('@e2e-dev/core/lib/secrets');
 
 let dir: string;
-
-function linkPackages(...names: readonly string[]): void {
-  for (const name of names) {
-    const target = path.join(dir, 'node_modules', ...(name === 'e2e' ? [name] : ['@e2e-dev', name]));
-    mkdirSync(path.dirname(target), { recursive: true });
-    symlinkSync(path.resolve(PACKAGE_ROOT, '..', name), target, 'junction');
-  }
-}
-
-function linkModules(...names: readonly string[]): void {
-  for (const name of names) {
-    const target = path.join(dir, 'node_modules', name);
-    mkdirSync(path.dirname(target), { recursive: true });
-    symlinkSync(path.join(PACKAGE_ROOT, 'node_modules', name), target, 'junction');
-  }
-}
 
 function write(files: Readonly<Record<string, string>>): void {
   for (const [relative, content] of Object.entries(files)) {
@@ -73,48 +57,40 @@ describe('createTest', () => {
   });
 
   it.each([1, 2])(
-    'runs tests when fixtures/test.ts imports e2e.config.ts using secrets.get() (workers=%i)',
+    'evaluates e2e.config.ts once per process when tests/fixtures.ts imports it (workers=%i)',
     async (workers) => {
-      linkPackages('e2e', 'core');
+      linkWorkspacePackages(dir, 'e2e', 'core');
+      const countFile = path.join(dir, 'eval-log.txt');
       write({
         'package.json': JSON.stringify({ type: 'module' }),
-        'e2e.config.ts': `import { defineConfig, secrets } from 'e2e';
+        'e2e.config.ts': `import { appendFileSync } from 'node:fs';
+import { defineConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
+appendFileSync(${JSON.stringify(countFile)}, \`\${process.pid}\\n\`);
+
 export default defineConfig({
-  credentials: {
-    admin: { username: 'admin', password: 'admin-password' },
-  },
-  secrets: {
-    basicAuthPassword: 'super-secret-password',
-  },
   targets: [{
     name: 'local',
-    engine: defineEngine({
-      name: 'local',
-      version: '1.0.0',
-      spiVersion: 1,
-      platform: 'test',
-      secrets: [secrets.get('basicAuthPassword')],
-    }),
+    engine: defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' }),
   }],
 });
 `,
-        'fixtures/test.ts': `import { createTest } from 'e2e';
+        'tests/fixtures.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `,
         'tests/a.e2e.ts': `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
 test('runs a', () => {
   expect(1).toBe(1);
 });
 `,
         'tests/b.e2e.ts': `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
 test('runs b', () => {
   expect(2).toBe(2);
@@ -124,27 +100,25 @@ test('runs b', () => {
 
       const { stdout } = await execFileAsync(process.execPath, [CLI, 'run', '--workers', String(workers), '--no-cache'], { cwd: dir });
       expect(stdout).toContain('2 passed');
+
+      // Each process (runner, plus each worker) evaluates e2e.config.ts at most once.
+      const pids = readFileSync(countFile, 'utf8').trim().split('\n');
+      expect(pids.length).toBeGreaterThanOrEqual(1);
+      expect(new Set(pids).size).toBe(pids.length);
     },
   );
 
-  it('runs under --config <other> when fixtures/test.ts imports e2e.config.ts with different secrets', async () => {
-    linkPackages('e2e', 'core');
+  it('rejects collecting a createTest() fixture under a different --config, naming both files', async () => {
+    linkWorkspacePackages(dir, 'e2e', 'core');
     write({
       'package.json': JSON.stringify({ type: 'module' }),
-      'e2e.config.ts': `import { defineConfig, secrets } from 'e2e';
+      'e2e.config.ts': `import { defineConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
 export default defineConfig({
-  secrets: { onlyInDefault: 'secret-value' },
   targets: [{
     name: 'default',
-    engine: defineEngine({
-      name: 'default',
-      version: '1.0.0',
-      spiVersion: 1,
-      platform: 'test',
-      secrets: [secrets.get('onlyInDefault')],
-    }),
+    engine: defineEngine({ name: 'default', version: '1.0.0', spiVersion: 1, platform: 'test' }),
   }],
 });
 `,
@@ -158,47 +132,39 @@ export default defineConfig({
   }],
 });
 `,
-      'fixtures/test.ts': `import { createTest } from 'e2e';
+      'tests/fixtures.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
-export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `,
       'tests/example.e2e.ts': `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
-test('runs under alternate config', ({ platform }) => {
-  expect(platform).toBe('other-test');
+test('runs under alternate config', () => {
+  expect(true).toBe(true);
 });
 `,
     });
 
-    const { stdout } = await execFileAsync(
-      process.execPath,
-      [CLI, 'run', '--config', 'e2e.other.config.ts', '--workers', '1', '--no-cache'],
-      { cwd: dir },
-    );
-    expect(stdout).toContain('1 passed');
+    await expect(
+      execFileAsync(process.execPath, [CLI, 'run', '--config', 'e2e.other.config.ts', '--workers', '1', '--no-cache'], { cwd: dir }),
+    ).rejects.toMatchObject({
+      code: 2,
+      stdout: expect.stringMatching(/createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/),
+    });
   });
 
-  it.skipIf(!hasBun)('runs under --config <other> on Bun when fixtures/test.ts imports e2e.config.ts with different secrets', async () => {
-    linkPackages('e2e', 'core');
+  it.skipIf(!hasBun)('rejects collecting a createTest() fixture under a different --config on Bun, naming both files', async () => {
+    linkWorkspacePackages(dir, 'e2e', 'core');
     write({
       'package.json': JSON.stringify({ type: 'module' }),
-      'e2e.config.ts': `import { defineConfig, secrets } from 'e2e';
+      'e2e.config.ts': `import { defineConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
 export default defineConfig({
-  secrets: { onlyInDefault: 'secret-value' },
   targets: [{
     name: 'default',
-    engine: defineEngine({
-      name: 'default',
-      version: '1.0.0',
-      spiVersion: 1,
-      platform: 'test',
-      secrets: [secrets.get('onlyInDefault')],
-    }),
+    engine: defineEngine({ name: 'default', version: '1.0.0', spiVersion: 1, platform: 'test' }),
   }],
 });
 `,
@@ -212,58 +178,51 @@ export default defineConfig({
   }],
 });
 `,
-      'fixtures/test.ts': `import { createTest } from 'e2e';
+      'tests/fixtures.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
 `,
       'tests/example.e2e.ts': `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
-test('runs under alternate config on Bun', ({ platform }) => {
-  expect(platform).toBe('other-test');
+test('runs under alternate config on Bun', () => {
+  expect(true).toBe(true);
 });
 `,
     });
 
-    const { stdout } = await execFileAsync(
-      'bun',
-      [CLI, 'run', '--config', 'e2e.other.config.ts', '--workers', '1', '--no-cache'],
-      { cwd: dir },
-    );
-    expect(stdout).toContain('1 passed');
+    await expect(
+      execFileAsync('bun', [CLI, 'run', '--config', 'e2e.other.config.ts', '--workers', '1', '--no-cache'], { cwd: dir }),
+    ).rejects.toMatchObject({
+      code: 2,
+      stdout: expect.stringMatching(/createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/),
+    });
   });
 
-  it('collects tests across fresh-graph config reloads', async () => {
-    linkPackages('e2e', 'core');
-    const makeConfig = (name: string) => `import { defineConfig, secrets } from 'e2e';
+  it('collects tests across fresh-graph config reloads with updated config values', async () => {
+    linkWorkspacePackages(dir, 'e2e', 'core');
+    const makeConfig = (name: string) => `import { defineConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
 export default defineConfig({
-  secrets: { graphToken: 'secret' },
   targets: [{
     name: ${JSON.stringify(name)},
-    engine: defineEngine({
-      name: ${JSON.stringify(name)},
-      version: '1.0.0',
-      spiVersion: 1,
-      platform: 'test',
-      secrets: [secrets.get('graphToken')],
-    }),
+    engine: defineEngine({ name: ${JSON.stringify(name)}, version: '1.0.0', spiVersion: 1, platform: 'test' }),
   }],
 });
 `;
     write({
       'package.json': JSON.stringify({ type: 'module' }),
       'e2e.config.ts': makeConfig('first'),
-      'fixtures/test.ts': `import { createTest } from 'e2e';
+      'tests/fixtures.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const targetName = config.targets[0]!.name;
 export const test = createTest(config);
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `,
-      'tests/example.e2e.ts': `import { targetName, test } from '../fixtures/test.js';
+      'tests/example.e2e.ts': `import { targetName, test } from './fixtures.js';
 
 test(\`collects \${targetName}\`, () => {});
 `,
@@ -294,8 +253,8 @@ test(\`collects \${targetName}\`, () => {});
       [CLI, 'init', '--yes', '--engine', 'web,mobile', '--gateway', 'none', '--skills', 'none', '--mcp', 'none', '--no-install'],
       { cwd: dir },
     );
-    linkPackages('e2e', 'core', 'web', 'mobile');
-    linkModules('@types');
+    linkWorkspacePackages(dir, 'e2e', 'core', 'web', 'mobile');
+    linkPackageModules(dir, '@types');
     write({
       'tsconfig.json': JSON.stringify({
         compilerOptions: {
@@ -306,10 +265,10 @@ test(\`collects \${targetName}\`, () => {});
           noEmit: true,
           skipLibCheck: true,
         },
-        include: ['e2e.config.ts', 'fixtures/**/*.ts', 'tests/**/*.ts'],
+        include: ['e2e.config.ts', 'tests/**/*.ts'],
       }),
       'tests/cross-engine.e2e.ts': `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
 test('narrows fixtures across engines', async ({ app, browser, device }) => {
   await app.open();
@@ -323,6 +282,6 @@ test('narrows fixtures across engines', async ({ app, browser, device }) => {
 `,
     });
 
-    await execFileAsync(TSC, ['--noEmit', '--project', path.join(dir, 'tsconfig.json')], { cwd: dir });
+    await execFileAsync(process.execPath, [TSC_BIN, '--noEmit', '--project', path.join(dir, 'tsconfig.json')], { cwd: dir });
   });
 });

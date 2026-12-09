@@ -7,6 +7,7 @@
 import type { AgentTool, CopyableServiceValue, Service, ServiceMap, ServiceStartContext, ServiceValues, Target } from '@e2e-dev/core/lib/types';
 import type { AgentConfigEntry } from '@e2e-dev/core/lib/types/agent-config';
 import type { E2EConfig } from '../run-types.ts';
+import { callerFileOutside, recordConfigSource } from './config-identity.ts';
 
 /** Each target with the keys `Target` doesn't have typed as `never`, so `defineConfig` refuses one, such as `platform`, as `satisfies E2EConfig` does. */
 type KnownTargetKeys<Targets> = { readonly [Index in keyof Targets]: { readonly [Key in Exclude<keyof Targets[Index], keyof Target>]: never } };
@@ -26,6 +27,8 @@ export function defineConfig<
     { readonly [Key in Exclude<keyof Config, keyof E2EConfig>]: never } &
     { readonly targets: KnownTargetKeys<Config['targets']> },
 ): Config {
+  const source = callerFileOutside(defineConfig);
+  if (source !== undefined) recordConfigSource(config, source);
   return config;
 }
 

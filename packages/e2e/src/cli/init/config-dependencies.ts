@@ -6,7 +6,7 @@ import { aliasedFile } from '../../config/esm-hooks.ts';
 import { oxc } from '../../config/typescript.ts';
 import { installedPackage } from '../../internal/installed-package.ts';
 import { execCommand, type PackageManager } from '../../internal/package-manager.ts';
-import { parseVersion, specAccepts } from '../../internal/semver.ts';
+import { compareVersions, parseVersion, specAccepts } from '../../internal/semver.ts';
 import { getEnginePresets } from './engines.ts';
 import { AI_DEPENDENCIES, GATEWAYS } from './gateways.ts';
 import { declaredSpec, type PackageManifest } from './package.ts';
@@ -94,6 +94,33 @@ function isProjectRunner(cwd: string, declared: string): boolean {
   const running = parseVersion(RUNNER_VERSION);
   const satisfied = running === undefined ? undefined : specAccepts(declared, running);
   return satisfied ?? installedPackage(cwd, 'e2e')?.version === RUNNER_VERSION;
+}
+
+const CREATE_TEST_SINCE = parseVersion('0.27.0')!;
+
+/**
+ * Returns the pinned `e2e` spec or installed version when `manifest` pins a
+ * release that predates `createTest()` (`0.27.0`) and does not accept this
+ * CLI, so `e2e init` refuses to scaffold `tests/fixtures.ts` against an
+ * incompatible runner. Non-semver specs (`workspace:*`, `latest`, tarballs)
+ * and versions `>= 0.27.0` return undefined.
+ */
+export function incompatiblePinnedRunner(cwd: string, manifest: PackageManifest): string | undefined {
+  const declared = declaredSpec(manifest, 'e2e');
+  if (declared === undefined) return undefined;
+  const running = parseVersion(RUNNER_VERSION);
+  const installed = installedPackage(cwd, 'e2e')?.version;
+  const parsedInstalled = installed === undefined ? undefined : parseVersion(installed);
+  if (parsedInstalled !== undefined && compareVersions(parsedInstalled, CREATE_TEST_SINCE) < 0 && installed !== RUNNER_VERSION) {
+    return installed;
+  }
+  const acceptsMin = specAccepts(declared, CREATE_TEST_SINCE);
+  if (acceptsMin !== false) return undefined;
+  if (running !== undefined && specAccepts(declared, running) === true) return undefined;
+  // Only reject ranges that are strictly below 0.27.0 (keep pins like `1.2.3` or `>=1.0.0`).
+  const versions = [...declared.matchAll(/\b(\d+)\.(\d+)(?:\.\d+)?\b/gu)];
+  if (versions.length === 0 || declared.includes('>')) return undefined;
+  return versions.every(([, major, minor]) => Number(major) === 0 && Number(minor) < 27) ? declared : undefined;
 }
 
 /**

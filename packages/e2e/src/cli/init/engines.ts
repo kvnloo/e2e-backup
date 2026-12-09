@@ -51,7 +51,7 @@ export function getEnginePresets() {
       settings: [],
       file: 'web',
       example: (options: string) => `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
 test('app opens', ${options}async ({ app, screen }) => {
   await app.open('/');
@@ -82,7 +82,7 @@ test('app opens', ${options}async ({ app, screen }) => {
       settings: ['  workers: 1,'],
       file: 'mobile',
       example: (options: string) => `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
 test('Settings opens', ${options}async ({ app, screen }) => {
   await app.open();
@@ -121,7 +121,7 @@ test('Settings opens', ${options}async ({ app, screen }) => {
       settings: [],
       file: 'electron',
       example: (options: string) => `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
 test('app opens', ${options}async ({ app, context }) => {
   await app.open();
@@ -152,7 +152,7 @@ test('app opens', ${options}async ({ app, context }) => {
       settings: [],
       file: 'desktop',
       example: (options: string) => `import { expect } from 'e2e';
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
 test('Calculator opens', ${options}async ({ app, screen }) => {
   await app.open();

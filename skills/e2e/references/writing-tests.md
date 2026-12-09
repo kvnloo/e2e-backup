@@ -306,7 +306,7 @@ test.setup('sign in', { sessions: ['admin'] }, async ({ app, screen, session }) 
 ```
 
 - Import `test`, `describe`, and the hooks from the project's
-  `fixtures/test.ts` (`createTest(config)`) when one exists, otherwise from
+  `tests/fixtures.ts` (`createTest(config)`) when one exists, otherwise from
   `e2e` or from `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/electron`, or
   `@e2e-dev/desktop` to type their fixture. A `test.extend()` chain registers
   hooks that see its fixtures through `test.beforeEach`.

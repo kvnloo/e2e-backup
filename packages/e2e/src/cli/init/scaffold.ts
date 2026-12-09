@@ -123,7 +123,7 @@ function exampleTests(engines: NonEmpty<EnginePreset>, ai: boolean): ScaffoldTes
   });
 }
 
-/** The local typed `test` module written to `fixtures/test.ts`. */
+/** The local typed `test` module written to `tests/fixtures.ts`. */
 const TEST_FIXTURE = `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
