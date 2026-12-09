@@ -1,16 +1,19 @@
 /**
- * The engine's page-side library, sent as source text with every call: the
- * semantic reader, the node operations, the screenshot masks, and the
- * selector queries, each a self-contained function in `in-page/`. A call
- * names one entry and passes its arguments as one JSON string; the entry
- * answers JSON, except `read`, whose answer also carries each iframe's
- * window, which the protocol answers as that frame's browsing context.
+ * The engine's page-side library: the semantic reader, the node operations,
+ * the screenshot masks, and the selector queries, each a self-contained
+ * function in `in-page/`, sent as source text. A call names one entry and
+ * passes its arguments as one JSON string; the entry answers JSON, except
+ * `read`, whose answer also carries each iframe's window, which the
+ * protocol answers as that frame's browsing context.
  *
  * It runs in the page's own realm, as the web engine's reader does: the
  * closed shadow roots the preload script records are only reachable there.
+ * The source goes to each document once: the library is built there, and
+ * the protocol hands the engine a handle to it that no page script can
+ * reach (`callFunctionInRealm`).
  */
 
-import type { BidiConnection } from './protocol/connection.ts';
+import { BidiError, type BidiConnection, type BidiEventParams } from './protocol/connection.ts';
 import { activeUnder, nextFrame, nodeOp, type NodeOps } from './in-page/node-ops.ts';
 import { actionPoint, framePoint, scrollNodeIntoView, type PointAnswer, type ScrollMode } from './in-page/actionability.ts';
 import { scrollJump, type Edge, type JumpAnswer } from './in-page/scroll-to.ts';
@@ -453,20 +456,88 @@ const LIBRARY = `(() => {
 })()`;
 
 /**
- * The function every call sends: it builds the library and runs one entry.
- * Each global the library names is bound to the preload script's copy, or
- * the page's own where no preload ran, before the library's text, so the
- * library sees those bindings and not the page's.
+ * Builds the library in the realm it is called in and answers its
+ * dispatcher, which runs one entry by name. Each global the library names
+ * is bound to the preload script's copy, or the page's own where no preload
+ * ran, before the library's text, so the library sees those bindings and
+ * not the page's. The dispatcher has no prototype and is frozen, and the
+ * page never holds a reference to it: the engine reaches it only through
+ * the protocol's handle.
  */
-export const LIBRARY_CALL = `async function (name, json) {
+const LIBRARY_INSTALL = `function () {
   const pristine = ${PRISTINE};
   {
     const { ${PRISTINE_GLOBALS.join(', ')} } = pristine;
     const lib = ${LIBRARY};
-    const value = await lib[name](...JSON.parse(json));
-    return name === 'read' || name === 'focusedFrame' ? value : JSON.stringify(value === undefined ? null : value);
+    return Object.freeze({
+      __proto__: null,
+      call: async (name, json) => {
+        const value = await lib[name](...JSON.parse(json));
+        return name === 'read' || name === 'focusedFrame' ? value : JSON.stringify(value === undefined ? null : value);
+      },
+    });
   }
 }`;
+
+/**
+ * The function a call sends to a document whose library the engine holds a
+ * handle to: the handle is the call's `this`, so the call runs only in the
+ * realm that built it, and answers `no such handle` in any other.
+ */
+const LIBRARY_BY_HANDLE = 'function (name, json) { return this.call(name, json); }';
+
+/**
+ * The function a call sends when it has no handle to send: it builds the
+ * library and runs one entry, as every call did before the library was
+ * kept. A call falls back to it when the protocol answered an install with
+ * no handle, or when the document a handle was made for changed twice in a
+ * row under the call.
+ */
+export const LIBRARY_CALL = `async function (name, json) {
+  return (${LIBRARY_INSTALL})().call(name, json);
+}`;
+
+/**
+ * The library's handle in each browsing context's current document, by
+ * context, per connection, or the install still on its way. A navigation
+ * replaces the document and its realm, and the old handle answers `no such
+ * handle` there, never another document's answer: the call installs again.
+ */
+const libraries = new WeakMap<BidiConnection, Map<string, Promise<string | undefined>>>();
+
+/** The handles kept for `connection`'s contexts; a context the browser destroyed drops its own. */
+function librariesOf(connection: BidiConnection): Map<string, Promise<string | undefined>> {
+  let kept = libraries.get(connection);
+  if (kept === undefined) {
+    const map = new Map<string, Promise<string | undefined>>();
+    const forget = (info: BidiEventParams<'browsingContext.contextDestroyed'>): void => {
+      map.delete(info.context);
+      for (const child of info.children ?? []) forget(child);
+    };
+    connection.on('browsingContext.contextDestroyed', forget);
+    libraries.set(connection, map);
+    kept = map;
+  }
+  return kept;
+}
+
+/**
+ * Builds the library in the context's current document and answers the
+ * handle to it, or undefined when the protocol answered none: the caller
+ * then sends the whole library with its call instead.
+ */
+async function installLibrary(connection: BidiConnection, context: string): Promise<string | undefined> {
+  const answer = await connection.send('script.callFunction', {
+    functionDeclaration: LIBRARY_INSTALL,
+    target: { context },
+    awaitPromise: false,
+    resultOwnership: 'root',
+    serializationOptions: { maxObjectDepth: 0, maxDomDepth: 0 },
+  });
+  if (answer.type !== 'success') return undefined;
+  const handle = (answer.result as { handle?: unknown }).handle;
+  return typeof handle === 'string' ? handle : undefined;
+}
 
 /** A page call that threw: its message is the page's exception text, and `realm` the document's global it threw in. */
 export class PageCallError extends Error {
@@ -537,13 +608,49 @@ async function callFunction(connection: BidiConnection, context: string, name: s
   return (await callFunctionInRealm(connection, context, name, args)).result;
 }
 
+/**
+ * Runs one entry in the context's current document through the library's
+ * handle there, installing the library first when the engine holds none
+ * for the context or the one it holds was made for a document that is
+ * gone. Every path runs the entry in the document the context shows when
+ * the call arrives, as a call that sends the whole library does.
+ */
 async function callFunctionInRealm(connection: BidiConnection, context: string, name: string, args: readonly unknown[]): Promise<{ readonly result: RemoteValue; readonly realm: string }> {
+  const kept = librariesOf(connection);
+  const json = JSON.stringify(args);
+  // Two tries: a navigation can replace the document between the install and the call once; a second time, the call sends the whole library.
+  for (let tries = 0; tries < 2; tries += 1) {
+    let install = kept.get(context);
+    if (install === undefined) {
+      install = installLibrary(connection, context);
+      kept.set(context, install);
+      // An install that failed leaves nothing behind for the next call to reuse.
+      install.catch(() => (kept.get(context) === install ? kept.delete(context) : undefined));
+    }
+    const handle = await install;
+    if (handle === undefined) {
+      if (kept.get(context) === install) kept.delete(context);
+      break;
+    }
+    try {
+      return await sendCall(connection, context, LIBRARY_BY_HANDLE, name, json, handle);
+    } catch (cause) {
+      if (!(cause instanceof BidiError && cause.error === 'no such handle')) throw cause;
+      if (kept.get(context) === install) kept.delete(context);
+    }
+  }
+  return sendCall(connection, context, LIBRARY_CALL, name, json);
+}
+
+/** Sends one library call, with the library's handle as `this` when there is one. */
+async function sendCall(connection: BidiConnection, context: string, declaration: string, name: string, json: string, handle?: string): Promise<{ readonly result: RemoteValue; readonly realm: string }> {
   const answer = await connection.send('script.callFunction', {
-    functionDeclaration: LIBRARY_CALL,
+    functionDeclaration: declaration,
     target: { context },
+    ...(handle === undefined ? {} : { this: { handle } }),
     arguments: [
       { type: 'string', value: name },
-      { type: 'string', value: JSON.stringify(args) },
+      { type: 'string', value: json },
     ],
     awaitPromise: true,
     resultOwnership: 'none',

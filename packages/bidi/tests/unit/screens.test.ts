@@ -31,7 +31,9 @@ function withPages(fake: Fake): void {
   });
   fake.answers.set('script.callFunction', (params) => {
     const context = contextOf(params);
-    const args = params['arguments'] as { value?: unknown }[];
+    const args = params['arguments'] as { value?: unknown }[] | undefined;
+    // The library's install takes no arguments and answers the handle the library calls after it send.
+    if (args === undefined) return success({ type: 'object', handle: `library-${context}` });
     // Test code `evaluate` runs takes one argument; a library call takes its entry's name and its arguments as JSON.
     if (args.length === 1) return text(JSON.stringify({ ok: true, value: context }));
     const name = args[0]?.value;
