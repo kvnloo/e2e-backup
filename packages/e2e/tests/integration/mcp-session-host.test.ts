@@ -507,8 +507,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     });
     const shared = host(() => fake);
     await shared.open({});
-    expect(await shared.close('done')).toContain('dispose failed');
-    expect(await shared.open({})).toContain('\n\nScreen: revision ');
+    expect((await shared.close('done')).text).toContain('dispose failed');
+    expect((await shared.open({})).text).toContain('\n\nScreen: revision ');
     await shared.close('done');
     expect(fake.stats()).toMatchObject({ inits: 2, disposes: 2 });
   });
