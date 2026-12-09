@@ -282,6 +282,7 @@ class SchedulerWorker {
       agent: pair.agent,
       repeat: pair.repeat,
       options: pair.options,
+      failOnAppError: pair.failOnAppError,
     }));
     this.runner.send({
       type: 'run-unit',

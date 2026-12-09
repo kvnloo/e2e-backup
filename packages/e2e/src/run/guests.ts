@@ -137,18 +137,27 @@ export class AttemptGuestSessions {
   }
 
   /**
-   * Ends the attempt's part in what the test opened: closes its sessions and
-   * hosts, then keeps or drops the videos they handed over by how the
-   * attempt ended. Returns what closing found. Call it once the status is
-   * set and before the artifacts settle.
+   * Closes every session and host the test opened, and takes no more, so
+   * what they report while they close lands before the verdict is read.
+   * `settle` calls it again, which waits for the same closes.
    */
-  async settle(status: AttemptRecord['status']): Promise<readonly E2EError[]> {
+  async closeAll(): Promise<void> {
     this.taking = false;
     this.cancelOpenings();
     // A cancelled opening closes what it had opened by itself: the attempt only waits for that, so none of it runs into the next test.
     await Promise.all([...this.sessions.map((session) => this.close(session)), ...[...this.unsettled].map(([opening, call]) => this.waitOut(opening, call))]);
     // A host closes its open session first, so that session's video is handed over before the copies are waited for.
     await Promise.all(this.hosts.map((host) => this.close(host)));
+  }
+
+  /**
+   * Ends the attempt's part in what the test opened: closes its sessions and
+   * hosts, then keeps or drops the videos they handed over by how the
+   * attempt ended. Returns what closing found. Call it once the status is
+   * set and before the artifacts settle.
+   */
+  async settle(status: AttemptRecord['status']): Promise<readonly E2EError[]> {
+    await this.closeAll();
     this.holding = false;
     while (this.copying.size > 0) await Promise.all(this.copying);
     for (const mirror of this.mirrors) mirror.cut();

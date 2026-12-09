@@ -59,6 +59,7 @@ const target: ResolvedTarget = {
   trace: { mode: 'off', source: 'default' },
   video: { mode: 'off', source: 'default' },
   fullyParallel: false,
+  failOnAppError: false,
   fixtureScopes: new Map(),
 };
 
@@ -106,10 +107,11 @@ const defaultOptions: ResolvedTestOptions = {
   serial: false,
   trace: undefined,
   video: undefined,
+  failOnAppError: undefined,
 };
 
 function makePair(test: CollectedTest, overrides: Partial<TestTargetPair> = {}): TestTargetPair {
-  return { test, target, agent: 'default', repeat: 0, options: defaultOptions, disposition: 'run', skip: undefined, ...overrides };
+  return { test, target, agent: 'default', repeat: 0, options: defaultOptions, failOnAppError: false, disposition: 'run', skip: undefined, ...overrides };
 }
 
 function makeFile(file: string, tests: CollectedTest[]): CollectedFile {
@@ -596,6 +598,7 @@ describe('wire protocol', () => {
       agent: 'default',
       repeat: 0,
       options: defaultOptions,
+      failOnAppError: false,
       disposition: 'skip',
       skip: { cause: 'explicit', reason: 'skipped' },
     });

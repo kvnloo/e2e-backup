@@ -35,6 +35,8 @@ export interface ResolvedTarget {
   readonly video: ResolvedRecording;
   /** Whether the target runs the tests of one file in parallel: `--fully-parallel`, else the target's `fullyParallel`, else the config's, else false. */
   readonly fullyParallel: boolean;
+  /** Whether a test on the target fails when the app threw an error nothing caught: the target's `failOnAppError`, else the config's, else false. A test's own wins over it. */
+  readonly failOnAppError: boolean;
   /**
    * Engine fixture scopes shared by all targets in the config. On a target
    * without the fixture, the scope is `worker` if `isolation: 'worker'` is
@@ -48,14 +50,14 @@ export const TARGET_NAME_PATTERN = /^(?!\.+$)[A-Za-z0-9_.-]+$/;
 
 /**
  * Resolves `targets`: each target's name, platform, engine, recordings,
- * `fullyParallel`, and app, without the run's ports. An engine in this process is served over
+ * `fullyParallel`, `failOnAppError`, and app, without the run's ports. An engine in this process is served over
  * the engine protocol, so each call crosses the wire format a remote engine
  * would receive.
  */
 export function resolveTargets(
   declared: unknown,
   projectRoot: string,
-  settings: (target: Pick<Target, 'trace' | 'video' | 'fullyParallel'>, where: string) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel'>,
+  settings: (target: Pick<Target, 'trace' | 'video' | 'fullyParallel' | 'failOnAppError'>, where: string) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel' | 'failOnAppError'>,
 ): readonly ResolvedTarget[] {
   if (declared === undefined) {
     throw new ConfigurationError(

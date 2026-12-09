@@ -24,6 +24,7 @@ import { planAttemptFixtures, WorkerFixturePool } from './fixture-pool.ts';
 import { captureFailureEvidence } from './failure-evidence.ts';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { MadeContexts } from '@e2e-dev/core/lib/run/made-contexts';
+import { uncaughtAppErrorFailure } from '@e2e-dev/core/lib/run/log-stream';
 import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
@@ -719,6 +720,8 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
         // While `e2e mcp` runs a call on the held test, the trace leaves the app's lines out; `app.logs` keeps them, since the call's code reads the test's.
         if (event.kind === 'log') {
           steps.appLogs.push(event.entry, at);
+        } else if (event.kind === 'dropped') {
+          steps.appLogs.dropped(event.errors);
         }
       });
       session.screens.route((observation) => {
@@ -782,17 +785,18 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
         test: { file: pair.test.file, titlePath: pair.test.titlePath, writtenScreenshots: this.writtenScreenshots },
         services: this.services,
       };
+      const contexts = new MadeContexts(environment, {
+        guests: guests.offer,
+        sessions: consumedSessions(pair.options),
+        restore: (name) => this.options.sessionStore.load(name, this.sessionIdentity),
+        cache: (key, placed) => contextRecordings.cache(key, placed),
+        headed: this.options.headed,
+        env: this.options.env,
+        ...(this.options.events?.onNotice === undefined ? {} : { notice: this.options.events.onNotice }),
+      });
       const { fixtures: builtIns, agentRuntime } = createFixtures({
         ...environment,
-        contextOwner: { kind: 'test', contexts: new MadeContexts(environment, {
-          guests: guests.offer,
-          sessions: consumedSessions(pair.options),
-          restore: (name) => this.options.sessionStore.load(name, this.sessionIdentity),
-          cache: (key, placed) => contextRecordings.cache(key, placed),
-          headed: this.options.headed,
-          env: this.options.env,
-          ...(this.options.events?.onNotice === undefined ? {} : { notice: this.options.events.onNotice }),
-        }) },
+        contextOwner: { kind: 'test', contexts },
       });
       if (hold !== undefined) {
         const tools = new HeldTestTools({
@@ -1022,6 +1026,19 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
         }
       }
       await this.settleAttempt(session, attemptId).catch((cause: unknown) => recordFailure(cause, 'afterEach'));
+
+      // Read once every hook and teardown settled, so an error the app threw
+      // during an `afterEach` counts too. The failure that came first, a
+      // skip, or an interrupt stays the verdict. The contexts the test made
+      // and left open close first, so an error one reports while it closes
+      // counts as it would have had the test closed it.
+      if (failure === undefined && skipped === undefined && !this.interruptSignal.aborted && pair.failOnAppError) {
+        await guests.closeAll();
+        const appErrors = uncaughtAppErrorFailure([steps.appLogs, ...contexts.appLogStores()]);
+        if (appErrors !== undefined) {
+          recordFailure(appErrors, 'body');
+        }
+      }
     } catch (cause) {
       recordFailure(cause, phase);
     } finally {

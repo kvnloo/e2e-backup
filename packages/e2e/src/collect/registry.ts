@@ -413,6 +413,7 @@ const TEST_OPTION_KEYS: readonly string[] = Object.keys({
   agent: true,
   trace: true,
   video: true,
+  failOnAppError: true,
 } satisfies Record<keyof TestOptions, true>);
 
 /** The keys `test.setup()` takes beside `sessions`, which registration lifts out first. */
@@ -426,6 +427,7 @@ const SETUP_OPTION_KEYS: readonly string[] = Object.keys({
   agent: true,
   trace: true,
   video: true,
+  failOnAppError: true,
 } satisfies Record<Exclude<keyof SetupOptions, 'sessions'>, true>);
 
 /** The keys `test.describe()` takes. */
@@ -443,6 +445,7 @@ const DESCRIBE_OPTION_KEYS: readonly string[] = Object.keys({
   agent: true,
   trace: true,
   video: true,
+  failOnAppError: true,
   serial: true,
   parallel: true,
   only: true,
@@ -464,6 +467,9 @@ function validateCommonOptions(options: TestOptions | DescribeOptions, label: st
   if (unknown !== undefined) throw new CollectionError(unknown);
   if (options.only !== undefined && typeof options.only !== 'boolean') {
     throw new CollectionError(`${label}: only must be true or false, got ${describeValue(options.only)}`);
+  }
+  if (options.failOnAppError !== undefined && typeof options.failOnAppError !== 'boolean') {
+    throw new CollectionError(`${label}: failOnAppError must be true or false, got ${describeValue(options.failOnAppError)}`);
   }
   if (options.timeout !== undefined) {
     if (!Number.isSafeInteger(options.timeout) || options.timeout <= 0) {

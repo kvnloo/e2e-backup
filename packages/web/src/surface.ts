@@ -655,7 +655,7 @@ export class PlaywrightSurface {
           navigated: context.navigation,
           ownNavigation: (page) => this.navigates(page),
           testPage: () => this.openPage(),
-          withScreen: (page, deliver) => { session.withScreen(page, deliver); },
+          withScreen: (page, deliver, error) => { session.withScreen(page, deliver, error); },
         });
         await installConfiguredHeaders(target, this.credentialScope, this.headers);
         if (granted.length > 0) await grantPermissions(target, granted, this.app.allPermissions === true);

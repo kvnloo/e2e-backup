@@ -37,6 +37,7 @@ const defaultOptions: ResolvedTestOptions = {
   serial: false,
   trace: undefined,
   video: undefined,
+  failOnAppError: undefined,
 };
 
 const EMPTY_APP: ResolvedTarget['app'] = {
@@ -77,6 +78,7 @@ function makeTarget(name: string, index: number, engine: EngineHandle = stubEngi
     trace: { mode: 'off', source: 'default' },
     video: { mode: 'off', source: 'default' },
     fullyParallel: false,
+    failOnAppError: false,
     fixtureScopes: new Map(),
   };
 }
@@ -117,7 +119,7 @@ function makePair(
   target: ResolvedTarget,
   overrides: Partial<TestTargetPair> = {},
 ): TestTargetPair {
-  return { test, target, agent: 'default', repeat: 0, options: defaultOptions, disposition: 'run', skip: undefined, ...overrides };
+  return { test, target, agent: 'default', repeat: 0, options: defaultOptions, failOnAppError: false, disposition: 'run', skip: undefined, ...overrides };
 }
 
 function makeCollection(files: readonly string[], pairs: readonly TestTargetPair[]): Collection {

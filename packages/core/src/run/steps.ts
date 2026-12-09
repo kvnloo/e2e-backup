@@ -1133,6 +1133,11 @@ export class StepRecorder {
    * event of the step, and one before the first step waits for it.
    */
   recordAppEvent(event: AppEvent, at: string = timestamp()): void {
+    if (event.kind === 'dropped') {
+      this.appLogs.dropped(event.errors);
+      return;
+    }
+
     const target = this.current() ?? this.lastOwn();
     if (event.kind === 'navigation') {
       if (target === undefined) {

@@ -25,8 +25,13 @@ export interface PageScreen {
   readonly first: boolean;
 }
 
-/** Console messages and errors a page that may yet join the tabs holds, its oldest dropped first. */
+/**
+ * Console messages, and apart from them uncaught errors, a page that may yet
+ * join the tabs holds: past the limit, the oldest message goes, or the
+ * oldest error after the first few, which `failOnAppError` quotes.
+ */
 const HELD_LOG_LIMIT = 500;
+const KEPT_FIRST_ERRORS = 3;
 
 /** Documents that are no place the app went: a fresh tab, an inline frame. */
 const NO_PLACE = new Set(['about:blank', 'about:srcdoc']);
@@ -42,9 +47,9 @@ export interface NavigationLog {
   /**
    * Hands `deliver` the screen of the tab `page` is or was, which its console
    * messages and errors name, once known; never for a page that is no part
-   * of the attempt.
+   * of the attempt. `error` tells an uncaught error from a console message.
    */
-  readonly withScreen: (page: Page, deliver: (screen: PageScreen | undefined) => void) => void;
+  readonly withScreen: (page: Page, deliver: (screen: PageScreen | undefined) => void, error: boolean) => void;
 }
 
 /**
@@ -57,7 +62,7 @@ export class PageLogTracker {
   /** The screen of each page that was one of the attempt's tabs, kept after the tab closes. */
   private readonly screens = new WeakMap<Page, PageScreen>();
   /** What each held page logged, until it joins, is known not to, or closes. */
-  private readonly held = new WeakMap<Page, ((screen: PageScreen | undefined) => void)[]>();
+  private readonly held = new WeakMap<Page, { readonly error: boolean; readonly deliver: (screen: PageScreen | undefined) => void }[]>();
   /** Tabs a persistent browser had open beside its own. */
   private readonly foreign = new WeakSet<Page>();
   /** The targets of those tabs, which a reconnect finds them by. */
@@ -68,11 +73,16 @@ export class PageLogTracker {
    * tab, and for a held page once it joins, is known not to, or closes.
    * Undefined for a page that never joined; never called for a foreign tab.
    */
-  withScreen(page: Page, deliver: (screen: PageScreen | undefined) => void): void {
+  withScreen(page: Page, deliver: (screen: PageScreen | undefined) => void, error: boolean): void {
     const held = this.held.get(page);
     if (held !== undefined) {
-      held.push(deliver);
-      if (held.length > HELD_LOG_LIMIT) held.shift();
+      held.push({ error, deliver });
+
+      const same = held.filter((each) => each.error === error);
+      if (same.length > HELD_LOG_LIMIT) {
+        const dropped = same[error ? KEPT_FIRST_ERRORS : 0];
+        if (dropped !== undefined) held.splice(held.indexOf(dropped), 1);
+      }
       return;
     }
     if (!this.foreign.has(page)) deliver(this.screens.get(page));
@@ -97,7 +107,7 @@ export class PageLogTracker {
     if (held === undefined) return;
     this.held.delete(page);
     const screen = this.screens.get(page);
-    for (const deliver of held) deliver(screen);
+    for (const { deliver } of held) deliver(screen);
   }
 
   /** Marks `page`, of the target `targetId`, as a tab a persistent browser had open beside its own. */
@@ -161,9 +171,13 @@ export function installAppLog(context: BrowserContext, log: (entry: AppLogEntry)
       report(entry);
       return;
     }
-    navigation.withScreen(page, (known) => {
-      report(known === undefined ? entry : { ...entry, screenId: known.id, ...(known.first ? { firstScreen: true } : {}) });
-    });
+    navigation.withScreen(
+      page,
+      (known) => {
+        report(known === undefined ? entry : { ...entry, screenId: known.id, ...(known.first ? { firstScreen: true } : {}) });
+      },
+      entry.source === 'error',
+    );
   };
   context.on('console', (message) => {
     const text = message.text();

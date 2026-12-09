@@ -105,7 +105,7 @@ describe('the session app log route', () => {
     session.appLog.push({ source: 'console', level: 'error', text: '   ' });
     session.appLog.navigated('  ');
     const heard: string[] = [];
-    session.appLog.route((event) => heard.push(event.kind === 'log' ? event.entry.text ?? '' : `↪ ${event.line}`));
+    session.appLog.route((event) => heard.push(event.kind === 'log' ? event.entry.text ?? '' : event.kind === 'navigation' ? `↪ ${event.line}` : `dropped ${event.errors}`));
     session.appLog.push({ source: 'network', level: 'warning', text: 'late' });
     expect(heard).toEqual(['boom', '↪ navigated to /login', 'late']);
   });
@@ -122,5 +122,30 @@ describe('the session app log route', () => {
     expect(info[0]).toMatchObject({ entry: { text: 'tick 100' } });
     expect(heard.filter((event) => event.kind === 'navigation')).toHaveLength(50);
     expect(heard.at(-1)).toEqual({ kind: 'log', entry: ERROR });
+  });
+
+  it('keeps the first uncaught errors and counts every one it drops before a sink is routed, so failOnAppError counts them all', () => {
+    const session = createEngineSession({ engine: stubEngine('web'), targetName: 'web' });
+    for (let index = 0; index < 600; index += 1) session.appLog.push({ source: 'error', level: 'error', text: `error ${index}` });
+    const steps = new StepRecorder('attempt');
+    const heard: AppEvent[] = [];
+    session.appLog.route((event, at) => {
+      heard.push(event);
+      steps.recordAppEvent(event, at);
+    });
+    const kept = heard.flatMap((event) => (event.kind === 'log' ? [event.entry.text] : []));
+    expect(kept).toHaveLength(500);
+    expect(kept.slice(0, 4)).toEqual(['error 0', 'error 1', 'error 2', 'error 103']);
+    expect(heard.at(-1)).toEqual({ kind: 'dropped', errors: 100 });
+    expect(steps.appLogs.uncaughtErrors()).toMatchObject({ count: 600, first: [{ message: 'error 0' }, { message: 'error 1' }, { message: 'error 2' }] });
+  });
+
+  it('counts no error a serial group\'s session dropped between members, which is the trace\'s alone', () => {
+    const session = createEngineSession({ engine: stubEngine('web'), targetName: 'web' });
+    session.appLog.route(undefined, { traceOnly: true });
+    for (let index = 0; index < 600; index += 1) session.appLog.push({ source: 'error', level: 'error', text: `error ${index}` });
+    const heard: AppEvent[] = [];
+    session.appLog.route((event) => heard.push(event));
+    expect(heard.filter((event) => event.kind === 'dropped')).toEqual([]);
   });
 });

@@ -378,8 +378,8 @@ export class AttemptSession {
   }
 
   /** See `PageLogTracker.withScreen`. */
-  withScreen(page: Page, deliver: (screen: PageScreen | undefined) => void): void {
-    this.pageLogs.withScreen(page, deliver);
+  withScreen(page: Page, deliver: (screen: PageScreen | undefined) => void, error: boolean): void {
+    this.pageLogs.withScreen(page, deliver, error);
   }
 
   /**

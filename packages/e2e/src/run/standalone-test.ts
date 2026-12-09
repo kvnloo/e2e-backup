@@ -28,6 +28,8 @@ import { attemptStep, isRuntimeSkip, type CaughtRuntimeSkip } from '../internal/
 import { settleExpectedFailure } from './expected-failure.ts';
 import { withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { AttemptTimeout, type AttemptBudget } from '@e2e-dev/core/lib/run/budget';
+import { uncaughtAppErrorFailure } from '@e2e-dev/core/lib/run/log-stream';
+import { checkAppErrors } from '@e2e-dev/core/lib/run/provision';
 import type { TargetExecutor } from './execute.ts';
 import { classifyAttemptStatus } from '@e2e-dev/core/lib/run/engine-sessions';
 import { planAttemptFixtures, type AttemptCleanup, type TestAttemptFixtures } from './fixture-pool.ts';
@@ -111,6 +113,8 @@ export async function selectStandaloneTest(
     const agents = [pair, ...otherAgents].map((each) => `"${each.agent}"`).join(', ');
     throw unsupported(`${named} runs as agents ${agents}; a session runs one, so run it with npx e2e run`);
   }
+  // As a run grades the target before any worker starts: the session's engine reports the app's uncaught errors, or the test cannot fail on them.
+  checkAppErrors(target, [pair]);
   // Selection pairs only the tests of collected files.
   const file = collection.files.find((candidate) => candidate.file === pair.test.file)!;
   return { pair, file };
@@ -222,6 +226,8 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
   /** Whether the run's turn came; a teardown before then leaves nothing to tear down. */
   let begun = false;
   let tearingDown: Promise<readonly SerializedError[]> | undefined;
+  /** Whether the body passed with failOnAppError on and no uncaught error, so the close checks again for those after it. */
+  let appErrorsAtClose = false;
   const serialize = (cause: unknown, phase: ErrorPhase): SerializedError =>
     serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact: env.redact });
   /** What a promise the test left rejected with after its turn ended. */
@@ -387,6 +393,11 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         } catch (cause) {
           fail(cause, 'body');
         }
+        if (failure === undefined && skipped === undefined && !env.signal.aborted && pair.failOnAppError) {
+          const appErrors = uncaughtAppErrorFailure([steps.appLogs]);
+          if (appErrors === undefined) appErrorsAtClose = true;
+          else fail(appErrors, 'body');
+        }
       } finally {
         steps.phase = undefined;
         steps.owner = sessionOwner;
@@ -500,6 +511,9 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
             }
           }
           await executor.settleAttempt(env.session, attemptId).catch((cause: unknown) => errors.push(serialize(cause, 'afterEach')));
+          // The body ended with none, so every uncaught error here came after it: while the session's tools drove the app, or in teardown.
+          const appErrors = appErrorsAtClose ? uncaughtAppErrorFailure([steps.appLogs]) : undefined;
+          if (appErrors !== undefined) errors.push(serialize(appErrors, 'afterEach'));
           publication.abort();
           await executor.realms.leave(started.realm, env.session).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
         } finally {

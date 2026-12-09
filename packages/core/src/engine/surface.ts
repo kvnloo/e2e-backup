@@ -192,8 +192,15 @@ export interface AppLogRoute {
   route(sink: ((event: AppEvent, at: string) => void) | undefined, options?: { readonly traceOnly?: boolean }): void;
 }
 
-/** What the app did on its own, as the session passes it on: a log line, or where it went. */
-export type AppEvent = { readonly kind: 'log'; readonly entry: AppLogEntry } | { readonly kind: 'navigation'; readonly line: string };
+/**
+ * What the app did on its own, as the session passes it on: a log line,
+ * where it went, or how many uncaught errors it dropped while nothing took
+ * them, which `failOnAppError` still counts.
+ */
+export type AppEvent =
+  | { readonly kind: 'log'; readonly entry: AppLogEntry }
+  | { readonly kind: 'navigation'; readonly line: string }
+  | { readonly kind: 'dropped'; readonly errors: number };
 
 /**
  * Where the screens of an attempt go for its trace: what the engine handed

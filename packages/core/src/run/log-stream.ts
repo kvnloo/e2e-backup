@@ -11,7 +11,7 @@
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { AppLogEntry } from '../engine/index.ts';
 import type { TargetSession } from '../engine/surface.ts';
-import { ConfigurationError, TestError } from '../internal/errors.ts';
+import { ConfigurationError, TestError, truncateUtf8 } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import type { AppError, LogEntry, LogStream } from '../types.ts';
 import { registerProviderKeys } from './secrecy.ts';
@@ -23,6 +23,12 @@ import type { StepRecorder } from './steps.ts';
  * never pushes an error out.
  */
 const LOG_STREAM_LIMIT = 500;
+
+/** Errors the `failOnAppError` failure quotes, the first to arrive; its count tells the rest. */
+const QUOTED_APP_ERRORS = 3;
+
+/** UTF-8 bytes of one quoted error, its first line only. */
+const QUOTED_APP_ERROR_BYTES = 240;
 
 /** One entry as the store keeps it: redacted with what the attempt knew when it arrived, with the screen it came from, as the engine said. */
 interface Kept<T> {
@@ -75,6 +81,10 @@ export class AppLogStore {
   /** Aborts once the attempt's entries end, which ends every subscription. */
   private readonly ended = new AbortController();
   private last = 0;
+  /** How many errors arrived, the ones the cap dropped among them, and the ones the session dropped before they reached the store. */
+  private uncaughtCount = 0;
+  /** The first errors that arrived, kept whatever the cap drops: the ones a `failOnAppError` failure quotes. */
+  private readonly firstUncaught: Kept<AppError>[] = [];
 
   /** `redact` replaces the secrets the attempt knows: when an entry arrives, and again each time it is read or delivered. */
   constructor(private readonly redact: (text: string) => string) {}
@@ -101,7 +111,32 @@ export class AppLogStore {
     }
 
     const { name, message, stack } = entry.error ?? { name: '', message: entry.text ?? '', stack: '' };
-    this.keep(this.errors, this.uncaught, { ...origin, value: this.errors.redact({ index: this.last, at, name, message, stack }) });
+    this.uncaughtCount += 1;
+    const kept = { ...origin, value: this.errors.redact({ index: this.last, at, name, message, stack }) };
+    if (this.firstUncaught.length < QUOTED_APP_ERRORS) {
+      this.firstUncaught.push(kept);
+    }
+
+    this.keep(this.errors, this.uncaught, kept);
+  }
+
+  /** Counts `errors` uncaught errors the session dropped while nothing took its entries, unless the attempt's entries ended. */
+  dropped(errors: number): void {
+    if (this.ended.signal.aborted) {
+      return;
+    }
+
+    this.uncaughtCount += errors;
+  }
+
+  /**
+   * How many errors nothing caught arrived, the ones dropped among them,
+   * and the first few that arrived, redacted with what the attempt knows now.
+   */
+  uncaughtErrors(): { readonly count: number; readonly first: readonly AppError[] } {
+    // A test may set a provider key after the error arrived, as before a step.
+    registerProviderKeys(process.env);
+    return { count: this.uncaughtCount, first: this.firstUncaught.map((kept) => this.errors.redact(kept.value)) };
   }
 
   /** Ends the attempt's entries: nothing more is kept, and every subscription ends. What is kept stays readable. */
@@ -209,6 +244,38 @@ export class AppLogStore {
       deliver(kept);
     }
   }
+}
+
+/**
+ * The failure of a test `failOnAppError` fails: how many errors nothing
+ * caught arrived in `stores` (the test's, and those of the contexts it
+ * made), with the oldest few quoted, one line each. Undefined when none did.
+ */
+export function uncaughtAppErrorFailure(stores: readonly AppLogStore[]): TestError | undefined {
+  const kept = stores.map((store) => store.uncaughtErrors());
+  const count = kept.reduce((sum, each) => sum + each.count, 0);
+  if (count === 0) {
+    return undefined;
+  }
+
+  const quoted = kept
+    .flatMap((each) => each.first)
+    .toSorted((a, b) => a.at.localeCompare(b.at))
+    .slice(0, QUOTED_APP_ERRORS)
+    .map(quoteAppError);
+  const more = count - quoted.length;
+  return new TestError(
+    'APP_ERROR',
+    `the app threw ${count === 1 ? 'an error' : `${count} errors`} nothing caught, and failOnAppError is on: ${quoted.join('; ')}${more > 0 ? `; and ${more} more` : ''}. Read them with app.errors, or set failOnAppError: false on a test that expects them`,
+  );
+}
+
+/** The first line of `error` as it prints, `name: message`, bounded and quoted. */
+function quoteAppError(error: AppError): string {
+  const header = error.name === '' || error.message === '' ? error.name + error.message : `${error.name}: ${error.message}`;
+  const line = header.split('\n', 1)[0] ?? '';
+  const bounded = truncateUtf8(line, QUOTED_APP_ERROR_BYTES);
+  return JSON.stringify(bounded === line ? line : `${bounded}...`);
 }
 
 /** `entry` with its text and its location's URL redacted. */

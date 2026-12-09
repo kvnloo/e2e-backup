@@ -383,7 +383,13 @@ web, bidi, and Electron (`UNSUPPORTED_CAPABILITY` on mobile and desktop).
 Each `LogStream` has `.snapshot()` for retained entries, redacted through the
 secret ledger and capped at 500 errors, 500 error/warning logs, and 500
 info/debug logs, `.watch()` to ignore earlier entries, and
-`.subscribe(listener, { signal })` to react as entries arrive. Full
+`.subscribe(listener, { signal })` to react as entries arrive. An uncaught
+app error fails nothing unless `failOnAppError: true` is set in the config,
+on a target, or in test or `describe` options (innermost wins): a test that
+passed otherwise then fails with `APP_ERROR`, counting the test's contexts
+made with `context.create()` too. Set `failOnAppError: false` on a test that
+throws on purpose. On an engine without errors (mobile, desktop) it stops
+the run with `UNSUPPORTED_CAPABILITY`. Full
 reference: docs/fixtures.mdx, docs/reference/app.mdx,
 docs/reference/request.mdx.
 

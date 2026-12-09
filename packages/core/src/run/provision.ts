@@ -25,7 +25,15 @@ export interface GradedPair {
   readonly disposition: string;
   readonly target: ResolvedTarget;
   readonly test: { readonly titlePath: readonly string[]; readonly file: string };
-  readonly options: { readonly trace: RecordingMode | undefined; readonly video: RecordingMode | undefined; readonly retries: number };
+  readonly options: {
+    readonly trace: RecordingMode | undefined;
+    readonly video: RecordingMode | undefined;
+    readonly retries: number;
+    /** The test's own `failOnAppError`, from its options or a group's; undefined when it sets none. */
+    readonly failOnAppError: boolean | undefined;
+  };
+  /** Whether the pair fails on the app's uncaught errors: its own value, else its target's. */
+  readonly failOnAppError: boolean;
 }
 
 export interface TargetProvenance {
@@ -83,6 +91,10 @@ export interface EngineGrade {
  */
 export function validateEngine(target: ResolvedTarget, pairs?: readonly GradedPair[]): EngineGrade {
   const provenance = describeTarget(target);
+  if (pairs !== undefined) {
+    checkAppErrors(target, pairs);
+  }
+
   if (provenance.artifactCapabilities.includes('video')) return { provenance, videoSkipped: false };
   const asked: { readonly recording: ResolvedRecording; readonly pair?: GradedPair }[] =
     pairs === undefined
@@ -101,6 +113,31 @@ export function validateEngine(target: ResolvedTarget, pairs?: readonly GradedPa
     throw new ConfigurationError('UNSUPPORTED_ARTIFACT', `${where}, and ${setBy} video: '${required.recording.mode}'`);
   }
   return { provenance, videoSkipped: asked.some(({ recording }) => recording.source === 'run') };
+}
+
+/**
+ * Refuses a run in which a test that runs on `target` fails on the app's
+ * uncaught errors while its engine reports none: such a test would pass
+ * whatever the app threw. Unlike a run-wide video mode, the config's own
+ * `failOnAppError` is refused too, since it says what a pass means.
+ */
+export function checkAppErrors(target: ResolvedTarget, pairs: readonly Pick<GradedPair, 'disposition' | 'test' | 'options' | 'failOnAppError'>[]): void {
+  if (target.engine.errors === true) {
+    return;
+  }
+
+  const asked = pairs.find((pair) => pair.disposition === 'run' && pair.failOnAppError);
+  if (asked === undefined) {
+    return;
+  }
+
+  const where = `target "${target.name}" (engine ${target.engine.name}) reports no uncaught app errors`;
+  // A test's or a group's own value wins over the target's, so only that option turns it off.
+  const message =
+    asked.options.failOnAppError === true
+      ? `${where}, and test "${asked.test.titlePath.join(' > ')}" in ${asked.test.file} turns failOnAppError on in its own or its group's options; turn it off there, or keep the test off this target with its targets or platforms option`
+      : `${where}, and failOnAppError is on for it in the config; set failOnAppError on the targets whose engine declares errors instead, or failOnAppError: false on this one`;
+  throw new ConfigurationError('UNSUPPORTED_CAPABILITY', message);
 }
 
 /**

@@ -360,8 +360,9 @@ expect(await app.errors.snapshot()).toEqual([]);
   `{ name: 'Crash', message: "a window's renderer crashed", stack: '' }`.
   Electron holds launch-time errors until the initial window settles, so
   those entries carry the launch-completion timestamp in `at`.
-- An uncaught app error doesn't fail a test on its own. Assert on
-  `app.errors.snapshot()` when you want a test to fail on uncaught errors.
+- An uncaught app error doesn't fail a test on its own. Turn on
+  [`failOnAppError`](/reference/config#failonapperror) to fail every test
+  whose app threw, or assert on `app.errors.snapshot()` in one test.
 
 | Throws | When |
 | --- | --- |

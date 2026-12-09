@@ -42,6 +42,11 @@ export interface ResolvedTestOptions {
   readonly trace: RecordingMode | undefined;
   /** The test's own `video`, on the same terms as `trace`. */
   readonly video: RecordingMode | undefined;
+  /**
+   * The test's own `failOnAppError`, innermost layer first; undefined leaves
+   * it to the target. Unlike `trace`, a serial group member keeps its own.
+   */
+  readonly failOnAppError: boolean | undefined;
 }
 
 export interface TestTargetPair {
@@ -56,6 +61,13 @@ export interface TestTargetPair {
    */
   readonly repeat: number;
   readonly options: ResolvedTestOptions;
+  /**
+   * Whether the pair fails on the app's uncaught errors: the test's own
+   * `failOnAppError`, else its target's. Resolved once, where the run grades
+   * the target's engine, and sent to the worker as it is, so the worker
+   * enforces what was graded even when its config resolves otherwise.
+   */
+  readonly failOnAppError: boolean;
   /** run: execute; skip: report skipped; filtered: report as unselected. */
   readonly disposition: 'run' | 'skip' | 'filtered';
   readonly skip: SkipInfo | undefined;
@@ -150,6 +162,7 @@ export function resolveOptions(test: CollectedTest, config: ResolvedConfig): Res
   let fail: TestOptions['fail'];
   let trace: TestOptions['trace'];
   let video: TestOptions['video'];
+  let failOnAppError: TestOptions['failOnAppError'];
   const agentContextParts: string[] = [];
 
   for (const layer of layers) {
@@ -157,6 +170,7 @@ export function resolveOptions(test: CollectedTest, config: ResolvedConfig): Res
     if (layer.retries !== undefined) retries = layer.retries;
     if (layer.trace !== undefined) trace = layer.trace;
     if (layer.video !== undefined) video = layer.video;
+    if (layer.failOnAppError !== undefined) failOnAppError = layer.failOnAppError;
     if (layer.platforms !== undefined) platforms = layer.platforms;
     if (layer.targets !== undefined) targets = layer.targets;
     if (layer.session !== undefined) session = layer.session;
@@ -222,6 +236,7 @@ export function resolveOptions(test: CollectedTest, config: ResolvedConfig): Res
     serial: serialRoot !== undefined,
     trace,
     video,
+    failOnAppError,
   };
 }
 
@@ -670,7 +685,7 @@ function classifyPair(
   filters: SelectionFilters,
   tagMode: TagMode,
 ): TestTargetPair {
-  const base = { test, target, agent, repeat: 0, options };
+  const base = { test, target, agent, repeat: 0, options, failOnAppError: options.failOnAppError ?? target.failOnAppError };
 
   if (test.kind === 'test') {
     // A file no positional named is collected for its setup tests only; its

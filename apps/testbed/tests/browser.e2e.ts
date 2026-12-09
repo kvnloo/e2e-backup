@@ -232,6 +232,24 @@ console.debug('details');
     expect(await texts(app.logs)).toEqual(['default context']);
     await other.close();
   });
+
+  test('failOnAppError passes a test whose page threw nothing', { failOnAppError: true }, async ({ app }) => {
+    expect(await app.errors.snapshot()).toEqual([]);
+  });
+
+  test(
+    'failOnAppError fails a test whose page threw',
+    { failOnAppError: true, fail: 'the page throws on purpose, and failOnAppError fails the test for it' },
+    async ({ app, browser }) => {
+      await browser.evaluate(() => {
+        setTimeout(() => {
+          throw new Error('thrown on purpose');
+        });
+        return null;
+      });
+      await expect.poll(async () => (await app.errors.snapshot()).length).toBe(1);
+    },
+  );
 });
 
 test('app.logs, app.errors, and the screen\'s hold nothing before app.open()', { platforms: ['web'], tags: ['browser'] }, async ({ app, screen }) => {

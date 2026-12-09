@@ -1162,6 +1162,12 @@ export interface TestOptions {
    * records as one unit. A mode set here is required of the target's engine.
    */
   video?: RecordingMode;
+  /**
+   * Fails the test when the app threw an error nothing caught during it, in
+   * place of the run's: the same as the config's `failOnAppError`. Innermost
+   * wins; each member of a serial group keeps its own.
+   */
+  failOnAppError?: boolean;
 }
 
 export interface DescribeOptions extends TestOptions {
@@ -2106,6 +2112,13 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   video?: RecordingMode;
   /** Whether this target runs the tests of one file in parallel, in place of the config's `fullyParallel`; `--fully-parallel` wins over it. */
   fullyParallel?: boolean;
+  /**
+   * Whether a test on this target fails when the app threw an error nothing
+   * caught, in place of the config's `failOnAppError`; a test's own wins
+   * over it. Turned on for an engine that declares no `errors`, it fails
+   * the run with `UNSUPPORTED_CAPABILITY`.
+   */
+  failOnAppError?: boolean;
 }
 
 /**
@@ -2387,6 +2400,15 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
   retries?: number;
   /** Fail the run when a test skips a retry after an earlier failed attempt; default false. */
   failOnSkippedFailure?: boolean;
+  /**
+   * Fails a test with `APP_ERROR` when the app threw an error nothing caught
+   * during it, in the test's own context or one it made with
+   * `context.create()`, and the test passed otherwise; default false. A
+   * target's `failOnAppError` wins over it, and a test's or a group's own
+   * over both. Turned on for a target whose engine declares no `errors`, it
+   * fails the run with `UNSUPPORTED_CAPABILITY`.
+   */
+  failOnAppError?: boolean;
   /**
    * Wall-clock budget for running the tests, in milliseconds; default none.
    * Once spent, the running tests end as `interrupted`, the rest are skipped,

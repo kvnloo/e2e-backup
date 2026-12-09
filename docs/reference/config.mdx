@@ -82,6 +82,7 @@ export function defineConfig<
 | [`cleanupTimeout`](#cleanuptimeout) | `number` | `30000` |
 | [`retries`](#retries) | `number` | `0`, `1` in CI |
 | [`failOnSkippedFailure`](#failonskippedfailure) | `boolean` | `false` |
+| [`failOnAppError`](#failonapperror) | `boolean` | `false` |
 | [`maxDuration`](#maxduration) | `number` | - |
 | [`workers`](#workers) | `number` | half the cores, `1` in CI |
 | [`fullyParallel`](#fullyparallel) | `boolean` | `false` |
@@ -324,6 +325,47 @@ A skip after a failed `expect.soft` needs no option: it
 [fails the attempt](/reference/test#members).
 </Note>
 
+#### `failOnAppError`
+
+Available from `e2e` 0.27.0.
+
+Fails a test with `APP_ERROR` when the app threw an error nothing caught
+while the test ran.
+
+```ts
+failOnAppError: true, // default: false
+```
+
+- It counts the errors [`app.errors`](/reference/app#errors) reads: the
+  test's own screens, closed ones included, and every context the test made
+  with [`context.create()`](/reference/context#create). e2e closes a context
+  the test left open before it checks, so an error the app throws as it
+  closes counts. An error the app only logged with `console.error` doesn't
+  count, and neither does one in a session the test opened with
+  [`launch()`](/reference/core#launch).
+- e2e checks once the body, `afterEach` hooks, and fixture teardowns have
+  finished. A test that already failed, skipped itself, timed out, or was
+  interrupted keeps that result.
+- The message gives the number of errors, every one counted even past what
+  `app.errors` keeps, and quotes the first line of the oldest three, with
+  secrets redacted.
+- A failed attempt retries under [`retries`](#retries). A test marked
+  [`test.fail`](/reference/test#test-fail) that fails this way passes.
+- Each member of a serial group is checked on its own errors. What the app
+  throws between members counts for none, and an error from a timer an
+  earlier member left counts for the member running when it fires.
+- A target's `failOnAppError` wins over it, and a group's or a test's
+  [`failOnAppError`](/reference/test#failonapperror) wins over both. Turn it
+  off on a test that throws on purpose.
+- Set on a target whose engine doesn't report errors, such as
+  `@e2e-dev/mobile` or `@e2e-dev/desktop`, the run stops with
+  `UNSUPPORTED_CAPABILITY` before any test starts, unless every test that
+  runs there turns it off. Set it on the targets that report errors
+  instead.
+- In an `e2e mcp` session that runs a test, the test fails on errors when
+  its body ends, and `close_session` reports the ones after it. See
+  [Running a test](/reference/mcp#running-a-test).
+
 #### `maxDuration`
 
 The wall-clock budget for running the tests, in milliseconds.
@@ -496,6 +538,7 @@ targets: [
 | [`trace`](#trace) | `RecordingMode` | the config's `trace` |
 | [`video`](#video) | `RecordingMode` | the config's `video` |
 | [`fullyParallel`](#fullyparallel) | `boolean` | the config's |
+| [`failOnAppError`](#failonapperror) | `boolean` | the config's |
 
 - `{ engine: web(), app: { url } }` is a complete target.
 - A test whose `platforms` leaves out the target's platform, or whose
@@ -2020,6 +2063,7 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
   cleanupTimeout?: number;
   retries?: number;
   failOnSkippedFailure?: boolean;
+  failOnAppError?: boolean;
   maxDuration?: number;
   workers?: number;
   fullyParallel?: boolean;
@@ -2050,6 +2094,7 @@ export interface Target<Services = Readonly<Record<string, unknown>>> {
   trace?: RecordingMode;
   video?: RecordingMode;
   fullyParallel?: boolean;
+  failOnAppError?: boolean;
 }
 ```
 

@@ -59,9 +59,13 @@ export const APP_LOG_LIMITS = { errorsAndWarnings: 200, info: 100 } as const;
  * What the session holds while no step recorder takes it, the launch's own,
  * each kind in a buffer of its own that drops its oldest first, so neither
  * warnings nor debug chatter push out an uncaught error or an `info` line.
- * The log kinds hold as many as `app.logs` and `app.errors` keep.
+ * The log kinds hold as many as `app.logs` and `app.errors` keep. Past its
+ * limit, the errors buffer keeps its first `KEPT_FIRST_ERRORS` and counts
+ * what it drops after them.
  */
 const WAITING_LIMITS = { errors: 500, errorsAndWarnings: 500, info: 500, debug: 500, navigation: 50 } as const;
+/** The oldest errors a full buffer keeps: the ones a `failOnAppError` failure quotes, most likely the cause of the rest. */
+const KEPT_FIRST_ERRORS = 3;
 const APP_LOG_SOURCES: ReadonlySet<unknown> = new Set(['console', 'error', 'network', 'system']);
 const APP_LOG_LEVELS: ReadonlySet<unknown> = new Set(['error', 'warning', 'info', 'debug']);
 
@@ -130,6 +134,8 @@ function createAppLogRoute(): AppLogRoute {
   let sink: ((event: AppEvent, at: string) => void) | undefined;
   let traceOnly = false;
   let sequence = 0;
+  /** Errors a full buffer dropped that `app.errors` would have kept: not the trace's alone. */
+  let droppedErrors = 0;
   const waiting: Record<keyof typeof WAITING_LIMITS, { event: AppEvent; at: string; sequence: number }[]> = {
     errors: [],
     errorsAndWarnings: [],
@@ -137,7 +143,7 @@ function createAppLogRoute(): AppLogRoute {
     debug: [],
     navigation: [],
   };
-  const pass = (event: AppEvent): void => {
+  const pass = (event: Exclude<AppEvent, { kind: 'dropped' }>): void => {
     if (sink !== undefined) {
       sink(event, timestamp());
       return;
@@ -150,7 +156,19 @@ function createAppLogRoute(): AppLogRoute {
     const held = waiting[kind];
     sequence += 1;
     held.push({ event: traceOnly && event.kind === 'log' ? { kind: 'log', entry: { ...event.entry, traceOnly: true } } : event, at: timestamp(), sequence });
-    if (held.length > WAITING_LIMITS[kind]) held.shift();
+    if (held.length <= WAITING_LIMITS[kind]) {
+      return;
+    }
+
+    if (kind !== 'errors') {
+      held.shift();
+      return;
+    }
+
+    const [dropped] = held.splice(KEPT_FIRST_ERRORS, 1);
+    if (dropped?.event.kind === 'log' && dropped.event.entry.traceOnly !== true) {
+      droppedErrors += 1;
+    }
   };
   return {
     push(entry) {
@@ -165,6 +183,10 @@ function createAppLogRoute(): AppLogRoute {
       if (sink === undefined) return;
       const held = Object.values(waiting).flatMap((each) => each.splice(0));
       for (const { event, at } of held.toSorted((a, b) => a.sequence - b.sequence)) sink(event, at);
+      if (droppedErrors > 0) {
+        sink({ kind: 'dropped', errors: droppedErrors }, timestamp());
+        droppedErrors = 0;
+      }
     },
   };
 }

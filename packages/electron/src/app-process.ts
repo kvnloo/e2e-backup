@@ -25,8 +25,13 @@ import { REFUSED_ENV, type ResolvedElectronOptions } from './options.ts';
 import { PageTarget } from './page.ts';
 import { screenId, type AppWindow, type Windows } from './windows.ts';
 
-/** App log entries a launch holds until it ends, its oldest dropped first. */
+/**
+ * App log entries, and apart from them uncaught errors, a launch holds until
+ * it ends: past the limit, the oldest entry goes, or the oldest error after
+ * the first few, which `failOnAppError` quotes.
+ */
 const HELD_LOG_LIMIT = 500;
+const KEPT_FIRST_ERRORS = 3;
 
 /** How long the app gets to close itself when its data is thrown away anyway: a `beforeunload` handler would otherwise hold every test end for the full budget. */
 export const DISCARD_CLOSE_MS = 1_000;
@@ -331,7 +336,13 @@ export class AppProcess {
       log: (page, entry) => {
         if (replaced()) return;
         held.push({ page, entry });
-        if (held.length > HELD_LOG_LIMIT) held.shift();
+
+        const error = entry.source === 'error';
+        const same = held.filter((each) => (each.entry.source === 'error') === error);
+        if (same.length > HELD_LOG_LIMIT) {
+          const dropped = same[error ? KEPT_FIRST_ERRORS : 0];
+          if (dropped !== undefined) held.splice(held.indexOf(dropped), 1);
+        }
         release();
       },
       navigated: (url) => {

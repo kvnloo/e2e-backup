@@ -29,6 +29,8 @@ export interface WirePair {
   /** Which run of the test this is under `--repeat-each`, 0 for the first; one test may appear once per repeat. */
   readonly repeat: number;
   readonly options: ResolvedTestOptions;
+  /** Whether the pair fails on the app's uncaught errors, as the runner graded it. */
+  readonly failOnAppError: boolean;
 }
 
 /**
