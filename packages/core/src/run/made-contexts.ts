@@ -21,6 +21,7 @@ import { WorkerEngine, type RestoredState } from './worker-engine.ts';
 import type { AttemptEnvironment } from './fixtures.ts';
 import type { AttemptGuests, GuestSession, GuestSteps, MadeGuest } from './guest-steps.ts';
 import { closeGuestSession, closeHost, openWithOutput, throwClosingErrors, type ClosingHandoff, type HostOutput } from './host-lifecycle.ts';
+import type { AppLogStore } from './log-stream.ts';
 import type { SessionDownload, SessionRecording, SessionRecordingLink, SessionScreenshot } from './records.ts';
 import type { StepProgress, StepRecord } from './steps.ts';
 import { openSingleAttempt, type SingleAttempt, type StandaloneHostOptions } from './standalone.ts';
@@ -179,9 +180,16 @@ function ownedGuest(guests: AttemptGuests, made: MadeGuest): OwnedGuest {
 /** The contexts of one attempt: none for most tests. */
 export class MadeContexts implements ContextMaker {
   private readonly names = new ContextNames();
+  /** What each context that opened keeps of the app's console and errors, a closed one's too. */
+  private readonly logStores: AppLogStore[] = [];
 
   /** `environment` is the one the test's own fixtures are built from, without its owner, which holds this. */
   constructor(private readonly environment: Omit<AttemptEnvironment, 'contextOwner'>, private readonly hosting: ContextHosting) {}
+
+  /** What each context made so far keeps of the app's console and errors, the closed ones' too: what `failOnAppError` reads beside the test's own. */
+  appLogStores(): readonly AppLogStore[] {
+    return this.logStores;
+  }
 
   create(options: unknown): Promise<TestContext> {
     let checked: TestContextOptions;
@@ -327,6 +335,7 @@ export class MadeContexts implements ContextMaker {
         identity: () => ({ testId: environment.attempt.testId, segments: ['context', key] }),
       });
       const opened = single.attempt;
+      this.logStores.push(opened.steps.appLogs);
       if (!guest.attach({ root: environment.config.projectRoot, busy: () => opened.steps.busy, abandonRunning: () => opened.steps.abandonRunning(), close, release, appLog: () => opened.steps.appLogs.lines() })) {
         throw new E2EError('infrastructure', 'CANCELLED', `the test that made context "${name}" ended before it was open`);
       }

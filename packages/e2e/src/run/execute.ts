@@ -25,7 +25,7 @@ import { captureFailureEvidence } from './failure-evidence.ts';
 import { createFixtures, DEFAULT_CONTEXT } from '@e2e-dev/core/lib/run/fixtures';
 import { routeDownloads } from '@e2e-dev/core/lib/run/downloads';
 import { MadeContexts } from '@e2e-dev/core/lib/run/made-contexts';
-import { writeAppLogFile } from '@e2e-dev/core/lib/run/log-stream';
+import { appErrorsUnsupported, uncaughtAppErrorFailure, writeAppLogFile } from '@e2e-dev/core/lib/run/log-stream';
 import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
@@ -690,6 +690,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         : undefined;
     const cache = cacheIdentity === undefined ? undefined : createAgentCacheContext(cacheIdentity);
     const contextRecordings = new ContextRecordings(cacheIdentity);
+    const failOnAppError = pair.options.failOnAppError ?? this.target.failOnAppError;
 
     // A rejection nobody caught, handed in by the process while this attempt
     // is in flight. Set while the body's race is pending, so the rejection
@@ -718,6 +719,10 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         shared?.session ??
         (await this.launchSession({ attemptId, session: pair.options.session, recordings }, artifacts.dir, attemptAbort.signal));
       openSession = session;
+      // Whether the session reports errors is known once its handle opens: a test that fails on them needs one that does.
+      if (failOnAppError && !session.reportsErrors) {
+        throw appErrorsUnsupported(this.target, pair.test, pair.options.failOnAppError === true);
+      }
       // A serial group's session serves one member at a time; what the app
       // logs from here is this attempt's.
       session.appLog.route((event, at) => {
@@ -796,17 +801,18 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         test: { file: pair.test.file, titlePath: pair.test.titlePath, writtenScreenshots: this.writtenScreenshots },
         services: this.services,
       };
+      const contexts = new MadeContexts(environment, {
+        guests: guests.offer,
+        sessions: consumedSessions(pair.options),
+        restore: (name) => this.options.sessionStore.load(name, this.sessionIdentity),
+        cache: (key, placed) => contextRecordings.cache(key, placed),
+        headed: this.options.headed,
+        worker: this,
+        ...(notice === undefined ? {} : { notice }),
+      });
       const { fixtures: builtIns, agentRuntime } = createFixtures({
         ...environment,
-        contextOwner: { kind: 'test', contexts: new MadeContexts(environment, {
-          guests: guests.offer,
-          sessions: consumedSessions(pair.options),
-          restore: (name) => this.options.sessionStore.load(name, this.sessionIdentity),
-          cache: (key, placed) => contextRecordings.cache(key, placed),
-          headed: this.options.headed,
-          worker: this,
-          ...(notice === undefined ? {} : { notice }),
-        }) },
+        contextOwner: { kind: 'test', contexts },
       });
       if (hold !== undefined) {
         const tools = new HeldTestTools({
@@ -1033,6 +1039,19 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         }
       }
       await this.settleAttempt(session).catch((cause: unknown) => recordFailure(cause, 'afterEach'));
+
+      // Read once every hook and teardown settled, so an error the app threw
+      // during an `afterEach` counts too. The failure that came first, a
+      // skip, or an interrupt stays the verdict. The contexts the test made
+      // and left open close first, so an error one reports while it closes
+      // counts as it would have had the test closed it.
+      if (failure === undefined && skipped === undefined && !this.interruptSignal.aborted && failOnAppError) {
+        await guests.closeAll();
+        const appErrors = uncaughtAppErrorFailure([steps.appLogs, ...contexts.appLogStores()]);
+        if (appErrors !== undefined) {
+          recordFailure(appErrors, 'body');
+        }
+      }
     } catch (cause) {
       recordFailure(cause, phase);
     } finally {

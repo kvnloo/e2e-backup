@@ -129,16 +129,25 @@ export class AttemptGuestSessions {
   }
 
   /**
+   * Closes every context the test made, and takes no more, so what they
+   * report while they close lands before the verdict is read. `settle`
+   * calls it again, which waits for the same closes.
+   */
+  async closeAll(): Promise<void> {
+    this.taking = false;
+    this.cancelOpenings();
+    // A cancelled opening closes what it had opened by itself: the attempt only waits for that, so none of it runs into the next test.
+    await Promise.all([...this.sessions.map((session) => this.close(session)), ...[...this.unsettled].map(([opening, call]) => this.waitOut(opening, call))]);
+  }
+
+  /**
    * Ends the attempt's part in the contexts the test made: closes them, then
    * keeps or drops the videos they handed over by how the attempt ended,
    * and writes each context's app log file. Returns what closing found.
    * Call it once the status is set and before the artifacts settle.
    */
   async settle(status: AttemptRecord['status']): Promise<readonly E2EError[]> {
-    this.taking = false;
-    this.cancelOpenings();
-    // A cancelled opening closes what it had opened by itself: the attempt only waits for that, so none of it runs into the next test.
-    await Promise.all([...this.sessions.map((session) => this.close(session)), ...[...this.unsettled].map(([opening, call]) => this.waitOut(opening, call))]);
+    await this.closeAll();
     this.holding = false;
     while (this.copying.size > 0) await Promise.all(this.copying);
     for (const mirror of this.mirrors) mirror.cut();

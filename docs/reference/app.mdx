@@ -338,8 +338,9 @@ expect(await app.errors.snapshot()).toEqual([]);
 - e2e redacts `name`, `message`, and `stack`, and cuts each the way it
   cuts a log entry's `text`. `name` and `stack` are `''` when the engine
   reports none.
-- An uncaught error doesn't fail a test. To fail on one, assert that
-  `app.errors.snapshot()` is empty.
+- An uncaught error doesn't fail a test unless
+  [`failOnAppError`](/reference/config#failonapperror) is on. To fail one test
+  on it, assert that `app.errors.snapshot()` is empty.
 
 `logs` and `errors` throw:
 

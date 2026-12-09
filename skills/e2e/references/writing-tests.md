@@ -384,8 +384,10 @@ each entry, kept ones first, until the returned function runs, `signal` aborts,
 or the attempt ends (`UNSUPPORTED_CAPABILITY` on other engines). On Electron,
 `app.logs` also holds the main process's console, each line prefixed with
 `[main] `. `screen.logs` and `screen.errors` on a tab or window hold its
-entries alone, closed or in the background. Full reference: docs/fixtures.mdx,
-docs/reference/app.mdx, docs/reference/request.mdx.
+entries alone, closed or in the background. With `failOnAppError: true` in
+the config, a target, or test options, a test the app threw an uncaught error
+in fails with `APP_ERROR`. Full reference: docs/fixtures.mdx,
+docs/reference/app.mdx, docs/reference/config.mdx, docs/reference/request.mdx.
 
 ## Locators
 
