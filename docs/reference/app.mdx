@@ -308,6 +308,10 @@ Behavior:
 - Each test attempt, retry, serial-group member, and
   [`context.create()`](/reference/context#create) context starts with an
   empty buffer.
+- When the attempt ends, e2e writes what `logs` and `errors` kept to a
+  file in the test's results directory, one per context. See
+  [App log files](/reference/config#app-log-files). Available from `e2e`
+  0.27.0.
 - `@e2e-dev/web` filters Chromium's browser-generated
   `Failed to load resource:` echo (which carries no console arguments) so
   missing `/favicon.ico` requests in full or hosted Chrome don't add noise,

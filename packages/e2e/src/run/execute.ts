@@ -22,7 +22,8 @@ import { attemptSegments, createAttemptArtifacts, resultSegment } from '@e2e-dev
 import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
 import { planAttemptFixtures, WorkerFixturePool } from './fixture-pool.ts';
 import { captureFailureEvidence } from './failure-evidence.ts';
-import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
+import { createFixtures, DEFAULT_CONTEXT } from '@e2e-dev/core/lib/run/fixtures';
+import { writeAppLogFile } from '@e2e-dev/core/lib/run/log-stream';
 import { MadeContexts } from '@e2e-dev/core/lib/run/made-contexts';
 import { uncaughtAppErrorFailure } from '@e2e-dev/core/lib/run/log-stream';
 import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
@@ -587,8 +588,10 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
       identity: { runId: this.options.runId, testId: pair.test.id, attemptId: shared?.attemptId ?? attemptId },
     });
 
+    // Serial members share one artifact directory, so the files each names after a context start with its own id.
+    const filePrefix = shared === undefined ? '' : `${attemptId}-`;
     /** The sessions the test opens beside its own with `launch()`. */
-    const guests = new AttemptGuestSessions(steps, artifacts.sink, { keep: video?.keep, videoPrefix: shared === undefined ? '' : `${attemptId}-`, cleanupTimeout: this.config.cleanupTimeout });
+    const guests = new AttemptGuestSessions(steps, artifacts.sink, { keep: video?.keep, filePrefix, cleanupTimeout: this.config.cleanupTimeout });
 
     const record: AttemptRecord = {
       id: attemptId,
@@ -1095,14 +1098,23 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
       openSession?.appLog.route(undefined, { traceOnly: true });
       openSession?.screens.route(undefined);
       steps.appLogs.close();
+      // Written with the ledger as the attempt ends, before the contexts stop sharing their secrets with it.
+      try {
+        const file = await writeAppLogFile(artifacts.dir, `${filePrefix}${DEFAULT_CONTEXT}`, steps.appLogs.lines(), redact);
+        if (file !== undefined) artifacts.sink.register('log', file);
+      } catch (cause) {
+        record.cleanup = 'failed';
+        secondaryErrors.push(serializeError(classifyError(cause), { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
+      }
     }
 
     // Size and digest land asynchronously; the record is read right after.
     await artifacts.settle();
+    // Read while the contexts still share their secrets: a line the test's app logged may hold one a context learned later.
+    const appLog = steps.appLog();
     guests.release();
     record.durationMs = Date.now() - startedMs;
     record.steps = [...steps.all()];
-    const appLog = steps.appLog();
     if (appLog.length > 0) record.appLog = [...appLog];
 
     // Settled only after the status is classified. An interrupted attempt

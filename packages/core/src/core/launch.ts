@@ -205,6 +205,8 @@ async function launchHost<Fixtures extends object>(engine: EngineHandle<Fixtures
   let output: HostOutput;
   /** Stops sharing the host's secrets with the sessions beside it; set once they are shared. */
   let withdrawSecrets = (): void => undefined;
+  /** Keeps what the open session learned shared once it closes, when a test opened it on a host no test launched: that test releases it. */
+  let holdSession: ((release: () => void) => void) | undefined;
   try {
     // A temporary directory is made inside the try, so a failure to make it gives the seat back too.
     ({ opened, output } = await openWithOutput(artifactsDir === undefined ? undefined : path.resolve(projectRoot, artifactsDir), 'e2e-core-', ({ dir }) => opening(async () => {
@@ -239,7 +241,15 @@ async function launchHost<Fixtures extends object>(engine: EngineHandle<Fixtures
         // Random, so hosts in other processes, worker threads, or copies of this package differ too.
         hostId: randomBytes(12).toString('hex'),
         signal: anySignal(options.signal, seat?.signal),
-        ...(seat === undefined ? {} : { holdSecrets: (release: () => void) => held.push(release) }),
+        holdSecrets: (release: () => void) => {
+          if (seat !== undefined) {
+            held.push(release);
+          } else if (holdSession !== undefined) {
+            holdSession(release);
+          } else {
+            release();
+          }
+        },
         ...(notice === undefined ? {} : { notice: (_target: string, message: string) => notice(message) }),
       });
       return { config, target, host };
@@ -301,6 +311,12 @@ async function launchHost<Fixtures extends object>(engine: EngineHandle<Fixtures
     if (closing !== undefined) throw new InfrastructureError('WORKER_PROTOCOL', 'the host is closed');
     const state = sessionOptions.state === undefined ? undefined : restoredStateFor(sessionOptions.state, identity);
     const failures = new FailureWatch();
+    // A test can close the session and go on reading screens that show what it learned, as it can a host it launched.
+    const kept: (() => void)[] = [];
+    const releaseKept = (): void => {
+      for (const release of kept.splice(0)) release();
+    };
+    holdSession = seat === undefined && guest.signal !== undefined ? (release) => kept.push(release) : undefined;
     const attempt = await host.openAttempt({
       signal: anySignal(sessionOptions.signal, guest.signal),
       onProgress: failures.onProgress,
@@ -319,14 +335,18 @@ async function launchHost<Fixtures extends object>(engine: EngineHandle<Fixtures
       retainSteps: RETAINED_STEPS,
       ...(state === undefined ? {} : { state }),
       environment: () => ({ contextOwner: { kind: 'session' } }),
+    }).catch((cause: unknown) => {
+      releaseKept();
+      throw cause;
     });
     failures.watch(attempt.steps);
     const session = coreSession<Fixtures>(attempt, config, identity, target, failures, guest, timeout, () => {
       if (closeOpen === session.close) closeOpen = undefined;
     });
     closeOpen = session.close;
-    if (!guest.attach({ root: config.projectRoot, busy: () => attempt.steps.busy, abandonRunning: () => attempt.steps.abandonRunning(), close: session.close })) {
+    if (!guest.attach({ root: config.projectRoot, busy: () => attempt.steps.busy, abandonRunning: () => attempt.steps.abandonRunning(), close: session.close, release: releaseKept, appLog: () => attempt.steps.appLogs.lines() })) {
       await session.close();
+      releaseKept();
       throw new E2EError('infrastructure', 'CANCELLED', 'the test that opened the session ended before it was open');
     }
     return session;

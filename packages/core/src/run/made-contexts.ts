@@ -264,7 +264,7 @@ export class MadeContexts implements ContextMaker {
       });
       attempt = opened;
       this.logStores.push(opened.steps.appLogs);
-      if (!guest.attach({ root: environment.config.projectRoot, busy: () => opened.steps.busy, abandonRunning: () => opened.steps.abandonRunning(), close, release })) {
+      if (!guest.attach({ root: environment.config.projectRoot, busy: () => opened.steps.busy, abandonRunning: () => opened.steps.abandonRunning(), close, release, appLog: () => opened.steps.appLogs.lines() })) {
         throw new E2EError('infrastructure', 'CANCELLED', `the test that made context "${name}" ended before it was open`);
       }
       return opened.fixtures.context;

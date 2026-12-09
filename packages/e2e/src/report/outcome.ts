@@ -16,6 +16,11 @@ import type { ReportError, ReportResult, ReportSerialGroup, ReportStep } from '.
 type ReportArtifact = ReportResult['attempts'][number]['artifacts'][number];
 type ReportSerialAttempt = ReportSerialGroup['attempts'][number];
 
+/** Whether `artifact` is an attempt's app log file, `logs/<context>.jsonl`: a `.jsonl` download is not. */
+export function isAppLogArtifact(artifact: Pick<ReportArtifact, 'kind' | 'mediaType'>): boolean {
+  return artifact.kind === 'log' && artifact.mediaType === 'application/x-ndjson';
+}
+
 /**
  * An artifact a test owns: one its own records name, or, for a serial member,
  * one the group attempt made that no member's records name, such as the
@@ -165,7 +170,8 @@ const OWNERS = new WeakMap<ReportSerialAttempt, ReadonlyMap<string, ReadonlySet<
 /**
  * The test ids whose records name each artifact of a group attempt: a step's
  * artifact ids, a step as the artifact's producer, a failure's screenshot
- * and screen. An artifact no member names is the group's own.
+ * and screen, and the member whose part of the attempt wrote an app log
+ * file, by the ids it minted. An artifact no member names is the group's own.
  */
 function ownersOf(attempt: ReportSerialAttempt): ReadonlyMap<string, ReadonlySet<string>> {
   const cached = OWNERS.get(attempt);
@@ -187,6 +193,11 @@ function ownersOf(attempt: ReportSerialAttempt): ReadonlyMap<string, ReadonlySet
   for (const artifact of attempt.artifacts) {
     const owner = artifact.producer.kind === 'step' ? stepOwner.get(artifact.producer.stepId) : undefined;
     if (owner !== undefined) name(artifact.id, owner);
+    // An app log file names no step. A member's part of the attempt mints its step and artifact ids from one id of its own, `<id>:<n>`
+    // and `<id>:artifact:<n>`, so the file is the member's whose steps share that id.
+    const minted = artifact.id.split(':')[0];
+    const logged = isAppLogArtifact(artifact) ? attempt.members.find((member) => member.steps.some((step) => step.id.split(':')[0] === minted)) : undefined;
+    if (logged !== undefined) name(artifact.id, logged.testId);
   }
   OWNERS.set(attempt, owners);
   return owners;
@@ -195,15 +206,19 @@ function ownersOf(attempt: ReportSerialAttempt): ReadonlyMap<string, ReadonlySet
 /**
  * A member's own artifacts in a group attempt and the ones no member's
  * records name, in the attempt's order. A sibling's failure screenshot is
- * never a member's.
+ * never a member's, and neither is an app log file no member names: the
+ * group writes none of its own, so it is a member's whose part had no step.
  */
 function memberArtifacts(attempt: ReportSerialAttempt, testId: string): OwnedArtifact[] {
   const owners = ownersOf(attempt);
   const owned: OwnedArtifact[] = [];
   for (const artifact of attempt.artifacts) {
     const named = owners.get(artifact.id);
-    if (named === undefined) owned.push({ artifact, shared: true });
-    else if (named.has(testId)) owned.push({ artifact, shared: false });
+    if (named === undefined) {
+      if (!isAppLogArtifact(artifact)) owned.push({ artifact, shared: true });
+    } else if (named.has(testId)) {
+      owned.push({ artifact, shared: false });
+    }
   }
   return owned;
 }

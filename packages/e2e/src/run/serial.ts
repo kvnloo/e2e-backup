@@ -478,6 +478,12 @@ async function runSerialAttempt(
     });
     // What a later member's agent reads as the steps before its own is the shared session's alone.
     shared.priorSteps.push(...memberAttempt.steps.filter(isOwnStep));
+    // A member's cleanup is the group attempt's: what it could not end or write fails the run as an ordinary test's does, read off the group.
+    const cleanupFailed = memberAttempt.cleanup === 'failed';
+    if (cleanupFailed) {
+      record.cleanup = 'failed';
+      record.secondaryErrors.push(...memberAttempt.secondaryErrors.filter((secondary) => secondary.phase === 'cleanup'));
+    }
     finishMember({
       id: memberId,
       index: memberIndex,
@@ -490,7 +496,7 @@ async function runSerialAttempt(
       ...(memberAttempt.error !== undefined ? { error: memberAttempt.error } : {}),
       ...(memberAttempt.failure !== undefined ? { failure: memberAttempt.failure } : {}),
       ...(memberAttempt.skip !== undefined ? { skip: memberAttempt.skip } : {}),
-      secondaryErrors: memberAttempt.secondaryErrors,
+      secondaryErrors: cleanupFailed ? memberAttempt.secondaryErrors.filter((secondary) => secondary.phase !== 'cleanup') : memberAttempt.secondaryErrors,
     });
     record.artifacts.push(...memberAttempt.artifacts);
     if (memberAttempt.environment !== undefined) record.environment = memberAttempt.environment;

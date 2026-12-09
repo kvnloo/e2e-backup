@@ -8,6 +8,10 @@
  * the attempt learns after an entry arrived.
  */
 
+import { mkdir, open, type FileHandle } from 'node:fs/promises';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { AppLogEntry } from '../engine/index.ts';
 import type { TargetSession } from '../engine/surface.ts';
@@ -29,6 +33,20 @@ const QUOTED_APP_ERRORS = 3;
 
 /** UTF-8 bytes of one quoted error, its first line only. */
 const QUOTED_APP_ERROR_BYTES = 240;
+
+/** Where an attempt's app log files go, one per context; a report path, so POSIX. */
+const APP_LOG_DIR = 'logs';
+
+/**
+ * Characters of one text field an app log file keeps. Entries are whole in
+ * `app.logs`, and the file keeps them whole up to this length; a longer
+ * field is cut, saying how much was left out, so 1,500 entries of an app
+ * that logs huge values cannot fill the disk.
+ */
+const MAX_APP_LOG_FIELD_CHARS = 65_536;
+
+/** One line of an attempt's app log file: a console entry or an uncaught error, told apart by `kind`. */
+export type AppLogLine = ({ readonly kind: 'log' } & LogEntry) | ({ readonly kind: 'error' } & AppError);
 
 /** One entry as the store keeps it: redacted with what the attempt knew when it arrived, with the screen it came from, as the engine said. */
 interface Kept<T> {
@@ -142,6 +160,15 @@ export class AppLogStore {
   /** Ends the attempt's entries: nothing more is kept, and every subscription ends. What is kept stays readable. */
   close(): void {
     this.ended.abort();
+  }
+
+  /** Every entry kept, console entries and errors, by index, redacted with what the attempt knows by now. */
+  lines(): readonly AppLogLine[] {
+    registerProviderKeys(process.env);
+    return [
+      ...this.logs.buffers.flat().map((kept): AppLogLine => ({ kind: 'log', ...this.logs.redact(kept.value) })),
+      ...this.uncaught.map((kept): AppLogLine => ({ kind: 'error', ...this.errors.redact(kept.value) })),
+    ].toSorted((a, b) => a.index - b.index);
   }
 
   /** `logs` and `errors` of `app`, or of one window screen. */
@@ -313,4 +340,65 @@ function redactAppError(error: AppError, redact: (text: string) => string): AppE
   }
 
   return { ...error, name: '', message: header, stack };
+}
+
+/**
+ * Writes `lines` as an app log file, `logs/<name>.jsonl` under `dir`: one
+ * JSON object per line, by index, each text field redacted with `redact`,
+ * then cut past `MAX_APP_LOG_FIELD_CHARS`. The name is claimed exclusively,
+ * so a file already there, one an engine wrote say, is never replaced: the
+ * first free `<name>~2.jsonl`, `<name>~3.jsonl`, ... is taken instead.
+ * Returns the file's path under `dir`, or undefined when there are no
+ * lines: no file is written then.
+ */
+export async function writeAppLogFile(dir: string, name: string, lines: readonly AppLogLine[], redact: (text: string) => string): Promise<string | undefined> {
+  if (lines.length === 0) {
+    return undefined;
+  }
+
+  await mkdir(path.join(dir, APP_LOG_DIR), { recursive: true });
+  for (let copy = 1; ; copy += 1) {
+    const relative = path.posix.join(APP_LOG_DIR, `${name}${copy === 1 ? '' : `~${copy}`}.jsonl`);
+    let file: FileHandle;
+    try {
+      file = await open(path.join(dir, relative), 'wx');
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException).code === 'EEXIST') {
+        continue;
+      }
+
+      throw cause;
+    }
+
+    // Line by line: all of them as one string could pass the longest string the runtime makes.
+    const serialized = Readable.from(lines).map((line: AppLogLine): string => {
+      if (line.kind === 'log') {
+        const { location, ...entry } = redactLogEntry(line, redact);
+        const kept: AppLogLine = {
+          kind: 'log',
+          ...entry,
+          text: cutField(entry.text),
+          ...(location === undefined ? {} : { location: { ...location, url: cutField(location.url) } }),
+        };
+        return `${JSON.stringify(kept)}\n`;
+      }
+
+      const error = redactAppError(line, redact);
+      const kept: AppLogLine = { kind: 'error', ...error, name: cutField(error.name), message: cutField(error.message), stack: cutField(error.stack) };
+      return `${JSON.stringify(kept)}\n`;
+    });
+    await pipeline(serialized, file.createWriteStream());
+    return relative;
+  }
+}
+
+/** `text` cut to `MAX_APP_LOG_FIELD_CHARS`, never inside a surrogate pair, with how much it left out. */
+function cutField(text: string): string {
+  if (text.length <= MAX_APP_LOG_FIELD_CHARS) {
+    return text;
+  }
+
+  const last = text.charCodeAt(MAX_APP_LOG_FIELD_CHARS - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? MAX_APP_LOG_FIELD_CHARS - 1 : MAX_APP_LOG_FIELD_CHARS;
+  return `${text.slice(0, end)}…[cut: ${text.length - end} more characters]`;
 }

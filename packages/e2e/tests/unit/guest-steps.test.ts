@@ -153,7 +153,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
   function attempt(cleanupTimeout = 1_000) {
     const steps = new StepRecorder('test-attempt', { projectRoot: ROOT });
     const sink: ArtifactSink = { dir, register: () => 'artifact', link: () => 'artifact' };
-    return { steps, guests: new AttemptGuestSessions(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout }) };
+    return { steps, guests: new AttemptGuestSessions(steps, sink, { keep: undefined, filePrefix: '', cleanupTimeout }) };
   }
   /** A session, and what the attempt did to it. */
   function session(busy = false) {
@@ -290,7 +290,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
       writeFileSync(recorded, 'video');
       const registered: [string, string | undefined][] = [];
       const sink: ArtifactSink = { dir: out, register: (_kind, file, options) => { registered.push([file, options?.actor]); return 'artifact'; }, link: () => 'artifact' };
-      const guests = new AttemptGuestSessions(new StepRecorder('test-attempt', { projectRoot: ROOT }), sink, { keep: 'always', videoPrefix: '', cleanupTimeout: 1_000 });
+      const guests = new AttemptGuestSessions(new StepRecorder('test-attempt', { projectRoot: ROOT }), sink, { keep: 'always', filePrefix: '', cleanupTimeout: 1_000 });
       const first = guests.offer.session({ name: 'guest', key: 'guest' }).take(session().session)!;
       const again = guests.offer.session({ name: 'guest', key: 'guest~2' }).take(session().session)!;
       // A name a part's file had before parts were told apart by `~`.
@@ -337,7 +337,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
         link: () => 'artifact',
       };
       try {
-        const guests = new AttemptGuestSessions(steps, sink, { keep: undefined, videoPrefix: '', cleanupTimeout: 1_000 });
+        const guests = new AttemptGuestSessions(steps, sink, { keep: undefined, filePrefix: '', cleanupTimeout: 1_000 });
         const guest = guests.offer.session().take(session().session)!;
         const firstPng = path.join(srcDir, 'fake.png');
         writeFileSync(firstPng, Buffer.from('png-one'));

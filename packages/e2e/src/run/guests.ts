@@ -16,6 +16,7 @@ import { classifyError, classifyErrors, InfrastructureError, TestError, withHint
 import { keeps, type Keep } from '@e2e-dev/core/lib/internal/recording-modes';
 import { withTimeout } from '@e2e-dev/core/lib/internal/time';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/fixtures';
+import { writeAppLogFile } from '@e2e-dev/core/lib/run/log-stream';
 import { mirrorGuestSteps, type AttemptGuests, type GuestHost, type GuestMirror, type GuestSeat, type GuestSession, type GuestSteps } from '@e2e-dev/core/lib/run/guest-steps';
 import type { AttemptRecord, SessionRecording, SessionRecordingLink, SessionScreenshot, SessionVideo } from '@e2e-dev/core/lib/run/records';
 import type { StepRecorder } from '@e2e-dev/core/lib/run/steps';
@@ -52,15 +53,15 @@ interface Held<Opened> {
 export interface AttemptGuestOptions {
   /** The attempt's own video rule, undefined when it records none: a session's video is kept, or dropped, by the same rule. */
   readonly keep: Keep | undefined;
-  /** Goes before a video's file name. A serial group's members share one artifact directory and name their sessions alike, so each passes its own. */
-  readonly videoPrefix: string;
+  /** Goes before the file name of a session's video, screenshots, and app log. A serial group's members share one artifact directory and name their sessions alike, so each passes its own. */
+  readonly filePrefix: string;
   /** How long closing one host or session may take, every phase of its own cleanup included. */
   readonly cleanupTimeout: number;
 }
 
 export class AttemptGuestSessions {
-  /** The sessions the test opened, which the attempt closes. */
-  private readonly sessions: Held<GuestSession>[] = [];
+  /** The sessions the test opened, which the attempt closes, each with the name its files take. */
+  private readonly sessions: (Held<GuestSession> & { readonly name: GuestName })[] = [];
   /** The hosts the test launched, which the attempt closes. */
   private readonly hosts: Held<GuestHost>[] = [];
   private readonly mirrors: GuestMirror[] = [];
@@ -96,7 +97,7 @@ export class AttemptGuestSessions {
       session: (made) => {
         const name = made === undefined ? this.nextLaunch() : { actor: made.name, key: made.key };
         return this.seat(made === undefined ? 'host.newSession()' : 'context.create()', (session: GuestSession) => {
-          this.sessions.push({ opened: session, label: made === undefined ? 'the session the test opened with host.newSession()' : `the context "${made.name}" the test made with context.create()` });
+          this.sessions.push({ opened: session, name, label: made === undefined ? 'the session the test opened with host.newSession()' : `the context "${made.name}" the test made with context.create()` });
           return this.mirror(name, session.root);
         });
       },
@@ -153,8 +154,9 @@ export class AttemptGuestSessions {
   /**
    * Ends the attempt's part in what the test opened: closes its sessions and
    * hosts, then keeps or drops the videos they handed over by how the
-   * attempt ended. Returns what closing found. Call it once the status is
-   * set and before the artifacts settle.
+   * attempt ended, and writes each session's app log file. Returns what
+   * closing found. Call it once the status is set and before the artifacts
+   * settle.
    */
   async settle(status: AttemptRecord['status']): Promise<readonly E2EError[]> {
     await this.closeAll();
@@ -169,6 +171,24 @@ export class AttemptGuestSessions {
         this.artifacts.register('video', video.file, { actor: video.actor, ...(video.startedAt === undefined ? {} : { startedAt: video.startedAt }) });
       } else {
         await rm(path.join(this.artifacts.dir, video.file), { force: true });
+      }
+    }
+    // Written before `release`: what a session kept is redacted again with the test's ledger, which still knows every session's secrets.
+    const redact = (text: string): string => this.steps.redactText(text);
+    let unnamed = 0;
+    for (const { opened, name } of this.sessions) {
+      // A name that holds a secret is kept out of the file's path, which shows no redaction, and redacted in the report.
+      let key = name.key;
+      if (redact(key) !== key) {
+        unnamed += 1;
+        key = `context-${unnamed}`;
+      }
+
+      try {
+        const file = await writeAppLogFile(this.artifacts.dir, `${this.options.filePrefix}${key}`, opened.appLog?.() ?? [], redact);
+        if (file !== undefined) this.artifacts.register('log', file, { actor: redact(name.actor) });
+      } catch (cause) {
+        this.failures.push(classifyError(cause));
       }
     }
     return this.failures;
@@ -262,7 +282,7 @@ export class AttemptGuestSessions {
     // By key, not by actor: a context made again under a closed one's name has its own video, not a later part of that one's.
     const earlier = this.videos.filter((video) => 'file' in video && video.key === key).length;
     // `~` is in no session's name, so a part's file is no other session's: one named `guest-part2` keeps `guest-part2.webm`.
-    const name = `${this.options.videoPrefix}${key}${earlier === 0 ? '' : `~part${earlier + 1}`}${path.extname(recording.path)}`;
+    const name = `${this.options.filePrefix}${key}${earlier === 0 ? '' : `~part${earlier + 1}`}${path.extname(recording.path)}`;
     const file = path.posix.join(VIDEO_DIR, name);
     // Counted before the copy starts, so a second part of the same session takes the next name.
     this.videos.push({ actor, key, file, startedAt: recording.startedAt });
@@ -362,7 +382,7 @@ export class AttemptGuestSessions {
     const safeBase = rawBase === '' || rawBase === '.' || rawBase === '..' ? `${fallback.name}${fallback.ext}` : rawBase;
     const ext = path.posix.extname(safeBase) || path.extname(capture.path) || fallback.ext;
     const stem = safeBase.endsWith(ext) ? safeBase.slice(0, -ext.length) : safeBase;
-    const prefix = `${this.options.videoPrefix}${key}-${stem}`;
+    const prefix = `${this.options.filePrefix}${key}-${stem}`;
     let file = path.posix.join(dir, `${prefix}${ext}`);
     for (let n = 2; this.reserved.has(file) || existsSync(path.join(this.artifacts.dir, file)); n += 1) {
       file = path.posix.join(dir, `${prefix}-${n}${ext}`);
