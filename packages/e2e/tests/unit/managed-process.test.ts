@@ -665,6 +665,23 @@ describe('ManagedProcess stall diagnostics', () => {
     expect(failure.message).not.toContain('tokenpart');
   });
 
+  it.runIf(stripVTControlCharacters('a\u001b]0;x\ny\u0007b') === 'ab')('keeps the rest of a value out of the quote when the read of the end starts inside an OSC sequence holding a line break that splits it', async () => {
+    const block = 'token=tokenpart-A001\u001b]0;build phase\nwaiting on fixture\u0007-tokenpart-B002';
+    // The tail read starts after "build", inside the sequence's payload: its introducer is not read.
+    const offset = block.indexOf('build') + 5;
+    const empty = 1_048_576 + offset - block.length - 13;
+    fs.writeFileSync(path.join(dir, 'tail.txt'), `${block}\n${'\n'.repeat(empty)}fatal: done\n`);
+    const script = [
+      `for (let i = 1; i <= 5000; i++) process.stdout.write('filler ' + String(i).padStart(4, '0') + ' ' + 'f'.repeat(234) + '\\n')`,
+      `process.stdout.write(require('node:fs').readFileSync('tail.txt', 'utf8'))`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done');
+    expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
+    expect(failure.message).not.toContain('tokenpart');
+  });
+
   it('matches a command.env value whole when it holds the marker text of a secret the run shares, and still redacts that secret', async () => {
     const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
     fs.writeFileSync(path.join(dir, 'key.pem'), key);

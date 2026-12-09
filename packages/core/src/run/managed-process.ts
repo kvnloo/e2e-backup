@@ -571,7 +571,8 @@ function alignedStart(ledgers: readonly SecretLedger[], text: string, ended: boo
 /**
  * The earliest cut at or past `from` where `ledger` can start redacting text
  * read from partway into the log. The line the read began inside is never
- * quoted, so with no value that spans lines the cut is a line start past it.
+ * quoted, so with no value that spans lines the cut is a line start past it,
+ * and past the line a terminal sequence the read began inside ends on.
  * Otherwise an occurrence that started before the read runs on at most
  * `maxFormLength` characters, past any deeper indentation of a continued
  * string (`reachFrom`), plus whatever the read cut into that stripping no
@@ -584,21 +585,18 @@ function alignedStart(ledgers: readonly SecretLedger[], text: string, ended: boo
 function alignedFor(ledger: SecretLedger, text: string, from: number, ended: boolean): number | undefined {
   const firstLine = text.indexOf('\n');
   if (firstLine === -1) return ended ? text.length : undefined;
+  const sequenceEnd = cutSequenceEnd(text, firstLine);
   if (!ledger.spansLines) {
-    if (from <= firstLine + 1 || text[from - 1] === '\n') return Math.max(from, firstLine + 1);
-    const lineEnd = text.indexOf('\n', from);
-    if (lineEnd !== -1) return lineEnd + 1;
+    // What follows the terminator is the rest of whatever the sequence split, so its line is not quoted either.
+    const lineEnd = sequenceEnd > firstLine + 1 ? text.indexOf('\n', sequenceEnd - 1) : firstLine;
+    if (lineEnd === -1) return ended ? text.length : undefined;
+    const least = Math.max(from, lineEnd + 1);
+    if (text[least - 1] === '\n') return least;
+    const nextEnd = text.indexOf('\n', least);
+    if (nextEnd !== -1) return nextEnd + 1;
     return ended ? text.length : undefined;
   }
-  // A sequence the read began inside lost its introducer, so its rest stayed as text, up to its terminator (BEL, ST, or ESC \\):
-  // on its first line, or within CUT_SEQUENCE_SLACK where its payload runs across lines (`StrippedLines`).
-  const lineZero = text.slice(0, firstLine);
-  const cutSequence = Math.max(
-    CUT_SEQUENCE_SLACK,
-    lineZero.indexOf('\u0007') + 1,
-    lineZero.indexOf('\u009c') + 1,
-    lineZero.indexOf('\u001b\\') + 2,
-  );
+  const cutSequence = Math.max(CUT_SEQUENCE_SLACK, sequenceEnd);
   const reach = ledger.maxFormLength;
   const least = Math.max(from, ledger.reachFrom(text, reach + cutSequence));
   if (ended && least >= text.length) return text.length;
@@ -609,6 +607,21 @@ function alignedFor(ledger: SecretLedger, text: string, from: number, ended: boo
     if (cut >= least) return Math.min(cut, text.length);
     if (end >= seen.length) return undefined;
   }
+}
+
+/**
+ * Where a terminal sequence the read may have begun inside ends at the
+ * latest, or 0 when nothing shows one: it lost its introducer, so its rest
+ * stayed as text up to its terminator (BEL, ST, or `ESC \\`), on the read's
+ * first line, or within `CUT_SEQUENCE_SLACK` where its payload runs across
+ * lines (`StrippedLines`).
+ */
+function cutSequenceEnd(text: string, firstLine: number): number {
+  const within = Math.max(firstLine, CUT_SEQUENCE_SLACK);
+  return Math.max(0, ...['\u0007', '\u009c', '\u001b\\'].map((terminator) => {
+    const at = text.indexOf(terminator);
+    return at !== -1 && at < within ? at + terminator.length : 0;
+  }));
 }
 
 /**
