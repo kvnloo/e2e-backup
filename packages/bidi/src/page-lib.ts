@@ -457,34 +457,34 @@ const LIBRARY = `(() => {
 
 /**
  * Builds the library in the realm it is called in and answers its
- * dispatcher, which runs one entry by name. Each global the library names
- * is bound to the preload script's copy, or the page's own where no preload
- * ran, before the library's text, so the library sees those bindings and
- * not the page's. The dispatcher has no prototype and is frozen, and the
- * page never holds a reference to it: the engine reaches it only through
- * the protocol's handle.
+ * dispatcher, a function that runs one entry by name. Each global the
+ * library names is bound to the preload script's copy, or the page's own
+ * where no preload ran, before the library's text, so the library sees
+ * those bindings and not the page's. Building it hands neither the
+ * dispatcher nor the library to any method a page can replace, and the
+ * engine reaches the dispatcher only through the protocol's handle. A
+ * function's behavior cannot be changed from outside it, so even a page
+ * that gets hold of the dispatcher holds only what it could build itself.
  */
 const LIBRARY_INSTALL = `function () {
   const pristine = ${PRISTINE};
   {
     const { ${PRISTINE_GLOBALS.join(', ')} } = pristine;
     const lib = ${LIBRARY};
-    return Object.freeze({
-      __proto__: null,
-      call: async (name, json) => {
-        const value = await lib[name](...JSON.parse(json));
-        return name === 'read' || name === 'focusedFrame' ? value : JSON.stringify(value === undefined ? null : value);
-      },
-    });
+    return async (name, json) => {
+      const value = await lib[name](...JSON.parse(json));
+      return name === 'read' || name === 'focusedFrame' ? value : JSON.stringify(value === undefined ? null : value);
+    };
   }
 }`;
 
 /**
  * The function a call sends to a document whose library the engine holds a
  * handle to: the handle is the call's `this`, so the call runs only in the
- * realm that built it, and answers `no such handle` in any other.
+ * realm that built it, and answers `no such handle` in any other. It calls
+ * the dispatcher directly, through no method a page can replace.
  */
-const LIBRARY_BY_HANDLE = 'function (name, json) { return this.call(name, json); }';
+const LIBRARY_BY_HANDLE = 'function (name, json) { return this(name, json); }';
 
 /**
  * The function a call sends when it has no handle to send: it builds the
@@ -494,7 +494,7 @@ const LIBRARY_BY_HANDLE = 'function (name, json) { return this.call(name, json);
  * row under the call.
  */
 export const LIBRARY_CALL = `async function (name, json) {
-  return (${LIBRARY_INSTALL})().call(name, json);
+  return (${LIBRARY_INSTALL})()(name, json);
 }`;
 
 /**

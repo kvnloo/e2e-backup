@@ -198,18 +198,16 @@ describe('the library kept in each document', () => {
     expect(commands.filter((command) => command.args.length === 0)).toHaveLength(2);
   });
 
-  // The page holds no reference to the library: the dispatcher has no prototype a page could reach it through, and cannot be changed.
-  it('installs a frozen dispatcher with no prototype', async () => {
+  // The dispatcher is a function the call runs directly: nothing a page can replace takes it, and nothing set on it changes what it runs.
+  it('installs a function the calls after it run directly', async () => {
     const { connection, commands } = browserWithDocuments();
     await pageCall(connection, 'top', 'readyState');
-    const install = commands[0]!.declaration;
     const page = vm.createContext({ document: { readyState: 'complete' } });
-    const dispatcher = vm.runInContext(`(${install})()`, page) as { call(name: string, json: string): Promise<unknown> };
-    expect(Object.getPrototypeOf(dispatcher)).toBeNull();
-    expect(Object.isFrozen(dispatcher)).toBe(true);
-    await expect(dispatcher.call('readyState', '[]')).resolves.toBe('"complete"');
-    // The call that follows runs the dispatcher it is handed as `this`, and nothing the page's globals name.
+    const dispatcher = vm.runInContext(`(${commands[0]!.declaration})()`, page) as (name: string, json: string) => Promise<unknown>;
+    expect(typeof dispatcher).toBe('function');
+    await expect(dispatcher('readyState', '[]')).resolves.toBe('"complete"');
+    vm.runInContext('Function.prototype.call = Function.prototype.apply = () => "forged"; Object.freeze = () => "forged";', page);
     const byHandle = vm.runInContext(`(${commands[1]!.declaration})`, page) as (this: unknown, name: string, json: string) => Promise<unknown>;
-    await expect(byHandle.call(dispatcher, 'readyState', '[]')).resolves.toBe('"complete"');
+    await expect(Reflect.apply(byHandle, dispatcher, ['readyState', '[]'])).resolves.toBe('"complete"');
   });
 });

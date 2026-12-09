@@ -61,6 +61,28 @@ describe.each(['chromium', 'firefox'] as const)('the page library on %s', (name)
     expect((await pageCall(browser.connection, context, 'metrics')).pageHeight).toBe(5000);
   });
 
+  it('sends the library once to a document and calls it by its handle after that', async () => {
+    await browser.connection.send('browsingContext.navigate', { context, url: tall(3000), wait: 'complete' });
+    const sent: { readonly length: number; readonly byHandle: boolean }[] = [];
+    const send = browser.connection.send.bind(browser.connection);
+    browser.connection.send = ((method: string, params: { functionDeclaration?: string; this?: unknown }) => {
+      if (method === 'script.callFunction') sent.push({ length: params.functionDeclaration?.length ?? 0, byHandle: params.this !== undefined });
+      return send(method as 'script.callFunction', params as never);
+    }) as typeof browser.connection.send;
+    try {
+      for (let call = 0; call < 3; call += 1) expect((await pageCall(browser.connection, context, 'metrics')).pageHeight).toBe(3000);
+    } finally {
+      browser.connection.send = send;
+    }
+    // A handle an earlier test kept for this context names the document the navigation replaced: that call answers `no such handle` first.
+    const installs = sent.filter((each) => !each.byHandle);
+    expect(installs).toHaveLength(1);
+    expect(installs[0]!.length).toBeGreaterThan(100_000);
+    const after = sent.slice(sent.indexOf(installs[0]!) + 1);
+    expect(after.map((call) => call.byHandle)).toEqual([true, true, true]);
+    for (const call of after) expect(call.length).toBeLessThan(100);
+  });
+
   it('keeps answering from the same document after the page rewrote it in place', async () => {
     await browser.connection.send('browsingContext.navigate', { context, url: tall(3000), wait: 'complete' });
     expect((await pageCall(browser.connection, context, 'metrics')).pageHeight).toBe(3000);
@@ -77,5 +99,37 @@ describe.each(['chromium', 'firefox'] as const)('the page library on %s', (name)
     // `JSON.stringify` around the expression is read before the expression runs.
     await evaluate('(() => { globalThis.JSON = null; globalThis.Object = null; globalThis.Math = null; return true; })()');
     expect((await pageCall(browser.connection, context, 'metrics')).pageHeight).toBe(3000);
+  });
+
+  // The protocol's own wrapper on Chromium runs `Function.prototype.apply` and `Array.prototype.shift` on what every call passes, so those stay the page's.
+  it('hands the library to none of the built-ins a page replaced before the first call', async () => {
+    await browser.connection.send('browsingContext.navigate', { context, url: tall(3000), wait: 'complete' });
+    await evaluate(`(() => {
+      const seen = [];
+      Object.defineProperty(globalThis, 'seen', { value: seen });
+      const { apply, getOwnPropertyDescriptor, ownKeys } = Reflect;
+      const push = Array.prototype.push;
+      // Each hook calls only what it kept before hooking, so no hook runs another.
+      const hook = (owner) => {
+        for (const key of ownKeys(owner)) {
+          const original = getOwnPropertyDescriptor(owner, key);
+          if (typeof original?.value !== 'function' || !original.writable || key === 'constructor') continue;
+          owner[key] = function (...args) {
+            for (let index = 0; index < args.length; index += 1) {
+              const arg = args[index];
+              if (typeof arg === 'function' || (typeof arg === 'object' && arg !== null)) apply(push, seen, [arg]);
+            }
+            return apply(original.value, this, args);
+          };
+        }
+      };
+      for (const owner of [Object, Reflect, JSON, Symbol, Array, Promise, Array.prototype, WeakMap.prototype, Map.prototype, Set.prototype]) hook(owner);
+      return true;
+    })()`);
+    expect((await pageCall(browser.connection, context, 'metrics')).pageHeight).toBe(3000);
+    expect((await pageCall(browser.connection, context, 'metrics')).pageHeight).toBe(3000);
+    // A function the library built, or an object holding one. The marker is built at run time: this check's own callback goes through the hooked `filter` too.
+    const leaked = 'globalThis.seen.filter((value) => { const marker = ["lib", "[name]"].join(""); const source = (fn) => { try { return Function.prototype.toString.call(fn); } catch { return ""; } }; return source(value).includes(marker) || Object.values(value).some((field) => source(field).includes(marker)); }).length';
+    expect(await evaluate(leaked)).toBe(0);
   });
 });
