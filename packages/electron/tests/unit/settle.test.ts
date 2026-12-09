@@ -70,12 +70,10 @@ describe('a dialog nothing answered', () => {
     expect(errors).toEqual([]);
   });
 
-  it('is flushed through the engine\'s flush, which core awaits before the verdict, to the handle\'s own onError', async () => {
+  it("is flushed through the engine's flush, which core awaits before the verdict, to the handle's own onError", async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'e2e-electron-flush-'));
-    const binary = path.join(root, process.platform === 'win32' ? 'electron.exe' : 'electron');
-    writeFileSync(binary, '', { mode: 0o755 });
     const signal = new AbortController().signal;
-    const engine = electron({ executablePath: binary });
+    const engine = electron({ executablePath: process.execPath });
     const worker = await engine.start({ app: { declared: {} }, projectRoot: root, headed: false, signal, onNotice: () => undefined });
     try {
       const errors: unknown[] = [];

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -55,10 +55,8 @@ describe('electron()', () => {
 
   it('opens handles that each launch an app of their own, on a user-data directory of their own', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'e2e-electron-worker-'));
-    const binary = path.join(root, process.platform === 'win32' ? 'electron.exe' : 'electron');
-    writeFileSync(binary, '', { mode: 0o755 });
     try {
-      const engine = electron({ executablePath: binary });
+      const engine = electron({ executablePath: process.execPath });
       const signal = new AbortController().signal;
       const worker = await engine.start({ app: { declared: {} }, projectRoot: root, headed: false, signal, onNotice: () => undefined });
       const first = await worker.open({ signal });

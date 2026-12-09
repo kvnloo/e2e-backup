@@ -73,11 +73,16 @@ export interface DesktopEngine<Platform extends string = string> extends EngineH
  */
 export function desktop(options: DesktopOptions = {}): DesktopEngine<DesktopPlatform> {
   // Off macOS and Windows the label is never used: the run stops in `prepare`.
-  return defineDesktop(resolveOptions(options), hostPlatform() ?? 'macos', loadNativeDriver);
+  return defineDesktop(resolveOptions(options), hostPlatform() ?? 'macos', loadNativeDriver, true);
 }
 
 /** `desktop()` over options already resolved and a given driver loader; tests pass a scripted one. */
-export function defineDesktop(resolved: ResolvedDesktopOptions, platform: DesktopPlatform, loadDriver: () => DesktopDriver): DesktopEngine<DesktopPlatform> {
+export function defineDesktop(
+  resolved: ResolvedDesktopOptions,
+  platform: DesktopPlatform,
+  loadDriver: () => DesktopDriver,
+  checkHost = false,
+): DesktopEngine<DesktopPlatform> {
   const physical = resolved.physicalInput;
   return defineEngine<DesktopHandle, DesktopWorkerData, DesktopPlatform, DesktopContextMembers>({
     name: 'desktop',
@@ -86,16 +91,18 @@ export function defineDesktop(resolved: ResolvedDesktopOptions, platform: Deskto
     platform,
     validate: (app, validateOptions) => validateDesktopApp(app, validateOptions, platform),
     doctor: async (doctorOptions) =>
-      hostPlatform() === undefined ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }] : await new DesktopSurface(resolved, platform, loadDriver).doctor(doctorOptions),
+      checkHost && hostPlatform() === undefined
+        ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }]
+        : await new DesktopSurface(resolved, platform, loadDriver).doctor(doctorOptions),
     prepare: async () => {
-      requireSupportedOS();
+      if (checkHost) requireSupportedOS();
       // Loaded once in the runner, so a machine without the driver fails before any test starts.
       loadDriver();
       // One worker per target: two would share one screen and one app.
       return { workers: [{}] };
     },
     start: async (startOptions) => {
-      requireSupportedOS();
+      if (checkHost) requireSupportedOS();
       const surface = new DesktopSurface(resolved, platform, loadDriver);
       try {
         await surface.start({ ...startOptions, env: process.env });
