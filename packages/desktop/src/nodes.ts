@@ -37,6 +37,8 @@ export interface RawNode {
   readonly subtree_truncated?: boolean;
   /** How many children the element has, when the read stopped at the depth limit and listed none of them. */
   readonly children_count?: number;
+  /** How many children of a long list the read left out because each lies wholly out of view, so none is drawn. */
+  readonly elided?: number;
   readonly children?: readonly RawNode[];
 }
 
@@ -86,6 +88,8 @@ export interface NodeBinding {
   readonly testId?: string;
   /** Read with `-i`, whose ids and look-alike counts a check of the same control must read the same way to compare. */
   readonly interactive: boolean;
+  /** Read with the out-of-view items of long lists listed (a locator's read), which a check of the same control must read the same way to compare. */
+  readonly offscreenItems: boolean;
   /**
    * Hidden only because a scroll area holds it out of view, which a scroll into view can undo; one in a minimized
    * window, under a hidden ancestor, or with no size stays hidden whatever scrolls.
@@ -103,6 +107,8 @@ export interface ProjectedScreen {
   /** Rects of the secure fields, in the viewport's points, for masking. Undefined when a secure field has no bounds to mask. */
   readonly secureRects: readonly Rect[] | undefined;
   readonly truncated: boolean;
+  /** A long list in the window lists only some of its items: the rest lie out of view, so the read still holds everything the window shows. */
+  readonly elided: boolean;
   /** The read was cut short by its deadline, a stall, or the node budget (`complete: false`, `truncated`), which the next read may not be; a tree cut only at its depth limit is cut the same way every time. */
   readonly cutShort: boolean;
   /** The deadline stopped the read: the caller's time ran out before the window was read whole. */
@@ -218,7 +224,7 @@ function shownText(node: RawNode): string | undefined {
 
 /** A control collapsed to no width or height draws nothing. Only a leaf: a container with no box can still hold drawn children, listed or cut off at the depth limit. */
 function collapsed(node: RawNode): boolean {
-  return node.bounds !== undefined && (node.bounds.width <= 0 || node.bounds.height <= 0) && (node.children ?? []).length === 0 && (node.children_count ?? 0) === 0;
+  return node.bounds !== undefined && (node.bounds.width <= 0 || node.bounds.height <= 0) && (node.children ?? []).length === 0 && (node.children_count ?? 0) === 0 && (node.elided ?? 0) === 0;
 }
 
 /** Whether a node, and so everything inside it, is off screen by its own account, whatever its ancestors are. */
@@ -289,7 +295,9 @@ function identityOf(node: RawNode, named = false): string {
  * of a `minimized` window is hidden: accessibility still reads its controls,
  * but nothing of it is on screen. `interactive` marks the bindings of a read
  * the driver pruned (`interactive`), whose tree, and so whose ids and look-alike
- * counts, differ from a whole read's. `onLookAlike` hears each identity a
+ * counts, differ from a whole read's; `offscreenItems` marks those of a read
+ * that listed the items of long lists out of view, which an observation leaves
+ * out. `onLookAlike` hears each identity a
  * look-alike sibling made shared, for a caller that must retire it, keyed by
  * the id the parent held before (`priorIdOf` looks it up without handing one
  * out), since a read cut short gives that parent a fresh one.
@@ -300,9 +308,10 @@ export function projectSnapshot(
   {
     minimized = false,
     interactive = false,
+    offscreenItems = false,
     onLookAlike,
     priorIdOf,
-  }: { readonly minimized?: boolean; readonly interactive?: boolean; readonly onLookAlike?: (identity: string) => void; readonly priorIdOf?: (identity: string) => string | undefined } = {},
+  }: { readonly minimized?: boolean; readonly interactive?: boolean; readonly offscreenItems?: boolean; readonly onLookAlike?: (identity: string) => void; readonly priorIdOf?: (identity: string) => string | undefined } = {},
 ): ProjectedScreen {
   const window = raw.tree.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
   const bindings = new Map<string, NodeBinding>();
@@ -377,6 +386,7 @@ export function projectSnapshot(
       stable,
       likeness,
       interactive,
+      offscreenItems,
       ...(scrolledOut ? { scrolledOut } : {}),
       ...(node.native_id === undefined || node.native_id.value === '' ? {} : { testId: node.native_id.value }),
     });
@@ -432,6 +442,7 @@ export function projectSnapshot(
       ...(node.role === 'heading' ? headingLevel(node) : {}),
       ...(Object.keys(attributes).length === 0 ? {} : { attributes }),
       ...(rect === undefined ? {} : { rect }),
+      ...(node.elided === undefined || node.elided <= 0 ? {} : { childrenOutOfView: node.elided }),
       ...(children.length === 0 ? {} : { children }),
     };
   };
@@ -445,6 +456,7 @@ export function projectSnapshot(
     viewport: { width: window.width, height: window.height },
     secureRects: unmaskable ? undefined : secureRects,
     truncated: raw.complete === false || raw.truncated === true || hasTruncatedSubtree(raw.tree),
+    elided: hasElided(raw.tree),
     cutShort: raw.complete === false || raw.truncated === true,
     timedOut: raw.timed_out === true,
     rootUnread: raw.root_unread === true,
@@ -462,11 +474,26 @@ function headingLevel(node: RawNode): { level?: number } {
   return match === null ? {} : { level: Number(match[1]) };
 }
 
-/** Whether the read listed only some of a node's children: the driver flags the node, or counts more children than it listed at the depth limit. */
+/**
+ * Whether the read listed only some of a node's children: it cut them off,
+ * or left out items of a long list that are out of view. Either way, one
+ * that looks unique may have a twin the read did not list.
+ */
 function childrenCut(node: RawNode): boolean {
+  return cutOff(node) || (node.elided ?? 0) > 0;
+}
+
+/** Whether the read cut a node's children off: the driver flags the node, or counts more children than it listed at the depth limit. */
+function cutOff(node: RawNode): boolean {
   return node.subtree_truncated === true || (node.children_count !== undefined && node.children_count > (node.children?.length ?? 0));
 }
 
+/** Whether the read cut off part of the tree, which can hold what the window shows. Items left out of view are not a cut. */
 function hasTruncatedSubtree(node: RawNode): boolean {
-  return childrenCut(node) || (node.children ?? []).some(hasTruncatedSubtree);
+  return cutOff(node) || (node.children ?? []).some(hasTruncatedSubtree);
+}
+
+/** Whether the read left out items of a long list out of view anywhere in the tree. */
+function hasElided(node: RawNode): boolean {
+  return (node.elided ?? 0) > 0 || (node.children ?? []).some(hasElided);
 }

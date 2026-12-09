@@ -160,7 +160,7 @@ export class EngineSessions {
           }
           // A start that outlived its budget or an interrupt: the lifecycle already failed, and no one else disposes it.
           if (signal.aborted) {
-            await worker.dispose({ signal: AbortSignal.timeout(this.config.cleanupTimeout) }).catch(() => undefined);
+            await worker.dispose({ signal: AbortSignal.timeout(this.config.cleanupTimeout), timeoutMs: this.config.cleanupTimeout }).catch(() => undefined);
             throw abortError(signal, cancelledError);
           }
           return worker;
@@ -220,7 +220,7 @@ export class EngineSessions {
         this.config.cleanupTimeout,
         'CLEANUP_TIMEOUT',
         NEVER_ABORTS,
-        (signal) => worker.dispose({ signal, ...(options.reuseSignal === undefined ? {} : { reuseSignal: options.reuseSignal }) }),
+        (signal) => worker.dispose({ signal, timeoutMs: this.config.cleanupTimeout, ...(options.reuseSignal === undefined ? {} : { reuseSignal: options.reuseSignal }) }),
       );
     } catch (cause) {
       this.runErrors.push({ error: serializeError(classifyError(cause), { phase: 'cleanup' }) });

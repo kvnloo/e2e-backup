@@ -504,7 +504,7 @@ export function queryAll(selector: string): Element[] {
   return found;
 }
 
-/** Resolves after the next frame renders, or at once in a hidden window, which renders none. Sent as source text: self-contained. */
+/** Resolves after the next frame renders, or at once when the document reports hidden, since it renders none then. Sent as source text: self-contained. */
 export function nextFrame(): Promise<void> {
   if (document.visibilityState === 'hidden') return Promise.resolve();
   return new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));

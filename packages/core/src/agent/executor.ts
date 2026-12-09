@@ -140,6 +140,8 @@ export interface ExecutorNode {
   readonly testId?: string;
   readonly rect?: SemanticNode['rect'];
   readonly framePath?: readonly string[];
+  /** How many children the engine left out because they lie out of view (`SemanticNode.childrenOutOfView`). */
+  readonly childrenOutOfView?: number;
   readonly children?: readonly ExecutorNode[];
 }
 

@@ -95,6 +95,24 @@ function formatBytes(bytes: number): string {
 export const toolOutputSinks = realmSlot<(output: unknown) => void>('e2e.tool-output-sink.v1');
 
 /**
+ * Hands what a tool's `toModelOutput` renders to the step's tool evidence,
+ * as it returns it: the model reads the rendering, which can spell a value
+ * the result does not.
+ */
+export function noteModelOutput<T>(context: object, output: T): T {
+  const sink = toolOutputSinks.get(context);
+  if (sink === undefined) return output;
+  const note = (settled: unknown): void => sink(modelOutputEvidence(settled));
+  if (isPromiseLike(output)) void Promise.resolve(output).then(note, () => undefined);
+  else note(output);
+  return output;
+}
+
+export function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function';
+}
+
+/**
  * What the model reads of a tool's `toModelOutput` answer: its text or
  * JSON, and the text parts of a content list. Media is left out, since no
  * typed value is matched against it and its size would cut the evidence.

@@ -40,6 +40,7 @@ import {
   type Role,
   type RoleAlias,
   type RunEvent,
+  type RunEventOf,
   type RunExitCode,
   type RunStatus,
   type Screen,
@@ -585,6 +586,14 @@ finishedRun.report.run.shard?.index satisfies number | undefined;
 finishedRun.report.run.merge?.shardDurationMs satisfies number | undefined;
 finishedRun.report.run.merge?.shards[0]?.configDigest satisfies string | undefined;
 finishedRun.report.run.merge?.shards[0]?.exitCode satisfies RunExitCode | undefined;
+finishedRun.report.run.systemLoad?.workers satisfies number | undefined;
+finishedRun.report.run.systemLoad?.peakCgroupThrottledPercent satisfies number | undefined;
+finishedRun.report.run.systemLoad?.warning satisfies string | undefined;
+finishedRun.report.run.merge?.shards[0]?.systemLoad?.warning satisfies string | undefined;
+declare const runFinished: RunEventOf<'run-finished'>;
+runFinished.systemLoad satisfies Report['run']['systemLoad'];
+// @ts-expect-error a load reading is a number, never a label
+'high' satisfies NonNullable<Report['run']['systemLoad']>['peakCpuPercent'];
 // @ts-expect-error the shard marker is set or absent, never false
 ({ cause: 'filtered', reason: 'outside the shard', otherShard: false }) satisfies NonNullable<Report['run']['results'][number]['skip']>;
 // @ts-expect-error the run status is a closed union

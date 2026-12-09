@@ -293,10 +293,9 @@ flow. Full reference: docs/debugging.mdx.
    `e2e/agent`, on the agent or for one step:
    `agent.act(goal, { tools: { seedCart } })`. Keep secret values out of a
    tool's definition: only its description and the `description`, `title`
-   and `$comment` texts of a plain-data input schema are masked, and under
-   the ACP executor only the tool's own description. To call a configured
-   service, make an agent's entry a function `({ services }) => defineTool(...)`
-   in `defineConfig`. In a separate file, type the parameter with
+   and `$comment` texts of a plain-data input schema are masked. To call a
+   configured service, make an agent's entry a function
+   `({ services }) => defineTool(...)` in `defineConfig`. In a separate file, type the parameter with
    `ServiceValues<...>` from `e2e`.
 5. **The model.** `providerOptions` for reasoning effort, or another model
    for one persona.

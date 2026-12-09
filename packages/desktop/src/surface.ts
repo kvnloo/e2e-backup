@@ -41,7 +41,7 @@ import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './laun
 import { desktopApp, launchArgumentList, type DesktopApp } from './app.ts';
 import type { WindowsRead } from './launch-report.ts';
 import { QUIT, windowReadable } from './launch-wait.ts';
-import { ancestors, bounded, holds, pressable, sameNode, sameRects } from './node-checks.ts';
+import { ancestors, bounded, holds, pressable, sameNode, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
 import { ROOT_ID, projectSnapshot, type NodeBinding, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
 import { cropTo, describeCapture, encodePng, windowImage } from './png.ts';
@@ -523,9 +523,12 @@ export class DesktopSurface {
    * retired: a control that went, or now has a look-alike sibling, never
    * passes its id on to another. A snapshot cut short retires only the
    * identities it saw a look-alike take. Another window's identities stay, so
-   * its controls keep their ids when it is read again.
+   * its controls keep their ids when it is read again. A snapshot that left
+   * out items of a long list out of view retires as a complete one does: it
+   * cannot tell an item that went from one out of view, and an item's id
+   * kept for a later read could pass on to a new item named the same.
    */
-  private projectWindow(raw: RawSnapshot, minimized: boolean, interactive: boolean): ProjectedScreen {
+  private projectWindow(raw: RawSnapshot, minimized: boolean, interactive: boolean, offscreenItems: boolean): ProjectedScreen {
     // An interactive read prunes the tree, a whole one does not: each keeps its own identities, so one never retires the other's ids.
     const scope = `${raw.window?.id ?? ''}|${interactive ? 'i' : 'w'}|`;
     const used = new Set<string>();
@@ -538,7 +541,7 @@ export class DesktopSurface {
         used.add(scoped);
         return this.idFor(scoped);
       },
-      { minimized, interactive, onLookAlike: (identity) => shared.add(`${scope}${identity}`), priorIdOf: (identity) => this.ids.get(`${scope}${identity}`) },
+      { minimized, interactive, offscreenItems, onLookAlike: (identity) => shared.add(`${scope}${identity}`), priorIdOf: (identity) => this.ids.get(`${scope}${identity}`) },
     );
     // A read that ran out of time saw only part of the window: what it did not reach may still be there, so only an identity it saw a twin take retires.
     const partial = raw.complete === false || raw.truncated === true;
@@ -558,7 +561,12 @@ export class DesktopSurface {
    * of its own, and hands out no ids, so the ids of the screen the harness
    * holds stay as they are. `whole` reads every node too, with ids, for a
    * locator: a label left out of an interactive read would match nothing,
-   * and a negative assertion on it pass. Undefined, an empty screen, before
+   * and a negative assertion on it pass. Only a locator's read lists the items
+   * of a long list that are out of view (`offscreenItems`, which defaults to
+   * `whole`), after the rest of the window: an observation leaves them out, so
+   * what the window shows (its toolbar, column headers, search field, and the
+   * rows on screen) fits the node budget however long the list is.
+   * Undefined, an empty screen, before
    * `app.open()` and while the running app has no window; a copy of the app
    * the engine did not launch is never read. A read that fails is no empty
    * screen, which would let a negative assertion pass: an app that quit is
@@ -566,8 +574,8 @@ export class DesktopSurface {
    * which could be read are a retryable `NODE_STALE`, so a locator reads
    * again until its deadline.
    */
-  private async capture(operation: EngineCall, windowId?: string, forMask = false, whole = false): Promise<ProjectedScreen | undefined> {
-    return this.readable(await this.readWindows(operation, windowId, forMask, whole));
+  private async capture(operation: EngineCall, windowId?: string, forMask = false, whole = false, offscreenItems = whole): Promise<ProjectedScreen | undefined> {
+    return this.readable(await this.readWindows(operation, windowId, forMask, whole, offscreenItems));
   }
 
   /** The screen of a read, as `capture` answers; throws the retryable `NODE_STALE` of a read that found windows and could read none. */
@@ -584,7 +592,7 @@ export class DesktopSurface {
   }
 
   /** One read for `capture`: the app's windows, the first of those asked for that accessibility can read, and `where` the read went. */
-  private async readWindows(operation: EngineCall, windowId?: string, forMask = false, whole = false): Promise<WindowsRead & { readonly where: CallWindow }> {
+  private async readWindows(operation: EngineCall, windowId?: string, forMask = false, whole = false, offscreenItems = whole): Promise<WindowsRead & { readonly where: CallWindow }> {
     const windows = await this.ownWindows(operation, 'appMustRun');
     const where: CallWindow = windowId === undefined ? this.named(operation, windows) : { kind: 'window', id: windowId };
     // The first window while the app has none is whichever opens next: no window the test made active stands in for it.
@@ -601,13 +609,15 @@ export class DesktopSurface {
     for (const window of candidates) {
       if (pid === undefined || window.accessible === false) continue;
       const interactive = this.options.interactiveOnly && !forMask && !whole;
+      // A mask needs only what is drawn, and an item out of view is not.
+      const offscreen = offscreenItems && !forMask;
       try {
         const raw = await this.read(
-          (driver, timeoutMs) => driver.snapshot({ pid, windowId: window.id, maxDepth: this.options.maxDepth, interactive, timeoutMs }),
+          (driver, timeoutMs) => driver.snapshot({ pid, windowId: window.id, maxDepth: this.options.maxDepth, interactive, offscreenItems: offscreen, timeoutMs }),
           { label: 'snapshot', input: false, signal: operation.signal, timeoutMs: operation.timeoutMs },
         );
         if (!forMask) {
-          const projected = this.projectWindow(raw, window.minimized === true, interactive);
+          const projected = this.projectWindow(raw, window.minimized === true, interactive, offscreen);
           const sheet = sheetKey(window);
           return { ...read, failures, screen: sheet === undefined ? projected : { ...projected, sheet } };
         }
@@ -748,6 +758,14 @@ export class DesktopSurface {
       );
     }
     const matches = resolveExpression(expression, [screen.root]);
+    // A read that left out items of a long list out of view holds everything the window shows, but an item left out is one more hidden node: only an expression that never matches one is answered from it. Any other reads again.
+    if (screen.elided && !wholeInReadWithItemsOutOfView(expression, screen.root)) {
+      throw new EngineError(
+        'NODE_STALE',
+        `the window holds a list too long to read whole (more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads), and the locator can match items of it out of view, so its matches cannot be counted; find the item with getByRole, narrow the list with the app's search field, a filter, or a sort, or scroll it into view`,
+        { retryable: true },
+      );
+    }
     this.points.taken(read.where, pointIn(screen));
     this.remember(matches.flatMap((match) => screen.bindings.get(match.ref.id) ?? []));
     return matches;
@@ -1026,7 +1044,7 @@ export class DesktopSurface {
     if (binding.states?.hidden === true) throw notActionable(`node ${binding.id} is not on screen; scroll it into view first`);
     // With no ref, the driver cannot check the node is still there: the pointer goes where a fresh read of its window finds it now, or nowhere.
     // The box it was read with could hold what replaced it, and a node with a stable id may have moved.
-    const now = await this.capture(operation, binding.windowId, false, !binding.interactive);
+    const now = await this.capture(operation, binding.windowId, false, !binding.interactive, binding.offscreenItems);
     if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`);
     // A read stopped at the depth limit left out what is below some nodes: a control at the center may be one of them.
     if (kind === 'doubleTap' && now?.truncated === true) {

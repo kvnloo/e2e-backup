@@ -195,7 +195,9 @@ The `tools` of an `act` call (available from `e2e` 0.27.0) follow the same
 rule: they arrive as `ctx.step.tools` only when the executor declares
 `tools: true`. Offer them
 to your model with `createProjectTools(ctx, ctx.step.tools ?? {})`, which
-runs them under the step's accounting.
+runs them under the step's accounting. When a returned tool has a
+`toModelOutput`, call it to render the result your model reads: e2e keeps
+what it renders as evidence, so a value typed from it is never replayed.
 
 `waitFor` and `extract` use the built-in judgments, on the agent's `judge`
 or `model`. With neither configured, they reach the executor's optional

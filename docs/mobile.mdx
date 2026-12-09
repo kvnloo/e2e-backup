@@ -112,28 +112,30 @@ await device.openApp('com.example.app', { relaunch: true, permissions: { camera:
 
 ### Run the app in another language
 
-On iOS, launch arguments set the app's language and region for that launch.
-The device keeps its own language. Add one target per language:
+`device.setLocale` sets the device's language and region on an iOS
+simulator or an Android device, and e2e puts the old one back when the test
+ends. Call it before `app.open()`, since an iOS app reads the locale when it
+launches. Available from `@e2e-dev/mobile` 0.14.0.
 
 ```ts
-{
-  name: 'ios-fr',
-  engine: mobile({ platform: 'ios' }),
-  app: {
-    bundleId: 'com.example.app',
-    launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' },
-  },
-}
+test('opens Settings in French', async ({ app, screen, context: { device } }) => {
+  await device.setLocale('fr-FR');
+  await app.open();
+  await expect(screen.getByText('Réglages')).toBeVisible();
+});
 ```
 
-- As a list, the same launch is
-  `['-AppleLanguages', '(fr)', '-AppleLocale', 'fr_FR']`.
-- The app must ship the language. If it doesn't, iOS shows its development
+- The whole device changes, so every app on it shows the new language. See
+  [`setLocale`](/reference/mobile#setlocale) for the accepted tags and the
+  restore.
+- The app must ship the language. If it doesn't, it shows its development
   language.
-- Android has no launch argument for the language. `AppleLanguages` or
-  `AppleLocale` in an object on an Android target fails at config load. On
-  a hosted device, set `language` and `locale` on `browserstack()` or
-  `testmu()`. On a local device, set the device's language before the run.
+- On iOS, launch arguments set the language for one app's launch and leave
+  the device alone: `app.launchArguments: { AppleLanguages: ['fr'],
+  AppleLocale: 'fr_FR' }`. Android has no such argument, and `AppleLanguages`
+  or `AppleLocale` on an Android target fails at config load.
+- On a hosted device, set `language` and `locale` on `browserstack()` or
+  `testmu()`.
 
 ### Expo development builds
 
@@ -601,8 +603,8 @@ with agent-device's message.
 
 - On an iPhone, every device setting is simulator-only: `app.permissions`,
   `device.setPermission`, `app.clearState()`, `device.setLocation`,
-  `device.clearLocation`, `device.setAppearance`, the biometric methods, and
-  `device.clearKeychain`. So are `device.clipboard`, `device.setClipboard`,
+  `device.clearLocation`, `device.setAppearance`, `device.setLocale`, the
+  biometric methods, and `device.clearKeychain`. So are `device.clipboard`, `device.setClipboard`,
   `device.fold`, `device.lock`, and `device.unlock`.
 - For a fresh start on an iPhone, reinstall with
   `device.installApp(path, { reinstall: true })`. Set `app.bundleId` or the

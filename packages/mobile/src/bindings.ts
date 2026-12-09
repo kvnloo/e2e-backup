@@ -96,6 +96,8 @@ export interface PoolFinishInfo {
   readonly targetName: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly signal: AbortSignal;
+  /** The cleanup budget left when the release starts, in milliseconds, when the dispose was given one. */
+  readonly timeoutMs?: number | undefined;
   readonly log: (line: string) => void;
 }
 

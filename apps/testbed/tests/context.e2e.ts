@@ -64,3 +64,32 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     await expect(popup.getByRole('textbox', 'Note')).toHaveValue('by key');
   });
 });
+
+const OTHER_TAB = content(`<title>Other</title>
+<section data-testid="box"><span>Other</span><button onclick="this.textContent = 'Tapped'">Act</button></section>`);
+
+const FIRST_TAB = content(`<title>Main</title>
+<button onclick="window.open('${OTHER_TAB}')">Open</button>
+<section data-testid="box"><span>Main</span><button onclick="this.textContent = 'Tapped'">Act</button></section>`);
+
+test.describe('a locator built on a screen\'s locator', { platforms: ['web'] }, () => {
+  test('reads and acts on the screen its part came from, while another tab is active', async ({ app, screen, context }) => {
+    await app.open(FIRST_TAB);
+    const other = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap());
+    await other.activate();
+    await expect(context.browser).toHaveTitle('Other');
+
+    const first = screen.getByTestId('box');
+    // The other tab is active, but a selector within `screen`'s locator keeps the first tab, as `within.locator(selector)` would.
+    await expect(screen.locator('span', { within: first })).toHaveText('Main');
+    await screen.locator('button', { within: first }).tap();
+    await expect(screen.getByRole('button', 'Tapped')).toHaveCount(1);
+    await expect(other.getByRole('button', 'Act')).toHaveCount(1);
+    // A held screen's selector reads that screen, and refuses a part from another one.
+    await expect(other.locator('span', { within: other.getByTestId('box') })).toHaveText('Other');
+    expect(() => other.locator('span', { within: first })).toThrow(expect.objectContaining({ code: 'INVALID_LOCATOR' }));
+    // `filter({ has })` and `or` keep the screen their parts name.
+    await expect(screen.locator('section').filter({ has: screen.getByText('Main') })).toHaveCount(1);
+    await expect(screen.locator('h1').or(first.getByText('Main'))).toHaveText('Main');
+  });
+});

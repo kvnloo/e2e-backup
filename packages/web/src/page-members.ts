@@ -152,11 +152,7 @@ export function screenMembers(surface: PlaywrightSurface, screen: Screen, step: 
     locator(selector: string, options?: { within?: Locator }) {
       const valid = requireSelector('screen.locator', selector);
       rejectUnknownOptions('screen.locator', options, ['within'], 'INVALID_LOCATOR');
-      const within = options?.within;
-      if (within === undefined) return customLocator(screen, selectorNode(valid));
-      // `customLocator` takes a locator e2e made as well as a screen, and runs the selector from each element it matches.
-      const scope: object = within;
-      return customLocator(scope as Screen, selectorNode(valid));
+      return customLocator(screen, selectorNode(valid), { within: options?.within, api: 'screen.locator({ within })' });
     },
     frameLocator: (selector) => frameScreen(screen, [requireSelector('screen.frameLocator', selector)]),
   };

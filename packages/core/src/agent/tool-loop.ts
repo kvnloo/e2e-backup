@@ -15,7 +15,7 @@ import { executorRedactors, redactToolResult } from './redaction.ts';
 import { GRAMMAR_TOOL_NAMES } from './action-names.ts';
 import { redactStepText } from './provider-keys.ts';
 import { maskToolDescriptions } from './tool-definitions.ts';
-import { modelOutputEvidence, toolOutputSinks } from './tool-output.ts';
+import { isPromiseLike, noteModelOutput, toolOutputSinks } from './tool-output.ts';
 import { processSecrets, redactProviderKeys } from '../run/secrecy.ts';
 import type { StepTurn } from '../run/steps.ts';
 import type { AssistantModelMessage, ModelMessage, StepResult, Tool, ToolCallPart, ToolExecutionOptions, ToolSet } from 'ai';
@@ -488,13 +488,7 @@ class LoopRun {
         ...(convert === undefined || GRAMMAR_TOOL_NAMES.has(name)
           ? {}
           : {
-              toModelOutput: (options: Parameters<typeof convert>[0]) => {
-                const output: unknown = convert(options);
-                const note = (settled: unknown): void => this.noteToolOutput(modelOutputEvidence(settled));
-                if (isPromiseLike(output)) void Promise.resolve(output).then(note, () => undefined);
-                else note(output);
-                return output;
-              },
+              toModelOutput: (options: Parameters<typeof convert>[0]) => noteModelOutput(this.context, convert(options)),
             }),
         execute: (input: never, options: ToolExecutionOptions<unknown>) => {
           if (this.callsBefore(options.toolCallId).some((call) => call.toolName === 'complete_step')) {
@@ -1039,10 +1033,6 @@ function reportedOutcome(turn: LoopTurn): string {
 
 /** Why a verdict is refused after an action whose screen did not change though it should have. */
 const NO_EFFECT = 'had no visible effect';
-
-function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return typeof value === 'object' && value !== null && typeof (value as { then?: unknown }).then === 'function';
-}
 
 function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
   return typeof value === 'object' && value !== null && Symbol.asyncIterator in value;

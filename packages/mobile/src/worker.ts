@@ -209,7 +209,7 @@ export class MobileWorkerScope implements EngineWorker<MobileHandle> {
     this.extra.clear();
     for (const surface of [this.primary, ...extra]) this.runtime.open.delete(surface);
     await Promise.all([
-      ...extra.map((surface) => surface.dispose({ signal: options.signal }).catch(() => undefined)),
+      ...extra.map((surface) => surface.dispose({ signal: options.signal, ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }) }).catch(() => undefined)),
       this.primary.dispose(options),
     ]);
   }

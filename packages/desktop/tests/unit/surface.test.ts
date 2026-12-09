@@ -806,6 +806,37 @@ describe('DesktopSurface: reading', () => {
     await expect(surface.locate(testId('username'), operation())).resolves.toHaveLength(1);
   });
 
+  it('lists the items of a long list out of view only for a locator, and answers from a read that left some out only what never matches one', async () => {
+    const window = { name: 'Processes', bounds: { x: 0, y: 0, width: 300, height: 300 } };
+    const row = (name: string, ref: string, y: number) => ({ role: 'row', name, ref_id: ref, bounds: { x: 0, y, width: 300, height: 20 }, ...(y > 300 ? { states: ['offscreen'] } : {}) });
+    const sort = { role: 'button', name: '% CPU', ref_id: '@s:e3', bounds: { x: 0, y: 0, width: 60, height: 10 } };
+    const read = screen('w-mine', { ...window, children: [{ role: 'table', ref_id: '@s:e1', elided: 1_000, children: [row('Finder', '@s:e2', 10), row('Dock', '@s:e4', 900)] }, sort] });
+    const { surface, fake } = await launched({ snapshot: [read] }, { observe: false });
+    const observed = await surface.observe(operation(), undefined);
+    expect(observed).not.toHaveProperty('truncated');
+    expect(observed.root.children?.[0]).toMatchObject({ role: 'table', childrenOutOfView: 1_000 });
+    const role = (value: string, name?: string) =>
+      ({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value, exact: true }, ...(name === undefined ? {} : { name: { kind: 'string', value: name, exact: true } as const }) } }) as const;
+    const text = (value: string) => ({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact: true } } }) as const;
+    // A role query never matches a node out of view, as on the web, so the items left out change none of its answers: none for a row out of view too.
+    await expect(surface.locate(role('button', '% CPU'), operation())).resolves.toHaveLength(1);
+    await expect(surface.locate(role('row'), operation())).resolves.toHaveLength(1);
+    await expect(surface.locate(role('row', 'Safari'), operation())).resolves.toHaveLength(0);
+    await expect(surface.locate({ kind: 'filter', source: role('row'), hasText: { kind: 'string', value: 'Finder', exact: false } }, operation())).resolves.toHaveLength(1);
+    await expect(surface.locate({ ...role('row'), scope: role('table') }, operation())).resolves.toHaveLength(1);
+    // A text query matches hidden nodes, so an item left out could be one more match, even beside one on screen; so could a filter on what the table holds,
+    // and the first match of a text scope could be an item left out, whose rows a role query would then not reach.
+    const table = { kind: 'filter', source: role('table'), hasText: { kind: 'string', value: 'Safari', exact: false } } as const;
+    const scoped = { ...role('row'), scope: { kind: 'index', source: text('Finder'), index: 'first' } } as const;
+    for (const expression of [text('Finder'), text('Dock'), table, scoped]) {
+      await expect(surface.locate(expression, operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/too long to read whole/) });
+    }
+    const offscreen = fake.of('snapshot').map((call) => (call.args[0] as { offscreenItems: boolean }).offscreenItems);
+    // Opening the app and observing read as the agent sees the window; each of the nine locates lists the items out of view.
+    expect(offscreen.slice(0, -9).every((listed) => !listed)).toBe(true);
+    expect(offscreen.slice(-9)).toEqual(Array.from({ length: 9 }, () => true));
+  });
+
   it('answers a window read the deadline stopped as the timeout it is, so a wait ends on its last whole read', async () => {
     const partial = snapshotAnswer('macos/appkit-form') as { ok: true; data: Record<string, unknown> };
     const stopped = { ...partial, data: { ...partial.data, complete: false, timed_out: true } };
@@ -899,6 +930,27 @@ describe('DesktopSurface: reading', () => {
     await surface.observe(operation(), undefined);
     const final = await surface.observe(operation(), undefined);
     expect(idOf(final.root, 'To')).toBe(idOf(first.root, 'To'));
+    expect(idOf(final.root, 'Send')).not.toBe(idOf(first.root, 'Send'));
+  });
+
+  it('retires the ids a read that left items of a long list out did not see, inside the list and out', async () => {
+    const row = (name: string, ref: string) => ({ role: 'row', name, ref_id: ref, bounds: { x: 0, y: 10, width: 300, height: 20 } });
+    const send = { role: 'button', name: 'Send', ref_id: '@s:e9', bounds: { x: 10, y: 250, width: 60, height: 20 } };
+    const table = (elided: number, ...rows: readonly unknown[]) => ({ role: 'table', ref_id: '@s:e1', ...(elided > 0 ? { elided } : {}), children: rows });
+    const read = (nodes: readonly unknown[]) => screen('w-mine', { name: 'Processes', bounds: { x: 0, y: 0, width: 300, height: 300 }, children: nodes });
+    const whole = read([table(0, row('Finder', '@s:e2'), row('Dock', '@s:e3')), send]);
+    const { surface } = await launched({ snapshot: [whole, whole, read([table(1, row('Finder', '@s:e2'))]), whole] }, { observe: false });
+    const rowId = (root: SemanticNode, name: string) => root.children?.[0]?.children?.find((node) => node.name === name)?.ref.id;
+    const idOf = (root: SemanticNode, name: string) => root.children?.find((node) => node.name === name)?.ref.id;
+    const first = await surface.observe(operation(), undefined);
+    // The rows of a list that left items out may have a twin it did not list, so none takes an id; nor do they keep their earlier ones, which a row that went
+    // could otherwise pass on to a new row named the same.
+    const middle = await surface.observe(operation(), undefined);
+    expect(middle.root.children?.[0]).toMatchObject({ childrenOutOfView: 1 });
+    const final = await surface.observe(operation(), undefined);
+    expect(rowId(final.root, 'Finder')).not.toBe(rowId(first.root, 'Finder'));
+    expect(rowId(final.root, 'Dock')).not.toBe(rowId(first.root, 'Dock'));
+    // The button went while the list left items out, a read whole for everything else: it never passes its id on.
     expect(idOf(final.root, 'Send')).not.toBe(idOf(first.root, 'Send'));
   });
 });
@@ -1848,6 +1900,16 @@ describe('DesktopSurface: pixels', () => {
     expect(observed.pixels).toBeUndefined();
     // Withheld pixels still report the regions masked, none, so the harness reads unproven masking, not a missing screenshot.
     expect(observed.maskedRegionCount).toBe(0);
+  });
+
+  it('captures a window whose long list left out items out of view, which draw nothing, and reads none of them for the mask', async () => {
+    const shot = form();
+    const elided = { ...shot, data: { ...shot.data, tree: { ...shot.data.tree, elided: 1_000 } } };
+    const { surface, fake } = await launched({ snapshot: [elided], screenshot: [capture(shot)] }, { observe: false, options: { snapshot: 'interactive' } });
+    const observed = await surface.observe(operation(), { pixels: true });
+    expect(observed.pixels).toBeDefined();
+    expect(observed.maskedRegionCount).toBe(1);
+    expect(fake.of('snapshot').every((call) => (call.args[0] as { offscreenItems: boolean }).offscreenItems === false)).toBe(true);
   });
 
   it('tries a window with no secure field again when its read ran out of time, and refuses one deeper than maxDepth', async () => {

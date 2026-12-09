@@ -103,6 +103,20 @@ export interface Device {
   clearLocation(): Promise<void>;
   /** Sets the system appearance. */
   setAppearance(mode: 'light' | 'dark'): Promise<void>;
+  /**
+   * Sets the device's language and region from a BCP 47 tag of a language,
+   * an optional script, and an optional region (`'fr-FR'`, `'ja'`,
+   * `'zh-Hans-CN'`); any other value is `INVALID_ARGUMENT` before any device
+   * command. It changes the whole device, every app on it: an iOS
+   * simulator's `AppleLanguages` and `AppleLocale`, an Android 8.0 or newer
+   * device's system locale list. An iOS app reads its locale at launch, so
+   * call it before `app.open()`, or relaunch; Android applies it to running
+   * apps at once. When the attempt ends (a serial group's whole attempt),
+   * the engine puts back the locale the device had before its first
+   * `setLocale`. A physical iPhone, and any device agent-device cannot
+   * change the locale of, is `UNSUPPORTED_CAPABILITY`.
+   */
+  setLocale(locale: string): Promise<void>;
   /** Rotates the device. */
   setOrientation(orientation: DeviceOrientation): Promise<void>;
   /** Reads the screen size in the coordinate space of screen taps. */
@@ -411,6 +425,10 @@ export function createDevice(handle: MobileHandle, step: EngineStepFactory, scre
     setAppearance: resource('setAppearance', async (call, mode: 'light' | 'dark') => {
       await setting(call, 'device.setAppearance', (client) => client.settings.update({ ...handle.surface.selection(), setting: 'appearance', state: mode }));
     }, (mode) => mode),
+    // A JavaScript caller can pass anything; the label must still be text, so the step records the refusal.
+    setLocale: resource('setLocale', async (call, locale: string) => {
+      await handle.surface.setLocale(locale, call.signal);
+    }, (locale) => (typeof locale === 'string' ? locale : typeof locale)),
     setOrientation: resource('setOrientation', async (call, orientation: DeviceOrientation) => {
       await handle.surface.screenCommand('device.setOrientation', (client) => client.command.orientation({ ...handle.surface.selection(), orientation }), call.signal);
     }, (orientation) => orientation),

@@ -17,7 +17,7 @@ import {
   type Expectable,
   type Screen,
 } from '@e2e-dev/core/engine';
-import { typeKeys } from './actions.ts';
+import { sendWheel, typeKeys } from './actions.ts';
 import { hasKey, type MouseButton } from './cdp/input.ts';
 import type { DialogHandler } from './dialogs.ts';
 import { unsupported } from './errors.ts';
@@ -166,7 +166,7 @@ function createElectron(surface: ElectronSurface, step: EngineStepFactory, focus
       }),
       wheel: step({ name: 'electron.mouse.wheel' }, async (call, deltaX: number, deltaY: number) => {
         numbers('wheel(deltaX, deltaY)', deltaX, deltaY);
-        await surface.input('mouse.wheel', (window, budget) => budget.send(() => window.page.mouse.wheel(deltaX, deltaY)), call);
+        await surface.input('mouse.wheel', (window, budget) => sendWheel(budget, window, deltaX, deltaY), call);
       }),
     },
     evaluate: <R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg?: A): Promise<R> => evaluate(fn as (electron: ElectronMainModule, arg: unknown) => unknown, arg) as Promise<R>,

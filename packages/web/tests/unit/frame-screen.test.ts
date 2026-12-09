@@ -14,9 +14,9 @@ import { screenMembers } from '../../src/page-members.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { testStep } from '../helpers/harness.ts';
 
-/** A core screen with the web members on it; building a locator reaches neither the engine nor the page. */
+/** A core screen with the web members on it, over its own engine session; building a locator reaches neither the engine nor the page. */
 function webScreen() {
-  const screen = createScreen({} as ScreenContext);
+  const screen = createScreen({ engine: { session: {}, screen: undefined } } as unknown as ScreenContext);
   const members = screenMembers({} as PlaywrightSurface, screen, testStep(), () => 'http://app.test/');
   return { screen, members };
 }
@@ -75,6 +75,11 @@ describe('frame screen', () => {
   it('refuses a within that is no locator e2e made', () => {
     const { members } = webScreen();
     expect(() => members.locator('td', { within: { tap: () => undefined } as never })).toThrowError(expect.objectContaining({ code: 'INVALID_LOCATOR' }));
+    // A locator of another session would act through that session's engine.
+    const foreign = webScreen().members.locator('tr');
+    expect(() => members.locator('td', { within: foreign })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_LOCATOR', message: expect.stringContaining('screen.locator({ within }) requires a locator made by this screen') }),
+    );
   });
 
   it("refuses a frame's locator() any options, rather than drop a within", () => {

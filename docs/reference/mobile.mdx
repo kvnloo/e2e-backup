@@ -432,6 +432,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, screen, context
 | [`setLocation`](#setlocation) | `Promise<void>` |
 | [`clearLocation`](#clearlocation) | `Promise<void>` |
 | [`setAppearance`](#setappearance) | `Promise<void>` |
+| [`setLocale`](#setlocale) | `Promise<void>` |
 | [`setOrientation`](#setorientation) | `Promise<void>` |
 | [`fold`](#fold) | `Promise<void>` |
 | [`setBiometrics`](#setbiometrics) | `Promise<void>` |
@@ -621,6 +622,48 @@ setAppearance(mode: 'light' | 'dark'): Promise<void>;
 ```ts
 await device.setAppearance('dark');
 ```
+
+#### `setLocale`
+
+Available from `@e2e-dev/mobile` 0.14.0.
+
+```ts
+setLocale(locale: string): Promise<void>;
+```
+
+```ts
+await device.setLocale('fr-FR');
+await app.open();
+```
+
+- It sets the language and region of the whole device, so every app on it
+  changes. On an iOS simulator it sets `AppleLanguages` and `AppleLocale`.
+  On Android 8.0 or newer it sets the system locale list.
+- The locale is a BCP 47 tag of a language, an optional script, and an
+  optional region: `'fr-FR'`, `'ja'`, `'zh-Hans-CN'`. e2e writes it in
+  canonical case, so `'fr-fr'` is `'fr-FR'`.
+- An iOS app reads the locale when it launches, so call `setLocale` before
+  `app.open()`, or open the app again with `relaunch: true`. Android
+  applies it to running apps at once.
+- When the test ends, e2e puts back the locale the device had before the
+  test's first `setLocale`, or resets it when there was none. The members
+  of a serial group share one attempt, so there it's put back when the
+  group ends.
+- The restore puts back one locale. On iOS it's the old region setting
+  (`AppleLocale`), which also becomes the only language, so `AppleLanguages
+  ['en-GB']` with `AppleLocale` `en_US` comes back as `en-US`. On Android
+  it's the first locale of the system list.
+- A restore that fails is a cleanup failure of the test. e2e tries it again
+  before the next test on that device starts, and that test fails to start
+  if it fails again. When the worker stops instead, e2e tries once more,
+  and a failure there is a run error.
+- An app shows only the languages it ships. For any other locale it falls
+  back to its development language.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | A value that is not a language, script, and region tag, such as `'en_US'` or a tag with a variant or extension. Fails before any device command. |
+| `UNSUPPORTED_CAPABILITY` | A physical iPhone or iPad, Android older than 8.0, or a device a provider drives through a backend that can't change the locale. |
 
 #### `setOrientation`
 

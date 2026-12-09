@@ -204,6 +204,15 @@ describe('prepareObservation', () => {
     expect(prepared.text).not.toContain('should-not-appear');
   });
 
+  it('counts the children a node left out of view on its line, and hands the count to an executor', () => {
+    const rows = [node('n3', { role: 'row', name: 'Finder' }), node('n4', { role: 'row', name: 'Dock' })];
+    const tree = node('n1', { children: [node('n2', { role: 'table', childrenOutOfView: 1_125, states: { focused: true }, children: rows })] });
+    const prepared = prepareObservation(observation(tree), { redact: NO_REDACT, redactCut: NO_REDACT, maxBytes: 4_096 });
+    expect(prepared.text).toContain('#n2 table (1125 more out of view) [focused]');
+    expect(prepared.text).not.toContain('#n3 row "Finder" (');
+    expect(projectTree(redactNode(tree, { redact: NO_REDACT, redactCut: NO_REDACT })).children?.[0]?.childrenOutOfView).toBe(1_125);
+  });
+
   it('replaces every exact registered secret value with its stable name', () => {
     const tree = node('n1', {
       children: [

@@ -55,7 +55,7 @@ export { Deadline, pollCondition, ReadWindow, sleep, stepTimeout, withTimeout, w
 export { readPngSize } from './png.ts';
 export { isRefusedLinkScheme, resolveNavigationUrl, sameSite, siteOf, urlMatches } from '../internal/urls.ts';
 export { obj, type WithoutUndefined } from '../internal/objects.ts';
-export { customLocator, expectable, scopeScreen } from './extend.ts';
+export { customLocator, expectable, scopeScreen, type CustomLocatorOptions } from './extend.ts';
 import type { AgentTool, JsonValue, Screen, Secret } from '../types.ts';
 import type {
   CustomLocatorExpression,
@@ -380,6 +380,12 @@ export interface EngineDoctorCheck {
 export interface EngineDisposeOptions {
   /** Aborts on cleanup timeout or a second Ctrl+C. */
   readonly signal: AbortSignal;
+  /**
+   * The cleanup budget left when the dispose starts, in milliseconds: when
+   * `signal` aborts at the latest, short of a second Ctrl+C. Core always
+   * gives it; a caller with no budget of its own may leave it out.
+   */
+  readonly timeoutMs?: number;
   /**
    * Given when a worker is recycled for a replacement that takes over the
    * same `WorkerData` (a leased cloud device). While it is live, close local

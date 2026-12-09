@@ -2292,9 +2292,15 @@ export interface ProjectConfig<Services = Readonly<Record<string, unknown>>> {
   launchTimeout?: number;
   /** Budget of every engine operation in milliseconds; default 30000. */
   actionTimeout?: number;
-  /** The older spelling of `expect.timeout`. Setting both is `INVALID_CONFIG`. */
+  /**
+   * The older spelling of `expect.timeout`. Setting both is `INVALID_CONFIG`.
+   * @deprecated Use `expect.timeout`.
+   */
   assertionTimeout?: number;
-  /** The older spelling of `expect.toPass`. Setting both is `INVALID_CONFIG`. */
+  /**
+   * The older spelling of `expect.toPass`. Setting both is `INVALID_CONFIG`.
+   * @deprecated Use `expect.toPass`.
+   */
   toPass?: PassOptions;
   /** Defaults of the `expect` matchers. */
   expect?: ExpectConfig;

@@ -257,11 +257,12 @@ export class PreparedEngines {
       this.prepared.splice(0).map(async ({ target, dispose }) => {
         const label = `releasing what engine ${target.engine.name} prepared for target "${target.name}"`;
         try {
+          const timeoutMs = deadline.remaining();
           await withScopedBudget(
-            deadline.remaining(),
+            timeoutMs,
             NEVER_ABORTS,
             () => new InfrastructureError('CLEANUP_TIMEOUT', `${label} timed out`),
-            (signal) => dispose({ signal }),
+            (signal) => dispose({ signal, timeoutMs }),
           );
         } catch (cause) {
           scope.onFailure(translateProvisioningError(cause, ` while ${label}`));

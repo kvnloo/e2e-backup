@@ -246,6 +246,7 @@ export function mergeShardReports(shards: readonly ShardInput[], ci?: CiInfo): M
       ...(run.ci === undefined ? {} : { ci: run.ci }),
       ...(run.changes === undefined ? {} : { changes: run.changes }),
       ...(run.filters === undefined ? {} : { filters: run.filters }),
+      ...(run.systemLoad === undefined ? {} : { systemLoad: run.systemLoad }),
     })),
   };
   return {

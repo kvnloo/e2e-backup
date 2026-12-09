@@ -7,6 +7,7 @@
 
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppError } from 'agent-device';
 import { ConfigurationError, type EngineCall, type EnginePrepareResult } from '@e2e-dev/core/engine';
 import type { MobileWorkerData } from '../../src/bindings.ts';
 import type { DeviceLease, DeviceProvider, DeviceReleaseContext, DeviceRequest } from '../../src/provider.ts';
@@ -52,7 +53,7 @@ function prepare(h: Harness, slots: number, log: (line: string) => void = () => 
 
 /** Disposes what `prepare` provisioned: closes the sessions it warmed and releases its leases. */
 function release(prepared: EnginePrepareResult<MobileWorkerData>): Promise<void> {
-  return prepared.dispose!({ signal: new AbortController().signal });
+  return prepared.dispose!({ signal: new AbortController().signal, timeoutMs: 5_000 });
 }
 
 /** The worker data `prepare` handed slot `slot`. */
@@ -233,7 +234,34 @@ describe('device provider', () => {
     expect(cloud.released).toEqual([
       { id: 'lease-0', device: 'sim-0', daemon: { baseUrl: 'https://0.example', authToken: 'token-0' } },
     ]);
-    expect(cloud.releaseContexts.map(({ runId, targetName, signal }) => [runId, targetName, signal instanceof AbortSignal])).toEqual([['run-1', 'ios', true]]);
+    // The budget the dispose was given reaches the provider, so a lease-ending call knows how long it may take.
+    expect(cloud.releaseContexts.map(({ runId, targetName, signal, timeoutMs }) => [runId, targetName, signal instanceof AbortSignal, timeoutMs])).toEqual([['run-1', 'ios', true, 5_000]]);
+  });
+
+  it('closes a leased session it was allowed to keep, and fails the dispose, when a device locale cannot be put back', async () => {
+    const cloud = provider();
+    const runner = harness({ device: cloud.impl });
+    const prepared = await prepare(runner, 1);
+    const worker = harness({ device: cloud.impl });
+    worker.fake.respond('settings.update', (args) => {
+      const { state } = args as { state: string };
+      if (state === 'en-GB') throw new AppError('COMMAND_FAILED', 'simctl spawn failed');
+      return { locale: state, previousLocale: 'en-GB' };
+    });
+    await worker.start({ worker: workerData(prepared, 0) });
+    await worker.open();
+    await worker.surface.setLocale('fr-FR', new AbortController().signal);
+    await expect(worker.handle.dispose(cleanup())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(worker.worker.dispose({ ...cleanup(true), timeoutMs: 5_000 })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    // The replacement cannot take the restore over, so it gets no session that looks clean.
+    expect(worker.fake.calls.map((call) => [call.method, (call.args as { state?: string } | undefined)?.state])).toEqual([
+      ['devices.boot', undefined],
+      ['settings.update', 'fr-FR'],
+      ['settings.update', 'en-GB'],
+      ['settings.update', 'en-GB'],
+      ['sessions.close', undefined],
+    ]);
+    await release(prepared);
   });
 
   it.each([undefined, false])('closes a leased session when the worker is disposed with reuseSignal %j', async (reuseSignal) => {

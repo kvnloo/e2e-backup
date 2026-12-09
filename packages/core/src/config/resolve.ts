@@ -133,7 +133,7 @@ export interface CliOverrides {
   fullyParallel?: boolean;
   /** `--action-timeout <ms>`: the budget of every engine operation, over the config's `actionTimeout`. */
   actionTimeout?: number;
-  /** `--assertion-timeout <ms>`: the default `expect` deadline, over the config's `assertionTimeout`. */
+  /** `--assertion-timeout <ms>`: the default `expect` deadline, over the config's `expect.timeout`. */
   assertionTimeout?: number;
   /** Replay cache mode override; `--no-cache` maps to `'off'`. */
   cache?: CacheMode;

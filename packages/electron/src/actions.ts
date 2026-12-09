@@ -528,6 +528,18 @@ async function swipe(budget: Budget, window: AppWindow, at: ViewportPoint, box: 
   const distance = Math.max(1, Math.round(extent * WHEEL_SHARE[action.momentum ?? 'none']));
   const [deltaX, deltaY] = direction === 'down' ? [0, distance] : direction === 'up' ? [0, -distance] : direction === 'right' ? [distance, 0] : [-distance, 0];
   await budget.send(() => window.page.mouse.move(at.x, at.y));
+  await sendWheel(budget, window, deltaX, deltaY);
+}
+
+/**
+ * A wheel turn where the pointer is, then a frame. Chromium answers the send
+ * once the compositor took the event, and the page gets it with its next
+ * frame: in a `show: false` window, which still reports visible and paints,
+ * up to a second later on Linux after a repaint (a caret after an edit). The
+ * frame makes the event the page's before this resolves. A document that
+ * reports hidden renders no frame, and this resolves after the send.
+ */
+export async function sendWheel(budget: Budget, window: AppWindow, deltaX: number, deltaY: number): Promise<void> {
   await budget.send(() => window.page.mouse.wheel(deltaX, deltaY));
   await window.page.evaluate(nextFrame);
 }

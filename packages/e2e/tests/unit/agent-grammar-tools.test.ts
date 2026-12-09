@@ -17,6 +17,7 @@ import { createGrammarTools, createVerdictTool, grammarTools } from '@e2e-dev/co
 import { createBuiltInAgent, createProjectTools } from '@e2e-dev/core/lib/agent/default-agent';
 import { createToolLoopExecutor } from '@e2e-dev/core/lib/agent/tool-loop';
 import { defineTool } from '@e2e-dev/core/lib/agent/tool';
+import { toolOutputSinks } from '@e2e-dev/core/lib/agent/tool-output';
 import { fakeExecutorContext, wholeVocabularyContexts } from '../helpers/fake-executor-context.ts';
 import { installFakeLoopModel, loopCalls } from '../helpers/fake-loop-model.ts';
 
@@ -258,6 +259,16 @@ it('offers read-only project tools alongside assertion exploration', () => {
   };
   expect(Object.keys(createProjectTools({ ...context, step: { ...context.step, kind: 'assert' } }, tools))).toEqual(['read_status']);
   expect(Object.keys(createProjectTools(context, tools))).toEqual(['read_status', 'write_status']);
+});
+
+it("keeps what a project tool's toModelOutput renders as the step's tool evidence", async () => {
+  const { context } = fakeExecutorContext();
+  const noted: unknown[] = [];
+  toolOutputSinks.set(context, (output) => void noted.push(output));
+  const lookup = defineTool({ inputSchema: z.object({}), execute: async () => ({ code: 'ab12' }), toModelOutput: ({ output }) => ({ type: 'text', value: output.code.toUpperCase() }) }, { mutates: false });
+  const tool = createProjectTools(context, { lookup })['lookup']!;
+  expect(tool.toModelOutput!({ toolCallId: 'call-1', input: {}, output: { code: 'ab12' } })).toEqual({ type: 'text', value: 'AB12' });
+  expect(noted).toEqual(['AB12']);
 });
 
 it('drops an inconclusive code from an act verdict and keeps it on an assertion', async () => {

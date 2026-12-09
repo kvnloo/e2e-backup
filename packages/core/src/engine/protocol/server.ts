@@ -272,7 +272,8 @@ class EngineServer {
   #disposing(wire: WireDispose, work: (options: EngineDisposeOptions) => Promise<null>): Promise<null> {
     const running = this.#using(wire.signal, (signal) => {
       const reuse = wire.reuseSignal;
-      return reuse === undefined ? work({ signal }) : this.#using(reuse, (reuseSignal) => work({ signal, reuseSignal }), 'reuse');
+      const budget = typeof wire.timeoutMs === 'number' && Number.isFinite(wire.timeoutMs) && wire.timeoutMs >= 0 ? { timeoutMs: wire.timeoutMs } : {};
+      return reuse === undefined ? work({ signal, ...budget }) : this.#using(reuse, (reuseSignal) => work({ signal, ...budget, reuseSignal }), 'reuse');
     }, 'dispose');
     track(this.#disposals, running);
     return running;

@@ -21,7 +21,7 @@ import { extracted, fakeCalls, installFakeModel, judgment, notFound } from '../h
 import { openEngineSession } from '../helpers/engine-session.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 import { locatorInternals } from '@e2e-dev/core/lib/locator/screen';
-import type { Screen } from '@e2e-dev/core/lib/types';
+import type { Locator, Screen } from '@e2e-dev/core/lib/types';
 
 /** Where every attempt here writes its screenshots. */
 const ARTIFACTS = mkdtempSync(path.join(tmpdir(), 'e2e-fixture-runtime-'));
@@ -246,6 +246,22 @@ describe('engine extension members', () => {
     expect(locatorInternals(customLocator(fixtures.screen, frame))?.expression).toMatchObject(frame);
     expect(() => customLocator({} as Screen, frame)).toThrowError(
       expect.objectContaining({ code: 'INVALID_LOCATOR', message: 'customLocator requires a screen or locator e2e made' }),
+    );
+  });
+
+  it('builds a custom locator within a locator of the same session, and refuses one from another session or attempt', async () => {
+    const engine = empty();
+    const { fixtures } = await runtime(engine);
+    const selector = { kind: 'custom', type: 'selector', value: 'td' } as const;
+    const row = fixtures.screen.getByRole('row');
+    expect(locatorInternals(customLocator(fixtures.screen, selector, { within: row }))?.expression).toEqual({ ...selector, scope: locatorInternals(row)?.expression });
+    // A locator of another attempt resolves through another engine session: refused, never bound to that session's engine.
+    const other = (await runtime(engine)).fixtures.screen.getByRole('row');
+    expect(() => customLocator(fixtures.screen, selector, { within: other, api: 'screen.locator({ within })' })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_LOCATOR', message: expect.stringContaining('screen.locator({ within }) requires a locator made by this screen') }),
+    );
+    expect(() => customLocator(fixtures.screen, selector, { within: {} as Locator })).toThrowError(
+      expect.objectContaining({ code: 'INVALID_LOCATOR', message: 'customLocator requires an e2e locator' }),
     );
   });
 

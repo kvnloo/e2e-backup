@@ -1008,8 +1008,8 @@ trees, on both platforms, without a device.
     a gap to close with taint or text-matching heuristics. A tool's
     definition goes out with every request of the tool loop: its description
     and each `description`, `title` and `$comment` in its input schema are
-    masked there (`agent/tool-definitions.ts`), and the ACP executor masks a
-    tool's own description when its coding agent reads the list. The same
+    masked there (`agent/tool-definitions.ts`), and the ACP executor masks
+    the same texts when its coding agent reads the list. The same
     walk masks a judgment's response schema (`agent.extract`'s) in
     `Invocation.ask`, before either the model or an executor's `answer`
     sees it. A schema too deep for the walk is `POLICY_DENIED`, never

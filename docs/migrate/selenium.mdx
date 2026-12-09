@@ -141,7 +141,7 @@ e2e leaves it out on purpose.
 - `findElement` takes the first match. e2e fails with `LOCATOR_AMBIGUOUS` on
   several, so narrow with `.filter()`, `.first()`, or `.nth()`.
 - There is no implicit wait. Actions and assertions wait on their own, up to
-  `actionTimeout` and `assertionTimeout`.
+  `actionTimeout` and [`expect.timeout`](/reference/config#expect-timeout).
 - Each test gets a fresh browser context, not a shared driver. To sign in one
   time, use `test.setup` and `{ session }`, see [Authentication](/authentication).
 - The page size comes from `web({ viewport })`, not `setSize` or `maximize()`.

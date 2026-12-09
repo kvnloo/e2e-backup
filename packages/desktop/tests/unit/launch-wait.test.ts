@@ -29,6 +29,7 @@ function screen(): ProjectedScreen {
     viewport: { width: 800, height: 600 },
     secureRects: [],
     truncated: false,
+    elided: false,
     cutShort: false,
     timedOut: false,
     rootUnread: false,

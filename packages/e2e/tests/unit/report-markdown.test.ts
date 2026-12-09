@@ -884,6 +884,72 @@ describe('an interrupted run', () => {
   });
 });
 
+describe('runner load', () => {
+  const load = { workers: 4, cpus: 2, samples: 6, saturatedPercent: 83, peakCpuPercent: 100, peakEventLoopDelayMs: 40 };
+  const warning = 'runner ran near capacity (CPU 100%; saturated 83% of run), which can cause timeouts and flakes; try lowering workers (currently 4) or sharding';
+  const shard = (index: number, systemLoad?: typeof load & { warning?: string }) => ({
+    index,
+    id: `run-${index}`,
+    status: 'passed' as const,
+    exitCode: 0 as const,
+    configDigest: '0'.repeat(64),
+    ...(systemLoad === undefined ? {} : { systemLoad }),
+  });
+
+  it('quotes the warning right after the run errors', () => {
+    const body = renderMarkdownReport(page({ status: 'failed', results: [passing, failing], errors: [reportError({ code: 'SERVICE_FAILED', message: 'db down' })], systemLoad: { ...load, warning } }));
+    const line = body.split('\n').find((text) => text.startsWith('> ⚠️ **Runner load:** '));
+    expect(line).toBeDefined();
+    expect(line).toContain('runner ran near capacity');
+    expect(body.indexOf('SERVICE_FAILED')).toBeLessThan(body.indexOf('**Runner load:**'));
+    expect(body.indexOf('**Runner load:**')).toBeLessThan(body.indexOf('ASSERTION_FAILED'));
+  });
+
+  it("quotes each merged shard's warning with its index, one quote block each", () => {
+    const merge = { shardDurationMs: 1, shards: [shard(1, { ...load, warning }), shard(2, load), shard(3, { ...load, warning: 'runner ran near capacity (memory 96%), which can cause timeouts and flakes; try sharding or a larger runner' })] };
+    const body = renderMarkdownReport(page({ results: [passing], merge }));
+    const lines = body.split('\n').filter((text) => text.includes('**Runner load:**'));
+    expect(lines).toHaveLength(2);
+    // Adjacent quoted lines would join into one paragraph on GitHub.
+    expect(body).toContain(`${lines[0]}\n\n${lines[1]}`);
+    expect(lines[0]).toMatch(/^> ⚠️ \*\*Runner load:\*\* shard 1: runner ran near capacity/u);
+    expect(lines[1]).toMatch(/^> ⚠️ \*\*Runner load:\*\* shard 3: runner ran near capacity \(memory 96%\)/u);
+  });
+
+  it('says nothing of load that stayed under the warning line', () => {
+    const plain = renderMarkdownReport(page({ results: [passing] }));
+    expect(renderMarkdownReport(page({ results: [passing], systemLoad: load, merge: { shardDurationMs: 1, shards: [shard(1, load)] } }))).toBe(plain);
+  });
+
+  it('quotes the warning on an exploration too', () => {
+    const document = explored();
+    const body = renderMarkdownReport({ ...document, run: { ...document.run, systemLoad: { ...load, warning } } });
+    expect(body).toContain('> ⚠️ **Runner load:** runner ran near capacity');
+  });
+
+  it('caps shard load warnings so many overloaded shards never hide failure details', () => {
+    const shards = Array.from({ length: 256 }, (_, index) => shard(index + 1, { ...load, warning }));
+    const body = renderMarkdownReport(page({ status: 'failed', results: [failing], merge: { shardDurationMs: 1, shards } }));
+    expect(body.split('\n').filter((line) => line.startsWith('> ⚠️ **Runner load:** '))).toHaveLength(10);
+    expect(body).toContain('> and 246 more overloaded shards in report.json');
+    expect(body).toContain('ASSERTION_FAILED');
+    expect(body.length).toBeLessThan(65_536);
+
+    // Even when 30 large failure blocks nearly fill the 60,000-char budget, load warnings never displace a failure block.
+    // `&` escapes to `&amp;` after clipping, pushing 30 blocks to ~59 KB so unbounded warnings would drop a failure.
+    const bigFailures = Array.from({ length: 30 }, (_, index) =>
+      named({ title: `failure ${index}`, status: 'failed', attempts: [attempt({ status: 'failed', error: { code: 'ASSERTION_FAILED', message: '&'.repeat(373) } })] }),
+    );
+    const baseline = renderMarkdownReport(page({ status: 'failed', results: bigFailures }));
+    const withLoad = renderMarkdownReport(page({ status: 'failed', results: bigFailures, merge: { shardDurationMs: 1, shards } }));
+    const countBlocks = (md: string) => md.split('\n').filter((line) => line.startsWith('**🔴 failure ')).length;
+    expect(baseline.length).toBeGreaterThan(58_000);
+    expect(countBlocks(baseline)).toBe(30);
+    expect(countBlocks(withLoad)).toBe(30);
+    expect(withLoad.length).toBeLessThan(65_536);
+  });
+});
+
 describe('a run test filters narrowed', () => {
   /** A result `filter` left out on `target`, unselected as the runner writes it. */
   function leftOut(title: string, filter: string, reason: string, target = 'web'): ReportResult {

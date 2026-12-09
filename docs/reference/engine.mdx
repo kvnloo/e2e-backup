@@ -803,6 +803,7 @@ export interface EngineDisposable {
 
 export interface EngineDisposeOptions {
   readonly signal: AbortSignal;
+  readonly timeoutMs?: number;
   readonly reuseSignal?: AbortSignal;
 }
 ```
@@ -817,6 +818,9 @@ export interface EngineDisposeOptions {
   share one. `signal` aborts when the budget is spent or on a second Ctrl+C.
   A dispose that ignores its signal is abandoned at the deadline with
   `CLEANUP_TIMEOUT`.
+- `timeoutMs` is the budget left when the dispose starts, so a dispose can
+  split it, such as keeping time for a lease release after a slow step.
+  Core always gives it.
 - `reuseSignal` is given when a worker is recycled for a replacement that
   takes over the same `WorkerData`, such as a leased cloud device. While it
   is not aborted, close local connections without releasing the lease
@@ -2413,6 +2417,7 @@ export interface SemanticNode {
   readonly origin?: ViewportPoint;
   readonly selector?: string;
   readonly framePath?: readonly string[];
+  readonly childrenOutOfView?: number;
   readonly children?: readonly SemanticNode[];
 }
 ```
@@ -2435,6 +2440,7 @@ export interface SemanticNode {
 | `origin` | The point an offset into the node is measured from, in `rect`'s space, when it is not `rect`'s top-left corner: a document element's padding box, inside its border, or the corner of a box a frame clipped `rect` from. `tap({ position })` adds the offset to it. |
 | `selector` | A platform selector that addresses the node within its own document, when the platform has one. It is structural, not semantic: it survives the content changes that rename a node, and a runner may store it to re-find the node on a later run. It is never part of the node's identity, so what it resolves to is still checked before use. Anchor it on an attribute naming the node or one of its ancestors. Leave it out rather than make it positional all the way to the document root, since anything inserted above the node shifts such a path. |
 | `framePath` | The enclosing nested-document chain, as the selector of each boundary node, outermost first. Absent for nodes in the main document. |
+| `childrenOutOfView` | How many children the engine left out of `children` because they lie wholly out of view, such as the rows of a long list scrolled away; a scroll brings them into a later observation. Absent when every child read is listed. The harness shows it on the node's line, `(1125 more out of view)`, so the model does not take the rows listed for the whole list. Available from `e2e` 0.27.0. |
 
 ### Observed field limits
 

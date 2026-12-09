@@ -653,8 +653,27 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
 - A read that finds the screen locked fails at once with `ENGINE_FAILURE`,
   never an empty screen. Unlock it and run again.
 - If the window tree is deeper than `maxDepth`, or the window holds more than
-  8,000 elements, locators keep retrying until their timeout instead of
-  returning false negatives, and screenshots of that window are refused.
+  8,000 elements outside its long lists, locators keep retrying until their
+  timeout instead of returning false negatives, and screenshots of that
+  window are refused.
+- In a list, table, or outline of more than 100 items, the items out of view
+  are read after the rest of the window. An observation, which the agent
+  reads, leaves them out and counts them on the list's line, `(1125 more out
+  of view)`, so the toolbar, column headers, search field, and the rows on
+  screen always fit. A locator reads them while the 8,000-element
+  budget lasts. When some are still left out, a locator answers only when
+  none of its matches could be one of them: `getByRole`, and `getByText` or
+  `getByTestId` with `{ visible: true }`, since none of them matches an item
+  out of view; `.first()`, `.nth()`, `.last()`, and `.or()` of those; one of
+  those under a scope that answers too; and `.filter()` with `has`,
+  `hasNot`, `hasText`, or `hasNotText` only when none of its candidates
+  holds such a list. Other locators, such as `getByText` and `getByTestId`
+  without `visible`, keep retrying until their timeout, since an item left
+  out could be one more match. Sort or filter the list in the app,
+  or scroll, to read more of it. Available from
+  `@e2e-dev/desktop` 0.2.0 on macOS: earlier releases read the items in
+  order and stop at 8,000 elements, so a window with a very long table is
+  read only in part.
 - The app's menu bar isn't readable yet. Trigger a menu item with a key
   shortcut (`press`).
 - Browser windows, Electron apps, and web views aren't supported. Use

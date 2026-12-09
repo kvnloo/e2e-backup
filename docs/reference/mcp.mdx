@@ -329,7 +329,7 @@ Test lines: 2, 1 failed.
 - Each action or matcher on `screen` waits `timeout` by default. A `timeout`
   in a line's own options replaces it. Without `timeout`, each waits 5000 ms,
   or the config's [`actionTimeout`](/reference/config#actiontimeout) or
-  [`assertionTimeout`](/reference/config#assertiontimeout) when that is
+  [`expect.timeout`](/reference/config#expect-timeout) when that is
   shorter. `app` and the engine's members wait as they do in a test.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
@@ -775,7 +775,7 @@ On screen, closest to what the locator asked for:
   selects nothing.
 - **What runs.** The test's `beforeAll` hooks, its `test.extend()` fixtures,
   its `beforeEach` hooks, and its body, with the same fixtures, locators,
-  `expect`, `timeout`, `actionTimeout`, and `assertionTimeout` as in a run.
+  `expect`, `timeout`, `actionTimeout`, and `expect.timeout` as in a run.
   The session does not open the app URL or launch the pinned app first; the
   test opens the app itself.
 - **Where it stops.** At the first failure, or at the end of the body. Nothing

@@ -883,7 +883,7 @@ describe('context.device', () => {
     expect(h.fake.lastArgs('interactions.scroll')).toEqual({ direction: 'down', postGestureStabilization: false });
   });
 
-  it('counts a back, home, remote or hardware button press, shake, lock, unlock, alert, keyboard, rotation, or fold as an action, so a control that arrives with it waits out the transition budget', async () => {
+  it('counts a back, home, remote or hardware button press, shake, lock, unlock, alert, keyboard, rotation, fold, or locale change as an action, so a control that arrives with it waits out the transition budget', async () => {
     autoAdvanceTimers();
     const h = harness({ transition: 120 });
     await openHandle(h);
@@ -902,6 +902,7 @@ describe('context.device', () => {
       () => device.dismissKeyboard(),
       () => device.setOrientation('landscape-left'),
       () => device.fold('half-open'),
+      () => device.setLocale('fr-FR'),
     ]) {
       h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
       await observed(h, 'Back');
@@ -925,6 +926,121 @@ describe('context.device', () => {
     const startedAt = Date.now();
     await h.engine.perform!(h.handle, (await observed(h, 'Submit')).ref, { kind: 'tap' }, testCall());
     expect(Date.now() - startedAt).toBeLessThan(100);
+  });
+
+  it('sets the device locale through agent-device and puts back the one it replaced when the handle closes', async () => {
+    const h = harness({ platform: 'android', bundleId: 'com.example.app' });
+    const previous = ['de-DE', 'fr-FR'];
+    h.fake.respond('settings.update', (args) => {
+      const { setting, state } = args as { setting: string; state: string };
+      return setting === 'locale' ? { locale: state, previousLocale: previous.shift() ?? null } : {};
+    });
+    await openHandle(h);
+    const before = h.fake.calls.length;
+    await deviceFor(h).setLocale('fr-fr');
+    await deviceFor(h).setLocale('zh-hans-cn');
+    expect(labelOf('device.setLocale', 'fr-FR')).toBe('fr-FR');
+    // The recorder labels a step before the call validates its argument.
+    expect(labelOf('device.setLocale', 42)).toBe('number');
+    await h.handle.dispose(cleanup());
+    // A later handle that changes nothing restores nothing.
+    await h.open();
+    await h.handle.dispose(cleanup());
+    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
+      ['settings.update', { platform: 'android', setting: 'locale', state: 'fr-FR' }],
+      ['settings.update', { platform: 'android', setting: 'locale', state: 'zh-Hans-CN' }],
+      // The locale before the handle's first change, not the one before its last.
+      ['settings.update', { platform: 'android', setting: 'locale', state: 'de-DE' }],
+    ]);
+  });
+
+  it('resets the locale when agent-device reported none before, and retries a failed restore before the next handle opens', async () => {
+    const h = harness();
+    let refuse = true;
+    h.fake.respond('settings.update', (args) => {
+      const { state } = args as { state: string };
+      if (state === 'reset' && refuse) {
+        refuse = false;
+        throw new AppError('COMMAND_FAILED', 'simctl spawn failed');
+      }
+      return { locale: state, previousLocale: null };
+    });
+    await openHandle(h);
+    const before = h.fake.calls.length;
+    await deviceFor(h).setLocale('ja');
+    await expect(h.handle.dispose(cleanup())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await h.open();
+    // The retry went out before the second handle's test could run in Japanese.
+    const opened = h.fake.calls.length;
+    await h.handle.dispose(cleanup());
+    expect(h.fake.calls.length).toBe(opened);
+    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
+      ['settings.update', { platform: 'ios', setting: 'locale', state: 'ja' }],
+      ['settings.update', { platform: 'ios', setting: 'locale', state: 'reset' }],
+      ['settings.update', { platform: 'ios', setting: 'locale', state: 'reset' }],
+    ]);
+  });
+
+  it('puts back a locale whose change landed after its caller gave up', async () => {
+    const h = harness({ platform: 'android', bundleId: 'com.example.app' });
+    let land: (() => void) | undefined;
+    h.fake.respond('settings.update', (args) => {
+      const { state } = args as { state: string };
+      if (state !== 'fr-FR') return { locale: state, previousLocale: 'de-DE' };
+      return new Promise((resolve) => {
+        land = () => resolve({ locale: state, previousLocale: 'de-DE' });
+      });
+    });
+    await openHandle(h);
+    const before = h.fake.calls.length;
+    const abandon = new AbortController();
+    const change = deviceFor(h, () => testCall(abandon.signal, 5_000)).setLocale('fr-FR');
+    await vi.waitFor(() => expect(land).toBeDefined());
+    abandon.abort();
+    await expect(change).rejects.toBeDefined();
+    const closing = h.handle.dispose(cleanup());
+    await sleep(10);
+    // Nothing is restored while the change is still on its way.
+    expect(h.fake.calls.length).toBe(before + 1);
+    land!();
+    await closing;
+    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
+      ['settings.update', { platform: 'android', setting: 'locale', state: 'fr-FR' }],
+      ['settings.update', { platform: 'android', setting: 'locale', state: 'de-DE' }],
+    ]);
+  });
+
+  it('tries a restore the handle could not make once more when the worker is disposed, before the session closes', async () => {
+    const h = harness();
+    let refusals = 1;
+    h.fake.respond('settings.update', (args) => {
+      const { state } = args as { state: string };
+      if (state === 'en-GB' && refusals-- > 0) throw new AppError('COMMAND_FAILED', 'simctl spawn failed');
+      return { locale: state, previousLocale: 'en-GB' };
+    });
+    await openHandle(h);
+    const before = h.fake.calls.length;
+    await deviceFor(h).setLocale('fr-FR');
+    await expect(h.handle.dispose(cleanup())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    // An odd budget halves to a fraction, which AbortSignal.timeout refuses.
+    await h.worker.dispose({ ...cleanup(), timeoutMs: 5_001 });
+    expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
+      ['settings.update', { platform: 'ios', setting: 'locale', state: 'fr-FR' }],
+      ['settings.update', { platform: 'ios', setting: 'locale', state: 'en-GB' }],
+      ['settings.update', { platform: 'ios', setting: 'locale', state: 'en-GB' }],
+      ['sessions.close', undefined],
+    ]);
+  });
+
+  it('refuses a locale that is not a language, script, and region tag before any device command', async () => {
+    const h = harness();
+    await openHandle(h);
+    const before = h.fake.calls.length;
+    for (const locale of ['en_US', 'de-DE-u-co-phonebk', 'sl-rozaj', '', 'not a locale', 42, undefined]) {
+      await expect(deviceFor(h).setLocale(locale as string)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+    await h.handle.dispose(cleanup());
+    expect(h.fake.calls.length).toBe(before);
   });
 
   it('reads the harness signal per call, so teardown after a body timeout still drives the device', async () => {

@@ -42,6 +42,8 @@ import { claimDevice, deviceOwner, lockToken, releaseDevice } from './session-lo
 
 /** The environment variable `e2e run --device` sets: the one local device a run drives. */
 const DEVICE_VARIABLE = 'E2E_DEVICE';
+/** How long a `prepare` that failed part-way has to give back what it took: no dispose follows to give a budget. */
+const FAILED_PREPARE_RELEASE_MS = 30_000;
 
 /**
  * The request `boot` takes for a selection. One that names no device asks
@@ -315,13 +317,13 @@ class PreparedRun implements PreparedRunLedger {
    * then lets go of the locks. A session that is gone was closed by its
    * worker first.
    */
-  async dispose(signal: AbortSignal): Promise<void> {
+  async dispose(signal: AbortSignal, timeoutMs: number | undefined): Promise<void> {
     const sessions = [...this.warmed];
     this.warmed.clear();
     const closing = untilAborted(Promise.all(sessions.map(([, client]) => this.closeWarmed(client))), signal);
     try {
       const finishes = this.finishes.splice(0);
-      await Promise.all([closing, ...finishes.map((finish) => finish({ ...this.info, signal }))]);
+      await Promise.all([closing, ...finishes.map((finish) => finish({ ...this.info, signal, timeoutMs }))]);
     } finally {
       for (const device of this.locks.keys()) this.release(device);
     }
@@ -435,9 +437,9 @@ export class DevicePool {
     const run = new PreparedRun(info);
     try {
       const workers = await this.placeAll(run, source, { ...info, slots });
-      return { workers, dispose: ({ signal }) => run.dispose(signal) };
+      return { workers, dispose: ({ signal, timeoutMs }) => run.dispose(signal, timeoutMs) };
     } catch (cause) {
-      await run.dispose(AbortSignal.timeout(30_000)).catch(() => undefined);
+      await run.dispose(AbortSignal.timeout(FAILED_PREPARE_RELEASE_MS), FAILED_PREPARE_RELEASE_MS).catch(() => undefined);
       throw cause;
     }
   }

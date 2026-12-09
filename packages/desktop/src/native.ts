@@ -140,6 +140,12 @@ export interface SnapshotOptions {
   windowId: string
   maxDepth: number
   interactive: boolean
+  /**
+   * Read the items of a long list that are out of view too, after the rest of the window, as far as the node budget
+   * and the deadline go; without it they are left out and counted (`elided`). The Windows backend reads every item
+   * it reaches in order, either way.
+   */
+  offscreenItems: boolean
   timeoutMs: number
 }
 

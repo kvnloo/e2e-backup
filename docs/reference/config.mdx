@@ -355,6 +355,8 @@ workers: 4, // default: 1 in CI, else half the cores
 - With more than one worker, each target's files start longest first by the
   [timings history](/ci#cache-the-timings-history). With `--changed-since`,
   the [likeliest files start first](/filters#start-the-likeliest-first).
+- From `e2e` 0.27.0, e2e warns when the machine is too loaded for the
+  workers it runs. See [System load](/reference/reporters#system-load).
 
 #### `fullyParallel`
 
@@ -2030,9 +2032,9 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> {
     toPass?: PassOptions;
     toHaveScreenshot?: Pick<ScreenshotOptions, 'threshold' | 'maxDiffPixels' | 'maxDiffPixelRatio'>;
   };
-  /** The older spelling of `expect.timeout`. */
+  /** @deprecated Use `expect.timeout`. */
   assertionTimeout?: number;
-  /** The older spelling of `expect.toPass`. */
+  /** @deprecated Use `expect.toPass`. */
   toPass?: PassOptions;
   cleanupTimeout?: number;
   retries?: number;

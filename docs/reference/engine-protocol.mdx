@@ -344,12 +344,12 @@ events an engine reports while a handle opens reach the right one.
 | Method | Params | Result |
 | --- | --- | --- |
 | `lifecycle/prepare` | `{ runId, targetName, app, projectRoot, headed, maxWorkers, signal }` | `{ prepared, workers? }` |
-| `lifecycle/prepareDispose` | `{ prepared, signal, reuseSignal? }` | `null` |
+| `lifecycle/prepareDispose` | `{ prepared, signal, timeoutMs?, reuseSignal? }` | `null` |
 | `lifecycle/doctor` | `{ app, projectRoot, headed, signal }` | `EngineDoctorCheck[]` |
 | `lifecycle/start` | `{ app, projectRoot, worker?, headed, signal, stagingDir }` | `{ worker }` |
 | `worker/open` | `{ worker, handle, basicAuth?, traced?, signal }` | `null` |
-| `handle/dispose` | `{ handle, signal, reuseSignal? }` | `null` |
-| `worker/dispose` | `{ worker, signal, reuseSignal? }` | `null` |
+| `handle/dispose` | `{ handle, signal, timeoutMs?, reuseSignal? }` | `null` |
+| `worker/dispose` | `{ worker, signal, timeoutMs?, reuseSignal? }` | `null` |
 
 `lifecycle/prepare` and `lifecycle/doctor` are optional, listed in the
 manifest when the engine has them. `workers` is the JSON array of

@@ -143,11 +143,11 @@ export default {
   with `() => process.env.ADMIN_PASSWORD ?? ''`. Other sensitive values go
   under `secrets`.
 - Defaults worth knowing: `timeout` 120 s per attempt, `actionTimeout` 30 s,
-  `assertionTimeout` 5 s, `retries` 0 (1 in CI), `workers` half the cores (1
-  in CI). Files in parallel share the app's server data: give each test
-  records of its own (topic `writing-tests`, "Each test owns its starting
-  state"), or set `workers: 1` when the app keeps one shared state (one cart,
-  one profile) that no test can own.
+  `expect.timeout` 5 s (`assertionTimeout` before e2e 0.27.0), `retries` 0 (1
+  in CI), `workers` half the cores (1 in CI). Files in parallel share the
+  app's server data: give each test records of its own (topic `writing-tests`,
+  "Each test owns its starting state"), or set `workers: 1` when the app keeps
+  one shared state (one cart, one profile) that no test can own.
 - `filters` (such as `decisionFilter` from `@e2e-dev/decision`) run only with
   `--changed-since <ref>`, leave out tests a change cannot affect, and score
   the rest (`relevance`) so each target starts the likeliest files first.

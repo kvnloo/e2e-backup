@@ -20,7 +20,7 @@ import { ScreenPresenter } from './screen-update.ts';
 import { compactScreenHistory, compactScreenshotHistory } from './transcript-compaction.ts';
 import { createToolLoopExecutor, type ToolLoopHelpers } from './tool-loop.ts';
 import { toolAppliesTo, withToolContext } from './tool.ts';
-import { boundToolResult } from './tool-output.ts';
+import { boundToolResult, noteModelOutput } from './tool-output.ts';
 import type { AgentTool } from '../types.ts';
 
 /**
@@ -250,8 +250,11 @@ export function createProjectTools(
     const execute = tool.execute!.bind(tool);
     const mutates = defined.annotations.mutates;
     if (context.step.kind === 'assert' && mutates) continue;
+    const convert = tool.toModelOutput;
     wrapped[name] = {
       ...tool,
+      // An executor that renders the result itself, like an ACP agent's MCP server, keeps what it sends as evidence too.
+      ...(convert === undefined ? {} : { toModelOutput: (options: Parameters<typeof convert>[0]) => noteModelOutput(context, convert(options)) }),
       execute: async (input: never, executionOptions: ToolExecutionOptions<unknown>) => {
         const result: unknown = await context.budgets.runTool({ name, mutates }, async () =>
           execute(input, withToolContext(executionOptions, {

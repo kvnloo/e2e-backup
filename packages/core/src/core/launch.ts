@@ -317,6 +317,7 @@ async function launchHost<Members extends object>(engine: EngineHandle<EngineDis
       mirror: guest.mirror,
       onScreenshot: guest.screenshot,
       onRecording: guest.recording,
+      onRecordingLink: guest.recordingLink,
       // A test that keeps videos keeps one of each session it opens too, when the engine can record it; a program's own session records none.
       ...(guest.recordsVideo ? { video: { keep: 'always', policy: 'best-effort' } as const } : {}),
       cancelsOnClose: {

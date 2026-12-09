@@ -192,6 +192,7 @@ export interface WireCall {
 /** `EngineDisposeOptions` on the wire. */
 export interface WireDispose {
   readonly signal: WireSignal;
+  readonly timeoutMs?: number;
   /** Live while the replacement may keep what this dispose leaves; `$/abort` revokes it. */
   readonly reuseSignal?: WireSignal;
 }

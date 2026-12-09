@@ -11,7 +11,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EngineCall, SemanticNode } from '@e2e-dev/core/engine';
 import type { Protocol } from 'devtools-protocol';
-import { pressKey } from '../../src/actions.ts';
+import { pressKey, sendWheel } from '../../src/actions.ts';
 import { AppProcess, type AppEvents, type LaunchSetup } from '../../src/app-process.ts';
 import { Budget, withBudget } from '../../src/budget.ts';
 import type { Connection } from '../../src/cdp/connection.ts';
@@ -1797,12 +1797,15 @@ describe('held input across windows', () => {
     await first!.page.mouse.down('left');
     await first!.page.evaluateInPage('() => { const el = document.getElementById("field"); el.focus(); el.setSelectionRange(3, 3); }', undefined);
 
-    // The wheel goes before the edit: on Linux, Chromium can drop a wheel event sent right after a text edit in a hidden window, held input or not.
-    await second!.page.mouse.move(30, 30);
-    await second!.page.mouse.wheel(0, 40);
+    // The wheel comes after the edit: on Linux, a `show: false` window that just repainted its caret hands the page a wheel
+    // event up to a second after the send answered, and the engine's wheel waits for the frame that brings it. Read once,
+    // not polled: the page has the wheel when the send resolves.
     await second!.page.keyboard.press('ArrowLeft');
     await second!.page.keyboard.press('Backspace');
-    await expect.poll(() => second!.page.evaluateInPage('() => [document.getElementById("field").value, globalThis.moves.at(-1), globalThis.wheels.at(-1)]', undefined)).toEqual(['ab', [1, true], [1, true]]);
+    await second!.page.mouse.move(30, 30);
+    const operation = { signal: new AbortController().signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
+    await withBudget(operation, 'wheel', (budget) => sendWheel(budget, second!, 0, 40));
+    expect(await second!.page.evaluateInPage('() => [document.getElementById("field").value, globalThis.moves.at(-1), globalThis.wheels.at(-1)]', undefined)).toEqual(['ab', [1, true], [1, true]]);
 
     await second!.page.keyboard.up('Shift');
     await second!.page.mouse.up('left');

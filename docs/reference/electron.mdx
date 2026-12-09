@@ -302,7 +302,7 @@ Every async member is a recorded step named `electron.<method>`. The
   [`actionTimeout`](/reference/config#actiontimeout), or their own `timeout`
   option.
 - `keyboard.type`: `actionTimeout` plus `delay` for each character.
-- `waitForURL`: [`assertionTimeout`](/reference/config#assertiontimeout), or
+- `waitForURL`: [`expect.timeout`](/reference/config#expect-timeout), or
   its own `timeout` option.
 - Every other async member: `actionTimeout`.
 - `userDataDir`, `windows`, `activeWindow`, and `locator` are not steps.
@@ -674,6 +674,11 @@ await electron.mouse.up();
   sent still releases. One mouse serves every window: a tap, a long press,
   a drag, or another action that clicks releases the button it presses when
   that button is held, in whichever window.
+- `wheel` waits for the window's next frame, so the page has received the
+  event when it resolves. On Linux, that frame can come up to a second
+  after a key edit in a window created with `show: false`. A window whose
+  page reports hidden (minimized, or hidden after it was shown) draws no
+  frame, and `wheel` resolves once the event is sent.
 - `button` is `'left'`, `'right'`, or `'middle'`. Default: `'left'`.
 - [`ElectronMouse`](#types) has the declaration.
 
@@ -692,7 +697,7 @@ await electron.waitForURL(/\/workspace\/[^/]+\/debug$/);
 ```
 
 - Waits for the active window's URL, polling until `timeout` or else the
-  [`assertionTimeout`](/reference/config#assertiontimeout).
+  [`expect.timeout`](/reference/config#expect-timeout).
 - A string is an absolute URL, compared as one. An Electron app has no base
   URL, so a string with no scheme is refused. A string is never a glob: use a
   `RegExp` for a pattern.
@@ -723,7 +728,7 @@ await expect(electron).not.toHaveTitle('Sign in');
 | `not` | The same matchers, negated |
 
 - Each matcher is a recorded `expect.<matcher>` step that polls until the
-  `assertionTimeout`, or its own `timeout`.
+  `expect.timeout`, or its own `timeout`.
 - For `toHaveClass`, a string is the whole class list with its white space
   collapsed, and a `RegExp` is tested against that list. An element with no
   `class` attribute matches no string, `''` included.

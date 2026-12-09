@@ -380,7 +380,7 @@ class EngineClient {
   }
 
   #wireDispose(link: Link, options: EngineDisposeOptions): WireDispose {
-    return obj({ signal: link.signals.encode(options.signal), reuseSignal: options.reuseSignal === undefined ? undefined : link.signals.encode(options.reuseSignal) });
+    return obj({ signal: link.signals.encode(options.signal), timeoutMs: options.timeoutMs, reuseSignal: options.reuseSignal === undefined ? undefined : link.signals.encode(options.reuseSignal) });
   }
 
   /**
