@@ -2,7 +2,9 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { tool, type ToolSet } from 'ai';
 import { afterEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { classifyError } from '@e2e-dev/core/lib/internal/errors';
 import {
   formatSavedImageLine,
@@ -13,7 +15,7 @@ import {
   saveImagePart,
 } from '../../src/cli/session-args.ts';
 import { sessionHints } from '../../src/session-tools/surface.ts';
-import { redactJsonValue, redactToolContract, unavailableSessionTool } from '../../src/session-tools/tools.ts';
+import { redactJsonValue, toolContract, unavailableSessionTool } from '../../src/session-tools/tools.ts';
 import {
   ensureSessionDir,
   findDaemonBySession,
@@ -270,7 +272,7 @@ describe('wire schemas & socket metadata', () => {
         ],
       },
       (text) => text.replaceAll('secret-val', '<redacted>'),
-      { skip: (key, parent) => key === 'data' && parent['type'] === 'image' },
+      (key, parent) => key === 'data' && parent['type'] === 'image',
     );
     expect(redacted).toEqual({
       target: '<redacted>',
@@ -357,76 +359,16 @@ describe('wire schemas & socket metadata', () => {
     expect(isPidAlive(deadPid())).toBe(false);
   });
 
-  it('redacts a tool contract\'s name and the argument names its schema declares, leaving schema keywords alone', () => {
+  it('redacts a tool contract\'s name, description, signature, and schema strings', () => {
     const redact = (text: string): string => text.replaceAll('hunter2', '<secret:key>');
-    const contract = redactToolContract(
-      {
-        name: 'lookup_hunter2',
-        description: 'Looks up hunter2.',
-        signature: 'lookup_hunter2 {hunter2}',
-        readOnly: true,
-        project: true,
-        inputSchema: {
-          type: 'object',
-          properties: { hunter2: { type: 'string', description: 'the hunter2 value' }, properties: { $ref: '#/$defs/hunter2' } },
-          required: ['hunter2'],
-          $defs: { hunter2: { type: 'string' } },
-        },
-      },
-      redact,
-    );
-    expect(contract).toEqual({
+    const tools: ToolSet = { lookup: tool({ description: 'Looks up hunter2.', inputSchema: z.object({ query: z.string().describe('the hunter2 value') }) }) };
+    expect(toolContract('lookup_hunter2', tools['lookup']!, true, true, redact)).toEqual({
       name: 'lookup_<secret:key>',
       description: 'Looks up <secret:key>.',
-      signature: 'lookup_<secret:key> {<secret:key>}',
+      signature: 'lookup_<secret:key> {query}',
       readOnly: true,
       project: true,
-      inputSchema: {
-        type: 'object',
-        properties: { '<secret:key>': { type: 'string', description: 'the <secret:key> value' }, properties: { $ref: '#/$defs/<secret:key>' } },
-        required: ['<secret:key>'],
-        $defs: { '<secret:key>': { type: 'string' } },
-      },
-    });
-  });
-
-  it('redacts object keys and strings inside a schema\'s default, const, enum, and examples', () => {
-    const redact = (text: string): string => text.replaceAll('hunter2', '<secret:key>');
-    const { inputSchema } = redactToolContract(
-      {
-        name: 'lookup',
-        description: 'Looks up a value.',
-        signature: 'lookup {query}',
-        readOnly: true,
-        project: true,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            query: {
-              type: 'object',
-              default: { hunter2Key: 'hunter2', nested: [{ hunter2: true }] },
-              const: { hunter2: 1 },
-              enum: ['hunter2', { hunter2: 'x' }],
-              examples: [{ key: 'hunter2' }],
-            },
-          },
-          required: ['query'],
-        },
-      },
-      redact,
-    );
-    expect(inputSchema).toEqual({
-      type: 'object',
-      properties: {
-        query: {
-          type: 'object',
-          default: { '<secret:key>Key': '<secret:key>', nested: [{ '<secret:key>': true }] },
-          const: { '<secret:key>': 1 },
-          enum: ['<secret:key>', { '<secret:key>': 'x' }],
-          examples: [{ key: '<secret:key>' }],
-        },
-      },
-      required: ['query'],
+      inputSchema: expect.objectContaining({ properties: { query: { type: 'string', description: 'the <secret:key> value' } } }),
     });
   });
 

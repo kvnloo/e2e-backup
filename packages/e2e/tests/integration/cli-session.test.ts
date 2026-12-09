@@ -55,7 +55,7 @@ export default {
   secrets: { toolKey: '${TOOL_SECRET}' },
   agents: { default: { tools: {
     lookup_${TOOL_SECRET}: defineTool(
-      { description: 'Look up one record.', inputSchema: z.object({ ${TOOL_SECRET}: z.string() }), execute: async () => 'found' },
+      { description: 'Look up one record.', inputSchema: z.object({ query: z.string().describe('the ${TOOL_SECRET} value') }), execute: async () => 'found' },
       { mutates: false },
     ),
   } } },
@@ -405,7 +405,7 @@ describe('e2e session CLI gateway', () => {
     await runCli(['session', 'close', '--config', 'secret-target.config.ts', '--all'], { cwd: project.dir, env });
   });
 
-  it('redacts a secret in a project tool\'s name and argument names from tools --json', async () => {
+  it('redacts a secret in a project tool\'s name and schema strings from tools --json', async () => {
     const sessionDir = makeSessionDir();
     const env = baseEnv(sessionDir);
     const config = ['--config', 'secret-tool.config.ts'];
@@ -419,15 +419,15 @@ describe('e2e session CLI gateway', () => {
       const { tools } = JSON.parse(listed.stdout) as { tools: { name: string; project: boolean; inputSchema: { properties: Record<string, unknown> } }[] };
       const lookup = tools.find((tool) => tool.project);
       expect(lookup?.name).toBe('lookup_<secret:toolKey>');
-      expect(Object.keys(lookup?.inputSchema.properties ?? {})).toEqual(['<secret:toolKey>']);
+      expect(lookup?.inputSchema.properties).toEqual({ query: { type: 'string', description: 'the <secret:toolKey> value' } });
 
       const detail = await runCli(['session', 'tools', `lookup_${TOOL_SECRET}`, ...config, '--json'], { cwd: project.dir, env });
       expect(detail.status, detail.stderr).toBe(0);
       expect(detail.stdout).not.toContain(TOOL_SECRET);
-      expect(JSON.parse(detail.stdout)).toMatchObject({ tool: { name: 'lookup_<secret:toolKey>', inputSchema: { properties: { '<secret:toolKey>': { type: 'string' } } } } });
+      expect(JSON.parse(detail.stdout)).toMatchObject({ tool: { name: 'lookup_<secret:toolKey>', inputSchema: { properties: { query: { description: 'the <secret:toolKey> value' } } } } });
 
       // call --json names the tool as the daemon redacted it, on success and on failure.
-      const called = await runCli(['session', 'call', `lookup_${TOOL_SECRET}`, JSON.stringify({ [TOOL_SECRET]: 'x' }), ...config, '--json'], { cwd: project.dir, env });
+      const called = await runCli(['session', 'call', `lookup_${TOOL_SECRET}`, JSON.stringify({ query: 'x' }), ...config, '--json'], { cwd: project.dir, env });
       expect(called.status, called.stderr).toBe(0);
       expect(called.stdout).not.toContain(TOOL_SECRET);
       expect(JSON.parse(called.stdout)).toMatchObject({ ok: true, tool: 'lookup_<secret:toolKey>' });

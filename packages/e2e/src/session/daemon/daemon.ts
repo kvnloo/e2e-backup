@@ -13,8 +13,7 @@ import { processSecrets, redactError } from '@e2e-dev/core/lib/run/secrecy';
 import { claimSocket, isSocketListening, parseLine, readSocketLines } from '../../internal/local-socket.ts';
 import { onBun } from '../../internal/runtime.ts';
 import { SESSION_BOUNDS } from '../../session-tools/bounds.ts';
-import type { ToolContract } from '../../session-tools/tool-contract.ts';
-import { errorResult, redactJsonValue, redactToolContract } from '../../session-tools/tools.ts';
+import { errorResult, redactJsonValue } from '../../session-tools/tools.ts';
 import { liveSessionEvent } from '../../telemetry/events.ts';
 import type { Telemetry } from '../../telemetry/telemetry.ts';
 import type { SessionHost } from '../host.ts';
@@ -103,20 +102,13 @@ const PROTOCOL_KEYS: ReadonlySet<string> = new Set([
  * `call` drops one that holds a secret, so it passes through as written.
  */
 function skipProtocolField(key: string, parent: Record<string, unknown>): boolean {
-  return (
-    PROTOCOL_KEYS.has(key) ||
-    (key === 'data' && parent['type'] === 'image') ||
-    (key === 'outputDir' && parent['type'] === 'called') ||
-    // A catalog's contracts were redacted when the reply was built, down to the names their schemas declare.
-    (key === 'tools' && parent['kind'] === 'list') ||
-    (key === 'tool' && parent['kind'] === 'detail')
-  );
+  return PROTOCOL_KEYS.has(key) || (key === 'data' && parent['type'] === 'image') || (key === 'outputDir' && parent['type'] === 'called');
 }
 
 /** Redacts every user string in `reply` while preserving protocol discriminators and image bytes. */
 function writeReply(socket: net.Socket, reply: DaemonReply): Promise<void> {
   if (socket.destroyed || socket.writableEnded) return Promise.resolve();
-  const redacted = redactJsonValue(reply, redactError, { skip: skipProtocolField });
+  const redacted = redactJsonValue(reply, redactError, skipProtocolField);
   return new Promise((resolve) => {
     socket.write(`${JSON.stringify(redacted)}\n`, () => resolve());
   });
@@ -169,16 +161,8 @@ async function dispatchDaemonRequest(
         scope: state.options.scope,
         sessions: state.host.list(),
       };
-    case 'tools': {
-      const catalog = await state.host.catalog(request.session, request.tool);
-      // The reply's own pass redacts strings only; the names a tool's schema declares are object keys.
-      const named = (contract: ToolContract): ToolContract => redactToolContract(contract, redactError);
-      return {
-        type: 'catalog',
-        requestId: request.requestId,
-        catalog: catalog.kind === 'list' ? { ...catalog, tools: catalog.tools.map(named) } : { ...catalog, tool: named(catalog.tool) },
-      };
-    }
+    case 'tools':
+      return { type: 'catalog', requestId: request.requestId, catalog: await state.host.catalog(request.session, request.tool) };
     case 'call': {
       // Resolved first: what fails after it reached a live session, so it reports as a failed tool call does, with the session and the tool's output.
       const sessionId = state.host.sessionId(request.session);

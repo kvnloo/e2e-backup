@@ -210,75 +210,28 @@ export function toolContract(
   project: boolean,
   redact: (text: string) => string = (text) => text,
 ): ToolContract {
-  const contract = {
-    name,
-    description: toolDescription(name, tool),
-    signature: toolSignature(name, tool),
+  return {
+    name: redact(name),
+    description: redact(toolDescription(name, tool)),
+    signature: redact(toolSignature(name, tool)),
     readOnly,
     project,
-    inputSchema: toolJsonSchema(tool),
-  };
-  return redactToolContract(contract, redact);
-}
-
-/** `contract` with every text it carries redacted: its name, its strings, and the argument names its schema declares. */
-export function redactToolContract(contract: ToolContract, redact: (text: string) => string): ToolContract {
-  return {
-    ...contract,
-    name: redact(contract.name),
-    description: redact(contract.description),
-    signature: redact(contract.signature),
-    inputSchema: redactSchema(contract.inputSchema, redact) as JSONSchema7,
+    inputSchema: redactJsonValue(toolJsonSchema(tool), redact) as JSONSchema7,
   };
 }
 
-/** JSON Schema keywords whose object keys are names a project tool chose, such as its argument names. */
-const NAMED_SCHEMA_KEYWORDS: ReadonlySet<string> = new Set([
-  'properties',
-  'patternProperties',
-  '$defs',
-  'definitions',
-  'dependentSchemas',
-  'dependentRequired',
-  'dependencies',
-]);
-
-/** JSON Schema keywords whose value is a JSON literal, where object keys are data as much as strings are. */
-const LITERAL_SCHEMA_KEYWORDS: ReadonlySet<string> = new Set(['default', 'const', 'enum', 'examples']);
-
-/** Redacts every string in a JSON Schema and every name it declares or literal it holds, leaving its keywords as they are. */
-function redactSchema(value: unknown, redact: (text: string) => string): unknown {
-  if (Array.isArray(value)) return value.map((item) => redactSchema(item, redact));
-  if (typeof value !== 'object' || value === null) return redactJsonValue(value, redact);
-  return Object.fromEntries(
-    Object.entries(value).map(([keyword, child]) => {
-      if (LITERAL_SCHEMA_KEYWORDS.has(keyword)) return [keyword, redactJsonValue(child, redact, { keys: true })];
-      if (!NAMED_SCHEMA_KEYWORDS.has(keyword) || typeof child !== 'object' || child === null || Array.isArray(child)) {
-        return [keyword, redactSchema(child, redact)];
-      }
-      return [keyword, Object.fromEntries(Object.entries(child).map(([name, schema]) => [redact(name), redactSchema(schema, redact)]))];
-    }),
-  );
-}
-
-export interface RedactJsonOptions {
-  /** Leaves the value under a matched key as it is. */
-  readonly skip?: ((key: string, parent: Record<string, unknown>) => boolean) | undefined;
-  /** Redacts object keys too, for values whose keys are data. */
-  readonly keys?: boolean | undefined;
-}
-
-/** Recursively redacts every string inside a JSON value. */
-export function redactJsonValue(value: unknown, redact: (text: string) => string, options: RedactJsonOptions = {}): unknown {
+/** Recursively redacts every string inside a JSON value, optionally skipping object keys matched by `skipKey`. */
+export function redactJsonValue(
+  value: unknown,
+  redact: (text: string) => string,
+  skipKey?: (key: string, parent: Record<string, unknown>) => boolean,
+): unknown {
   if (typeof value === 'string') return redact(value);
-  if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, redact, options));
+  if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, redact, skipKey));
   if (typeof value === 'object' && value !== null) {
     const obj = value as Record<string, unknown>;
     return Object.fromEntries(
-      Object.entries(obj).map(([k, v]) => [
-        options.keys === true ? redact(k) : k,
-        options.skip?.(k, obj) === true ? v : redactJsonValue(v, redact, options),
-      ]),
+      Object.entries(obj).map(([k, v]) => [k, skipKey?.(k, obj) === true ? v : redactJsonValue(v, redact, skipKey)]),
     );
   }
   return value;

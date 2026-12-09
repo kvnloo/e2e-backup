@@ -15,9 +15,6 @@ import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import type { OperationContext, VideoSegment } from '@e2e-dev/core/lib/engine/surface';
 import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
-import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
-import { outputLayout } from '@e2e-dev/core/lib/run/output';
-import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
 
 export interface SessionRecorderOptions {
   /** Checks whether this session may use the engine's recorder. */
@@ -223,26 +220,4 @@ export function recordingTools(recorder: RecordingControls): ToolSet {
       },
     },
   };
-}
-
-/** A recorder for session `id` writing to `<output>/videos/<session>/`, when the attempt's engine records video. */
-export function attemptRecorder(id: string, config: ResolvedConfig, attempt: StandaloneAttempt, closeName: string): SessionRecorder | undefined {
-  const { startVideo, stopVideo } = attempt.session.artifacts;
-  if (startVideo === undefined || stopVideo === undefined) return undefined;
-  return new SessionRecorder({
-    startVideo,
-    stopVideo,
-    attemptDir: attempt.artifactsDir,
-    outDir: outputLayout(config.output).videos(id),
-    // Not the attempt's signal: a session that hit its TTL still saves the recording on the way out.
-    operation: (timeoutMs) => ({
-      signal: AbortSignal.timeout(timeoutMs),
-      timeoutMs,
-      runId: attempt.runId,
-      attemptId: attempt.attemptId,
-      origin: 'test',
-    }),
-    timeoutMs: config.cleanupTimeout,
-    closeName,
-  });
 }

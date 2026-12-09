@@ -24,7 +24,6 @@ import {
   resolveSessionScope,
   sessionAddress,
   type DaemonMeta,
-  type SessionAddress,
 } from './socket.ts';
 import {
   ClientHello,
@@ -46,8 +45,6 @@ const HANDSHAKE_TIMEOUT_MS = 5_000;
 const OPEN_ATTEMPTS = 5;
 /** The pause before `open` asks again, so a daemon that is shutting down can release its socket. */
 const OPEN_RETRY_MS = 50;
-/** How long an interrupted `open` waits to close the session its daemon opened anyway. */
-const ORPHAN_CLOSE_MS = 2_000;
 
 /** Failures from a daemon that went away before it took the request, so asking another daemon cannot run anything twice. */
 const unreached = new WeakSet<Error>();
@@ -58,7 +55,7 @@ function unreachedDaemon<T extends Error>(error: T): T {
 }
 
 export interface EnsureDaemonOptions {
-  /** The CLI's version, sent in the `hello` that checks a running daemon. */
+  /** The CLI's version, sent in the `hello` of every request. */
   readonly version: string;
   readonly cwd: string;
   readonly scope: string;
@@ -143,69 +140,17 @@ function refusal(frame: ErrorFrame): E2EError {
 }
 
 /**
- * What an authenticated `hello` says about a daemon: `ready` answers (or
- * refuses for a reason its next request reports, such as another protocol),
- * `denied` refused the metadata's token because another daemon now owns the
- * socket, `retiring` is shutting down, `gone` refused or dropped the
- * connection, and `unresponsive` accepted it but never answered.
- */
-type DaemonProbe = 'ready' | 'denied' | 'retiring' | 'gone' | 'unresponsive';
-
-async function probeDaemon(meta: DaemonMeta, version: string): Promise<DaemonProbe> {
-  const hello = await connectAndHello(meta, version);
-  switch (hello.status) {
-    case 'ready':
-      hello.socket.destroy();
-      return 'ready';
-    case 'refused':
-      if (hello.frame.code === 'POLICY_DENIED') return 'denied';
-      return hello.frame.stopping === true ? 'retiring' : 'ready';
-    case 'invalid':
-      return 'ready';
-    case 'gone':
-    case 'unresponsive':
-      return hello.status;
-  }
-}
-
-/**
- * The daemon `address.meta` names once it answers an authenticated `hello`.
- * Waits out a daemon that is shutting down, and rereads the metadata when the
- * socket's owner refuses its token (a replacement took the socket after the
- * metadata was read). Returns undefined, after pruning dead metadata, when no
- * daemon serves the scope.
- */
-async function findRunningDaemon(address: SessionAddress, version: string, deadline: number, signal: AbortSignal | undefined): Promise<DaemonMeta | undefined> {
-  for (;;) {
-    if (signal?.aborted === true) throw cancelledError();
-    const meta = readDaemonMeta(address.meta);
-    if (meta === undefined) return undefined;
-    const probe = await probeDaemon(meta, version);
-    if (probe === 'ready') return meta;
-    if (probe === 'unresponsive') {
-      throw new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon (pid ${meta.pid}) did not complete handshake in time`);
-    }
-    if (probe === 'gone') {
-      pruneStaleMeta(address.meta, address.lock, meta);
-      return undefined;
-    }
-    if (Date.now() >= deadline) {
-      throw new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon (pid ${meta.pid}) was shutting down or replaced and did not settle in time`);
-    }
-    await sleep(CONNECT_POLL_MS);
-  }
-}
-
-/**
  * Returns the live daemon for `options.scope`, spawning one if none is running.
  * Safe under concurrent `e2e session open` calls: if a racing starter wins the
  * lock, this client waits for the winning daemon to finish listening and reuses it.
  */
 async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ readonly meta: DaemonMeta; readonly reused: boolean }> {
   const address = sessionAddress(options.scope, options.env);
-  const deadline = Date.now() + BOOT_TIMEOUT_MS;
-  const existing = await findRunningDaemon(address, options.version, deadline, options.signal);
-  if (existing !== undefined) return { meta: existing, reused: true };
+  const existing = readDaemonMeta(address.meta);
+  if (existing !== undefined) {
+    if (await isSocketListening(existing.socket)) return { meta: existing, reused: true };
+    pruneStaleMeta(address.meta, address.lock, existing);
+  }
 
   const serveArgs = [
     'session',
@@ -229,6 +174,7 @@ async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ readonly me
   });
   fs.closeSync(logFd);
 
+  const deadline = Date.now() + BOOT_TIMEOUT_MS;
   let exitCode: number | undefined;
   let spawnError: Error | undefined;
   const exited = new Promise<void>((resolve) => {
@@ -259,7 +205,7 @@ async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ readonly me
 
     // A daemon writes its metadata only once it listens, under the scope lock.
     const meta = readDaemonMeta(address.meta);
-    if (meta !== undefined && (await probeDaemon(meta, options.version)) === 'ready') {
+    if (meta !== undefined && (await isSocketListening(meta.socket))) {
       child.unref();
       if (meta.pid !== child.pid) {
         // Another concurrent starter won the claim; remove our temporary log once our child exits.
@@ -271,7 +217,7 @@ async function ensureDaemon(options: EnsureDaemonOptions): Promise<{ readonly me
 
     if (exitCode !== undefined) {
       const winner = readDaemonMeta(address.meta);
-      if (winner !== undefined && (await probeDaemon(winner, options.version)) === 'ready') {
+      if (winner !== undefined && (await isSocketListening(winner.socket))) {
         fs.rmSync(address.log, { force: true });
         return { meta: winner, reused: true };
       }
@@ -391,9 +337,10 @@ export async function sendDaemonRequest<K extends RequestKind>(
   const hello = await connectAndHello(meta, version, options.signal);
   switch (hello.status) {
     case 'ready':
-      return exchange<K>(meta, version, hello.socket, body, options);
+      return exchange<K>(hello.socket, body, options);
     case 'refused':
-      throw refusal(hello.frame);
+      // A denied token means a replacement daemon took the socket after the metadata was read.
+      throw hello.frame.code === 'POLICY_DENIED' ? unreachedDaemon(refusal(hello.frame)) : refusal(hello.frame);
     case 'invalid':
       throw new InfrastructureError('SESSION_DAEMON_PROTOCOL', 'expected handshake reply from the session daemon');
     case 'gone':
@@ -406,8 +353,6 @@ export async function sendDaemonRequest<K extends RequestKind>(
 
 /** Writes `body` on an authenticated `socket` and waits for its reply, streaming notices and forwarding a cancel. */
 function exchange<K extends RequestKind>(
-  meta: DaemonMeta,
-  version: string,
   socket: net.Socket,
   body: DaemonRequestMap[K] & { readonly type: K },
   options: RequestOptions,
@@ -444,14 +389,10 @@ function exchange<K extends RequestKind>(
       cancelTimer.unref();
     };
 
-    // Set while an interrupted open closes the session it opened anyway; that close settles the request.
-    let closingOrphan = false;
     socket.on('error', (cause) => {
-      if (closingOrphan) return;
       finish({ err: new InfrastructureError('SESSION_DAEMON_FAILED', `session daemon connection failed: ${cause.message}`, { cause }) });
     });
     socket.once('close', () => {
-      if (closingOrphan) return;
       finish({ err: new InfrastructureError('SESSION_DAEMON_FAILED', 'session daemon closed the connection before answering') });
     });
 
@@ -473,14 +414,7 @@ function exchange<K extends RequestKind>(
       if (!('requestId' in reply) || reply.requestId !== requestId) return true;
 
       if (options.signal?.aborted === true) {
-        if (reply.type !== 'opened') {
-          finish({ err: cancelledError() });
-          return false;
-        }
-        // The open passed the point of no return before the cancel arrived: close the session nobody will use.
-        closingOrphan = true;
-        if (cancelTimer !== undefined) clearTimeout(cancelTimer);
-        void closeOrphan(meta, version, reply.sessionId).then(() => finish({ err: cancelledError() }));
+        finish({ err: cancelledError() });
         return false;
       }
       const matched = replySchema.safeParse(reply);
@@ -496,11 +430,6 @@ function exchange<K extends RequestKind>(
     socket.write(`${JSON.stringify(request)}\n`);
     if (options.signal?.aborted === true) onAbort();
   });
-}
-
-/** Closes `sessionId` on a best-effort basis, within about `ORPHAN_CLOSE_MS`. */
-async function closeOrphan(meta: DaemonMeta, version: string, sessionId: string): Promise<void> {
-  await sendDaemonRequest(meta, version, { type: 'close', session: sessionId }, { signal: AbortSignal.timeout(ORPHAN_CLOSE_MS) }).catch(() => undefined);
 }
 
 export interface OpenOnDaemonOptions extends EnsureDaemonOptions {
