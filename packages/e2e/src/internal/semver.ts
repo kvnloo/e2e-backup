@@ -94,6 +94,28 @@ export function specAccepts(spec: string, version: Version): boolean | undefined
   return sets.some((set) => set !== undefined && setSatisfies(version, set));
 }
 
+/**
+ * Whether `spec` can admit any version `>= floor`. Returns `false` when every
+ * comparator set carries an upper bound strictly below `floor` (such as
+ * `0.26.0`, `<0.27.0`, `>=0.25.0 <0.27.0`, or `>=0.26.0 <=0.26.9`), `true`
+ * when at least one set permits a version `>= floor`, and `undefined` for a
+ * non-semver spec (`workspace:*`, `latest`, `file:...`).
+ */
+export function specAdmitsAtLeast(spec: string, floor: Version): boolean | undefined {
+  const sets = spec.split('||').map(parseComparatorSet);
+  if (sets.includes(undefined)) return undefined;
+  return sets.some((set) => set !== undefined && setAdmitsAtLeast(set, floor));
+}
+
+function setAdmitsAtLeast(set: readonly Comparator[], floor: Version): boolean {
+  return set.every(({ operator, version: bound }) => {
+    const order = compareVersions(bound, floor);
+    if (operator === '<') return order > 0;
+    if (operator === '<=' || operator === '=') return order >= 0;
+    return true;
+  });
+}
+
 function parseComparatorSet(text: string): Comparator[] | undefined {
   const trimmed = text.trim();
   const hyphen = HYPHEN.exec(trimmed);

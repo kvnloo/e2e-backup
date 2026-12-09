@@ -1285,7 +1285,7 @@ can run there too. The fixtures of every target are inferred from
 `e2e.config.ts` by [`createTest`](#createtest) (available from `e2e` 0.27.0) or
 the third type argument of [`test.extend`](#test-extend):
 
-```ts title="fixtures/test.ts"
+```ts title="tests/fixtures.ts"
 import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
@@ -1294,7 +1294,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 ```
 
 ```ts title="tests/sign-out.e2e.ts"
-import { test } from '../fixtures/test.js';
+import { test } from './fixtures.js';
 
 test('signs out', async ({ app, context }) => {
   if (context.platform === 'ios') {

@@ -1,11 +1,12 @@
 /**
- * `createTest(config)` runtime identity, single-evaluation config reuse,
- * mismatched `--config` rejection (Node and Bun), fresh-graph reload, and
+ * `createTest(config)` runtime behavior, single-evaluation config reuse,
+ * mismatched `--config` rejection (including shallow-cloned configs from
+ * `e2e mcp` and symlinked project roots), fresh-graph reload, and
  * `tsc --noEmit` verification of generated multi-engine scaffolds.
  */
 
-import { execFile, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,6 @@ import { defineEngine } from '../../src/engine/index.ts';
 import { linkPackageModules, linkWorkspacePackages } from '../helpers/link-workspace.ts';
 
 const execFileAsync = promisify(execFile);
-const hasBun = spawnSync('bun', ['--version'], { stdio: 'ignore' }).status === 0;
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CLI = path.join(PACKAGE_ROOT, 'dist', 'cli', 'bin.js');
 const TSC_BIN = path.join(PACKAGE_ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
@@ -25,6 +25,8 @@ const loaderModule = '../../dist/config/load.js';
 const { loadConfigModule } = (await import(loaderModule)) as typeof import('../../src/config/load.ts');
 const resolveModule = '../../dist/config/resolve-run.js';
 const { resolveConfig } = (await import(resolveModule)) as typeof import('../../src/config/resolve-run.ts');
+const mcpConfigModule = '../../dist/mcp/config.js';
+const { loadProjectConfig } = (await import(mcpConfigModule)) as typeof import('../../src/mcp/config.ts');
 const collectModule = '../../dist/collect/collect.js';
 const { collect } = (await import(collectModule)) as typeof import('../../src/collect/collect.ts');
 const secretsModule = '@e2e-dev/core/lib/secrets';
@@ -159,7 +161,7 @@ test('runs under alternate config', () => {
     });
   });
 
-  it.skipIf(!hasBun)('rejects collecting a createTest() fixture under a different --config on Bun, naming both files', async () => {
+  it('enforces the createTest mismatch guard on shallow-cloned configs from mcp loadProjectConfig and formats relative paths under a symlinked projectRoot', async () => {
     linkWorkspacePackages(dir, 'e2e', 'core');
     write({
       'package.json': JSON.stringify({ type: 'module' }),
@@ -188,21 +190,26 @@ import config from '../e2e.config.js';
 
 export const test = createTest(config);
 `,
-      'tests/example.e2e.ts': `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+      'tests/example.e2e.ts': `import { test } from './fixtures.js';
 
-test('runs under alternate config on Bun', () => {
-  expect(true).toBe(true);
-});
+test('runs under mcp config', () => {});
 `,
     });
 
-    await expect(
-      execFileAsync('bun', [CLI, 'run', '--config', 'e2e.other.config.ts', '--workers', '1', '--no-cache'], { cwd: dir }),
-    ).rejects.toMatchObject({
-      code: 2,
-      stdout: expect.stringMatching(/createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/),
-    });
+    // Simulate a symlinked project root (like /var -> /private/var on macOS).
+    const linkParent = mkdtempSync(path.join(os.tmpdir(), 'e2e-create-test-link-'));
+    const linkDir = path.join(linkParent, 'project');
+    try {
+      symlinkSync(dir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+      const otherConfigPath = path.join(linkDir, 'e2e.other.config.ts');
+      const loaded = await loadProjectConfig(otherConfigPath, {}, 'mcp-mismatch-1');
+      setSecretRegistry(loaded);
+      await expect(collect(loaded, [], 'mcp-mismatch-1')).rejects.toThrow(
+        /createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/,
+      );
+    } finally {
+      rmSync(linkParent, { recursive: true, force: true });
+    }
   });
 
   it('collects tests across fresh-graph config reloads with updated config values', async () => {

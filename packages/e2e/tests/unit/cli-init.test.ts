@@ -718,22 +718,35 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(output()).toContain('Skipped the MCP server');
   });
 
-  it('refuses to scaffold without writing anything when tests/fixtures.ts already exists, and creates none beside an existing config', async () => {
+  it('keeps an existing tests/fixtures.ts untouched and imports from the engine package instead, and creates no fixture beside an existing config', async () => {
     mkdirSync(path.join(dir, 'tests'), { recursive: true });
-    writeFileSync(path.join(dir, 'tests', 'fixtures.ts'), '// existing fixture\n');
-    expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
-    expect(read('tests/fixtures.ts')).toBe('// existing fixture\n');
-    expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
-    expect(existsSync(path.join(dir, 'package.json'))).toBe(false);
-    expect(output()).toContain('tests/fixtures.ts already exists');
-
-    rmSync(path.join(dir, 'tests', 'fixtures.ts'));
-    expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
-    expect(read('tests/fixtures.ts')).toContain('createTest(config)');
+    writeFileSync(path.join(dir, 'tests', 'fixtures.ts'), '// existing Playwright fixture\n');
+    expect((await init(dir, { yes: true, engines: ['web', 'mobile'], gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
+    expect(read('tests/fixtures.ts')).toBe('// existing Playwright fixture\n');
+    expect(read('e2e.config.ts')).toContain('export default defineConfig(');
+    expect(read('tests/web.e2e.ts')).toContain("import { test } from '@e2e-dev/web';");
+    expect(read('tests/mobile.e2e.ts')).toContain("import { test } from '@e2e-dev/mobile';");
+    expect(output()).toContain('Exists, not touching: tests/fixtures.ts (example tests import from the engine package instead)');
 
     rmSync(path.join(dir, 'tests', 'fixtures.ts'));
     expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).result).toBe('already-initialized');
     expect(existsSync(path.join(dir, 'tests', 'fixtures.ts'))).toBe(false);
+  });
+
+  it.skipIf(!symlinks)('keeps a symlinked tests/fixtures.ts untouched without writing through it', async () => {
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-outside-'));
+    try {
+      const target = path.join(outside, 'secret.ts');
+      writeFileSync(target, '// outside file\n');
+      mkdirSync(path.join(dir, 'tests'), { recursive: true });
+      symlinkSync(target, path.join(dir, 'tests', 'fixtures.ts'));
+      expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
+      expect(readFileSync(target, 'utf8')).toBe('// outside file\n');
+      expect(read('tests/example.e2e.ts')).toContain("import { test } from '@e2e-dev/web';");
+      expect(output()).toContain('Exists, not touching: tests/fixtures.ts');
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it.skipIf(!symlinks)('refuses to scaffold through a symlinked tests directory and writes nothing', async () => {
@@ -757,12 +770,18 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(output()).toContain('Cannot write tests/fixtures.ts: tests is not a directory');
   });
 
-  it('refuses to scaffold createTest when package.json pins an older e2e release', async () => {
-    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'old-app', type: 'module', devDependencies: { e2e: '0.26.0' } }));
+  it.each([
+    '0.26.0',
+    '^0.26.0',
+    '<0.27.0',
+    '>=0.25.0 <0.27.0',
+    '>=0.26.0 <=0.26.9',
+  ])('refuses to scaffold createTest when package.json pins an older e2e range (%s)', async (spec) => {
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'old-app', type: 'module', devDependencies: { e2e: spec } }));
     expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
     expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
     expect(existsSync(path.join(dir, 'tests', 'fixtures.ts'))).toBe(false);
-    expect(output()).toContain('package.json pins e2e@0.26.0, which predates createTest()');
+    expect(output()).toContain(`package.json pins e2e@${spec}, which predates createTest()`);
   });
 
   it('allows init when package.json already declares ^0.27.0 even if node_modules still holds an older e2e', async () => {

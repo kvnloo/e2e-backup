@@ -1086,8 +1086,9 @@ export function createTest<
     if (passedPath !== undefined && active.configPath !== undefined && realPath(passedPath) === realPath(active.configPath)) {
       return;
     }
+    const root = realPath(active.projectRoot);
     const label = (file: string): string => {
-      const rel = path.relative(active.projectRoot, file).split(path.sep).join('/');
+      const rel = path.relative(root, realPath(file)).split(path.sep).join('/');
       return rel === '' || rel.startsWith('..') || path.isAbsolute(rel) ? file : rel;
     };
     const where = fixtureFile === undefined ? 'createTest(config)' : `createTest(config) in ${label(fixtureFile)}`;

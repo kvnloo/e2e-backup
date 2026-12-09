@@ -17,8 +17,10 @@ export interface EnginePreset {
   readonly settings: readonly string[];
   /** The test file name beside other engines' examples: `tests/<file>.e2e.ts`. */
   readonly file: string;
+  /** The engine package exporting `test`, used when `tests/fixtures.ts` is skipped. */
+  readonly testPackage: string;
   /** The example test; `options` is the test options argument with its trailing `, `, or empty. */
-  readonly example: (options: string) => string;
+  readonly example: (options: string, testImport: string) => string;
   readonly aiExample: (options: string) => string;
   /** Whether the run hint sets APP_URL, for engines that drive a URL. */
   readonly needsAppUrl: boolean;
@@ -50,8 +52,9 @@ export function getEnginePresets() {
 }`,
       settings: [],
       file: 'web',
-      example: (options: string) => `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+      testPackage: '@e2e-dev/web',
+      example: (options: string, testImport: string) => `import { expect } from 'e2e';
+import { test } from '${testImport}';
 
 test('app opens', ${options}async ({ app, screen }) => {
   await app.open('/');
@@ -81,8 +84,9 @@ test('app opens', ${options}async ({ app, screen }) => {
         : "{ name: 'android', engine: mobile({ platform: 'android' }), app: { bundleId: 'com.android.settings' } }",
       settings: ['  workers: 1,'],
       file: 'mobile',
-      example: (options: string) => `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+      testPackage: '@e2e-dev/mobile',
+      example: (options: string, testImport: string) => `import { expect } from 'e2e';
+import { test } from '${testImport}';
 
 test('Settings opens', ${options}async ({ app, screen }) => {
   await app.open();
@@ -120,8 +124,9 @@ test('Settings opens', ${options}async ({ app, screen }) => {
       target: "{ name: 'electron', engine: electron(), app: { appPath: '.' } }",
       settings: [],
       file: 'electron',
-      example: (options: string) => `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+      testPackage: '@e2e-dev/electron',
+      example: (options: string, testImport: string) => `import { expect } from 'e2e';
+import { test } from '${testImport}';
 
 test('app opens', ${options}async ({ app, context }) => {
   await app.open();
@@ -151,8 +156,9 @@ test('app opens', ${options}async ({ app, context }) => {
       target: "{ name: 'macos', engine: desktop(), app: { bundleId: 'com.apple.calculator' } }",
       settings: [],
       file: 'desktop',
-      example: (options: string) => `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+      testPackage: '@e2e-dev/desktop',
+      example: (options: string, testImport: string) => `import { expect } from 'e2e';
+import { test } from '${testImport}';
 
 test('Calculator opens', ${options}async ({ app, screen }) => {
   await app.open();

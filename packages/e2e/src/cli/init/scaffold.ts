@@ -114,12 +114,13 @@ function targetsConfig(engines: NonEmpty<EnginePreset>, app: ScaffoldApp | undef
  * one file per engine, each test scoped to its engine's platform so the other
  * engines' targets skip it.
  */
-function exampleTests(engines: NonEmpty<EnginePreset>, ai: boolean): ScaffoldTest[] {
+function exampleTests(engines: NonEmpty<EnginePreset>, ai: boolean, useFixture: boolean): ScaffoldTest[] {
   const [engine, ...others] = engines;
-  if (others.length === 0) return [{ name: 'example', content: engine.example('') + (ai ? engine.aiExample('') : '') }];
+  const testImport = (preset: EnginePreset): string => (useFixture ? './fixtures.js' : preset.testPackage);
+  if (others.length === 0) return [{ name: 'example', content: engine.example('', testImport(engine)) + (ai ? engine.aiExample('') : '') }];
   return engines.map((preset) => {
     const options = `{ platforms: ['${preset.platform}'] }, `;
-    return { name: preset.file, content: preset.example(options) + (ai ? preset.aiExample(options) : '') };
+    return { name: preset.file, content: preset.example(options, testImport(preset)) + (ai ? preset.aiExample(options) : '') };
   });
 }
 
@@ -141,7 +142,13 @@ export function runnerDependency(): Readonly<Record<string, string>> {
  * AI support. With `app`, the web target starts the
  * detected app instead of reading `APP_URL`.
  */
-export function createScaffold(engineIds: NonEmpty<EngineId>, model: ScaffoldModel | undefined, app?: ScaffoldApp) {
+export function createScaffold(
+  engineIds: NonEmpty<EngineId>,
+  model: ScaffoldModel | undefined,
+  app?: ScaffoldApp,
+  options?: { readonly useFixture?: boolean },
+) {
+  const useFixture = options?.useFixture ?? true;
   const [first, ...rest] = engineIds;
   const engines: NonEmpty<EnginePreset> = [getEnginePreset(first), ...rest.map(getEnginePreset)];
   const gateway = model?.gateway;
@@ -173,8 +180,8 @@ ${preamble}export default defineConfig({
 ${configFields.join('\n')}
 });
 `,
-    fixture: TEST_FIXTURE,
-    tests: exampleTests(engines, gateway !== undefined),
+    fixture: useFixture ? TEST_FIXTURE : undefined,
+    tests: exampleTests(engines, gateway !== undefined, useFixture),
     // A detected app's target has its own URL.
     needsAppUrl: engines.some((engine) => engine.needsAppUrl && !(engine.id === 'web' && webApp !== undefined)),
     /** Whether the config starts the app, which a fresh CI machine needs. */

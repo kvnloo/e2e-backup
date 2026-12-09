@@ -382,37 +382,42 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
   } else if (framework?.kind === 'unsupported') {
     clack.log.warn(`Found ${framework.framework}, but ${framework.reason}; set app.url and app.command in e2e.config.ts, see ${DOCS_URL}${framework.docs}`);
   }
-  // Only a new config has a scaffold: an existing config keeps its engines, its example tests, and where its app is.
-  const scaffold = newEngines === undefined ? undefined : createScaffold(newEngines, model, app === undefined ? undefined : { app, manager });
-  // The scaffold's config and example read APP_URL.
-  const needsAppUrl = scaffold?.needsAppUrl === true;
   // The typed test fixture and examples belong to a new config: beside an existing one, files that are gone were deleted on purpose.
   const fixturePath = path.join(cwd, 'tests', 'fixtures.ts');
   const fixtureRelative = posixRelative(cwd, fixturePath);
-  if (example === undefined && scaffold !== undefined) {
-    const pinnedRunner = incompatiblePinnedRunner(cwd, pkg.manifest);
-    if (pinnedRunner !== undefined) {
-      clack.log.error(
-        `package.json pins e2e@${pinnedRunner}, which predates createTest(); upgrade e2e to ^0.27.0 or run your project's own e2e init`,
-      );
+  const testsDir = path.dirname(fixturePath);
+  let useFixture = true;
+  if (example === undefined && newEngines !== undefined) {
+    const testsLink = linkOnPath(cwd, testsDir);
+    if (testsLink !== undefined) {
+      clack.log.error(`Cannot write ${fixtureRelative}: symlink at ${testsLink.relative} -> ${testsLink.target}; remove or replace it before running e2e init`);
       return done('invalid-project', 2);
     }
-    const fixtureLink = linkOnPath(cwd, fixturePath);
-    if (fixtureLink !== undefined) {
-      clack.log.error(`Cannot write ${fixtureRelative}: symlink at ${fixtureLink.relative} -> ${fixtureLink.target}; remove or replace it before running e2e init`);
-      return done('invalid-project', 2);
-    }
-    const testsDir = path.dirname(fixturePath);
     if (existsSync(testsDir) && !statSync(testsDir).isDirectory()) {
       clack.log.error(`Cannot write ${fixtureRelative}: tests is not a directory; move or remove it before running e2e init`);
       return done('invalid-project', 2);
     }
-    if (existsSync(fixturePath)) {
-      clack.log.error(`${fixtureRelative} already exists; move or remove it before running e2e init`);
-      return done('invalid-project', 2);
+    // Keep an existing tests/fixtures.ts (e.g. a Playwright suite's fixture file) and import test from the engine package instead.
+    if (existsSync(fixturePath) || linkOnPath(cwd, fixturePath) !== undefined) {
+      useFixture = false;
+      clack.log.warn(`Exists, not touching: ${fixtureRelative} (example tests import from the engine package instead)`);
+    } else {
+      const pinnedRunner = incompatiblePinnedRunner(cwd, pkg.manifest);
+      if (pinnedRunner !== undefined) {
+        clack.log.error(
+          `package.json pins e2e@${pinnedRunner}, which predates createTest(); upgrade e2e to ^0.27.0 or run your project's own e2e init`,
+        );
+        return done('invalid-project', 2);
+      }
     }
   }
-  const plannedFixture: PlannedFile | undefined = scaffold === undefined
+  // Only a new config has a scaffold: an existing config keeps its engines, its example tests, and where its app is.
+  const scaffold = newEngines === undefined
+    ? undefined
+    : createScaffold(newEngines, model, app === undefined ? undefined : { app, manager }, { useFixture });
+  // The scaffold's config and example read APP_URL.
+  const needsAppUrl = scaffold?.needsAppUrl === true;
+  const plannedFixture: PlannedFile | undefined = scaffold?.fixture === undefined
     ? undefined
     : { relative: fixtureRelative, content: scaffold.fixture, existing: false };
   const tests = scaffold === undefined

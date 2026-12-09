@@ -21,10 +21,16 @@ const configSourcesSlot = realmSlot<WeakMap<object, string>>('e2e.config-sources
 const configSources = configSourcesSlot.get(globalThis) ?? new WeakMap<object, string>();
 configSourcesSlot.set(globalThis, configSources);
 
-/** Raw config metadata for each `ResolvedConfig` produced by `resolveConfig`. */
-const resolvedConfigsSlot = realmSlot<WeakMap<ResolvedConfig, ActiveConfigContext>>('e2e.resolved-configs.v1');
-const resolvedConfigs = resolvedConfigsSlot.get(globalThis) ?? new WeakMap<ResolvedConfig, ActiveConfigContext>();
-resolvedConfigsSlot.set(globalThis, resolvedConfigs);
+/**
+ * Own enumerable symbol carrying `ActiveConfigContext` directly on a
+ * `ResolvedConfig`, so shallow clones (`{ ...resolveConfig(...), configPath }`
+ * in `mcp/config.ts` or `assignPorts`) preserve it without dropping the
+ * `createTest(config)` mismatch guard, while `Object.keys` and `JSON.stringify`
+ * ignore it. Shared across copies of `e2e` via `Symbol.for`.
+ */
+const ACTIVE_CONFIG_SYMBOL = Symbol.for('e2e.active-config.v1');
+
+type TaggedResolvedConfig = ResolvedConfig & { [ACTIVE_CONFIG_SYMBOL]?: ActiveConfigContext };
 
 /** Records the absolute file path that produced `config`. */
 export function recordConfigSource(config: object, filePath: string): void {
@@ -38,12 +44,12 @@ export function configSourceOf(config: object): string | undefined {
 
 /** Associates a resolved config with its raw export and paths. */
 export function recordResolvedConfig(resolved: ResolvedConfig, active: ActiveConfigContext): void {
-  resolvedConfigs.set(resolved, active);
+  (resolved as TaggedResolvedConfig)[ACTIVE_CONFIG_SYMBOL] = active;
 }
 
 /** Returns the active config context for `resolved`, if recorded. */
 export function activeConfigOf(resolved: ResolvedConfig): ActiveConfigContext | undefined {
-  return resolvedConfigs.get(resolved);
+  return (resolved as TaggedResolvedConfig)[ACTIVE_CONFIG_SYMBOL];
 }
 
 /**
