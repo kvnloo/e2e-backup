@@ -403,8 +403,8 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
       clack.log.error(`Cannot write ${fixtureRelative}: tests is not a directory; move or remove it before running e2e init`);
       return done('invalid-project', 2);
     }
-    // Check sibling extensions (`e2e.js`, `e2e.mts`, etc.) too: writing `tests/e2e.ts` beside `tests/e2e.js` breaks `./e2e.js` resolution on Node and Bun.
-    for (const name of ['e2e.ts', 'e2e.js', 'e2e.mts', 'e2e.mjs', 'e2e.cts', 'e2e.cjs']) {
+    // Check sibling extensions (`e2e.tsx`, `e2e.js`, `e2e.jsx`, etc.) too: writing `tests/e2e.ts` beside them breaks `./e2e.js` resolution on Node and Bun.
+    for (const name of ['e2e.ts', 'e2e.tsx', 'e2e.js', 'e2e.jsx', 'e2e.mts', 'e2e.mjs', 'e2e.cts', 'e2e.cjs']) {
       const candidate = path.join(testsDir, name);
       if (existsSync(candidate) || linkOnPath(cwd, candidate) !== undefined) {
         clack.log.error(`${posixRelative(cwd, candidate)} already exists; move or remove it before running e2e init`);

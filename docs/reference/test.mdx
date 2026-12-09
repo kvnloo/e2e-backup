@@ -512,8 +512,8 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 - Ties the fixture module to one config file: collecting tests or hooks
   created from it under a different `--config` file (including a variant config
   such as `e2e.ci.config.ts` that spreads a base config) throws
-  `COLLECTION_ERROR`. Keep CI and local differences in one config through `ci`
-  or `process.env` instead of variant config files.
+  `COLLECTION_ERROR`. Keep CI and local differences in one config through
+  `process.env.CI` instead of variant config files.
 - `e2e init` generates `tests/e2e.ts` beside a new config and imports
   `test` from `./e2e.js` in the scaffolded example tests.
 

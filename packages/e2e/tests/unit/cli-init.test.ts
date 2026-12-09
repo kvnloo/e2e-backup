@@ -734,7 +734,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(existsSync(path.join(dir, 'tests', 'e2e.ts'))).toBe(false);
   });
 
-  it.each(['e2e.ts', 'e2e.js', 'e2e.mts', 'e2e.mjs'])(
+  it.each(['e2e.ts', 'e2e.tsx', 'e2e.js', 'e2e.jsx', 'e2e.mts', 'e2e.mjs', 'e2e.cts', 'e2e.cjs'])(
     'refuses to scaffold without writing anything when tests/%s already exists',
     async (existing) => {
       mkdirSync(path.join(dir, 'tests'), { recursive: true });

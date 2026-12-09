@@ -4,7 +4,6 @@
  * collection without evaluating the config file twice.
  */
 
-import type { ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
 
 /** Active config paths passed into module collection for `createTest(config)` checks. */
@@ -19,16 +18,11 @@ const configSources = configSourcesSlot.get(globalThis) ?? new WeakMap<object, s
 configSourcesSlot.set(globalThis, configSources);
 
 /** Records the absolute file path that produced `config`. */
-export function recordConfigSource(config: unknown, filePath: string): void {
-  if (typeof config === 'object' && config !== null) configSources.set(config, filePath);
+export function recordConfigSource(config: object, filePath: string): void {
+  configSources.set(config, filePath);
 }
 
 /** Returns the recorded source file of `config`, if known. */
-export function configSourceOf(config: unknown): string | undefined {
-  return typeof config === 'object' && config !== null ? configSources.get(config) : undefined;
-}
-
-/** Reads the active config paths directly from `ResolvedConfig`'s plain fields. */
-export function activeConfigFrom(config: Pick<ResolvedConfig, 'configPath' | 'projectRoot'>): ActiveConfigContext {
-  return { configPath: config.configPath, projectRoot: config.projectRoot };
+export function configSourceOf(config: object): string | undefined {
+  return configSources.get(config);
 }

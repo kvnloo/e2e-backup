@@ -341,7 +341,7 @@ test('runs under alternate config on Bun', () => {
     const result = await runBun([CLI, 'run', '--config', 'e2e.other.config.ts', '--workers', '1', '--no-cache']);
     expect(result.code).toBe(2);
     expect(result.stdout).toMatch(
-      /a fixture created with createTest\(config\) received a different config, but this run loaded e2e\.other\.config\.ts/,
+      /a fixture created with createTest\(config\) does not match e2e\.other\.config\.ts; run with the config file it imports, or keep variants in one config/,
     );
   });
 });

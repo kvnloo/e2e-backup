@@ -9,7 +9,6 @@ import { collectFromRegistration, type CollectedTest } from '../../collect/colle
 import { collectFile } from '../../collect/collect-file.ts';
 import type { ModuleRegistration } from '../../collect/registry.ts';
 import type { TestTargetPair } from '../../collect/select.ts';
-import { activeConfigFrom } from '../../config/config-identity.ts';
 import { loadConfigModule } from '../../config/load.ts';
 import { assignPorts } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig } from '../../config/resolve-run.ts';
@@ -197,10 +196,9 @@ async function bootstrap(
   );
 
   let collectCounter = 0;
-  const activeConfig = activeConfigFrom(config);
   const importUnit = (unit: RunUnitMessage): Promise<ModuleRegistration> => {
     collectCounter += 1;
-    return collectFile(unit.absolutePath, `worker-collect-${collectCounter}`, staticSecretLedger(config.allSecrets).redact, undefined, activeConfig);
+    return collectFile(unit.absolutePath, `worker-collect-${collectCounter}`, staticSecretLedger(config.allSecrets).redact, undefined, config);
   };
   // A registration serves every unit of its file this worker runs, so its tests are collected one time.
   const testsById = new WeakMap<ModuleRegistration, ReadonlyMap<string, CollectedTest>>();

@@ -182,11 +182,6 @@ class Collector {
     this.moduleFile = moduleFile === undefined ? undefined : realPath(moduleFile);
   }
 
-  /** Marks the currently evaluating module as a registrar so fresh loads re-evaluate it. */
-  markRegistrar(): void {
-    reportRegistrar(this.moduleFile);
-  }
-
   close(): ModuleRegistration {
     this.closed = true;
     checkParallelNesting(this.groups, this.fileParallel);
@@ -1084,18 +1079,20 @@ export function createTest<
   ConfigBase<TestFixtures, Config> & ConfigFixtures<Config, 'test'>,
   ConfigBase<WorkerFixtures, Config> & ConfigFixtures<Config, 'worker'>
 > {
-  // Mark the fixture module as a registrar so a collection under one `--config`
-  // never leaves a cached config instance behind for a later collection.
-  collectorSlot.get(globalThis)?.markRegistrar();
   const checkConfig = (collector: Collector): void => {
     const active = collector.activeConfig;
     if (active?.configPath === undefined) return;
     const passedPath = configSourceOf(config);
     if (passedPath !== undefined && realPath(passedPath) === realPath(active.configPath)) return;
     const loaded = displayPath(active.projectRoot, active.configPath);
-    const received = passedPath === undefined ? 'a different config' : displayPath(active.projectRoot, passedPath);
+    if (passedPath === undefined) {
+      throw new CollectionError(
+        `a fixture created with createTest(config) does not match ${loaded}; run with the config file it imports, or keep variants in one config`,
+      );
+    }
+    const expected = displayPath(active.projectRoot, passedPath);
     throw new CollectionError(
-      `a fixture created with createTest(config) received ${received}, but this run loaded ${loaded}; a fixture created with createTest() is tied to its config`,
+      `a fixture created with createTest(config) uses ${expected}, but this run loaded ${loaded}; run with ${expected} or keep variants in one config`,
     );
   };
   return createTestAPI([], checkConfig).extend<{}, {}, Config>();
