@@ -164,9 +164,10 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   test's own browser: no second browser starts, and a browser provider
   leases none. On bidi it is a second browser, and on Electron a second app
   process. It uses the target's app as configured and starts no app command.
-- It has its own `app`, `screen`, and `agent`, and the same screen members as
-  the test's context. It has no `browser` or `electron` fixture: use its
-  screens' `url` and `evaluate`, and on the web `goto`.
+- It has its own `app`, `screen`, and `agent`, its own isolated `app.logs`
+  and `app.errors` buffers, and the same screen members as the test's
+  context. It has no `browser` or `electron` fixture: use its screens' `url`,
+  `evaluate`, `logs`, and `errors`, and `goto` on web and bidi.
 - The report lists its steps under `name`. When the test records video, its
   video is kept as `video/<name>.webm`, with later parts as
   `video/<name>~part<n>.webm`. Its agent steps have recordings of their own.
@@ -208,6 +209,8 @@ these members too, each on the engines
 | [`isActive`](#screen-isactive) | `Promise<boolean>` |
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
+| [`logs`](#screen-logs) | `LogStream<LogEntry>` |
+| [`errors`](#screen-errors) | `LogStream<AppError>` |
 | [`url`](#screen-url) | `Promise<string>` |
 | [`goto`](#screen-goto) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
@@ -250,6 +253,30 @@ is. A recorded step named `screen.activate`.
 
 Closes the screen. Closing one that has already closed does nothing. A
 recorded step named `screen.close`.
+
+#### `screen.logs`
+
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0, `@e2e-dev/electron`
+0.2.0, or `@e2e-dev/bidi` 0.0.1.
+
+Console entries from this tab or window during the attempt, with the same
+[`LogStream<LogEntry>`](/reference/app#logs) methods, redaction, and limits
+as `app.logs`. Reads in the background without activating the screen, and
+keeps its retained entries even after the tab or window closes. Fails with
+`UNSUPPORTED_CAPABILITY` on engines that don't declare `logs`, such as
+desktop.
+
+#### `screen.errors`
+
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0, `@e2e-dev/electron`
+0.2.0, or `@e2e-dev/bidi` 0.0.1.
+
+Uncaught errors and unhandled promise rejections from this tab or window
+during the attempt, with the same [`LogStream<AppError>`](/reference/app#errors)
+API as `app.errors`. Reads in the background without activating the screen,
+and keeps its retained entries even after the tab or window closes. Fails
+with `UNSUPPORTED_CAPABILITY` on engines that don't declare `errors`, such
+as desktop.
 
 #### `screen.url`
 
@@ -335,23 +362,26 @@ await agent.act('Pay with the saved card');
 
 ## What each engine has
 
-| Member | Web, bidi | Electron | Desktop | Mobile |
-| --- | --- | --- | --- | --- |
-| `context.screens`, `context.waitForScreen` | yes | yes | yes | - |
-| `context.newScreen` | yes | - | - | - |
-| `title`, `isClosed`, `isActive`, `activate`, `close` on a screen | yes | yes | yes | - |
-| `url`, `locator`, `evaluate` on a screen | yes | yes | - | - |
-| `goto` on a screen | yes | - | - | - |
-| `reload` on a screen | - | yes | - | - |
-| [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) on a screen | - | - | - | yes |
-| `context.create` | yes | yes | - | - |
-| `context.create({ session })` | yes | - | - | - |
+| Member | Web | Bidi | Electron | Desktop | Mobile |
+| --- | --- | --- | --- | --- | --- |
+| `context.screens`, `context.waitForScreen` | yes | yes | yes | yes | - |
+| `context.newScreen` | yes | yes | - | - | - |
+| `title`, `isClosed`, `isActive`, `activate`, `close` on a screen | yes | yes | yes | yes | - |
+| `url`, `locator`, `evaluate` on a screen | yes | yes | yes | - | - |
+| `goto` on a screen | yes | yes | - | - | - |
+| `logs`, `errors` on `app` and `WindowScreen` | yes | yes | yes | - | - |
+| `reload` on a screen | - | - | yes | - | - |
+| [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) on a screen | - | - | - | - | yes |
+| `context.create` | yes | yes | yes | - | - |
+| `context.create({ session })` | yes | yes | - | - | - |
 
 A member marked - is a type error when `test` comes from the engine's
-package, with one exception: `context.create({ session })` compiles on
-Electron, where no setup test can save a session to name.
-`context.create()` on a web target without a fresh browser context, and
-`close()` on the test's own context, compile and fail at run time.
+package, with two exceptions: `context.create({ session })` compiles on
+Electron, where no setup test can save a session to name, and `logs` and
+`errors` on `app`, plus on `WindowScreen` on desktop, compile and fail at run
+time with `UNSUPPORTED_CAPABILITY`. `context.create()` on a web target
+without a fresh browser context, and `close()` on the test's own context,
+also compile and fail at run time.
 
 A mobile target has one screen. Electron and the desktop engine save no
 sessions.
@@ -387,6 +417,8 @@ export interface WindowScreen extends Screen {
   isActive(): Promise<boolean>;
   activate(): Promise<void>;
   close(): Promise<void>;
+  readonly logs: LogStream<LogEntry>;
+  readonly errors: LogStream<AppError>;
 }
 
 export interface ScreenMatcher {

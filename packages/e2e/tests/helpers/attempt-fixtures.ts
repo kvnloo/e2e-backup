@@ -25,13 +25,15 @@ export interface AttemptFixturesOptions {
   readonly app?: TargetApp;
   /** The attempt's signal, for a test that ends the attempt itself. */
   readonly signal?: AbortSignal;
+  /** Replaces secret values in what the attempt's steps and reads return. */
+  readonly redact?: (text: string) => string;
 }
 
 export function attemptFixtures(engine: EngineHandle, options: AttemptFixturesOptions = {}): { fixtures: AttemptFixtures['fixtures']; steps: StepRecorder; config: ReturnType<typeof resolveConfig> } {
   const target = { name: ATTEMPT_TARGET, engine, ...(options.app === undefined ? {} : { app: options.app }) };
   const config = resolveConfig({ targets: [target], cache: 'off', ...options.config }, { projectRoot: process.cwd(), env: {} });
   const signal = options.signal ?? new AbortController().signal;
-  const steps = new StepRecorder('attempt');
+  const steps = new StepRecorder('attempt', options.redact === undefined ? {} : { redact: options.redact });
   const { fixtures } = createFixtures({
     config,
     target: config.targets[0]!,

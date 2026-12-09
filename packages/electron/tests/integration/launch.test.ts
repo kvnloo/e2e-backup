@@ -8,8 +8,9 @@ import { decodeSync } from '@swc/anyfiles-image';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { EngineAttemptContext, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
+import type { AppLogEntry, EngineAttemptContext, OperationContext, SemanticNode } from '@e2e-dev/core/engine';
 import type { Protocol } from 'devtools-protocol';
 import { pressKey, sendWheel } from '../../src/actions.ts';
 import { AppProcess, type LaunchSetup } from '../../src/app-process.ts';
@@ -44,6 +45,8 @@ interface Launched {
   readonly windows: Windows;
   readonly dialogs: DialogRouter;
   readonly logs: string[];
+  /** Every app log entry whole, as the attempt received it. */
+  readonly entries: AppLogEntry[];
   readonly directory: string;
   /** Launches; with `spentMs`, after the operation spent that much of its time, as a restart's quit does. */
   launch(timeoutMs?: number, signal?: AbortSignal, spentMs?: number): Promise<void>;
@@ -63,13 +66,19 @@ function appWith(body: string, launchArguments: readonly string[] = []): Launche
   const app = new AppProcess(resolveOptions({}), windows, dialogs);
   apps.push(app);
   const logs: string[] = [];
-  const attempt = { appLog: (entry: { readonly text: string }) => void logs.push(entry.text), navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext;
+  const entries: AppLogEntry[] = [];
+  const appLog = (entry: AppLogEntry): void => {
+    if (entry.text !== undefined) logs.push(entry.text);
+    entries.push(entry);
+  };
+  const attempt = { appLog, navigation: () => undefined, environment: () => undefined } as unknown as EngineAttemptContext;
   const setup: LaunchSetup = { executable: electronBinary(), projectRoot: directory, app: { appPath: '.', launchArguments }, env: process.env, userDataDir: path.join(directory, 'data'), attempt };
   return {
     app,
     windows,
     dialogs,
     logs,
+    entries,
     directory,
     launch: async (timeoutMs = 20_000, signal = new AbortController().signal, spentMs) => {
       const operation = { signal, timeoutMs, runId: 'run', attemptId: 'attempt', origin: 'test' } as OperationContext;
@@ -738,6 +747,107 @@ describe('app.back()', () => {
     await surface.back(operation);
     expect(await deepHash()).toBe('');
     expect(shown.url()).toMatch(/\/outer$/);
+  });
+});
+
+describe('the app log', () => {
+  /** An app whose windows load `first.html`, then `second.html` once the first has loaded, each with its script beside it. */
+  function twoWindows(first: string, second: string): Launched {
+    const launched = appWith(`app.whenReady().then(() => {
+      console.log('main started');
+      const first = new BrowserWindow({ show: false });
+      first.webContents.once('did-finish-load', () => void new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'second.html')));
+      void first.loadFile(require('node:path').join(__dirname, 'first.html'));
+    });`);
+    for (const [name, script] of [['first', first], ['second', second]] as const) {
+      writeFileSync(path.join(launched.directory, `${name}.html`), `<title>${name}</title><script src="${name}.js"></script>`);
+      writeFileSync(path.join(launched.directory, `${name}.js`), script);
+    }
+    return launched;
+  }
+
+  /** The entries `app.logs` and `app.errors` keep of one window, by the window's screen id, or of the main process for undefined. */
+  const of = (entries: readonly AppLogEntry[], screenId: string | undefined) => entries.filter((entry) => entry.screenId === screenId && entry.traceOnly !== true);
+
+  it('names the window each console entry came from, with its level and its place counted from 1, and no window for the main process', async () => {
+    const launched = twoWindows("console.info('first info');\nconsole.debug('first debug');\nconsole.warn('first warn');\nconsole.error('first error');\nconsole.log('');", "console.log('second log');");
+    await launched.launch();
+    await expect.poll(() => launched.windows.open().length).toBe(2);
+    const [first, second] = launched.windows.open().map((window) => String(window.serial));
+    const script = (name: string) => pathToFileURL(path.join(realpathSync(launched.directory), `${name}.js`)).href;
+    await expect.poll(() => of(launched.entries, second).length).toBe(1);
+    expect(of(launched.entries, first)).toEqual([
+      { source: 'console', level: 'info', text: 'first info', screenId: first, firstScreen: true, location: { url: script('first'), line: 1, column: expect.any(Number) } },
+      { source: 'console', level: 'debug', text: 'first debug', screenId: first, firstScreen: true, location: { url: script('first'), line: 2, column: expect.any(Number) } },
+      { source: 'console', level: 'warning', text: 'first warn', screenId: first, firstScreen: true, location: { url: script('first'), line: 3, column: expect.any(Number) } },
+      { source: 'console', level: 'error', text: 'first error', screenId: first, firstScreen: true, location: { url: script('first'), line: 4, column: expect.any(Number) } },
+    ]);
+    expect(of(launched.entries, second)).toEqual([{ source: 'console', level: 'info', text: 'second log', screenId: second, location: { url: script('second'), line: 1, column: expect.any(Number) } }]);
+    expect(of(launched.entries, undefined)).toContainEqual({ source: 'console', level: 'info', text: '[main] main started', location: expect.objectContaining({ url: expect.stringMatching(/main\.js$/) }) });
+  });
+
+  it('reports an error nothing caught with its name, message, and stack, on the window it was thrown in', async () => {
+    const launched = twoWindows("setTimeout(() => {\n  throw new TypeError('first broke');\n});\nsetTimeout(() => {\n  throw new RangeError();\n});", "void Promise.reject('second refused');");
+    await launched.launch();
+    await expect.poll(() => launched.entries.filter((entry) => entry.source === 'error').length).toBe(3);
+    const [first, second] = launched.windows.open().map((window) => String(window.serial));
+    expect(of(launched.entries, first).filter((entry) => entry.source === 'error')).toEqual([
+      {
+        source: 'error',
+        level: 'error',
+        screenId: first,
+        firstScreen: true,
+        error: { name: 'TypeError', message: 'first broke', stack: expect.stringMatching(/^TypeError: first broke\n {4}at .*first\.js:2:/) },
+      },
+      {
+        source: 'error',
+        level: 'error',
+        screenId: first,
+        firstScreen: true,
+        error: { name: 'RangeError', message: '', stack: expect.stringMatching(/^RangeError\n {4}at .*first\.js:5:/) },
+      },
+    ]);
+    expect(of(launched.entries, second).filter((entry) => entry.source === 'error')).toEqual([
+      expect.objectContaining({ source: 'error', level: 'error', screenId: second, error: { name: '', message: 'second refused', stack: '' } }),
+    ]);
+  });
+
+  it('keeps the order the main process and a window logged in while the app launches', async () => {
+    // The script the window writes after its line holds its parsing, and so the launch, past the main process's line.
+    const launched = appWith(`app.whenReady().then(() => {
+      require('electron').session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+        if (!details.url.endsWith('slow.js')) return callback({});
+        setTimeout(() => console.log('after the window'), 100);
+        setTimeout(() => callback({}), 1_000);
+      });
+      void new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'index.html'));
+    });`);
+    writeFileSync(path.join(launched.directory, 'index.html'), `<title>Slow</title><script>console.log('from the window'); document.write('<script src="slow.js"></' + 'script>');</script>`);
+    writeFileSync(path.join(launched.directory, 'slow.js'), '');
+    await launched.launch();
+    await expect.poll(() => launched.entries.filter((entry) => entry.traceOnly !== true).map((entry) => entry.text)).toEqual(['from the window', '[main] after the window']);
+  });
+
+  it('keeps the browser\'s own lines and the engine\'s notices for the trace alone', async () => {
+    const { entries, launch } = appWith(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Broken</title><img src="http://127.0.0.1:9/missing.png"><script>setTimeout(() => alert("Heads up"), 50)</script>'));`);
+    await launch();
+    await expect.poll(() => entries.filter((entry) => entry.traceOnly === true).map((entry) => [entry.source, entry.text?.split(':')[0]])).toEqual(
+      expect.arrayContaining([
+        ['network', 'Failed to load resource'],
+        ['console', 'alert dialog opened'],
+      ]),
+    );
+    expect(entries.filter((entry) => entry.traceOnly !== true && entry.screenId !== undefined)).toEqual([]);
+  });
+
+  it('reports a crashed renderer as an error of its window', async () => {
+    const { app, entries, windows, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
+    await launch();
+    const window = String(windows.require().serial);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer(), undefined);
+    await expect.poll(() => entries.filter((entry) => entry.source === 'error')).toEqual([
+      { source: 'error', level: 'error', screenId: window, firstScreen: true, error: { name: 'Crash', message: 'a window\'s renderer crashed', stack: '' } },
+    ]);
   });
 });
 

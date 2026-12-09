@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { chromium, type Page } from 'playwright-core';
-import { FIRST_SCREEN, type EngineFixtureContext, type EngineHandle, type OperationContext } from '@e2e-dev/core/engine';
+import { FIRST_SCREEN, type AppLogEntry, type EngineFixtureContext, type EngineHandle, type OperationContext } from '@e2e-dev/core/engine';
 import { web as webEngine, surfaceOf, type WebConnectOptions, type WebOptions, type Browser } from '../../src/index.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
@@ -67,7 +67,7 @@ describe('CDP session recovery', () => {
   }
 
   /** Starts the engine's attempt against a host-provisioned browser. */
-  async function start(connect: WebConnectOptions, options: Omit<WebOptions, 'connect'> = {}): Promise<EngineHandle> {
+  async function start(connect: WebConnectOptions, options: Omit<WebOptions, 'connect'> = {}, appLog: (entry: AppLogEntry) => void = ignoreTrace.appLog): Promise<EngineHandle> {
     const engine = webEngine({ ...options, connect });
     activeEngines.add(engine);
     await engine.init!({
@@ -75,7 +75,7 @@ describe('CDP session recovery', () => {
       app: { site: new URL(app.url).hostname }, env: {}, headed: false,
       workerSlot: 0, signal: new AbortController().signal, log: () => undefined,
     });
-    await engine.startAttempt!({ attemptId: 'a1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace });
+    await engine.startAttempt!({ attemptId: 'a1', artifactsDir, signal: new AbortController().signal, resolveSecret: noSecrets, ...ignoreTrace, appLog });
     await engine.session!.open!(`${app.url}/login`, operation());
     return engine;
   }
@@ -238,6 +238,39 @@ describe('CDP session recovery', () => {
       await surfaceOf(engine)!.context().browser()!.close();
       await engine.session!.open!(`${app.url}/login`, operation());
       expect(await trail()).toEqual(['config', 'test']);
+    } finally {
+      await engine.dispose!(cleanup());
+      await closeRemoteChrome(remote);
+    }
+  }, 60_000);
+
+  it('reports each console message and error once across a reconnect, from the same screen', async () => {
+    const remote = await host();
+    const entries: AppLogEntry[] = [];
+    const engine = await start({ cdpEndpoint: () => remote.endpoint, reconnectEndpoint: () => remote.endpoint }, {}, (entry) => { entries.push(entry); });
+    // Chrome's own notices about `/login`'s form are `verbose` console messages, which the engine reports as `debug`.
+    const reported = () => entries.filter((entry) => (entry.source === 'console' || entry.source === 'error') && entry.level !== 'debug');
+    const texts = () => reported().map((entry) => entry.error?.message ?? entry.text).toSorted();
+    try {
+      const fixture = fixtureOf(engine);
+      await engine.session!.open!(`${app.url}/page-errors`, operation());
+      await fixture.evaluate(() => {
+        console.log('before');
+        return null;
+      });
+      await expect.poll(texts).toEqual(['before', 'rejected', 'thrown']);
+
+      await surfaceOf(engine)!.context().browser()!.close();
+      await fixture.evaluate(() => {
+        console.log('after');
+        return null;
+      });
+
+      // Chrome replays the document's earlier entries to the new CDP client, before the one logged after it.
+      await expect.poll(texts).toEqual(['after', 'before', 'rejected', 'thrown']);
+      const [first] = reported();
+      expect(first?.screenId).toMatch(/^tab-\d+$/);
+      expect(reported().map((entry) => [entry.screenId, entry.firstScreen])).toEqual(reported().map(() => [first?.screenId, true]));
     } finally {
       await engine.dispose!(cleanup());
       await closeRemoteChrome(remote);

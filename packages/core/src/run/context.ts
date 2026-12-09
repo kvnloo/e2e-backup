@@ -76,7 +76,10 @@ function asWindowScreen(screen: Screen, context: ScreenContext, id: string): Win
   const { windows } = engine.session;
   const find = async (): Promise<EngineScreen | undefined> =>
     (await windows.list(engine.operation())).find((each) => (id === FIRST_SCREEN ? each.first : each.id === id));
+  const { logs, errors } = steps.appLogs.streams({ owner: 'screen', screen: id, steps, session: engine.session });
   return Object.assign(screen, {
+    logs,
+    errors,
     async title(): Promise<string> {
       const found = await find();
       if (found === undefined) throw new TestError('ACTION_FAILED', 'the screen has closed; context.screens() lists the open ones');

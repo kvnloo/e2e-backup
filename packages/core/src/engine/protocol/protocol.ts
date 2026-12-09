@@ -135,6 +135,10 @@ export interface EngineManifest {
   readonly fileApps?: boolean;
   /** See `Engine.fullPageScreenshots`. */
   readonly fullPageScreenshots?: boolean;
+  /** See `Engine.logs`. */
+  readonly logs?: boolean;
+  /** See `Engine.errors`. */
+  readonly errors?: boolean;
   /** See `Engine.isolation`; left out for `attempt`. */
   readonly isolation?: 'worker';
 }

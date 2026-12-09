@@ -97,11 +97,11 @@ export const attempt: EngineAttemptContext = {
 export const operation = (timeoutMs = 5_000, screen?: string): OperationContext => ({ signal, timeoutMs, runId: 'run', attemptId: 'a', origin: 'test', ...(screen === undefined ? {} : { screen }) });
 export const cleanup = { signal, timeoutMs: 5_000 };
 
-/** A surface with an attempt running on the fake. The test file mocks `launchBrowser`. */
-export async function started(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}): Promise<BidiSurface> {
+/** A surface with an attempt running on the fake, started with `context`. The test file mocks `launchBrowser`. */
+export async function started(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}, context: EngineAttemptContext = attempt): Promise<BidiSurface> {
   vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
   const surface = new BidiSurface(resolveOptions({ executablePath: process.execPath, ...options }));
   await surface.init(initInfo);
-  await surface.startAttempt(attempt);
+  await surface.startAttempt(context);
   return surface;
 }

@@ -37,5 +37,7 @@
   "launchArgumentValues": true,
   "fileApps": true,
   "fullPageScreenshots": true,
+  "logs": true,
+  "errors": true,
   "isolation": "worker"
 }

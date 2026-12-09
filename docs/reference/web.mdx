@@ -264,6 +264,9 @@ What survives:
   before acting.
 - Code that uses [`surfaceOf(engine)`](#surfaceof) must read its accessors
   again after recovery.
+- [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors)
+  keep entries received before the reconnect without duplicating replayed
+  messages.
 
 A `browser` provider with `scope: 'attempt'` rides the same persistent
 context, with the same limits. The lease's `cdpEndpoint` provisions the
@@ -1218,9 +1221,11 @@ await screen.getByRole('textbox', 'Verification code').fill(code ?? '');
 ```
 
 A screen has the whole [`screen` API](/reference/screen) and `title()`,
-`url()`, `goto()`, `locator()`, `evaluate()`, `isClosed()`, `activate()`, and
-`close()`. Every call but `activate()` runs in the background and leaves
-the active tab as it is, unless it closes that tab.
+`url()`, `goto()`, `locator()`, `evaluate()`, `isClosed()`, `activate()`,
+`close()`, [`logs`](/reference/context#screen-logs), and
+[`errors`](/reference/context#screen-errors). Every call but
+`activate()` runs in the background and leaves the active tab as it is,
+unless it closes that tab.
 [`context.screens()`](/reference/context#screens) lists the open tabs, and
 [`context.newScreen()`](/reference/context#newscreen) opens a blank one.
 

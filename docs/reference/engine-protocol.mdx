@@ -319,6 +319,8 @@ export interface EngineManifest {
   readonly launchArgumentValues?: boolean;
   readonly fileApps?: boolean;
   readonly fullPageScreenshots?: boolean;
+  readonly logs?: boolean;
+  readonly errors?: boolean;
   readonly isolation?: 'worker';
 }
 ```
@@ -401,7 +403,7 @@ the client drops one for an attempt that already ended.
 | Message | Kind | Params |
 | --- | --- | --- |
 | `engine/log` | notification | `{ line }`, from `prepare`, `init`, or `finish` |
-| `attempt/appLog` | notification | `{ attemptId, entry }` |
+| `attempt/appLog` | notification | `{ attemptId, entry }`, where `entry` is [`AppLogEntry`](/reference/engine#startattempt). `screenId`, `firstScreen`, `location`, `error`, `traceOnly`, the `'debug'` level, and an `error` entry with no `text` are available from `e2e` 0.27.0 |
 | `attempt/navigation` | notification | `{ attemptId, line }` |
 | `attempt/environment` | notification | `{ attemptId, facts }` |
 | `attempt/screen` | notification | `{ attemptId, snapshot }` |

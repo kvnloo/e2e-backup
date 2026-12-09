@@ -255,6 +255,8 @@ class EngineClient {
         launchArgumentValues: manifest.launchArgumentValues,
         fileApps: manifest.fileApps,
         fullPageScreenshots: manifest.fullPageScreenshots,
+        logs: manifest.logs,
+        errors: manifest.errors,
         isolation: manifest.isolation,
         secrets: this.#options.secrets,
         fixtures: this.#options.fixtures,

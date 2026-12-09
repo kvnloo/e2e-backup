@@ -2258,3 +2258,47 @@ void (blurTarget.blur satisfies (options?: ActionOptions) => Promise<void>);
 void blurTarget.blur('input');
 
 void (true satisfies (Exclude<import('e2e/engine').LocatorActionKind, (typeof import('e2e/engine').KNOWN_LOCATOR_ACTION_KINDS)[number]> extends never ? true : false));
+
+// The app's console and its uncaught errors: on the app and on a window screen, never on a plain screen or a locator.
+declare const windowScreen: import('../../src/index.ts').WindowScreen;
+void (appFixture.logs.snapshot() satisfies Promise<readonly import('../../src/index.ts').LogEntry[]>);
+void (appFixture.errors.snapshot() satisfies Promise<readonly import('../../src/index.ts').AppError[]>);
+void (windowScreen.logs.watch() satisfies import('../../src/index.ts').LogStream<import('../../src/index.ts').LogEntry>);
+void (windowScreen.errors.subscribe((error) => error.stack satisfies string, { signal: AbortSignal.timeout(1_000) }) satisfies () => void);
+appFixture.logs.subscribe((entry) => {
+  entry.index satisfies number;
+  entry.at satisfies string;
+  entry.level satisfies import('../../src/index.ts').LogLevel;
+  entry.text satisfies string;
+  entry.location?.url satisfies string | undefined;
+  entry.location?.line satisfies number | undefined;
+  // @ts-expect-error an entry is read-only
+  entry.text = '';
+});
+appFixture.errors.subscribe((error) => {
+  error.name satisfies string;
+  error.message satisfies string;
+});
+// @ts-expect-error a plain screen has no logs: only a window screen does
+void screen.logs;
+// @ts-expect-error a plain screen has no errors: only a window screen does
+void screen.errors;
+// @ts-expect-error a locator has no logs
+void screen.getByRole('button').logs;
+// @ts-expect-error a locator has no errors
+void screen.getByRole('button').errors;
+// @ts-expect-error a level is one of the four the engine reports
+({ index: 1, at: '', level: 'verbose', text: '' }) satisfies import('../../src/index.ts').LogEntry;
+// @ts-expect-error subscribe takes only a signal
+appFixture.logs.subscribe(() => undefined, { once: true });
+// @ts-expect-error snapshot takes no filter
+void appFixture.logs.snapshot({ level: 'error' });
+// A window screen is still a screen: the window members are its own.
+windowScreen satisfies Screen;
+// An engine reports structured entries over the one appLog callback.
+attemptContext.appLog({ source: 'console', level: 'debug', text: 'tick', screenId: 'tab-1', firstScreen: true, location: { url: 'https://shop.test/app.js', line: 3, column: 7 } });
+attemptContext.appLog({ source: 'error', level: 'error', text: 'TypeError: x', error: { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f' } });
+attemptContext.appLog({ source: 'system', level: 'warning', text: 'engine notice', traceOnly: true });
+// @ts-expect-error an error's parts are all strings
+attemptContext.appLog({ source: 'error', level: 'error', text: 'x', error: { name: 'TypeError', message: 'x' } });
+({ name: 'logs', version: '1.0.0', spiVersion: 1, platform: 'web', logs: true, errors: true }) satisfies Engine;

@@ -2,7 +2,8 @@
  * The app log: what a page does on its own during an attempt reaches the
  * harness as one line each, from a real browser: console output, exceptions
  * nothing caught, requests that failed, responses with an error status, and
- * where the page went. A console echo of a failed load, a request the page
+ * where the page went. A console line and an exception name the tab they
+ * came from. A console echo of a failed load, a request the page
  * abandoned, and a navigation the engine made itself are left out, so each
  * event is one line. Each action and `open` hands the harness the screen it
  * left, and the attempt says which browser it ran on.
@@ -99,17 +100,23 @@ describe('app log', () => {
       } as unknown as EngineFixtureContext);
       await browser.goto('/');
       await expect.poll(() => entries.length, { timeout: 5_000 }).toBeGreaterThanOrEqual(7);
+      const page = { screenId: 'tab-1', firstScreen: true };
       expect(entries).toEqual(expect.arrayContaining([
-        { source: 'console', level: 'info', text: expect.stringMatching(/^ready \(at /) },
-        { source: 'console', level: 'warning', text: expect.stringMatching(/^deprecated prop \(at http:\/\/127\.0\.0\.1:\d+\/:\d+\)$/) },
-        { source: 'console', level: 'error', text: expect.stringMatching(/^failed to load todos /) },
+        { source: 'console', level: 'info', text: 'ready', ...page, location: { url: `${url}/`, line: 2, column: 11 } },
+        { source: 'console', level: 'warning', text: 'deprecated prop', ...page, location: { url: `${url}/`, line: 3, column: 11 } },
+        { source: 'console', level: 'error', text: 'failed to load todos', ...page, location: { url: `${url}/`, line: 4, column: 11 } },
         { source: 'network', level: 'error', text: `GET ${url}/api/todos 500 Internal Server Error` },
         { source: 'network', level: 'warning', text: `GET ${url}/api/missing 404 Not Found` },
-        { source: 'error', level: 'error', text: expect.stringMatching(/^RangeError: render loop exceeded/) },
+        {
+          source: 'error',
+          level: 'error',
+          error: { name: 'RangeError', message: 'render loop exceeded', stack: expect.stringContaining('RangeError: render loop exceeded') },
+          ...page,
+        },
         { source: 'network', level: 'error', text: expect.stringMatching(new RegExp(`^GET ${url}/api/reset net::ERR_`)) },
       ]));
       expect(entries).toHaveLength(7);
-      expect(entries.some((entry) => entry.text.startsWith('Failed to load resource'))).toBe(false);
+      expect(entries.some((entry) => entry.text?.startsWith('Failed to load resource') === true)).toBe(false);
     } finally {
       await surface.endAttempt(cleanup()).catch(() => undefined);
       await surface.dispose(cleanup());

@@ -34,6 +34,8 @@ const KNOWN_KEYS = [
   'launchArgumentValues',
   'fileApps',
   'fullPageScreenshots',
+  'logs',
+  'errors',
   'keyboard',
   'screens',
   'fixtures',
@@ -101,6 +103,8 @@ const BOOLEAN_MEMBERS = [
   'launchArgumentValues',
   'fileApps',
   'fullPageScreenshots',
+  'logs',
+  'errors',
 ] as const;
 
 /** Universal fixture names a contribution may never shadow. */

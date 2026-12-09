@@ -30,7 +30,7 @@ import { restoredStateFor, SessionState, type StateIdentity } from './state.ts';
 export interface CoreFixtures {
   /** Semantic queries and the actions on their matches. */
   readonly screen: Screen;
-  /** App lifecycle: open, restart, clear state, back, screenshot, recording. */
+  /** App lifecycle: open, restart, clear state, back, screenshot, recording, and the app's console and errors. */
   readonly app: App;
   /** The engine's platform label: `web`, `ios`, `android`, or an engine's own string. */
   readonly platform: string;

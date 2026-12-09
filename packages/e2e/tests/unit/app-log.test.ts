@@ -31,6 +31,21 @@ describe('StepRecorder.recordAppEvent', () => {
     expect(steps.all()[0]!.events).toEqual([]);
   });
 
+  it('shows an error the engine gave no text as its name, message, and top stack frame, and one with none of them as an uncaught error', () => {
+    const steps = new StepRecorder('attempt');
+    const stack = 'TypeError: x is undefined\n    at load (https://app.test/app.js:3:1)\n    at https://app.test/app.js:9:2';
+    steps.recordAppEvent(log({ source: 'error', level: 'error', error: { name: 'TypeError', message: 'x is undefined', stack } }));
+    steps.recordAppEvent(log({ source: 'error', level: 'error', error: { name: '', message: 'plain', stack: '' } }));
+    steps.recordAppEvent(log({ source: 'error', level: 'error', error: { name: '', message: '', stack: '' } }));
+    steps.recordAppEvent(log({ source: 'error', level: 'error', text: 'told by the engine', error: { name: 'Error', message: 'x', stack } }));
+    expect(steps.appLog().map((entry) => entry.text)).toEqual([
+      'TypeError: x is undefined at load (https://app.test/app.js:3:1)',
+      'plain',
+      'Uncaught error',
+      'told by the engine',
+    ]);
+  });
+
   it('keeps a line made inside a running step with that step, though a later one started since', async () => {
     const steps = new StepRecorder('attempt');
     let release: () => void = () => undefined;
@@ -90,19 +105,21 @@ describe('the session app log route', () => {
     session.appLog.push({ source: 'console', level: 'error', text: '   ' });
     session.appLog.navigated('  ');
     const heard: string[] = [];
-    session.appLog.route((event) => heard.push(event.kind === 'log' ? event.entry.text : `↪ ${event.line}`));
+    session.appLog.route((event) => heard.push(event.kind === 'log' ? event.entry.text ?? '' : `↪ ${event.line}`));
     session.appLog.push({ source: 'network', level: 'warning', text: 'late' });
     expect(heard).toEqual(['boom', '↪ navigated to /login', 'late']);
   });
 
-  it('holds each kind within its own quota before a sink is routed, so chatter never crowds out an error', () => {
+  it('holds each kind within its own quota before a sink is routed, dropping its oldest, so chatter never crowds out an error', () => {
     const session = createEngineSession({ engine: stubEngine('web'), targetName: 'web' });
-    for (let index = 0; index < 400; index += 1) session.appLog.push({ source: 'console', level: 'info', text: `tick ${index}` });
+    for (let index = 0; index < 600; index += 1) session.appLog.push({ source: 'console', level: 'info', text: `tick ${index}` });
     for (let index = 0; index < 80; index += 1) session.appLog.navigated(`navigated to /${index}`);
     session.appLog.push(ERROR);
     const heard: AppEvent[] = [];
     session.appLog.route((event) => heard.push(event));
-    expect(heard.filter((event) => event.kind === 'log' && event.entry.level === 'info')).toHaveLength(100);
+    const info = heard.filter((event) => event.kind === 'log' && event.entry.level === 'info');
+    expect(info).toHaveLength(500);
+    expect(info[0]).toMatchObject({ entry: { text: 'tick 100' } });
     expect(heard.filter((event) => event.kind === 'navigation')).toHaveLength(50);
     expect(heard.at(-1)).toEqual({ kind: 'log', entry: ERROR });
   });

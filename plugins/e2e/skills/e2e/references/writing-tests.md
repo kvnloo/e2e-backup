@@ -377,9 +377,14 @@ model (else `MODEL_UNAVAILABLE`, topic `agent`); `request` for HTTP calls;
 `platform` (`web`, `ios`, `android`, or an engine's label); `services`, the
 values the config's services yield (topic `setup`); `browser` from
 `@e2e-dev/web`, `device` from `@e2e-dev/mobile`, `desktop` from
-`@e2e-dev/desktop`, `electron` from `@e2e-dev/electron`; `session` only in `test.setup`. `app` opens the app
-(`open(path?)`, `back()`, `restart()`, `clearState()`), takes screenshots,
-and records video. Full reference: docs/fixtures.mdx, docs/reference/app.mdx,
+`@e2e-dev/desktop`, `electron` from `@e2e-dev/electron`; `session` only in `test.setup`. `app` opens the app (`open(path?)`, `back()`, `restart()`, `clearState()`),
+takes screenshots, records video, and exposes `app.logs` and `app.errors` on
+web, bidi, and Electron (`UNSUPPORTED_CAPABILITY` on mobile and desktop).
+Each `LogStream` has `.snapshot()` for retained entries, redacted through the
+secret ledger and capped at 500 errors, 500 error/warning logs, and 500
+info/debug logs, `.watch()` to ignore earlier entries, and
+`.subscribe(listener, { signal })` to react as entries arrive. Full
+reference: docs/fixtures.mdx, docs/reference/app.mdx,
 docs/reference/request.mdx.
 
 ## Locators
@@ -602,9 +607,11 @@ test('pays in the popup', async ({ app, screen, context }) => {
   blank tab.
 - A screen is driven in the background, with no switching; only desktop
   keyboard input, or `physicalInput`, brings its window to the front. It adds
-  `title()`, `isClosed()`, `isActive()`, `activate()`, `close()`; on web
-  also `url()`, `goto()`, `locator(css)`, `evaluate()`; on Electron `url()`,
-  `locator(css)`, `evaluate()`, `reload()`.
+  `title()`, `isClosed()`, `isActive()`, `activate()`, `close()`, plus `logs`
+  and `errors` (narrowing `app.logs` and `app.errors` to that tab or window
+  and keeping retained entries after it closes, on web, bidi, and Electron);
+  on web and bidi also `url()`, `goto()`, `locator(css)`, `evaluate()`; on
+  Electron `url()`, `locator(css)`, `evaluate()`, `reload()`.
 - `screen.keyboard.type(text)` and `screen.keyboard.press(key)` send keys
   to whatever has focus on that screen, on every engine.
 - The agent and the engine fixtures (`browser`, `electron`, `desktop`) act

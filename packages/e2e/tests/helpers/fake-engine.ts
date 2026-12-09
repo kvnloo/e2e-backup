@@ -165,6 +165,10 @@ export interface FakeEngineBehavior {
   tapModifiers?: boolean;
   /** Declares `fullPageScreenshots`, so a full-page observation reaches `pixels`; needs `artifacts`. */
   fullPageScreenshots?: boolean;
+  /** Declares `logs`, so `app.logs` and `screen.logs` read the console entries the test hands `appLog`. */
+  logs?: boolean;
+  /** Declares `errors`, so `app.errors` and `screen.errors` read the error entries the test hands `appLog`. */
+  errors?: boolean;
   /** Declares `session.back`, `restart`, and `reset` beside `open`; with a scene, the last two close the app. */
   navigation?: boolean;
   /** The platform the engine declares it drives; default `fake`. */
@@ -457,6 +461,8 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
     },
     ...(behavior.tapModifiers === undefined ? {} : { tapModifiers: behavior.tapModifiers }),
     ...(behavior.fullPageScreenshots === undefined ? {} : { fullPageScreenshots: behavior.fullPageScreenshots }),
+    ...(behavior.logs === undefined ? {} : { logs: behavior.logs }),
+    ...(behavior.errors === undefined ? {} : { errors: behavior.errors }),
     ...(behavior.isolation === undefined ? {} : { isolation: behavior.isolation }),
     ...(behavior.pointerActions === undefined
       ? {}

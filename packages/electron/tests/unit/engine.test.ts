@@ -24,6 +24,9 @@ describe('electron()', () => {
     expect(engine.screens?.open).toBeUndefined();
     expect(engine.members?.screen).toBeTypeOf('function');
     expect(engine.members?.context).toBeUndefined();
+    // The windows' console and uncaught errors reach `app.logs`, `app.errors`, and each window screen's.
+    expect(engine.logs).toBe(true);
+    expect(engine.errors).toBe(true);
   });
 
   it('needs app.appPath unless a packaged app names its own', () => {

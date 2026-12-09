@@ -136,6 +136,7 @@ rules:
 | `launchArgumentValues` | Not a boolean. |
 | `fileApps` | Not a boolean. |
 | `fullPageScreenshots` | Not a boolean, or `true` without `artifacts`. |
+| `logs`, `errors` | Not a boolean. |
 | `isolation` | Anything but `'attempt'` or `'worker'`. |
 | `keyboard`, `state`, `artifacts`, `session` | An unknown key or a non-function member. `keyboard` without `type` and `press`; `state` without both `capture` and `restore`; `artifacts` without `screenshot`; `startVideo` without `stopVideo`, or the reverse. |
 | `secrets` | Not an array of `secrets.get()` handles. |
@@ -171,6 +172,8 @@ and `platform` is optional; the members an engine implements decide its
 | [`launchArgumentValues`](#engineappinfo) | `boolean` |
 | [`fileApps`](#capabilities) | `boolean` |
 | [`fullPageScreenshots`](#capabilities) | `boolean` |
+| [`logs`](#capabilities) | `boolean` |
+| [`errors`](#capabilities) | `boolean` |
 | [`keyboard`](#keyboard) | `EngineKeyboard` |
 | [`screens`](#screens) | `EngineScreens` |
 | [`fixtures`](#contributed-fixtures) | factories |
@@ -208,6 +211,8 @@ export interface Engine {
   readonly launchArgumentValues?: boolean;
   readonly fileApps?: boolean;
   readonly fullPageScreenshots?: boolean;
+  readonly logs?: boolean;
+  readonly errors?: boolean;
   readonly keyboard?: EngineKeyboard;
   readonly screens?: EngineScreens;
   readonly fixtures?: Readonly<Record<string, EngineFixtureFactory>>;
@@ -292,6 +297,8 @@ member. Two gaps end differently:
 | `launchArgumentValues: true` | - | - | The object form of `app.launchArguments`, in `EngineAppInfo.launchArgumentValues`. |
 | `fileApps: true` | - | - | A target whose `app.url` is a `file:` URL, read from the disk of the machine the harness runs on. `validateApp` is told with `fileApp: true`. Without it, config load refuses a file `app.url`. The harness checks only the snapshot's `location`, so `observe` must report the location of the top-level document it read, and leave out a child document unless both the document read and the browser's URL for it after the read are the app's. A URL taken before the read decides nothing. |
 | `fullPageScreenshots: true` | - | `artifacts` | `app.screenshot({ fullPage })` and `expect(screen).toHaveScreenshot({ fullPage })`, with every secure field on the page masked. A `clip` of the viewport needs no flag: the harness cuts it. Available from `e2e` 0.27.0. |
+| `logs: true` | - | - | [`app.logs`](/reference/app#logs) and [`screen.logs`](/reference/context#screen-logs), backed by `console` entries of `EngineAttemptContext.appLog`. Available from `e2e` 0.27.0. |
+| `errors: true` | - | - | [`app.errors`](/reference/app#errors) and [`screen.errors`](/reference/context#screen-errors), backed by `error` entries of `EngineAttemptContext.appLog`. Available from `e2e` 0.27.0. |
 | `performAt` + `pointerActions` | `pointer` | `observe` | One pointer action at a viewport point, with no node behind it. |
 | `keyboard.{type,press,dismiss?}` | `keyboard` | `observe` | Input to whatever holds focus. |
 | `screens.{list,activate,close,open?}` | `screens` | `observe` | `context.screens()`, `context.waitForScreen()`, the window members of each screen, and with `open`, `context.newScreen()`. See [Screens](#screens). |
@@ -419,6 +426,8 @@ engine.
 | `locator.screenshot()` | `artifacts`, with `observe` and `locate`; the `scrollIntoView` action when declared |
 | `app.screenshot({ clip })` | `artifacts`, with `observe`. Available from `e2e` 0.27.0 |
 | `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true`. Available from `e2e` 0.27.0 |
+| `app.logs`, `screen.logs` | `logs: true`. Available from `e2e` 0.27.0 |
+| `app.errors`, `screen.errors` | `errors: true`. Available from `e2e` 0.27.0 |
 | every [`video` mode](/reference/config#recording) but `off`, from the config, a target, a test, or `--video` | `artifacts` |
 | `app.open()` | `session.open`; on a target with no app URL, `session.restart`, or `session.openLink` for a path on a target with `app.linkBase` |
 | `app.back()` | `session.back` |
@@ -722,10 +731,25 @@ export interface EngineAttemptContext {
   readonly environment: (facts: Readonly<Record<string, string>>) => void;
 }
 
+export type AppLogSource = 'console' | 'error' | 'network' | 'system';
+
+export type LogLevel = 'error' | 'warning' | 'info' | 'debug';
+
+export interface LogLocation {
+  readonly url: string;
+  readonly line?: number;
+  readonly column?: number;
+}
+
 export interface AppLogEntry {
-  readonly source: 'console' | 'error' | 'network' | 'system';
-  readonly level: 'error' | 'warning' | 'info';
+  readonly source: AppLogSource;
+  readonly level: LogLevel;
   readonly text: string;
+  readonly screenId?: string;
+  readonly firstScreen?: boolean;
+  readonly location?: LogLocation;
+  readonly error?: { readonly name: string; readonly message: string; readonly stack: string };
+  readonly traceOnly?: boolean;
 }
 
 export interface ResolveSecretOptions {
@@ -739,9 +763,15 @@ export interface ResolveSecretOptions {
 | `resolveSecret` | Resolves the plaintext of a secret the engine declared in `secrets`, for an option the engine hands the app itself. A provider runs again on every call. The value, and every value `options.derived` computes from it, join the attempt's redaction before the call resolves. |
 | `options.derived` | Returns the forms of the value the app sees instead of the value itself, redacted under the secret's name: the base64 `user:password` of an `Authorization: Basic` header, which a page echoing its request headers would otherwise show. |
 | `signal` | Aborts with the attempt, and the moment `startAttempt` fails or exceeds the launch timeout: a hook still running then must stop. |
-| `appLog` | Reports something the app did on its own while the attempt ran: a console line, an uncaught exception, a failed request. The harness redacts the text and shows it on the trace page with the step that was running. Call it from the moment `startAttempt` begins until `endAttempt`. Entries past a per-attempt cap are dropped. |
+| `appLog` | Reports something the app did on its own while the attempt ran: a console line, an uncaught exception, a failed request. The harness redacts the text and shows it on the trace page with the step that was running. When the engine declares `logs` or `errors`, `console` entries also feed `app.logs` and `screen.logs`, and `error` entries feed `app.errors` and `screen.errors`, unless `traceOnly` is `true`. Call it from the moment `startAttempt` begins until `endAttempt`. Malformed entries and entries past a per-attempt cap are dropped. |
 | `entry.source` | The app's `console`, an `error` nothing caught, the `network`, or the `system` the app runs on, such as a crash or an OS log. |
-| `entry.text` | One line, such as `GET /api/todos 500`; the harness clips it. |
+| `entry.level` | `'error'`, `'warning'`, `'info'`, or `'debug'`. `'debug'` reaches `app.logs` and `screen.logs` only; the trace page leaves it out. Available from `e2e` 0.27.0. |
+| `entry.text` | One line, such as `GET /api/todos 500`. The trace clips it; `app.logs` keeps it whole. An `error` entry with `error` may leave it out, and the trace then shows the error's `name: message` and the top frame of its stack. Optional on such an entry from `e2e` 0.27.0. |
+| `entry.screenId` | `EngineScreen.id` of the screen the entry came from, for `screen.logs` and `screen.errors`. Without it, only `app.logs` and `app.errors` hold the entry. Available from `e2e` 0.27.0. |
+| `entry.firstScreen` | Set to `true` beside `screenId` on every entry from the `FIRST_SCREEN` screen, including after it closes, so `screen.logs` and `screen.errors` match it without listing. Available from `e2e` 0.27.0. |
+| `entry.location` | Optional `LogLocation` with `url` and 1-based `line` and `column` for where a `console` entry came from. Available from `e2e` 0.27.0. |
+| `entry.error` | Structured `{ name, message, stack }` for an `error` entry returned by `app.errors` and `screen.errors`. Without it, `message` defaults to `text`, and `name` and `stack` are `''`. Available from `e2e` 0.27.0. |
+| `entry.traceOnly` | When `true`, the entry stays on the trace page only and never enters `app.logs` or `app.errors`. Available from `e2e` 0.27.0. |
 | `navigation` | Reports where the app went on its own, as one line such as `navigated to /login`: a navigation the engine did not start, a tab, a frame. Shown under the step that was running. |
 | `screen` | Hands the harness a screen for the trace: the capture a `locate` matched against, or one read right after an action. That read is on the action's path, so bound it and skip it where it is expensive; it never fails the action. Refs in it are not valid for `perform`. Absent when the attempt keeps no trace. |
 | `environment` | Reports what the attempt runs on, such as `{ device: 'iPhone 16', os: 'iOS 26.0' }`, for the trace page. Later calls add to and overwrite earlier facts. |

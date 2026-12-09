@@ -84,7 +84,7 @@ describe.each(schemas)('%s schema', (name) => {
       expect(validate.errors).toEqual([expect.objectContaining({ instancePath: '/actions', keyword: 'uniqueItems' })]);
     });
 
-    it('rejects the invalid fixture for a missing platform, viewportIntersection without engine/observe, a non-boolean fileApps or fullPageScreenshots, and an unknown action kind', () => {
+    it('rejects the invalid fixture for a missing platform, viewportIntersection without engine/observe, a non-boolean fileApps, fullPageScreenshots, or logs, and an unknown action kind', () => {
       expect(validate(readJson('fixtures', 'engine-manifest-v1.invalid.json'))).toBe(false);
       expect(validate.errors).toEqual(
         expect.arrayContaining([
@@ -95,6 +95,7 @@ describe.each(schemas)('%s schema', (name) => {
           expect.objectContaining({ instancePath: '/methods', schemaPath: expect.stringMatching(/methods\/allOf\/2\/contains$/) }),
           expect.objectContaining({ instancePath: '/fileApps', keyword: 'type' }),
           expect.objectContaining({ instancePath: '/fullPageScreenshots', keyword: 'type' }),
+          expect.objectContaining({ instancePath: '/logs', keyword: 'type' }),
           expect.objectContaining({ instancePath: '/actions/1', keyword: 'enum' }),
         ]),
       );

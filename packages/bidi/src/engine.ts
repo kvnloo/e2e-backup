@@ -68,6 +68,9 @@ export function bidi(options: BidiOptions = {}): BidiEngine {
     tapModifiers: true,
     // Both browsers paint the whole page past the viewport, and the masks with it.
     fullPageScreenshots: true,
+    // Console calls and uncaught errors arrive as `log.entryAdded` events, each from a tab of the attempt.
+    logs: true,
+    errors: true,
     performAt: (point, action, operation) => surface.performAt(point, action, operation),
     pointerActions: POINTER_ACTION_KINDS,
     keyboard: {

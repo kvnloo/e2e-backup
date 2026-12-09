@@ -395,6 +395,7 @@ The engine adds `--no-sandbox` on Linux automatically.
 | CSS selectors | `electron.locator()` searches the window document and its shadow roots one root at a time, and never enters frames. A closed root is searched when a script attaches it; a declarative one (`shadowrootmode="closed"`) is not, and one attached while the app starts can be missed |
 | Large windows | A locator fails in a window with more than 50,000 elements |
 | Crashed renderers | A crashed window fails reads until you reload it with `electron.evaluate()` or restart the app |
+| Console and errors | [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors) capture every window, and `app.logs` also includes main-process console output with a `[main] ` prefix. Renderer crashes appear in `app.errors` and that window's [`screen.errors`](/reference/context#screen-errors). Available from `e2e` 0.27.0 and `@e2e-dev/electron` 0.2.0 |
 
 [Behavior on Electron](/reference/electron#behavior-on-electron) has the full
 list.
@@ -428,7 +429,6 @@ details.
 - Content inside an `iframe` or `webview` (a `webview` guest is listed as a window, so `context.screens()` reaches it)
 - Routes and cookies (use `session.defaultSession` in `electron.evaluate()` instead)
 - Session save and restore
-- Reading the app's console from a test
 
 ## Next
 

@@ -257,6 +257,8 @@ export async function launchAttempt(
       try {
         await closeOpened(record);
       } catch (cause) { recordFailure(cause, 'cleanup'); record.cleanup = 'failed'; }
+      opened.appLog.route(undefined);
+      steps.appLogs.close();
       try { await artifacts.settle(); } catch (cause) { recordFailure(cause, 'cleanup'); }
       await onClosed({ cleanup: record.cleanup });
       return attemptErrors;

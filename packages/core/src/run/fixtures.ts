@@ -849,6 +849,8 @@ export function createApp(
       await engine.session.app.restart(engine.operation(lifecycleMs()));
     });
 
+  const { logs, errors } = steps.appLogs.streams({ owner: 'app', steps, session: environment.session });
+
   return {
     baseUrl: target.app.base === undefined ? undefined : baseUrlOf(target.app.base),
     open: (openPath?: string) =>
@@ -882,6 +884,8 @@ export function createApp(
         for (const id of ids) environment.steps.attachArtifact(id);
         return videos;
       }),
+    logs,
+    errors,
   };
 }
 

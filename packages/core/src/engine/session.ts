@@ -50,57 +50,121 @@ export interface EngineSessionOptions {
   readonly traced?: boolean;
 }
 
-/** App log entries held while no step recorder takes them, the launch's own. */
 /**
- * App log entries one attempt keeps: errors and warnings, and `info` apart
- * so chatter never crowds out an error. The step recorder enforces them; the
- * session holds no more than both while no recorder takes its entries.
+ * App log entries one attempt's trace keeps: errors and warnings, and `info`
+ * apart so chatter never crowds out an error. The step recorder enforces them.
  */
 export const APP_LOG_LIMITS = { errorsAndWarnings: 200, info: 100 } as const;
-/** Navigations held while no step recorder takes them, apart from the log lines so neither crowds out the other. */
-const MAX_WAITING_NAVIGATIONS = 50;
+/**
+ * What the session holds while no step recorder takes it, the launch's own,
+ * each kind in a buffer of its own that drops its oldest first, so neither
+ * warnings nor debug chatter push out an uncaught error or an `info` line.
+ * The log kinds hold as many as `app.logs` and `app.errors` keep.
+ */
+const WAITING_LIMITS = { errors: 500, errorsAndWarnings: 500, info: 500, debug: 500, navigation: 50 } as const;
 const APP_LOG_SOURCES: ReadonlySet<unknown> = new Set(['console', 'error', 'network', 'system']);
-const APP_LOG_LEVELS: ReadonlySet<unknown> = new Set(['error', 'warning', 'info']);
+const APP_LOG_LEVELS: ReadonlySet<unknown> = new Set(['error', 'warning', 'info', 'debug']);
 
-/** Whether an engine handed `appLog` an entry of the contract's shape. */
+/** Whether `value` is absent, or a whole line or column number from 1. */
+function isPosition(value: unknown): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 1);
+}
+
+/** Whether `value` is absent, or an `AppLogEntry.location`. */
+function isLocation(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== 'object' || value === null) return false;
+  const { url, line, column } = value as Partial<Record<'url' | 'line' | 'column', unknown>>;
+  return typeof url === 'string' && isPosition(line) && isPosition(column);
+}
+
+/** Whether `value` is absent, or an `AppLogEntry.error`. */
+function isErrorParts(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== 'object' || value === null) return false;
+  const { name, message, stack } = value as Partial<Record<'name' | 'message' | 'stack', unknown>>;
+  return typeof name === 'string' && typeof message === 'string' && typeof stack === 'string';
+}
+
+/** Whether an engine handed `appLog` an entry of the contract's shape, its optional fields included. */
 function isAppLogEntry(value: unknown): value is AppLogEntry {
   if (typeof value !== 'object' || value === null) return false;
-  const { source, level, text } = value as Partial<Record<keyof AppLogEntry, unknown>>;
-  return APP_LOG_SOURCES.has(source) && APP_LOG_LEVELS.has(level) && typeof text === 'string' && text.trim() !== '';
+  const { source, level, text, screenId, firstScreen, location, error, traceOnly } = value as Partial<Record<keyof AppLogEntry, unknown>>;
+  return (
+    APP_LOG_SOURCES.has(source) &&
+    APP_LOG_LEVELS.has(level) &&
+    ((typeof text === 'string' && text.trim() !== '') || (text === undefined && source === 'error' && error !== undefined)) &&
+    (screenId === undefined || (typeof screenId === 'string' && screenId !== '')) &&
+    (firstScreen === undefined || typeof firstScreen === 'boolean') &&
+    (traceOnly === undefined || typeof traceOnly === 'boolean') &&
+    isLocation(location) &&
+    isErrorParts(error)
+  );
+}
+
+/** A checked entry with the contract's fields only, so nothing else an engine put on it travels further. */
+function copyAppLogEntry(entry: AppLogEntry): AppLogEntry {
+  const { location, error } = entry;
+  return {
+    source: entry.source,
+    level: entry.level,
+    ...(entry.text === undefined ? {} : { text: entry.text }),
+    ...(entry.screenId === undefined ? {} : { screenId: entry.screenId }),
+    ...(entry.firstScreen === true ? { firstScreen: true } : {}),
+    ...(location === undefined
+      ? {}
+      : {
+          location: {
+            url: location.url,
+            ...(location.line === undefined ? {} : { line: location.line }),
+            ...(location.column === undefined ? {} : { column: location.column }),
+          },
+        }),
+    ...(error === undefined ? {} : { error: { name: error.name, message: error.message, stack: error.stack } }),
+    ...(entry.traceOnly === true ? { traceOnly: true } : {}),
+  };
 }
 
 /** The session's app log route; see `AppLogRoute`. */
 function createAppLogRoute(): AppLogRoute {
   let sink: ((event: AppEvent, at: string) => void) | undefined;
-  const waiting: { event: AppEvent; at: string }[] = [];
-  // While no recorder takes them, each kind waits within its own quota, so
-  // chatter before the first step never crowds out an error.
-  const held = { errorsAndWarnings: 0, info: 0, navigation: 0 };
-  const quota = { ...APP_LOG_LIMITS, navigation: MAX_WAITING_NAVIGATIONS };
+  let traceOnly = false;
+  let sequence = 0;
+  const waiting: Record<keyof typeof WAITING_LIMITS, { event: AppEvent; at: string; sequence: number }[]> = {
+    errors: [],
+    errorsAndWarnings: [],
+    info: [],
+    debug: [],
+    navigation: [],
+  };
   const pass = (event: AppEvent): void => {
     if (sink !== undefined) {
       sink(event, timestamp());
       return;
     }
-    const kind = event.kind === 'navigation' ? 'navigation' : event.entry.level === 'info' ? 'info' : 'errorsAndWarnings';
-    if (held[kind] >= quota[kind]) return;
-    held[kind] += 1;
-    waiting.push({ event, at: timestamp() });
+    const kind =
+      event.kind === 'navigation' ? 'navigation'
+      : event.entry.source === 'error' ? 'errors'
+      : event.entry.level === 'info' || event.entry.level === 'debug' ? event.entry.level
+      : 'errorsAndWarnings';
+    const held = waiting[kind];
+    sequence += 1;
+    held.push({ event: traceOnly && event.kind === 'log' ? { kind: 'log', entry: { ...event.entry, traceOnly: true } } : event, at: timestamp(), sequence });
+    if (held.length > WAITING_LIMITS[kind]) held.shift();
   };
   return {
     push(entry) {
-      if (isAppLogEntry(entry)) pass({ kind: 'log', entry: { source: entry.source, level: entry.level, text: entry.text } });
+      if (isAppLogEntry(entry)) pass({ kind: 'log', entry: copyAppLogEntry(entry) });
     },
     navigated(line) {
       if (typeof line === 'string' && line.trim() !== '') pass({ kind: 'navigation', line });
     },
-    route(next) {
+    route(next, options) {
       sink = next;
+      traceOnly = next === undefined && options?.traceOnly === true;
       if (sink === undefined) return;
-      for (const { event, at } of waiting.splice(0)) sink(event, at);
-      held.errorsAndWarnings = 0;
-      held.info = 0;
-      held.navigation = 0;
+      const held = Object.values(waiting).flatMap((each) => each.splice(0));
+      for (const { event, at } of held.toSorted((a, b) => a.sequence - b.sequence)) sink(event, at);
     },
   };
 }
@@ -434,6 +498,8 @@ export function createEngineSession(options: EngineSessionOptions): TargetSessio
     actions,
     pointerActions,
     tapModifiers,
+    reportsLogs: engine.logs === true,
+    reportsErrors: engine.errors === true,
     measuresViewport: engine.viewportIntersection !== undefined,
     app,
     artifacts,

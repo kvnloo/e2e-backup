@@ -146,6 +146,14 @@
       "description": "The engine captures the whole scrollable page: artifacts/screenshot honors options.fullPage and engine/observe honors fullPage beside pixels; without it the harness refuses a full-page capture before it reaches the engine.",
       "type": "boolean"
     },
+    "logs": {
+      "description": "The engine reports what the app writes to its console as console entries of attempt/appLog, for app.logs and screen.logs; without it the harness refuses those reads.",
+      "type": "boolean"
+    },
+    "errors": {
+      "description": "The engine reports each error the app did not catch as an error entry of attempt/appLog, for app.errors and screen.errors; without it the harness refuses those reads.",
+      "type": "boolean"
+    },
     "isolation": {
       "description": "What one attempt leaves for the next: present only as worker, when the engine's fixtures, app, and screen outlive an attempt.",
       "const": "worker"

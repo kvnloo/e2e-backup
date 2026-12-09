@@ -33,6 +33,8 @@ export function describeEngine(engine: EngineHandle): EngineManifest {
     launchArgumentValues: engine.launchArgumentValues === true ? true : undefined,
     fileApps: engine.fileApps === true ? true : undefined,
     fullPageScreenshots: engine.fullPageScreenshots === true ? true : undefined,
+    logs: engine.logs === true ? true : undefined,
+    errors: engine.errors === true ? true : undefined,
     isolation: engine.isolation === 'worker' ? ('worker' as const) : undefined,
   });
 }
@@ -89,6 +91,8 @@ function comparable(manifest: EngineManifest) {
     launchArgumentValues: manifest.launchArgumentValues === true,
     fileApps: manifest.fileApps === true,
     fullPageScreenshots: manifest.fullPageScreenshots === true,
+    logs: manifest.logs === true,
+    errors: manifest.errors === true,
     isolation: manifest.isolation === 'worker' ? 'worker' : 'attempt',
   };
 }

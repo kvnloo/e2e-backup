@@ -8,6 +8,7 @@
   ],
   "fileApps": "yes",
   "fullPageScreenshots": "yes",
+  "logs": "yes",
   "actions": [
     "scrollTo",
     "scrollToEdge"

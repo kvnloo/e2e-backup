@@ -63,6 +63,9 @@ export function electron(options: ElectronOptions = {}): ElectronEngine {
     tapModifiers: true,
     // Chromium paints the whole page past the viewport, and the masks with it.
     fullPageScreenshots: true,
+    // Each window's console calls and uncaught errors, and the main process's console.
+    logs: true,
+    errors: true,
     performAt: (point, action, operation) => surface.performAt(point, action, operation),
     pointerActions: POINTER_ACTION_KINDS,
     keyboard: {

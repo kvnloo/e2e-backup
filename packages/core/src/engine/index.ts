@@ -56,7 +56,7 @@ export { Deadline, pollCondition, ReadWindow, sleep, stepTimeout, withTimeout, w
 export { readPngSize } from './png.ts';
 export { isRefusedLinkScheme, sameSite, siteOf, urlMatches } from '../internal/urls.ts';
 export { obj, type WithoutUndefined } from '../internal/objects.ts';
-import type { AppPermissionState, Expectable, LaunchArgumentValues, Locator, Screen, Secret } from '../types.ts';
+import type { AppPermissionState, Expectable, LaunchArgumentValues, Locator, LogLevel, LogLocation, Screen, Secret } from '../types.ts';
 import type {
   EngineHostIdentity,
   EngineSpiVersion,
@@ -90,7 +90,7 @@ export {
   RETRYABLE_ENGINE_ERROR_CODES,
   parseKey,
 } from './contract.ts';
-export type { AppPermissionState, Expectable, JsonValue, LaunchArgumentValue, LaunchArgumentValues, LaunchArguments, Locator, ResolvedLaunchArguments, Screen, Secret, WebResponse } from '../types.ts';
+export type { AppPermissionState, Expectable, JsonValue, LaunchArgumentValue, LaunchArgumentValues, LaunchArguments, Locator, LogLevel, LogLocation, ResolvedLaunchArguments, Screen, Secret, WebResponse } from '../types.ts';
 export { isSecret } from '../secrets.ts';
 
 /**
@@ -582,7 +582,11 @@ export interface EngineAttemptContext {
    * redacts the text, keeps it with the step that was running (from an event
    * callback outside any step, the step that started last; before the first
    * step, with none), and shows it on the trace page. Call it from the moment `startAttempt` begins until
-   * `endAttempt`; entries past a per-attempt cap are dropped.
+   * `endAttempt`; entries past a per-attempt cap are dropped. A `console`
+   * entry is also what `app.logs` and `screen.logs` read on an engine that
+   * declares `logs`, and an `error` entry what `app.errors` and
+   * `screen.errors` read on one that declares `errors`, unless it is
+   * `traceOnly`. A malformed entry is dropped whole.
    */
   readonly appLog: (entry: AppLogEntry) => void;
   /**
@@ -623,9 +627,40 @@ export interface AppLogEntry {
    * `network`, or the `system` the app runs on (a crash, an OS log).
    */
   readonly source: AppLogSource;
-  readonly level: 'error' | 'warning' | 'info';
-  /** One line, such as `GET /api/todos 500` or `TypeError: x is undefined`; the harness clips it. */
-  readonly text: string;
+  /** `debug` reaches `app.logs` only: the trace page leaves it out. */
+  readonly level: LogLevel;
+  /**
+   * One line, such as `GET /api/todos 500` or `TypeError: x is undefined`.
+   * The trace clips it; `app.logs` keeps it whole. An `error` entry with its
+   * `error` parts may leave it out: the trace then shows the error's
+   * `name: message` and the top frame of its stack.
+   */
+  readonly text?: string;
+  /**
+   * The id of the screen it came from (`EngineScreen.id`), for
+   * `screen.logs` and `screen.errors`. Without it, only `app.logs` and
+   * `app.errors` hold the entry.
+   */
+  readonly screenId?: string;
+  /**
+   * The entry came from the screen `FIRST_SCREEN` names, for the test's
+   * own `screen`. Set it beside `screenId` on every entry of that screen,
+   * from the attempt's start and after the screen closes: the harness
+   * matches `FIRST_SCREEN` by this flag alone, never by a listing.
+   */
+  readonly firstScreen?: boolean;
+  /** Where in the app's code a `console` entry came from. */
+  readonly location?: LogLocation;
+  /**
+   * The parts of an `error` entry, which `app.errors` returns; without it
+   * the error's message is `text`, and its name and stack are empty.
+   */
+  readonly error?: { readonly name: string; readonly message: string; readonly stack: string };
+  /**
+   * The entry is for the trace page alone, such as a notice of the engine's
+   * own: `app.logs` and `app.errors` never hold it.
+   */
+  readonly traceOnly?: boolean;
 }
 
 /** How `EngineAttemptContext.resolveSecret` treats what the engine makes of the value. */
@@ -955,6 +990,20 @@ export interface Engine {
    * `UNSUPPORTED_CAPABILITY` before it reaches the engine.
    */
   readonly fullPageScreenshots?: boolean;
+  /**
+   * The engine reports what the app writes to its console as `console`
+   * entries of `EngineAttemptContext.appLog`, each with its `screenId` (and
+   * `firstScreen`) where the engine has screens, for `app.logs` and
+   * `screen.logs`. Without it those fail with `UNSUPPORTED_CAPABILITY`.
+   */
+  readonly logs?: boolean;
+  /**
+   * The engine reports each error the app did not catch as an `error`
+   * entry of `EngineAttemptContext.appLog` with its `error` parts, for
+   * `app.errors` and `screen.errors`. Without it those fail with
+   * `UNSUPPORTED_CAPABILITY`.
+   */
+  readonly errors?: boolean;
   /** capability: keyboard - requires observation. Input to whatever holds focus; see `EngineKeyboard`. */
   readonly keyboard?: EngineKeyboard;
   /** capability: screens - requires observation. The session's tabs or windows, each addressable; see `EngineScreens`. */

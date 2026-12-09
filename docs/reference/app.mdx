@@ -5,13 +5,15 @@ description: "API reference for the app fixture, on every platform, which opens,
 "twitter:image": "https://e2e.com/docs/images/og/reference/app.png?v=0b63e99aab"
 ---
 
-The `app` fixture opens, restarts, and resets the app under test, and takes
-screenshots and recordings. It is on every target. A method the engine can't perform fails
+The `app` fixture opens, restarts, and resets the app under test, takes
+screenshots and recordings, and reads the app's console logs and uncaught
+errors. It is on every target. A member the engine can't perform fails
 with `UNSUPPORTED_CAPABILITY`.
 
 On an engine with tabs or windows, `open`, `back`, and `screenshot` act on
 the [first screen](/reference/context#which-screen-a-call-goes-to), the one
-`screen` reads, whichever tab or window is active.
+`screen` reads, whichever tab or window is active. `logs` and `errors`
+cover the whole app.
 
 ```ts title="tests/billing.e2e.ts"
 import { expect, test } from 'e2e';
@@ -35,6 +37,8 @@ test('billing page', async ({ app, screen }) => {
 | [`screenshot`](#screenshot) | `Promise<string>` |
 | [`startRecording`](#startrecording) | `Promise<void>` |
 | [`stopRecording`](#stoprecording) | `Promise<[RecordedVideo, ...RecordedVideo[]]>` |
+| [`logs`](#logs) | `LogStream<LogEntry>` |
+| [`errors`](#errors) | `LogStream<AppError>` |
 
 `open`, `restart`, and `clearState` are bounded by `timeout`. The others
 are bounded by `actionTimeout`. Both come from the
@@ -230,6 +234,140 @@ if ('path' in video) console.log(video.path);
 | `INVALID_ARGUMENT` | No recording is running. |
 | `ENGINE_FAILURE` | The engine wrote no video. |
 
+### `logs`
+
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0, `@e2e-dev/electron`
+0.2.0, or `@e2e-dev/bidi` 0.0.1.
+
+A stream of what the app wrote to its console during the attempt across every
+screen, oldest first.
+
+```ts
+await app.open('/checkout');
+const afterOpen = app.logs.watch();
+
+await screen.getByRole('button', 'Place order').tap();
+await expect(screen.getByText('Order placed')).toBeVisible();
+
+const errors = (await afterOpen.snapshot()).filter((entry) => entry.level === 'error');
+expect(errors).toEqual([]);
+```
+
+Listen as entries arrive, or poll when a log appears asynchronously:
+
+```ts
+const warnings: string[] = [];
+const controller = new AbortController();
+const stop = app.logs.subscribe(
+  (entry) => {
+    if (entry.level === 'warning') warnings.push(entry.text);
+  },
+  { signal: controller.signal }, // unsubscribe automatically on abort
+);
+
+await expect
+  .poll(async () => (await app.logs.snapshot()).some((entry) => entry.text.includes('synced')))
+  .toBe(true);
+stop();
+```
+
+`LogStream<T>` methods:
+
+- `snapshot()` returns a new array of every entry currently held in the view,
+  oldest first, recorded as an `app.logs.snapshot` step.
+- `watch()` returns a new `LogStream<T>` holding only entries that arrive
+  after the call.
+- `subscribe(listener, { signal }?)` calls `listener` with every entry the
+  view already holds, oldest first, then with each new entry as it arrives,
+  until the returned unsubscribe function runs, `signal` aborts, or the
+  attempt ends. Call `watch().subscribe(...)` to skip earlier entries. e2e
+  ignores errors thrown by `listener` so one listener never stops later
+  entries or the attempt.
+
+Behavior:
+
+- Covers the whole app in the current context: every tab or window, closed
+  popups, navigations, `app.restart()`, `app.clearState()`, service workers
+  on `@e2e-dev/web`, and the main process on `@e2e-dev/electron`. To narrow
+  to one tab or window, use [`screen.logs`](/reference/context#screen-logs).
+- On a supported engine, `logs` never throws `APP_NOT_OPEN`. `snapshot()`
+  returns `[]` before `app.open()` until entries arrive.
+- e2e keeps up to 500 `error` and `warning` entries and 500 `info` and
+  `debug` entries, dropping the oldest in each bucket on overflow so verbose
+  logging never pushes out errors. `logs` and `errors` share one monotonic
+  `index` starting at `1`, so a gap means an entry was dropped or came from
+  another screen or channel. `at` is the ISO 8601 timestamp when e2e received
+  the entry, and `text` is never clipped. When the engine knows where a log
+  came from, `location` holds `url`, which may be a URL, file path, or
+  runtime id such as `node:...`, plus 1-based `line` and `column` when
+  available.
+- e2e redacts `text` and `location.url` through the attempt's secret ledger
+  when an entry arrives and on every read and delivery, so secrets learned
+  after an entry arrived and secrets from closed sibling sessions stay
+  replaced.
+- Each test attempt, retry, serial-group member, and
+  [`context.create()`](/reference/context#create) context starts with an
+  empty buffer.
+- `@e2e-dev/web` filters Chromium's browser-generated
+  `Failed to load resource:` echo (which carries no console arguments) so
+  missing `/favicon.ico` requests in full or hosted Chrome don't add noise,
+  while an app's own `console.error('Failed to load resource: ...')` is kept.
+  Other browser-generated notices that Playwright surfaces as console
+  messages, such as Chrome deprecations or CSP notices, still appear in
+  `app.logs` on `@e2e-dev/web`. On `@e2e-dev/web`, entries received before a
+  [CDP reconnect](/reference/web#recovering-a-cdp-transport) stay in the
+  buffer without duplicating replayed messages. `@e2e-dev/electron` includes
+  main-process console output on `app.logs` with a `[main] ` prefix, keeps
+  internal `[engine]`, dialog, and browser `Log.entryAdded` notices in the
+  trace only, and holds launch-time entries until the initial window settles,
+  so those entries carry the launch-completion timestamp in `at`.
+  `@e2e-dev/mobile` and `@e2e-dev/desktop` don't capture logs yet and fail
+  with `UNSUPPORTED_CAPABILITY`.
+- Console entries arrive asynchronously. Wait for the visible result on
+  screen or use [`expect.poll`](/reference/expect#polling-a-value) before
+  asserting on `snapshot()`.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | `snapshot`, `watch`, or `subscribe` called on an engine that doesn't declare `logs`, such as `@e2e-dev/mobile` or `@e2e-dev/desktop`. |
+| `INVALID_ARGUMENT` | `snapshot()` passed an argument, `subscribe()` passed a non-function listener, or `subscribe()` passed an unknown option. |
+
+### `errors`
+
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0, `@e2e-dev/electron`
+0.2.0, or `@e2e-dev/bidi` 0.0.1.
+
+A stream of uncaught errors and unhandled promise rejections from the app
+during the attempt across every screen, oldest first.
+
+```ts
+await app.open('/checkout');
+await screen.getByRole('button', 'Place order').tap();
+await expect(screen.getByText('Order placed')).toBeVisible();
+expect(await app.errors.snapshot()).toEqual([]);
+```
+
+- Uses the same [`LogStream`](#logs) methods, redaction, attempt and context
+  isolation, and shared monotonic `index` as `app.logs`. To narrow to one tab
+  or window, use [`screen.errors`](/reference/context#screen-errors).
+- Keeps up to 500 uncaught errors in its own buffer, dropping the oldest on
+  overflow, separate from console logs.
+- e2e redacts `name`, `message`, and `stack` through the attempt's secret
+  ledger on every read and delivery. `name` and `stack` are `''` when the
+  engine reports none.
+- On Electron, a crashed renderer adds an entry to `app.errors` and that
+  window's `screen.errors` with
+  `{ name: 'Crash', message: "a window's renderer crashed", stack: '' }`.
+  Electron holds launch-time errors until the initial window settles, so
+  those entries carry the launch-completion timestamp in `at`.
+- An uncaught app error doesn't fail a test on its own. Assert on
+  `app.errors.snapshot()` when you want a test to fail on uncaught errors.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | `snapshot`, `watch`, or `subscribe` called on an engine that doesn't declare `errors`, such as `@e2e-dev/mobile` or `@e2e-dev/desktop`. |
+| `INVALID_ARGUMENT` | `snapshot()` passed an argument, `subscribe()` passed a non-function listener, or `subscribe()` passed an unknown option. |
+
 ## Types
 
 ```ts
@@ -243,6 +381,38 @@ export interface App {
   screenshot(options: AppScreenshotOptions): Promise<string>;
   startRecording(options?: RecordingOptions): Promise<void>;
   stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
+  readonly logs: LogStream<LogEntry>;
+  readonly errors: LogStream<AppError>;
+}
+
+export type LogLevel = 'error' | 'warning' | 'info' | 'debug';
+
+export interface LogLocation {
+  readonly url: string;
+  readonly line?: number;
+  readonly column?: number;
+}
+
+export interface LogEntry {
+  readonly index: number;
+  readonly at: string;
+  readonly level: LogLevel;
+  readonly text: string;
+  readonly location?: LogLocation;
+}
+
+export interface AppError {
+  readonly index: number;
+  readonly at: string;
+  readonly name: string;
+  readonly message: string;
+  readonly stack: string;
+}
+
+export interface LogStream<T> {
+  snapshot(): Promise<readonly T[]>;
+  watch(): LogStream<T>;
+  subscribe(listener: (entry: T) => void, options?: { readonly signal?: AbortSignal }): () => void;
 }
 
 export interface ScreenshotClip {

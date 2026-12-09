@@ -234,6 +234,9 @@ export class SuiteAttempt implements SuiteHookSession {
     const launched = session;
     const redact = (text: string): string => redactForSession(launched, config.allSecrets, text);
     const steps = new StepRecorder(attemptId, { maxEventsPerStep: config.limits.maxEventsPerStep, projectRoot: config.projectRoot, redact, retainSteps: 0 });
+    // What the app logs while the pass is open is its own, for `app.logs` in a hook; once the pass closes, a serial group's
+    // session holds it again for the next member as the trace's alone, as between two members.
+    launched.appLog.route((event, at) => steps.recordAppEvent(event, at));
     const budget = new AttemptBudget(host.interruptSignal, new Deadline(config.timeout));
     const { fixtures } = createFixtures({
       config,
@@ -260,6 +263,8 @@ export class SuiteAttempt implements SuiteHookSession {
       close: async () => {
         attemptEnd.abort();
         budget.end();
+        launched.appLog.route(undefined, { traceOnly: shared !== undefined });
+        steps.appLogs.close();
         if (shared === undefined) {
           const errors: SerializedError[] = [];
           await host.closeSession(launched, { attemptId, video: undefined }, { status: 'passed', cleanup: 'complete' }, artifacts.sink, errors);

@@ -183,8 +183,13 @@ export interface AppLogRoute {
   push(entry: AppLogEntry): void;
   /** Takes one line saying where the app went (`EngineAttemptContext.navigation`); a blank one is dropped. */
   navigated(line: string): void;
-  /** Sends everything from now on, and everything still waiting, to `sink`; undefined holds it again. */
-  route(sink: ((event: AppEvent, at: string) => void) | undefined): void;
+  /**
+   * Sends everything from now on, and everything still waiting, to `sink`;
+   * undefined holds it again. With `traceOnly`, each log entry held from
+   * now on is the trace's alone, as what a serial group's session logs
+   * between members is.
+   */
+  route(sink: ((event: AppEvent, at: string) => void) | undefined, options?: { readonly traceOnly?: boolean }): void;
 }
 
 /** What the app did on its own, as the session passes it on: a log line, or where it went. */
@@ -221,6 +226,10 @@ export interface TargetSession {
   readonly pointerActions: ReadonlySet<PointerActionKind>;
   /** Whether the engine declared `tapModifiers`, so the tap actions may carry `modifiers`. */
   readonly tapModifiers: boolean;
+  /** Whether the engine declared `logs`, so `app.logs` and `screen.logs` read what it reports. */
+  readonly reportsLogs: boolean;
+  /** Whether the engine declared `errors`, so `app.errors` and `screen.errors` read what it reports. */
+  readonly reportsErrors: boolean;
   /** Whether the engine implements `viewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
   readonly measuresViewport: boolean;
   /** Captures one atomic agent observation; the harness redacts it downstream. */

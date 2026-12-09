@@ -9,14 +9,24 @@
 import type { BrowserContext, ConsoleMessage, Frame, Page, Request, Response } from 'playwright-core';
 import type { AppLogEntry } from '@e2e-dev/core/engine';
 
-/** Console message types worth a line; `debug` and the rest are the app talking to itself. */
+/** The level of each console message type that is not `info`, which the rest (`log`, `dir`, `table`, ...) are. */
 const CONSOLE_LEVELS: Readonly<Record<string, AppLogEntry['level']>> = {
   error: 'error',
   assert: 'error',
   warning: 'warning',
-  log: 'info',
-  info: 'info',
+  debug: 'debug',
+  trace: 'debug',
+  verbose: 'debug',
 };
+
+/** The screen a page's console messages and errors belong to: its tab's id, and whether `FIRST_SCREEN` names that tab. */
+export interface PageScreen {
+  readonly id: string;
+  readonly first: boolean;
+}
+
+/** Console messages and errors a page that may yet join the tabs holds, its oldest dropped first. */
+const HELD_LOG_LIMIT = 500;
 
 /** Documents that are no place the app went: a fresh tab, an inline frame. */
 const NO_PLACE = new Set(['about:blank', 'about:srcdoc']);
@@ -29,9 +39,95 @@ export interface NavigationLog {
   readonly ownNavigation: (page: Page) => boolean;
   /** The tab the attempt shows; every other page is a tab in the background. */
   readonly testPage: () => Page | undefined;
+  /**
+   * Hands `deliver` the screen of the tab `page` is or was, which its console
+   * messages and errors name, once known; never for a page that is no part
+   * of the attempt.
+   */
+  readonly withScreen: (page: Page, deliver: (screen: PageScreen | undefined) => void) => void;
 }
 
-/** Chrome's console echo of a failed load, which the network lines already tell. */
+/**
+ * Which screen each page's console messages and errors name. What a page
+ * logs before it joins the tabs waits until it joins, is known not to, or
+ * closes. A tab a persistent browser had open beside its own is no part of
+ * the attempt, and what it logs is dropped.
+ */
+export class PageLogTracker {
+  /** The screen of each page that was one of the attempt's tabs, kept after the tab closes. */
+  private readonly screens = new WeakMap<Page, PageScreen>();
+  /** What each held page logged, until it joins, is known not to, or closes. */
+  private readonly held = new WeakMap<Page, ((screen: PageScreen | undefined) => void)[]>();
+  /** Tabs a persistent browser had open beside its own. */
+  private readonly foreign = new WeakSet<Page>();
+  /** The targets of those tabs, which a reconnect finds them by. */
+  private readonly foreignTargets = new Set<string>();
+
+  /**
+   * Hands `deliver` the screen of the tab `page` is or was: at once for a
+   * tab, and for a held page once it joins, is known not to, or closes.
+   * Undefined for a page that never joined; never called for a foreign tab.
+   */
+  withScreen(page: Page, deliver: (screen: PageScreen | undefined) => void): void {
+    const held = this.held.get(page);
+    if (held !== undefined) {
+      held.push(deliver);
+      if (held.length > HELD_LOG_LIMIT) held.shift();
+      return;
+    }
+    if (!this.foreign.has(page)) deliver(this.screens.get(page));
+  }
+
+  /** Holds what `page` logs until it joins the tabs, is known not to, or closes. */
+  hold(page: Page): void {
+    if (this.held.has(page) || this.screens.has(page) || this.foreign.has(page)) return;
+    this.held.set(page, []);
+    page.once('close', () => { this.release(page); });
+  }
+
+  /** `page` joined the tabs as `screen`: what it held, and what it logs from now on, names it. */
+  assign(page: Page, screen: PageScreen): void {
+    this.screens.set(page, screen);
+    this.release(page);
+  }
+
+  /** Hands on what `page` logged while it was held, with its screen when it joined the tabs. */
+  release(page: Page): void {
+    const held = this.held.get(page);
+    if (held === undefined) return;
+    this.held.delete(page);
+    const screen = this.screens.get(page);
+    for (const deliver of held) deliver(screen);
+  }
+
+  /** Marks `page`, of the target `targetId`, as a tab a persistent browser had open beside its own. */
+  ignore(page: Page, targetId: string): void {
+    this.foreign.add(page);
+    this.foreignTargets.add(targetId);
+  }
+
+  /** After a reconnect, `to` is the page of the tab that was on `from`. */
+  remap(from: Page, to: Page): void {
+    const screen = this.screens.get(from);
+    if (screen !== undefined) this.screens.set(to, screen);
+  }
+
+  /** After a reconnect has remapped the tabs: hands on what `page` held, or drops it for a foreign tab. */
+  reconnected(page: Page, targetId: string): void {
+    if (!this.foreignTargets.has(targetId)) {
+      this.release(page);
+      return;
+    }
+    this.foreign.add(page);
+    this.held.delete(page);
+  }
+}
+
+/**
+ * Chrome's and WebKit's console echo of a failed load, which the network
+ * lines already tell. The browser logs it with no arguments, where an
+ * app's own `console.error('Failed to load resource: ...')` has one.
+ */
 const LOAD_ECHO = 'Failed to load resource:';
 
 /**
@@ -59,14 +155,30 @@ export function installAppLog(context: BrowserContext, log: (entry: AppLogEntry)
       // The harness's sink never fails a page event.
     }
   };
+  /** Reports an entry from `page` with its screen's `screenId` and `firstScreen`; none for a service worker's, or a page that never joined the tabs. */
+  const reportFrom = (page: Page | null, entry: AppLogEntry): void => {
+    if (page === null) {
+      report(entry);
+      return;
+    }
+    navigation.withScreen(page, (known) => {
+      report(known === undefined ? entry : { ...entry, screenId: known.id, ...(known.first ? { firstScreen: true } : {}) });
+    });
+  };
   context.on('console', (message) => {
-    const level = CONSOLE_LEVELS[message.type()];
-    if (level !== undefined && !message.text().startsWith(LOAD_ECHO)) report({ source: 'console', level, text: consoleText(message) });
+    const text = message.text();
+    if (text.trim() === '' || (text.startsWith(LOAD_ECHO) && message.args().length === 0)) return;
+    const location = consoleLocation(message);
+    reportFrom(message.page(), {
+      source: 'console',
+      level: CONSOLE_LEVELS[message.type()] ?? 'info',
+      text,
+      ...(location === undefined ? {} : { location }),
+    });
   });
   context.on('weberror', (webError) => {
-    const error = webError.error();
-    const top = error.stack?.split('\n').find((line) => line.trim().startsWith('at '))?.trim();
-    report({ source: 'error', level: 'error', text: `${error.name}: ${error.message}${top === undefined ? '' : ` ${top}`}` });
+    const { name, message, stack = '' } = webError.error();
+    reportFrom(webError.page(), { source: 'error', level: 'error', error: { name, message, stack } });
   });
   context.on('requestfailed', (request) => {
     const failure = request.failure()?.errorText ?? 'failed';
@@ -133,10 +245,11 @@ function navigationLine(page: Page, frame: Frame, background: boolean, navigatio
   return `frame${name === '' ? '' : ` "${name}"`} loaded ${url}`;
 }
 
-/** `message (at /app.js:12)`: the text, and where it was logged from when the browser says. */
-function consoleText(message: ConsoleMessage): string {
-  const { url, lineNumber } = message.location();
-  return url === '' ? message.text() : `${message.text()} (at ${url}:${lineNumber + 1})`;
+/** Where a console message was logged from, 1-based, when the browser says. */
+function consoleLocation(message: ConsoleMessage): AppLogEntry['location'] {
+  const { url, line, column } = message.location();
+  if (url === '') return undefined;
+  return { url, ...(line >= 0 ? { line: line + 1 } : {}), ...(column >= 0 ? { column: column + 1 } : {}) };
 }
 
 /** A browser's own request for a site icon the app never served: noise on every page of most apps. */

@@ -149,6 +149,9 @@ function engineOn(options: WebOptions, host: PlaywrightSurface | undefined): Web
     tapModifiers: true,
     // Playwright captures the whole page, and masks secure fields outside the viewport too.
     fullPageScreenshots: true,
+    // `app-log.ts` reports each console message and uncaught error with the tab it came from.
+    logs: true,
+    errors: true,
     // A page takes every pointer action of the contract at a bare point too.
     performAt: (point, action, operation) => surface.performAt(point, action, operation),
     pointerActions: POINTER_ACTION_KINDS,
