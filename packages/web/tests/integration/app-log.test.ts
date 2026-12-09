@@ -90,16 +90,16 @@ describe('app log', () => {
         await expect.poll(() => logOf(opened.events).length, { timeout: 5_000 }).toBeGreaterThanOrEqual(7);
         const entries = logOf(opened.events);
         expect(entries).toEqual(expect.arrayContaining([
-          { type: 'console', level: 'info', text: expect.stringMatching(/^ready \(at /) },
-          { type: 'console', level: 'warning', text: expect.stringMatching(/^deprecated prop \(at http:\/\/127\.0\.0\.1:\d+\/:\d+\)$/) },
-          { type: 'console', level: 'error', text: expect.stringMatching(/^failed to load todos /) },
+          { type: 'console', level: 'info', text: 'ready', location: { url: `${url}/`, line: 2, column: 11 } },
+          { type: 'console', level: 'warning', text: 'deprecated prop', location: { url: `${url}/`, line: 3, column: 11 } },
+          { type: 'console', level: 'error', text: 'failed to load todos', location: { url: `${url}/`, line: 4, column: 11 } },
           { type: 'network', method: 'GET', url: `${url}/api/todos`, status: 500, statusText: 'Internal Server Error' },
           { type: 'network', method: 'GET', url: `${url}/api/missing`, status: 404, statusText: 'Not Found' },
-          { type: 'pageError', text: expect.stringMatching(/^RangeError: render loop exceeded/) },
+          { type: 'pageError', error: { name: 'RangeError', message: 'render loop exceeded', stack: expect.stringContaining('RangeError: render loop exceeded') } },
           { type: 'network', method: 'GET', url: `${url}/api/reset`, error: expect.stringMatching(/^net::ERR_/) },
         ]));
         expect(entries).toHaveLength(7);
-        expect(entries.some((entry) => 'text' in entry && entry.text.startsWith('Failed to load resource'))).toBe(false);
+        expect(entries.some((entry) => 'text' in entry && entry.text?.startsWith('Failed to load resource') === true)).toBe(false);
       } finally {
         await opened.close();
       }

@@ -1072,8 +1072,9 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         record.cleanup = 'failed';
         secondaryErrors.push(serializeError(cause, { phase: 'cleanup', projectRoot: this.config.projectRoot, redact }));
       }
-      // What a shared session's app logs from here waits for the next member.
-      openSession?.appLog.route(undefined);
+      // What a shared session's app logs from here waits for the next member,
+      // as the trace's alone: that member's `app.logs` starts empty.
+      openSession?.appLog.route(undefined, { traceOnly: true });
       openSession?.downloads.route(undefined);
       openSession?.screens.route(undefined);
     }

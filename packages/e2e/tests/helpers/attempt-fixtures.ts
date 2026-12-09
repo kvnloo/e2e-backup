@@ -35,6 +35,8 @@ export interface AttemptFixturesOptions {
   readonly budgetMs?: number;
   /** Where the attempt keeps its artifacts, the session's videos included; default one that registers nothing under `/tmp`. */
   readonly artifacts?: ArtifactSink;
+  /** Replaces secret values in what the attempt's steps and reads return. */
+  readonly redact?: (text: string) => string;
 }
 
 export interface AttemptFixturesResult {
@@ -53,7 +55,7 @@ export async function attemptFixtures(
   const target = { name: ATTEMPT_TARGET, engine, ...(options.app === undefined ? {} : { app: options.app }) };
   const config = resolveConfig({ targets: [target], cache: 'off', ...options.config }, { projectRoot: process.cwd(), env: {} });
   const signal = options.signal ?? new AbortController().signal;
-  const steps = new StepRecorder('attempt');
+  const steps = new StepRecorder('attempt', options.redact === undefined ? {} : { redact: options.redact });
   const artifacts: ArtifactSink = options.artifacts ?? { dir: '/tmp', register: () => 'artifact', link: () => 'artifact' };
   const session = await openEngineSession(engine, { targetName: ATTEMPT_TARGET, app: engineApp(config.targets[0]!.app), signal, artifactsDir: artifacts.dir });
   const { fixtures } = createFixtures({

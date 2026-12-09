@@ -42,7 +42,7 @@ const surfaces: ElectronSurface[] = [];
 
 /** What a launch reports, its log lines' text kept in `logs`. */
 function appEvents(logs: string[]): AppEvents {
-  return { log: (event) => void logs.push(event.text), navigated: () => undefined, versions: () => undefined };
+  return { log: (event) => void logs.push(event.text ?? ''), navigated: () => undefined, versions: () => undefined };
 }
 
 /** A handle's surface, disposed after the test; a test hands it the app, windows, and dialogs it launched. */

@@ -44,7 +44,7 @@ import type {
 import { FIRST_SCREEN, type EngineCall, type LocatorAction } from './contract.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreen } from './results.ts';
-import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell } from './session-routes.ts';
+import { acceptLogEvent, appLogEntry, logEventEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell, type LogEvent } from './session-routes.ts';
 import { engineCall, raceAbort } from './timing.ts';
 import {
   EngineError,
@@ -81,11 +81,12 @@ export interface HandleSessionOptions {
   readonly redact?: ((text: string) => string) | undefined;
 }
 
-/** What the engine or the app did on its own, as a program's `onEvent` hears it: an engine event other than a download or a snapshot. */
-export type SessionEvent = Extract<
-  EngineEvent,
-  { readonly type: 'notice' | 'console' | 'pageError' | 'network' | 'system' | 'navigation' | 'error' }
->;
+/**
+ * What the engine or the app did on its own, as a program's `onEvent` hears
+ * it: an engine event other than a download or a snapshot, a `console` or
+ * `pageError` one as the app log takes it.
+ */
+export type SessionEvent = Extract<EngineEvent, { readonly type: 'notice' | 'network' | 'system' | 'navigation' | 'error' }> | LogEvent;
 
 /** What `HandleSession.open` hands `EngineWorker.open` besides the session's own callbacks. */
 export interface HandleSessionOpenOptions {
@@ -619,7 +620,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         hear({ type: 'error', error: event.error });
         return;
       case 'console':
-      case 'pageError':
+      case 'pageError': {
+        const accepted = acceptLogEvent(event);
+        if (accepted === undefined) return;
+        appLog.push(logEventEntry(accepted));
+        hear(accepted);
+        return;
+      }
       case 'network':
       case 'system': {
         const entry = appLogEntry(event);
@@ -664,6 +671,12 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     get tapModifiers() {
       return handle?.actions?.modifiers === true;
+    },
+    get reportsLogs() {
+      return handle?.logs === true;
+    },
+    get reportsErrors() {
+      return handle?.errors === true;
     },
     get measuresViewport() {
       return handle?.measureViewportIntersection !== undefined;

@@ -264,6 +264,8 @@ What survives:
   before acting.
 - Code that uses [`surfaceOf(engine)`](#surfaceof) must read its accessors
   again after recovery.
+- [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors)
+  keep what arrived before the reconnect, and add no message twice.
 
 A `browser` provider with `scope: 'attempt'` rides the same persistent
 context, with the same limits. The lease's `cdpEndpoint` provisions the
@@ -1843,6 +1845,31 @@ lease. A failed `stop` runs one more time when the attempt ends, so no
 recording keeps running on a shared browser. When the service can't record
 a browser (a headless one, say), leave `record` out and the engine records
 the screencast. [Kernel](/integrations/kernel#recordings) records this way.
+
+## Console logs and errors
+
+Available from `@e2e-dev/web` 0.18.0.
+
+The web engine reports each console message and uncaught error of a tab,
+its frames, and its workers to [`app.logs`](/reference/app#logs) and
+[`app.errors`](/reference/app#errors).
+
+- `console.error()` and `console.assert()` are `error` entries,
+  `console.warn()` is `warning`, `console.debug()`, `console.trace()`, and
+  Chrome's verbose messages are `debug`, and every other method is `info`.
+- The browser's own `Failed to load resource:` line for a failed request is
+  left out, since the trace's network lines show that request. An app's own
+  `console.error('Failed to load resource: ...')` is kept.
+- Other messages the browser logs itself, such as Chrome's deprecation and
+  Content Security Policy notices, are kept.
+- Chromium splits a thrown value that is not an `Error` at its first colon
+  into `name` and `message`, and gives it an empty `stack`.
+- WebKit reports an unhandled rejection with the `name`
+  `Unhandled Promise Rejection`, the rejected value as text in `message`,
+  such as `Error: rejected`, and an empty `stack`.
+- On a browser you [connect](#connect) to, nothing the browser's tab logged
+  before the attempt is kept, and nothing from another tab it had open. A
+  [CDP reconnect](#recovering-a-cdp-transport) keeps what arrived before it.
 
 ## Shadow DOM
 

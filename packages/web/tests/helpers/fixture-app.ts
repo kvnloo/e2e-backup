@@ -457,9 +457,61 @@ self.addEventListener('fetch', (event) => {
     caches.match(event.request).then((cached) => cached ?? Response.error())));
 });
 `;
+/** A page that logs one message of each console level, one call per line, so each has its own location. */
+const CONSOLE = `<!doctype html>
+<html>
+<head><title>Fixture Console</title></head>
+<body><script>
+console.log('ready');
+console.info('note');
+console.warn('slow');
+console.error('broken', 42);
+console.debug('details');
+console.assert(false, 'checked');
+console.table(['row']);
+console.log('   ');
+</script></body>
+</html>`;
+
+/** A page with one unhandled rejection and one error thrown from a timer. */
+const PAGE_ERRORS = `<!doctype html>
+<html>
+<head><title>Fixture Page Errors</title></head>
+<body><script>
+  Promise.reject(new Error('rejected'));
+  setTimeout(() => { throw new TypeError('thrown'); });
+</script></body>
+</html>`;
+
+/** A page that throws and rejects with non-Error values. */
+const THROWN_VALUES = `<!doctype html>
+<html>
+<head><title>Fixture Thrown Values</title></head>
+<body><script>
+  Promise.reject('plain');
+  Promise.reject('Request failed: 500');
+  setTimeout(() => { throw 7; });
+</script></body>
+</html>`;
+
+/** A page that logs and throws on a timer for as long as it is open. */
+const CONSOLE_TICKS = `<!doctype html>
+<html>
+<head><title>Fixture Console Ticks</title></head>
+<body><script>
+  setInterval(() => {
+    console.log('still open');
+    throw new Error('still open');
+  });
+</script></body>
+</html>`;
 
 const PAGES: Readonly<Record<string, string>> = {
   '/': HOME,
+  '/console': CONSOLE,
+  '/page-errors': PAGE_ERRORS,
+  '/thrown-values': THROWN_VALUES,
+  '/console-ticks': CONSOLE_TICKS,
   '/pointer': POINTER,
   '/closed-shadow': CLOSED_SHADOW,
   '/closed-form': CLOSED_FORM,

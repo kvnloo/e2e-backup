@@ -113,6 +113,12 @@ export class AttemptSession {
   private readonly ownPages = new WeakSet<Page>();
   /** Pages the app opened that are already joining the tabs, from their opener's `popup` or as an orphan. */
   private readonly claimed = new WeakSet<Page>();
+  /** Tabs a persistent browser had open beside its own, whose console messages and errors are left out. */
+  private readonly foreignPages = new WeakSet<Page>();
+  /** The targets of those tabs, which a reconnect finds them by. */
+  private readonly foreignTargets = new Set<string>();
+  /** A persistent browser's own tab while it still shows its document from before the attempt, whose console messages and errors are left out. */
+  private readonly earlierPages = new WeakSet<Page>();
 
   constructor(private readonly options: SessionOptions) {
     this.media = options.media;
@@ -230,6 +236,18 @@ export class AttemptSession {
       try {
         if (budget.signal.aborted) throw callAborted(budget.signal, 'connection');
         if (storageState !== undefined) await restoreStorage(candidate.context, storageState);
+        if (!recover && this.options.persistent !== undefined) await this.leaveOutEarlierTabs(candidate.context);
+        // A reconnect hands every tab a new page: the foreign ones are found again before `configure` reports what they log.
+        if (recover && this.foreignTargets.size > 0) {
+          for (const page of candidate.context.pages()) {
+            if (this.foreignTargets.has((await targetIdentity(page)).targetId)) this.foreignPages.add(page);
+          }
+        }
+        // So is the browser's own tab, which the browser replays its earlier document's entries to.
+        if (recover && this.firstPage && this.options.persistent !== undefined) {
+          const initial = this.ownTab(candidate.context);
+          if (initial !== undefined) this.earlierPages.add(initial);
+        }
         await this.options.configure(candidate.context);
         // Offline belongs to the context and to the CDP session that set it, so a replaced context and a new transport take it again.
         if (this.offline) await candidate.context.setOffline(true);
@@ -308,20 +326,44 @@ export class AttemptSession {
   }
 
   /**
+   * Leaves out what a persistent browser's tabs log or throw before the
+   * attempt, from before `configure` reports the context's console messages
+   * and errors: its own tab's until the attempt's first page moves it off
+   * that document (`nextPage`), and every other tab's for good, since none
+   * of them is ever one of the attempt's.
+   */
+  private async leaveOutEarlierTabs(context: BrowserContext): Promise<void> {
+    const [initial, ...others] = context.pages().filter((page) => !page.isClosed());
+    for (const page of others) {
+      this.foreignPages.add(page);
+      this.foreignTargets.add((await targetIdentity(page)).targetId);
+    }
+    if (initial !== undefined) this.earlierPages.add(initial);
+  }
+
+  /** A persistent browser's own tab: its first open one that is not foreign. */
+  private ownTab(context: BrowserContext): Page | undefined {
+    return context.pages().find((page) => !page.isClosed() && !this.foreignPages.has(page));
+  }
+
+  /**
    * The page the attempt shows next. A persistent browser is fresh for the
    * attempt, so its own first tab serves as the attempt's first page instead
    * of a second tab beside it, which a hosted browser's live view and
    * recording would show behind the test's. The tab is navigated to
    * `about:blank` first, so its document runs the context's init scripts
-   * as a new tab's does. Every later page is a new tab.
+   * as a new tab's does, and what it logs counts from then on. Every later
+   * page (or a first page when that tab closed before it opened) is a new
+   * tab.
    */
   private async nextPage(context: BrowserContext): Promise<Page> {
     const first = this.firstPage;
     this.firstPage = false;
     if (first && this.options.persistent !== undefined) {
-      const initial = context.pages().find((page) => !page.isClosed());
+      const initial = this.ownTab(context);
       if (initial !== undefined) {
         await initial.goto('about:blank');
+        this.earlierPages.delete(initial);
         return initial;
       }
     }
@@ -365,6 +407,11 @@ export class AttemptSession {
   /** Names the tab in `EngineCall.screen` while it is open; never given to another tab of the attempt. */
   idOf(tab: AttemptTab): string {
     return this.tabs.idOf(tab);
+  }
+
+  /** Whether what `page` logs is left out: a tab a persistent browser had open beside its own, or its own tab until the attempt's first page moves it. */
+  isLeftOut(page: Page): boolean {
+    return this.foreignPages.has(page) || this.earlierPages.has(page);
   }
 
   /**

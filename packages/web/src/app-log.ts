@@ -7,15 +7,16 @@
  */
 
 import type { BrowserContext, ConsoleMessage, Frame, Page, Response } from 'playwright-core';
-import type { EngineEvent } from '@e2e-dev/core/engine';
+import type { EngineEvent, LogLevel, LogLocation } from '@e2e-dev/core/engine';
 
-/** Console message types worth a line; `debug` and the rest are the app talking to itself. */
-const CONSOLE_LEVELS: Readonly<Record<string, 'error' | 'warning' | 'info'>> = {
+/** The level of each console message type that is not `info`, which the rest (`log`, `dir`, `table`, ...) are. */
+const CONSOLE_LEVELS: Readonly<Record<string, LogLevel>> = {
   error: 'error',
   assert: 'error',
   warning: 'warning',
-  log: 'info',
-  info: 'info',
+  debug: 'debug',
+  trace: 'debug',
+  verbose: 'debug',
 };
 
 /** Documents that are no place the app went: a fresh tab, an inline frame. */
@@ -27,9 +28,15 @@ export interface NavigationLog {
   readonly ownNavigation: (page: Page) => boolean;
   /** The tab the attempt shows; every other page is a tab in the background. */
   readonly testPage: () => Page | undefined;
+  /** Whether what `page` logs is no part of the attempt: a tab a persistent browser had open before it, until the attempt takes it. */
+  readonly leftOut: (page: Page) => boolean;
 }
 
-/** Chrome's console echo of a failed load, which the network lines already tell. */
+/**
+ * Chrome's and WebKit's console echo of a failed load, which the network
+ * lines already tell. The browser logs it with no arguments, where an
+ * app's own `console.error('Failed to load resource: ...')` has one.
+ */
 const LOAD_ECHO = 'Failed to load resource:';
 
 /**
@@ -51,14 +58,24 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
     }
   };
   const went = (line: string): void => report({ type: 'navigation', line });
+  /** Reports an event from `page`, unless it is left out; a service worker's has no page. */
+  const reportFrom = (page: Page | null, event: Extract<EngineEvent, { type: 'console' | 'pageError' }>): void => {
+    if (page === null || !navigation.leftOut(page)) report(event);
+  };
   context.on('console', (message) => {
-    const level = CONSOLE_LEVELS[message.type()];
-    if (level !== undefined && !message.text().startsWith(LOAD_ECHO)) report({ type: 'console', level, text: consoleText(message) });
+    const text = message.text();
+    if (text.trim() === '' || (text.startsWith(LOAD_ECHO) && message.args().length === 0)) return;
+    const location = consoleLocation(message);
+    reportFrom(message.page(), {
+      type: 'console',
+      level: CONSOLE_LEVELS[message.type()] ?? 'info',
+      text,
+      ...(location === undefined ? {} : { location }),
+    });
   });
   context.on('weberror', (webError) => {
-    const error = webError.error();
-    const top = error.stack?.split('\n').find((line) => line.trim().startsWith('at '))?.trim();
-    report({ type: 'pageError', text: `${error.name}: ${error.message}${top === undefined ? '' : ` ${top}`}` });
+    const { name, message, stack = '' } = webError.error();
+    reportFrom(webError.page(), { type: 'pageError', error: { name, message, stack } });
   });
   context.on('requestfailed', (request) => {
     const failure = request.failure()?.errorText ?? 'failed';
@@ -126,10 +143,11 @@ function navigationLine(page: Page, frame: Frame, background: boolean, navigatio
   return `frame${name === '' ? '' : ` "${name}"`} loaded ${url}`;
 }
 
-/** `message (at /app.js:12)`: the text, and where it was logged from when the browser says. */
-function consoleText(message: ConsoleMessage): string {
-  const { url, lineNumber } = message.location();
-  return url === '' ? message.text() : `${message.text()} (at ${url}:${lineNumber + 1})`;
+/** Where a console message was logged from, 1-based, when the browser says. */
+function consoleLocation(message: ConsoleMessage): LogLocation | undefined {
+  const { url, line, column } = message.location();
+  if (url === '') return undefined;
+  return { url, ...(line >= 0 ? { line: line + 1 } : {}), ...(column >= 0 ? { column: column + 1 } : {}) };
 }
 
 /** A browser's own request for a site icon the app never served: noise on every page of most apps. */
