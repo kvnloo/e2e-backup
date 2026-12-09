@@ -125,7 +125,7 @@ holds, whether that is another host or a worker of `e2e run`.
 - A host holds its device from the moment its app opens. A target that names
   only `appPath` opens no app at launch, so a second host launched before the
   first one opens its app can pick the same device. Call
-  `context.device.installApp()` and then `app.open()` on each host's session before
+  `session.context.device.installApp()` and then `app.open()` on each host's session before
   you launch the next one, or name each host's device in its `device` option.
 - A program that ends without closing a host it opened an app on
   (`process.exit()`, a kill) leaves its device held, and so does a host

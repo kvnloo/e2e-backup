@@ -1,5 +1,5 @@
 /** `e2e/core` (`@e2e-dev/core`): hosts, sessions, saved state, secrets, timeouts, link bases, and the agent's cache. */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
@@ -161,6 +161,26 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const entries = readdirSync(artifactsDir, { recursive: true }).map(String);
     expect(entries.some((entry) => /(^|[\\/])core[\\/]host-[0-9a-f]{24}-[^\\/]+$/.test(entry))).toBe(true);
     expect(entries.filter((entry) => entry.includes(secret))).toEqual([]);
+  });
+
+  it('keeps the downloads a session reported before it closed, and none the engine reports after', async () => {
+    const fake = createFakeEngine();
+    const artifactsDir = path.join(dir, 'kept');
+    const opened = await host(fake.engine, { app: FAKE_APP, artifactsDir });
+    const downloaded = (name: string): string => {
+      const file = path.join(dir, name);
+      writeFileSync(file, name);
+      return file;
+    };
+    const session = await opened.newSession();
+    fake.emit(0, { type: 'download', path: downloaded('before.txt'), suggestedFilename: 'before.txt' });
+    await session.close();
+    const late = downloaded('after.txt');
+    fake.emit(0, { type: 'download', path: late, suggestedFilename: 'after.txt' });
+    await opened.close();
+    const kept = readdirSync(artifactsDir, { recursive: true }).map(String).filter((entry) => /[\\/]downloads[\\/]/.test(entry));
+    expect(kept.map((entry) => readFileSync(path.join(artifactsDir, entry), 'utf8'))).toEqual(['before.txt']);
+    expect(existsSync(late)).toBe(true);
   });
 
   it('refuses what is not an engine, an app key it does not take, and a relative artifactsDir resolves from cwd', async () => {

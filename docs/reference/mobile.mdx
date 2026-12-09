@@ -1571,8 +1571,9 @@ export interface DeviceSelection {
 `FoldPose`, `InstallAppOptions`, `InstalledApp`, `OpenAppOptions`, `MobileContext`,
 `MobileScreen`, and `MobileKeyboard` are exported from
 `@e2e-dev/mobile`. The runtime exports are `mobile`, and `test`, `describe`,
-`beforeEach`, `afterEach`, `beforeAll`, and `afterAll`, typed with
-`context.device`. `mobileTools`, `tvTools`, and `foldTools`
+`beforeEach`, `afterEach`, `beforeAll`, and `afterAll`. `test`, `beforeEach`,
+and `afterEach` are typed with `context.device`; `beforeAll` and `afterAll`
+get no `context`, so set the device up in `beforeEach`. `mobileTools`, `tvTools`, and `foldTools`
 come from `@e2e-dev/mobile/tools`.
 
 ## Related

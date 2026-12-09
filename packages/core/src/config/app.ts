@@ -175,9 +175,23 @@ export function checkTargetApp(targetName: string, engine: EngineHandle, declare
     permissions,
     command: app.command === undefined ? undefined : normalizeCommand(app.command, `${where}.command`),
     readyUrl: nonEmptyString(app.readyUrl, `${where}.readyUrl`),
-    appIdentity: validateApp(targetName, engine, engineDeclaration, fileApp),
+    appIdentity: validateApp(targetName, engine, withheldPassword(engineDeclaration), fileApp),
     declared: engineDeclaration,
   };
+}
+
+/** What `validate` reads in place of `basicAuth.password`. */
+const WITHHELD_PASSWORD = '<withheld>';
+
+/**
+ * The declaration as `validate` sees it: `basicAuth.password` is a
+ * placeholder, so an engine's config error can never echo the credential.
+ * An engine checks there whether the app sends Basic credentials at all; the
+ * password itself reaches `open`.
+ */
+function withheldPassword(declared: EngineAppDeclaration): EngineAppDeclaration {
+  const { basicAuth } = declared;
+  return basicAuth === undefined ? declared : { ...declared, basicAuth: { username: basicAuth.username, password: WITHHELD_PASSWORD } };
 }
 
 /**

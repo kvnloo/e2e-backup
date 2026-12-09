@@ -84,7 +84,7 @@ export function defineDesktop(resolved: ResolvedDesktopOptions, platform: Deskto
     version: ownVersion(),
     spiVersion: 2,
     platform,
-    validate: (app, validateOptions) => validateDesktopApp(app, validateOptions),
+    validate: (app, validateOptions) => validateDesktopApp(app, validateOptions, platform),
     doctor: async (doctorOptions) =>
       hostPlatform() === undefined ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }] : await new DesktopSurface(resolved, platform, loadDriver).doctor(doctorOptions),
     prepare: async () => {

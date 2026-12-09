@@ -3,7 +3,9 @@
  * and read back from `EngineApp.declared` when a worker starts.
  */
 
+import path from 'node:path';
 import { appleUserDefaults, checkLaunchArguments, ConfigurationError, type EngineAppDeclaration, type EngineValidateOptions, type EngineValidateResult, type ResolvedLaunchArguments } from '@e2e-dev/core/engine';
+import type { DesktopPlatform } from './options.ts';
 
 /** What the engine reads of a target's `app`. */
 export interface DesktopApp {
@@ -20,14 +22,14 @@ export interface DesktopApp {
  * here, since a config loads on any OS; `start` refuses the other OS's. The
  * identity that binds saved sessions is the bundle id, else the build path.
  */
-export function validateDesktopApp(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions): EngineValidateResult {
+export function validateDesktopApp(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions, platform: DesktopPlatform): EngineValidateResult {
   if (fileApp === true) {
     throw new ConfigurationError('INVALID_CONFIG', 'app.url names a file, but a desktop() target drives an installed app; name it with app.bundleId or app.appPath');
   }
   if (app.url !== undefined) {
     throw new ConfigurationError('INVALID_CONFIG', 'app.url is declared, but a desktop() target drives an installed app; name it with app.bundleId or app.appPath');
   }
-  const { bundleId, appPath } = desktopApp(app);
+  const { bundleId, appPath, launchArguments } = desktopApp(app);
   if (bundleId === undefined && appPath === undefined) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -40,8 +42,15 @@ export function validateDesktopApp(app: EngineAppDeclaration, { fileApp }: Engin
   if (app.permissions !== undefined) {
     throw new ConfigurationError('INVALID_CONFIG', 'app.permissions is declared, which a desktop() target cannot set');
   }
-  const identity = bundleId ?? appPath;
-  return identity === undefined ? {} : { appIdentity: identity };
+  if (platform === 'windows' && launchArguments !== undefined && !Array.isArray(launchArguments)) {
+    throw new ConfigurationError(
+      'INVALID_CONFIG',
+      "app.launchArguments is an object, which only a macOS app reads, as user defaults; a Windows desktop() target takes a list of command-line arguments, such as ['--profile', 'test']",
+    );
+  }
+  if (bundleId !== undefined) return { appIdentity: bundleId };
+  // The declared build path, relative and with `/`, names the same app on every machine and OS: `./build/App.app/` is `build/App.app`.
+  return appPath === undefined ? {} : { appIdentity: path.posix.normalize(appPath.replaceAll('\\', '/')).replace(/(.)\/$/, '$1') };
 }
 
 /** The desktop fields of a declaration, each checked for its shape; `INVALID_CONFIG` for one of the wrong type. */
@@ -62,7 +71,15 @@ function nonEmpty(value: unknown, label: string): string | undefined {
   return value;
 }
 
-/** The target's launch arguments as process arguments; an object is spelled as user defaults, as `NSUserDefaults` reads them. */
-export function launchArgumentList(app: Pick<DesktopApp, 'launchArguments'>): readonly string[] {
-  return app.launchArguments === undefined ? [] : appleUserDefaults(app.launchArguments);
+/**
+ * The target's launch arguments as process arguments: a list as written, and
+ * on macOS an object spelled as user defaults, as `NSUserDefaults` reads
+ * them. `validate` refuses an object on Windows, which has no such reader.
+ */
+export function launchArgumentList(app: Pick<DesktopApp, 'launchArguments'>, platform: DesktopPlatform): readonly string[] {
+  const { launchArguments } = app;
+  if (launchArguments === undefined) return [];
+  if (Array.isArray(launchArguments)) return launchArguments;
+  if (platform !== 'macos') throw new ConfigurationError('INVALID_CONFIG', 'app.launchArguments is an object, which only a macOS app reads; a Windows desktop() target takes a list of command-line arguments');
+  return appleUserDefaults(launchArguments);
 }

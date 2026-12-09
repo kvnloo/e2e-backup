@@ -1063,7 +1063,7 @@ describe('engine protocol against a server written from the messages alone', () 
               'handle/dispose': answer('handle/dispose', null),
               'worker/dispose': answer('worker/dispose', null),
               'engine/observe': answer('engine/observe', { root: { ref: { id: 'root', revision: '' } }, viewport: { width: 1, height: 1 } }),
-              'artifacts/screenshot': answer('artifacts/screenshot', { data: Buffer.from('png bytes').toString('base64') }),
+              'artifacts/screenshot': answer('artifacts/screenshot', { data: Buffer.from('png bytes').toString('base64'), mediaType: 'image/png' }),
               ...overrides,
             },
             notifications: { exit: () => server.close('exit') },
@@ -1181,16 +1181,17 @@ describe('engine protocol against a server written from the messages alone', () 
     await worker.dispose(disposal());
   });
 
-  it('refuses a screenshot answer without base64 PNG data', async () => {
+  it('refuses a screenshot answer without base64 data named image/png', async () => {
     let answer: unknown;
     const { transport } = handWritten(undefined, { 'artifacts/screenshot': async () => answer });
     const remote = connectEngine({ manifest: handManifest(['engine/observe', 'artifacts/screenshot']), transport });
     const { worker, handle } = await opened(remote);
-    for (const refused of [null, 'cG5n', { path: 'screenshots/one.png' }, { data: 7 }]) {
+    const png = 'image/png';
+    for (const refused of [null, 'cG5n', { path: 'screenshots/one.png' }, { data: 7, mediaType: png }, { data: 'cG5n' }, { data: 'cG5n', mediaType: 'image/jpeg' }, { data: 'cG5n!', mediaType: png }, { data: 'cG5', mediaType: png }]) {
       answer = refused;
       await expect(remote.artifacts!.screenshot(handle, {}, call()), JSON.stringify(refused)).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     }
-    answer = { data: 'cG5n' };
+    answer = { data: 'cG5n', mediaType: png };
     await expect(remote.artifacts!.screenshot(handle, {}, call())).resolves.toEqual(new Uint8Array(Buffer.from('png')));
     await worker.dispose(disposal());
   });
@@ -1211,7 +1212,8 @@ describe('engine protocol against a server written from the messages alone', () 
     expect(received.find((entry) => entry.method === 'storage/set')?.params).toMatchObject({ handle: 'h1', storage: { data: 'BwA=', expiresAt: '2027-01-01T00:00:00.000Z' } });
     answer = { data: 'AAE=' };
     await expect(remote.storage!.get(handle, call())).resolves.toEqual({ data: new Uint8Array([0, 1]) });
-    for (const refused of [null, 'AAE=', { data: 7 }, { data: 'AAE=', expiresAt: 5 }]) {
+    // Malformed base64 too: Node would decode it, skipping what it cannot read, into other bytes.
+    for (const refused of [null, 'AAE=', { data: 7 }, { data: 'AAE=', expiresAt: 5 }, { data: 'A?E=' }, { data: 'AAE' }, { data: 'AA=E' }]) {
       answer = refused;
       await expect(remote.storage!.get(handle, call()), JSON.stringify(refused)).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     }

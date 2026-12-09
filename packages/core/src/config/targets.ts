@@ -127,12 +127,17 @@ export function bindTargets(targets: readonly ResolvedTarget[], projectRoot: str
 
 /**
  * Whether `app.open()` on the target launches a pinned app instead of
- * opening a URL: the target has no app URL, and its engine relaunches an app
- * in `restart`, as a device does. Explore and an MCP session launch it
+ * opening a URL: the target has no app URL, its engine relaunches an app in
+ * `restart`, and there is an app to relaunch. That is one the target pins
+ * (`bundleId`, `appPath`), as on a device, or, on an engine that cannot
+ * navigate, the one it launches itself. A browser restarts too, but with no
+ * URL it has nothing to open. Explore and an MCP session launch the app
  * before their first observation, the way a test does.
  */
 export function launchesPinnedApp(target: ResolvedTarget): boolean {
-  return target.app.base === undefined && target.engine.restart !== undefined;
+  const { app, engine } = target;
+  if (app.base !== undefined || engine.restart === undefined) return false;
+  return app.bundleId !== undefined || app.appPath !== undefined || engine.navigate === undefined;
 }
 
 /**

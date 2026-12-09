@@ -35,7 +35,8 @@ import type {
   SemanticNode,
   ViewportPoint,
 } from '@e2e-dev/core/lib/engine/index';
-import { defineEngine, ENGINE_SPI_VERSION, engineFailure, expectable, LOCATOR_ACTION_KINDS, scopeScreen } from './engine-runtime.ts';
+import type { Locator, Screen } from '@e2e-dev/core/lib/types';
+import { customLocator, defineEngine, ENGINE_SPI_VERSION, engineFailure, expectable, LOCATOR_ACTION_KINDS, scopeScreen } from './engine-runtime.ts';
 import { createFakeScreens, type FakeScreens } from './fake-screens.ts';
 import { createScene, type Scene, type ScriptedNode, type Stage } from './scripted-scene.ts';
 
@@ -367,7 +368,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
     return handle;
   };
 
-  const gadget = (handle: FakeHandle, step: EngineStepFactory): EngineExtension => ({
+  const gadget = (handle: FakeHandle, step: EngineStepFactory, focused: Screen): EngineExtension => ({
     context: {
       gadget: expectable(
         {
@@ -386,6 +387,8 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
           describe(): string {
             return `gadget on handle ${handle.index}`;
           },
+          frame: () => scopeScreen(focused, (expression) => ({ kind: 'custom', type: 'frame', value: '#pay', source: expression })),
+          within: (selector: string, scope: Locator) => customLocator(focused, { kind: 'custom', type: 'selector', value: selector }, { within: scope, api: 'gadget.within' }),
           broken(): never {
             throw new Error('accessor broke');
           },
@@ -543,10 +546,10 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
     ...(extend === undefined && behavior.gadget !== true
       ? {}
       : {
-          extend: (handle: FakeHandle, step: EngineStepFactory): EngineExtension => {
+          extend: (handle: FakeHandle, step: EngineStepFactory, focused: Screen): EngineExtension => {
             const own = extend?.(handle, step) ?? {};
             if (behavior.gadget !== true) return own;
-            const added = gadget(handle, step);
+            const added = gadget(handle, step, focused);
             const screenOwn = own.screen;
             const screenAdded = added.screen!;
             return {

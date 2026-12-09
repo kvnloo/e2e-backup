@@ -271,6 +271,70 @@ describe('engine protocol lifecycle', () => {
     await worker.dispose(disposal());
   });
 
+  it('notifies a handle\'s events in the order the engine reported them, though a download waits for its file to be staged', async () => {
+    const outside = mkdtempSync(path.join(tmpdir(), 'e2e-order-'));
+    scratch.push(outside);
+    let emit: ((event: EngineEvent) => void) | undefined;
+    const engine = defineEngine(toy({
+      start: async () => ({
+        open: async ({ onEvent }) => {
+          emit = onEvent;
+          return { dispose: async () => {} };
+        },
+        dispose: async () => {},
+      }),
+      flush: async () => {},
+    }));
+    const { remote } = droppable(engine);
+    const worker = await remote.start(startOptions());
+    const events: EngineEvent[] = [];
+    const handle = await worker.open({ signal: new AbortController().signal, onEvent: (event) => events.push(event) });
+    emit?.({ type: 'console', level: 'info', text: 'before' });
+    for (let index = 0; index < 3; index += 1) {
+      const file = path.join(outside, `report-${index}.csv`);
+      writeFileSync(file, 'a,b');
+      emit?.({ type: 'download', path: file, suggestedFilename: `report-${index}.csv` });
+      emit?.({ type: 'console', level: 'info', text: `after ${index}` });
+    }
+    await remote.flush!(handle, call());
+    expect(events.map((event) => (event.type === 'download' ? event.suggestedFilename : event.type === 'console' ? event.text : event.type))).toEqual([
+      'before',
+      'report-0.csv',
+      'after 0',
+      'report-1.csv',
+      'after 1',
+      'report-2.csv',
+      'after 2',
+    ]);
+    await worker.dispose(disposal());
+  });
+
+  it('disposes the handles a client left open on a worker before the worker, with the budget the client gave', async () => {
+    const order: string[] = [];
+    const budgets: (number | undefined)[] = [];
+    const engine = defineEngine(toy({
+      start: async () => ({
+        open: async () => ({
+          dispose: async ({ timeoutMs }) => {
+            budgets.push(timeoutMs);
+            order.push('handle');
+          },
+        }),
+        dispose: async ({ timeoutMs }) => {
+          budgets.push(timeoutMs);
+          order.push('worker');
+        },
+      }),
+    }));
+    const { remote } = droppable(engine);
+    const worker = await remote.start(startOptions());
+    await worker.open({ signal: new AbortController().signal, onEvent: () => {} });
+    await worker.open({ signal: new AbortController().signal, onEvent: () => {} });
+    await worker.dispose({ signal: new AbortController().signal, timeoutMs: 5_000 });
+    expect(order).toEqual(['handle', 'handle', 'worker']);
+    expect(budgets).toEqual([5_000, 5_000, 5_000]);
+  });
+
   it('bounds worker/open by its signal, and disposes the handle a server still opens after', async () => {
     const events: string[] = [];
     const release = deferred();

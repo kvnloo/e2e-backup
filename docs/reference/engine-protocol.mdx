@@ -337,7 +337,10 @@ The other members mean what they do on
 
 ### Engine lifecycle
 
-Every server answers these, whatever its manifest lists. The server mints
+Every server answers `lifecycle/start`, `worker/open`, `worker/dispose`,
+and `handle/dispose`, whatever its manifest lists. It answers
+`lifecycle/prepare` with `lifecycle/prepareDispose`, and `lifecycle/doctor`,
+when the manifest lists them. The server mints
 the `prepared` and `worker` ids; the client mints each `handle` id, so the
 events an engine reports while a handle opens reach the right one.
 
@@ -394,14 +397,16 @@ lists them, `lifecycle/prepare` and `lifecycle/doctor` first.
 | `screens/open` | - | `EngineScreen` |
 | `storage/get` | - | `{ data, expiresAt? }` |
 | `storage/set` | `{ storage: { data, expiresAt? } }` | `null` |
-| `artifacts/screenshot` | `{ options }` | `{ data }` |
+| `artifacts/screenshot` | `{ options }` | `{ data, mediaType: 'image/png' }` |
 | `artifacts/startVideo` | - | `null` |
 | `artifacts/stopVideo` | - | `VideoSegment[]` |
 
-Bytes cross as base64: observation `pixels.data`, `storage/get` and
+Bytes cross as standard, padded base64: observation `pixels.data`, `storage/get` and
 `storage/set` `data`, the PNG `artifacts/screenshot` answers, and the file
 buffers of a `setInputFilePayloads` action in `engine/perform`. The engine
-receives and returns them as `Uint8Array`.
+receives and returns them as `Uint8Array`. Data that is not base64, or a
+screenshot whose `mediaType` is not `image/png`, fails the call with
+`ENGINE_FAILURE`.
 
 A `path` in a segment from `artifacts/stopVideo` must name a file strictly
 inside the worker's `stagingDir`. One that doesn't, or a `stopVideo` answer

@@ -351,6 +351,9 @@ export async function launchAttempt<Sessions extends EngineSessions, Extra>(
       try {
         await closeOpened(record);
       } catch (cause) { recordFailure(cause, 'cleanup'); record.cleanup = 'failed'; }
+      // What the engine reports from here belongs to no attempt: a download routed past the settle registers into a closed record.
+      opened.appLog.route(undefined);
+      opened.downloads.route(undefined);
       try { await artifacts.settle(); } catch (cause) { recordFailure(cause, 'cleanup'); }
       if (policy.closed !== undefined) {
         try {

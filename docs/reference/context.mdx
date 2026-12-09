@@ -63,6 +63,7 @@ platform beside `screen`.
 | `electron` | `electron()` | [Electron](/reference/electron) |
 
 ```ts
+// web() only: bidi()'s browser has no waitForDownload.
 test('exports a report', async ({ app, screen, context: { browser } }) => {
   await app.open('/reports');
   const file = await browser.waitForDownload(() => screen.getByRole('button', 'Export').tap());

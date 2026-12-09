@@ -35,8 +35,8 @@ export interface OperationMethod {
   readonly member: string;
   /** The member's arguments after the handle and before the call, named as the params carry them. */
   readonly args: readonly string[];
-  /** A result the client decodes rather than passes through: base64 bytes, or video files it checks. */
-  readonly result?: 'snapshot' | 'bytes' | 'storage' | 'video';
+  /** A result the client decodes rather than passes through: a base64 PNG, or video files it checks. */
+  readonly result?: 'snapshot' | 'png' | 'storage' | 'video';
 }
 
 /** A method that carries one optional run-level hook: `prepare` or `doctor`. */
@@ -78,7 +78,7 @@ export const METHODS = {
   'screens/open': operation('screens.open', []),
   'storage/get': operation('storage.get', [], 'storage'),
   'storage/set': operation('storage.set', ['storage']),
-  'artifacts/screenshot': operation('artifacts.screenshot', ['options'], 'bytes'),
+  'artifacts/screenshot': operation('artifacts.screenshot', ['options'], 'png'),
   'artifacts/startVideo': operation('artifacts.startVideo', []),
   'artifacts/stopVideo': operation('artifacts.stopVideo', [], 'video'),
 } as const satisfies Readonly<Record<string, OperationMethod | HookMethod>>;
@@ -274,14 +274,38 @@ export type WireLocatorAction = Exclude<LocatorAction, FilePayloadAction> | {
   readonly files: readonly (Omit<FilePayloadAction['files'][number], 'buffer'> & { readonly buffer: string })[];
 };
 
+/** `artifacts/screenshot` on the wire: the PNG as base64, its media type named. */
+export interface WireScreenshot {
+  readonly data: string;
+  readonly mediaType: 'image/png';
+}
+
+/** Standard padded base64. Node decodes anything, skipping what is not base64, so malformed data would read as other bytes. */
+const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 /** Bytes as base64. */
 export function encodeBytes(bytes: Uint8Array): string {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
 }
 
-/** Base64 as bytes. */
+/** Base64 as bytes; anything else fails with `ENGINE_FAILURE`. */
 export function decodeBytes(base64: string): Uint8Array {
+  if (!BASE64.test(base64)) throw new EngineError('ENGINE_FAILURE', 'engine protocol bytes are not base64', { retryable: false });
   return new Uint8Array(Buffer.from(base64, 'base64'));
+}
+
+/** Encodes a screenshot for the wire. */
+export function encodeScreenshot(png: Uint8Array): WireScreenshot {
+  return { data: encodeBytes(png), mediaType: 'image/png' };
+}
+
+/** Decodes a screenshot off the wire: base64 PNG data, named `image/png`, or `ENGINE_FAILURE`. */
+export function decodeScreenshot(wire: unknown): Uint8Array {
+  const { data, mediaType } = (typeof wire === 'object' && wire !== null ? wire : {}) as Partial<Record<keyof WireScreenshot, unknown>>;
+  if (typeof data !== 'string' || mediaType !== 'image/png') {
+    throw new EngineError('ENGINE_FAILURE', 'engine server answered artifacts/screenshot without base64 data of media type image/png', { retryable: false });
+  }
+  return decodeBytes(data);
 }
 
 /** Encodes file payload bytes without changing other locator actions. */

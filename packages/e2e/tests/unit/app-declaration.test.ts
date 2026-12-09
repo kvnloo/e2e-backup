@@ -64,3 +64,38 @@ describe('app.basicAuth', () => {
     expect(message).not.toContain('1234');
   });
 });
+
+describe('app.basicAuth in validate', () => {
+  const password = 'hunter2-synthetic';
+
+  it('hands validate a placeholder password, and keeps the real one on the declaration open reads', () => {
+    const seen: EngineAppDeclaration[] = [];
+    const checked = checkTargetApp('web', recordingEngine(seen), { url: 'https://app.example.com', basicAuth: { username: 'ada', password } });
+    expect(seen.map((app) => app.basicAuth)).toEqual([{ username: 'ada', password: '<withheld>' }]);
+    expect(checked.declared.basicAuth).toEqual({ username: 'ada', password });
+  });
+
+  it('never echoes the password in the config error an engine throws from what validate saw', () => {
+    // An engine that puts the whole declaration in its error, as a careless one might.
+    const echoing = defineEngine({
+      name: 'echoing',
+      version: '1.0.0',
+      spiVersion: 2,
+      platform: 'fake',
+      start: idleStart,
+      validate: (app) => {
+        throw new Error(`cannot drive ${JSON.stringify(app)}`);
+      },
+    });
+    let message = '';
+    try {
+      checkTargetApp('web', echoing, { url: 'https://app.example.com', basicAuth: { username: 'ada', password } });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toContain('target "web": cannot drive');
+    for (const form of [password, Buffer.from(password).toString('base64'), Buffer.from(`ada:${password}`).toString('base64')]) {
+      expect(message).not.toContain(form);
+    }
+  });
+});

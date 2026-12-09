@@ -149,8 +149,9 @@ no `navigate`, relaunch the app in those hooks.
 ## Lifecycle
 
 An engine has three stages: `prepare` once per run, `start` once per worker,
-and `open` once per isolated handle. Each returns something with a
-`dispose`.
+and `open` once per isolated handle. `start` and `open` return something
+with a `dispose`. `prepare` is optional, and its result may hold `workers`
+and a `dispose`, each optional.
 
 | Hook | When | Use it to |
 | --- | --- | --- |

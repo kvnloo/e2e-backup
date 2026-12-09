@@ -36,6 +36,18 @@ describe('a dialog nothing answered', () => {
     expect(errors).toEqual([]);
   });
 
+  it('fails electron.evaluate(), as every call on the app does, and lets electron.onDialog() register a handler', async () => {
+    const errors: unknown[] = [];
+    const surface = testSurface({ onError: (error) => errors.push(error) });
+    openDialog(surface, 'Sure?');
+    await (Reflect.get(surface, 'dialogs') as DialogRouter).settled();
+    // Registering a handler answers the next dialog; it is no call on the app, so the one left unanswered stays for the next call.
+    expect(() => surface.onDialog('accept')).not.toThrow();
+    await expect(surface.evaluate(() => 1, undefined, call())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^unhandled confirm dialog: Sure\?/) });
+    await surface.flush(call());
+    expect(errors).toEqual([]);
+  });
+
   it('is waited for by flush, which never throws, even when its handler outlasts the call', async () => {
     const errors: unknown[] = [];
     const surface = testSurface({ onError: (error) => errors.push(error) });

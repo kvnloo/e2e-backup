@@ -390,7 +390,14 @@ export async function locateInTab(tab: Tab, context: ReadContext, expression: Lo
     switch (part.kind) {
       case 'custom': {
         const node = bidiNode(part);
-        if (node.kind === 'selector') return part;
+        if (node.kind === 'selector') {
+          if (node.scope === undefined) return part;
+          // Scoped, a selector answers as a query does: in the document its scope's matches are in.
+          const within = rewrite(node.scope, scope);
+          oneDocument(within, scope);
+          const document = documentIn(within) ?? scope;
+          return markOf(resolveExpression({ ...part, scope: within }, documentRoots(document, scopeRoots.get(document) ?? []), { textQuery: 'text', offTree, custom: answerIn(document) }), document);
+        }
         const iframes = [...(answers.get(node.selector) ?? [])].filter((id) => read.documentOf.get(id) === scope && byId.get(id)?.role !== 'document');
         if (iframes.length === 0) throw new EngineError('FRAME_NOT_FOUND', `no frame matches ${JSON.stringify(node.selector)}`, { retryable: true });
         if (iframes.length > 1) throw new EngineError('FRAME_AMBIGUOUS', `${iframes.length} frames match ${JSON.stringify(node.selector)}`, { retryable: false });

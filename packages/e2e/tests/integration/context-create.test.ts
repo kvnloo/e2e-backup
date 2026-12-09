@@ -492,7 +492,7 @@ describe('app.startRecording in a made context', { timeout: 60_000 }, () => {
   });
 
   it('keeps a hosted segment of the recording as a link beside its file, with the test\'s video off', async () => {
-    const fake = createFakeEngine({ video: true, videoLinks: ['https://videos.example.com/guest/1.mp4'], sibling: true, scene });
+    const fake = createFakeEngine({ video: true, videoLinks: ['https://videos.example.com/guest/1.mp4'], scene });
     const { outcome, project } = await runProject({ 'tests/one.e2e.ts': RECORDED }, { config: engineConfig(fake.engine) });
     try {
       const attempt = resultByTitle(outcome, 'records a span in a made context').attempts[0]!;

@@ -475,6 +475,63 @@ describe('createEngineSession', () => {
     expect(budgets).toEqual([OP.timeoutMs]);
   });
 
+  it('gives the call after a read only what the read left of one budget: the tabs of an observation, and the focus or close of a tab', async () => {
+    const budgets: [string, number][] = [];
+    const tabs = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }] as const;
+    // Each clock read is 100 ms later, so every call after the first starts with less of the step's budget.
+    let now = Date.now();
+    const session = await openEngineSession(
+      defineEngine(observingEngine({
+        screens: {
+          list: async (_handle, call) => (budgets.push(['list', call.timeoutMs]), tabs),
+          focus: async (_handle, _target, call) => void budgets.push(['focus', call.timeoutMs]),
+          close: async (_handle, _target, call) => void budgets.push(['close', call.timeoutMs]),
+        },
+      })),
+      { targetName: 'toy-target' },
+    );
+    budgets.length = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 100));
+    try {
+      expect((await session.observe(OP)).tabs).toEqual({ count: 2, active: 0 });
+      await session.app.switchTab(1, OP);
+      await session.app.closeTab(1, OP);
+    } finally {
+      clock.mockRestore();
+    }
+    // A listing that opens a step has the whole budget; what follows it has only what the step left.
+    expect(budgets.map(([method, timeoutMs]) => [method, timeoutMs < OP.timeoutMs])).toEqual([
+      ['list', true],
+      ['list', false],
+      ['focus', true],
+      ['list', false],
+      ['close', true],
+    ]);
+  });
+
+  it('drops the tabs from an observation that spent its whole budget, rather than list them past it', async () => {
+    let listed = 0;
+    let now = Date.now();
+    const session = await openEngineSession(
+      defineEngine(observingEngine({
+        observe: async () => {
+          now += OP.timeoutMs;
+          return snapshot([node('n1', 'Save')]);
+        },
+        screens: { list: async () => (listed += 1, []), focus: async () => undefined, close: async () => undefined },
+      })),
+      { targetName: 'toy-target' },
+    );
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const observation = await session.observe(OP);
+      expect(observation.tabs).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(listed).toBe(0);
+  });
+
   it('carries the engine location and viewport onto the observation', async () => {
     const session = await openEngineSession(
       defineEngine(observingEngine({ observe: async () => snapshot([], { location: 'app://device/Home' }) })),

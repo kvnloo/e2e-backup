@@ -335,7 +335,9 @@ import { secrets } from 'e2e';
 ```
 
 The password and the base64 credential of the `Authorization` header it
-becomes are redacted like any configured secret.
+becomes are redacted like any configured secret. Type the credentials with
+`EngineBasicAuth` from `e2e/engine`, `{ username: string; password: string
+| Secret }`; `@e2e-dev/web` no longer exports `WebBasicAuth`.
 
 | Throws | When |
 | --- | --- |
@@ -1797,7 +1799,7 @@ await screen.getByRole('button', 'Submit').tap();
 await expect(screen.getByText('Access granted')).toBeVisible();
 ```
 
-`browser.locator`, `frameLocator`, and `filter({ hasText })` stop at a
+`screen.locator`, `frameLocator`, and `filter({ hasText })` stop at a
 closed root. Query the text inside the root instead, or filter with `has`.
 A closed root declared in HTML (`<template shadowrootmode="closed">`) is out
 of reach.
@@ -1878,7 +1880,7 @@ live!.context();                  // its BrowserContext
 
 The package exports these types for typing config helpers and fixtures:
 `WebEngine`, `WebOptions`, `WebMedia`, `WebScreencastOptions`, `WebConnectOptions`,
-`WebBasicAuth`, `WebInitScript`, `BrowserName`, `BrowserProvider`,
+`WebInitScript`, `BrowserName`, `BrowserProvider`,
 `BrowserProviderScope`, `BrowserRequest`, `BrowserLease`,
 `BrowserReleaseContext`, `BrowserProviderDownloads`,
 `BrowserDownloadContext`, `PlaywrightLiveSurface`, `Browser`, `FrameScreen`,
@@ -1903,7 +1905,6 @@ export interface WebOptions {
   readonly screencast?: WebScreencastOptions;
   readonly connect?: WebConnectOptions;
   readonly headers?: Readonly<Record<string, string>>;
-  readonly basicAuth?: WebBasicAuth;
   readonly credentialOrigins?: readonly string[];
   readonly testIdAttribute?: string;
   readonly userAgent?: string;
@@ -1935,8 +1936,6 @@ export interface Browser extends Expectable<BrowserExpectation> {
   url(): Promise<string>;
   title(): Promise<string>;
   waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
-  locator(selector: string, options?: { within?: Locator }): Locator;
-  frameLocator(selector: string): FrameScreen;
   evaluate<T extends JsonValue>(fn: string | (() => T | Promise<T>)): Promise<T>;
   evaluate<T extends JsonValue, Arg extends JsonValue>(
     fn: string | ((arg: Arg) => T | Promise<T>),

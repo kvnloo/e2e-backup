@@ -327,13 +327,14 @@ const KINDS_BY_VERB: readonly (readonly [GrammarVerb, readonly LocatorActionKind
 
 /**
  * `operation` with what is left of its budget since `startedMs`, for the
- * second call of a step that first observes for the root ref: `timeout`
- * bounds the whole step, so the observe's time comes out of the action's.
- * An observe that spent all of it leaves nothing to send the action with.
+ * second call of a step that first reads what it acts on (an observation
+ * for the root ref, the open screens for a tab index): `timeout` bounds the
+ * whole step, so the read's time comes out of the action's. A read that
+ * spent all of it leaves nothing to send the action with.
  */
 function leftSince(operation: OperationContext, startedMs: number): OperationContext {
   const timeoutMs = operation.timeoutMs - (Date.now() - startedMs);
-  if (timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', 'the first observation spent the whole budget; nothing was sent', { retryable: false });
+  if (timeoutMs <= 0) throw new EngineError('OPERATION_TIMEOUT', 'the first engine call spent the whole budget; nothing was sent', { retryable: false });
   return { ...operation, timeoutMs };
 }
 
@@ -553,13 +554,18 @@ export function createEngineSession(options: EngineSessionOptions): EngineSessio
     open: (url, operation) => navigateRaw(operation, { url }),
     back: guard('back navigation', engine.back),
     resize: (size, operation) => resizeRaw(operation, size),
-    switchTab: async (index, operation) => focusScreenRaw(operation, { id: (await screenAt(index, operation)).id }),
+    async switchTab(index, operation) {
+      const startedMs = Date.now();
+      const { id } = await screenAt(index, operation);
+      await focusScreenRaw(leftSince(operation, startedMs), { id });
+    },
     async closeTab(index, operation) {
+      const startedMs = Date.now();
       const listed = await listScreensRaw(operation);
       if (listed.length <= 1) throw new TestError('ACTION_FAILED', 'the last open tab cannot be closed');
       const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
       if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
-      await closeScreenRaw(operation, { id: checkScreen(screen).id });
+      await closeScreenRaw(leftSince(operation, startedMs), { id: checkScreen(screen).id });
       memories.delete(screen.id);
     },
     restart: guard('app restart', engine.restart),
@@ -676,11 +682,15 @@ export function createEngineSession(options: EngineSessionOptions): EngineSessio
     return first <= 0 ? listed : [listed[first]!, ...listed.slice(0, first), ...listed.slice(first + 1)];
   };
 
-  /** The tabs an observation reports, read off the screens; undefined without screens or when reading them fails. */
-  const tabsOf = async (operation: OperationContext): Promise<ObservedTabs | undefined> => {
+  /**
+   * The tabs an observation reports, read off the screens in what is left
+   * of the observation's budget since `startedMs`; undefined without screens,
+   * when reading them fails, or when the observation spent the budget.
+   */
+  const tabsOf = async (operation: OperationContext, startedMs: number): Promise<ObservedTabs | undefined> => {
     if (engine.screens === undefined) return undefined;
     try {
-      return observedTabs(await listScreensRaw(operation));
+      return observedTabs(await listScreensRaw(leftSince(operation, startedMs)));
     } catch {
       return undefined;
     }
@@ -711,13 +721,14 @@ export function createEngineSession(options: EngineSessionOptions): EngineSessio
           restoreState: (state, operation) => storageSetRaw(operation, state),
         }),
     async observe(operation, observeOptions) {
+      const startedMs = Date.now();
       const snapshot = await observeRaw(operation, {
         ...(observeOptions?.pixels === true ? { pixels: true } : {}),
         ...(observeOptions?.pixelFallback === true ? { pixelFallback: true } : {}),
         ...(observeOptions?.comparable === true ? { comparable: true } : {}),
         ...(observeOptions?.fullPage === true ? { fullPage: true } : {}),
       });
-      const tabs = await tabsOf(operation);
+      const tabs = await tabsOf(operation, startedMs);
       const minted = `${OBSERVE_REVISION_PREFIX}${revision + 1}`;
       const metadata = {
         root: { ...snapshot.root.ref, revision: minted },

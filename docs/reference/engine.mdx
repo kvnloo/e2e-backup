@@ -1240,6 +1240,8 @@ validate(app, { fileApp }) {
 - It runs for every target the engine serves, with `{}` for a target that
   declares no `app`. Core checks `url`, `basicAuth`, and the shape of every
   field first; what the platform needs is the engine's to say.
+- `basicAuth.password` is a placeholder here, so an error can never show
+  it. The password reaches [`open`](#lifecycle).
 - `@e2e-dev/web` requires `url`; `@e2e-dev/mobile` requires `bundleId` or
   `appPath` and refuses `url`.
 - `options.fileApp` is set when the app's `url` names a file on the

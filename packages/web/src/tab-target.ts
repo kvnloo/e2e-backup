@@ -1,6 +1,6 @@
 /**
  * The tab one engine call reads or acts on: the tab shown when the call names
- * no screen, else the tab it names (`EngineCall.screen`), which stays
+ * no screen, else the tab it names (`EngineCall.screenId`), which stays
  * in the background. References, observation turns, and freshness are the
  * tab's own, so calls on two tabs interleave without superseding each other.
  */

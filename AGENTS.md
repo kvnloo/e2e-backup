@@ -238,8 +238,9 @@ the way a user would.
   run in another process, machine, or language. The harness calls a
   `defineEngine` engine in its own process directly
   (`ResolvedTarget.engine` is an `EngineHandle`), and `connectEngine` turns a
-  remote one into the same handle, with `prepare`, `start`, and `open`
-  results as opaque wire ids. `extend` never crosses the wire, so a remote
+  remote one into the same handle. `prepare` crosses as its serialized
+  `WorkerData` entries and an optional disposer id; `start` and `open`
+  results cross as opaque wire ids. `extend` never crosses the wire, so a remote
   engine adds no `context` members. `loopbackTransport` is for testing an
   engine server and the protocol only. A contract change updates the
   protocol's method table and both ends in the same change.

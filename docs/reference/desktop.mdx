@@ -181,7 +181,7 @@ refused it outside an `e2e mcp` session.
 | Throws | When |
 | --- | --- |
 | `INVALID_STATE` | `app.open()`: several copies run and none is in front, or a copy runs and the target declares `launchArguments`, which a running copy cannot be given. |
-| `ENGINE_FAILURE` | `app.open()`: the screen is locked, the copy quit while the session waited for its window, or the copy had 10 s to show a window accessibility can read and did not. |
+| `ENGINE_FAILURE` | `app.open()`: the screen is locked, the copy quit while the session waited for its window, or a copy it launched, or one it attached to with windows open, had 10 s to show a window accessibility can read and did not. An attached copy with no window opens on an empty screen instead. |
 | `UNSUPPORTED_CAPABILITY` | `desktop.closeApp()` on a copy the session attached to. |
 
 The model reads what the attached copy shows, such as your messages and
@@ -222,8 +222,9 @@ export default {
   own (a splash screen), or starts another program that does (an updater),
   is taken for the app.
 - [`app.launchArguments`](/reference/config#launcharguments) go to every
-  launch. An object entry becomes `-name value`, as on iOS, so on macOS
-  `{ AppleLanguages: ['fr'] }` opens the app in French.
+  launch. On macOS an object entry becomes `-name value`, as on iOS, so
+  `{ AppleLanguages: ['fr'] }` opens the app in French. A Windows target
+  takes a list only; an object is `INVALID_CONFIG` at config load.
 - On macOS, every launch also gets `-ApplePersistenceIgnoreState YES` first,
   so no window or document the app saved at its last quit comes back.
   Windows has no such switch, so an app that restores its own windows does.

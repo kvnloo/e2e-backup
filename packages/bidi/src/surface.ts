@@ -691,6 +691,7 @@ export class BidiSurface implements EngineDisposable {
 
   /** `screens.list`: the open tabs as screens, in the order they opened. A tab that closes while it is read is left out. */
   async listScreens(call: EngineCall): Promise<readonly EngineScreen[]> {
+    this.failOnDialog();
     return await withBudget(call, 'screens', async () => {
       const read = await Promise.all(this.tabs.open.map((tab) => this.describe(tab, call)));
       return read.filter((screen) => screen !== undefined);

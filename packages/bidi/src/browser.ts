@@ -268,6 +268,7 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
     }),
     setViewport: step({ name: 'browser.setViewport' }, async (call, size: { width: number; height: number }) => {
       if (!isSize(size)) throw new TestError('INVALID_ARGUMENT', 'browser.setViewport takes { width, height }, whole CSS pixels above 0');
+      surface.failOnDialog();
       await surface.resize({ width: size.width, height: size.height }, call);
     }),
     // A step, so the registration is recorded as `browser.onDialog`.

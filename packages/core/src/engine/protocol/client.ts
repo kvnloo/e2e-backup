@@ -53,7 +53,7 @@ import {
   LIFECYCLE_METHODS,
   METHODS,
   NOTIFICATIONS,
-  decodeBytes,
+  decodeScreenshot,
   decodeError,
   decodeEvent,
   decodeSnapshot,
@@ -235,7 +235,7 @@ class EngineClient {
     switch (spec.result) {
       case 'snapshot':
         return decodeSnapshot(result as WireSnapshot);
-      case 'bytes':
+      case 'png':
         return decodeScreenshot(result);
       case 'storage':
         return decodeStorage(result);
@@ -562,13 +562,6 @@ async function stagedFile(stagingDir: string, file: unknown): Promise<string | u
   } catch {
     return undefined;
   }
-}
-
-/** The PNG bytes `artifacts/screenshot` answered as `{ data }`, base64. */
-function decodeScreenshot(result: unknown): Uint8Array {
-  const data = typeof result === 'object' && result !== null ? (result as { data?: unknown }).data : undefined;
-  if (typeof data !== 'string') throw new EngineError('ENGINE_FAILURE', 'engine server answered artifacts/screenshot without base64 PNG data', { retryable: false });
-  return decodeBytes(data);
 }
 
 /**

@@ -204,14 +204,20 @@ describe('locateInTab', () => {
   /** A page with one iframe `#f`, whose document holds a form with a button and a button outside it. */
   function framedPage(): BidiTransport {
     return fakePage({
-      top: { nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'iframe', ...IFRAME })], ids: ['1', '2'], frames: ['frame-1'], selected: { '#f': ['2'], form: [] } },
+      top: { nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'iframe', ...IFRAME })], ids: ['1', '2'], frames: ['frame-1'], selected: { '#f': ['2'], form: [], button: [] } },
       'frame-1': {
         nodes: [node({ parent: -1, role: 'document' }), node({ parent: 0, role: 'form' }), node({ parent: 1, role: 'button', name: 'Pay' }), node({ parent: 0, role: 'button', name: 'Cancel' })],
         ids: ['3', '4', '5', '6'],
-        selected: { '#f': [], form: ['4'] },
+        selected: { '#f': [], form: ['4'], button: ['5', '6'] },
       },
     });
   }
+
+  it('answers a page selector within a frame locator in the frame document', async () => {
+    const expression: LocatorExpression = { kind: 'custom', type: 'selector', value: 'button', scope: { kind: 'custom', type: 'frame', value: '#f', source: { kind: 'custom', type: 'selector', value: 'form' } } };
+    const { nodes } = await locateInTab(new Tab(new BidiConnection(framedPage()), 'top'), readContext(), expression, Date.now() + 5_000);
+    expect(nodes.map((found) => found.name)).toEqual(['Pay']);
+  });
 
   it('answers a query scoped to a frame locator in the frame document', async () => {
     const expression: LocatorExpression = { ...button, scope: { kind: 'custom', type: 'frame', value: '#f', source: { kind: 'custom', type: 'selector', value: 'form' } } };

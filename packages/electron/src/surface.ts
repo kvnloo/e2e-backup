@@ -649,12 +649,12 @@ export class ElectronSurface {
 
   /** `electron.onDialog()`: answers the app's dialogs from now on, until what it returns is called. */
   onDialog(handler: DialogHandler): () => void {
-    this.failOnDialog();
     return this.dialogs.add(handler);
   }
 
   /** Runs a function in the app's main process. */
   async evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A, operation: EngineCall): Promise<R> {
+    this.failOnDialog();
     // Started outside the bound, so a failure of the function's own is reported as it is.
     const run = this.app.evaluate(fn, arg);
     // A cancelled step never awaits it.

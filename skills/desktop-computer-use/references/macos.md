@@ -73,7 +73,7 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
   document, often to iCloud Drive (`~/Library/Mobile Documents/`), while it
   is open. To discard a document you made, close its window, found by the
   title the tree shows, before `close_session`:
-  `(await context.desktop.window({ title: 'Untitled' })).close()` in `run_code`, or
+  `(await context.waitForScreen({ title: 'Untitled' })).close()` in `run_code`, or
   `ControlOrMeta+w` in a headed session with that window in front. Never
   close a window you did not open. Answer a sheet that asks to save with its
   don't-save or delete button. A document still open at

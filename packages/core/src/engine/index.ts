@@ -142,7 +142,8 @@ export interface Engine<Handle extends EngineDisposable, WorkerData> {
    * Checks the app a target declares, at config load, synchronously. Throw
    * `INVALID_CONFIG` for a field the platform needs and the target left out,
    * or one it cannot drive; core prefixes the target's name. Core checks only
-   * `url` and `basicAuth`. May return a stable, non-secret `appIdentity`
+   * `url` and `basicAuth`, and hands `basicAuth.password` over as a
+   * placeholder: the password itself reaches `open`. May return a stable, non-secret `appIdentity`
    * (a bundle id, a resolved build path) that binds saved sessions when the
    * app has no `url`.
    */

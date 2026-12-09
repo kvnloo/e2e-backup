@@ -354,7 +354,7 @@ export class DesktopSurface {
       this.forget();
       if (copy !== undefined) {
         // The copy runs with the arguments the user started it with: a session that needs its own cannot have them, so it fails rather than drive a copy set up otherwise.
-        if (launchArgumentList(this.app).length > 0) {
+        if (launchArgumentList(this.app, this.platform).length > 0) {
           this.appProcess.drop();
           throw invalidState(`${copy.app || target.label} is already running (process ${copy.pid}), and desktop({ attach: true }) cannot give a running copy the target's launchArguments; quit the app, or remove launchArguments`);
         }
@@ -363,7 +363,7 @@ export class DesktopSurface {
         return;
       }
     }
-    const launched = await this.appProcess.launch(target, { arguments: launchArgumentList(this.app), macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
+    const launched = await this.appProcess.launch(target, { arguments: launchArgumentList(this.app, this.platform), macos: this.platform === 'macos', environment: this.appEnv, activate: this.foreground }, operation);
     this.forget();
     // A checkout's addon built before the driver reported them answers without the list.
     await this.waitReadable(operation, target.label, { attached: false, runningBefore: launched.running_before ?? [] });

@@ -4,6 +4,7 @@ import {
   budgetText,
   checkStepTimeout,
   Deadline,
+  MAX_TIMER_MS,
   stepTimeout,
   POLL_INTERVAL_MS,
   pollCondition,
@@ -561,5 +562,20 @@ describe('withTimeout', () => {
     const assertion = expect(promise).rejects.toThrow('too slow');
     await vi.advanceTimersByTimeAsync(250);
     await assertion;
+  });
+
+  it('waits out a finite timeout longer than one timer can hold, instead of firing at once', async () => {
+    const outcome = (pending: Promise<unknown>) => pending.then(() => 'settled', (error: unknown) => String(error));
+    const early = withTimeout(new Promise<never>(() => {}), MAX_TIMER_MS + 1, () => new Error('too slow'));
+    expect(await Promise.race([outcome(early), sleep(50).then(() => 'waiting')])).toBe('waiting');
+
+    vi.useFakeTimers();
+    const late = outcome(withTimeout(new Promise<never>(() => {}), MAX_TIMER_MS + 1000, () => new Error('too slow')));
+    let settled: string | undefined;
+    void late.then((value) => (settled = value));
+    await vi.advanceTimersByTimeAsync(MAX_TIMER_MS + 999);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(settled).toBe('Error: too slow');
   });
 });

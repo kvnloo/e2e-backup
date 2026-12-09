@@ -211,7 +211,7 @@ void screen.getByRole('list').pause();
 // @ts-expect-error pause doesn't take options
 void screen.pause({ timeout: 1000 });
 
-// Every dispose takes the same options: a cleanup signal, and on a worker handed to its replacement, reuseSignal.
+// Every dispose takes the same options: a cleanup signal and its budget, and on a worker handed to its replacement, reuseSignal.
 declare const disposeOptions: EngineDisposeOptions;
 disposeOptions.reuseSignal satisfies AbortSignal | undefined;
 ({ signal: disposeOptions.signal, reuseSignal: new AbortController().signal }) satisfies EngineDisposeOptions;
@@ -219,7 +219,8 @@ disposeOptions.reuseSignal satisfies AbortSignal | undefined;
 ({ signal: disposeOptions.signal, reuseSignal: true }) satisfies EngineDisposeOptions;
 // @ts-expect-error reuse permission cannot be reassigned by an engine.
 disposeOptions.reuseSignal = new AbortController().signal;
-// @ts-expect-error dispose has no budget of its own: its signal aborts it.
+// The signal still aborts a dispose; the budget it aborts at is told too, so a dispose can split it.
+disposeOptions.timeoutMs satisfies number | undefined;
 ({ signal: disposeOptions.signal, timeoutMs: 100 }) satisfies EngineDisposeOptions;
 // An engine starts a worker, and each test's handle is one the worker opens: the handle's dispose ends it.
 ({ name: 'toy', version: '1.0.0', spiVersion: 2, platform: 'web', start: toyStart }) satisfies Engine<ToyHandle, undefined>;

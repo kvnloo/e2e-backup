@@ -9,6 +9,7 @@
 import { engineApp, returnedEnv } from '../config/app.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
 import { EngineError, type EngineSpiVersion } from '../engine/contract.ts';
+import type { EngineDisposeOptions } from '../engine/index.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, isE2EError, translateProvisioningError } from '../internal/errors.ts';
 import { validateJsonEntries } from '../internal/json-value.ts';
@@ -181,7 +182,7 @@ export interface PreparedDisposeScope {
 /** What `Engine.prepare` provisioned for one target, kept until the run ends. */
 interface PreparedTarget {
   readonly target: ResolvedTarget;
-  dispose(options: { readonly signal: AbortSignal }): Promise<void>;
+  dispose(options: EngineDisposeOptions): Promise<void>;
 }
 
 /**

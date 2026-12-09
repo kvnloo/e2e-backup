@@ -37,7 +37,7 @@ import {
   decodeError,
   decodeLocatorAction,
   decodeStorage,
-  encodeBytes,
+  encodeScreenshot,
   encodeError,
   encodeEvent,
   encodeSnapshot,
@@ -246,11 +246,14 @@ class EngineServer {
       const id = String(params.worker);
       const served = this.#workers.get(id);
       this.#workers.delete(id);
-      for (const [handleId, handle] of this.#handles) {
-        if (handle.workerId !== id) continue;
+      // A handle the client left open goes first, as it would have gone before its worker: what it holds is released, not dropped.
+      const owned = [...this.#handles].filter(([, handle]) => handle.workerId === id);
+      for (const [handleId] of owned) {
         this.#handles.delete(handleId);
         this.#forget(handleId);
       }
+      const { reuseSignal: _reuse, ...handleOptions } = options;
+      await Promise.allSettled(owned.map(([, { handle }]) => attempt(() => handle.dispose(handleOptions))));
       await served?.worker.dispose(options);
       return null;
     }));
@@ -364,21 +367,33 @@ class EngineServer {
     }
     const id = params.handle;
     this.#live.add(id);
+    const send = (event: EngineEvent): void => {
+      if (this.#live.has(id)) this.#connection.notify(NOTIFICATIONS.event, { handle: id, event: encodeEvent(event) });
+    };
+    // Events leave in the order the engine reported them: one after a download waits for that download's file to be staged.
+    let queue: Promise<void> = Promise.resolve();
+    let queued = 0;
     const onEvent = (event: EngineEvent): void => {
       if (!this.#live.has(id)) return;
-      if (event.type !== 'download') {
-        this.#connection.notify(NOTIFICATIONS.event, { handle: id, event: encodeEvent(event) });
+      if (event.type !== 'download' && queued === 0) {
+        send(event);
         return;
       }
+      // Staging starts at once, beside the files before it; only the notifications wait their turn.
+      const staging = event.type === 'download' ? stage(event.path, served.stagingDir).then((staged) => ({ ...event, path: staged })) : Promise.resolve(event);
+      // Its failure is the notification's, read in turn; held here so it is never an unhandled rejection meanwhile.
+      staging.catch(() => undefined);
       // Tracked until its notification is sent: `flush` answers only after every download reached the client.
-      const moving = stage(event.path, served.stagingDir).then((staged) => {
-        if (this.#live.has(id)) this.#connection.notify(NOTIFICATIONS.event, { handle: id, event: encodeEvent({ ...event, path: staged }) });
+      const sending = queue.then(async () => send(await staging));
+      queued += 1;
+      queue = sending.catch(() => undefined).finally(() => {
+        queued -= 1;
       });
       let pending = this.#staging.get(id);
       if (pending === undefined) this.#staging.set(id, (pending = new Set()));
       const tracked = pending;
-      tracked.add(moving);
-      void moving.finally(() => tracked.delete(moving));
+      tracked.add(sending);
+      void sending.catch(() => undefined).finally(() => tracked.delete(sending));
     };
     const onError = (error: unknown): void => {
       if (this.#live.has(id)) this.#connection.notify(NOTIFICATIONS.error, { handle: id, error: encodeError(error) });
@@ -443,8 +458,8 @@ class EngineServer {
     switch (spec.result) {
       case 'snapshot':
         return encodeSnapshot(value as EngineSnapshot);
-      case 'bytes':
-        return { data: encodeBytes(value as Uint8Array) };
+      case 'png':
+        return encodeScreenshot(value as Uint8Array);
       case 'storage':
         return encodeStorage(value as EngineStorageData);
       case 'video': {

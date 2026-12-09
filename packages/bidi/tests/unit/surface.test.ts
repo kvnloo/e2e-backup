@@ -1,6 +1,8 @@
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { EngineStepFactory } from '@e2e-dev/core/engine';
+import { createBrowser } from '../../src/browser.ts';
 import { bidi } from '../../src/engine.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
 import type { BidiSurface } from '../../src/surface.ts';
@@ -166,6 +168,27 @@ describe('BidiSurface handles', () => {
     await expect(flushing).resolves.toBeUndefined();
     expect(heard.errors).toHaveLength(2);
     expect(String(heard.errors[1])).toMatch(/the handler broke on again/);
+  });
+
+  it('fails the viewport change and the screen list that follow a dialog nothing answered', async () => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
+    const browser = createBrowser(surface, steps, (url) => url);
+    // Waits for the decline, not a flush: a flush would report the failure instead of leaving it to the next step.
+    const unanswered = async (message: string) => {
+      const declined = fake.calls('browsingContext.handleUserPrompt').length;
+      fake.emit('browsingContext.userPromptOpened', { context: 'tab2', handler: 'ignore', message, type: 'alert', userContext: 'uc1' });
+      await vi.waitFor(() => expect(fake.calls('browsingContext.handleUserPrompt')).toHaveLength(declined + 1));
+    };
+
+    await unanswered('before the resize');
+    const sized = fake.calls('browsingContext.setViewport').length;
+    await expect(browser.setViewport({ width: 800, height: 600 })).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: before the resize' });
+    expect(fake.calls('browsingContext.setViewport')).toHaveLength(sized);
+
+    await unanswered('before the list');
+    await expect(surface.listScreens(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: before the list' });
   });
 
   it('fails every call of a handle whose browser went away, and says so on its events', async () => {

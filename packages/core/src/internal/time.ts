@@ -280,7 +280,8 @@ function budgetRanOut(signal: AbortSignal): boolean {
 
 /**
  * Races a promise against a timeout; on timeout invokes onTimeout to build the
- * error. An infinite timeout, `stepTimeout`'s 0, sets no timer.
+ * error. An infinite timeout, `stepTimeout`'s 0, sets no timer; one longer
+ * than `MAX_TIMER_MS` runs as a chain of timers, since one would fire at once.
  */
 export async function withTimeout<T>(
   promise: Promise<T>,
@@ -293,7 +294,10 @@ export async function withTimeout<T>(
     return await Promise.race([
       promise,
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(onTimeout()), timeoutMs);
+        const arm = (leftMs: number): void => {
+          timer = setTimeout(() => (leftMs > MAX_TIMER_MS ? arm(leftMs - MAX_TIMER_MS) : reject(onTimeout())), Math.min(leftMs, MAX_TIMER_MS));
+        };
+        arm(timeoutMs);
       }),
     ]);
   } finally {

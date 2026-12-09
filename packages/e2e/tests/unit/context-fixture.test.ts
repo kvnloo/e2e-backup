@@ -440,13 +440,13 @@ describe('a screen of the context', () => {
     expect(await failure(() => popup.getByRole('button').or(popup.getByText('Submit')))).toBeUndefined();
   });
 
-  it('builds a locator from an engine fixture\'s on the screen its other part names, while another screen is active', async () => {
-    const { fake, fixtures, context, windows } = windowed({ fixtures: true });
+  it('builds a locator from an engine member\'s on the screen its other part names, while another screen is active', async () => {
+    const { fake, fixtures, context, windows } = await windowed({ gadget: true });
     windows.add('Popup');
     const popup = (await context.screens())[1]!;
     await popup.activate();
     const popupId = windows.list()[1]!.id;
-    const gadget = (fixtures as unknown as { gadget: { frame(): { getByRole(role: string): Locator }; within(selector: string, scope: Locator): Locator } }).gadget;
+    const gadget = (context as unknown as { gadget: { frame(): { getByRole(role: string): Locator }; within(selector: string, scope: Locator): Locator } }).gadget;
     const located = async (locator: Locator): Promise<(string | undefined)[]> => {
       const before = screensNamed(fake, 'locate').length;
       await locator.count();
