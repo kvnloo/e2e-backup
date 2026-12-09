@@ -9,7 +9,7 @@ import { collectFromRegistration, type CollectedTest } from '../../collect/colle
 import { collectFile } from '../../collect/collect-file.ts';
 import type { ModuleRegistration } from '../../collect/registry.ts';
 import type { TestTargetPair } from '../../collect/select.ts';
-import { activeConfigOf, recordResolvedConfig } from '../../config/config-identity.ts';
+import { activeConfigFrom } from '../../config/config-identity.ts';
 import { loadConfigModule } from '../../config/load.ts';
 import { assignPorts } from '@e2e-dev/core/lib/config/resolve';
 import { resolveConfig } from '../../config/resolve-run.ts';
@@ -178,8 +178,6 @@ async function bootstrap(
       const raw = await loadConfigModule(message.configPath);
       const base = resolveConfig(raw, { projectRoot: message.projectRoot, configPath: message.configPath, env: process.env, cli: message.cli });
       const resolved = assignPorts(base, message.ports);
-      const active = activeConfigOf(base);
-      if (active !== undefined) recordResolvedConfig(resolved, active);
       if (resolved.configDigest !== message.configDigest) {
         throw new ConfigurationError(
           'CONFIG_NOT_DETERMINISTIC',
@@ -199,7 +197,7 @@ async function bootstrap(
   );
 
   let collectCounter = 0;
-  const activeConfig = activeConfigOf(config);
+  const activeConfig = activeConfigFrom(config);
   const importUnit = (unit: RunUnitMessage): Promise<ModuleRegistration> => {
     collectCounter += 1;
     return collectFile(unit.absolutePath, `worker-collect-${collectCounter}`, staticSecretLedger(config.allSecrets).redact, undefined, activeConfig);

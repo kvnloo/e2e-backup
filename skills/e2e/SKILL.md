@@ -110,7 +110,7 @@ examples live at https://github.com/e2e-inc/e2e/tree/main/examples.
   test files are ESM (`export default defineConfig({ ... })` or
   `export default { ... } satisfies E2EConfig`); `targets` is required.
 - **Imports:** import `expect`, `credentials`, and `secrets` from `e2e`. When
-  the project has a typed `tests/fixtures.ts` (`createTest(config)`), import
+  the project has a typed `tests/e2e.ts` (`createTest(config)`), import
   `test`, `describe`, and hooks from it; otherwise import them from `e2e`, or
   from `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/electron`, or
   `@e2e-dev/desktop` when using what their engine adds to `context`, flat

@@ -29,7 +29,7 @@ import { WrittenScreenshots } from '@e2e-dev/core/lib/run/screenshots';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { PollScope, runInPollScope } from '@e2e-dev/core/lib/expect/poll-scope';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
-import { activeConfigOf } from '../config/config-identity.ts';
+import { activeConfigFrom } from '../config/config-identity.ts';
 import { findRegistered, RealmManager, runHook, type FileRef, type Realm } from './realm.ts';
 import { SuiteHooks } from './suite-hooks.ts';
 import type {
@@ -204,7 +204,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       cleanupTimeout: options.config.cleanupTimeout,
       runErrors: this.runErrors,
       redactTitle: staticSecretLedger(options.config.allSecrets).redact,
-      activeConfig: activeConfigOf(options.config),
+      activeConfig: activeConfigFrom(options.config),
       debug: this.debug,
     });
     this.storedRecordings = storedRecordingsFor(options.config.cache);

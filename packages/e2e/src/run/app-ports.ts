@@ -7,7 +7,6 @@
 
 import net from 'node:net';
 import { assignPorts, type ResolvedConfig, type ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
-import { activeConfigOf, recordResolvedConfig } from '../config/config-identity.ts';
 import { ConfigurationError, errorMessage } from '@e2e-dev/core/lib/internal/errors';
 
 /**
@@ -55,10 +54,7 @@ async function allocatePorts<Config extends ResolvedConfig>(config: Config, amon
   } finally {
     await Promise.all(reserved.map(release));
   }
-  const assigned = assignPorts(config, ports);
-  const active = activeConfigOf(config);
-  if (active !== undefined) recordResolvedConfig(assigned, active);
-  return assigned;
+  return assignPorts(config, ports);
 }
 
 /** Binds an ephemeral port on `host` and keeps it until released. */

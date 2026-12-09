@@ -242,7 +242,7 @@ function realFileOrSame(file: string): string {
 /**
  * Evaluates a config module afresh and returns a `commit` callback that
  * records its resolved URL once default-export validation succeeds, so project
- * files (such as `tests/fixtures.ts`) importing that exact config file receive
+ * files (such as `tests/e2e.ts`) importing that exact config file receive
  * the same module instance instead of evaluating it a second time.
  */
 export function importFreshConfigModule(

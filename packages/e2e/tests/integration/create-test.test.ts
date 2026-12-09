@@ -25,6 +25,10 @@ const loaderModule = '../../dist/config/load.js';
 const { loadConfigModule } = (await import(loaderModule)) as typeof import('../../src/config/load.ts');
 const resolveModule = '../../dist/config/resolve-run.js';
 const { resolveConfig } = (await import(resolveModule)) as typeof import('../../src/config/resolve-run.ts');
+const runnerModule = '../../dist/runner.js';
+const { list } = (await import(runnerModule)) as typeof import('../../src/runner.ts');
+const exploreModule = '../../dist/explore/index.js';
+const { explore } = (await import(exploreModule)) as typeof import('../../src/explore/index.ts');
 const mcpConfigModule = '../../dist/mcp/config.js';
 const { loadProjectConfig } = (await import(mcpConfigModule)) as typeof import('../../src/mcp/config.ts');
 const collectModule = '../../dist/collect/collect.js';
@@ -64,7 +68,7 @@ describe('createTest', () => {
   });
 
   it.each([1, 2])(
-    'evaluates e2e.config.ts once per process when tests/fixtures.ts imports it (workers=%i)',
+    'evaluates e2e.config.ts once per process when tests/e2e.ts imports it (workers=%i)',
     async (workers) => {
       linkWorkspacePackages(dir, 'e2e', 'core');
       const countFile = path.join(dir, 'eval-log.txt');
@@ -83,21 +87,21 @@ export default defineConfig({
   }],
 });
 `,
-        'tests/fixtures.ts': `import { createTest } from 'e2e';
+        'tests/e2e.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `,
         'tests/a.e2e.ts': `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('runs a', () => {
   expect(1).toBe(1);
 });
 `,
         'tests/b.e2e.ts': `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('runs b', () => {
   expect(2).toBe(2);
@@ -115,7 +119,7 @@ test('runs b', () => {
     },
   );
 
-  it('rejects collecting a createTest() fixture under a different --config, naming both files', async () => {
+  it('rejects collecting a createTest() fixture under a different --config, naming the active config', async () => {
     linkWorkspacePackages(dir, 'e2e', 'core');
     write({
       'package.json': JSON.stringify({ type: 'module' }),
@@ -139,13 +143,13 @@ export default defineConfig({
   }],
 });
 `,
-      'tests/fixtures.ts': `import { createTest } from 'e2e';
+      'tests/e2e.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
 `,
       'tests/example.e2e.ts': `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('runs under alternate config', () => {
   expect(true).toBe(true);
@@ -157,11 +161,11 @@ test('runs under alternate config', () => {
       execFileAsync(process.execPath, [CLI, 'run', '--config', 'e2e.other.config.ts', '--workers', '1', '--no-cache'], { cwd: dir }),
     ).rejects.toMatchObject({
       code: 2,
-      stdout: expect.stringMatching(/createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/),
+      stdout: expect.stringMatching(/a fixture created with createTest\(config\) received a different config, but this run loaded e2e\.other\.config\.ts/),
     });
   });
 
-  it('enforces the createTest mismatch guard on shallow-cloned configs from mcp loadProjectConfig and formats relative paths under a symlinked projectRoot', async () => {
+  it('enforces the createTest mismatch guard on mcp loadProjectConfig, symlinked projectRoot, and ..-prefixed directories', async () => {
     linkWorkspacePackages(dir, 'e2e', 'core');
     write({
       'package.json': JSON.stringify({ type: 'module' }),
@@ -175,7 +179,7 @@ export default defineConfig({
   }],
 });
 `,
-      'e2e.other.config.ts': `import { defineConfig } from 'e2e';
+      '..config/e2e.other.config.ts': `import { defineConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
 export default defineConfig({
@@ -185,27 +189,29 @@ export default defineConfig({
   }],
 });
 `,
-      'tests/fixtures.ts': `import { createTest } from 'e2e';
+      'tests/e2e.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
 `,
-      'tests/example.e2e.ts': `import { test } from './fixtures.js';
+      'tests/example.e2e.ts': `import { test } from './e2e.js';
 
 test('runs under mcp config', () => {});
 `,
     });
 
-    // Simulate a symlinked project root (like /var -> /private/var on macOS).
+    // Simulate a symlinked project root (like /var -> /private/var on macOS) and a ..-prefixed folder inside it.
     const linkParent = mkdtempSync(path.join(os.tmpdir(), 'e2e-create-test-link-'));
     const linkDir = path.join(linkParent, 'project');
     try {
       symlinkSync(dir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
-      const otherConfigPath = path.join(linkDir, 'e2e.other.config.ts');
+      const otherConfigPath = path.join(linkDir, '..config', 'e2e.other.config.ts');
       const loaded = await loadProjectConfig(otherConfigPath, {}, 'mcp-mismatch-1');
-      setSecretRegistry(loaded);
-      await expect(collect(loaded, [], 'mcp-mismatch-1')).rejects.toThrow(
-        /createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/,
+      // Use the project root (not ..config) so displayPath formats `..config/e2e.other.config.ts` as relative.
+      const withProjectRoot = { ...loaded, projectRoot: linkDir };
+      setSecretRegistry(withProjectRoot);
+      await expect(collect(withProjectRoot, [], 'mcp-mismatch-1')).rejects.toThrow(
+        /a fixture created with createTest\(config\) received a different config, but this run loaded \.\.config\/e2e\.other\.config\.ts/,
       );
     } finally {
       rmSync(linkParent, { recursive: true, force: true });
@@ -227,14 +233,14 @@ export default defineConfig({
     write({
       'package.json': JSON.stringify({ type: 'module' }),
       'e2e.config.ts': makeConfig('first'),
-      'tests/fixtures.ts': `import { createTest } from 'e2e';
+      'tests/e2e.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const targetName = config.targets[0]!.name;
 export const test = createTest(config);
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `,
-      'tests/example.e2e.ts': `import { targetName, test } from './fixtures.js';
+      'tests/example.e2e.ts': `import { targetName, test } from './e2e.js';
 
 test(\`collects \${targetName}\`, () => {});
 `,
@@ -256,7 +262,7 @@ test(\`collects \${targetName}\`, () => {});
     expect(collected2.tests.map((entry) => entry.title)).toEqual(['collects second']);
   });
 
-  it('re-checks the active config across repeated in-process collections when tests/fixtures.ts is cached', async () => {
+  it('recovers after a mismatch in the same process and allows inline config objects without configPath', async () => {
     linkWorkspacePackages(dir, 'e2e', 'core');
     const makeConfig = (name: string) => `import { defineConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
@@ -272,7 +278,7 @@ export default defineConfig({
       'package.json': JSON.stringify({ type: 'module' }),
       'e2e.config.ts': makeConfig('primary'),
       'e2e.other.config.ts': makeConfig('other'),
-      'tests/fixtures.ts': `import { createTest } from 'e2e';
+      'tests/e2e.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config).extend({
@@ -282,9 +288,9 @@ export const test = createTest(config).extend({
 });
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `,
-      'tests/example.e2e.ts': `import { test } from './fixtures.js';
+      'tests/example.e2e.ts': `import { test } from './e2e.js';
 
-test('collects from cached fixture', async ({ label }) => {
+test('collects from fixture', async ({ label }) => {
   void label;
 });
 `,
@@ -293,25 +299,118 @@ test('collects from cached fixture', async ({ label }) => {
     const primaryPath = path.join(dir, 'e2e.config.ts');
     const otherPath = path.join(dir, 'e2e.other.config.ts');
 
-    const raw1 = await loadConfigModule(primaryPath);
-    const resolved1 = resolveConfig(raw1, { projectRoot: dir, configPath: primaryPath, env: {} });
-    setSecretRegistry(resolved1);
-    const collected1 = await collect(resolved1, []);
-    expect(collected1.tests.map((entry) => entry.title)).toEqual(['collects from cached fixture']);
+    // A mismatch first does not poison Node's module cache for later collections.
+    await expect(list({ cwd: dir, config: otherPath })).rejects.toThrow(
+      /a fixture created with createTest\(config\) received a different config, but this run loaded e2e\.other\.config\.ts/,
+    );
 
-    // Re-collecting the same config file in-process (without a fresh graph) succeeds.
-    const raw1Again = await loadConfigModule(primaryPath);
-    const resolved1Again = resolveConfig(raw1Again, { projectRoot: dir, configPath: primaryPath, env: {} });
-    setSecretRegistry(resolved1Again);
-    const collected1Again = await collect(resolved1Again, []);
-    expect(collected1Again.tests.map((entry) => entry.title)).toEqual(['collects from cached fixture']);
+    // Matching collection succeeds right after the failed mismatch in the same process.
+    const listed1 = await list({ cwd: dir, config: primaryPath });
+    expect(listed1.pairs.map((entry) => entry.title)).toEqual(['collects from fixture']);
 
-    // Collecting under a different config file in the same process rejects the cached fixture.
-    const rawOther = await loadConfigModule(otherPath);
-    const resolvedOther = resolveConfig(rawOther, { projectRoot: dir, configPath: otherPath, env: {} });
-    setSecretRegistry(resolvedOther);
-    await expect(collect(resolvedOther, [])).rejects.toThrow(
-      /createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/,
+    // Re-collecting the same config file in-process succeeds.
+    const listed2 = await list({ cwd: dir, config: primaryPath });
+    expect(listed2.pairs.map((entry) => entry.title)).toEqual(['collects from fixture']);
+
+    // A subsequent mismatch still throws COLLECTION_ERROR.
+    await expect(list({ cwd: dir, config: otherPath })).rejects.toThrow(
+      /a fixture created with createTest\(config\) received .*, but this run loaded e2e\.other\.config\.ts/,
+    );
+
+    // An inline config object without a configPath skips the file-based mismatch check.
+    const rawPrimary = await loadConfigModule(primaryPath);
+    const listedInline = await list({ cwd: dir, config: { ...rawPrimary, workers: 1 } });
+    expect(listedInline.pairs.map((entry) => entry.title)).toEqual(['collects from fixture']);
+  });
+
+  it('keeps INVALID_CONFIG when a JS config calls defineConfig() with no argument', async () => {
+    linkWorkspacePackages(dir, 'e2e', 'core');
+    write({
+      'package.json': JSON.stringify({ type: 'module' }),
+      'e2e.config.mjs': `import { defineConfig } from 'e2e';
+export default defineConfig();
+`,
+    });
+
+    await expect(loadConfigModule(path.join(dir, 'e2e.config.mjs'))).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringContaining('has no default export'),
+    });
+  });
+
+  it('passes configPath through explore --session so setup tests using createTest() pass on the active config and reject a mismatch', async () => {
+    linkWorkspacePackages(dir, 'e2e', 'core');
+    const makeConfig = (name: string) => `import { defineConfig } from 'e2e';
+import { defineEngine } from 'e2e/engine';
+
+export default defineConfig({
+  agents: {
+    default: {
+      executor: {
+        name: 'stub',
+        async runStep() {
+          return { status: 'completed', steps: [] };
+        },
+        async answer() {
+          return { text: '{}' };
+        },
+        extend() {
+          return this;
+        },
+      },
+    },
+  },
+  targets: [{
+    name: ${JSON.stringify(name)},
+    engine: defineEngine({
+      name: ${JSON.stringify(name)},
+      version: '1.0.0',
+      spiVersion: 1,
+      platform: 'test',
+    }),
+  }],
+});
+`;
+    write({
+      'package.json': JSON.stringify({ type: 'module' }),
+      'e2e.config.ts': makeConfig('primary'),
+      'e2e.other.config.ts': makeConfig('other'),
+      'tests/e2e.ts': `import { createTest } from 'e2e';
+import config from '../e2e.config.js';
+
+export const test = createTest(config);
+`,
+      'tests/auth.setup.e2e.ts': `import { test } from './e2e.js';
+
+test.setup('sign in', { sessions: ['auth'] }, async ({ session }) => {
+  await session.save('auth');
+});
+`,
+    });
+
+    const ok = await explore({
+      cwd: dir,
+      configPath: path.join(dir, 'e2e.config.ts'),
+      goal: 'Explore the app',
+      session: 'auth',
+      maxSteps: 1,
+      quiet: true,
+    });
+    const okMessages = ok.report.run.errors.map((err) => err.message).join('\n');
+    expect(okMessages).toContain('setup::tests/auth.setup.e2e.ts::sign%20in');
+    expect(okMessages).not.toContain('createTest(config)');
+
+    const mismatched = await explore({
+      cwd: dir,
+      configPath: path.join(dir, 'e2e.other.config.ts'),
+      goal: 'Explore the app',
+      session: 'auth',
+      maxSteps: 1,
+      quiet: true,
+    });
+    expect(mismatched.exitCode).toBe(2);
+    expect(mismatched.report.run.errors.map((err) => err.message).join('\n')).toMatch(
+      /a fixture created with createTest\(config\) received .*, but this run loaded e2e\.other\.config\.ts/,
     );
   });
 
@@ -339,7 +438,7 @@ test('collects from cached fixture', async ({ label }) => {
         include: ['e2e.config.ts', 'tests/**/*.ts'],
       }),
       'tests/cross-engine.e2e.ts': `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('narrows fixtures across engines', async ({ app, browser, device }) => {
   await app.open();

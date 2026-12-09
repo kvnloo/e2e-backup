@@ -6,7 +6,7 @@ import { compileGlob, compileGlobList, discoverFiles, GLOB_SYNTAX, literalPrefix
 import { CollectionError, ConfigurationError, isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { isVersionSkewError } from '@e2e-dev/core/lib/internal/realm-slot';
 import { setupTestId, testId } from '@e2e-dev/core/lib/internal/ids';
-import { activeConfigOf } from '../config/config-identity.ts';
+import { activeConfigFrom } from '../config/config-identity.ts';
 import { explainModuleError } from '../config/diagnose.ts';
 import { collectFile } from './collect-file.ts';
 import { realPath } from './real-path.ts';
@@ -527,7 +527,7 @@ async function collectFiles(
   const files: CollectedFile[] = [];
   const uncollected: UncollectedFile[] = [];
   const { redact } = staticSecretLedger(config.allSecrets);
-  const activeConfig = activeConfigOf(config);
+  const activeConfig = activeConfigFrom(config);
   for (const file of discovered) {
     const absolutePath = path.join(config.projectRoot, file);
     const skippable = narrowed && !isSelected(file);

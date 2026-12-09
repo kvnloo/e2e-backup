@@ -15,7 +15,6 @@ import { ellipsize } from '../report/format.ts';
 import type { BuiltinReporter, E2EConfig, Reporter, TestFilter } from '../run-types.ts';
 import { resolveProjectConfig, type CliOverrides, type ResolvedConfig } from '@e2e-dev/core/lib/config/resolve';
 import { TARGET_NAME_PATTERN } from '@e2e-dev/core/lib/config/targets';
-import { recordResolvedConfig } from './config-identity.ts';
 
 /** A resolved config with what only a run reads. */
 export interface ResolvedRunConfig extends ResolvedConfig {
@@ -50,19 +49,13 @@ export function resolveConfig(
 ): ResolvedRunConfig {
   const resolved = resolveProjectConfig(raw, options);
 
-  const resolvedRun: ResolvedRunConfig = {
+  return {
     ...resolved,
     reporters: resolveReporters(raw, options.cli ?? {}),
     filters: resolveTestFilters(raw.filters),
     services: resolveServices(raw.services),
     telemetry: optionalBoolean(raw.telemetry, 'telemetry') ?? true,
   };
-  recordResolvedConfig(resolvedRun, {
-    raw,
-    configPath: resolvedRun.configPath,
-    projectRoot: resolvedRun.projectRoot,
-  });
-  return resolvedRun;
 }
 
 /**

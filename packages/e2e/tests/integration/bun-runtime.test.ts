@@ -302,7 +302,7 @@ process.stdout.write(JSON.stringify(outcomes));
     }
   }, 90_000);
 
-  it('rejects collecting a createTest() fixture under a different --config, naming both files', async () => {
+  it('rejects collecting a createTest() fixture under a different --config, naming the active config', async () => {
     createTypeScriptProject(dir, { type: 'module' }, {
       'e2e.config.ts': `import { defineConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
@@ -324,13 +324,13 @@ export default defineConfig({
   }],
 });
 `,
-      'tests/fixtures.ts': `import { createTest } from 'e2e';
+      'tests/e2e.ts': `import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
 `,
       'tests/example.e2e.ts': `import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('runs under alternate config on Bun', () => {
   expect(true).toBe(true);
@@ -341,7 +341,7 @@ test('runs under alternate config on Bun', () => {
     const result = await runBun([CLI, 'run', '--config', 'e2e.other.config.ts', '--workers', '1', '--no-cache']);
     expect(result.code).toBe(2);
     expect(result.stdout).toMatch(
-      /createTest\(config\) in tests\/fixtures\.ts received e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts/,
+      /a fixture created with createTest\(config\) received a different config, but this run loaded e2e\.other\.config\.ts/,
     );
   });
 });

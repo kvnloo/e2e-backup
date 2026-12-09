@@ -495,7 +495,7 @@ Returns a `test` function tied to `config`, typed with the test and worker
 fixtures of every target and [`services`](/reference/config#services) entry in
 `config`.
 
-```ts title="tests/fixtures.ts"
+```ts title="tests/e2e.ts"
 import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
@@ -509,12 +509,13 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
   `as const satisfies E2EConfig` so the target types stay inferred.
 - Chain `.extend(...)` on the returned `test` to add custom fixtures on top of
   the inferred engine and service fixtures.
-- Ties the fixture module to the config passed to `createTest(config)`:
-  collecting tests or hooks created from it under a different `--config` file
-  throws `COLLECTION_ERROR` (naming both config files when the passed config
-  uses `defineConfig`).
-- `e2e init` generates `tests/fixtures.ts` beside a new config and imports
-  `test` from `./fixtures.js` in the scaffolded example tests.
+- Ties the fixture module to one config file: collecting tests or hooks
+  created from it under a different `--config` file (including a variant config
+  such as `e2e.ci.config.ts` that spreads a base config) throws
+  `COLLECTION_ERROR`. Keep CI and local differences in one config through `ci`
+  or `process.env` instead of variant config files.
+- `e2e init` generates `tests/e2e.ts` beside a new config and imports
+  `test` from `./e2e.js` in the scaffolded example tests.
 
 #### `describe`
 
@@ -1285,7 +1286,7 @@ can run there too. The fixtures of every target are inferred from
 `e2e.config.ts` by [`createTest`](#createtest) (available from `e2e` 0.27.0) or
 the third type argument of [`test.extend`](#test-extend):
 
-```ts title="tests/fixtures.ts"
+```ts title="tests/e2e.ts"
 import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
@@ -1294,7 +1295,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 ```
 
 ```ts title="tests/sign-out.e2e.ts"
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('signs out', async ({ app, context }) => {
   if (context.platform === 'ios') {

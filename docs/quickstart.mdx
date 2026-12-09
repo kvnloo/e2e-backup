@@ -68,10 +68,10 @@ need Xcode with an iOS simulator runtime, or the Android SDK with an emulator.
 
   Choose **Web** or **Mobile**, then a
   subscription, a model provider, or **Skip for now** for tests without AI. The
-  wizard writes a config, `tests/fixtures.ts` (available from `e2e` 0.27.0,
+  wizard writes a config, `tests/e2e.ts` (available from `e2e` 0.27.0,
   typed with [`createTest`](/reference/test#createtest)), and an example test,
   adds dependencies, and offers to set up your coding agent. It keeps existing
-  configs and tests, writing `tests/fixtures.ts` only alongside a new config.
+  configs and tests, writing `tests/e2e.ts` only alongside a new config.
 
   <Tabs>
     <Tab title="Web">
@@ -92,7 +92,7 @@ export default defineConfig({
 });
 ```
 
-```ts title="tests/fixtures.ts"
+```ts title="tests/e2e.ts"
 import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
@@ -102,7 +102,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 
 ```ts title="tests/example.e2e.ts"
 import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('app opens', async ({ app, screen }) => {
   await app.open('/');
@@ -131,7 +131,7 @@ export default defineConfig({
 });
 ```
 
-```ts title="tests/fixtures.ts"
+```ts title="tests/e2e.ts"
 import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
@@ -141,7 +141,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 
 ```ts title="tests/example.e2e.ts"
 import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('Settings opens', async ({ app, screen }) => {
   await app.open();
@@ -226,7 +226,7 @@ check the result. Adapt the example to a flow in your app:
   <Tab title="Web">
 ```ts title="tests/agent.e2e.ts"
 import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
   await app.open('/');
@@ -243,7 +243,7 @@ test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
   <Tab title="Mobile (iOS)">
 ```ts title="tests/agent.e2e.ts"
 import { expect } from 'e2e';
-import { test } from './fixtures.js';
+import { test } from './e2e.js';
 
 test('the agent opens General', async ({ agent, app, context }) => {
   await app.open();

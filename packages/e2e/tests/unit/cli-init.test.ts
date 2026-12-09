@@ -137,14 +137,14 @@ describe('e2e init', () => {
     expect(read('e2e.config.ts')).toContain('// command: {');
     expect(read('e2e.config.ts')).toContain("import { defineConfig } from 'e2e';");
     expect(read('e2e.config.ts')).toContain('export default defineConfig({');
-    expect(read('tests/fixtures.ts')).toBe(`import { createTest } from 'e2e';
+    expect(read('tests/e2e.ts')).toBe(`import { createTest } from 'e2e';
 import config from '../e2e.config.js';
 
 export const test = createTest(config);
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 `);
     expect(read('tests/example.e2e.ts')).toContain("import { expect } from 'e2e';");
-    expect(read('tests/example.e2e.ts')).toContain("import { test } from './fixtures.js';");
+    expect(read('tests/example.e2e.ts')).toContain("import { test } from './e2e.js';");
     expect(read('tests/example.e2e.ts')).toContain("test('app opens'");
     expect(read('tests/example.e2e.ts')).toContain("await app.open('/');");
     expect(read('tests/example.e2e.ts')).toContain("await expect(screen.locator('body')).toBeVisible();");
@@ -259,7 +259,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(await init(dir)).toMatchObject({ exitCode: 2, result: 'install-failed', engine: 'web', gateway: 'openrouter', install: true });
 
     rmSync(path.join(dir, 'e2e.config.ts'));
-    rmSync(path.join(dir, 'tests', 'fixtures.ts'));
+    rmSync(path.join(dir, 'tests', 'e2e.ts'));
     answers.engines = ['mobile', 'web'];
     vi.mocked(clack.select).mockResolvedValueOnce('none');
     vi.mocked(clack.confirm).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
@@ -308,9 +308,9 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(read('tests/example.e2e.ts').includes('expect((await context.screens()).length).toBeGreaterThan(0);')).toBe(engine === 'electron');
     expect(read('tests/example.e2e.ts')).not.toContain('windows()');
     expect(read('e2e.config.ts').includes("{ name: 'macos', engine: desktop(), app: { bundleId: 'com.apple.calculator' } }")).toBe(engine === 'desktop');
-    expect(read('tests/fixtures.ts')).toContain('export const test = createTest(config);');
+    expect(read('tests/e2e.ts')).toContain('export const test = createTest(config);');
     expect(read('tests/example.e2e.ts')).toContain("import { expect } from 'e2e';");
-    expect(read('tests/example.e2e.ts')).toContain("import { test } from './fixtures.js';");
+    expect(read('tests/example.e2e.ts')).toContain("import { test } from './e2e.js';");
     expect(read('tests/example.e2e.ts').includes('@e2e-dev/')).toBe(false);
     // A digit key reads the same in every system language, where a named key such as All Clear is translated.
     expect(read('tests/example.e2e.ts').includes("await expect(screen.getByRole('button', '7')).toBeVisible();")).toBe(engine === 'desktop');
@@ -713,50 +713,58 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(read('e2e.config.ts')).not.toContain('agents: {');
     expect(JSON.parse(read('package.json')).devDependencies).not.toHaveProperty('ai');
     expect(readdirSync(dir).toSorted()).toEqual(['.gitignore', 'e2e.config.ts', 'package.json', 'tests']);
-    expect(read('tests/fixtures.ts')).toContain('createTest(config)');
+    expect(read('tests/e2e.ts')).toContain('createTest(config)');
     expect(output()).toContain('Skipped the agent skill');
     expect(output()).toContain('Skipped the MCP server');
   });
 
-  it('keeps an existing tests/fixtures.ts untouched and imports from the engine package instead, and creates no fixture beside an existing config', async () => {
+  it('coexists with Playwright tests/fixtures.ts and tests/fixtures.js while writing tests/e2e.ts', async () => {
     mkdirSync(path.join(dir, 'tests'), { recursive: true });
     writeFileSync(path.join(dir, 'tests', 'fixtures.ts'), '// existing Playwright fixture\n');
+    writeFileSync(path.join(dir, 'tests', 'fixtures.js'), '// existing JS fixture\n');
     expect((await init(dir, { yes: true, engines: ['web', 'mobile'], gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
     expect(read('tests/fixtures.ts')).toBe('// existing Playwright fixture\n');
-    expect(read('e2e.config.ts')).toContain('export default defineConfig(');
-    expect(read('tests/web.e2e.ts')).toContain("import { test } from '@e2e-dev/web';");
-    expect(read('tests/mobile.e2e.ts')).toContain("import { test } from '@e2e-dev/mobile';");
-    expect(output()).toContain('Exists, not touching: tests/fixtures.ts (example tests import from the engine package instead)');
+    expect(read('tests/fixtures.js')).toBe('// existing JS fixture\n');
+    expect(read('tests/e2e.ts')).toContain('export const test = createTest(config);');
+    expect(read('tests/web.e2e.ts')).toContain("import { test } from './e2e.js';");
+    expect(read('tests/mobile.e2e.ts')).toContain("import { test } from './e2e.js';");
 
-    rmSync(path.join(dir, 'tests', 'fixtures.ts'));
+    rmSync(path.join(dir, 'tests', 'e2e.ts'));
     expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).result).toBe('already-initialized');
-    expect(existsSync(path.join(dir, 'tests', 'fixtures.ts'))).toBe(false);
+    expect(existsSync(path.join(dir, 'tests', 'e2e.ts'))).toBe(false);
   });
 
-  it.skipIf(!symlinks)('keeps a symlinked tests/fixtures.ts untouched without writing through it', async () => {
+  it.each(['e2e.ts', 'e2e.js', 'e2e.mts', 'e2e.mjs'])(
+    'refuses to scaffold without writing anything when tests/%s already exists',
+    async (existing) => {
+      mkdirSync(path.join(dir, 'tests'), { recursive: true });
+      writeFileSync(path.join(dir, 'tests', existing), '// existing helper\n');
+      expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
+      expect(read(`tests/${existing}`)).toBe('// existing helper\n');
+      expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
+      expect(existsSync(path.join(dir, 'package.json'))).toBe(false);
+      expect(output()).toContain(`tests/${existing} already exists`);
+    },
+  );
+
+  it.skipIf(!symlinks)('refuses to scaffold through a symlinked tests/e2e.ts or tests directory and writes nothing', async () => {
     const outside = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-outside-'));
     try {
       const target = path.join(outside, 'secret.ts');
       writeFileSync(target, '// outside file\n');
       mkdirSync(path.join(dir, 'tests'), { recursive: true });
-      symlinkSync(target, path.join(dir, 'tests', 'fixtures.ts'));
-      expect((await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).exitCode).toBe(0);
+      symlinkSync(target, path.join(dir, 'tests', 'e2e.ts'));
+      expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
       expect(readFileSync(target, 'utf8')).toBe('// outside file\n');
-      expect(read('tests/example.e2e.ts')).toContain("import { test } from '@e2e-dev/web';");
-      expect(output()).toContain('Exists, not touching: tests/fixtures.ts');
-    } finally {
-      rmSync(outside, { recursive: true, force: true });
-    }
-  });
+      expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
+      expect(output()).toContain('Cannot write tests/e2e.ts: symlink at tests/e2e.ts ->');
 
-  it.skipIf(!symlinks)('refuses to scaffold through a symlinked tests directory and writes nothing', async () => {
-    const outside = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-outside-'));
-    try {
+      rmSync(path.join(dir, 'tests'), { recursive: true, force: true });
       symlinkSync(outside, path.join(dir, 'tests'), 'junction');
       expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
-      expect(existsSync(path.join(outside, 'fixtures.ts'))).toBe(false);
+      expect(existsSync(path.join(outside, 'e2e.ts'))).toBe(false);
       expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
-      expect(output()).toContain('Cannot write tests/fixtures.ts: symlink at tests ->');
+      expect(output()).toContain('Cannot write tests/e2e.ts: symlink at tests ->');
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }
@@ -767,7 +775,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
     expect(read('tests')).toBe('not a directory\n');
     expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
-    expect(output()).toContain('Cannot write tests/fixtures.ts: tests is not a directory');
+    expect(output()).toContain('Cannot write tests/e2e.ts: tests is not a directory');
   });
 
   it.each([
@@ -776,22 +784,27 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     '<0.27.0',
     '>=0.25.0 <0.27.0',
     '>=0.26.0 <=0.26.9',
-  ])('refuses to scaffold createTest when package.json pins an older e2e range (%s)', async (spec) => {
+    '>=0.28.0 <0.27.5',
+    '0.26.0 || >1 <1',
+  ])('refuses to scaffold createTest when package.json pins an older or empty e2e range (%s)', async (spec) => {
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'old-app', type: 'module', devDependencies: { e2e: spec } }));
     expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
     expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
-    expect(existsSync(path.join(dir, 'tests', 'fixtures.ts'))).toBe(false);
+    expect(existsSync(path.join(dir, 'tests', 'e2e.ts'))).toBe(false);
     expect(output()).toContain(`package.json pins e2e@${spec}, which predates createTest()`);
   });
 
-  it('allows init when package.json already declares ^0.27.0 even if node_modules still holds an older e2e', async () => {
-    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'stale-app', type: 'module', devDependencies: { e2e: '^0.27.0' } }));
-    mkdirSync(path.join(dir, 'node_modules', 'e2e'), { recursive: true });
-    writeFileSync(path.join(dir, 'node_modules', 'e2e', 'package.json'), JSON.stringify({ name: 'e2e', version: '0.26.0' }));
-    expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 0 });
-    expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(true);
-    expect(existsSync(path.join(dir, 'tests', 'fixtures.ts'))).toBe(true);
-  });
+  it.each(['^0.27.0', 'latest', 'workspace:*', '0.27.0 || workspace:*'])(
+    'allows init for %s even when node_modules still holds an older e2e',
+    async (spec) => {
+      writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'stale-app', type: 'module', devDependencies: { e2e: spec } }));
+      mkdirSync(path.join(dir, 'node_modules', 'e2e'), { recursive: true });
+      writeFileSync(path.join(dir, 'node_modules', 'e2e', 'package.json'), JSON.stringify({ name: 'e2e', version: '0.26.0' }));
+      expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 0 });
+      expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(true);
+      expect(existsSync(path.join(dir, 'tests', 'e2e.ts'))).toBe(true);
+    },
+  );
 
   it.each([
     { endpoint: ' https://llm.example/v1 ', written: 'https://llm.example/v1' },
@@ -1742,7 +1755,7 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     stdoutSpy.mockClear();
     expect(await init(dir, { yes: true })).toMatchObject({ exitCode: 0, result: 'already-initialized' });
     expect(existsSync(path.join(dir, 'tests/example.e2e.ts'))).toBe(false);
-    expect(readdirSync(path.join(dir, 'tests')).toSorted()).toEqual(['fixtures.ts', 'mobile.e2e.ts', 'web.e2e.ts']);
+    expect(readdirSync(path.join(dir, 'tests')).toSorted()).toEqual(['e2e.ts', 'mobile.e2e.ts', 'web.e2e.ts']);
   });
 
   it('preserves existing ignores and appends only missing entries', async () => {

@@ -182,7 +182,7 @@ describe('initializing standalone projects', () => {
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: scaffold.dependencies }));
     writeFileSync(path.join(dir, 'e2e.config.ts'), scaffold.config);
     mkdirSync(path.join(dir, 'tests'));
-    writeFileSync(path.join(dir, 'tests', 'fixtures.ts'), scaffold.fixture!);
+    writeFileSync(path.join(dir, 'tests', 'e2e.ts'), scaffold.fixture);
     for (const test of scaffold.tests) writeFileSync(path.join(dir, 'tests', `${test.name}.e2e.ts`), test.content);
     linkPackages('e2e', 'mobile');
     linkModules('ai');
@@ -209,7 +209,7 @@ describe('initializing standalone projects', () => {
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: scaffold.dependencies }));
     writeFileSync(path.join(dir, 'e2e.config.ts'), scaffold.config);
     mkdirSync(path.join(dir, 'tests'));
-    writeFileSync(path.join(dir, 'tests', 'fixtures.ts'), scaffold.fixture!);
+    writeFileSync(path.join(dir, 'tests', 'e2e.ts'), scaffold.fixture);
     for (const test of scaffold.tests) writeFileSync(path.join(dir, 'tests', `${test.name}.e2e.ts`), test.content);
     linkPackages('e2e', 'web', 'mobile');
 
