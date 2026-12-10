@@ -551,7 +551,16 @@ function stripUrlUserinfo(url: string): string {
 
 /** Whether two network events on the same step represent identical repeated calls that fold together. */
 function sameNetworkFold(a: StepEventNetwork, b: StepEventNetwork): boolean {
-  return a.method === b.method && a.url === b.url && a.status === b.status && a.error === b.error && a.responseBody === b.responseBody;
+  return (
+    a.method === b.method &&
+    a.url === b.url &&
+    a.status === b.status &&
+    a.error === b.error &&
+    a.resourceType === b.resourceType &&
+    a.contentType === b.contentType &&
+    a.responseBytes === b.responseBytes &&
+    a.responseBody === b.responseBody
+  );
 }
 
 /** Returns the final event on `step` if it is a `kind: 'network'` event, so only consecutive requests fold. */
@@ -1364,13 +1373,11 @@ export class StepRecorder {
 
     this.networkBodyChars[bucket] += bodyCharsCharged;
     this.networkCounts[bucket] += 1;
-    // `fileNetwork` already checked consecutive folding before any eviction; skip folding again in `push`
-    // so an eviction that exposes a prior matching error cannot silently fold on the guest without updating its mirror.
-    this.push(target, { kind: 'network', startedAt, durationMs, status, count: 1, detail, network: storedNetwork }, { fold: false });
+    this.push(target, { kind: 'network', startedAt, durationMs, status, count: 1, detail, network: storedNetwork });
   }
 
   /** Appends an event to a step, its prose redacted, within the per-step cap. */
-  private push(step: StepRecord, event: StepEvent, options?: { readonly fold?: boolean }): void {
+  private push(step: StepRecord, event: StepEvent): void {
     // Redacted before it is cut, so no cut leaves the head of a secret behind.
     const detail = event.detail === undefined ? undefined : bound(this.redactText(event.detail), MAX_EVENT_DETAIL_CHARS);
     const network = event.network === undefined ? undefined : this.redactNetwork(event.network);
@@ -1379,31 +1386,6 @@ export class StepRecorder {
       ...(detail === undefined ? {} : { detail }),
       ...(network === undefined ? {} : { network }),
     };
-    if (redacted.kind === 'network' && redacted.network !== undefined) {
-      if (options?.fold !== false) {
-        const last = lastNetworkEvent(step);
-        if (last?.network !== undefined && sameNetworkFold(last.network, redacted.network)) {
-          last.count = (last.count ?? 1) + 1;
-          last.durationMs = redacted.durationMs;
-          return;
-        }
-      }
-      if (isNetworkErrorOrWarning(redacted.network)) {
-        let stepNetworkCount = 0;
-        let oldestInfoIndex = -1;
-        for (let index = 0; index < step.events.length; index += 1) {
-          const existing = step.events[index]!;
-          if (existing.kind !== 'network') continue;
-          stepNetworkCount += 1;
-          if (oldestInfoIndex === -1 && existing.network !== undefined && !isNetworkErrorOrWarning(existing.network)) {
-            oldestInfoIndex = index;
-          }
-        }
-        if ((stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || step.events.length >= this.maxEventsPerStep) && oldestInfoIndex !== -1) {
-          step.events.splice(oldestInfoIndex, 1);
-        }
-      }
-    }
     if (step.events.length >= this.maxEventsPerStep) return;
     step.events.push(redacted);
     this.publish(step, { phase: 'event', api: step.api, event: redacted });
@@ -1496,8 +1478,19 @@ export class StepRecorder {
         record.artifacts.push(artifactId);
       },
       tell: (progress) => {
-        if (progress.phase === 'event') this.push(record, progress.event);
-        else this.publish(record, progress);
+        if (progress.phase === 'event') {
+          if (progress.event.kind === 'network' && progress.event.network !== undefined) {
+            this.fileNetwork(
+              record,
+              { ...progress.event.network, durationMs: progress.event.durationMs, startedAt: progress.event.startedAt },
+              progress.event.startedAt,
+            );
+          } else {
+            this.push(record, progress.event);
+          }
+        } else {
+          this.publish(record, progress);
+        }
       },
       end: (result) => {
         const { cache, ...fields } = result;

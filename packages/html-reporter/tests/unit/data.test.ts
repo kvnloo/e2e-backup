@@ -274,5 +274,60 @@ describe('network tab data', () => {
     expect(html).toContain('POST');
     expect(html).toContain('https://example.test/api/orders');
     expect(html).toContain('42ms');
+
+    // Multiple out-of-order events across steps sort chronologically and classify ok / warning / error severities.
+    const multi: typeof attempt = {
+      ...attempt,
+      startedAt: '2026-01-01T00:00:00.000Z',
+      steps: [
+        {
+          ...attempt.steps[0]!,
+          index: 0,
+          events: [
+            {
+              kind: 'network',
+              startedAt: '2026-01-01T00:00:00.200Z',
+              durationMs: 20,
+              status: 'passed',
+              network: { method: 'POST', url: 'http://127.0.0.1:4299/api/warn', status: 422, responseBody: '{"err":"bad"}' },
+            },
+            {
+              kind: 'network',
+              startedAt: '2026-01-01T00:00:00.050Z',
+              durationMs: 5,
+              status: 'passed',
+              network: { method: 'GET', url: 'http://127.0.0.1:4299/api/ok', status: 200 },
+            },
+          ],
+        },
+        {
+          ...attempt.steps[0]!,
+          index: 1,
+          events: [
+            {
+              kind: 'network',
+              startedAt: '2026-01-01T00:00:00.100Z',
+              durationMs: 12,
+              status: 'failed',
+              network: { method: 'GET', url: 'http://127.0.0.1:4299/api/err', status: 500 },
+            },
+            {
+              kind: 'network',
+              startedAt: '2026-01-01T00:00:00.300Z',
+              durationMs: 3,
+              status: 'failed',
+              network: { method: 'GET', url: 'http://127.0.0.1:4299/api/down', error: 'net::ERR_FAILED' },
+            },
+          ],
+        },
+      ],
+    };
+    const sorted = attemptNetwork(multi);
+    expect(sorted.map((entry) => ({ url: entry.shortUrl, step: entry.stepNumber, severity: entry.severity, offsetMs: entry.offsetMs }))).toEqual([
+      { url: '/api/ok', step: 1, severity: 'ok', offsetMs: 50 },
+      { url: '/api/err', step: 2, severity: 'error', offsetMs: 100 },
+      { url: '/api/warn', step: 1, severity: 'warning', offsetMs: 200 },
+      { url: '/api/down', step: 2, severity: 'error', offsetMs: 300 },
+    ]);
   });
 });

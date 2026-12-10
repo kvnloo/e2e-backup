@@ -148,10 +148,10 @@ describe('app log', () => {
         // 2xx static subresource is skipped; 404 script is kept.
         expect(network.some((entry) => entry.url.endsWith('/static.js'))).toBe(false);
         expect(network).toEqual(expect.arrayContaining([
-          expect.objectContaining({ method: 'GET', url: `${url}/traced`, status: 200, resourceType: 'document', contentType: 'text/html' }),
-          expect.objectContaining({ method: 'GET', url: `${url}/missing.js`, status: 404, resourceType: 'script' }),
-          expect.objectContaining({ method: 'GET', url: `${url}/api/ok`, status: 200, resourceType: 'fetch', contentType: 'application/json', responseBody: '{"ok":true}', responseBytes: 11 }),
-          expect.objectContaining({ method: 'GET', url: `${url}/api/todos`, status: 500, resourceType: 'fetch', contentType: 'application/json', responseBody: '{}', responseBytes: 2 }),
+          expect.objectContaining({ method: 'GET', url: `${url}/traced`, status: 200, resourceType: 'document', contentType: 'text/html', startedAt: expect.any(String), durationMs: expect.any(Number) }),
+          expect.objectContaining({ method: 'GET', url: `${url}/missing.js`, status: 404, resourceType: 'script', startedAt: expect.any(String), durationMs: expect.any(Number) }),
+          expect.objectContaining({ method: 'GET', url: `${url}/api/ok`, status: 200, resourceType: 'fetch', contentType: 'application/json', responseBody: '{"ok":true}', responseBytes: 11, startedAt: expect.any(String), durationMs: expect.any(Number) }),
+          expect.objectContaining({ method: 'GET', url: `${url}/api/todos`, status: 500, resourceType: 'fetch', contentType: 'application/json', responseBody: '{}', responseBytes: 2, startedAt: expect.any(String), durationMs: expect.any(Number) }),
         ]));
         // Oversized chunked 2xx JSON omits responseBody while reporting wire responseBytes.
         const big = network.find((entry) => entry.url.endsWith('/api/big'));
