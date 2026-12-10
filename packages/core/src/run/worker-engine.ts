@@ -48,6 +48,19 @@ export interface WorkerEngineOptions {
    * a program's own ear on each handle (`launch({ onEvent })`).
    */
   readonly onEvent?: ((event: SessionEvent) => void) | undefined;
+  /**
+   * Names this worker in front of each of the engine's notices
+   * (`<label>: <line>`), so the lines of several workers on one target can
+   * be told apart. `launch()` and `e2e mcp` run one worker and leave it out.
+   */
+  readonly noticeLabel?: string | undefined;
+  /**
+   * Takes a notice about the target rather than this worker, sent once per
+   * worker: a run-wide video its handle cannot record. A runner with
+   * several workers on the target prints it once. Without it, the notice
+   * goes to `onEvent`.
+   */
+  readonly onTargetNotice?: ((message: string) => void) | undefined;
   /** Values of services started by the worker's entry point for the `services` fixture. Empty when omitted. */
   readonly services?: Readonly<Record<string, unknown>> | undefined;
   /**
@@ -107,6 +120,7 @@ export class WorkerEngine {
   /** The worker scope `Engine.start` returned, once asked for. */
   private worker: Promise<EngineWorker> | undefined;
   private workerFailed = false;
+  private videoSkipNoticed = false;
 
   constructor(protected readonly options: WorkerEngineOptions) {
     this.target = options.target;
@@ -120,9 +134,19 @@ export class WorkerEngine {
     return this.options.config;
   }
 
-  /** Hands one line of the engine's progress to `onEvent` as the engine wrote it. */
+  /** Hands one line of the engine's progress to `onEvent`, behind the worker's `noticeLabel`. */
   private notice(message: string): void {
-    this.options.onEvent?.({ type: 'notice', message });
+    const { noticeLabel } = this.options;
+    this.options.onEvent?.({ type: 'notice', message: noticeLabel === undefined ? message : `${noticeLabel}: ${message}` });
+  }
+
+  /** Says once per worker that the run-wide video skips this target. */
+  private noticeVideoSkipped(): void {
+    if (this.videoSkipNoticed) return;
+    this.videoSkipNoticed = true;
+    const message = `video records only on targets whose engine can record it; target "${this.target.name}" (engine ${this.target.engine.name}) records no video`;
+    if (this.options.onTargetNotice !== undefined) this.options.onTargetNotice(message);
+    else this.options.onEvent?.({ type: 'notice', message });
   }
 
   /** Builds one engine call. */
@@ -288,12 +312,16 @@ export class WorkerEngine {
         await launch('restoring the session', (launchSignal) => restoreState(saved.state, launchOp(launchSignal)));
       }
       // A video a target or a test set needs a handle that records one; a
-      // run-wide or default mode skips a handle that does not.
-      if (video !== undefined && session.artifacts.startVideo === undefined && (video.source === 'target' || video.source === 'test')) {
-        throw new ConfigurationError(
-          'UNSUPPORTED_CAPABILITY',
-          `target "${this.target.name}" (engine ${engine.name}) cannot record video: the handle it opened declares no artifacts.startVideo, and the ${video.source} sets video`,
-        );
+      // run-wide mode skips a handle that does not with a notice, and a
+      // default one quietly.
+      if (video !== undefined && session.artifacts.startVideo === undefined) {
+        if (video.source === 'target' || video.source === 'test') {
+          throw new ConfigurationError(
+            'UNSUPPORTED_CAPABILITY',
+            `target "${this.target.name}" (engine ${engine.name}) cannot record video: the handle it opened declares no artifacts.startVideo, and the ${video.source} sets video`,
+          );
+        }
+        if (video.source === 'run') this.noticeVideoSkipped();
       }
       // A required video's failure fails the launch; a default one's is swallowed.
       if (video !== undefined && session.artifacts.startVideo !== undefined) {
