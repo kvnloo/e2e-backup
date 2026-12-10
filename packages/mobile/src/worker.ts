@@ -15,6 +15,7 @@ import { deviceHolder } from './errors.ts';
 import { sessionHandle, type MobileHandle } from './handle.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
 import type { DevicePool } from './pool.ts';
+import type { StateCommandRunner } from './state/index.ts';
 import { AgentDeviceSurface, type SurfaceSettings } from './surface.ts';
 
 /** What every worker of one `mobile()` engine shares: its options, client factory, pool, and the surfaces with a handle open. */
@@ -25,6 +26,8 @@ export interface MobileRuntime<Platform extends MobilePlatform = MobilePlatform>
   readonly settings: SurfaceSettings;
   /** The surfaces with a handle open in this process, which `@e2e-dev/mobile/tools` acts on. */
   readonly open: Set<AgentDeviceSurface>;
+  /** Optional host-tool execution seam override for built-in local session state unit tests. */
+  readonly stateRunner?: StateCommandRunner | undefined;
 }
 
 /** How long giving back what a start or an open took may take once it failed or its worker went. */
@@ -60,7 +63,7 @@ async function startOnFreeDevice(
   for (;;) {
     const binding = await runtime.pool.acquire(start.session, skip, signal, notice, { primary: start.primary, ...(reserve === undefined ? {} : { reserve }) });
     if (binding === undefined) return undefined;
-    const surface = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings);
+    const surface = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings, runtime.stateRunner);
     try {
       await surface.start({ app: start.app, projectRoot: start.projectRoot, worker: { binding, session: start.session, runId: start.runId, targetName: start.targetName }, signal });
       return surface;
@@ -85,7 +88,7 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
   const { signal, projectRoot, worker } = options;
   const notice = (message: string): void => options.onEvent({ type: 'notice', message });
   if (worker === undefined) return startUnprepared(runtime, app, projectRoot, signal, notice);
-  const primary = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings);
+  const primary = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings, runtime.stateRunner);
   try {
     await primary.start({ app, projectRoot, worker, signal });
   } catch (cause) {
