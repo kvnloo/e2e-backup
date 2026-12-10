@@ -298,10 +298,17 @@ async function acquireLease(provider: BrowserProvider, request: BrowserRequest):
 }
 
 /** Releases every lease, then reports the first failure; nothing is skipped because a sibling failed. */
-async function releaseAll(provider: BrowserProvider, leases: readonly BrowserLease[], context: BrowserReleaseContext): Promise<void> {
+async function releaseAll(provider: BrowserProvider, leases: readonly BrowserLease[], context: BrowserReleaseContext, onFailure?: (detail: string) => void): Promise<void> {
   if (leases.length === 0) return;
   const releases = allOrFirstFailure(
-    leases.map((lease) => () => provider.release(lease, context)),
+    leases.map((lease) => async () => {
+      try {
+        await provider.release(lease, context);
+      } catch (cause) {
+        onFailure?.(`could not release browser ${lease.id}: ${message(cause)}`);
+        throw cause;
+      }
+    }),
     `browser provider "${provider.name}" could not release a browser`,
   );
   await raceAbort(releases, context.signal, `releasing browsers of "${provider.name}"`);
@@ -378,16 +385,17 @@ export async function prepareLeases(provider: BrowserProvider, options: EnginePr
     );
   } catch (cause) {
     const deadline = new AbortController();
+    const failures: string[] = [];
     // Keep the runner alive to report the failure even if the provider has no active handles.
     const timer = setTimeout(() => deadline.abort(), PARTIAL_RELEASE_MS);
     try {
-      await releaseAll(provider, held.splice(0), releaseContext(deadline.signal));
+      await releaseAll(provider, held.splice(0), releaseContext(deadline.signal), (detail) => failures.push(detail));
     } catch (cleanup) {
-      const detail = deadline.signal.aborted ? `lease cleanup timed out after ${PARTIAL_RELEASE_MS}ms` : `lease cleanup failed: ${message(cleanup)}`;
+      const detail = deadline.signal.aborted
+        ? [`lease cleanup timed out after ${PARTIAL_RELEASE_MS}ms`, ...failures].join('\n')
+        : `lease cleanup failed: ${message(cleanup)}`;
       notice(detail);
-      const text = `${message(cause)}\n${detail}`;
-      if (cause instanceof Error && Reflect.set(cause, 'message', text)) throw cause;
-      throw Object.assign(new AggregateError([cause, cleanup], text, { cause }), cause);
+      if (cause instanceof EngineError) cause.message += `\n${detail}`;
     } finally {
       clearTimeout(timer);
     }

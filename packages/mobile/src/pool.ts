@@ -309,27 +309,51 @@ class PreparedRun implements PreparedRunLedger {
     return closing;
   }
 
-  private async closeWarmed(client: AgentDeviceClient): Promise<void> {
+  private async closeWarmed(client: AgentDeviceClient, onFailure = this.info.log): Promise<void> {
     try {
       await client.sessions.close();
     } catch (cause) {
-      if (!isNoSession(cause)) this.info.log(`a warmed session did not close: ${message(cause)}`);
+      if (!isNoSession(cause)) onFailure(`a warmed session did not close: ${message(cause)}`);
     }
   }
 
-  /**
-   * Closes every session `warm` opened and releases what the source
-   * acquired, concurrently, so a hung close does not delay a lease release.
-   * A session that is gone was closed by its worker first.
-   */
-  async dispose(signal: AbortSignal, timeoutMs: number | undefined): Promise<void> {
+  private closeSessions(onFailure = this.info.log): Promise<void[]> {
     const sessions = [...this.warmed];
     this.warmed.clear();
-    const closed = Promise.all([...sessions.map(([, client]) => this.closeWarmed(client)), ...this.abandoning]);
-    const releases = this.finishes.splice(0).map((finish) =>
+    return Promise.all([...sessions.map(([, client]) => this.closeWarmed(client, onFailure)), ...this.abandoning]);
+  }
+
+  private release(signal: AbortSignal, timeoutMs: number | undefined): Promise<void[]> {
+    return Promise.all(this.finishes.splice(0).map((finish) =>
       raceAbort(finish({ ...this.info, signal, timeoutMs }), signal, 'releasing prepared devices'),
-    );
-    await Promise.all([untilAborted(closed, signal), ...releases]);
+    ));
+  }
+
+  /** Close and release concurrently so a hung session close cannot delay a lease release. */
+  async dispose(signal: AbortSignal, timeoutMs: number | undefined): Promise<void> {
+    await Promise.all([untilAborted(this.closeSessions(), signal), this.release(signal, timeoutMs)]);
+  }
+
+  /** A failed prepare has no caller to supply a disposal deadline or report a cleanup failure. */
+  async rollback(): Promise<void> {
+    const deadline = new AbortController();
+    // Keep the runner alive to report the failure even if the provider has no active handles.
+    const timer = setTimeout(() => deadline.abort(), FAILED_PREPARE_RELEASE_MS);
+    const failures: string[] = [];
+    try {
+      const closed = this.closeSessions((detail) => failures.push(detail));
+      await Promise.all([
+        raceAbort(closed, deadline.signal, 'closing warmed sessions').catch(() => {
+          failures.push(`warmed session close timed out after ${FAILED_PREPARE_RELEASE_MS}ms`);
+        }),
+        this.release(deadline.signal, FAILED_PREPARE_RELEASE_MS).catch((cause: unknown) => {
+          failures.push(deadline.signal.aborted ? `lease cleanup timed out after ${FAILED_PREPARE_RELEASE_MS}ms` : `lease cleanup failed: ${message(cause)}`);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (failures.length > 0) throw new Error(failures.join('\n'));
   }
 }
 
@@ -480,19 +504,14 @@ export class DevicePool {
       const workers = await this.placeAll(run, source, { ...info, slots });
       return { workers, dispose: ({ signal, timeoutMs }) => run.dispose(signal, timeoutMs) };
     } catch (cause) {
-      const deadline = new AbortController();
-      // Keep the runner alive to report the failure even if the provider has no active handles.
-      const timer = setTimeout(() => deadline.abort(), FAILED_PREPARE_RELEASE_MS);
       try {
-        await run.dispose(deadline.signal, FAILED_PREPARE_RELEASE_MS);
+        await run.rollback();
       } catch (cleanup) {
-        const detail = deadline.signal.aborted ? `lease cleanup timed out after ${FAILED_PREPARE_RELEASE_MS}ms` : `lease cleanup failed: ${message(cleanup)}`;
+        const detail = message(cleanup);
         info.log(detail);
-        const text = `${message(cause)}\n${detail}`;
+        const text = `${typeof cause === 'string' ? cause : message(cause)}\n${detail}`;
         if (cause instanceof Error && Reflect.set(cause, 'message', text)) throw cause;
-        throw Object.assign(new AggregateError([cause, cleanup], text, { cause }), cause);
-      } finally {
-        clearTimeout(timer);
+        throw Object.assign(new AggregateError([cause, cleanup], text), typeof cause === 'object' ? cause : undefined, { cause, message: text });
       }
       throw cause;
     }
@@ -564,8 +583,11 @@ export class DevicePool {
     try {
       await this.warm(run, slot, bindings.length, binding, session, info, local);
     } catch (cause) {
-      if (cause instanceof TakenDevice && cause.passing) cause.kept = worker;
-      else await run.abandon(session, info.signal);
+      // A local slot may reuse its session name on another device. Rollback closes terminal failures.
+      if (cause instanceof TakenDevice) {
+        if (cause.passing) cause.kept = worker;
+        else await run.abandon(session, info.signal);
+      }
       throw cause;
     }
     return worker;

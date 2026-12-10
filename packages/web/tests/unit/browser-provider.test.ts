@@ -344,6 +344,35 @@ describe('worker scope', () => {
     expect(cloud.swept).toHaveLength(1);
   });
 
+  it('includes a rejected release when another release times out during rollback', async () => {
+    const cloud = provider({ failSlot: 2, failRelease: true });
+    const release = vi.fn<BrowserProvider['release']>((lease, context) =>
+      lease.id === 'lease-0' ? cloud.impl.release(lease, context) : new Promise(() => undefined),
+    );
+    const notice = vi.fn();
+    vi.useFakeTimers();
+    try {
+      const engine = web({ browser: { ...cloud.impl, release } });
+      const preparing = engine.prepare!(prepareOptions(3, notice)).catch((cause: unknown) => cause);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(release.mock.calls.map(([lease]) => lease.id)).toEqual(['lease-0', 'lease-1']);
+      expect(release.mock.calls[1]![1].signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const failure = await preparing;
+      expect(failure).toMatchObject({
+        code: 'ENGINE_FAILURE',
+        cause: new Error('no capacity for slot 2'),
+        message: expect.stringContaining('no capacity for slot 2'),
+      });
+      for (const detail of ['stop failed', 'timed out after 30000ms']) {
+        expect(failure).toHaveProperty('message', expect.stringContaining(detail));
+        expect(notice).toHaveBeenCalledWith(expect.stringContaining(detail));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reports a release failure once every lease was tried', async () => {
     const cloud = provider({ failRelease: true });
     const { result } = await prepared(cloud.impl, 2);

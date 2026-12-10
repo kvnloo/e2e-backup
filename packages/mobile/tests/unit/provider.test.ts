@@ -540,6 +540,44 @@ describe('device provider', () => {
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1']);
   });
 
+  it('releases the lease when boot fails and bounds the pending session close', async () => {
+    const cloud = provider();
+    const h = harness({ device: cloud.impl });
+    h.fake.respond('devices.boot', () => { throw new Error('boot refused'); });
+    h.fake.respond('sessions.close', () => new Promise(() => undefined));
+    const log = vi.fn();
+    vi.useFakeTimers();
+    try {
+      const failure = expect(prepare(h, 1, log)).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringMatching(/boot refused[\s\S]*session close timed out after 30000ms/),
+      });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(h.fake.methods()).toEqual(['devices.boot', 'sessions.close']);
+      expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
+      expect(cloud.releaseContexts[0]!.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await failure;
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('session close timed out after 30000ms'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a non-Error warm-up failure as the cause when release also fails', async () => {
+    const cloud = provider({ failRelease: true });
+    const h = harness({ device: cloud.impl });
+    h.fake.respond('sessions.close', () => { throw new Error('close refused'); });
+    const preparing = prepare(h, 1, (line) => {
+      if (line.startsWith('booting ')) throw 'warm-up interrupted';
+    });
+    await expect(preparing).rejects.toMatchObject({
+      cause: 'warm-up interrupted',
+      message: expect.stringMatching(/warm-up interrupted[\s\S]*close refused[\s\S]*stop failed/),
+    });
+    expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
+  });
+
   it('treats an acquire that throws before its first await like any other failed slot', async () => {
     const sync: DeviceProvider = {
       name: 'sync',
