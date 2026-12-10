@@ -629,7 +629,12 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
     // The first failure is the verdict; whatever lands after it, a teardown
     // that also threw or a rejection surfacing late, is kept beside it.
     const recordFailure = (cause: unknown, atPhase: AttemptPhase): void => {
-      const classified = classifyError(isRuntimeSkip(cause) && atPhase === 'afterEach' ? lateRuntimeSkipError(cause) : cause);
+      const lateSkip = isRuntimeSkip(cause) && atPhase === 'afterEach';
+      // A test that already skipped stays skipped: the same guard in beforeEach
+      // and afterEach throws the same skip twice, and the second agrees with
+      // the verdict. A cleanup failure still outranks the skip.
+      if (lateSkip && skipped !== undefined && failure === undefined) return;
+      const classified = classifyError(lateSkip ? lateRuntimeSkipError(cause) : cause);
       if (!isModelUnreachable(classified)) implicatesUnconfirmed = true;
       if (failure !== undefined) {
         secondaryErrors.push(

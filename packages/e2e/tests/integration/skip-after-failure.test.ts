@@ -197,6 +197,21 @@ it('refuses a runtime skip from a fixture teardown the same way', () => {
   expect(output).not.toContain('[object Object]');
 });
 
+it('keeps a test that already skipped skipped when its teardown skips again', () => {
+  const { report, output, exitCode } = runSkipped(`
+    test.beforeEach(() => test.skip(true, 'flag off'));
+    test.afterEach(() => test.skip(true, 'flag off'));
+    test('skips in both hooks', () => { throw new Error('unreachable'); });`);
+  expect(exitCode).toBe(0);
+  expect(report.run.results[0]).toMatchObject({
+    status: 'skipped',
+    skip: { cause: 'explicit', reason: 'flag off' },
+    attempts: [{ status: 'skipped', skip: { reason: 'flag off' }, secondaryErrors: [] }],
+  });
+  expect(output).not.toContain('INVALID_ARGUMENT');
+  expect(output).not.toContain('[object Object]');
+});
+
 it('redacts and bounds static and runtime skip reasons before reporters see them', () => {
   const token = 'synthetic-skip-token-271828';
   const { report, output, project, exitCode } = runSkipped(`
