@@ -212,6 +212,29 @@ it('keeps a test that already skipped skipped when its teardown skips again', ()
   expect(output).not.toContain('[object Object]');
 });
 
+it('fails a promise the afterEach left rejected with a skip after the body skipped', () => {
+  const { report, output, exitCode } = runSkipped(`
+    test.afterEach(async () => {
+      Promise.resolve().then(() => test.skip(true, 'late'));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    test('skips in its body', () => { test.skip(true, 'flag off'); });`);
+  expect(exitCode).toBe(1);
+  expect(report.run.results[0]).toMatchObject({
+    status: 'failed',
+    attempts: [{
+      status: 'failed',
+      error: {
+        code: 'INVALID_ARGUMENT',
+        phase: 'afterEach',
+        message: 'test.skip() cannot skip a test from an afterEach hook or a fixture teardown: its verdict is already reached',
+      },
+    }],
+  });
+  expect(output).toContain('INVALID_ARGUMENT');
+  expect(output).not.toContain('[object Object]');
+});
+
 it('redacts and bounds static and runtime skip reasons before reporters see them', () => {
   const token = 'synthetic-skip-token-271828';
   const { report, output, project, exitCode } = runSkipped(`

@@ -108,8 +108,9 @@ test.skip('not on this tenant'); // inside a body, always
 | 抛出 | 条件 |
 | --- | --- |
 | `INVALID_ARGUMENT` | 在准备测试中调用，且条件为真或未给出条件。准备测试不能跳过，因为其他测试依赖它的会话。 |
-| `INVALID_ARGUMENT` | 在未跳过的测试之后，在 `afterEach` 钩子或测试夹具清理中使用真条件或不带条件调用时，调用的跳过信号会从钩子中逸出，运行器将其报告为此错误。Playwright 在这种情况下会把通过的测试标记为跳过。测试失败后，Playwright 会保留失败，但仍把预期状态改为跳过，因此 `test.fail()` 预期的失败会变成意外失败。在已经跳过的测试之后，调用不会记录错误，并且该钩子或清理的其余部分不会运行。 |
-| `COLLECTION_ERROR` | 在测试主体之外使用条件形式。在 `afterAll` 钩子或工作进程夹具清理中，由于不在测试上运行，会得到此错误而不是 `INVALID_ARGUMENT`。 |
+| `INVALID_ARGUMENT` | 在未跳过的测试之后，在 `afterEach` 钩子或测试夹具清理中使用真条件或不带条件调用时，调用的跳过信号会从钩子中逸出，运行器将其报告为此错误。Playwright 在这种情况下会把通过的测试标记为跳过。测试失败后，Playwright 会保留失败，但仍把预期状态改为跳过，因此 `test.fail()` 预期的失败会变成意外失败。在已经跳过的测试之后，除非先前的清理已经失败，否则调用不会记录错误，并且该钩子或清理的其余部分不会运行。 |
+| `HOOK_FAILED` | 在 `beforeAll` 或 `afterAll` 钩子中使用条件形式。由于钩子不在测试上运行，钩子会以该收集错误为原因失败，并报告此错误。 |
+| `COLLECTION_ERROR` | 在测试主体之外（收集阶段或工作进程夹具清理中）使用条件形式。 |
 | `COLLECTION_ERROR` | 在串行分组内使用注册形式。请改为在串行 `describe` 上设置 [`skip`](#skip)。 |
 
 #### `test.todo`
@@ -148,7 +149,8 @@ test.fixme(); // inside a body, always
 | --- | --- |
 | `INVALID_ARGUMENT` | 在准备测试中调用，且条件为真或未给出条件。准备测试不能跳过，因为其他测试依赖它的会话。 |
 | `INVALID_ARGUMENT` | 在未跳过的测试之后，在 `afterEach` 钩子或测试夹具清理中使用真条件或不带条件调用时。与 `test.skip` 相同。 |
-| `COLLECTION_ERROR` | 在测试主体之外使用条件形式。在收集阶段请使用 `test.fixme(title, fn)`。 |
+| `HOOK_FAILED` | 在 `beforeAll` 或 `afterAll` 钩子中使用条件形式。与 `test.skip` 相同。 |
+| `COLLECTION_ERROR` | 在测试主体之外（收集阶段或工作进程夹具清理中）使用条件形式。在收集阶段请使用 `test.fixme(title, fn)`。 |
 | `COLLECTION_ERROR` | 在串行分组内使用注册形式。请改为在串行 `describe` 上设置 [`skip`](#skip)。 |
 
 #### `test.skipIf`

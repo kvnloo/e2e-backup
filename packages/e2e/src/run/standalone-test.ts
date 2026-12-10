@@ -481,6 +481,9 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
       return takeTurn(async () => {
         const errors: SerializedError[] = [];
         const retryErrors: SerializedError[] = [];
+        // A skip after a skipped test agrees with the verdict, until a cleanup
+        // failure lands first; then the skip is a second, invalid call.
+        const lateSkipAgrees = (): boolean => started.skipped && errors.length === 0;
         strayInTurn = (cause) => errors.push(serialize(cause, 'afterEach'));
         const soft = new SoftFailures();
         // As after a run's body: a soft matcher in a teardown hook finds the collection closed.
@@ -504,11 +507,12 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
             } catch (cause) {
               // A skip after a skipped test agrees with the verdict; after any
               // other verdict, it comes too late.
-              if (!isRuntimeSkip(cause)) errors.push(serialize(cause, 'afterEach'));
-              else if (!started.skipped) errors.push(serialize(lateRuntimeSkipError(cause), 'afterEach'));
+              if (!isRuntimeSkip(cause) || !lateSkipAgrees()) errors.push(serialize(cause, 'afterEach'));
             }
           }
-          await executor.settleAttempt(env.session, attemptId).catch((cause: unknown) => errors.push(serialize(cause, 'afterEach')));
+          await executor.settleAttempt(env.session, attemptId).catch((cause: unknown) => {
+            if (!isRuntimeSkip(cause) || !lateSkipAgrees()) errors.push(serialize(cause, 'afterEach'));
+          });
           publication.abort();
           await executor.realms.leave(started.realm, env.session).catch((cause: unknown) => errors.push(serialize(cause, 'afterAll')));
         } finally {

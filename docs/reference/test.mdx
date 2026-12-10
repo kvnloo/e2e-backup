@@ -126,8 +126,9 @@ Inside a body, for a condition you learn at runtime:
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | Called in a setup test with a true condition, or none. A setup test cannot skip because other tests depend on its sessions. |
-| `INVALID_ARGUMENT` | A true condition, or none, in an `afterEach` hook or a test-scoped fixture teardown after a test that did not skip: the call's skip signal escapes the hook, and the runner reports it as this error. Playwright instead marks a passed test skipped. After a failure, Playwright keeps the failure but still changes the expected status to skipped, so a failure that `test.fail()` expected becomes unexpected. After a test that already skipped, it records no error, and the rest of that hook or teardown does not run. |
-| `COLLECTION_ERROR` | The conditional form, outside a test body. In an `afterAll` hook or a worker fixture teardown, that is this error rather than `INVALID_ARGUMENT`, since neither runs on a test. |
+| `INVALID_ARGUMENT` | A true condition, or none, in an `afterEach` hook or a test-scoped fixture teardown after a test that did not skip: the call's skip signal escapes the hook, and the runner reports it as this error. Playwright instead marks a passed test skipped. After a failure, Playwright keeps the failure but still changes the expected status to skipped, so a failure that `test.fail()` expected becomes unexpected. After a test that already skipped, it records no error unless an earlier teardown already failed, and the rest of that hook or teardown does not run. |
+| `HOOK_FAILED` | The conditional form in a `beforeAll` or `afterAll` hook. The hook fails with the collection error as its cause, since it does not run on a test. |
+| `COLLECTION_ERROR` | The conditional form outside a test body, at collection or in a worker fixture teardown. |
 | `COLLECTION_ERROR` | The registration form, inside a serial group. Set [`skip`](#skip) on the serial `describe` instead. |
 
 #### `test.todo`
@@ -172,7 +173,8 @@ test.fixme(); // inside a body, always
 | --- | --- |
 | `INVALID_ARGUMENT` | Called in a setup test with a true condition, or none. A setup test cannot skip because other tests depend on its sessions. |
 | `INVALID_ARGUMENT` | A true condition, or none, in an `afterEach` hook or a test-scoped fixture teardown after a test that did not skip. Same as `test.skip`. |
-| `COLLECTION_ERROR` | The conditional form, outside a test body. Use `test.fixme(title, fn)` at collection. |
+| `HOOK_FAILED` | The conditional form in a `beforeAll` or `afterAll` hook. Same as `test.skip`. |
+| `COLLECTION_ERROR` | The conditional form outside a test body, at collection or in a worker fixture teardown. Use `test.fixme(title, fn)` at collection. |
 | `COLLECTION_ERROR` | The registration form, inside a serial group. Set [`skip`](#skip) on the serial `describe` instead. |
 
 #### `test.skipIf`

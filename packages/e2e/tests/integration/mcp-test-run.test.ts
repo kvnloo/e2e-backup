@@ -179,6 +179,21 @@ test.afterEach(() => {
 test('skips in both hooks', async () => {});
 `;
 
+const FAIL_THEN_SKIP = `import { test } from 'e2e';
+
+test.afterEach(() => {
+  test.skip(true, 'too late');
+});
+
+test.afterEach(() => {
+  throw new Error('cleanup failed');
+});
+
+test('skips in its body', async () => {
+  test.skip(true, 'flag off');
+});
+`;
+
 const SOFT_THEN_SKIP = `import { expect, test } from 'e2e';
 
 test.afterEach(() => {
@@ -279,6 +294,7 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
         'tests/late-skip.e2e.ts': LATE_SKIP,
         'tests/late-fixme.e2e.ts': LATE_SKIP.replace('test.skip(true', 'test.fixme(true'),
         'tests/skipped-twice.e2e.ts': SKIPPED_TWICE,
+        'tests/fail-then-skip.e2e.ts': FAIL_THEN_SKIP,
         'tests/soft-then-skip.e2e.ts': SOFT_THEN_SKIP,
         'tests/pause.e2e.ts': PAUSE,
       });
@@ -338,6 +354,14 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       const closed = await invoke('close_session');
       expect(closed.text).toMatch(/^Session \S+ closed/);
       expect(closed.text).not.toContain('Cleanup');
+    });
+
+    it('reports an afterEach skip once an earlier teardown failure has landed at close_session', async () => {
+      const opened = await invoke('open_session', { test: 'tests/fail-then-skip.e2e.ts' });
+      expect(opened.isError, opened.text).toBe(false);
+      const closed = await invoke('close_session');
+      expect(closed.text).toContain('cleanup failed');
+      expect(closed.text).toContain('Cleanup (afterEach): INVALID_ARGUMENT: test.skip() cannot skip a test from an afterEach hook or a fixture teardown');
     });
 
     it('refuses an afterEach skip at close_session after a test that failed softly, then skipped', async () => {

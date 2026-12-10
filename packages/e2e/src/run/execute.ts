@@ -698,7 +698,10 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
         cutBody(cause);
         return;
       }
-      recordFailure(cause, phase);
+      // A rejection nobody handled is never the skip its cause says it is:
+      // only an awaited hook may skip quietly after an earlier skip. A stray
+      // one still fails the attempt, as any unhandled rejection does.
+      recordFailure(isRuntimeSkip(cause) && phase === 'afterEach' ? lateRuntimeSkipError(cause) : cause, phase);
     };
 
     try {
