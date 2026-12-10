@@ -310,7 +310,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'default',
-    engine: defineEngine({ name: 'default', version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: 'default', version: '1.0.0', platform: 'test', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }),
   }],
 });
 `,
@@ -320,7 +320,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'other',
-    engine: defineEngine({ name: 'other', version: '1.0.0', spiVersion: 1, platform: 'other-test' }),
+    engine: defineEngine({ name: 'other', version: '1.0.0', platform: 'other-test', start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) }),
   }],
 });
 `,

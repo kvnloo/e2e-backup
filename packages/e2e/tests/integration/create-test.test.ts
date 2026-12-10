@@ -55,9 +55,16 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+const STUB_START = 'async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined })';
+
 describe('createTest', () => {
   it('returns a test API tied to the config with chaining helpers', () => {
-    const engine = defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' });
+    const engine = defineEngine({
+      name: 'local',
+      version: '1.0.0',
+      platform: 'test',
+      start: async () => ({ open: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }),
+    });
     const config = defineConfig({ targets: [{ name: 'local', engine }] });
     const created = createTest(config);
     expect(typeof created).toBe('function');
@@ -83,7 +90,7 @@ appendFileSync(${JSON.stringify(countFile)}, \`\${process.pid}\\n\`);
 export default defineConfig({
   targets: [{
     name: 'local',
-    engine: defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: ${STUB_START} }),
   }],
 });
 `,
@@ -119,9 +126,10 @@ test('runs b', () => {
     },
   );
 
-  it('evaluates tests/e2e.ts once per process, preserves instanceof, worker fixtures, and module state across files', async () => {
+  it('evaluates tests/e2e.ts and helper modules once per process across list and run, preserving instanceof, worker fixtures, and module state', async () => {
     linkWorkspacePackages(dir, 'e2e', 'core');
     const evalLog = path.join(dir, 'fixture-evals.txt');
+    const helperEvalLog = path.join(dir, 'helper-evals.txt');
     const workerSetupLog = path.join(dir, 'worker-setups.txt');
     const callLog = path.join(dir, 'calls.txt');
     write({
@@ -132,7 +140,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'local',
-    engine: defineEngine({ name: 'local', version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: ${STUB_START} }),
   }],
 });
 `,
@@ -166,6 +174,8 @@ export const test = createTest(config).extend({
       'tests/helper.ts': `import { appendFileSync } from 'node:fs';
 import { Client, nextCounter, test } from './e2e.js';
 
+appendFileSync(${JSON.stringify(helperEvalLog)}, \`\${process.pid}\\n\`);
+
 export function defineSharedTest(name: string): void {
   test(name, async ({ client }) => {
     if (!(client instanceof Client)) throw new Error('instanceof Client failed');
@@ -184,21 +194,41 @@ defineSharedTest('file c');
 `,
     });
 
-    const { stdout } = await execFileAsync(process.execPath, [CLI, 'run', '--workers', '1', '--no-cache'], { cwd: dir });
-    expect(stdout).toContain('3 passed');
+    const resetLogs = (): void => {
+      for (const file of [evalLog, helperEvalLog, workerSetupLog, callLog]) {
+        rmSync(file, { force: true });
+      }
+    };
+    const assertOncePerProcess = (file: string): string[] => {
+      const pids = readFileSync(file, 'utf8').trim().split('\n');
+      expect(pids.length).toBeGreaterThanOrEqual(1);
+      expect(new Set(pids).size).toBe(pids.length);
+      return pids;
+    };
 
-    // tests/e2e.ts evaluates at most once per process (never once per test file).
-    const evalPids = readFileSync(evalLog, 'utf8').trim().split('\n');
-    expect(evalPids.length).toBeGreaterThanOrEqual(1);
-    expect(new Set(evalPids).size).toBe(evalPids.length);
+    // 1. e2e list evaluates tests/e2e.ts and tests/helper.ts once in the process.
+    const listed = await execFileAsync(process.execPath, [CLI, 'list'], { cwd: dir });
+    expect(listed.stdout).toContain('file a');
+    expect(listed.stdout).toContain('file c');
+    expect(assertOncePerProcess(evalLog)).toHaveLength(1);
+    expect(assertOncePerProcess(helperEvalLog)).toHaveLength(1);
 
-    // Worker fixture sets up once across all 3 test files even with top-level await.
-    const setupPids = readFileSync(workerSetupLog, 'utf8').trim().split('\n');
-    expect(setupPids).toHaveLength(1);
+    // 2. e2e run --workers 1 evaluates both modules once per process, sets up worker fixture once, and keeps module state.
+    resetLogs();
+    const runOne = await execFileAsync(process.execPath, [CLI, 'run', '--workers', '1', '--no-cache'], { cwd: dir });
+    expect(runOne.stdout).toContain('3 passed');
+    assertOncePerProcess(evalLog);
+    assertOncePerProcess(helperEvalLog);
+    expect(readFileSync(workerSetupLog, 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(readFileSync(callLog, 'utf8').trim().split('\n')).toEqual(['1', '2', '3']);
 
-    // Module state persists across all 3 files in the worker.
-    const calls = readFileSync(callLog, 'utf8').trim().split('\n');
-    expect(calls).toEqual(['1', '2', '3']);
+    // 3. e2e run --workers 2 evaluates both modules at most once per process and preserves instanceof across workers.
+    resetLogs();
+    const runTwo = await execFileAsync(process.execPath, [CLI, 'run', '--workers', '2', '--no-cache'], { cwd: dir });
+    expect(runTwo.stdout).toContain('3 passed');
+    assertOncePerProcess(evalLog);
+    assertOncePerProcess(helperEvalLog);
+    assertOncePerProcess(workerSetupLog);
   });
 
   it('rejects collecting a createTest() fixture under a different --config, naming the active config', async () => {
@@ -211,7 +241,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'default',
-    engine: defineEngine({ name: 'default', version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: 'default', version: '1.0.0', platform: 'test', start: ${STUB_START} }),
   }],
 });
 `,
@@ -221,7 +251,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'other',
-    engine: defineEngine({ name: 'other', version: '1.0.0', spiVersion: 1, platform: 'other-test' }),
+    engine: defineEngine({ name: 'other', version: '1.0.0', platform: 'other-test', start: ${STUB_START} }),
   }],
 });
 `,
@@ -259,7 +289,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'default',
-    engine: defineEngine({ name: 'default', version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: 'default', version: '1.0.0', platform: 'test', start: ${STUB_START} }),
   }],
 });
 `,
@@ -269,7 +299,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: 'other',
-    engine: defineEngine({ name: 'other', version: '1.0.0', spiVersion: 1, platform: 'other-test' }),
+    engine: defineEngine({ name: 'other', version: '1.0.0', platform: 'other-test', start: ${STUB_START} }),
   }],
 });
 `,
@@ -310,7 +340,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: ${JSON.stringify(name)},
-    engine: defineEngine({ name: ${JSON.stringify(name)}, version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: ${JSON.stringify(name)}, version: '1.0.0', platform: 'test', start: ${STUB_START} }),
   }],
 });
 `;
@@ -346,7 +376,7 @@ test(\`collects \${targetName}\`, () => {});
     expect(collected2.tests.map((entry) => entry.title)).toEqual(['collects second']);
   });
 
-  it('recovers after a mismatch in the same process and allows inline config objects without configPath', async () => {
+  it('recovers across fresh graphs (watch / mcp), keeps tests/e2e.ts at one eval across repeated list() calls, and allows inline configs without configPath', async () => {
     linkWorkspacePackages(dir, 'e2e', 'core');
     const makeConfig = (name: string) => `import { defineConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
@@ -354,7 +384,7 @@ import { defineEngine } from 'e2e/engine';
 export default defineConfig({
   targets: [{
     name: ${JSON.stringify(name)},
-    engine: defineEngine({ name: ${JSON.stringify(name)}, version: '1.0.0', spiVersion: 1, platform: 'test' }),
+    engine: defineEngine({ name: ${JSON.stringify(name)}, version: '1.0.0', platform: 'test', start: ${STUB_START} }),
   }],
 });
 `;
@@ -393,25 +423,30 @@ test('collects b from fixture', async ({ label }) => {
     const primaryPath = path.join(dir, 'e2e.config.ts');
     const otherPath = path.join(dir, 'e2e.other.config.ts');
 
-    // A mismatch first does not poison Node's module cache for later collections.
-    await expect(list({ cwd: dir, config: otherPath })).rejects.toThrow(
+    // Fresh-graph collection (watch mode / e2e mcp) rejects a mismatch and recovers on the next graph.
+    const rawOther = await loadConfigModule(otherPath, { graph: 'recover-1' });
+    const resolvedOther = resolveConfig(rawOther, { projectRoot: dir, configPath: otherPath, env: {} });
+    setSecretRegistry(resolvedOther);
+    await expect(collect(resolvedOther, [], 'recover-1')).rejects.toThrow(
       /a fixture created with createTest\(config\) does not match e2e\.other\.config\.ts; run with the config file it imports, or keep variants in one config/,
     );
-    expect(readFileSync(evalLog, 'utf8').trim().split('\n')).toHaveLength(1);
+    const rawPrimaryGraph = await loadConfigModule(primaryPath, { graph: 'recover-2' });
+    const resolvedPrimaryGraph = resolveConfig(rawPrimaryGraph, { projectRoot: dir, configPath: primaryPath, env: {} });
+    setSecretRegistry(resolvedPrimaryGraph);
+    const recovered = await collect(resolvedPrimaryGraph, [], 'recover-2');
+    expect(recovered.tests.map((entry) => entry.title)).toEqual(['collects a from fixture', 'collects b from fixture']);
 
-    // Matching collection re-evaluates tests/e2e.ts once for both files right after the mismatch.
+    // Default graph: repeated list() calls with the same config evaluate tests/e2e.ts once across calls.
+    rmSync(evalLog, { force: true });
     const listed1 = await list({ cwd: dir, config: primaryPath });
     expect(listed1.pairs.map((entry) => entry.title)).toEqual(['collects a from fixture', 'collects b from fixture']);
-    expect(readFileSync(evalLog, 'utf8').trim().split('\n')).toHaveLength(2);
-
-    // Re-collecting the same config file in-process re-evaluates once for both files.
     const listed2 = await list({ cwd: dir, config: primaryPath });
     expect(listed2.pairs.map((entry) => entry.title)).toEqual(['collects a from fixture', 'collects b from fixture']);
-    expect(readFileSync(evalLog, 'utf8').trim().split('\n')).toHaveLength(3);
+    expect(readFileSync(evalLog, 'utf8').trim().split('\n')).toHaveLength(1);
 
-    // A subsequent mismatch names the expected config file and still throws COLLECTION_ERROR.
+    // A subsequent mismatch still throws COLLECTION_ERROR.
     await expect(list({ cwd: dir, config: otherPath })).rejects.toThrow(
-      /a fixture created with createTest\(config\) uses e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts; run with e2e\.config\.ts or keep variants in one config/,
+      /a fixture created with createTest\(config\) does not match e2e\.other\.config\.ts; run with the config file it imports, or keep variants in one config/,
     );
 
     // An inline config object without a configPath skips the file-based mismatch check.
@@ -462,8 +497,8 @@ export default defineConfig({
     engine: defineEngine({
       name: ${JSON.stringify(name)},
       version: '1.0.0',
-      spiVersion: 1,
       platform: 'test',
+      start: ${STUB_START},
     }),
   }],
 });
@@ -493,9 +528,8 @@ test.setup('sign in', { sessions: ['auth'] }, async ({ session }) => {
       maxSteps: 1,
       quiet: true,
     });
-    const okMessages = ok.report.run.errors.map((err) => err.message).join('\n');
-    expect(okMessages).toContain('setup::tests/auth.setup.e2e.ts::sign%20in');
-    expect(okMessages).not.toContain('createTest(config)');
+    expect(ok.report.run.errors).toEqual([]);
+    expect(ok.report.run.results.map((result) => result.testId)).toContain('setup::tests/auth.setup.e2e.ts::sign%20in');
 
     const mismatched = await explore({
       cwd: dir,
@@ -507,7 +541,7 @@ test.setup('sign in', { sessions: ['auth'] }, async ({ session }) => {
     });
     expect(mismatched.exitCode).toBe(2);
     expect(mismatched.report.run.errors.map((err) => err.message).join('\n')).toMatch(
-      /a fixture created with createTest\(config\) uses e2e\.config\.ts, but this run loaded e2e\.other\.config\.ts; run with e2e\.config\.ts or keep variants in one config/,
+      /a fixture created with createTest\(config\) does not match e2e\.other\.config\.ts; run with the config file it imports, or keep variants in one config/,
     );
   });
 
@@ -537,13 +571,13 @@ test.setup('sign in', { sessions: ['auth'] }, async ({ session }) => {
       'tests/cross-engine.e2e.ts': `import { expect } from 'e2e';
 import { test } from './e2e.js';
 
-test('narrows fixtures across engines', async ({ app, browser, device }) => {
+test('narrows fixtures across engines', async ({ app, context, platform, screen }) => {
   await app.open();
-  if (browser) {
-    await expect(browser.locator('body')).toBeVisible();
-  }
-  if (device) {
-    await expect(device.locator('role=navigation-bar')).toBeVisible();
+  if (platform === 'web') {
+    await expect(screen.locator('body')).toBeVisible();
+    await context.cookies();
+  } else {
+    await expect(context.locator('role=navigation-bar')).toBeVisible();
   }
 });
 `,

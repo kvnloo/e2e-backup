@@ -1541,54 +1541,51 @@ const mixedDefined = defineConfig({
   ],
 });
 const createdTest = createTest(mixedDefined);
-createdTest('narrows on platform or fixture', async ({ app, platform, pane, handset }) => {
+createdTest('narrows on platform or context', async ({ app, platform, context }) => {
   await app.open('/');
   if (platform === 'web') {
-    await pane.goto('/');
+    await context.goto('/');
     return;
   }
-  await handset.closeApp();
+  await context.closeApp();
 });
-createdTest('narrows on fixture truthiness', async ({ pane, handset }) => {
-  if (pane) await pane.goto('/');
-  if (handset) await handset.closeApp();
+createdTest('narrows on context.platform', async ({ context }) => {
+  if (context.platform === 'web') await context.goto('/');
+  else await context.closeApp();
 });
-// @ts-expect-error handset is undefined on the web target
-createdTest('reads handset without narrowing', async ({ handset }) => { await handset.closeApp(); });
-// @ts-expect-error pane is undefined on the ios target
-createdTest('reads pane without narrowing', async ({ pane }) => { await pane.goto('/'); });
-createdTest('narrows with platforms option', { platforms: ['web'] }, async ({ pane, platform }) => {
+// @ts-expect-error closeApp is not on the web context
+createdTest('reads closeApp without narrowing', async ({ context }) => { await context.closeApp(); });
+// @ts-expect-error goto is not on the ios context
+createdTest('reads goto without narrowing', async ({ context }) => { await context.goto('/'); });
+createdTest('narrows with platforms option', { platforms: ['web'] }, async ({ context, platform }) => {
   platform satisfies 'web';
-  await pane.goto('/');
+  await context.goto('/');
 });
-createdTest.beforeAll(async ({ platform, handset }) => {
-  if (platform === 'ios') await handset.closeApp();
-});
-// @ts-expect-error pane is a test fixture on web and unavailable in beforeAll
-createdTest.beforeAll(async ({ pane }) => { void pane; });
+// @ts-expect-error context is a test fixture and unavailable in beforeAll
+createdTest.beforeAll(async ({ context }) => { void context; });
 // Custom fixtures chain onto createTest(config) via .extend().
 createdTest.extend<{ extra: string }>({
-  extra: async ({ platform, pane, handset }, use) => {
-    if (platform === 'web') await pane.goto('/');
-    else await handset.closeApp();
+  extra: async ({ platform, context }, use) => {
+    if (platform === 'web') await context.goto('/');
+    else await context.closeApp();
     await use('ok');
   },
-})('uses custom fixture beside inferred targets', async ({ extra, handset }) => {
+})('uses custom fixture beside inferred targets', async ({ extra, context }) => {
   extra satisfies string;
-  if (handset) await handset.closeApp();
+  if (context.platform === 'ios') await context.closeApp();
 });
 // createTest works with inline literals, `as const satisfies E2EConfig`, and plain `satisfies E2EConfig` too.
-createTest({ targets: [{ name: 'pane', engine: paneEngine }] })('infers inline literal targets', async ({ pane, platform }) => {
+createTest({ targets: [{ name: 'pane', engine: paneEngine }] })('infers inline literal targets', async ({ context, platform }) => {
   platform satisfies 'web';
-  await pane.goto('/');
+  await context.goto('/');
 });
-createTest(constConfig)('infers const config platforms', async ({ platform, handset }) => {
+createTest(constConfig)('infers const config platforms', async ({ platform, context }) => {
   platform satisfies 'api' | 'plain' | 'ios';
-  if (platform === 'ios') await handset.closeApp();
+  if (platform === 'ios') await context.closeApp();
 });
-createTest(mixedConfig)('infers satisfies config targets', async ({ pane, handset }) => {
-  if (pane) await pane.goto('/');
-  if (handset) await handset.closeApp();
+createTest(mixedConfig)('infers satisfies config targets', async ({ context }) => {
+  if (context.platform === 'web') await context.goto('/');
+  else await context.closeApp();
 });
 // createTest rejects annotated configs, annotated targets, and non-config values.
 // @ts-expect-error the annotated config type is rejected
@@ -1604,47 +1601,23 @@ createTest({});
 // @ts-expect-error createTest requires a config object
 createTest(42);
 
-// Engines that narrow `context` (mobile with isolation: 'worker', desktop with isolation: 'attempt')
-// replace the base `context` type in tests and never expose `context` in `beforeAll`.
-type NarrowContext = Omit<Context, 'create'>;
-declare const mobileLikeEngine: EngineHandle<{ readonly device: { readonly closeApp: () => Promise<void> }; readonly context: NarrowContext }, 'ios', 'worker'>;
-declare const desktopLikeEngine: EngineHandle<{ readonly desktop: { readonly focus: () => Promise<void> }; readonly context: NarrowContext }, 'macos', 'attempt'>;
-const mobileLikeTest = createTest(defineConfig({ targets: [{ name: 'ios', engine: mobileLikeEngine }] }));
-mobileLikeTest('omits context.create on mobile-like engine', async ({ context, device }) => {
-  await device.closeApp();
-  void context.screen;
-  // @ts-expect-error mobile-like engine's context omits create()
-  await context.create({ name: 'second' });
-});
-mobileLikeTest.beforeAll(async ({ app, screen: mobileScreen, device }) => {
-  await app.open();
-  void mobileScreen;
-  await device.closeApp();
-});
-// @ts-expect-error context is always a test fixture, even on worker-isolation engines
-mobileLikeTest.beforeAll(async ({ context }) => { void context; });
-
-const desktopLikeTest = createTest(defineConfig({ targets: [{ name: 'macos', engine: desktopLikeEngine }] }));
-desktopLikeTest('omits context.create on desktop-like engine', async ({ context, desktop }) => {
-  await desktop.focus();
-  void context.screen;
-  // @ts-expect-error desktop-like engine's context omits create()
-  await context.create({ name: 'second' });
-});
-
+// Engines that differ in screens/waitForScreen capabilities preserve their narrowed context through createTest.
+declare const multiWindowWorker: EngineWorker<EngineExtension<{}, {}, {}, {}, true>>;
+const multiWindowEngine = defineEngine({ name: 'windows-like', version: '1.0.0', platform: 'macos', start: async () => multiWindowWorker });
 const mixedContextTest = createTest(defineConfig({
   targets: [
-    { name: 'web', engine: paneEngine },
-    { name: 'ios', engine: mobileLikeEngine },
+    { name: 'macos', engine: multiWindowEngine },
+    { name: 'ios', engine: handsetEngine },
   ],
 }));
-mixedContextTest('keeps context.create on web platform', { platforms: ['web'] }, async ({ context }) => {
-  await context.create({ name: 'second' });
+mixedContextTest('keeps screens on multi-screen platform', { platforms: ['macos'] }, async ({ context }) => {
+  await context.screens();
+  await context.waitForScreen({ title: 'Settings' });
 });
-mixedContextTest('omits context.create on ios platform', { platforms: ['ios'] }, async ({ context }) => {
-  void context.screen;
-  // @ts-expect-error ios target narrows context without create()
-  await context.create({ name: 'second' });
+mixedContextTest('omits screens on single-screen platform', { platforms: ['ios'] }, async ({ context }) => {
+  await context.closeApp();
+  // @ts-expect-error ios target holds one screen and has no screens()
+  await context.screens();
 });
 // @ts-expect-error context is unavailable in beforeAll on mixed configs too
 mixedContextTest.beforeAll(async ({ context }) => { void context; });
@@ -1698,11 +1671,11 @@ const servicesConfig = defineConfig({
 
 // The config type passed to test.extend types the services fixture in tests, hooks, and fixtures of both scopes.
 const servicesTest = test.extend<{}, {}, typeof servicesConfig>();
-createTest(servicesConfig)('infers service types through createTest', async ({ services, pane }) => {
+createTest(servicesConfig)('infers service types through createTest', async ({ services, context }) => {
   services.mailbox.url satisfies string;
   await services.mailbox.clear();
   (await services.mailbox.admin.reset()) satisfies boolean;
-  await pane.goto('/');
+  await context.goto('/');
 });
 
 servicesTest.beforeEach(async ({ services }) => {

@@ -513,7 +513,14 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
   created from it under a different `--config` file (including a variant config
   such as `e2e.ci.config.ts` that spreads a base config) throws
   `COLLECTION_ERROR`. Keep CI and local differences in one config through
-  `process.env.CI` instead of variant config files.
+  `process.env.CI` instead of variant config files. In a long-lived process
+  calling `e2e/runner` directly, restart the process after a mismatch error (or
+  an inline config run) before running with the matching config; this does not
+  affect the CLI, `--watch`, or `e2e mcp`.
+- Import the config file with a plain ESM path (such as
+  `import config from '../e2e.config.js'`). Importing it with a query string,
+  a hash fragment, or `require()` bypasses config reuse and fails the config
+  check on every run.
 - `e2e init` generates `tests/e2e.ts` beside a new config and imports
   `test` from `./e2e.js` in the scaffolded example tests.
 

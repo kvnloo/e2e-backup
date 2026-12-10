@@ -1085,14 +1085,8 @@ export function createTest<
     const passedPath = configSourceOf(config);
     if (passedPath !== undefined && realPath(passedPath) === realPath(active.configPath)) return;
     const loaded = displayPath(active.projectRoot, active.configPath);
-    if (passedPath === undefined) {
-      throw new CollectionError(
-        `a fixture created with createTest(config) does not match ${loaded}; run with the config file it imports, or keep variants in one config`,
-      );
-    }
-    const expected = displayPath(active.projectRoot, passedPath);
     throw new CollectionError(
-      `a fixture created with createTest(config) uses ${expected}, but this run loaded ${loaded}; run with ${expected} or keep variants in one config`,
+      `a fixture created with createTest(config) does not match ${loaded}; run with the config file it imports, or keep variants in one config`,
     );
   };
   return createTestAPI([], checkConfig).extend<{}, {}, Config>();

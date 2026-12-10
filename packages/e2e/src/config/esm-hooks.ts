@@ -73,8 +73,6 @@ const URL_SCHEME = /^[a-z][\d+.a-z-]*:/i;
 const GRAPH_PARAM = 'e2e-graph';
 /** The query parameter a fresh load carries: the key of the load. */
 const FRESH_PARAM = 'e2e';
-/** The query parameter a project file carries when a config it imports was committed after it first evaluated. */
-const CONFIG_PARAM = 'e2e-config';
 /** The project files that import each project file, by path. */
 const importers = new Map<string, Set<string>>();
 /** The registrars and the files that import them, by path; see "Registrars" above. */
@@ -130,10 +128,6 @@ interface LoadedConfigState {
   readonly loading: AsyncLocalStorage<LoadingConfigScope>;
   readonly byFile: Map<string, string>;
   readonly basenames: Set<string>;
-  /** Epoch values written into `CONFIG_PARAM`, so `writtenIn` strips them without setting `key`. */
-  readonly epochs: Set<string>;
-  /** For each `${file}\0${graph}` whose imported config was committed after the file evaluated, the epoch to load it under. */
-  readonly fileEpochs: Map<string, string>;
 }
 
 const MAX_LOADED_CONFIGS = 64;
@@ -142,8 +136,6 @@ const loadedConfigs = loadedConfigsSlot.get(globalThis) ?? {
   loading: new AsyncLocalStorage<LoadingConfigScope>(),
   byFile: new Map<string, string>(),
   basenames: new Set<string>(),
-  epochs: new Set<string>(),
-  fileEpochs: new Map<string, string>(),
 };
 loadedConfigsSlot.set(globalThis, loadedConfigs);
 
@@ -165,75 +157,26 @@ function addRegistrar(file: string): void {
   for (const importer of importers.get(file) ?? []) addRegistrar(importer);
 }
 
-/** Records that `parentFile` imported `childFile`. */
-function recordImporter(parentFile: string, childFile: string): void {
-  let known = importers.get(childFile);
-  if (known === undefined) importers.set(childFile, (known = new Set()));
-  known.add(parentFile);
-}
-
-/**
- * Marks modules that already imported a config file (and modules importing
- * them) to evaluate once more under `epoch`, so a later config load in the
- * same process does not leave them holding a stale config instance while
- * keeping normal runs at one evaluation per process.
- */
-function invalidateConfigImporters(absolutePath: string, realFile: string, graph: string | undefined, epoch: string): void {
-  if (importers.size === 0) return;
-  const graphKey = graph ?? '';
-  const targetBasenames = new Set([path.basename(absolutePath), path.basename(realFile)]);
-  const visited = new Set<string>();
-  const queue: string[] = [];
-  const seed = (file: string): void => {
-    if (!visited.has(file)) {
-      visited.add(file);
-      queue.push(file);
-    }
-  };
-  seed(path.resolve(absolutePath));
-  seed(realFile);
-  for (const knownFile of importers.keys()) {
-    if (targetBasenames.has(path.basename(knownFile)) && realFileOrSame(knownFile) === realFile) {
-      seed(knownFile);
-    }
-  }
-  let invalidated = false;
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    for (const importer of importers.get(current) ?? []) {
-      if (visited.has(importer)) continue;
-      visited.add(importer);
-      loadedConfigs.fileEpochs.set(`${importer}\0${graphKey}`, epoch);
-      invalidated = true;
-      queue.push(importer);
-    }
-  }
-  if (invalidated) loadedConfigs.epochs.add(epoch);
-}
-
 /**
  * The resolution of an import written in a project file, noted as an edge
  * of the import graph and, for a registrar imported from a fresh load,
  * moved into that load.
  */
-function inFreshLoad(parentURL: string | undefined, resolution: Resolution, key: string | undefined, graph: string | null): Resolution {
+function inFreshLoad(parentURL: string | undefined, resolution: Resolution, key: string | undefined): Resolution {
   if (parentURL?.startsWith('file:') !== true || !resolution.url.startsWith('file:')) return resolution;
   const parent = new URL(parentURL);
   const child = new URL(resolution.url);
   if (!isProjectFile(parent) || !isProjectFile(child)) return resolution;
   const [parentFile, childFile] = [fileURLToPath(parent), fileURLToPath(child)];
-  recordImporter(parentFile, childFile);
+  let known = importers.get(childFile);
+  if (known === undefined) importers.set(childFile, (known = new Set()));
+  known.add(parentFile);
   if (registrars.has(childFile)) addRegistrar(parentFile);
   if (key === undefined) return resolution;
   if (!firstLoads.has(childFile)) firstLoads.set(childFile, key);
   // An existing query parameter is user data. Preserve it in the resolved URL.
-  if (registrars.has(childFile)) {
-    if (firstLoads.get(childFile) === key || child.searchParams.has(FRESH_PARAM)) return resolution;
-    return { ...resolution, url: appendQuery(child, FRESH_PARAM, key) };
-  }
-  const epoch = loadedConfigs.fileEpochs.get(`${childFile}\0${graph ?? ''}`);
-  if (epoch === undefined || child.searchParams.has(CONFIG_PARAM) || child.searchParams.has(FRESH_PARAM)) return resolution;
-  return { ...resolution, url: appendQuery(child, CONFIG_PARAM, epoch) };
+  if (!registrars.has(childFile) || firstLoads.get(childFile) === key || child.searchParams.has(FRESH_PARAM)) return resolution;
+  return { ...resolution, url: appendQuery(child, FRESH_PARAM, key) };
 }
 
 /** Adds a loader query parameter without re-encoding any user query or fragment. */
@@ -313,7 +256,6 @@ export function importFreshConfigModule(
       if (oldest === undefined) break;
       loadedConfigs.byFile.delete(oldest);
     }
-    invalidateConfigImporters(absolutePath, realFile, graph, key);
   };
   return { module, commit };
 }
@@ -334,13 +276,8 @@ function reuseLoadedConfig(parentURL: string | undefined, graph: string | null, 
   if (!loadedConfigs.basenames.has(path.basename(childFile))) return resolution;
   const parent = new URL(parentURL);
   if (!isProjectFile(parent) || !isProjectFile(child)) return resolution;
-  const realChildFile = realFileOrSame(childFile);
-  const cachedUrl = loadedConfigs.byFile.get(`${realChildFile}\0${graph ?? ''}`);
-  if (cachedUrl === undefined) return resolution;
-  const parentFile = fileURLToPath(parent);
-  recordImporter(parentFile, childFile);
-  if (realChildFile !== childFile) recordImporter(parentFile, realChildFile);
-  return { ...resolution, url: cachedUrl };
+  const cachedUrl = loadedConfigs.byFile.get(`${realFileOrSame(childFile)}\0${graph ?? ''}`);
+  return cachedUrl === undefined ? resolution : { ...resolution, url: cachedUrl };
 }
 
 /** The first of `candidates` that is a file. */
@@ -506,7 +443,6 @@ function loaderParameter(parameter: string): { readonly name: string; readonly v
   const [name, value] = [...new URLSearchParams(encoded)][0] ?? [];
   if (name === FRESH_PARAM && value !== undefined && keys.has(value)) return { name, value };
   if (name === GRAPH_PARAM && value !== undefined && graphs.has(value)) return { name, value };
-  if (name === CONFIG_PARAM && value !== undefined && loadedConfigs.epochs.has(value)) return { name, value };
   return undefined;
 }
 
@@ -528,27 +464,24 @@ function writtenIn(url: string | undefined): Written | undefined {
   const kept: { readonly separator: '?' | '&'; readonly parameter: string }[] = [];
   let key: string | undefined;
   let graph: string | undefined;
-  let configEpoch = false;
   for (const parameter of url.slice(queryAt + 1, end).split('&')) {
     const exact = loaderParameter(parameter);
     if (exact !== undefined) {
       if (exact.name === FRESH_PARAM) key = exact.value;
-      else if (exact.name === GRAPH_PARAM) graph = exact.value;
-      else configEpoch = true;
+      else graph = exact.value;
       continue;
     }
     const extraQueryAt = parameter.indexOf('?');
     const head = extraQueryAt > 0 ? loaderParameter(parameter.slice(0, extraQueryAt)) : undefined;
     if (head !== undefined) {
       if (head.name === FRESH_PARAM) key = head.value;
-      else if (head.name === GRAPH_PARAM) graph = head.value;
-      else configEpoch = true;
+      else graph = head.value;
       kept.push({ separator: '?', parameter: parameter.slice(extraQueryAt + 1) });
       continue;
     }
     kept.push({ separator: '&', parameter });
   }
-  if (key === undefined && graph === undefined && !configEpoch) return undefined;
+  if (key === undefined && graph === undefined) return undefined;
   const query = kept.map((entry, index) => `${index === 0 ? '?' : entry.separator}${entry.parameter}`).join('');
   return { key, graph, original: `${url.slice(0, queryAt)}${query}${url.slice(end)}` };
 }
@@ -569,7 +502,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   if (requires(context)) return resolution;
   const reused = reuseLoadedConfig(context.parentURL, graph, resolution);
   if (reused !== resolution) return reused;
-  return inFreshLoad(context.parentURL, inGraph(how, graph, resolution), parent?.key ?? atWork.getStore(), graph);
+  return inFreshLoad(context.parentURL, inGraph(how, graph, resolution), parent?.key ?? atWork.getStore());
 };
 
 export const load: LoadHookSync = (url, context, nextLoad) => {
