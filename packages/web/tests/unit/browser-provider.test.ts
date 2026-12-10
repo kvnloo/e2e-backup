@@ -297,6 +297,53 @@ describe('worker scope', () => {
     });
   });
 
+  it('reports a release failure alongside the acquisition failure during rollback', async () => {
+    const cloud = provider({ failSlot: 1, failRelease: true });
+    const notice = vi.fn();
+    await expect(web({ browser: cloud.impl }).prepare!(prepareOptions(2, notice))).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      cause: new Error('no capacity for slot 1'),
+      message: expect.stringMatching(/no capacity for slot 1[\s\S]*stop failed/),
+    });
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining('stop failed'));
+    expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
+  });
+
+  it('reports the rollback timeout when a release ignores its signal', async () => {
+    const cloud = provider({ failSlot: 1 });
+    const release = vi.fn<BrowserProvider['release']>(() => new Promise(() => undefined));
+    const notice = vi.fn();
+    vi.useFakeTimers();
+    try {
+      const engine = web({ browser: { ...cloud.impl, release } });
+      const failure = expect(engine.prepare!(prepareOptions(2, notice))).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        cause: new Error('no capacity for slot 1'),
+        message: expect.stringMatching(/no capacity for slot 1[\s\S]*timed out/),
+      });
+      await vi.advanceTimersByTimeAsync(29_999);
+      const [lease, context] = release.mock.calls[0]!;
+      expect(lease.id).toBe('lease-0');
+      expect(context.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await failure;
+      expect(context.signal.aborted).toBe(true);
+      expect(notice).toHaveBeenCalledWith(expect.stringContaining('timed out'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still sweeps when a prepared browser release outlasts the dispose signal', async () => {
+    const cloud = provider({ sweep: 'open' });
+    const { result } = await prepared({ ...cloud.impl, release: () => new Promise(() => undefined) }, 1);
+    const abort = new AbortController();
+    const disposing = result.dispose!({ signal: abort.signal });
+    abort.abort();
+    await expect(disposing).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(cloud.swept).toHaveLength(1);
+  });
+
   it('reports a release failure once every lease was tried', async () => {
     const cloud = provider({ failRelease: true });
     const { result } = await prepared(cloud.impl, 2);

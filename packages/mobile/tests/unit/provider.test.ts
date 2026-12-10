@@ -476,6 +476,58 @@ describe('device provider', () => {
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
   });
 
+  it('reports a release failure alongside the acquisition failure during rollback', async () => {
+    const cloud = provider({ failRelease: true });
+    const missing = new ConfigurationError('INVALID_CONFIG', 'token missing');
+    const device: DeviceProvider = {
+      ...cloud.impl,
+      acquire: (request) => request.slot === 1 ? Promise.reject(missing) : cloud.impl.acquire(request),
+    };
+    const log = vi.fn();
+    await expect(prepare(harness({ device }), 2, log)).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      cause: missing,
+      message: expect.stringMatching(/token missing[\s\S]*stop failed/),
+    });
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('stop failed'));
+    expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
+  });
+
+  it('reports the rollback timeout when a release ignores its signal', async () => {
+    const cloud = provider({ failSlot: 1 });
+    const releaseLease = vi.fn<DeviceProvider['release']>(() => new Promise(() => undefined));
+    const log = vi.fn();
+    const h = harness({ device: { ...cloud.impl, release: releaseLease } });
+    vi.useFakeTimers();
+    try {
+      const failure = expect(prepare(h, 2, log)).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        cause: new Error('no capacity for slot 1'),
+        message: expect.stringMatching(/no capacity for slot 1[\s\S]*timed out/),
+      });
+      await vi.advanceTimersByTimeAsync(29_999);
+      const [lease, context] = releaseLease.mock.calls[0]!;
+      expect(lease.id).toBe('lease-0');
+      expect(context.signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await failure;
+      expect(context.signal.aborted).toBe(true);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('timed out'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops waiting when a prepared device release outlasts the dispose signal', async () => {
+    const cloud = provider();
+    const h = harness({ device: { ...cloud.impl, release: () => new Promise(() => undefined) } });
+    const prepared = await prepare(h, 1);
+    const abort = new AbortController();
+    const disposing = prepared.dispose!({ signal: abort.signal });
+    abort.abort();
+    await expect(disposing).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
+
   it('releases every lease when a warm-up fails after leasing', async () => {
     const cloud = provider();
     const h = harness({ device: cloud.impl });
