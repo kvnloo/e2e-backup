@@ -1,5 +1,13 @@
 # @e2e-dev/e2b
 
+## 0.0.6
+
+### Patch Changes
+
+- [#2874](https://github.com/e2e-inc/e2e/pull/2874) [`6d99053`](https://github.com/e2e-inc/e2e/commit/6d99053db924334206efd76ff72d10f479944faf) Thanks [@kdy1](https://github.com/kdy1)! - Bump agent-device, `@agent-device/revyl`, and `@agent-device/testmu` to 0.21.48. `@e2e-dev/e2b`, `@e2e-dev/limrun`, `@e2e-dev/revyl`, and `@e2e-dev/testmu` match their agent-device to the engine's, so they now need `@e2e-dev/mobile` 0.14.0 or newer, the first release that runs 0.21.48.
+  
+  On an iOS simulator, agent-device now sends taps and field clears as touchscreen and keyboard events inside the simulator, with no XCTest fallback. A simulator that has lost those input services fails the step with `UNSUPPORTED_CAPABILITY` and a hint to restart the simulator.
+
 ## 0.0.5
 
 ### Patch Changes

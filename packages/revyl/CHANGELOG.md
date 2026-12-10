@@ -1,5 +1,15 @@
 # @e2e-dev/revyl
 
+## 0.0.5
+
+### Patch Changes
+
+- [#2874](https://github.com/e2e-inc/e2e/pull/2874) [`6d99053`](https://github.com/e2e-inc/e2e/commit/6d99053db924334206efd76ff72d10f479944faf) Thanks [@kdy1](https://github.com/kdy1)! - Bump agent-device, `@agent-device/revyl`, and `@agent-device/testmu` to 0.21.48. `@e2e-dev/e2b`, `@e2e-dev/limrun`, `@e2e-dev/revyl`, and `@e2e-dev/testmu` match their agent-device to the engine's, so they now need `@e2e-dev/mobile` 0.14.0 or newer, the first release that runs 0.21.48.
+  
+  On an iOS simulator, agent-device now sends taps and field clears as touchscreen and keyboard events inside the simulator, with no XCTest fallback. A simulator that has lost those input services fails the step with `UNSUPPORTED_CAPABILITY` and a hint to restart the simulator.
+
+- [#2716](https://github.com/e2e-inc/e2e/pull/2716) [`67b2cd8`](https://github.com/e2e-inc/e2e/commit/67b2cd8a9bdf6361c63bae078f7558927e18114d) Thanks [@okwasniewski](https://github.com/okwasniewski)! - A Revyl `apiUrl` with a long run of slashes no longer stalls the client while its trailing slashes are stripped.
+
 ## 0.0.4
 
 ### Patch Changes

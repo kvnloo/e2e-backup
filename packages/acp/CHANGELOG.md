@@ -1,5 +1,38 @@
 # @e2e-dev/acp
 
+## 0.1.6
+
+### Patch Changes
+
+- [#2774](https://github.com/e2e-inc/e2e/pull/2774) [`3a16ad1`](https://github.com/e2e-inc/e2e/commit/3a16ad159a1913ead6228aa59665f641eb8ac7fd) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `agent.act(..., { tools })` works with `claudeCode()`, `codex()`, `devin()`, `antigravity()`, and `acp()`. A step that passes a tool the agent's session does not list starts a fresh session.
+  
+  The tools an ACP agent lists mask registered secrets in the `description`, `title` and `$comment` texts of their input schemas and in their validation errors, as the built-in agent does. A tool with its own `toModelOutput` sends what that returns, as the built-in agent's model reads it. A tool whose input schema is not an object, or whose name an MCP server cannot list (such as `toString`), fails before its session starts.
+  
+  `@e2e-dev/acp` needs `e2e` 0.26.0 or later, the first release with the project tools it lists. Passing tools to one `agent.act` call needs `e2e` 0.27.0.
+
+- [#2816](https://github.com/e2e-inc/e2e/pull/2816) [`b5572fe`](https://github.com/e2e-inc/e2e/commit/b5572fec7337cb7caa5218f7a4bba6c9ed1c867e) Thanks [@e2e-oss-bot](https://github.com/e2e-oss-bot)! - Bump `@agentclientprotocol/sdk` to 2.13.2 and `@modelcontextprotocol/server` to 2.5.0.
+
+- [#2717](https://github.com/e2e-inc/e2e/pull/2717) [`19e34f3`](https://github.com/e2e-inc/e2e/commit/19e34f3141d1d7f8ceba0ea46c8a2f961d8a333a) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `claudeCode()` and `codex()` find their adapter under Yarn Plug'n'Play. A config that used either stopped with `INVALID_CONFIG`, saying the adapter was not installed.
+
+- [#2659](https://github.com/e2e-inc/e2e/pull/2659) [`5719680`](https://github.com/e2e-inc/e2e/commit/571968038c43ec83f5ae6bbfff29fff544569d3e) Thanks [@satya164](https://github.com/satya164)! - Cached `agent.act` steps now run read-only project tools again during replay instead of skipping them, including tools passed to one `agent.act` call. Replay continues only when each tool returns the same result as before. When a tool returns different data, throws, or returns output that can't be cached, replay hands the rest of the step to the agent, or fails with `REPLAY_MISSING` under `--strict-cache`. Recordings made before this release keep skipping read-only tools until you delete them (`npx e2e cache clear`, or the entry's file) and record the step again. [Cached runs](https://e2e.com/docs/tools#cached-runs)
+  
+  Also in this change:
+  
+  - When replay hands off, the agent receives each replayed read-only tool's trimmed non-secret JSON output, and custom executors receive it in `ctx.replayedPrefix.replayedActions`. A tool call whose input or output holds a secret stops replay there.
+  - In `read-write` mode, e2e updates the cache entry after a changed tool output once the run passes and confirms the step.
+  - Recording now stops at the first gap and stores nothing after it. Older entries with actions after a gap update on their next confirmed `read-write` run.
+  - When replay can't confirm whether the first recorded action took effect, it now hands off to the agent with a warning instead of counting as a cache miss. The ACP executor now tells its coding agent when replay stopped before any recorded action completed.
+  - Custom executors, including ACP's `claudeCode()` and `codex()`, now replay read-only tools passed to `agent.act(..., { tools })` when offered through `createProjectTools(ctx, ctx.step.tools ?? {})`. Tools an executor brings itself end the recording as a gap at their first call.
+  - e2e now redacts numbers in tool results that match a configured secret, such as `{ code: 482910 }` when `"482910"` is a secret, before sending them to the model or to an ACP coding agent. Tools with `toModelOutput` still receive the original numbers, and e2e redacts their output afterward.
+
+- [#2737](https://github.com/e2e-inc/e2e/pull/2737) [`3d247e8`](https://github.com/e2e-inc/e2e/commit/3d247e843deb23803e2f43c6058809a8b769e8ef) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Run e2e agent steps through Devin CLI with `devin({ model: 'swe' })` or Antigravity CLI with `antigravity()`. For Devin, run `devin auth login` or set `WINDSURF_API_KEY`. For Antigravity, run `agy acp --login`.
+  
+  The ACP executor falls back to stdio MCP when the agent does not advertise HTTP support. Tool approval requires an MCP tool identity scoped to the current session. e2e redacts `WINDSURF_API_KEY` and `GEMINI_API_KEY` from its output.
+
+- [#2699](https://github.com/e2e-inc/e2e/pull/2699) [`eefee68`](https://github.com/e2e-inc/e2e/commit/eefee6829b964e9fe0dce7205093fafb02d0b9b8) Thanks [@michal-e2e](https://github.com/michal-e2e)! - A registered secret value in a tool's description, or in a `description`, `title` or `$comment` of its input schema, is now masked as `<secret:name>` in what the built-in agent and executors built on `createToolLoopExecutor` send to the model. The ACP executor masks a tool's own description in the list it gives its coding agent. The same texts in an `agent.extract` schema are masked too, for the built-in model and for a custom executor's `answer`. The rest of a tool's definition (its name, field names, allowed and default values, examples, provider options) is still sent as written. An input schema nested too deep to mask now fails the step with `POLICY_DENIED`, naming the tool, before the request. [Where redaction stops](https://e2e.com/docs/reference/security#where-redaction-stops)
+
+- [#2636](https://github.com/e2e-inc/e2e/pull/2636) [`02191ce`](https://github.com/e2e-inc/e2e/commit/02191ce4dce82e0d5ad72201fb5321a1a5e9897b) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - The `open_session`, `call`, and `close_session` tools of `e2e mcp`, and the step tools `@e2e-dev/acp` serves to a coding agent, now carry `openWorldHint: true`, since they reach the app or run project code that can. `tools` and `complete_step` keep `false`.
+
 ## 0.1.5
 
 ### Patch Changes
