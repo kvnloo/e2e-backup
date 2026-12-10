@@ -17,6 +17,7 @@ import type { MobileKeyboard } from './fixtures.ts';
 import { mobileDoctor } from './doctor.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
 import { DevicePool } from './pool.ts';
+import type { StateCommandRunner } from './state/index.ts';
 import { surfaceSettings } from './surface.ts';
 import { startWorker, type MobileRuntime } from './worker.ts';
 
@@ -101,9 +102,20 @@ export function mobile<Platform extends MobilePlatform>(options: MobileOptions<P
 }
 
 /** The runtime one engine's workers share; `INVALID_CONFIG` for options `mobile()` does not take. */
-export function mobileRuntime<Platform extends MobilePlatform>(options: MobileOptions<Platform>, createClient: ClientFactory): MobileRuntime<Platform> {
+export function mobileRuntime<Platform extends MobilePlatform>(
+  options: MobileOptions<Platform>,
+  createClient: ClientFactory,
+  stateRunner?: StateCommandRunner,
+): MobileRuntime<Platform> {
   const settings = surfaceSettings(options);
-  return { options, createClient, pool: new DevicePool(options, createClient), settings, open: new Set() };
+  return {
+    options,
+    createClient,
+    pool: new DevicePool(options, createClient),
+    settings,
+    open: new Set(),
+    ...(stateRunner === undefined ? {} : { stateRunner }),
+  };
 }
 
 /** The runtime behind a handle this package created; undefined for any other engine. */

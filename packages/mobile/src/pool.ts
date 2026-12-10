@@ -413,12 +413,18 @@ export class DevicePool {
     return this.source instanceof LeasedDevices ? this.source.stateProvider : undefined;
   }
 
+  /** Whether the pool drives local simulators/emulators rather than hosted `DeviceProvider` leases. */
+  private get isLocal(): boolean {
+    return !(this.source instanceof LeasedDevices);
+  }
+
   /**
-   * Whether the pool can capture and restore app session state: true when
-   * configured with a `DeviceProvider` that implements `state`.
+   * Whether the pool can capture and restore app session state: local
+   * simulators and emulators use the built-in local backend, and a
+   * `DeviceProvider` opts in by implementing `state`.
    */
   get supportsState(): boolean {
-    return this.stateProvider !== undefined;
+    return this.isLocal || this.stateProvider !== undefined;
   }
 
   /**
@@ -796,7 +802,7 @@ function sessionOwner(session: string, prefix: string): SessionOwner | undefined
 }
 
 /** Whether a client without a connection of its own reaches this machine's daemon: agent-device takes a remote one from `AGENT_DEVICE_DAEMON_BASE_URL`. */
-function ambientDaemonIsLocal(): boolean {
+export function ambientDaemonIsLocal(): boolean {
   return (process.env['AGENT_DEVICE_DAEMON_BASE_URL'] ?? '').trim() === '';
 }
 

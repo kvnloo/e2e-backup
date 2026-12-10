@@ -17,10 +17,11 @@ describe('manifest', () => {
     const handle = await h.open();
     expect(Object.keys(handle).toSorted()).toEqual([
       'actions', 'artifacts', 'back', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'measureViewportIntersection',
-      'navigate', 'observe', 'perform', 'performAt', 'pointerActions', 'reset', 'restart',
+      'navigate', 'observe', 'perform', 'performAt', 'pointerActions', 'reset', 'restart', 'storage',
     ]);
     expect(Object.keys(handle.keyboard!).toSorted()).toEqual(['dismiss', 'press', 'type']);
     expect(Object.keys(handle.artifacts!).toSorted()).toEqual(['screenshot', 'startVideo', 'stopVideo']);
+    expect(Object.keys(handle.storage!).toSorted()).toEqual(['get', 'set']);
     // No select verb: the touch surface has no option lists to pick from.
     expect(handle.actions!.kinds).toEqual(['tap', 'doubleTap', 'multiTap', 'longPress', 'fill', 'clear', 'press', 'check', 'uncheck', 'focus', 'hover', 'dragTo', 'swipe', 'scrollTo']);
     expect(handle.pointerActions).toEqual({ kinds: ['tap', 'doubleTap', 'longPress', 'swipeTo'] });

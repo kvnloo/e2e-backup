@@ -247,8 +247,12 @@ Its type, `SessionContext`, has no `agent`, `create()`, or `close()`:
 
 #### `saveState`
 
-Captures the session's cookies and storage in memory. An engine with no
-state to capture, such as `mobile()`, throws `UNSUPPORTED_CAPABILITY`.
+Captures the session's persisted state in memory (cookies and storage in
+browsers, app data on local iOS simulators and Android emulators/devices,
+the keychain on iOS simulators, or custom state from `DeviceProvider`s
+implementing `state`). An engine with no state to capture,
+such as `desktop()` or `mobile()` with a `DeviceProvider` that does not
+implement `state`, throws `UNSUPPORTED_CAPABILITY`.
 
 ```ts
 const state = await session.saveState();
