@@ -41,7 +41,7 @@ describe('prepare', () => {
     ]);
     expect(h.fake.calls[2]!.args).toEqual({ platform: 'ios', udid: 'U-17' });
     expect(h.fake.calls[3]!.args).toEqual({ action: 'ios-runner', platform: 'ios', udid: 'U-17' });
-    expect(h.fake.calls[4]!.args).toEqual({ app: 'Settings', platform: 'ios', udid: 'U-17' });
+    expect(h.fake.calls[4]!.args).toEqual({ app: 'Settings', platform: 'ios', udid: 'U-17', snapshot: false });
     // One line of step times per slot, after its `booting` line.
     expect(lines).toEqual([
       'booting U-17 (1 of 2)',
@@ -122,7 +122,7 @@ describe('prepare', () => {
   it('warms each device with a plain open and no launch arguments, which the worker\'s first fresh launch carries', async () => {
     const h = harness({ device: 'iPhone 16e', launchArguments: ['-e2e', 'YES'], permissions: { camera: 'grant' } });
     const { workers } = await h.prepare();
-    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios', device: 'iPhone 16e' });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', device: 'iPhone 16e' });
     expect(workers?.[0]?.binding).toEqual({ device: 'iPhone 16e', session: `e2e-${OWNER}-run_1-${IOS_TARGET}-0` });
 
     // The worker's first fresh launch presets the permissions on the app by name, with no open first.
@@ -132,7 +132,7 @@ describe('prepare', () => {
     await h.handle.restart!(operation());
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['settings.update', { setting: 'permission', permission: 'camera', state: 'grant', platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
-      ['apps.open', { app: 'Settings', platform: 'ios', device: 'iPhone 16e', relaunch: true, launchArgs: ['-e2e', 'YES'] }],
+      ['apps.open', { snapshot: false, app: 'Settings', platform: 'ios', device: 'iPhone 16e', relaunch: true, launchArgs: ['-e2e', 'YES'] }],
     ]);
   });
 

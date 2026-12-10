@@ -124,7 +124,7 @@ describe('device provider', () => {
     ]);
     expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`, `e2e-${OWNER}-run_1-${IOS_TARGET}-1`]);
     expect(h.fake.methods()).toEqual(['devices.boot', 'command.prepare', 'apps.open', 'devices.boot', 'command.prepare', 'apps.open']);
-    expect(h.fake.calls[2]!.args).toEqual({ app: 'Settings', platform: 'ios', device: 'sim-0' });
+    expect(h.fake.calls[2]!.args).toEqual({ app: 'Settings', platform: 'ios', device: 'sim-0', snapshot: false });
     // Each worker's data is the lease it rides, under a session named after the lease; it survives a trip to a worker process.
     expect(prepared.workers).toEqual([0, 1].map((slot) => ({
       binding: { leaseId: `lease-${slot}`, device: `sim-${slot}`, daemon: { baseUrl: `https://${slot}.example`, authToken: `token-${slot}` }, session: `e2e-${OWNER}-run_1-${IOS_TARGET}-${slot}` },
@@ -228,7 +228,7 @@ describe('device provider', () => {
     expect(runner.fake.calls).toEqual([
       { method: 'devices.boot', args: { platform: 'ios', device: 'sim-0' } },
       { method: 'command.prepare', args: { action: 'ios-runner', platform: 'ios', device: 'sim-0' } },
-      { method: 'apps.open', args: { app: 'Settings', platform: 'ios', device: 'sim-0' } },
+      { method: 'apps.open', args: { snapshot: false, app: 'Settings', platform: 'ios', device: 'sim-0' } },
       { method: 'sessions.close', args: undefined },
     ]);
     expect(cloud.acquired.map((request) => request.slot)).toEqual([0]);
@@ -286,7 +286,7 @@ describe('device provider', () => {
     const prepared = await prepare(h, 1);
     // Installed by the provider: warm-up opens it right away.
     expect(h.fake.methods()).toEqual(['devices.boot', 'command.prepare', 'apps.open']);
-    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'com.example.app', platform: 'ios', device: 'sim-0' });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.example.app', platform: 'ios', device: 'sim-0' });
     await h.start({ worker: workerData(prepared, 0) });
     expect(h.fake.methods().filter((method) => method === 'apps.install')).toEqual([]);
     await h.open();

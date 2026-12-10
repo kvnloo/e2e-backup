@@ -25,7 +25,7 @@ describe('lifecycle', () => {
     expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`]);
     expect(h.fake.methods()).toEqual(['devices.boot', 'apps.open']);
     expect(h.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', pick: 'newest' });
-    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios', relaunch: true });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
 
     await h.handle.dispose(cleanup());
     await h.handle.dispose(cleanup());
@@ -79,7 +79,7 @@ describe('lifecycle', () => {
     expect(second.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', device: 'iPhone 17 Pro' });
     await second.open();
     await second.handle.restart!(operation());
-    expect(second.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios', device: 'iPhone 17 Pro', relaunch: true });
+    expect(second.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', device: 'iPhone 17 Pro', relaunch: true });
   });
 
   it('names a second context\'s session after the worker\'s own process, so a run reclaims it when the worker dies', async () => {
@@ -397,7 +397,7 @@ describe('lifecycle', () => {
     expect(h.fake.lastArgs('apps.install')).toEqual({ platform: 'ios', appPath: '/project/build/App.app' });
     // From here on the installed bundle is the pinned app: app.open() launches it, reset clears it.
     await h.handle.restart!(operation());
-    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'com.example.app', platform: 'ios', relaunch: true });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.example.app', platform: 'ios', relaunch: true });
     await h.handle.reset!(operation());
     expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'ios', setting: 'clear-app-state', state: 'clear', app: 'com.example.app' });
     expect(h.fake.methods().filter((m) => m === 'apps.install')).toHaveLength(1);
@@ -478,7 +478,7 @@ describe('lifecycle', () => {
     await h.open();
     expect(await h.surface.installApp(undefined, {}, signal)).toEqual({ app: 'dev.example.app', bundleId: 'dev.example.app' });
     await h.handle.restart!(operation());
-    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'dev.example.app', platform: 'android', relaunch: true });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'dev.example.app', platform: 'android', relaunch: true });
 
     // agent-device 0.21.18 echoes the path as `app` when it cannot read the
     // package; that path is not something `open` can launch.
@@ -514,7 +514,7 @@ describe('lifecycle', () => {
       app: 'com.example.app',
       appPath: '/builds/app.apk',
     });
-    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'com.example.app', platform: 'android', device: 'Pixel 8', relaunch: true });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.example.app', platform: 'android', device: 'Pixel 8', relaunch: true });
   });
 
   it('refuses installApp() without a build, and reports a build that does not install as the install step', async () => {

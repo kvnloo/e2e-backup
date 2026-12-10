@@ -153,7 +153,7 @@ function isHeld(binding: SlotBinding, held: ReadonlySet<string>): boolean {
 }
 
 /** Whether a binding drives a device on this machine's own daemon, rather than a provider's lease. */
-function isLocal(binding: SlotBinding): boolean {
+export function isLocal(binding: SlotBinding): boolean {
   return binding.daemon === undefined && binding.client === undefined && binding.leaseId === undefined;
 }
 
@@ -363,6 +363,11 @@ export class DevicePool {
       return this.reclaimDeadSessions(devices);
     };
     this.source = this.sourceFor(options.device);
+  }
+
+  /** Whether the pool drives devices on this machine's own daemon, rather than a provider's leases. */
+  get drivesLocalDevices(): boolean {
+    return isLocalSource(this.source);
   }
 
   /** The source the `device` option names: a configured pool, the booted devices, or a provider's leases. */
@@ -681,7 +686,7 @@ export class DevicePool {
         return;
       }
       try {
-        await timed(took, `open ${app}`, () => runCommand(`open ${app}`, () => client.apps.open({ app, ...where }), info.signal, at));
+        await timed(took, `open ${app}`, () => runCommand(`open ${app}`, () => client.apps.open({ app, ...where, snapshot: false }), info.signal, at));
       } catch (cause) {
         if (info.signal.aborted || isRunnerFailure(cause) || (movable && deviceHolder(cause) !== undefined)) throw cause;
         info.log(`${label}: ${app} did not open (${message(cause)}); the first attempt opens it`);
@@ -779,7 +784,7 @@ function sessionOwner(session: string, prefix: string): SessionOwner | undefined
 }
 
 /** Whether a client without a connection of its own reaches this machine's daemon: agent-device takes a remote one from `AGENT_DEVICE_DAEMON_BASE_URL`. */
-function ambientDaemonIsLocal(): boolean {
+export function ambientDaemonIsLocal(): boolean {
   return (process.env['AGENT_DEVICE_DAEMON_BASE_URL'] ?? '').trim() === '';
 }
 

@@ -137,7 +137,7 @@ describe('context apps and settings', () => {
       ['settings.update', { platform: 'ios', setting: 'faceid', state: 'match' }],
       ['settings.update', { platform: 'ios', setting: 'fingerprint', state: 'nonmatch' }],
       ['settings.update', { platform: 'ios', setting: 'touchid', state: 'enroll' }],
-      ['apps.open', { app: 'Reminders', platform: 'ios', relaunch: true }],
+      ['apps.open', { snapshot: false, app: 'Reminders', platform: 'ios', relaunch: true }],
       // The close names the app the session observed, so agent-device terminates it before the session ends.
       ['apps.close', { platform: 'ios', app: 'com.apple.Preferences' }],
       ['command.appState', {}],
@@ -166,7 +166,7 @@ describe('context apps and settings', () => {
     await device.setPermission('camera', 'grant');
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['settings.update', { setting: 'permission', permission: 'microphone', state: 'reset', platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
-      ['apps.open', { app: 'com.other', platform: 'ios', device: 'iPhone 16e', relaunch: true }],
+      ['apps.open', { snapshot: false, app: 'com.other', platform: 'ios', device: 'iPhone 16e', relaunch: true }],
       ['apps.close', { platform: 'ios', device: 'iPhone 16e', app: 'com.apple.Preferences' }],
       ['settings.update', { setting: 'permission', permission: 'camera', state: 'grant', platform: 'ios', device: 'iPhone 16e', app: 'Settings' }],
     ]);
@@ -192,13 +192,13 @@ describe('context apps and settings', () => {
     const selection = { platform: 'ios', udid };
     expect(h.fake.calls.map((call) => [call.method, call.args])).toEqual([
       ['devices.boot', selection],
-      ['apps.open', { ...selection, app: 'Settings', relaunch: true }],
+      ['apps.open', { snapshot: false, ...selection, app: 'Settings', relaunch: true }],
       ['apps.close', { ...selection, app: 'com.apple.Preferences' }],
       ['settings.update', { ...selection, setting: 'reset-keychain', state: 'clear' }],
       ['settings.update', { ...selection, setting: 'appearance', state: 'dark' }],
       ['recording.record', expect.objectContaining({ ...selection, action: 'start' })],
       ['settings.update', { ...selection, setting: 'clear-app-state', state: 'clear', app: 'Settings' }],
-      ['apps.open', { ...selection, app: 'Settings', relaunch: true }],
+      ['apps.open', { snapshot: false, ...selection, app: 'Settings', relaunch: true }],
       ['command.appState', {}],
       ['capture.snapshot', { interactiveOnly: false }],
       ['sessions.close', undefined],
@@ -269,8 +269,8 @@ describe('context apps and settings', () => {
     await device.openLink('e2e-benchmark://orders/42?token=abc');
     await device.openLink('https://example.com/verify', { app: 'com.apple.mobilesafari' });
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
-      ['apps.open', { platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/42?token=abc' }],
-      ['apps.open', { platform: 'ios', app: 'com.apple.mobilesafari', url: 'https://example.com/verify' }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/42?token=abc' }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'com.apple.mobilesafari', url: 'https://example.com/verify' }],
     ]);
     expect((await h.handle.observe!({}, operation())).location).toBe('dev.e2e.benchmark / General');
   });
@@ -284,9 +284,9 @@ describe('context apps and settings', () => {
     await h.handle.navigate!({ url: ' e2e-benchmark://orders/7 ' }, operation());
     await h.handle.navigate!({ url: 'https://example.com/verify' }, operation());
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
-      ['apps.open', { platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/42' }],
-      ['apps.open', { platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/7' }],
-      ['apps.open', { platform: 'ios', app: 'Settings', url: 'https://example.com/verify' }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/42' }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/7' }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'Settings', url: 'https://example.com/verify' }],
     ]);
     for (const denied of ['javascript:alert(1)', 'tel:+15555550100', 'otherapp://pay']) {
       await expect(h.handle.navigate!({ url: denied }, operation()), denied).rejects.toMatchObject({ code: 'POLICY_DENIED' });
@@ -302,7 +302,7 @@ describe('context apps and settings', () => {
     await expect(h.handle.navigate!({ url: 'e2e-benchmark://orders/42' }, operation())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     expect(h.fake.calls.length).toBe(before);
     await h.handle.navigate!({ url: 'https://example.com/verify' }, operation());
-    expect(h.fake.lastArgs('apps.open')).toEqual({ platform: 'ios', app: 'Settings', url: 'https://example.com/verify' });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, platform: 'ios', app: 'Settings', url: 'https://example.com/verify' });
   });
 
   it('lets Android route a link without an app, and needs one on iOS, where an unbound open leaves no session', async () => {
@@ -311,7 +311,7 @@ describe('context apps and settings', () => {
     android.fake.respond('capture.snapshot', () => ({ nodes: SETTINGS_NODES }));
     android.fake.respond('apps.open', () => ({ session: 's', appName: 'myapp://orders/42', identifiers: {} }));
     await deviceFor(android).openLink('myapp://orders/42');
-    expect(android.fake.lastArgs('apps.open')).toEqual({ platform: 'android', app: 'myapp://orders/42' });
+    expect(android.fake.lastArgs('apps.open')).toEqual({ snapshot: false, platform: 'android', app: 'myapp://orders/42' });
     expect((await android.handle.observe!({}, operation())).location).toBe('General');
     android.fake.respond('apps.open', () => ({ session: 's', appName: 'https://example.com', appBundleId: 'com.android.chrome', identifiers: {} }));
     await deviceFor(android).openLink('https://example.com');
@@ -343,7 +343,7 @@ describe('context apps and settings', () => {
     expect(h.fake.calls.length).toBe(before);
     await device.openApp('com.apple.mobilesafari');
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
-      ['apps.open', { app: 'com.apple.mobilesafari', platform: 'ios' }],
+      ['apps.open', { snapshot: false, app: 'com.apple.mobilesafari', platform: 'ios' }],
     ]);
   });
 
@@ -409,7 +409,7 @@ describe('context apps and settings', () => {
       state: 'clear',
       app: 'com.example.app',
     });
-    expect(h.fake.lastArgs('apps.open')).toEqual({ ...selection, app: 'com.example.app', relaunch: true });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, ...selection, app: 'com.example.app', relaunch: true });
   });
 
   it('presets the configured permissions and passes the launch arguments on every fresh launch of the pinned app, and on no other open', async () => {
@@ -426,7 +426,7 @@ describe('context apps and settings', () => {
     await device.openApp('com.other', { relaunch: true });
     await device.closeApp();
     await h.handle.restart!(operation());
-    const open = (extra: Record<string, unknown>): [string, unknown] => ['apps.open', { platform: 'ios', ...extra }];
+    const open = (extra: Record<string, unknown>): [string, unknown] => ['apps.open', { snapshot: false, platform: 'ios', ...extra }];
     const permission = (name: string, state: string): [string, unknown] => [
       'settings.update',
       { setting: 'permission', permission: name, state, platform: 'ios', app: 'com.example.app' },
@@ -468,7 +468,7 @@ describe('context apps and settings', () => {
       await device.openApp('com.other', { relaunch: true, permissions: 'all' });
       // agent-device expands `all` itself: the app's declared permissions on Android, each privacy service on iOS.
       const all = (app: string): [string, unknown][] => [['settings.update', { setting: 'permission', permission: 'all', state: 'grant', platform, app }]];
-      const fresh: [string, unknown] = ['apps.open', { platform, app: 'com.example.app', relaunch: true }];
+      const fresh: [string, unknown] = ['apps.open', { snapshot: false, platform, app: 'com.example.app', relaunch: true }];
       expect(h.fake.calls.slice(before).map((call) => [call.method, call.args]), platform).toEqual([
         ...all('com.example.app'),
         fresh,
@@ -476,7 +476,7 @@ describe('context apps and settings', () => {
         ...all('com.example.app'),
         fresh,
         ...all('com.other'),
-        ['apps.open', { platform, app: 'com.other', relaunch: true }],
+        ['apps.open', { snapshot: false, platform, app: 'com.other', relaunch: true }],
       ]);
     }
   });
@@ -487,7 +487,7 @@ describe('context apps and settings', () => {
     await openHandle(ios);
     await ios.handle.restart!(operation());
 
-    expect(ios.fake.lastArgs('apps.open')).toEqual({
+    expect(ios.fake.lastArgs('apps.open')).toEqual({ snapshot: false,
       platform: 'ios',
       app: 'com.example.app',
       relaunch: true,
@@ -498,7 +498,7 @@ describe('context apps and settings', () => {
 
     await openHandle(android);
     await android.handle.restart!(operation());
-    expect(android.fake.lastArgs('apps.open')).toEqual({
+    expect(android.fake.lastArgs('apps.open')).toEqual({ snapshot: false,
       platform: 'android',
       app: ANDROID_APP_PACKAGE,
       relaunch: true,
@@ -508,7 +508,7 @@ describe('context apps and settings', () => {
     const empty = harness({ bundleId: 'com.example.app', launchArguments: {} });
     await openHandle(empty);
     await empty.handle.restart!(operation());
-    expect(empty.fake.lastArgs('apps.open')).toEqual({ platform: 'ios', app: 'com.example.app', relaunch: true });
+    expect(empty.fake.lastArgs('apps.open')).toEqual({ snapshot: false, platform: 'ios', app: 'com.example.app', relaunch: true });
   });
 
   it('launches any app with its own arguments, a list or an object spelled for the platform, and permissions set on that app by name', async () => {
@@ -523,11 +523,11 @@ describe('context apps and settings', () => {
     await device.openApp('com.other', { permissions: {} });
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['settings.update', { setting: 'permission', permission: 'photos', state: 'reset', platform: 'ios', app: 'com.other' }],
-      ['apps.open', { platform: 'ios', app: 'com.other', relaunch: true, launchArgs: ['--reset-onboarding'] }],
-      ['apps.open', { platform: 'ios', app: 'com.other', relaunch: true, launchArgs: ['-AppleLocale', 'fr_FR', '-resetOnboarding', 'YES'] }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true, launchArgs: ['--reset-onboarding'] }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other', relaunch: true, launchArgs: ['-AppleLocale', 'fr_FR', '-resetOnboarding', 'YES'] }],
       ['settings.update', { setting: 'permission', permission: 'photos', state: 'reset', platform: 'ios', app: 'com.other' }],
-      ['apps.open', { platform: 'ios', app: 'com.other' }],
-      ['apps.open', { platform: 'ios', app: 'com.other' }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other' }],
+      ['apps.open', { snapshot: false, platform: 'ios', app: 'com.other' }],
     ]);
   });
 

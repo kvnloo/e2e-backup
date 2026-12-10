@@ -18,7 +18,7 @@
   ],
   "license": "Apache-2.0",
   "contributors": [
-    "Oskar Kwa\u015bniewski <oskar@e2e.com>",
+    "Oskar Kwaśniewski <oskar@e2e.com>",
     "Szymon Rybczak <szymon@e2e.com>"
   ],
   "repository": {
@@ -68,7 +68,7 @@
   },
   "dependencies": {
     "@swc/anyfiles-image": "0.2.5",
-    "agent-device": "0.21.48",
+    "agent-device": "0.22.0-nightly-0-22.20261210.423",
     "zod": "4.6.7"
   },
   "peerDependencies": {
@@ -85,6 +85,7 @@
     }
   },
   "devDependencies": {
+    "@agent-device/browserstack": "0.22.0-nightly-0-22.20261210.423",
     "@e2e-dev/core": "workspace:*",
     "@types/node": "26.6.11",
     "ai": "7.1.1",

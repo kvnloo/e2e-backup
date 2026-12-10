@@ -8,7 +8,7 @@ import path from 'node:path';
 import { createAgentDeviceClient, isAgentDeviceError } from 'agent-device';
 import { afterAll, expect, it, vi } from 'vitest';
 import { assertSessionsEnded, ProviderReleaseWarningError, releaseLease, stopDriver } from '../../src/lease/daemon.ts';
-import { agentDeviceLeases } from '../../src/lease/index.ts';
+import { agentDeviceLeases, agentDevicePlugin } from '../../src/lease/index.ts';
 
 vi.mock('agent-device', async (original) => {
   const actual = await original<typeof import('agent-device')>();
@@ -191,6 +191,7 @@ async function withRealMockLease(
         env: {},
         selectors: { device: 'Pixel 9', providerOsVersion: '15.0', providerApp: 'bs://app' },
         summary: 'Pixel 9, android 15.0',
+        prepareHome: agentDevicePlugin(import.meta.resolve('@agent-device/browserstack')).prepareHome,
       });
       const stateDir = lease.client!['stateDir'] as string;
       leaseDir = path.dirname(stateDir);

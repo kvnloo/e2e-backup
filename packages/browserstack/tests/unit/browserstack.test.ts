@@ -12,12 +12,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browserstack, type BrowserStackOptions } from '../../src/index.ts';
 
 const mocks = vi.hoisted(() => ({
+  version: vi.fn(),
+  install: vi.fn(async (_home: string) => {}),
   leases: vi.fn(),
   acquire: vi.fn(),
   release: vi.fn(async () => {}),
   upload: vi.fn(async (_endpoint: string, _credentials: unknown, _url: string, _signal: AbortSignal) => 'bs://UPLOADED'),
 }));
 vi.mock('@e2e-dev/mobile/lease', () => ({
+  agentDevicePlugin: () => ({ assertVersion: mocks.version, prepareHome: mocks.install }),
   agentDeviceLeases: (options: AgentDeviceLeaseOptions) => {
     mocks.leases(options);
     return { acquire: mocks.acquire, release: mocks.release };
@@ -62,14 +65,24 @@ const leased = (call = 0) => mocks.acquire.mock.calls[call]![1] as AgentDeviceLe
 const selectors = (call = 0) => leased(call).selectors;
 
 describe('browserstack()', () => {
-  it("is a device provider named browserstack that leases through agent-device's browserstack provider and records BrowserStack's session video", () => {
+  it("is a device provider named browserstack that leases through agent-device's browserstack plugin and records BrowserStack's session video", () => {
     const provider = browserstack(options);
     expect(provider.name).toBe('browserstack');
     expect(provider.record).toBeTypeOf('function');
     expect(mocks.leases).toHaveBeenCalledWith({ provider: 'browserstack', label: 'BrowserStack' });
   });
 
-  it('leases with the device selectors, dashboard labels, the run\'s credentials, and a summary of the session', async () => {
+  it("checks the plugin against the engine's agent-device before anything starts", async () => {
+    mocks.version.mockImplementationOnce(() => {
+      throw new Error('@agent-device/browserstack 0.21.28 is installed, but @e2e-dev/mobile runs agent-device 0.21.30. Install matching versions.');
+    });
+    await expect(browserstack(options).acquire(request({ agentDeviceVersion: '0.21.30' }))).rejects.toThrow(/Install matching versions/);
+    expect(mocks.version).toHaveBeenCalledWith('0.21.30');
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.acquire).not.toHaveBeenCalled();
+  });
+
+  it("leases with the device selectors, dashboard labels, the run's credentials, the plugin in the daemon's home, and a summary of the session", async () => {
     const provider = browserstack(options);
     const req = request({ slot: 1 });
     const lease = await provider.acquire(req);
@@ -77,6 +90,7 @@ describe('browserstack()', () => {
     expect(leased()).toEqual({
       env: { BROWSERSTACK_USERNAME: 'ada', BROWSERSTACK_ACCESS_KEY: 'bs-key' },
       summary: 'Google Pixel 9, android 16.0; session e2e-run-1-android-2 reserved',
+      prepareHome: mocks.install,
       selectors: {
         device: 'Google Pixel 9',
         providerOsVersion: '16.0',

@@ -343,8 +343,8 @@ the way a user would.
   sessions with `REVYL_API_KEY` set.
 - `packages/browserstack` — the published `@e2e-dev/browserstack` package:
   BrowserStack App Automate real Android and iOS devices for the mobile
-  engine (`DeviceProvider`), through agent-device's built-in `browserstack`
-  provider. An `https` `app` is uploaded once per run through the App
+  engine (`DeviceProvider`), through agent-device's `@agent-device/browserstack`
+  plugin. An `https` `app` is uploaded once per run through the App
   Automate API, since the session's `app` capability takes only `bs://` ids.
 - `packages/e2b` — the published `@e2e-dev/e2b` package: E2B sandboxes for
   both engines, through the `e2b` SDK (peer). Every sandbox refuses public

@@ -1,6 +1,6 @@
 /** Shared helpers for the agent-device engine: error constructors, filenames, PNG headers, gestures, the screen location and size. */
 
-import type { AppDeployResult, CaptureScreenshotResult, PressOptions } from 'agent-device';
+import type { CaptureScreenshotResult, PressOptions } from 'agent-device';
 import { EngineError, isTimeoutReason, withTimeout, type Momentum, type ScrollDirection, type ViewportSize } from '@e2e-dev/core/engine';
 import type { AgentDeviceClient } from './options.ts';
 
@@ -243,7 +243,7 @@ export function logicalScreenSize(
  * `app` is left out: it echoes the `app` passed in, else the identity, else
  * the build's path, so it cannot tell an id from a file.
  */
-export type InstallIdentity = Pick<AppDeployResult, 'appId' | 'bundleId' | 'package'>;
+export type InstallIdentity = Pick<Awaited<ReturnType<AgentDeviceClient['apps']['install']>>, 'appId' | 'bundleId' | 'package'>;
 
 /**
  * The app an install of `build` opens by: the identity agent-device reported,

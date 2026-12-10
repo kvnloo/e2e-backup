@@ -565,6 +565,10 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
 
   packages/browserstack:
+    dependencies:
+      '@agent-device/browserstack':
+        specifier: 0.22.0-nightly-0-22.20261210.423
+        version: 0.22.0-nightly-0-22.20261210.423
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -697,8 +701,8 @@ importers:
   packages/e2b:
     dependencies:
       agent-device:
-        specifier: 0.21.48
-        version: 0.21.48(ai@7.0.164(zod@4.6.7))
+        specifier: 0.22.0-nightly-0-22.20261210.423
+        version: 0.22.0-nightly-0-22.20261210.423(ai@7.0.164(zod@4.6.7))
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -969,9 +973,12 @@ importers:
 
   packages/limrun:
     dependencies:
+      '@agent-device/limrun':
+        specifier: 0.22.0-nightly-0-22.20261210.423
+        version: 0.22.0-nightly-0-22.20261210.423(supports-color@8.1.1)
       agent-device:
-        specifier: 0.21.48
-        version: 0.21.48(ai@7.0.134(zod@4.6.7))
+        specifier: 0.22.0-nightly-0-22.20261210.423
+        version: 0.22.0-nightly-0-22.20261210.423(ai@7.0.134(zod@4.6.7))
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -998,12 +1005,15 @@ importers:
         specifier: 0.2.5
         version: 0.2.5
       agent-device:
-        specifier: 0.21.48
-        version: 0.21.48(ai@7.1.1(zod@4.6.7))
+        specifier: 0.22.0-nightly-0-22.20261210.423
+        version: 0.22.0-nightly-0-22.20261210.423(ai@7.1.1(zod@4.6.7))
       zod:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@agent-device/browserstack':
+        specifier: 0.22.0-nightly-0-22.20261210.423
+        version: 0.22.0-nightly-0-22.20261210.423
       '@e2e-dev/core':
         specifier: workspace:*
         version: link:../core
@@ -1065,8 +1075,8 @@ importers:
   packages/revyl:
     dependencies:
       '@agent-device/revyl':
-        specifier: 0.21.48
-        version: 0.21.48
+        specifier: 0.22.0-nightly-0-22.20261210.423
+        version: 0.22.0-nightly-0-22.20261210.423
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -1111,8 +1121,8 @@ importers:
   packages/testmu:
     dependencies:
       '@agent-device/testmu':
-        specifier: 0.21.48
-        version: 0.21.48
+        specifier: 0.22.0-nightly-0-22.20261210.423
+        version: 0.22.0-nightly-0-22.20261210.423
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -1163,11 +1173,21 @@ importers:
 
 packages:
 
-  '@agent-device/revyl@0.21.48':
-    resolution: {integrity: sha512-7hTI6oY6/6Agn3Afi8h+PinVEWJ0qYZ+blITdl7FMYxoXljbfMtkeEjfcKnv0go/Q5ylb/xbRyQw4T1lorROag==}
+  '@agent-device/browserstack@0.22.0-nightly-0-22.20261210.423':
+    resolution: {integrity: sha512-gX9udGUwt2wdsapw2n55+IOMYLYjlbis5a96agNexnJbgW0HeQTrXpVEXuXUSaddRHgX+LppZSh0KTzmOlO9HQ==}
+    engines: {node: '>=22.12'}
 
-  '@agent-device/testmu@0.21.48':
-    resolution: {integrity: sha512-dNTKG08AfTZxqtIBwYO0WYzverpf/Wk5svh0gPeTUNSsJBHIITkyg3/QydpBT65eu93z/baLdcL0GwzObdXTQQ==}
+  '@agent-device/limrun@0.22.0-nightly-0-22.20261210.423':
+    resolution: {integrity: sha512-Z/p0wx92L1kuBvexiqqgaKz4eohPv1bI59QGBAFZOLcqM5mO3Wa1Gy+8dTnOFDpOdGc/L5sgdTL1NYqOGFRH2A==}
+    engines: {node: '>=22.12'}
+
+  '@agent-device/revyl@0.22.0-nightly-0-22.20261210.423':
+    resolution: {integrity: sha512-GLXrSnow5fCjpJvG7WEMMgt53q2FLkZ1FAAHr7ntu3rj18/xIlKWqLLY0ZTzmuNyS3+To3QDqttkXUiaMvoTbQ==}
+    engines: {node: '>=22.12'}
+
+  '@agent-device/testmu@0.22.0-nightly-0-22.20261210.423':
+    resolution: {integrity: sha512-E6kxM+db7hx8oxsx/vU03ZUkrP/1IioUZMqwl7vnte/c+PplxNvIYZ1RYfakHaHzru9fcUSlIgREc7LivzmK3Q==}
+    engines: {node: '>=22.12'}
 
   '@agentclientprotocol/sdk@2.13.2':
     resolution: {integrity: sha512-In+QiV+B2u5O4vC1TVTxRojsy+aFI8wdFJOUC7x9n2MdUzpRv6G2mR1O8kxAYhoIChVyTrrfTbi/cCcumWgqSQ==}
@@ -4161,8 +4181,8 @@ packages:
     engines: {node: '>=18.18'}
     hasBin: true
 
-  agent-device@0.21.48:
-    resolution: {integrity: sha512-hM0paIJT/IUSowk4NHlH7YuQsMqciwvMJn3oVw6UHxgP+vvyfEKHKh70emOmXmWPXssQvJotmG3/jxhe+LIAEQ==}
+  agent-device@0.22.0-nightly-0-22.20261210.423:
+    resolution: {integrity: sha512-rSlv/CcU8iQEpz7DL/nikIM/f+9GrQJL8WYfqj/sCcm7/NYhdpYSwNIREo8wMWyMN/LDkdXuSC+mjxtIcGYc0A==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -6775,9 +6795,26 @@ packages:
 
 snapshots:
 
-  '@agent-device/revyl@0.21.48': {}
+  '@agent-device/browserstack@0.22.0-nightly-0-22.20261210.423': {}
 
-  '@agent-device/testmu@0.21.48': {}
+  '@agent-device/limrun@0.22.0-nightly-0-22.20261210.423(supports-color@8.1.1)':
+    dependencies:
+      '@limrun/xdelta3-wasm': 0.2.0
+      eventsource-client: 1.2.0
+      https-proxy-agent: 7.0.6(supports-color@8.1.1)
+      ignore: 7.0.5
+      proxy-from-env: 2.1.0
+      undici: 7.30.1
+      ws: 8.23.1
+      yauzl: 3.4.0
+    transitivePeerDependencies:
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+
+  '@agent-device/revyl@0.22.0-nightly-0-22.20261210.423': {}
+
+  '@agent-device/testmu@0.22.0-nightly-0-22.20261210.423': {}
 
   '@agentclientprotocol/sdk@2.13.2(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)':
     dependencies:
@@ -9458,7 +9495,7 @@ snapshots:
       chai: 6.3.0
       tinyrainbow: 3.2.0
 
-  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@26.6.11))':
+  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
@@ -9509,15 +9546,15 @@ snapshots:
 
   agent-cli-detector@0.1.8: {}
 
-  agent-device@0.21.48(ai@7.0.134(zod@4.6.7)):
+  agent-device@0.22.0-nightly-0-22.20261210.423(ai@7.0.134(zod@4.6.7)):
     optionalDependencies:
       ai: 7.0.134(zod@4.6.7)
 
-  agent-device@0.21.48(ai@7.0.164(zod@4.6.7)):
+  agent-device@0.22.0-nightly-0-22.20261210.423(ai@7.0.164(zod@4.6.7)):
     optionalDependencies:
       ai: 7.0.164(zod@4.6.7)
 
-  agent-device@0.21.48(ai@7.1.1(zod@4.6.7)):
+  agent-device@0.22.0-nightly-0-22.20261210.423(ai@7.1.1(zod@4.6.7)):
     optionalDependencies:
       ai: 7.1.1(zod@4.6.7)
 
@@ -12570,7 +12607,7 @@ snapshots:
   vitest@5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.11))
+      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.4)(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0

@@ -28,7 +28,7 @@
  * stays `ENGINE_FAILURE` and keeps its message and hint.
  */
 
-import { isAgentDeviceError, isUnreadableCaptureContentError, normalizeAgentDeviceError } from 'agent-device';
+import { isAgentDeviceError, normalizeAgentDeviceError } from 'agent-device';
 import { defaultHintForCode } from 'agent-device/contracts';
 import { EngineError, ConfigurationError, InfrastructureError, TestError, raceAbort, type ViewportSize } from '@e2e-dev/core/engine';
 import { cancelled } from './support.ts';
@@ -287,8 +287,11 @@ export function isSnapshotPresentationFailure(error: unknown): boolean {
  * caller that polls may read it as nothing there yet.
  */
 export function isUnreadableCapture(error: unknown): boolean {
-  return error instanceof Error && isUnreadableCaptureContentError(error.cause);
+  return error instanceof Error && UNREADABLE_CAPTURE_REASONS.has(details(error.cause).androidSnapshotHelperFailureReason);
 }
+
+/** The `androidSnapshotHelperFailureReason` values agent-device reports for a capture with too little content to read. */
+const UNREADABLE_CAPTURE_REASONS: ReadonlySet<unknown> = new Set(['empty-helper-output', 'system-window-only', 'content-poor-app-window']);
 
 /**
  * True for a translated read the iOS runner refused because XCTest sees the

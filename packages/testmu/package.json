@@ -87,6 +87,6 @@
     "node": "^22.22.3 || >=24.8.0"
   },
   "dependencies": {
-    "@agent-device/testmu": "0.21.48"
+    "@agent-device/testmu": "0.22.0-nightly-0-22.20261210.423"
   }
 }
