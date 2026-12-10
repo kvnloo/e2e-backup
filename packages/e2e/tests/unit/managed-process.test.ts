@@ -278,16 +278,17 @@ describe('ManagedProcess stall diagnostics', () => {
   /**
    * Starts `app` on a fake clock, waits on real I/O until the log holds
    * `printed`, then spends the whole budget at once. The kill and the exit
-   * stay real events.
+   * stay real events. `Failure` is the error class of the copy of core
+   * `app` came from.
    */
-  const failureOf = async (app: ManagedProcess, printed?: string): Promise<InfrastructureError> => {
+  const failureOf = async (app: ManagedProcess, printed?: string, Failure: typeof InfrastructureError = InfrastructureError): Promise<InfrastructureError> => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     const pending = app.start().catch((error: unknown) => error);
     if (printed !== undefined) await logged(path.join(dir, log), printed);
     await vi.advanceTimersByTimeAsync(1_000);
     vi.useRealTimers();
     const failure = await pending;
-    expect(failure).toBeInstanceOf(InfrastructureError);
+    expect(failure).toBeInstanceOf(Failure);
     expect((failure as InfrastructureError).code).toBe('APP_UNREACHABLE');
     return failure as InfrastructureError;
   };
@@ -676,8 +677,13 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write(require('node:fs').readFileSync('tail.txt', 'utf8'))`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
-    const failure = await failureOf(app, 'fatal: done');
+    // processSecrets keeps every value an earlier test shared, a key that spans lines among them, which would put the
+    // quote on the branch for such values. A fresh copy of core holds none, so this read takes the one-line branch.
+    vi.resetModules();
+    const fresh = await import('@e2e-dev/core/lib/run/managed-process');
+    const { InfrastructureError: FreshInfrastructureError } = await import('@e2e-dev/core/lib/internal/errors');
+    const app = new fresh.ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done', FreshInfrastructureError);
     expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
     expect(failure.message).not.toContain('tokenpart');
   });
