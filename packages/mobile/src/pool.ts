@@ -21,7 +21,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import type { DeviceBootOptions } from 'agent-device';
-import { ConfigurationError, EngineError, obj, type EnginePrepareResult } from '@e2e-dev/core/engine';
+import { ConfigurationError, EngineError, obj, raceAbort, type EnginePrepareResult } from '@e2e-dev/core/engine';
 import type { MobileApp } from './app.ts';
 import {
   deviceKey,
@@ -328,8 +328,10 @@ class PreparedRun implements PreparedRunLedger {
     const sessions = [...this.warmed];
     this.warmed.clear();
     const closed = Promise.all([...sessions.map(([, client]) => this.closeWarmed(client)), ...this.abandoning]);
-    const finishes = this.finishes.splice(0);
-    await Promise.all([untilAborted(closed, signal), ...finishes.map((finish) => finish({ ...this.info, signal, timeoutMs }))]);
+    const releases = this.finishes.splice(0).map((finish) =>
+      raceAbort(finish({ ...this.info, signal, timeoutMs }), signal, 'releasing prepared devices'),
+    );
+    await Promise.all([untilAborted(closed, signal), ...releases]);
   }
 }
 
@@ -480,7 +482,20 @@ export class DevicePool {
       const workers = await this.placeAll(run, source, { ...info, slots });
       return { workers, dispose: ({ signal, timeoutMs }) => run.dispose(signal, timeoutMs) };
     } catch (cause) {
-      await run.dispose(AbortSignal.timeout(FAILED_PREPARE_RELEASE_MS), FAILED_PREPARE_RELEASE_MS).catch(() => undefined);
+      const deadline = new AbortController();
+      // Keep the runner alive to report the failure even if the provider has no active handles.
+      const timer = setTimeout(() => deadline.abort(), FAILED_PREPARE_RELEASE_MS);
+      try {
+        await run.dispose(deadline.signal, FAILED_PREPARE_RELEASE_MS);
+      } catch (cleanup) {
+        const detail = deadline.signal.aborted ? `lease cleanup timed out after ${FAILED_PREPARE_RELEASE_MS}ms` : `lease cleanup failed: ${message(cleanup)}`;
+        info.log(detail);
+        const text = `${message(cause)}\n${detail}`;
+        if (cause instanceof Error && Reflect.set(cause, 'message', text)) throw cause;
+        throw Object.assign(new AggregateError([cause, cleanup], text, { cause }), cause);
+      } finally {
+        clearTimeout(timer);
+      }
       throw cause;
     }
   }

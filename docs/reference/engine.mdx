@@ -517,8 +517,10 @@ async prepare({ maxWorkers, signal, onEvent }) {
   refuses at compile time a `WorkerData` type JSON would lose, such as a
   function or a `URL`. Omit `workers` when the engine is unbounded and has
   nothing to hand over.
-- A `prepare` that throws part-way releases its own partial leases before it
-  rethrows.
+- A `prepare` that fails part-way must release any leases it acquired.
+  From `@e2e-dev/web` 0.18.0 and `@e2e-dev/mobile` 0.14.0, these engines
+  wait up to 30 seconds for those releases. If a release fails or times out,
+  the engine reports it in a notice and includes it in the preparation error.
 - A run with nothing to run (the test filters left nothing, or
   `--pass-with-no-tests` on an empty selection) prepares no target.
 
