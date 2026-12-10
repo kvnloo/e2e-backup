@@ -1,8 +1,14 @@
+import { tmpdir } from 'node:os';
 import { FIRST_SCREEN, type EngineCall, type EngineStepFactory, type Locator, type LocatorExpression, type Screen } from '@e2e-dev/core/engine';
+import { createHandleSession } from '@e2e-dev/core/lib/engine/session';
+import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { createScreen, locatorInternals, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bidi } from '../../src/engine.ts';
+import { sessionHandle } from '../../src/handle.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
 import { screenMembers } from '../../src/page-members.ts';
+import type { BidiSurface } from '../../src/surface.ts';
 import { cleanup, deferred, fakeBrowser, listening, operation, started, startedWorker, type Answer } from './support/fake-browser.ts';
 
 vi.mock('../../src/launch/launch.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/launch/launch.ts')>()), launchBrowser: vi.fn() }));
@@ -700,5 +706,76 @@ describe('the screen members', () => {
     await expect(pinned.url()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(pinned.goto('/next')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(pinned.evaluate('1')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+  });
+});
+
+describe('BidiSurface tabs on core\'s observations', () => {
+  interface Watched {
+    readonly fake: Fake;
+    readonly session: TargetSession;
+    readonly surface: BidiSurface;
+    /** How many times core listed the screens. */
+    readonly listed: () => number;
+    /** Runs once after the next observation the surface answers, before core gets it. */
+    afterObserve(hook: () => Promise<void>): void;
+  }
+
+  /** Core's session over a handle of a fake browser with its pages, its observations and listings watched. */
+  async function watched(): Promise<Watched> {
+    const fake = fakeBrowser();
+    withPages(fake);
+    const worker = await startedWorker(fake);
+    let surface: BidiSurface | undefined;
+    let listed = 0;
+    let hook: (() => Promise<void>) | undefined;
+    const { session, open } = createHandleSession({ engine: bidi(), targetName: 'bidi', artifactsDir: tmpdir() });
+    await open({
+      open: async (options) => {
+        surface = await worker.openSurface(options);
+        const handle = sessionHandle(surface);
+        return {
+          ...handle,
+          observe: async (observeOptions, call) => {
+            const snapshot = await handle.observe!(observeOptions, call);
+            const next = hook;
+            hook = undefined;
+            await next?.();
+            return snapshot;
+          },
+          screens: { ...handle.screens!, list: (call) => (listed += 1, handle.screens!.list(call)) },
+        };
+      },
+      dispose: async () => undefined,
+    }, { signal: new AbortController().signal });
+    return {
+      fake,
+      session,
+      surface: surface!,
+      listed: () => listed,
+      afterObserve: (next) => {
+        hook = next;
+      },
+    };
+  }
+
+  it('fails the attempt with a dialog nothing answered that opened while the tab was observed', async () => {
+    const { fake, session, surface, afterObserve } = await watched();
+    afterObserve(async () => {
+      fake.emit('browsingContext.userPromptOpened', { context: surface.openTabs()[0]!.context, handler: 'ignore', message: 'nobody answers', type: 'alert', userContext: 'uc1' });
+      await vi.waitFor(() => expect(fake.calls('browsingContext.handleUserPrompt')).toHaveLength(1));
+    });
+    await session.observe(operation());
+    await expect(session.settle(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: nobody answers' });
+  });
+
+  it('reports the place of the tab a call names, the first one included, without listing the tabs', async () => {
+    const { session, surface, listed } = await watched();
+    const second = await surface.openScreen(operation());
+    expect((await session.observe(operation())).tabs).toEqual({ count: 2, active: 0 });
+    expect((await session.observe(named(second.id))).tabs).toEqual({ count: 2, active: 1 });
+    await surface.focusScreen(second.id, operation());
+    expect((await session.observe(operation())).tabs).toEqual({ count: 2, active: 1 });
+    expect((await session.observe(named(FIRST_SCREEN))).tabs).toEqual({ count: 2, active: 0 });
+    expect(listed()).toBe(0);
   });
 });

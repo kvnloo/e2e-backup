@@ -325,7 +325,7 @@ export class ElectronSurface {
       // An observation goes to a model, a report, or a file: never of a local file the app's own pages are not.
       const left = this.leftApp(raw.window);
       if (left !== undefined) throw new ConfigurationError('POLICY_DENIED', left);
-      const snapshot = snapshotOf(raw);
+      const snapshot = snapshotOf(raw, this.windowList.open());
       return options.pixels === true ? await withPixels(this.devtools, raw, snapshot, { fullPage: options.fullPage === true }) : snapshot;
     });
   }
@@ -342,7 +342,7 @@ export class ElectronSurface {
         locateIn(this.devtools, window, expression, this.readContext(), traced),
       );
       if (located === undefined) return [];
-      if (traced && located.screen !== undefined && this.leftApp(located.screen.window) === undefined) this.emit({ type: 'snapshot', snapshot: snapshotOf(located.screen) });
+      if (traced && located.screen !== undefined && this.leftApp(located.screen.window) === undefined) this.emit({ type: 'snapshot', snapshot: snapshotOf(located.screen, this.windowList.open()) });
       return located.nodes;
     });
   }
@@ -355,7 +355,7 @@ export class ElectronSurface {
     if (this.setup.traced !== true) return;
     try {
       const raw = await answerWithin(this.readTarget(screen, new Deadline(0)), TRACE_READ_MS);
-      if (raw !== undefined && this.leftApp(raw.window) === undefined) this.emit({ type: 'snapshot', snapshot: snapshotOf(raw) });
+      if (raw !== undefined && this.leftApp(raw.window) === undefined) this.emit({ type: 'snapshot', snapshot: snapshotOf(raw, this.windowList.open()) });
     } catch {
       // The trace is evidence; a read that fails never fails the step.
     }

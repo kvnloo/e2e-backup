@@ -283,10 +283,18 @@ function declaredVerbs(engine: EngineSessionHandle): ReadonlySet<GrammarVerb> {
   return verbs;
 }
 
-/** The tab count of a screen listing: two or more screens, the focused one among them; undefined otherwise. */
-function observedTabs(listed: readonly EngineScreen[]): { readonly count: number; readonly active: number } | undefined {
-  const active = listed.findIndex((screen) => screen.focused);
-  return listed.length >= 2 && active >= 0 ? { count: listed.length, active } : undefined;
+type ObservedTabs = { readonly count: number; readonly active: number };
+
+/** The tabs an observation reports: two or more, the observed one among them; undefined otherwise. */
+function reportedTabs(tabs: ObservedTabs): ObservedTabs | undefined {
+  const { count, active } = tabs;
+  return Number.isSafeInteger(count) && count >= 2 && Number.isSafeInteger(active) && active >= 0 && active < count ? { count, active } : undefined;
+}
+
+/** The tabs of a screen listing, with the place of the one `screenId` names (the focused one when it names none). */
+function observedTabs(listed: readonly EngineScreen[], screenId: string | undefined): ObservedTabs | undefined {
+  const active = listed.findIndex((screen) => (screenId === undefined ? screen.focused : screenId === FIRST_SCREEN ? screen.first : screen.id === screenId));
+  return reportedTabs({ count: listed.length, active });
 }
 
 /** A label as a file name: the filename alphabet only, at most 64 characters. */
@@ -617,16 +625,23 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /**
-   * The tabs an observation reports, read off the screens in what is left
-   * of the observation's budget since `startedMs`; undefined without screens,
-   * when reading them fails, or when the observation spent the budget.
+   * The tabs an observation reports when its snapshot says none, read off
+   * the screens in what is left of the observation's budget since
+   * `startedMs`; undefined without screens, or when the budget ran out or
+   * the read is one to repeat. Any other failure is thrown: an engine
+   * surfaces a dialog nothing answered on the next call, this listing
+   * included, and the test must fail with it.
    */
-  const tabsOf = async (operation: EngineCall, startedMs: number): Promise<{ readonly count: number; readonly active: number } | undefined> => {
+  const tabsOf = async (operation: EngineCall, startedMs: number): Promise<ObservedTabs | undefined> => {
     if (handle?.screens === undefined) return undefined;
+    const left = operation.timeoutMs - (Date.now() - startedMs);
+    if (left <= 0) return undefined;
     try {
-      return observedTabs(await listScreensRaw(leftSince(operation, startedMs)));
-    } catch {
-      return undefined;
+      return observedTabs(await listScreensRaw({ ...operation, timeoutMs: left }), operation.screenId);
+    } catch (cause) {
+      const engineError = asEngineError(cause);
+      if (engineError?.retryable === true || engineError?.code === 'OPERATION_TIMEOUT' || engineError?.code === 'CANCELLED') return undefined;
+      throw cause;
     }
   };
 
@@ -676,7 +691,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         ...(observeOptions?.comparable === true ? { comparable: true } : {}),
         ...(observeOptions?.fullPage === true ? { fullPage: true } : {}),
       });
-      const tabs = await tabsOf(operation, startedMs);
+      const tabs = snapshot.tabs === undefined ? await tabsOf(operation, startedMs) : reportedTabs(snapshot.tabs);
       const minted = `${OBSERVE_REVISION_PREFIX}${revision + 1}`;
       const metadata = {
         root: { ...snapshot.root.ref, revision: minted },

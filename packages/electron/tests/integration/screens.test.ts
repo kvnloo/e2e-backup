@@ -142,6 +142,16 @@ describe('screens', () => {
     await expect(handle.perform!((await find('button', FIRST_SCREEN)).ref, { kind: 'tap' }, call())).rejects.toMatchObject({ code: 'NODE_STALE', message: expect.stringMatching(/not shown now/) });
   });
 
+  it('places the window an observation read among the open ones, a background one or the first, not the focused one', async () => {
+    const { handle, call, screens } = await launchApp();
+    const [, second, third] = await screens(3);
+    expect((await handle.observe!({}, call())).tabs).toEqual({ count: 3, active: 0 });
+    expect((await handle.observe!({}, call(second!.id))).tabs).toEqual({ count: 3, active: 1 });
+    await handle.screens!.focus({ id: third!.id }, call());
+    expect((await handle.observe!({}, call())).tabs).toEqual({ count: 3, active: 2 });
+    expect((await handle.observe!({}, call(FIRST_SCREEN))).tabs).toEqual({ count: 3, active: 0 });
+  });
+
   it('reads and drives a named background window without showing it', async () => {
     const { handle, traced, call, screens, members, find } = await launchApp();
     const [first, second, third] = await screens(3);

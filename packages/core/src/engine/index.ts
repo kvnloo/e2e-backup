@@ -644,6 +644,13 @@ export interface EngineSnapshot {
   /** Whether an on-screen keyboard is showing, measured apart from `root`; omit only when not measured. */
   readonly keyboardVisible?: boolean;
   /**
+   * The open tabs: how many, and the zero-based place, in the order
+   * `screens.list` gives them, of the one `root` reads, one tab included. A
+   * handle that declares `screens` and omits it has the harness list the
+   * screens after every observation.
+   */
+  readonly tabs?: { readonly count: number; readonly active: number };
+  /**
    * Semantic capture timed out: only the stable root ref, and fresh pixels
    * whose masking was proven independently. Requires `pixelFallback`.
    */
