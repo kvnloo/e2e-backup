@@ -2,8 +2,27 @@ import type { Report } from 'e2e';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { buildModel, formatDuration, formatTokens, loadWarnings, onTarget, selectedTarget, statusTabs, stepDepths, timedVideos, videoName, videoPosition, type Artifact, type Step } from '../../app/data.ts';
+import {
+  attemptNetwork,
+  buildModel,
+  formatBytes,
+  formatDuration,
+  formatTokens,
+  loadWarnings,
+  onTarget,
+  prettyBody,
+  selectedTarget,
+  shortenLoopbackUrl,
+  statusTabs,
+  stepDepths,
+  timedVideos,
+  videoName,
+  videoPosition,
+  type Artifact,
+  type Step,
+} from '../../app/data.ts';
 import { ListView } from '../../app/list.tsx';
+import { NetworkPanel } from '../../app/network.tsx';
 import fixture from '../../../e2e/schema/fixtures/report-v1.valid.json' with { type: 'json' };
 
 // The page's own tsconfig checks this file: the model it tests reads the DOM.
@@ -226,5 +245,33 @@ describe('videos of a test that drove a second session', () => {
     expect(videos.map((each) => videoName(each, videos))).toEqual(['test part 1', 'launch-1', 'test part 2']);
     const alone = timedVideos([video('video', at(0)), video('video-part2', at(10))], { mode: 'link', base: 'results' });
     expect(alone.map((each) => videoName(each, alone))).toEqual(['part 1', 'part 2']);
+  });
+});
+
+describe('network tab data', () => {
+  it('flattens step network events in chronological order with severity, step numbers, and helpers', () => {
+    const model = buildModel({ report: REPORT, media: { mode: 'none' }, resultsDir: '.e2e/results', traces: {}, sources: {} });
+    const attempt = model.attempts(model.results[0]!)[0]!;
+    const entries = attemptNetwork(attempt);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      stepNumber: 1,
+      method: 'POST',
+      url: 'https://example.test/api/orders',
+      shortUrl: 'https://example.test/api/orders',
+      status: 200,
+      durationMs: 42,
+      count: 1,
+      severity: 'ok',
+    });
+    expect(formatBytes(82)).toBe('82 B');
+    expect(formatBytes(2048)).toBe('2.0 KB');
+    expect(shortenLoopbackUrl('http://127.0.0.1:4299/api/cart')).toBe('/api/cart');
+    expect(prettyBody('{"a":1}')).toBe('{\n  "a": 1\n}');
+    expect(prettyBody('plain text')).toBe('plain text');
+    const html = renderToStaticMarkup(createElement(NetworkPanel, { entries }));
+    expect(html).toContain('POST');
+    expect(html).toContain('https://example.test/api/orders');
+    expect(html).toContain('42ms');
   });
 });

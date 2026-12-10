@@ -54,7 +54,7 @@ import {
   type ViewportSize,
 } from './contract.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem } from './results.ts';
-import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell } from './session-routes.ts';
+import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, normalizeNetworkEvent, redactHeardEvent, tell } from './session-routes.ts';
 import { raceAbort } from './timing.ts';
 import {
   EngineError,
@@ -587,10 +587,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         return;
       case 'console':
       case 'pageError':
-      case 'network':
       case 'system': {
-        const entry = appLogEntry(event);
-        if (entry !== undefined) appLog.push(entry);
+        appLog.push(appLogEntry(event));
+        hear(event);
+        return;
+      }
+      case 'network': {
+        const normalized = normalizeNetworkEvent(event);
+        if (normalized !== undefined) appLog.network(normalized);
         hear(event);
         return;
       }

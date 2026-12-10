@@ -78,10 +78,86 @@ describe('StepRecorder.recordAppEvent', () => {
     await steps.run('app', 'app.open', '/', async () => undefined);
     expect(steps.all()[0]!.events.map((event) => event.detail)).toEqual(['navigated to /0', 'navigated to /1', 'navigated to /2']);
   });
+
+  it('records 2xx network events only on the step, mirrors 4xx/5xx/errors to appLog, and folds consecutive identical calls', async () => {
+    const steps = new StepRecorder('attempt');
+    steps.recordAppEvent({ kind: 'network', network: { method: 'GET', url: 'http://127.0.0.1:4000/early', status: 200, durationMs: 4 } });
+    await steps.run('app', 'app.open', '/', async () => {
+      for (let index = 0; index < 4; index += 1) {
+        steps.recordAppEvent({
+          kind: 'network',
+          network: { method: 'GET', url: 'http://127.0.0.1:4000/api/poll', status: 200, durationMs: 10 + index, responseBody: '{"ready":false}' },
+        });
+      }
+      steps.recordAppEvent({
+        kind: 'network',
+        network: { method: 'GET', url: 'http://127.0.0.1:4000/api/poll', status: 200, durationMs: 15, responseBody: '{"ready":true}' },
+      });
+      steps.recordAppEvent({
+        kind: 'network',
+        network: { method: 'POST', url: 'http://127.0.0.1:4000/api/orders', status: 500, durationMs: 42, responseBody: '{"error":"boom"}' },
+      });
+      steps.recordAppEvent({
+        kind: 'network',
+        network: { method: 'GET', url: 'http://127.0.0.1:4000/api/gone', error: 'net::ERR_CONNECTION_REFUSED', durationMs: 2 },
+      });
+    });
+    const events = steps.all()[0]!.events;
+    expect(events).toHaveLength(5);
+    expect(events[0]!.network).toMatchObject({ method: 'GET', url: 'http://127.0.0.1:4000/early', status: 200 });
+    expect(events[1]).toMatchObject({ kind: 'network', count: 4, durationMs: 13, status: 'passed', network: { url: 'http://127.0.0.1:4000/api/poll', responseBody: '{"ready":false}' } });
+    expect(events[2]).toMatchObject({ kind: 'network', count: 1, durationMs: 15, status: 'passed', network: { url: 'http://127.0.0.1:4000/api/poll', responseBody: '{"ready":true}' } });
+    expect(events[3]).toMatchObject({ kind: 'network', count: 1, durationMs: 42, status: 'failed', network: { method: 'POST', status: 500, responseBody: '{"error":"boom"}' } });
+    expect(events[4]).toMatchObject({ kind: 'network', count: 1, durationMs: 2, status: 'failed', network: { error: 'net::ERR_CONNECTION_REFUSED' } });
+    // Only errors/warnings mirror to appLog; 2xx requests never consume appLog info slots.
+    expect(steps.appLog().map(({ source, level, text, step }) => ({ source, level, text, step }))).toEqual([
+      { source: 'network', level: 'error', text: 'POST http://127.0.0.1:4000/api/orders 500', step: 0 },
+      { source: 'network', level: 'error', text: 'GET http://127.0.0.1:4000/api/gone net::ERR_CONNECTION_REFUSED', step: 0 },
+    ]);
+  });
+
+  it('strips URL userinfo and redacts network URLs and response bodies before clipping', async () => {
+    const steps = new StepRecorder('attempt', { redact: (text) => text.replaceAll('s3cr3t-token', '[secret]') });
+    await steps.run('app', 'app.open', '/', async () => {
+      steps.recordAppEvent({
+        kind: 'network',
+        network: {
+          method: 'POST',
+          url: 'https://alice:hunter2@app.test/api/login?token=s3cr3t-token',
+          status: 400,
+          responseBody: `${'a'.repeat(1020)}s3cr3t-token-tail`,
+        },
+      });
+    });
+    const net = steps.all()[0]!.events[0]!.network!;
+    expect(net.url).toBe('https://app.test/api/login?token=[secret]');
+    expect(net.responseBody).not.toContain('s3cr3t');
+    expect(net.responseBody!.startsWith(`${'a'.repeat(1020)}[se`)).toBe(true);
+    expect(steps.appLog()[0]!.text).toBe('POST https://app.test/api/login?token=[secret] 400');
+  });
+
+  it('caps per-step network events while allowing errors to evict 2xx entries and reserves error body budget', async () => {
+    const steps = new StepRecorder('attempt');
+    await steps.run('app', 'app.open', '/', async () => {
+      for (let index = 0; index < 80; index += 1) {
+        steps.recordAppEvent({
+          kind: 'network',
+          network: { method: 'GET', url: `http://127.0.0.1:4000/api/item/${index}`, status: 200, responseBody: 'x'.repeat(512) },
+        });
+      }
+      steps.recordAppEvent({
+        kind: 'network',
+        network: { method: 'POST', url: 'http://127.0.0.1:4000/api/fail', status: 500, responseBody: '{"error":"preserved"}' },
+      });
+    });
+    const events = steps.all()[0]!.events;
+    expect(events).toHaveLength(30);
+    expect(events.at(-1)!.network).toMatchObject({ method: 'POST', status: 500, responseBody: '{"error":"preserved"}' });
+  });
 });
 
 describe('the session app log route', () => {
-  it('holds lines and navigations until a sink is routed, drops malformed ones, and sends later ones straight through', async () => {
+  it('holds lines, navigations, and network events until a sink is routed, drops malformed ones, and sends later ones straight through', async () => {
     const fake = createFakeEngine();
     const session = await openEngineSession(fake.engine, { targetName: 'web' });
     fake.emit(0, { type: 'console', level: 'error', text: 'boom' });
@@ -91,12 +167,20 @@ describe('the session app log route', () => {
     fake.emit(0, { type: 'console', level: 'error', text: '   ' });
     fake.emit(0, { type: 'navigation', line: '  ' });
     const heard: string[] = [];
-    session.appLog.route((event) => heard.push(event.kind === 'log' ? event.entry.text : `to: ${event.line}`));
+    session.appLog.route((event) =>
+      heard.push(
+        event.kind === 'log'
+          ? event.entry.text
+          : event.kind === 'navigation'
+            ? `to: ${event.line}`
+            : `net: ${event.network.method} ${event.network.url} ${event.network.status ?? event.network.error ?? ''}`.trim(),
+      ),
+    );
     fake.emit(0, { type: 'network', method: 'GET', url: '/late', status: 404 });
-    expect(heard).toEqual(['boom', 'to: navigated to /login', 'GET /late 404']);
+    expect(heard).toEqual(['boom', 'to: navigated to /login', 'net: GET /late 404']);
   });
 
-  it('turns each typed log event into an entry of its own source, a request\'s level from its status or error', async () => {
+  it('turns each typed log event into an entry of its own source and keeps network events structured', async () => {
     const fake = createFakeEngine();
     const session = await openEngineSession(fake.engine, { targetName: 'web' });
     const heard: AppEvent[] = [];
@@ -104,16 +188,16 @@ describe('the session app log route', () => {
     fake.emit(0, { type: 'console', level: 'warning', text: 'deprecated' });
     fake.emit(0, { type: 'pageError', text: 'TypeError: x is undefined' });
     fake.emit(0, { type: 'system', level: 'info', text: 'app moved to the background' });
-    fake.emit(0, { type: 'network', method: 'GET', url: '/ok', status: 200 });
-    fake.emit(0, { type: 'network', method: 'POST', url: '/broken', status: 503 });
+    fake.emit(0, { type: 'network', method: 'GET', url: '/ok', status: 200, durationMs: 12 });
+    fake.emit(0, { type: 'network', method: 'POST', url: '/broken', status: 503, responseBody: '{"err":true}' });
     fake.emit(0, { type: 'network', method: 'GET', url: '/gone', error: 'net::ERR_FAILED' });
     expect(heard).toEqual([
       { kind: 'log', entry: { source: 'console', level: 'warning', text: 'deprecated' } },
       { kind: 'log', entry: { source: 'error', level: 'error', text: 'TypeError: x is undefined' } },
       { kind: 'log', entry: { source: 'system', level: 'info', text: 'app moved to the background' } },
-      { kind: 'log', entry: { source: 'network', level: 'info', text: 'GET /ok 200' } },
-      { kind: 'log', entry: { source: 'network', level: 'error', text: 'POST /broken 503' } },
-      { kind: 'log', entry: { source: 'network', level: 'error', text: 'GET /gone net::ERR_FAILED' } },
+      { kind: 'network', network: { method: 'GET', url: '/ok', status: 200, durationMs: 12 } },
+      { kind: 'network', network: { method: 'POST', url: '/broken', status: 503, responseBody: '{"err":true}' } },
+      { kind: 'network', network: { method: 'GET', url: '/gone', error: 'net::ERR_FAILED' } },
     ]);
   });
 

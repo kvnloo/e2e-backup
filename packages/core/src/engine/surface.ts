@@ -197,6 +197,20 @@ export interface SessionArtifacts {
   readonly stopVideo?: ((operation: EngineCall, options?: { readonly discard?: boolean }) => Promise<readonly SessionVideoSegment[]>) | undefined;
 }
 
+/** Structured network request carried from an engine's `network` event into the step timeline. */
+export interface AppNetworkEvent {
+  readonly method: string;
+  readonly url: string;
+  readonly status?: number;
+  readonly error?: string;
+  readonly resourceType?: string;
+  readonly durationMs?: number;
+  readonly startedAt?: string;
+  readonly contentType?: string;
+  readonly responseBytes?: number;
+  readonly responseBody?: string;
+}
+
 /**
  * Where the engine's app log goes. The engine reports from `open` on,
  * before any step records; what arrives before a sink is set waits, up
@@ -207,6 +221,8 @@ export interface AppLogRoute {
   push(entry: AppLogEntry): void;
   /** Takes one line saying where the app went (a `navigation` event); a blank one is dropped. */
   navigated(line: string): void;
+  /** Takes one structured network request (a `network` event); a malformed one is dropped. */
+  network(event: AppNetworkEvent): void;
   /** Sends everything from now on, and everything still waiting, to `sink`; undefined holds it again. */
   route(sink: ((event: AppEvent, at: string) => void) | undefined): void;
 }
@@ -237,8 +253,11 @@ export interface DownloadRoute {
   settled(): Promise<void>;
 }
 
-/** What the app did on its own, as the session passes it on: a log line, or where it went. */
-export type AppEvent = { readonly kind: 'log'; readonly entry: AppLogEntry } | { readonly kind: 'navigation'; readonly line: string };
+/** What the app did on its own, as the session passes it on: a log line, where it went, or a network request. */
+export type AppEvent =
+  | { readonly kind: 'log'; readonly entry: AppLogEntry }
+  | { readonly kind: 'navigation'; readonly line: string }
+  | { readonly kind: 'network'; readonly network: AppNetworkEvent };
 
 /**
  * Where the screens of an attempt go for its trace: what the engine handed

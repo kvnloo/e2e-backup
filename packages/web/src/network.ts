@@ -1,0 +1,241 @@
+/**
+ * Network observation on one Playwright `BrowserContext`: reports failed
+ * requests and error responses unconditionally (for the app log), and when
+ * the handle is traced also reports completed API/document requests with
+ * timing and bounded response bodies.
+ *
+ * Rides Playwright's `response` and `requestfailed` subscriptions directly
+ * (no extra CDP `Network.enable` session). Designed as a shared module so
+ * future request trackers can reuse the same cancellation/favicon rules.
+ */
+
+import type { BrowserContext, Request, Response } from 'playwright-core';
+import { obj, type EngineEvent } from '@e2e-dev/core/engine';
+
+/** Resource types included for 2xx/3xx responses when tracing; static subresources are skipped unless they fail. */
+const TRACED_RESOURCE_TYPES: ReadonlySet<string> = new Set(['fetch', 'xhr', 'document', 'eventsource', 'ping']);
+/** HTTP statuses that never carry a response body. */
+const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
+/** Max milliseconds to wait for an async response body read before emitting metadata alone. */
+const BODY_READ_TIMEOUT_MS = 250;
+/** Raw byte read cap for failed (4xx/5xx) response bodies before core redacts and clips. */
+const MAX_ERROR_RAW_BODY_BYTES = 64 * 1024;
+/** Raw byte read cap for small 2xx/3xx JSON response bodies before core redacts and clips. */
+const MAX_INFO_RAW_BODY_BYTES = 32 * 1024;
+
+/**
+ * Whether a failed request is one the browser cancelled because the page
+ * moved on, not the app failing: Chromium's and Firefox's abort codes, and
+ * WebKit's text, read the way Playwright reads each browser's cancellation.
+ */
+function isCancelled(errorText: string): boolean {
+  return errorText === 'net::ERR_ABORTED' || errorText === 'NS_BINDING_ABORTED' || errorText.includes('cancelled');
+}
+
+/** A browser's own request for a site icon the app never served: noise on every page of most apps. */
+function isMissingFavicon(response: Response): boolean {
+  if (response.status() !== 404) return false;
+  try {
+    return new URL(response.url()).pathname === '/favicon.ico';
+  } catch {
+    return false;
+  }
+}
+
+/** Extracts the lowercased media type without parameters (e.g. `application/json`). */
+function mediaTypeOf(contentType: string | undefined): string | undefined {
+  if (contentType === undefined) return undefined;
+  const media = contentType.split(';', 1)[0]?.trim().toLowerCase();
+  return media === undefined || media === '' ? undefined : media;
+}
+
+function isJsonMediaType(mediaType: string | undefined): boolean {
+  return mediaType === 'application/json' || mediaType?.endsWith('+json') === true;
+}
+
+function isTextLikeMediaType(mediaType: string | undefined): boolean {
+  return (
+    isJsonMediaType(mediaType) ||
+    mediaType?.startsWith('text/') === true ||
+    mediaType === 'application/xml' ||
+    mediaType?.endsWith('+xml') === true ||
+    mediaType === 'application/x-www-form-urlencoded'
+  );
+}
+
+/** Parses a non-negative integer `Content-Length` header value, if present. */
+function declaredContentLength(header: string | undefined): number | undefined {
+  if (header === undefined) return undefined;
+  const trimmed = header.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+/** Computes request start timestamp and elapsed duration from Playwright's timing record. */
+function timingOf(request: Request): { readonly startedAt: string; readonly durationMs: number } {
+  const timing = request.timing();
+  if (Number.isFinite(timing.startTime) && timing.startTime > 0) {
+    const elapsed = timing.responseEnd > 0 ? timing.responseEnd : Date.now() - timing.startTime;
+    return {
+      startedAt: new Date(timing.startTime).toISOString(),
+      durationMs: Math.max(0, Math.round(elapsed)),
+    };
+  }
+  return { startedAt: new Date().toISOString(), durationMs: 0 };
+}
+
+/** Reads `response.body()` within `BODY_READ_TIMEOUT_MS` and `maxBytes`; swallows rejections and timeouts. */
+async function readBoundedBody(response: Response, maxBytes: number): Promise<Buffer | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    // Attach `.catch` before racing so a rejection after timeout never surfaces as unhandled.
+    const bodyPromise = response.body().catch(() => undefined);
+    const bytes = await Promise.race<Buffer | undefined>([
+      bodyPromise,
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), BODY_READ_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+    if (bytes === undefined || bytes.byteLength === 0 || bytes.byteLength > maxBytes) return undefined;
+    return bytes;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/** Handle returned by `installNetworkTrace` so `flush` can drain in-flight body reads before teardown. */
+export interface NetworkTraceHandle {
+  flush(signal: AbortSignal): Promise<void>;
+}
+
+/**
+ * Installs network listeners on `context` and emits `type: 'network'` events.
+ * Always reports failed requests and 4xx/5xx responses; when `traced` is true,
+ * also reports 2xx/3xx API/document requests with timing and bounded bodies.
+ */
+export function installNetworkTrace(
+  context: BrowserContext,
+  report: (event: EngineEvent) => void,
+  options: { readonly traced: boolean },
+): NetworkTraceHandle {
+  const inFlight = new Set<Promise<void>>();
+  // Preserves response arrival order when concurrent bounded body reads finish out of order.
+  let order: Promise<void> = Promise.resolve();
+
+  const enqueue = (emit: () => void): void => {
+    const task = order.then(emit, emit);
+    order = task;
+    inFlight.add(task);
+    void task.finally(() => {
+      inFlight.delete(task);
+    });
+  };
+
+  context.on('requestfailed', (request) => {
+    const failure = request.failure()?.errorText ?? 'failed';
+    if (isCancelled(failure)) return;
+    const url = request.url();
+    if (url.startsWith('data:') || url.startsWith('blob:')) return;
+    const timing = timingOf(request);
+    const event: EngineEvent = {
+      type: 'network',
+      method: request.method(),
+      url,
+      error: failure,
+      resourceType: request.resourceType(),
+      startedAt: timing.startedAt,
+      durationMs: timing.durationMs,
+    };
+    if (inFlight.size === 0) report(event);
+    else enqueue(() => report(event));
+  });
+
+  context.on('response', (response) => {
+    const status = response.status();
+    const request = response.request();
+    const url = response.url();
+    if (url.startsWith('data:') || url.startsWith('blob:')) return;
+    const resourceType = request.resourceType();
+    const isError = status >= 400;
+    if (isError) {
+      if (isMissingFavicon(response)) return;
+    } else {
+      if (!options.traced || !TRACED_RESOURCE_TYPES.has(resourceType)) return;
+    }
+
+    const headers = response.headers();
+    const contentType = mediaTypeOf(headers['content-type']);
+    const declaredBytes = declaredContentLength(headers['content-length']);
+    const disposition = headers['content-disposition']?.toLowerCase() ?? '';
+    const isAttachment = disposition.includes('attachment');
+    const isStream = contentType === 'text/event-stream' || resourceType === 'eventsource';
+    const method = request.method();
+    const timing = timingOf(request);
+
+    const maxBytes = isError ? MAX_ERROR_RAW_BODY_BYTES : MAX_INFO_RAW_BODY_BYTES;
+    const bodyEligible =
+      options.traced &&
+      method !== 'HEAD' &&
+      !NO_BODY_STATUSES.has(status) &&
+      !isAttachment &&
+      !isStream &&
+      (declaredBytes === undefined || declaredBytes <= maxBytes) &&
+      (isError ? contentType === undefined || isTextLikeMediaType(contentType) : isJsonMediaType(contentType));
+
+    const emitEvent = (responseBytes: number | undefined, responseBody: string | undefined, finalDurationMs: number): void => {
+      report(obj({
+        type: 'network' as const,
+        method,
+        url,
+        status,
+        resourceType,
+        startedAt: timing.startedAt,
+        durationMs: finalDurationMs,
+        contentType,
+        responseBytes,
+        responseBody,
+      }));
+    };
+
+    if (!bodyEligible) {
+      if (inFlight.size === 0) emitEvent(declaredBytes, undefined, timing.durationMs);
+      else enqueue(() => emitEvent(declaredBytes, undefined, timing.durationMs));
+      return;
+    }
+
+    // Start reading the body right away, but emit in response-arrival order.
+    const reading = readBoundedBody(response, maxBytes);
+    const task = order.then(async () => {
+      const bytes = await reading;
+      let body: string | undefined;
+      if (bytes !== undefined) {
+        // When content-type was omitted on an error response, skip binary payloads containing NUL bytes.
+        const looksBinary = contentType === undefined && bytes.includes(0);
+        if (!looksBinary) body = new TextDecoder().decode(bytes);
+      }
+      const settledTiming = timingOf(request);
+      emitEvent(bytes?.byteLength ?? declaredBytes, body, Math.max(timing.durationMs, settledTiming.durationMs));
+    });
+    order = task;
+    inFlight.add(task);
+    void task.finally(() => {
+      inFlight.delete(task);
+    });
+  });
+
+  return {
+    async flush(signal: AbortSignal): Promise<void> {
+      if (inFlight.size === 0 || signal.aborted) return;
+      const done = Promise.allSettled(inFlight).then(() => undefined);
+      await Promise.race([
+        done,
+        new Promise<void>((resolve) => {
+          if (signal.aborted) resolve();
+          else signal.addEventListener('abort', () => resolve(), { once: true });
+        }),
+      ]);
+    },
+  };
+}

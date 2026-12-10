@@ -61,6 +61,8 @@ export interface StandaloneSessionOptions {
   readonly state?: RestoredState | undefined;
   /** The video this session records; absent records none. Kept always: a session's close records it as passed. */
   readonly video?: (VideoRecording & { readonly keep: 'always' }) | undefined;
+  /** Whether the session keeps a trace (passed to `EngineWorker.open` as `traced`). */
+  readonly traced?: boolean;
   /**
    * What the session's fixtures are built from over the attempt's own inputs,
    * given those: a context `context.create()` makes is given its test's
@@ -190,7 +192,7 @@ export async function launchAttempt(
   let launchCleanup: AttemptRecord['cleanup'] = 'complete';
   try {
     session = await executor.launchSession(
-      { session: options.state, recordings: { trace: undefined, video } }, artifacts.dir, attemptSignal,
+      { session: options.state, recordings: { trace: options.traced === true ? 'always' : undefined, video } }, artifacts.dir, attemptSignal,
       (cause) => { launchCleanup = 'failed'; recordFailure(cause, 'cleanup'); },
     );
   } catch (cause) { return failLaunch(cause, launchCleanup); }

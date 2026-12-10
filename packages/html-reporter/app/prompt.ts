@@ -65,6 +65,15 @@ function stepLines(step: Step, index: number, attempt: AttemptView, depth: numbe
   const head = `${index + 1}. ${'↳ '.repeat(depth)}${step.status} ${stepCall(step)}${label} (${notes.join(', ')})`;
   if (step.status === 'passed') return [head];
   const actions = step.events.flatMap((event) => (event.kind === 'engine' && event.detail !== undefined ? [`${event.detail}${event.status === 'passed' ? '' : ` (${event.status})`}`] : []));
+  const requests = step.events.flatMap((event) => {
+    if (event.kind !== 'network') return [];
+    const net = event.network;
+    if (net === undefined) return event.detail === undefined ? [] : [`network: ${event.detail} (${formatDuration(event.durationMs)})`];
+    const outcome = net.error ?? (net.status === undefined ? '' : String(net.status));
+    const count = (event.count ?? 1) > 1 ? ` x${event.count}` : '';
+    const line = `network: ${net.method} ${net.url}${outcome === '' ? '' : ` ${outcome}`}${count} (${formatDuration(event.durationMs)})`;
+    return net.responseBody === undefined ? [line] : [`${line} body=${net.responseBody}`];
+  });
   const turns = (step.turns ?? []).slice(-MAX_TURNS).map((turn) => `turn ${turn.index}: ${turn.calls.join(', ')} -> ${turn.outcome}`);
   // The attempt's own error is quoted above; a step's differing error is new.
   const error = step.error === undefined || step.error.message === attempt.error?.message ? undefined : `${step.error.code}: ${step.error.message}`;
@@ -74,6 +83,7 @@ function stepLines(step: Step, index: number, attempt: AttemptView, depth: numbe
       step.explanation === undefined ? undefined : `explanation: ${step.explanation}`,
       error === undefined ? undefined : `error: ${error}`,
       ...actions.map((action) => `action: ${action}`),
+      ...requests,
       ...turns,
     ]
       .filter((line) => line !== undefined)

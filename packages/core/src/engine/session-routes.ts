@@ -5,9 +5,10 @@
  */
 
 import { timestamp } from '../internal/ids.ts';
+import { obj } from '../internal/objects.ts';
 import { bound } from '../internal/text.ts';
 import type { EngineEvent } from './index.ts';
-import type { AppEvent, AppLogEntry, AppLogRoute, DownloadRoute, EnvironmentFacts } from './surface.ts';
+import type { AppEvent, AppLogEntry, AppLogRoute, AppNetworkEvent, DownloadRoute, EnvironmentFacts } from './surface.ts';
 
 /**
  * App log entries one attempt keeps: errors and warnings, and `info` apart
@@ -15,11 +16,43 @@ import type { AppEvent, AppLogEntry, AppLogRoute, DownloadRoute, EnvironmentFact
  * session holds no more than both while no recorder takes its entries.
  */
 export const APP_LOG_LIMITS = { errorsAndWarnings: 200, info: 100 } as const;
+/**
+ * Network events one attempt keeps: errors/4xx/5xx and 2xx/3xx apart so
+ * chatty polling never crowds out a failure. `perStep` caps one step's
+ * folded list; `bodyChars` reserves half of the attempt's body budget for
+ * error responses.
+ */
+export const NETWORK_LOG_LIMITS = {
+  errors: 100,
+  info: 150,
+  perStep: 30,
+  errorBodyChars: 1_024,
+  infoBodyChars: 512,
+  bodyChars: { errors: 32_768, info: 32_768 },
+} as const;
 /** Navigations held while no step recorder takes them, apart from the log lines so neither crowds out the other. */
 const MAX_WAITING_NAVIGATIONS = 50;
 /** Downloads held while no sink takes them. */
 const MAX_WAITING_DOWNLOADS = 50;
 const APP_LOG_LEVELS: ReadonlySet<unknown> = new Set(['error', 'warning', 'info']);
+
+/** Whether a network event is an error or error-status response (failed request or HTTP >= 400). */
+export function isNetworkErrorOrWarning(event: Pick<AppNetworkEvent, 'status' | 'error'>): boolean {
+  return event.error !== undefined || (event.status ?? 0) >= 400;
+}
+
+type WaitingBucket = 'errorsAndWarnings' | 'info' | 'navigation' | 'networkErrors' | 'networkInfo';
+
+function waitingBucket(event: AppEvent): WaitingBucket {
+  switch (event.kind) {
+    case 'navigation':
+      return 'navigation';
+    case 'network':
+      return isNetworkErrorOrWarning(event.network) ? 'networkErrors' : 'networkInfo';
+    case 'log':
+      return event.entry.level === 'info' ? 'info' : 'errorsAndWarnings';
+  }
+}
 
 /** The session's app log route; see `AppLogRoute`. */
 export function createAppLogRoute(): AppLogRoute {
@@ -27,16 +60,21 @@ export function createAppLogRoute(): AppLogRoute {
   const waiting: { event: AppEvent; at: string }[] = [];
   // While no recorder takes them, each kind waits within its own quota, so
   // chatter before the first step never crowds out an error.
-  const held = { errorsAndWarnings: 0, info: 0, navigation: 0 };
-  const quota = { ...APP_LOG_LIMITS, navigation: MAX_WAITING_NAVIGATIONS };
+  const held: Record<WaitingBucket, number> = { errorsAndWarnings: 0, info: 0, navigation: 0, networkErrors: 0, networkInfo: 0 };
+  const quota: Record<WaitingBucket, number> = {
+    ...APP_LOG_LIMITS,
+    navigation: MAX_WAITING_NAVIGATIONS,
+    networkErrors: NETWORK_LOG_LIMITS.errors,
+    networkInfo: NETWORK_LOG_LIMITS.info,
+  };
   const pass = (event: AppEvent): void => {
     if (sink !== undefined) {
       sink(event, timestamp());
       return;
     }
-    const kind = event.kind === 'navigation' ? 'navigation' : event.entry.level === 'info' ? 'info' : 'errorsAndWarnings';
-    if (held[kind] >= quota[kind]) return;
-    held[kind] += 1;
+    const bucket = waitingBucket(event);
+    if (held[bucket] >= quota[bucket]) return;
+    held[bucket] += 1;
     waiting.push({ event, at: timestamp() });
   };
   return {
@@ -48,6 +86,11 @@ export function createAppLogRoute(): AppLogRoute {
     navigated(line) {
       if (typeof line === 'string' && line.trim() !== '') pass({ kind: 'navigation', line });
     },
+    network(event) {
+      if (typeof event.method === 'string' && event.method.trim() !== '' && typeof event.url === 'string' && event.url.trim() !== '') {
+        pass({ kind: 'network', network: event });
+      }
+    },
     route(next) {
       sink = next;
       if (sink === undefined) return;
@@ -55,6 +98,8 @@ export function createAppLogRoute(): AppLogRoute {
       held.errorsAndWarnings = 0;
       held.info = 0;
       held.navigation = 0;
+      held.networkErrors = 0;
+      held.networkInfo = 0;
     },
   };
 }
@@ -100,12 +145,8 @@ export function createDownloadRoute(onFailure: (cause: unknown) => void): Downlo
   };
 }
 
-/**
- * One engine event as an app log entry. A request is one line, method, URL,
- * and status or error; an error status is a warning from 400 and an error
- * from 500, and a request that failed is an error.
- */
-export function appLogEntry(event: Extract<EngineEvent, { type: 'console' | 'pageError' | 'network' | 'system' }>): AppLogEntry | undefined {
+/** One engine event as an app log entry. */
+export function appLogEntry(event: Extract<EngineEvent, { type: 'console' | 'pageError' | 'system' }>): AppLogEntry {
   switch (event.type) {
     case 'console':
       return { source: 'console', level: event.level, text: event.text };
@@ -113,13 +154,31 @@ export function appLogEntry(event: Extract<EngineEvent, { type: 'console' | 'pag
       return { source: 'error', level: 'error', text: event.text };
     case 'system':
       return { source: 'system', level: event.level, text: event.text };
-    case 'network': {
-      if (typeof event.method !== 'string' || typeof event.url !== 'string') return undefined;
-      const outcome = typeof event.error === 'string' ? event.error : typeof event.status === 'number' ? String(event.status) : '';
-      const level = typeof event.error === 'string' || (event.status ?? 0) >= 500 ? 'error' : (event.status ?? 0) >= 400 ? 'warning' : 'info';
-      return { source: 'network', level, text: `${event.method} ${event.url}${outcome === '' ? '' : ` ${outcome}`}` };
-    }
   }
+}
+
+const nonEmpty = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined);
+const nonNegInt = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined);
+
+/** Validates one `network` engine event at the session seam; drops malformed ones. */
+export function normalizeNetworkEvent(event: Extract<EngineEvent, { type: 'network' }>): AppNetworkEvent | undefined {
+  const method = nonEmpty(event.method);
+  const url = nonEmpty(event.url);
+  if (method === undefined || url === undefined) return undefined;
+  const durationMs = typeof event.durationMs === 'number' && Number.isFinite(event.durationMs) && event.durationMs >= 0 ? Math.round(event.durationMs) : undefined;
+  const startedAt = typeof event.startedAt === 'string' && !Number.isNaN(Date.parse(event.startedAt)) ? event.startedAt : undefined;
+  return obj({
+    method: method.toUpperCase(),
+    url,
+    status: nonNegInt(event.status),
+    error: nonEmpty(event.error),
+    resourceType: nonEmpty(event.resourceType),
+    durationMs,
+    startedAt,
+    contentType: nonEmpty(event.contentType),
+    responseBytes: nonNegInt(event.responseBytes),
+    responseBody: typeof event.responseBody === 'string' && event.responseBody !== '' ? event.responseBody : undefined,
+  });
 }
 
 /** Facts `environment` keeps, and the characters of each key and value once redacted. */
@@ -167,7 +226,12 @@ export function redactHeardEvent<T extends HeardEvent>(event: T, redact: (text: 
     case 'system':
       return { ...event, text: text(event.text) };
     case 'network':
-      return { ...event, url: text(event.url), ...(event.error === undefined ? {} : { error: text(event.error) }) };
+      return {
+        ...event,
+        url: text(event.url),
+        ...(event.error === undefined ? {} : { error: text(event.error) }),
+        ...(event.responseBody === undefined ? {} : { responseBody: text(event.responseBody) }),
+      };
     case 'navigation':
       return { ...event, line: text(event.line) };
     case 'error':

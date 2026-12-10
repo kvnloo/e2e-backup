@@ -56,7 +56,15 @@ describe('traces', () => {
         expect(open).toMatchObject({ api: 'app.open', phase: 'beforeEach' });
         expect(open!.events).toEqual([]);
         expect(tap!.phase).toBeUndefined();
-        expect(tap!.events).toEqual([expect.objectContaining({ kind: 'engine', name: 'tap', status: 'passed', detail: 'tap button "Submit"' })]);
+        expect(tap!.events).toEqual([
+          expect.objectContaining({
+            kind: 'network',
+            status: 'failed',
+            count: 1,
+            network: { method: 'POST', url: `${FAKE_APP_URL}/api/save`, status: 500 },
+          }),
+          expect.objectContaining({ kind: 'engine', name: 'tap', status: 'passed', detail: 'tap button "Submit"' }),
+        ]);
         // Launched before any step, the warning belongs to none; the failed request to the tap that sent it.
         expect(attempt.appLog).toEqual([
           { source: 'console', level: 'warning', text: 'booting', at: expect.any(String) },
@@ -71,10 +79,77 @@ describe('traces', () => {
         const page = readFileSync(path.join(project.dir, pages[0]!), 'utf8');
         expect(page).toContain('1. ✓ `app.open` `/` (');
         expect(page).toContain('in beforeEach)');
-        expect(page).toContain('   - ✗ network error: `POST /api/save 500`');
+        expect(page).toContain('   - ✗ `POST /api/save` 500 (0ms)');
+        expect(page).toContain('- step 2 · ✗ network error: `POST /api/save 500`');
         expect(page).toContain('- before step 1 · ⚠ console warning: `booting`');
         expect(page).toContain('   - tap button "Submit" (');
         expect(page).toMatch(/ {3}- expect gave up after \d+ reads in [\d.]+m?s: count 1 \(1 match\) x\d+/);
+      } finally {
+        project.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it(
+    'renders per-step network logs with 2xx bodies, folded polls, failure bodies, and secret redaction',
+    async () => {
+      const fake = createFakeEngine({
+        platform: 'web',
+        perform: (_ref, _action, _call, index) => {
+          fake.emit(index, {
+            type: 'network',
+            method: 'GET',
+            url: `${FAKE_APP_URL}/api/cart?key=super-secret-value`,
+            status: 200,
+            durationMs: 14,
+            resourceType: 'fetch',
+            contentType: 'application/json',
+            responseBody: '{"items":[],"secret":"super-secret-value"}',
+          });
+          for (let i = 0; i < 3; i += 1) {
+            fake.emit(index, {
+              type: 'network',
+              method: 'GET',
+              url: `${FAKE_APP_URL}/api/poll`,
+              status: 200,
+              durationMs: 9,
+              resourceType: 'fetch',
+            });
+          }
+          fake.emit(index, {
+            type: 'network',
+            method: 'POST',
+            url: `${FAKE_APP_URL}/api/orders`,
+            status: 422,
+            durationMs: 63,
+            resourceType: 'fetch',
+            contentType: 'application/json',
+            responseBody: '{"error":"coupon expired"}',
+          });
+        },
+      });
+      const { outcome, project } = await runProject(
+        { 'tests/save.e2e.ts': SUITE },
+        {
+          appUrl: FAKE_APP_URL,
+          config: {
+            targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
+            actionTimeout: 300,
+            secrets: { apiKey: 'super-secret-value' },
+          } as E2EConfig,
+        },
+      );
+      try {
+        assertValidReport(outcome.report);
+        const page = readTrace(project.dir, outcome.report.run.results[0]!.id)!;
+        expect(page).not.toContain('super-secret-value');
+        expect(page).toContain('   - ⇄ `GET /api/cart?key=<secret:apiKey>` 200 (14ms) `{"items":[],"secret":"<secret:apiKey>"}`');
+        expect(page).toContain('   - ⇄ `GET /api/poll` 200 ×3 (9ms)');
+        expect(page).toContain('   - ⚠ `POST /api/orders` 422 (63ms)');
+        expect(page).toContain('     - body: `{"error":"coupon expired"}`');
+        // No duplicated flat network line under the step itself.
+        expect(page).not.toContain('   - ⚠ network warning:');
       } finally {
         project.cleanup();
       }

@@ -24,6 +24,17 @@ const PAGE = `<!doctype html><html><body><h1>Todos</h1><script>
   setTimeout(() => { throw new RangeError('render loop exceeded'); }, 0);
 </script></body></html>`;
 
+const TRACED_PAGE = `<!doctype html><html><body><h1>Traced</h1>
+<script src="/static.js"></script>
+<script src="/missing.js"></script>
+<script>
+  window.tracedDone = Promise.all([
+    fetch('/api/ok'),
+    fetch('/api/big'),
+    fetch('/api/todos'),
+  ]).then(() => true);
+</script></body></html>`;
+
 const MOVING = `<!doctype html><html><body><h1>Moving</h1><button onclick="this.textContent = 'Counted'">Count</button><script>
   const frame = document.createElement('iframe');
   frame.name = 'pay';
@@ -56,6 +67,18 @@ describe('app log', () => {
       if (request.url === '/') {
         response.writeHead(200, { 'content-type': 'text/html' });
         response.end(PAGE);
+      } else if (request.url === '/traced') {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(TRACED_PAGE);
+      } else if (request.url === '/static.js') {
+        response.writeHead(200, { 'content-type': 'application/javascript' });
+        response.end('window.__loaded = true;');
+      } else if (request.url === '/api/ok') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end('{"ok":true}');
+      } else if (request.url === '/api/big') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ pad: 'x'.repeat(40_000) }));
       } else if (request.url === '/moving') {
         response.writeHead(200, { 'content-type': 'text/html' });
         response.end(MOVING);
@@ -93,13 +116,47 @@ describe('app log', () => {
           { type: 'console', level: 'info', text: expect.stringMatching(/^ready \(at /) },
           { type: 'console', level: 'warning', text: expect.stringMatching(/^deprecated prop \(at http:\/\/127\.0\.0\.1:\d+\/:\d+\)$/) },
           { type: 'console', level: 'error', text: expect.stringMatching(/^failed to load todos /) },
-          { type: 'network', method: 'GET', url: `${url}/api/todos`, status: 500 },
-          { type: 'network', method: 'GET', url: `${url}/api/missing`, status: 404 },
+          { type: 'network', method: 'GET', url: `${url}/api/todos`, status: 500, resourceType: 'fetch', contentType: 'application/json', durationMs: expect.any(Number), startedAt: expect.any(String) },
+          { type: 'network', method: 'GET', url: `${url}/api/missing`, status: 404, resourceType: 'fetch', durationMs: expect.any(Number), startedAt: expect.any(String) },
           { type: 'pageError', text: expect.stringMatching(/^RangeError: render loop exceeded/) },
-          { type: 'network', method: 'GET', url: `${url}/api/reset`, error: expect.stringMatching(/^net::ERR_/) },
+          { type: 'network', method: 'GET', url: `${url}/api/reset`, error: expect.stringMatching(/^net::ERR_/), resourceType: 'fetch', durationMs: expect.any(Number), startedAt: expect.any(String) },
         ]));
         expect(entries).toHaveLength(7);
+        // Untraced handles never read response bodies or emit 2xx requests.
+        for (const entry of entries) {
+          if (entry.type === 'network') expect(entry.responseBody).toBeUndefined();
+        }
         expect(entries.some((entry) => 'text' in entry && entry.text.startsWith('Failed to load resource'))).toBe(false);
+      } finally {
+        await opened.close();
+      }
+    } finally {
+      await worker.dispose({ signal: AbortSignal.timeout(30_000) });
+    }
+  });
+
+  it('captures 2xx API/document requests, timing, and bounded bodies when traced while skipping 2xx static assets', async () => {
+    const { worker } = await startWorker({}, { app: appAt(`${url}/`) });
+    try {
+      const opened = await openHandle(worker, { traced: true });
+      try {
+        const browser = browserOf(opened.handle, [], { action: 30_000, test: 30_000 });
+        await browser.goto('/traced');
+        await browser.evaluate(() => (window as unknown as { tracedDone: Promise<boolean> }).tracedDone);
+        await opened.handle.flush(operation());
+        const network = opened.events.filter((event): event is Extract<EngineEvent, { type: 'network' }> => event.type === 'network');
+        // 2xx static subresource is skipped; 404 script is kept.
+        expect(network.some((entry) => entry.url.endsWith('/static.js'))).toBe(false);
+        expect(network).toEqual(expect.arrayContaining([
+          expect.objectContaining({ method: 'GET', url: `${url}/traced`, status: 200, resourceType: 'document', contentType: 'text/html' }),
+          expect.objectContaining({ method: 'GET', url: `${url}/missing.js`, status: 404, resourceType: 'script' }),
+          expect.objectContaining({ method: 'GET', url: `${url}/api/ok`, status: 200, resourceType: 'fetch', contentType: 'application/json', responseBody: '{"ok":true}', responseBytes: 11 }),
+          expect.objectContaining({ method: 'GET', url: `${url}/api/todos`, status: 500, resourceType: 'fetch', contentType: 'application/json', responseBody: '{}', responseBytes: 2 }),
+        ]));
+        // Oversized 2xx JSON omits responseBody while keeping metadata.
+        const big = network.find((entry) => entry.url.endsWith('/api/big'));
+        expect(big).toMatchObject({ method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json' });
+        expect(big?.responseBody).toBeUndefined();
       } finally {
         await opened.close();
       }

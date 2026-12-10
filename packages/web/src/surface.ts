@@ -181,6 +181,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   private readonly navigations = new Set<NavigationWatch>();
   /** What the handle tells its trace beside the app log; absent when it is not traced. */
   private readonly trace: TraceFeed | undefined;
+  /** Drains in-flight trace response body reads on the active context. */
+  private flushNetwork: ((signal: AbortSignal) => Promise<void>) | undefined;
   /**
    * The handle's network routes. Registered on the context, not a page, so
    * they cover every page the handle opens (the first navigation included)
@@ -263,10 +265,16 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         }
         target.setDefaultTimeout(CONTEXT_DEFAULT_TIMEOUT_MS);
         target.on('dialog', (dialog) => { void dialogs.dispatch(dialog); });
-        installAppLog(target, this.emit, {
-          ownNavigation: (page) => this.navigates(page),
-          testPage: () => this.openPage(),
-        });
+        const network = installAppLog(
+          target,
+          this.emit,
+          {
+            ownNavigation: (page) => this.navigates(page),
+            testPage: () => this.openPage(),
+          },
+          { traced: this.trace !== undefined },
+        );
+        this.flushNetwork = (signal) => network.flush(signal);
         await installConfiguredHeaders(target, worker.credentialScope, settings.headers);
         if (granted.length > 0) await grantPermissions(target, granted, permissions === 'all');
         for (const stored of routes) await target.route(stored.predicate, stored.handler);
@@ -310,11 +318,13 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   /**
-   * Waits for a route or dialog handler still running and reports the error
-   * one of them latched as an `error` event; never throws.
+   * Waits for a route or dialog handler still running, drains in-flight trace
+   * response body reads, and reports the error one of them latched as an
+   * `error` event; never throws.
    */
-  flush(call: EngineCall): Promise<void> {
-    return this.latch.flush(call);
+  async flush(call: EngineCall): Promise<void> {
+    await this.latch.flush(call);
+    await this.flushNetwork?.(call.signal);
   }
 
   /** The browser the handle runs on and the user agent its page reports, for the trace header. */

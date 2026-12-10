@@ -209,6 +209,7 @@ export class MadeContexts implements ContextMaker {
         onRecordingLink: guest.recordingLink,
         onDownload: guest.download,
         ...(guest.recordsVideo ? { video: { keep: 'always', policy: 'best-effort' } as const } : {}),
+        ...(environment.session.screens.traced ? { traced: true } : {}),
         cancelsOnClose: {
           closed: () => new E2EError('infrastructure', 'CANCELLED', `context "${name}" is closed`),
           cut: (call) => new E2EError('infrastructure', 'CANCELLED', `context "${name}" closed while ${call} was running`),
