@@ -567,8 +567,8 @@ importers:
   packages/browserstack:
     dependencies:
       '@agent-device/browserstack':
-        specifier: 0.22.0-nightly-0-22.20261210.423
-        version: 0.22.0-nightly-0-22.20261210.423
+        specifier: 0.22.0
+        version: 0.22.0
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -701,8 +701,8 @@ importers:
   packages/e2b:
     dependencies:
       agent-device:
-        specifier: 0.22.0-nightly-0-22.20261210.423
-        version: 0.22.0-nightly-0-22.20261210.423(ai@7.0.164(zod@4.6.7))
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.0.164(zod@4.6.7))
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -974,11 +974,11 @@ importers:
   packages/limrun:
     dependencies:
       '@agent-device/limrun':
-        specifier: 0.22.0-nightly-0-22.20261210.423
-        version: 0.22.0-nightly-0-22.20261210.423(supports-color@8.1.1)
+        specifier: 0.22.0
+        version: 0.22.0(supports-color@8.1.1)
       agent-device:
-        specifier: 0.22.0-nightly-0-22.20261210.423
-        version: 0.22.0-nightly-0-22.20261210.423(ai@7.0.134(zod@4.6.7))
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.0.134(zod@4.6.7))
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -1005,15 +1005,15 @@ importers:
         specifier: 0.2.5
         version: 0.2.5
       agent-device:
-        specifier: 0.22.0-nightly-0-22.20261210.423
-        version: 0.22.0-nightly-0-22.20261210.423(ai@7.1.1(zod@4.6.7))
+        specifier: 0.22.0
+        version: 0.22.0(ai@7.1.1(zod@4.6.7))
       zod:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
       '@agent-device/browserstack':
-        specifier: 0.22.0-nightly-0-22.20261210.423
-        version: 0.22.0-nightly-0-22.20261210.423
+        specifier: 0.22.0
+        version: 0.22.0
       '@e2e-dev/core':
         specifier: workspace:*
         version: link:../core
@@ -1075,8 +1075,8 @@ importers:
   packages/revyl:
     dependencies:
       '@agent-device/revyl':
-        specifier: 0.22.0-nightly-0-22.20261210.423
-        version: 0.22.0-nightly-0-22.20261210.423
+        specifier: 0.22.0
+        version: 0.22.0
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -1121,8 +1121,8 @@ importers:
   packages/testmu:
     dependencies:
       '@agent-device/testmu':
-        specifier: 0.22.0-nightly-0-22.20261210.423
-        version: 0.22.0-nightly-0-22.20261210.423
+        specifier: 0.22.0
+        version: 0.22.0
     devDependencies:
       '@e2e-dev/mobile':
         specifier: workspace:*
@@ -1173,20 +1173,20 @@ importers:
 
 packages:
 
-  '@agent-device/browserstack@0.22.0-nightly-0-22.20261210.423':
-    resolution: {integrity: sha512-gX9udGUwt2wdsapw2n55+IOMYLYjlbis5a96agNexnJbgW0HeQTrXpVEXuXUSaddRHgX+LppZSh0KTzmOlO9HQ==}
+  '@agent-device/browserstack@0.22.0':
+    resolution: {integrity: sha512-wtD98bq/ravQf1Fu0GBslrux23MsnVOxJmBUsJOQXSYRWz5VPXhmZNzMNZileI2rQdPGuRYT/mjtKqYh75zsSQ==}
     engines: {node: '>=22.12'}
 
-  '@agent-device/limrun@0.22.0-nightly-0-22.20261210.423':
-    resolution: {integrity: sha512-Z/p0wx92L1kuBvexiqqgaKz4eohPv1bI59QGBAFZOLcqM5mO3Wa1Gy+8dTnOFDpOdGc/L5sgdTL1NYqOGFRH2A==}
+  '@agent-device/limrun@0.22.0':
+    resolution: {integrity: sha512-2H17QPU0dheWUTnLtoY79fSbxthO7ICMytvxu7qLnf5hbeiw3mNXMSI7xhPr8SC6LHtqXPmToHFknHK8CoxerQ==}
     engines: {node: '>=22.12'}
 
-  '@agent-device/revyl@0.22.0-nightly-0-22.20261210.423':
-    resolution: {integrity: sha512-GLXrSnow5fCjpJvG7WEMMgt53q2FLkZ1FAAHr7ntu3rj18/xIlKWqLLY0ZTzmuNyS3+To3QDqttkXUiaMvoTbQ==}
+  '@agent-device/revyl@0.22.0':
+    resolution: {integrity: sha512-iyfcAnJCX9LmJQXHXPFk5O3M06LDQeYbkLCwE4bHMDby7AzWUlIQeK3SSJVNHcYwr39O0DdrK9pPTu9gO9EGyA==}
     engines: {node: '>=22.12'}
 
-  '@agent-device/testmu@0.22.0-nightly-0-22.20261210.423':
-    resolution: {integrity: sha512-E6kxM+db7hx8oxsx/vU03ZUkrP/1IioUZMqwl7vnte/c+PplxNvIYZ1RYfakHaHzru9fcUSlIgREc7LivzmK3Q==}
+  '@agent-device/testmu@0.22.0':
+    resolution: {integrity: sha512-POFEChiuvXd7eM47Cp8kdbQn5ci/tzuSSNXHwnwPLp3NWoSPx5TugDrJN91v/jUX+uf+jIHZdPbDjvYK+se4Gg==}
     engines: {node: '>=22.12'}
 
   '@agentclientprotocol/sdk@2.13.2':
@@ -4181,8 +4181,8 @@ packages:
     engines: {node: '>=18.18'}
     hasBin: true
 
-  agent-device@0.22.0-nightly-0-22.20261210.423:
-    resolution: {integrity: sha512-rSlv/CcU8iQEpz7DL/nikIM/f+9GrQJL8WYfqj/sCcm7/NYhdpYSwNIREo8wMWyMN/LDkdXuSC+mjxtIcGYc0A==}
+  agent-device@0.22.0:
+    resolution: {integrity: sha512-NFcWfsypSHlH1uZ7AejwtC5RLzmYTHyvPoqNezdgr5ONB/tie5ZeFni8Di5ZXkKSMf0EegM8BnjkcUercghngg==}
     engines: {node: '>=22.12'}
     hasBin: true
     peerDependencies:
@@ -6795,9 +6795,9 @@ packages:
 
 snapshots:
 
-  '@agent-device/browserstack@0.22.0-nightly-0-22.20261210.423': {}
+  '@agent-device/browserstack@0.22.0': {}
 
-  '@agent-device/limrun@0.22.0-nightly-0-22.20261210.423(supports-color@8.1.1)':
+  '@agent-device/limrun@0.22.0(supports-color@8.1.1)':
     dependencies:
       '@limrun/xdelta3-wasm': 0.2.0
       eventsource-client: 1.2.0
@@ -6812,9 +6812,9 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@agent-device/revyl@0.22.0-nightly-0-22.20261210.423': {}
+  '@agent-device/revyl@0.22.0': {}
 
-  '@agent-device/testmu@0.22.0-nightly-0-22.20261210.423': {}
+  '@agent-device/testmu@0.22.0': {}
 
   '@agentclientprotocol/sdk@2.13.2(@modelcontextprotocol/server@2.5.0)(zod@4.6.7)':
     dependencies:
@@ -9546,15 +9546,15 @@ snapshots:
 
   agent-cli-detector@0.1.8: {}
 
-  agent-device@0.22.0-nightly-0-22.20261210.423(ai@7.0.134(zod@4.6.7)):
+  agent-device@0.22.0(ai@7.0.134(zod@4.6.7)):
     optionalDependencies:
       ai: 7.0.134(zod@4.6.7)
 
-  agent-device@0.22.0-nightly-0-22.20261210.423(ai@7.0.164(zod@4.6.7)):
+  agent-device@0.22.0(ai@7.0.164(zod@4.6.7)):
     optionalDependencies:
       ai: 7.0.164(zod@4.6.7)
 
-  agent-device@0.22.0-nightly-0-22.20261210.423(ai@7.1.1(zod@4.6.7)):
+  agent-device@0.22.0(ai@7.1.1(zod@4.6.7)):
     optionalDependencies:
       ai: 7.1.1(zod@4.6.7)
 
