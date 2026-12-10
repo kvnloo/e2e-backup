@@ -1384,6 +1384,21 @@ export class StepRecorder {
         last.durationMs = redacted.durationMs;
         return;
       }
+      if (isNetworkErrorOrWarning(redacted.network)) {
+        let stepNetworkCount = 0;
+        let oldestInfoIndex = -1;
+        for (let index = 0; index < step.events.length; index += 1) {
+          const existing = step.events[index]!;
+          if (existing.kind !== 'network') continue;
+          stepNetworkCount += 1;
+          if (oldestInfoIndex === -1 && existing.network !== undefined && !isNetworkErrorOrWarning(existing.network)) {
+            oldestInfoIndex = index;
+          }
+        }
+        if ((stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || step.events.length >= this.maxEventsPerStep) && oldestInfoIndex !== -1) {
+          step.events.splice(oldestInfoIndex, 1);
+        }
+      }
     }
     if (step.events.length >= this.maxEventsPerStep) return;
     step.events.push(redacted);

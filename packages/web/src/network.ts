@@ -87,12 +87,12 @@ function timingOf(request: Request): { readonly startedAt: string; readonly dura
 
 /** Races `promise` against a deadline; swallows rejections and returns `undefined` on failure or timeout. */
 async function raceTimeout<T>(promise: Promise<T>, deadlineMs: number): Promise<T | undefined> {
+  // Attach `.catch` before any early return or race so a late rejection never surfaces as unhandled.
+  const safe = promise.catch(() => undefined);
   const remaining = deadlineMs - Date.now();
   if (remaining <= 0) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    // Attach `.catch` before racing so a rejection after timeout never surfaces as unhandled.
-    const safe = promise.catch(() => undefined);
     return await Promise.race<T | undefined>([
       safe,
       new Promise<undefined>((resolve) => {

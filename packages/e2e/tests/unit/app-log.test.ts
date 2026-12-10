@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '@e2e-dev/core/lib/engine/index';
 import type { AppEvent, AppLogEntry } from '@e2e-dev/core/lib/engine/surface';
+import { mirrorGuestSteps } from '@e2e-dev/core/lib/run/guest-steps';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { openEngineSession } from '../helpers/engine-session.ts';
 import { createFakeEngine } from '../helpers/fake-engine.ts';
@@ -182,6 +183,26 @@ describe('StepRecorder.recordAppEvent', () => {
       steps.recordAppEvent({ kind: 'network', network: { method: 'POST', url: 'http://127.0.0.1:4000/dropped', status: 500, responseBody: 'x'.repeat(1024) } });
     });
     expect(steps.all()[2]!.events.every((event) => event.kind === 'engine')).toBe(true);
+  });
+
+  it('evicts the oldest 2xx network event on mirrored guest steps when a failure arrives at capacity', async () => {
+    const owner = new StepRecorder('owner', { maxEventsPerStep: 4 });
+    const mirror = mirrorGuestSteps(owner, 'guest', '/tmp');
+    const guest = new StepRecorder('guest', { maxEventsPerStep: 4, mirror: mirror.progress });
+    await guest.run('app', 'app.open', '/', async () => {
+      for (let index = 0; index < 4; index += 1) {
+        guest.recordAppEvent({ kind: 'network', network: { method: 'GET', url: `http://127.0.0.1:4000/ok/${index}`, status: 200 } });
+      }
+      guest.recordAppEvent({ kind: 'network', network: { method: 'POST', url: 'http://127.0.0.1:4000/fail', status: 500 } });
+    });
+    const urls = (events: readonly { readonly network?: { readonly url: string } }[]) => events.map((event) => event.network?.url);
+    expect(urls(owner.all()[0]!.events)).toEqual(urls(guest.all()[0]!.events));
+    expect(urls(owner.all()[0]!.events)).toEqual([
+      'http://127.0.0.1:4000/ok/1',
+      'http://127.0.0.1:4000/ok/2',
+      'http://127.0.0.1:4000/ok/3',
+      'http://127.0.0.1:4000/fail',
+    ]);
   });
 });
 
