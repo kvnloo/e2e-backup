@@ -329,15 +329,63 @@ export function shortenLoopbackUrl(url: string): string {
   return url.replace(/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?(?=\/)/, '');
 }
 
-/** Pretty-prints valid JSON response bodies; leaves clipped or non-JSON bodies untouched. */
+/** Pretty-prints valid JSON response bodies without altering numeric tokens; leaves clipped or non-JSON bodies untouched. */
 export function prettyBody(body: string): string {
   const trimmed = body.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return body;
   try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
+    JSON.parse(trimmed);
   } catch {
     return body;
   }
+  let out = '';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < trimmed.length; index += 1) {
+    const ch = trimmed[index]!;
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue;
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[') {
+      const closing = ch === '{' ? '}' : ']';
+      let next = index + 1;
+      while (next < trimmed.length && (trimmed[next] === ' ' || trimmed[next] === '\t' || trimmed[next] === '\n' || trimmed[next] === '\r')) next += 1;
+      if (trimmed[next] === closing) {
+        out += ch + closing;
+        index = next;
+      } else {
+        depth += 1;
+        out += `${ch}\n${'  '.repeat(depth)}`;
+      }
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      depth -= 1;
+      out += `\n${'  '.repeat(depth)}${ch}`;
+      continue;
+    }
+    if (ch === ',') {
+      out += `,\n${'  '.repeat(depth)}`;
+      continue;
+    }
+    if (ch === ':') {
+      out += ': ';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 /** One network request flattened across an attempt's steps for the Network tab. */

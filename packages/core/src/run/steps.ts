@@ -986,9 +986,9 @@ export class StepRecorder {
     // one keeps its record, the one opened here included: with nothing
     // retained it is still there for `abandonRunning` to fail.
     while (this.retainSteps !== undefined && this.steps.length > this.retainSteps && !this.active.has(this.steps[0]!.id)) this.steps.shift();
+    this.publishStart(record);
     for (const { line, at } of this.earlyNavigations.splice(0)) this.fileNavigation(record, line, at);
     for (const { network, at } of this.earlyNetwork.splice(0)) this.fileNetwork(record, network, at);
-    this.publishStart(record);
     return step;
   }
 
@@ -1364,11 +1364,13 @@ export class StepRecorder {
 
     this.networkBodyChars[bucket] += bodyCharsCharged;
     this.networkCounts[bucket] += 1;
-    this.push(target, { kind: 'network', startedAt, durationMs, status, count: 1, detail, network: storedNetwork });
+    // `fileNetwork` already checked consecutive folding before any eviction; skip folding again in `push`
+    // so an eviction that exposes a prior matching error cannot silently fold on the guest without updating its mirror.
+    this.push(target, { kind: 'network', startedAt, durationMs, status, count: 1, detail, network: storedNetwork }, { fold: false });
   }
 
   /** Appends an event to a step, its prose redacted, within the per-step cap. */
-  private push(step: StepRecord, event: StepEvent): void {
+  private push(step: StepRecord, event: StepEvent, options?: { readonly fold?: boolean }): void {
     // Redacted before it is cut, so no cut leaves the head of a secret behind.
     const detail = event.detail === undefined ? undefined : bound(this.redactText(event.detail), MAX_EVENT_DETAIL_CHARS);
     const network = event.network === undefined ? undefined : this.redactNetwork(event.network);
@@ -1378,11 +1380,13 @@ export class StepRecorder {
       ...(network === undefined ? {} : { network }),
     };
     if (redacted.kind === 'network' && redacted.network !== undefined) {
-      const last = lastNetworkEvent(step);
-      if (last?.network !== undefined && sameNetworkFold(last.network, redacted.network)) {
-        last.count = (last.count ?? 1) + 1;
-        last.durationMs = redacted.durationMs;
-        return;
+      if (options?.fold !== false) {
+        const last = lastNetworkEvent(step);
+        if (last?.network !== undefined && sameNetworkFold(last.network, redacted.network)) {
+          last.count = (last.count ?? 1) + 1;
+          last.durationMs = redacted.durationMs;
+          return;
+        }
       }
       if (isNetworkErrorOrWarning(redacted.network)) {
         let stepNetworkCount = 0;

@@ -21,7 +21,7 @@ import {
 import { CodeFrame, ErrorBlock, hasFrame } from './failure.tsx';
 import { NetworkPanel } from './network.tsx';
 import { failurePrompt } from './prompt.ts';
-import { routeHref } from './route.ts';
+import { replaceRoute, routeHref } from './route.ts';
 import { isPortrait, VideoPlayer, type VideoShape } from './player.tsx';
 import { Icon, StatusTag, StepStatusIcon, Tag } from './ui.tsx';
 
@@ -82,7 +82,14 @@ export function TestView({
           key={`${result.id}:${attempt.index}`}
           attempt={attempt}
           model={model}
-          initialTab={tabParam === 'network' ? 'network' : 'steps'}
+          tabParam={tabParam}
+          onTabChange={(next) =>
+            replaceRoute({
+              test: result.id,
+              ...(attemptParam === null ? {} : { attempt: attemptParam }),
+              ...(next === 'network' ? { tab: 'network' } : {}),
+            })
+          }
           prompt={() => failurePrompt(model, result, attempt, { number: attempts.indexOf(attempt) + 1, count: attempts.length })}
         />
       )}
@@ -99,19 +106,21 @@ function AttemptPanel({
   model,
   prompt,
   platform,
-  initialTab,
+  tabParam,
+  onTabChange,
 }: {
   attempt: AttemptView;
   model: ReportModel;
   prompt: () => string;
   platform: string;
-  initialTab: 'steps' | 'network';
+  tabParam: string | null;
+  onTabChange: (tab: 'steps' | 'network') => void;
 }) {
   const videos = useMemo(() => timedVideos(attempt.artifacts, model.media), [attempt, model.media]);
   const networkEntries = useMemo(() => attemptNetwork(attempt), [attempt]);
   const networkErrors = useMemo(() => networkEntries.filter((entry) => entry.severity === 'error').length, [networkEntries]);
   const networkWarnings = useMemo(() => networkEntries.filter((entry) => entry.severity === 'warning').length, [networkEntries]);
-  const [tab, setTab] = useState<'steps' | 'network'>(initialTab === 'network' && networkEntries.length > 0 ? 'network' : 'steps');
+  const tab: 'steps' | 'network' = tabParam === 'network' && networkEntries.length > 0 ? 'network' : 'steps';
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoIndex, setVideoIndex] = useState(0);
   const [playhead, setPlayhead] = useState<number | undefined>(undefined);
@@ -192,7 +201,7 @@ function AttemptPanel({
                 aria-selected={tab === 'steps'}
                 aria-pressed={tab === 'steps'}
                 className="e2e-action group -mb-px flex items-baseline gap-e2e-1 border-b-2 border-transparent pb-e2e-1 aria-selected:border-shade-100 aria-selected:text-shade-100"
-                onClick={() => setTab('steps')}
+                onClick={() => onTabChange('steps')}
               >
                 <span>steps</span>
                 <span className="text-shade-500 group-aria-selected:text-shade-300">{formatDuration(attempt.durationMs)}</span>
@@ -203,7 +212,7 @@ function AttemptPanel({
                 aria-selected={tab === 'network'}
                 aria-pressed={tab === 'network'}
                 className="e2e-action group -mb-px flex items-baseline gap-e2e-1 border-b-2 border-transparent pb-e2e-1 aria-selected:border-shade-100 aria-selected:text-shade-100"
-                onClick={() => setTab('network')}
+                onClick={() => onTabChange('network')}
               >
                 <span>network</span>
                 <span className="text-shade-500 group-aria-selected:text-shade-300">{networkEntries.length}</span>

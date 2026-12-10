@@ -241,14 +241,18 @@ export function mirrorGuestSteps(steps: StepRecorder, actor: string, root: strin
         filedById.set(record.id, filed);
         return;
       }
-      const step = running.get(record.id);
-      if (step === undefined) return;
       if (progress.phase === 'event') {
+        if (cut) return;
+        // Late async events (such as network responses) can land on a completed guest step via `lastOwn()`.
+        const filed = running.get(record.id)?.filed ?? filedById.get(record.id);
+        if (filed === undefined) return;
         // The recorder redacts an event's detail as it keeps it; its reasoning is the other prose it carries.
         const { reasoning } = progress.event;
-        step.filed.tell({ phase: 'event', api: progress.api, event: reasoning === undefined ? progress.event : { ...progress.event, reasoning: redact(reasoning) } });
+        filed.tell({ phase: 'event', api: progress.api, event: reasoning === undefined ? progress.event : { ...progress.event, reasoning: redact(reasoning) } });
         return;
       }
+      const step = running.get(record.id);
+      if (step === undefined) return;
       if (progress.phase !== 'end') {
         const { identity: _theirs, ...told } = progress;
         step.filed.tell(told);

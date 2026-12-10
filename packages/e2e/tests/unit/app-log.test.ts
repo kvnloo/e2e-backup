@@ -204,6 +204,35 @@ describe('StepRecorder.recordAppEvent', () => {
       'http://127.0.0.1:4000/fail',
     ]);
   });
+
+  it('preserves early, late, and post-eviction network events on mirrored guest steps', async () => {
+    const owner = new StepRecorder('owner', { maxEventsPerStep: 3 });
+    const mirror = mirrorGuestSteps(owner, 'guest', '/tmp');
+    const guest = new StepRecorder('guest', { maxEventsPerStep: 3, mirror: mirror.progress });
+    guest.recordAppEvent({ kind: 'network', network: { method: 'GET', url: 'http://127.0.0.1:4000/early', status: 200 } });
+    await guest.run('app', 'app.open', '/', async () => {});
+    guest.recordAppEvent({ kind: 'network', network: { method: 'POST', url: 'http://127.0.0.1:4000/late', status: 500 } });
+    expect(owner.all()[0]!.events.map((event) => event.network?.url)).toEqual([
+      'http://127.0.0.1:4000/early',
+      'http://127.0.0.1:4000/late',
+    ]);
+
+    // Evicting a trailing 2xx event that exposes an earlier matching failure keeps guest and mirror identical.
+    await guest.run('locator', 'locator.tap', 'Submit', async () => {
+      guest.recordAppEvent({ kind: 'network', network: { method: 'POST', url: 'http://127.0.0.1:4000/err-1', status: 500 } });
+      guest.recordAppEvent({ kind: 'network', network: { method: 'POST', url: 'http://127.0.0.1:4000/err-2', status: 500 } });
+      guest.recordAppEvent({ kind: 'network', network: { method: 'GET', url: 'http://127.0.0.1:4000/ok', status: 200 } });
+      guest.recordAppEvent({ kind: 'network', network: { method: 'POST', url: 'http://127.0.0.1:4000/err-2', status: 500 } });
+    });
+    const summary = (events: readonly { readonly count?: number; readonly network?: { readonly url: string } }[]) =>
+      events.map((event) => `${event.network?.url}x${event.count ?? 1}`);
+    expect(summary(owner.all()[1]!.events)).toEqual(summary(guest.all()[1]!.events));
+    expect(summary(owner.all()[1]!.events)).toEqual([
+      'http://127.0.0.1:4000/err-1x1',
+      'http://127.0.0.1:4000/err-2x1',
+      'http://127.0.0.1:4000/err-2x1',
+    ]);
+  });
 });
 
 describe('the session app log route', () => {

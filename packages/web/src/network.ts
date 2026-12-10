@@ -257,14 +257,22 @@ export function installNetworkTrace(
   return {
     async flush(signal: AbortSignal): Promise<void> {
       if (inFlight.size === 0 || signal.aborted) return;
-      const done = Promise.allSettled(inFlight).then(() => undefined);
-      await Promise.race([
-        done,
-        new Promise<void>((resolve) => {
-          if (signal.aborted) resolve();
-          else signal.addEventListener('abort', () => resolve(), { once: true });
-        }),
-      ]);
+      let onAbort: (() => void) | undefined;
+      const aborted = new Promise<void>((resolve) => {
+        if (signal.aborted) {
+          resolve();
+          return;
+        }
+        onAbort = () => resolve();
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      try {
+        while (inFlight.size > 0 && !signal.aborted) {
+          await Promise.race([Promise.allSettled(inFlight).then(() => undefined), aborted]);
+        }
+      } finally {
+        if (onAbort !== undefined) signal.removeEventListener('abort', onAbort);
+      }
     },
   };
 }

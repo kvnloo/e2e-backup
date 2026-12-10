@@ -268,6 +268,7 @@ describe('network tab data', () => {
     expect(formatBytes(2048)).toBe('2.0 KB');
     expect(shortenLoopbackUrl('http://127.0.0.1:4299/api/cart')).toBe('/api/cart');
     expect(prettyBody('{"a":1}')).toBe('{\n  "a": 1\n}');
+    expect(prettyBody('{"id":9007199254740993,"empty":{},"list":[]}')).toBe('{\n  "id": 9007199254740993,\n  "empty": {},\n  "list": []\n}');
     expect(prettyBody('plain text')).toBe('plain text');
     const html = renderToStaticMarkup(createElement(NetworkPanel, { entries }));
     expect(html).toContain('POST');
