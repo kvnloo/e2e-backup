@@ -159,6 +159,44 @@ describe('a runtime skip after a failure', () => {
   });
 });
 
+it('refuses a runtime skip from an afterEach hook as INVALID_ARGUMENT, not an object string', () => {
+  const { report, output, exitCode } = runSkipped(`
+    test.afterEach(() => test.skip(true, 'not here'));
+    test('passes before the hook skips', () => { expect(1).toBe(1); });`);
+  expect(exitCode).toBe(1);
+  expect(report.run.results[0]).toMatchObject({
+    status: 'failed',
+    attempts: [{
+      status: 'failed',
+      error: {
+        code: 'INVALID_ARGUMENT',
+        phase: 'afterEach',
+        message: 'test.skip() cannot skip a test from an afterEach hook or a fixture teardown: its verdict is already reached',
+      },
+    }],
+  });
+  expect(output).toContain('INVALID_ARGUMENT');
+  expect(output).not.toContain('[object Object]');
+});
+
+it('refuses a runtime skip from a fixture teardown the same way', () => {
+  const { report, output } = runSkipped(`
+    const withLateSkip = test.extend({
+      late: async ({}, use) => {
+        await use();
+        test.skip(true, 'not here');
+      },
+    });
+    withLateSkip('passes before the fixture skips', async ({ late }) => { expect(late).toBeUndefined(); });`);
+  expect(report.run.results[0]).toMatchObject({
+    status: 'failed',
+    attempts: [{
+      error: { code: 'INVALID_ARGUMENT', phase: 'afterEach', message: expect.stringContaining('test.skip() cannot skip') },
+    }],
+  });
+  expect(output).not.toContain('[object Object]');
+});
+
 it('redacts and bounds static and runtime skip reasons before reporters see them', () => {
   const token = 'synthetic-skip-token-271828';
   const { report, output, project, exitCode } = runSkipped(`

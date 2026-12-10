@@ -20,10 +20,12 @@ class RuntimeSkip {
   readonly [runtimeSkipBrand] = true as const;
   readonly reason: string;
   readonly cause: SelfSkipCause;
+  readonly api: string;
 
-  constructor(reason: string | undefined, cause: SelfSkipCause) {
+  constructor(reason: string | undefined, cause: SelfSkipCause, api: string) {
     this.reason = reason === undefined || reason.trim() === '' ? 'skipped' : reason;
     this.cause = cause;
+    this.api = api;
   }
 }
 
@@ -37,11 +39,13 @@ export function runtimeSkipCause(skip: CaughtRuntimeSkip): SelfSkipCause {
 
 /**
  * A caught runtime skip, which may come from another copy of this package.
- * Its `cause` is not typed, so a reader goes through `runtimeSkipCause`.
+ * Its `cause` and `api` are not typed, so a reader goes through
+ * `runtimeSkipCause` and `runtimeSkipApi`.
  */
 export interface CaughtRuntimeSkip {
   readonly reason: string;
   readonly cause?: unknown;
+  readonly api?: unknown;
 }
 
 /** Whether `value` is a runtime skip thrown by any copy of this package. */
@@ -92,6 +96,20 @@ const RUNTIME_SKIP_APIS = {
   'test.fixme': { cause: 'fixme', hint: 'to mark a test fixme at collection, register it with test.fixme(title, fn)' },
 } as const satisfies Record<string, { readonly cause: SelfSkipCause; readonly hint: string }>;
 
+/** The API a caught runtime skip came from; one from an older copy names none and reads as `test.skip`. */
+export function runtimeSkipApi(skip: CaughtRuntimeSkip): keyof typeof RUNTIME_SKIP_APIS {
+  return skip.api === 'test.fixme' ? 'test.fixme' : 'test.skip';
+}
+
+/** Why a test cannot be skipped from its teardown. */
+const LATE_SKIP = 'a test from an afterEach hook or a fixture teardown: its verdict is already reached';
+
+/** The error for a skip made once the verdict is reached, from an afterEach hook or a fixture teardown. */
+export function lateRuntimeSkipError(skip: CaughtRuntimeSkip): TestError {
+  const api = runtimeSkipApi(skip);
+  return new TestError('INVALID_ARGUMENT', `${api}() cannot ${api === 'test.fixme' ? 'mark' : 'skip'} ${LATE_SKIP}`);
+}
+
 /**
  * The skip reason of a `test.fixme` test: `fixme`, or `fixme: <reason>` when
  * a reason that is not blank is given.
@@ -122,5 +140,5 @@ export function skipRunningTest(
   if (attempt.testKind === 'setup') {
     throw new TestError('INVALID_ARGUMENT', `${api}() cannot skip a setup test: the sessions it declares are owed to their consumers`);
   }
-  throw new RuntimeSkip(reason, RUNTIME_SKIP_APIS[api].cause);
+  throw new RuntimeSkip(reason, RUNTIME_SKIP_APIS[api].cause, api);
 }

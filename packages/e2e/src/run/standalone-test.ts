@@ -24,7 +24,7 @@ import {
   classifyError, ConfigurationError, E2EError, InfrastructureError, serializeError, TestError, TestTimeoutError, type ErrorPhase, type SerializedError,
 } from '@e2e-dev/core/lib/internal/errors';
 import { lateExpectedFailureError, type ExpectedFailureInfo } from '@e2e-dev/core/lib/internal/expected-failure';
-import { attemptStep, isRuntimeSkip, type CaughtRuntimeSkip } from '../internal/skip.ts';
+import { attemptStep, isRuntimeSkip, lateRuntimeSkipError, type CaughtRuntimeSkip } from '../internal/skip.ts';
 import { settleExpectedFailure } from './expected-failure.ts';
 import { withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { AttemptTimeout, type AttemptBudget } from '@e2e-dev/core/lib/run/budget';
@@ -223,7 +223,11 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
   let begun = false;
   let tearingDown: Promise<readonly SerializedError[]> | undefined;
   const serialize = (cause: unknown, phase: ErrorPhase): SerializedError =>
-    serializeError(classifyError(cause), { phase, projectRoot: config.projectRoot, redact: env.redact });
+    serializeError(classifyError(isRuntimeSkip(cause) && phase === 'afterEach' ? lateRuntimeSkipError(cause) : cause), {
+      phase,
+      projectRoot: config.projectRoot,
+      redact: env.redact,
+    });
   /** What a promise the test left rejected with after its turn ended. */
   const lateErrors: SerializedError[] = [];
   const self = {
