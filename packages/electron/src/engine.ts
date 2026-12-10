@@ -125,6 +125,9 @@ export function electronHandle(surface: ElectronSurface): EngineSessionHandle<El
     actions: ACTIONS,
     performAt: (point, action, call) => surface.performAt(point, action, call),
     pointerActions: { kinds: POINTER_ACTION_KINDS },
+    // Each window's console calls and uncaught errors, and the main process's console.
+    logs: true,
+    errors: true,
     measureViewportIntersection: (ref, call) => surface.measureViewportIntersection(ref, call),
     info: () => Promise.resolve(surface.info()),
     // No `navigate`: an Electron app loads its own pages, so the runner serves `app.open()` with `restart`, a fresh launch.

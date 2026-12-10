@@ -376,12 +376,14 @@ values the config's services yield (topic `setup`); `browser` from
 `@e2e-dev/web`, `device` from `@e2e-dev/mobile`, `desktop` from
 `@e2e-dev/desktop`, `electron` from `@e2e-dev/electron`; `session` only in `test.setup`. `app` opens the app
 (`open(path?)`, `back()`, `restart()`, `clearState()`), takes screenshots,
-and records video. On web, `app.logs` and `app.errors` read the app's console
-and uncaught errors: `await app.errors.snapshot()` returns what the attempt
-kept, and `app.logs.watch()` returns a stream of what arrives after the call
-(`UNSUPPORTED_CAPABILITY` on other engines). `screen.logs` and `screen.errors`
-on a tab hold that tab's alone, closed or in the background. Full reference:
-docs/fixtures.mdx, docs/reference/app.mdx, docs/reference/request.mdx.
+and records video. On web and Electron, `app.logs` and `app.errors` read the
+app's console and uncaught errors: `await app.errors.snapshot()` returns what
+the attempt kept, and `app.logs.watch()` returns a stream of what arrives after
+the call (`UNSUPPORTED_CAPABILITY` on other engines). On Electron, `app.logs`
+also holds the main process's console, each line prefixed with `[main] `.
+`screen.logs` and `screen.errors` on a tab or window hold its entries alone,
+closed or in the background. Full reference: docs/fixtures.mdx,
+docs/reference/app.mdx, docs/reference/request.mdx.
 
 ## Locators
 

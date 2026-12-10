@@ -457,7 +457,7 @@ an example test.
 | `page.waitForEvent('close')` | `await expect.poll(() => window.isClosed()).toBe(true)` |
 | `page.getByRole`, `getByLabel`, `getByTestId`, `locator(css)` | `screen.getByRole`, `getByLabel`, `getByTestId`, and `screen.locator(css)`, which takes CSS only: no `text=`, `:has-text()`, `:visible`, or `>>`. Use `.filter({ hasText })` and `.filter({ has })` |
 | A query for an element behind an open modal | `getByText`, `getByTestId`, or `screen.locator(css)`: the page behind a modal is `inert`, and `getByRole` and `getByLabel` leave an inert subtree out. It can be read, and `tap()` or `fill()` on it fails |
-| `page.on('console')`, `electronApp.on('console')` | Recorded in the test's trace under App log, main-process lines prefixed `[main]`. A test cannot read them |
+| `page.on('console')`, `page.on('pageerror')`, `electronApp.on('console')` | [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors) for every window, main-process lines in `app.logs` prefixed with `[main] `, or [`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors) for one window. Available from `e2e` 0.27.0 and `@e2e-dev/electron` 0.2.0 |
 | `electronApp.close()` | Nothing: every test ends with the app quit |
 
 ## Next

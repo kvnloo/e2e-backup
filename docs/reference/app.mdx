@@ -238,7 +238,8 @@ if ('path' in video) console.log(video.path);
 
 ### `logs`
 
-Available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0.
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0 or
+`@e2e-dev/electron` 0.2.0.
 
 What the app wrote to its console during the attempt, on every tab or
 window, oldest first.
@@ -287,11 +288,15 @@ Behavior:
 - Entries arrive asynchronously. Wait for the result on screen, or use
   [`expect.poll`](/reference/expect#polling-a-value), before you read them.
 - What each browser reports is in
-  [Console logs and errors](/reference/web#console-logs-and-errors).
+  [Console logs and errors](/reference/web#console-logs-and-errors). On
+  Electron, `logs` also holds the main process's console, each line
+  prefixed with `[main] `, and `errors` a renderer crash. See
+  [Electron's console logs and errors](/reference/electron#console-logs-and-errors).
 
 ### `errors`
 
-Available from `e2e` 0.27.0 and `@e2e-dev/web` 0.18.0.
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0 or
+`@e2e-dev/electron` 0.2.0.
 
 The uncaught errors and unhandled promise rejections of the app during the
 attempt, on every tab or window, oldest first.

@@ -114,13 +114,12 @@ export class Windows {
     return this.crashed.has(window.page);
   }
 
-  /** Forgets every window: the app quit. */
+  /** Forgets every window: the app quit. The first is kept, so what it logs as it closes still names it, until a launch replaces it. */
   clear(): void {
     this.crashed.clear();
     this.byPage.clear();
     this.shown = undefined;
     this.history = [];
-    this.firstWindow = undefined;
   }
 
   /** Makes `window` the shown one, remembering the one before it. */
@@ -173,6 +172,11 @@ export class Windows {
   /** The window a launch ended on: the one `FIRST_SCREEN` names, though a splash or a blank window was registered before it. */
   startOn(window: AppWindow): void {
     this.firstWindow = window;
+  }
+
+  /** Whether `window` is the one `FIRST_SCREEN` names, open or closed. */
+  isFirst(window: AppWindow): boolean {
+    return this.firstWindow === window;
   }
 
   /** The window `FIRST_SCREEN` names, while it is open. */

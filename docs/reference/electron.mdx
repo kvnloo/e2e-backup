@@ -901,7 +901,7 @@ These hold on an Electron target and differ from a web target.
 | Theme and locale | `prefers-color-scheme` follows `nativeTheme` and the OS. Chromium UI strings follow the OS locale; add `--lang=en-US` to `app.launchArguments` to pin English. |
 | Long press | Holds for 800 ms by default, compared to 500 ms on the web. |
 | Upload | `setInputFiles` attaches files by path, resolved from the project root, or from memory, where a file keeps the `name` and `mimeType` you give it. A file from memory has no path on disk, so `webUtils.getPathForFile()` returns an empty string for it: use a file path when the Electron app needs a disk-backed file. It works on a file `<input>` and on a button that opens a file chooser, and `[]` clears an input. An input with `webkitdirectory` takes one directory, alone, and gets the files under it. A path that names no file, a directory for any other input or beside other paths, files for an input with `webkitdirectory`, or a path that the file system cannot look up (a name too long, a link loop) is `INVALID_ARGUMENT`, and so are several files for a chooser that takes one. |
-| Crashed renderers | A crashed window fails reads with `APP_NOT_OPEN` until you reload it with `context.evaluate()` or restart the app. |
+| Crashed renderers | A crashed window fails reads with `APP_NOT_OPEN` until you reload it with `context.evaluate()` or restart the app. It also adds an error to `app.errors`, see [Console logs and errors](#console-logs-and-errors). |
 | Video | The recording follows the active window, through `app.restart()` too, and is saved as one `.webm`. Encoding needs ffmpeg with VP9: the one `E2E_FFMPEG_PATH` names, else the one the engine downloaded before and keeps in the e2e cache, else the one on your `PATH`, else one the engine downloads on the first recording. A failed download fails the recording with `ELECTRON_INSTALL_FAILED`. On a platform with no build to download, recording fails with `UNSUPPORTED_CAPABILITY` until you set `E2E_FFMPEG_PATH`. |
 | Headless mode | Electron always opens windows unless your app hides them, and `--headed` has no effect. On Linux CI, run under `xvfb-run`. |
 
@@ -912,7 +912,33 @@ These hold on an Electron target and differ from a web target.
 - Routes and cookies. Use `session.defaultSession` in
   [`context.evaluate()`](#evaluate) instead.
 - Session save and restore.
-- Reading the app's console from a test.
+
+### Console logs and errors
+
+Available from `@e2e-dev/electron` 0.2.0.
+
+The Electron engine reports each window's console messages and uncaught
+errors to [`app.logs`](/reference/app#logs) and
+[`app.errors`](/reference/app#errors), and to that window's
+[`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors).
+
+- `console.error()` and `console.assert()` are `error` entries,
+  `console.warn()` is `warning`, `console.debug()` and `console.trace()` are
+  `debug`, and every other method is `info`. A call with blank text is left
+  out.
+- The main process's console reaches `app.logs` only, each line prefixed
+  with `[main] `. An app that opens no inspector reports none.
+- A worker, and a frame of another site, which runs in a renderer of its
+  own, report nothing. A frame of the window's own site reports as the
+  window.
+- A crashed renderer adds an error named `Crash`, with the message
+  `a window's renderer crashed` and an empty `stack`, to `app.errors` and
+  that window's `screen.errors`.
+- Chromium's own messages, such as a failed load, and the dialogs the app
+  opens go to the trace only.
+- What a window logs while the app starts is kept, and names that window
+  once the engine knows it. Entries keep the order they arrived in, the
+  main process's included.
 
 ## Security
 
