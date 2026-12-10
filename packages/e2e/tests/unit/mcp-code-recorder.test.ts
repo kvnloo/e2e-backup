@@ -72,6 +72,25 @@ describe('run_code recorder', () => {
     expect(await recorder.end(new AbortController().signal)).toEqual({ unawaited: 0, lost: undefined });
   });
 
+  it('tells a read of what the app logged from an action on the app', async () => {
+    const recorder = recording();
+    const stream = { snapshot: () => Promise.resolve([{ text: 'ready' }]) };
+    const app = recorder.wrap(
+      { open: (_path: string) => Promise.resolve(), logs: { ...stream, watch: () => stream }, errors: { ...stream, watch: () => stream } },
+      'app',
+    );
+    await app.open('/');
+    await app.logs.snapshot();
+    await app.errors.snapshot();
+    await app.logs.watch().snapshot();
+    expect(sources(recorder.outcomes)).toEqual([
+      "await app.open('/');",
+      'read: await app.logs.snapshot();',
+      'read: await app.errors.snapshot();',
+      'read: await app.logs.watch().snapshot();',
+    ]);
+  });
+
   it('keeps a locator screenshot as an action, though it answers with a path', async () => {
     const recorder = recording();
     const screen = recorder.wrap(fakeScreen(), 'screen', true);

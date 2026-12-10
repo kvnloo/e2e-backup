@@ -2,9 +2,9 @@
  * `app.logs` and `app.errors`, and a window screen's: the app's console
  * entries and the errors it did not catch, as the engine reported them
  * during one attempt. Redacted when they arrive and again each time they
- * are read: the first catches a secret of a session beside this one, which
- * that session takes back when it closes, and the second a secret the
- * attempt learns after an entry arrived. A field is cut past
+ * are read or delivered: the first catches a secret of a session beside
+ * this one, which that session takes back when it closes, and the second a
+ * secret the attempt learns after an entry arrived. A field is cut past
  * `MAX_APP_LOG_FIELD_CHARS` once it is redacted on arrival, so an app that
  * logs megabytes in a loop holds no more than the cap times the entries
  * kept.
@@ -14,6 +14,7 @@ import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { AppLogEntry, TargetSession } from '../engine/surface.ts';
 import { redactErrorParts } from '../engine/session-routes.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
+import { rejectUnknownOptions } from '../internal/options.ts';
 import type { AppError, LogEntry, LogStream } from '../types.ts';
 import { registerProviderKeys } from './secrecy.ts';
 import type { StepRecorder } from './steps.ts';
@@ -36,10 +37,11 @@ interface Kept<T> {
   readonly firstScreen: boolean;
 }
 
-/** One kind the store keeps: its buffers, each capped on its own. */
+/** One kind the store keeps: its buffers, each capped on its own, and the subscriptions that take each new entry. */
 interface Kind<T> {
   readonly name: 'logs' | 'errors';
   readonly buffers: readonly Kept<T>[][];
+  readonly listeners: Set<(kept: Kept<T>) => void>;
   /** Redacts an entry with what the attempt knows by now. */
   readonly redact: (value: T) => T;
 }
@@ -67,21 +69,29 @@ export class AppLogStore {
   private readonly logs: Kind<LogEntry> = {
     name: 'logs',
     buffers: [this.errorsAndWarnings, this.infoAndDebug],
+    listeners: new Set(),
     redact: (entry) => redactLogEntry(entry, this.redact),
   };
   private readonly errors: Kind<AppError> = {
     name: 'errors',
     buffers: [this.uncaught],
+    listeners: new Set(),
     redact: (error) => redactErrorParts(error, this.redact),
   };
+  /** Aborts once the attempt's entries end, which ends every subscription. */
+  private readonly ended = new AbortController();
   private last = 0;
 
-  /** `redact` replaces the secrets the attempt knows: when an entry arrives, and again each time it is read. */
+  /** `redact` replaces the secrets the attempt knows: when an entry arrives, and again each time it is read or delivered. */
   constructor(private readonly redact: (text: string) => string) {}
 
-  /** Keeps a `console` entry as a log and an `error` entry as an error. A `traceOnly` entry, and any other source, are the trace's alone. */
+  /**
+   * Keeps a `console` entry as a log and an `error` entry as an error. A
+   * `traceOnly` entry, any other source, and anything after `close` are
+   * the trace's alone.
+   */
   push(entry: AppLogEntry, at: string): void {
-    if (entry.traceOnly === true || (entry.source !== 'console' && entry.source !== 'error')) {
+    if (this.ended.signal.aborted || entry.traceOnly === true || (entry.source !== 'console' && entry.source !== 'error')) {
       return;
     }
 
@@ -92,13 +102,18 @@ export class AppLogStore {
       const { level, location } = entry;
       const buffer = level === 'error' || level === 'warning' ? this.errorsAndWarnings : this.infoAndDebug;
       const redacted = this.logs.redact({ at, level, text: entry.text, ...(location === undefined ? {} : { location }) });
-      keep(buffer, { index: this.last, ...origin, value: { ...redacted, text: cutField(redacted.text), ...(redacted.location === undefined ? {} : { location: { ...redacted.location, url: cutField(redacted.location.url) } }) } });
+      this.keep(this.logs, buffer, { index: this.last, ...origin, value: { ...redacted, text: cutField(redacted.text), ...(redacted.location === undefined ? {} : { location: { ...redacted.location, url: cutField(redacted.location.url) } }) } });
       return;
     }
 
     const { name, message, stack } = entry.error ?? { name: '', message: entry.text, stack: '' };
     const redacted = this.errors.redact({ at, name, message, stack });
-    keep(this.uncaught, { index: this.last, ...origin, value: { ...redacted, name: cutField(redacted.name), message: cutField(redacted.message), stack: cutField(redacted.stack) } });
+    this.keep(this.errors, this.uncaught, { index: this.last, ...origin, value: { ...redacted, name: cutField(redacted.name), message: cutField(redacted.message), stack: cutField(redacted.stack) } });
+  }
+
+  /** Ends the attempt's entries: nothing more is kept, and every subscription ends. What is kept stays readable. */
+  close(): void {
+    this.ended.abort();
   }
 
   /** `logs` and `errors` of `app`, or of one window screen. */
@@ -107,6 +122,8 @@ export class AppLogStore {
     /** The view of `kind`'s entries after index `after`. */
     const stream = <T>(kind: Kind<T>, after: number): LogStream<T> => {
       const api = `${owner}.${kind.name}`;
+      const inView = (kept: Kept<T>): boolean => kept.index > after && matches(kept);
+      const held = (): Kept<T>[] => kind.buffers.flat().filter(inView).toSorted((a, b) => a.index - b.index);
       const require = (): void => {
         if (kind.name === 'logs' ? session.reportsLogs : session.reportsErrors) {
           return;
@@ -124,11 +141,7 @@ export class AppLogStore {
             require();
             // A test may set a provider key after the entry arrived, as before a step.
             registerProviderKeys(process.env);
-            return kind.buffers
-              .flat()
-              .filter((kept) => kept.index > after && matches(kept))
-              .toSorted((a, b) => a.index - b.index)
-              .map((kept) => kind.redact(kept.value));
+            return held().map((kept) => kind.redact(kept.value));
           });
         },
         watch: (...args: readonly unknown[]): LogStream<T> => {
@@ -139,17 +152,70 @@ export class AppLogStore {
           require();
           return stream(kind, this.last);
         },
+        subscribe: (listener: (entry: T) => void, options?: { readonly signal?: AbortSignal }): (() => void) => {
+          require();
+          if (typeof listener !== 'function') {
+            throw new TestError('INVALID_ARGUMENT', `${api}.subscribe() takes the function to call with each entry`);
+          }
+
+          rejectUnknownOptions(`${api}.subscribe`, options, ['signal']);
+          const signal = options?.signal;
+          if (signal !== undefined && !(signal instanceof AbortSignal)) {
+            throw new TestError('INVALID_ARGUMENT', `${api}.subscribe() options.signal must be an AbortSignal`);
+          }
+
+          let active = true;
+          const call = (kept: Kept<T>): void => {
+            if (!active || signal?.aborted === true || !inView(kept)) {
+              return;
+            }
+
+            // A test may set a provider key after the entry arrived, as before a step.
+            registerProviderKeys(process.env);
+            try {
+              const result: unknown = listener(kind.redact(kept.value));
+              if (typeof result === 'object' && result !== null && 'then' in result) {
+                // Not awaited: a listener's promise that rejects must not reach the process as unhandled.
+                Promise.resolve(result).catch(() => undefined);
+              }
+            } catch {
+              // A listener runs inside the engine's notification: what it throws must not stop the entries after it, or the attempt.
+            }
+          };
+          for (const kept of held()) {
+            call(kept);
+          }
+
+          const stop = signal === undefined ? this.ended.signal : AbortSignal.any([signal, this.ended.signal]);
+          if (stop.aborted) {
+            return () => undefined;
+          }
+
+          const unsubscribe = (): void => {
+            active = false;
+            kind.listeners.delete(call);
+            stop.removeEventListener('abort', unsubscribe);
+          };
+          stop.addEventListener('abort', unsubscribe, { once: true });
+          kind.listeners.add(call);
+          return unsubscribe;
+        },
       };
     };
     return { logs: stream(this.logs, 0), errors: stream(this.errors, 0) };
   }
-}
 
-/** Keeps `value` in `buffer`, dropping its oldest past the limit. */
-function keep<T>(buffer: T[], value: T): void {
-  buffer.push(value);
-  if (buffer.length > LOG_STREAM_LIMIT) {
-    buffer.shift();
+  /** Keeps `kept` in `buffer`, dropping its oldest past the limit, and hands it to each subscription of `kind`. */
+  private keep<T>(kind: Kind<T>, buffer: Kept<T>[], kept: Kept<T>): void {
+    buffer.push(kept);
+    if (buffer.length > LOG_STREAM_LIMIT) {
+      buffer.shift();
+    }
+
+    // A copy: a listener that subscribes again has had this entry from its replay already.
+    for (const deliver of Array.from(kind.listeners)) {
+      deliver(kept);
+    }
   }
 }
 

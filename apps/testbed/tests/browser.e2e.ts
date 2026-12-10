@@ -121,7 +121,7 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     expect(await names()).toEqual(['elsewhere', 'encrypted', 'everywhere', 'scoped', 'shared']);
   });
 
-  test('app.logs and app.errors read the console and uncaught errors, and watch() what arrives after it, across app.restart()', async ({ app, context }) => {
+  test('app.logs and app.errors read the console and uncaught errors, and watch() and subscribe() what arrives after it, across app.restart()', async ({ app, context }) => {
     await context.goto(content(`<script>
 console.log('ready');
 console.warn('slow');
@@ -135,6 +135,8 @@ setTimeout(() => { throw new TypeError('thrown'); });
     expect((await app.logs.snapshot())[0]?.location).toEqual({ url: expect.stringContaining('/content?html='), line: 2, column: 9 });
 
     const later = app.logs.watch();
+    const delivered: string[] = [];
+    later.subscribe((entry) => delivered.push(entry.text));
     await app.restart();
     await context.evaluate(() => {
       console.log('after restart');
@@ -142,6 +144,7 @@ setTimeout(() => { throw new TypeError('thrown'); });
     });
 
     await expect.poll(() => texts(later)).toEqual(['after restart']);
+    expect(delivered).toEqual(['after restart']);
     expect(await texts(app.logs)).toEqual(['ready', 'slow', 'details', 'after restart']);
   });
 

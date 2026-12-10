@@ -2590,6 +2590,12 @@ declare const windowScreen: WindowScreen;
 void (appFixture.logs.snapshot() satisfies Promise<readonly import('../../src/index.ts').LogEntry[]>);
 void (appFixture.errors.snapshot() satisfies Promise<readonly import('../../src/index.ts').AppError[]>);
 void (windowScreen.logs.watch() satisfies import('../../src/index.ts').LogStream<import('../../src/index.ts').LogEntry>);
+void (windowScreen.errors.subscribe((error) => error.stack satisfies string, { signal: AbortSignal.timeout(1_000) }) satisfies () => void);
+appFixture.logs.subscribe((entry) => {
+  entry.level satisfies import('../../src/index.ts').LogLevel;
+  // @ts-expect-error an entry is read-only
+  entry.text = '';
+});
 void appFixture.logs.snapshot().then(([entry]) => {
   entry?.level satisfies import('../../src/index.ts').LogLevel | undefined;
   entry?.location?.line satisfies number | undefined;
@@ -2609,8 +2615,8 @@ void screen.getByRole('button').errors;
 ({ at: '', level: 'verbose', text: '' }) satisfies import('../../src/index.ts').LogEntry;
 // @ts-expect-error snapshot takes no filter
 void appFixture.logs.snapshot({ level: 'error' });
-// @ts-expect-error a stream has no subscribe
-void appFixture.logs.subscribe;
+// @ts-expect-error subscribe takes only a signal
+appFixture.logs.subscribe(() => undefined, { once: true });
 // A handle reports structured console lines and errors as its events, and declares that it does.
 ({ type: 'console', level: 'debug', text: 'tick', screenId: 'tab-1', firstScreen: true, location: { url: 'https://shop.test/app.js', line: 3, column: 7 } }) satisfies EngineEvent;
 ({ type: 'pageError', error: { name: 'TypeError', message: 'x', stack: 'TypeError: x\n    at f' } }) satisfies EngineEvent;

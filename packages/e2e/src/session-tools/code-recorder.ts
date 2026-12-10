@@ -249,7 +249,11 @@ export class Recorder {
     if (this.functions.some((code) => !this.sentAsText.has(code) && source.includes(Function.prototype.toString.call(code)))) note = `${CALLBACK}${note}`;
     if (isData(value, 0)) {
       // A call that gives a value back only read, unless it ran a function of the code's, which may have changed the app.
-      const read = value !== undefined && this.reading.has(rootOf(text)) && !ANSWERING_ACTIONS.has(text.slice(text.lastIndexOf('.') + 1)) && !args.some((arg) => holdsFunction(arg, 0));
+      const read =
+        value !== undefined &&
+        (this.reading.has(rootOf(text)) || LOG_READS.test(text)) &&
+        !ANSWERING_ACTIONS.has(text.slice(text.lastIndexOf('.') + 1)) &&
+        !args.some((arg) => holdsFunction(arg, 0));
       this.slots[slot] = { source: read ? source : `${source}${note}`, read, value };
       return value;
     }
@@ -341,6 +345,9 @@ function own(real: object, key: symbol): unknown {
 
 /** Test API calls that give a value back and still act: a locator's screenshot scrolls the app and leaves a file. */
 const ANSWERING_ACTIONS: ReadonlySet<string> = new Set(['screenshot']);
+
+/** What the app logged so far, read on a root that also acts, such as `app.logs.snapshot()` and `app.errors.watch().snapshot()`. */
+const LOG_READS = /\.(?:logs|errors)(?:\.watch\(\))*\.snapshot$/;
 
 /** The first name of a line's text: the object in scope it starts from. */
 function rootOf(text: string): string {

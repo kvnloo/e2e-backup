@@ -688,6 +688,12 @@ export interface LogStream<T> {
   snapshot(): Promise<readonly T[]>;
   /** A view of the same entries holding only those that arrive after this call. */
   watch(): LogStream<T>;
+  /**
+   * Calls `listener` with each entry this view holds, oldest first, then
+   * with each one that arrives, until the returned function is called,
+   * `signal` aborts, or the attempt ends. A listener that throws is ignored.
+   */
+  subscribe(listener: (entry: T) => void, options?: { readonly signal?: AbortSignal }): () => void;
 }
 
 /** Picks screens by what a user sees of them. */
