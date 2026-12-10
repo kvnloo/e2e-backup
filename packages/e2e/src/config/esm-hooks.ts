@@ -260,8 +260,8 @@ export function importFreshConfigModule(
   return { module, commit };
 }
 
-/** Reuses the active loaded config URL when a project file imports that exact config file without a user query or hash. */
-function reuseLoadedConfig(parentURL: string | undefined, graph: string | null, resolution: Resolution): Resolution {
+/** Reuses the active loaded config URL when a project file imports that exact config file with a plain specifier (no written query or hash). */
+function reuseLoadedConfig(specifier: string, parentURL: string | undefined, graph: string | null, resolution: Resolution): Resolution {
   const scope = loadedConfigs.loading.getStore();
   if (scope !== undefined) {
     if (resolution.url.startsWith('file:') && writtenIn(resolution.url)?.key === scope.key) {
@@ -270,8 +270,8 @@ function reuseLoadedConfig(parentURL: string | undefined, graph: string | null, 
     return resolution;
   }
   if (loadedConfigs.byFile.size === 0 || parentURL?.startsWith('file:') !== true || !resolution.url.startsWith('file:')) return resolution;
+  if (specifier.includes('?') || specifier.includes('#')) return resolution;
   const child = new URL(resolution.url);
-  if (child.search !== '' || child.hash !== '') return resolution;
   const childFile = fileURLToPath(child);
   if (!loadedConfigs.basenames.has(path.basename(childFile))) return resolution;
   const parent = new URL(parentURL);
@@ -500,7 +500,7 @@ export const resolve: ResolveHookSync = (specifier, context, nextResolve) => {
   );
   // CommonJS caches modules by file, with no query to make one fresh.
   if (requires(context)) return resolution;
-  const reused = reuseLoadedConfig(context.parentURL, graph, resolution);
+  const reused = reuseLoadedConfig(specifier, context.parentURL, graph, resolution);
   if (reused !== resolution) return reused;
   return inFreshLoad(context.parentURL, inGraph(how, graph, resolution), parent?.key ?? atWork.getStore());
 };

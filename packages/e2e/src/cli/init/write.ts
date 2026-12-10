@@ -67,11 +67,26 @@ export function writeChanges(writes: InitWrites): void {
   const { cwd } = writes;
   // The first write; a directory named on the command line comes into being here.
   mkdirSync(cwd, { recursive: true });
-  for (const file of writes.files) {
-    const absolute = path.join(cwd, file.relative);
-    mkdirSync(path.dirname(absolute), { recursive: true });
-    writeFileSync(absolute, file.content, 'utf8');
-    clack.log.success(`${file.existing ? 'Updated' : 'Created'} ${file.relative}`);
+  const written: { readonly absolute: string; readonly previous: string | undefined }[] = [];
+  try {
+    for (const file of writes.files) {
+      const absolute = path.join(cwd, file.relative);
+      const previous = file.existing && existsSync(absolute) ? readFileSync(absolute, 'utf8') : undefined;
+      mkdirSync(path.dirname(absolute), { recursive: true });
+      writeFileSync(absolute, file.content, 'utf8');
+      written.push({ absolute, previous });
+      clack.log.success(`${file.existing ? 'Updated' : 'Created'} ${file.relative}`);
+    }
+  } catch (error) {
+    for (const entry of written.toReversed()) {
+      try {
+        if (entry.previous === undefined) unlinkSync(entry.absolute);
+        else writeFileSync(entry.absolute, entry.previous, 'utf8');
+      } catch {
+        // Best-effort rollback so a later file write failure does not leave a half-initialized config behind.
+      }
+    }
+    throw error;
   }
   for (const skill of writes.skillInstalls) writeSkill(cwd, skill);
   if (writes.skillDirs.length === 0) {

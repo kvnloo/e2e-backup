@@ -1601,21 +1601,25 @@ createTest({});
 // @ts-expect-error createTest requires a config object
 createTest(42);
 
-// Engines that differ in screens/waitForScreen capabilities preserve their narrowed context through createTest.
-declare const multiWindowWorker: EngineWorker<EngineExtension<{}, {}, {}, {}, true>>;
-const multiWindowEngine = defineEngine({ name: 'windows-like', version: '1.0.0', platform: 'macos', start: async () => multiWindowWorker });
+// Engines that differ in screens/waitForScreen and MultiContext preserve their narrowed context and create() type through createTest.
+declare const singleContextWindowWorker: EngineWorker<EngineExtension<{}, {}, {}, {}, true, App, false>>;
+const singleContextWindowEngine = defineEngine({ name: 'desktop-like', version: '1.0.0', platform: 'macos', start: async () => singleContextWindowWorker });
 const mixedContextTest = createTest(defineConfig({
   targets: [
-    { name: 'macos', engine: multiWindowEngine },
+    { name: 'macos', engine: singleContextWindowEngine },
     { name: 'ios', engine: handsetEngine },
   ],
 }));
-mixedContextTest('keeps screens on multi-screen platform', { platforms: ['macos'] }, async ({ context }) => {
+mixedContextTest('keeps screens and omits create() on single-context window platform', { platforms: ['macos'] }, async ({ context }) => {
   await context.screens();
   await context.waitForScreen({ title: 'Settings' });
+  // @ts-expect-error single-context engine omits context.create()
+  await context.create({ name: 'second' });
 });
-mixedContextTest('omits screens on single-screen platform', { platforms: ['ios'] }, async ({ context }) => {
+mixedContextTest('preserves engine members on context.create() and omits screens on single-screen platform', { platforms: ['ios'] }, async ({ context }) => {
   await context.closeApp();
+  const second = await context.create({ name: 'second' });
+  await second.closeApp();
   // @ts-expect-error ios target holds one screen and has no screens()
   await context.screens();
 });

@@ -825,7 +825,7 @@ export interface VideoLink {
 export type EngineContextAliases = Partial<Readonly<Record<DeprecatedContextAlias, object>>>;
 
 /** What any engine's `extend` returns: the bound of an engine's `Extension` type. */
-export type AnyEngineExtension = EngineExtension<object, object, EngineContextAliases, object, EngineWindowing, App>;
+export type AnyEngineExtension = EngineExtension<object, object, EngineContextAliases, object, EngineWindowing, App, boolean>;
 
 /**
  * How many screens an engine's handle holds, as its types read it: `false`
@@ -841,7 +841,9 @@ export type EngineWindowing = boolean | 'opens';
  * and `Aliases` the deprecated top-level fixtures it keeps. The rest are
  * types only, for `launch` and `test.extend`: `ScreenMembers` is what
  * each screen has beyond `Screen`, as `screen` adds it, `Windowed` the screens the handle holds
- * (`EngineWindowing`), and `AppType` the `app` its tests read.
+ * (`EngineWindowing`), `AppType` the `app` its tests read, and `MultiContext`
+ * whether `context.create()` is supported (`false` omits `create()` from the
+ * context type, as `desktop()` does).
  */
 export interface EngineExtension<
   Context extends object = Record<string, unknown>,
@@ -850,6 +852,7 @@ export interface EngineExtension<
   ScreenMembers extends object = {},
   Windowed extends EngineWindowing = EngineWindowing,
   AppType extends App = App,
+  MultiContext extends boolean = boolean,
 > {
   /**
    * Members copied onto the test's `context`, flat: `context.cookies()`,
@@ -884,7 +887,12 @@ export interface EngineExtension<
    */
   readonly aliases?: Aliases;
   /** Type only: no extension carries a value under it. */
-  readonly [engineSurfaceTypes]?: { readonly screen: ScreenMembers; readonly windowed: Windowed; readonly app: AppType };
+  readonly [engineSurfaceTypes]?: {
+    readonly screen: ScreenMembers;
+    readonly windowed: Windowed;
+    readonly app: AppType;
+    readonly multiContext: MultiContext;
+  };
 }
 
 /**

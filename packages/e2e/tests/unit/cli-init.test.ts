@@ -778,6 +778,29 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(output()).toContain('Cannot write tests/e2e.ts: tests is not a directory');
   });
 
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses to scaffold without writing package.json or e2e.config.ts when tests/ is read-only, and succeeds after permissions are restored',
+    async () => {
+      const testsDir = path.join(dir, 'tests');
+      mkdirSync(testsDir, { recursive: true });
+      chmodSync(testsDir, 0o555);
+      try {
+        expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 2, result: 'invalid-project' });
+        expect(existsSync(path.join(dir, 'package.json'))).toBe(false);
+        expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(false);
+        expect(existsSync(path.join(testsDir, 'e2e.ts'))).toBe(false);
+        expect(output()).toContain('Cannot write tests/e2e.ts: tests directory is not writable');
+      } finally {
+        chmodSync(testsDir, 0o755);
+      }
+
+      // Fixing permissions and re-running init writes the full scaffold including tests/e2e.ts.
+      expect(await init(dir, { yes: true, gateway: 'none', skills: [], mcp: [] })).toMatchObject({ exitCode: 0, result: 'scaffolded' });
+      expect(existsSync(path.join(dir, 'e2e.config.ts'))).toBe(true);
+      expect(read('tests/e2e.ts')).toContain('export const test = createTest(config);');
+    },
+  );
+
   it.each([
     '0.26.0',
     '^0.26.0',

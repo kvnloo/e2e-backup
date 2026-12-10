@@ -5,7 +5,7 @@
 
 import type { EngineHandle, EngineWindowing } from '../engine/index.ts';
 import type { engineExtension, engineSurfaceTypes, targetAnnotation } from '../internal/brands.ts';
-import type { App, Screen, TestFixtures, WindowContext, WindowScreen } from '../types.ts';
+import type { App, ContextOptions, Screen, TestFixtures, WindowContext, WindowScreen } from '../types.ts';
 import type { ServiceValues } from './services.ts';
 
 /**
@@ -161,8 +161,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
     ? { readonly platform: EnginePlatformOf<Engine> }
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
       & (Half extends 'test'
-        ? { readonly app: EngineAppOf<Engine>; readonly screen: EngineScreenOf<Engine> }
-          & { readonly context: Omit<TestFixtures['context'], 'app' | 'screen' | 'platform' | 'metadata'> & EngineContextOf<Engine, EnginePlatformOf<Engine>> }
+        ? { readonly app: EngineAppOf<Engine>; readonly screen: EngineScreenOf<Engine>; readonly context: EngineTestContext<Engine> }
           & EngineAliasesOf<Engine>
           // Another target's aliases, as undefined here, so a test can destructure every alias of the config.
           & { readonly [Name in Exclude<ConfigMemberNames<ConfigEngines<Config>>, keyof EngineAliasesOf<Engine>>]?: undefined }
@@ -249,10 +248,29 @@ interface DefaultSurface {
   readonly screen: {};
   readonly windowed: false;
   readonly app: App;
+  readonly multiContext: true;
 }
 
 /** Whether an engine's handle holds more than one screen, from its handle's type: an engine that leaves it unset holds one. */
 type WindowedOf<Engine, Windowed = SurfaceOf<Engine>['windowed']> = EngineWindowing extends Windowed ? false : [Windowed] extends [false] ? false : true;
+
+/** Whether an engine can open a second context (`context.create()`): true unless the engine explicitly declares `false` (as `desktop()` does). */
+type MultiContextOf<Engine, Multi = SurfaceOf<Engine>['multiContext']> = boolean extends Multi ? true : [Multi] extends [false] ? false : true;
+
+type BaseContext = Omit<TestFixtures['context'], 'app' | 'screen' | 'platform' | 'metadata' | 'create'>;
+
+/**
+ * One target's `context` fixture as `ConfigFixtures` types it, keeping
+ * `create()` typed to the same engine context (rather than `Omit` collapsing
+ * `Promise<this>` to base `Context`) and omitting `create()` when the engine
+ * declares `MultiContext = false`.
+ */
+type EngineTestContext<Engine, Platform extends string = EnginePlatformOf<Engine>> =
+  BaseContext
+  & EngineContextOf<Engine, Platform>
+  & (MultiContextOf<Engine> extends true
+    ? { create(options: ContextOptions): Promise<EngineTestContext<Engine, Platform>> }
+    : {});
 
 /**
  * An engine's `screen`, from its handle's type: a `WindowScreen` on an

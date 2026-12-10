@@ -2,7 +2,7 @@
 
 import * as clack from '@clack/prompts';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { redactError } from '@e2e-dev/core/lib/run/secrecy';
@@ -399,9 +399,17 @@ export async function init(root: string, options: InitOptions = {}): Promise<Ini
       clack.log.error(`Cannot write ${fixtureRelative}: symlink at ${fixtureLink.relative} -> ${fixtureLink.target}; remove or replace it before running e2e init`);
       return done('invalid-project', 2);
     }
-    if (existsSync(testsDir) && !statSync(testsDir).isDirectory()) {
-      clack.log.error(`Cannot write ${fixtureRelative}: tests is not a directory; move or remove it before running e2e init`);
-      return done('invalid-project', 2);
+    if (existsSync(testsDir)) {
+      if (!statSync(testsDir).isDirectory()) {
+        clack.log.error(`Cannot write ${fixtureRelative}: tests is not a directory; move or remove it before running e2e init`);
+        return done('invalid-project', 2);
+      }
+      try {
+        accessSync(testsDir, process.platform === 'win32' ? constants.W_OK : constants.W_OK | constants.X_OK);
+      } catch {
+        clack.log.error(`Cannot write ${fixtureRelative}: tests directory is not writable; fix its permissions before running e2e init`);
+        return done('invalid-project', 2);
+      }
     }
     // Check sibling extensions (`e2e.tsx`, `e2e.js`, `e2e.jsx`, etc.) too: writing `tests/e2e.ts` beside them breaks `./e2e.js` resolution on Node and Bun.
     for (const name of ['e2e.ts', 'e2e.tsx', 'e2e.js', 'e2e.jsx', 'e2e.mts', 'e2e.mjs', 'e2e.cts', 'e2e.cjs']) {
