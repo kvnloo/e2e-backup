@@ -376,7 +376,7 @@ values the config's services yield (topic `setup`); `browser` from
 `@e2e-dev/web`, `device` from `@e2e-dev/mobile`, `desktop` from
 `@e2e-dev/desktop`, `electron` from `@e2e-dev/electron`; `session` only in `test.setup`. `app` opens the app
 (`open(path?)`, `back()`, `restart()`, `clearState()`), takes screenshots,
-and records video. On web and Electron, `app.logs` and `app.errors` read the
+and records video. On web, bidi, and Electron, `app.logs` and `app.errors` read the
 app's console and uncaught errors: `await app.errors.snapshot()` returns what
 the attempt kept, and `app.logs.watch()` returns a stream of what arrives after
 the call (`UNSUPPORTED_CAPABILITY` on other engines). On Electron, `app.logs`

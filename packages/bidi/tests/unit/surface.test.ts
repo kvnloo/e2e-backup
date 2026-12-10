@@ -260,15 +260,15 @@ describe('BidiSurface handles', () => {
     // Console lines and page errors go to the handle whose tab logged them.
     fake.emit('log.entryAdded', { type: 'console', level: 'warn', text: 'careful', source: { realm: 'r', context: 'tab2' }, timestamp: 0, method: 'warn', args: [] });
     fake.emit('log.entryAdded', { type: 'javascript', level: 'error', text: 'TypeError: x is undefined', source: { realm: 'r', context: 'popup' }, timestamp: 0 });
-    expect(heardFirst.events).toEqual([{ type: 'console', level: 'warning', text: 'careful' }]);
-    expect(heardSecond.events).toContainEqual({ type: 'pageError', text: 'TypeError: x is undefined' });
+    expect(heardFirst.events).toEqual([{ type: 'console', level: 'warning', text: 'careful', screenId: 'tab-1', firstScreen: true }]);
+    expect(heardSecond.events).toContainEqual({ type: 'pageError', screenId: 'tab-2', error: { name: 'TypeError', message: 'x is undefined', stack: '' } });
 
     // Closing one leaves the other running.
     await first.dispose(cleanup);
     expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1']);
     expect(second.openTabs().map((tab) => tab.context)).toEqual(['tab4', 'popup']);
     fake.emit('log.entryAdded', { type: 'console', level: 'info', text: 'still here', source: { realm: 'r', context: 'tab4' }, timestamp: 0, method: 'log', args: [] });
-    expect(heardSecond.events).toContainEqual({ type: 'console', level: 'info', text: 'still here' });
+    expect(heardSecond.events).toContainEqual({ type: 'console', level: 'info', text: 'still here', screenId: 'tab-1', firstScreen: true });
   });
 
   it('reports a failed request and an error status to the handle whose tab sent it', async () => {

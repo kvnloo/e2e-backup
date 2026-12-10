@@ -120,10 +120,24 @@ members below.
 | Screens | Each tab is a screen of the test's [`context`](/reference/context), as on the web engine: `context.screens()`, `waitForScreen()`, `newScreen()`, and `context.create()` for a second user |
 | Viewport | `setViewport` |
 | Matchers | `expect(context).toHaveURL`, `toHaveTitle`, `toHaveClass` |
+| App logs | `app.logs` and `app.errors`; see [Console logs and errors](#console-logs-and-errors) |
 
 Sessions work too: a setup test's `session.save()` keeps the user context's
 cookies and each open origin's `localStorage`, and a restore replaces them.
 See [Authentication](/authentication).
+
+### Console logs and errors
+
+The engine reports the console calls and uncaught errors of each tab and
+its frames, as the browser sends them in BiDi's `log.entryAdded` events, to
+[`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors),
+and to that tab's
+[`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors).
+It differs from the [web engine](/reference/web#console-logs-and-errors):
+
+- A worker's console calls and errors are left out, a service worker's too.
+- Every console line the browser sends is kept, the browser's own
+  `Failed to load resource:` line included.
 
 ### Not supported yet
 

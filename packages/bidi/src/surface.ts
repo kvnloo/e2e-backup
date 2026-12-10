@@ -38,6 +38,7 @@ import {
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import { prefersBase64Transfer } from '@e2e-dev/dom';
+import { appLogEvent } from './app-log.ts';
 import { performAtPoint, performOnNode, pressKey, scrollTabTo, swipeTab, typeText, type ActionContext } from './actions.ts';
 import { Budget, answerOr, answerWithin, withBudget } from './budget.ts';
 import { screenshotPng, withPixels } from './capture.ts';
@@ -46,7 +47,7 @@ import { DialogRouter, type DialogHandler, type OpenedDialog } from './dialogs.t
 import type { LocalValue } from './evaluation.ts';
 import { closedTab, invalidState, isGone, notActionable, stale, superseded, unreachable } from './errors.ts';
 import { traverseHistory } from './history.ts';
-import type { BidiConnection } from './protocol/connection.ts';
+import type { BidiConnection, BidiEventParams } from './protocol/connection.ts';
 import { locateInTab, observeTab, type ReadContext } from './read.ts';
 import { captureState, readState, restoreState } from './state.ts';
 import { ROOT_ID, Tab, type NodeHome } from './tab.ts';
@@ -210,13 +211,12 @@ export class BidiSurface implements EngineDisposable {
     this.emit({ type: 'navigation', line: tab === this.tabs.shown ? `navigated to ${url}` : `a background tab navigated to ${url}` });
   }
 
-  /** A log entry of one of the handle's documents: the console's, or an error nothing in the page caught. */
-  logged(entry: { readonly type: string; readonly level: string; readonly text: string }): void {
-    if (entry.type === 'javascript') {
-      this.emit({ type: 'pageError', text: entry.text });
-      return;
-    }
-    this.emit({ type: 'console', level: entry.level === 'error' ? 'error' : entry.level === 'warn' ? 'warning' : 'info', text: entry.text });
+  /** A log entry of one of the handle's documents: the console's, or an error nothing in the page caught, with the tab it came from. */
+  logged(entry: BidiEventParams<'log.entryAdded'>): void {
+    const tab = this.topLevelOf(entry.source.context ?? '');
+    if (tab === undefined) return;
+    const event = appLogEvent(entry, { id: this.tabs.idOf(tab), first: this.tabs.isFirst(tab) });
+    if (event !== undefined) this.emit(event);
   }
 
   /** The browser's connection closed: every call of the handle fails from now on. */

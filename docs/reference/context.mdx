@@ -340,8 +340,8 @@ recorded step named `screen.close`.
 
 #### `screen.logs` and `screen.errors`
 
-Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0 or
-`@e2e-dev/electron` 0.2.0.
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0,
+`@e2e-dev/electron` 0.2.0, or `@e2e-dev/bidi` 0.0.1.
 
 What the app wrote to the console of this tab or window during the attempt,
 and the errors nothing caught there, oldest first. They have the same
@@ -360,9 +360,10 @@ expect(await popup.errors.snapshot()).toEqual([]);
 - An entry of a frame or a worker of the tab is the tab's. A service
   worker's belongs to no tab, so only `app.logs` holds it.
 - On Electron, the main process's console reaches `app.logs` only, and a
-  worker or a frame of another site reports nothing.
+  worker or a frame of another site reports nothing. On bidi, a worker
+  reports nothing.
 - Fails with `UNSUPPORTED_CAPABILITY` on an engine that doesn't declare
-  `logs` or `errors`, such as bidi and the desktop.
+  `logs` or `errors`, such as the desktop.
 
 #### `screen.url`
 
@@ -459,7 +460,7 @@ await agent.act('Pay with the saved card');
 | `title`, `isClosed`, `isActive`, `activate`, `close` on a screen | yes | yes | yes | - |
 | `url`, `locator`, `evaluate` on a screen | yes | yes | - | - |
 | `goto` on a screen | yes | - | - | - |
-| `logs`, `errors` on a screen | web | yes | - | - |
+| `logs`, `errors` on a screen | yes | yes | - | - |
 | `reload` on a screen | - | yes | - | - |
 | [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) on a screen | - | - | - | yes |
 | `context.create` | yes | yes | - | yes |
@@ -471,7 +472,7 @@ exception: `context.create({ session })` compiles on Electron and mobile,
 where no setup test can save a session to name.
 `context.create()` on a web target without a fresh browser context,
 `close()` on the test's own context, and `logs` and `errors` on a screen of
-bidi and the desktop compile and fail at run time.
+the desktop compile and fail at run time.
 
 A mobile target has one screen. Electron and the desktop engine save no
 sessions.

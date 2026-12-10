@@ -339,7 +339,7 @@ export class BidiWorker implements EngineWorker<BidiExtension> {
         this.owner(info.context)?.loaded(info.context, info.navigation, info.url);
       }),
       connection.on('log.entryAdded', (entry) => {
-        this.owner(entry.source.context)?.logged({ type: entry.type, level: entry.level, text: entry.text ?? '' });
+        this.owner(entry.source.context)?.logged(entry);
       }),
       connection.on('network.fetchError', (event) => {
         this.owner(event.context)?.emit({ type: 'network', method: event.request.method, url: event.request.url, error: event.errorText });

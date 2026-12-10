@@ -238,8 +238,8 @@ if ('path' in video) console.log(video.path);
 
 ### `logs`
 
-Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0 or
-`@e2e-dev/electron` 0.2.0.
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0,
+`@e2e-dev/electron` 0.2.0, or `@e2e-dev/bidi` 0.0.1.
 
 What the app wrote to its console during the attempt, on every tab or
 window, oldest first.
@@ -292,11 +292,13 @@ Behavior:
   Electron, `logs` also holds the main process's console, each line
   prefixed with `[main] `, and `errors` a renderer crash. See
   [Electron's console logs and errors](/reference/electron#console-logs-and-errors).
+  How bidi differs is in
+  [its console logs and errors](/bidi#console-logs-and-errors).
 
 ### `errors`
 
-Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0 or
-`@e2e-dev/electron` 0.2.0.
+Available from `e2e` 0.27.0, with `@e2e-dev/web` 0.18.0,
+`@e2e-dev/electron` 0.2.0, or `@e2e-dev/bidi` 0.0.1.
 
 The uncaught errors and unhandled promise rejections of the app during the
 attempt, on every tab or window, oldest first.
