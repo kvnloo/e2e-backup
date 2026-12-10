@@ -8,8 +8,14 @@
  * navigation left, and `info` says which browser it runs on.
  */
 
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineEvent, EngineSnapshot } from '@e2e-dev/core/engine';
 import { appAt, browserOf, call, openHandle, startWorker } from '../helpers/harness.ts';
@@ -31,8 +37,14 @@ const TRACED_PAGE = `<!doctype html><html><body><h1>Traced</h1>
   window.tracedDone = Promise.all([
     fetch('/api/ok'),
     fetch('/api/big'),
+    fetch('/api/gzip-big'),
+    fetch('/api/abort-mid').then((r) => r.text()).catch(() => undefined),
     fetch('/api/todos'),
   ]).then(() => true);
+</script></body></html>`;
+
+const POLLING_PAGE = `<!doctype html><html><body><h1>Polling</h1><script>
+  setInterval(() => { fetch('/api/slow-json').catch(() => undefined); }, 30);
 </script></body></html>`;
 
 const MOVING = `<!doctype html><html><body><h1>Moving</h1><button onclick="this.textContent = 'Counted'">Count</button><script>
@@ -79,6 +91,23 @@ describe('app log', () => {
       } else if (request.url === '/api/big') {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ pad: 'x'.repeat(40_000) }));
+      } else if (request.url === '/api/gzip-big') {
+        // High-entropy JSON so gzip wire size exceeds the 4 KiB compressed cap while staying under 32 KiB raw.
+        const payload = gzipSync(JSON.stringify({ blob: randomBytes(6_000).toString('base64') }));
+        response.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'content-length': String(payload.byteLength) });
+        response.end(payload);
+      } else if (request.url === '/api/abort-mid') {
+        response.writeHead(200, { 'content-type': 'text/plain', 'content-length': '10000' });
+        response.write('partial');
+        setTimeout(() => request.socket.destroy(), 15);
+      } else if (request.url === '/polling') {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        response.end(POLLING_PAGE);
+      } else if (request.url === '/api/slow-json') {
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': '15' });
+        setTimeout(() => {
+          if (!response.destroyed) response.end('{"poll":"ok!!"}');
+        }, 120);
       } else if (request.url === '/moving') {
         response.writeHead(200, { 'content-type': 'text/html' });
         response.end(MOVING);
@@ -158,11 +187,69 @@ describe('app log', () => {
         expect(big).toMatchObject({ method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json' });
         expect(big?.responseBytes).toBeGreaterThan(40_000);
         expect(big?.responseBody).toBeUndefined();
+        // Compressed JSON above the compressed wire cap skips inflation and omits responseBody.
+        const gzipBig = network.find((entry) => entry.url.endsWith('/api/gzip-big'));
+        expect(gzipBig).toMatchObject({ method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json' });
+        expect(gzipBig?.responseBody).toBeUndefined();
+        // A transfer that aborts after response headers emits at most one terminal event.
+        const aborted = network.filter((entry) => entry.url.endsWith('/api/abort-mid'));
+        expect(aborted).toHaveLength(1);
+        expect(aborted[0]!.error).toMatch(/^net::ERR_/);
       } finally {
         await opened.close();
       }
     } finally {
       await worker.dispose({ signal: AbortSignal.timeout(30_000) });
+    }
+  });
+
+  it('never reads response bodies from file: URLs and bounds flush under continuous polling', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'e2e-web-net-file-'));
+    try {
+      const appDir = path.join(dir, 'app');
+      await mkdir(appDir);
+      const secretFile = path.join(dir, 'secret.json');
+      await writeFile(secretFile, '{"secret":"do-not-read"}', 'utf8');
+      const indexFile = path.join(appDir, 'index.html');
+      const secretUrl = pathToFileURL(secretFile).href;
+      await writeFile(indexFile, `<!doctype html><iframe src="${secretUrl}"></iframe>`, 'utf8');
+      const fileApp = await startWorker({}, { app: appAt(pathToFileURL(indexFile).href) });
+      try {
+        const opened = await openHandle(fileApp.worker, { traced: true });
+        try {
+          await opened.handle.navigate({ url: pathToFileURL(indexFile).href }, operation());
+          await opened.handle.flush(operation());
+          const fileEvents = opened.events.filter((event) => event.type === 'network' && event.url === secretUrl);
+          for (const event of fileEvents) {
+            if (event.type === 'network') expect(event.responseBody).toBeUndefined();
+          }
+          expect(JSON.stringify(opened.events)).not.toContain('do-not-read');
+        } finally {
+          await opened.close();
+        }
+      } finally {
+        await fileApp.worker.dispose({ signal: AbortSignal.timeout(30_000) });
+      }
+
+      // Continuous overlapping JSON polling must not hold flush past its short diagnostic deadline.
+      const httpApp = await startWorker({}, { app: appAt(`${url}/`) });
+      try {
+        const opened = await openHandle(httpApp.worker, { traced: true });
+        try {
+          const browser = browserOf(opened.handle, [], { action: 30_000, test: 30_000 });
+          await browser.goto('/polling');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          const started = Date.now();
+          await opened.handle.flush(operation());
+          expect(Date.now() - started).toBeLessThan(1_500);
+        } finally {
+          await opened.close();
+        }
+      } finally {
+        await httpApp.worker.dispose({ signal: AbortSignal.timeout(30_000) });
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

@@ -1213,7 +1213,8 @@ export class StepRecorder {
       if (isNetworkErrorOrWarning(network)) {
         const outcome = network.error ?? (network.status === undefined ? '' : String(network.status));
         const level = network.error !== undefined || (network.status ?? 0) >= 500 ? 'error' : 'warning';
-        const line = `${network.method} ${stripUrlUserinfo(network.url)}${outcome === '' ? '' : ` ${outcome}`}`;
+        const method = this.redactMethod(network.method);
+        const line = `${method} ${stripUrlUserinfo(network.url)}${outcome === '' ? '' : ` ${outcome}`}`;
         this.pushAppLog({ source: 'network', level, text: line }, at, target);
       }
       if (target === undefined) {
@@ -1278,18 +1279,25 @@ export class StepRecorder {
     this.push(target, { kind: 'navigation', startedAt: at, durationMs: 0, status: 'passed', detail: line.replace(/\s+/g, ' ').trim() });
   }
 
+  private redactMethod(raw: string): string {
+    const trimmed = raw.replace(/\s+/g, ' ').trim();
+    const redacted = this.redactText(trimmed);
+    return bound(redacted === trimmed && /^[a-zA-Z]+$/.test(redacted) ? redacted.toUpperCase() : redacted, MAX_NETWORK_META_CHARS);
+  }
+
   private redactNetwork(network: StepEventNetwork): StepEventNetwork {
     const bodyLimit = isNetworkErrorOrWarning(network) ? NETWORK_LOG_LIMITS.errorBodyChars : NETWORK_LOG_LIMITS.infoBodyChars;
     // Redacted before it is cut, so no cut leaves the head of a secret behind.
     const clean = (text: string, max: number): string => bound(this.redactText(text.replace(/\s+/g, ' ').trim()), max);
+    const method = this.redactMethod(network.method);
     const body = network.responseBody === undefined ? undefined : bound(this.redactText(network.responseBody).trim(), bodyLimit);
     return obj({
-      method: bound(network.method.trim().toUpperCase(), MAX_NETWORK_META_CHARS),
+      method,
       url: clean(stripUrlUserinfo(network.url), MAX_NETWORK_URL_CHARS),
       status: network.status,
       error: network.error === undefined ? undefined : clean(network.error, MAX_EVENT_DETAIL_CHARS),
-      resourceType: network.resourceType === undefined ? undefined : bound(network.resourceType, MAX_NETWORK_META_CHARS),
-      contentType: network.contentType === undefined ? undefined : bound(network.contentType, MAX_NETWORK_META_CHARS),
+      resourceType: network.resourceType === undefined ? undefined : clean(network.resourceType, MAX_NETWORK_META_CHARS),
+      contentType: network.contentType === undefined ? undefined : clean(network.contentType, MAX_NETWORK_META_CHARS),
       responseBytes: network.responseBytes,
       responseBody: body === '' ? undefined : body,
     });

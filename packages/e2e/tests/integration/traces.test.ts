@@ -197,20 +197,28 @@ describe('traces', () => {
       } finally {
         project.cleanup();
       }
-      // An attempt that keeps no trace asks the engine for no screens, and takes none from what the test observes.
+      // An attempt that keeps no trace asks the engine for no screens, and keeps failed network requests in appLog only (no structured step events).
       let asked: boolean | undefined;
-      const untraced = createFakeEngine({ onOpen: (options) => {
-        asked = options.traced === true;
-      } });
+      const untraced = createFakeEngine({
+        onOpen: (options) => {
+          asked = options.traced === true;
+        },
+        perform: () => {
+          untraced.emit(0, { type: 'network', method: 'POST', url: 'https://app.test/api/save', status: 500 });
+        },
+      });
       const off = await runProject(
         { 'tests/save.e2e.ts': suite },
         { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: untraced.engine, app: FAKE_APP }], actionTimeout: 300, trace: 'off' } as E2EConfig },
       );
       off.project.cleanup();
       expect(asked).toBe(false);
-      const offSteps = off.outcome.report.run.results.flatMap((result) => result.attempts.flatMap((attempt) => attempt.steps));
+      const offAttempt = off.outcome.report.run.results[0]!.attempts[0]!;
+      const offSteps = offAttempt.steps;
       expect(offSteps.length).toBeGreaterThan(0);
       expect(offSteps.filter((step) => step.screen !== undefined)).toEqual([]);
+      expect(offSteps.flatMap((step) => step.events).filter((event) => event.kind === 'network')).toEqual([]);
+      expect(offAttempt.appLog?.some((line) => line.source === 'network' && line.text === 'POST https://app.test/api/save 500')).toBe(true);
     },
     30_000,
   );

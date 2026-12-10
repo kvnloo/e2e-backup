@@ -64,7 +64,9 @@ export function createAppLogRoute(): AppLogRoute {
   const quota: Record<WaitingBucket, number> = {
     ...APP_LOG_LIMITS,
     navigation: MAX_WAITING_NAVIGATIONS,
-    networkErrors: NETWORK_LOG_LIMITS.errors,
+    // Hold up to APP_LOG_LIMITS.errorsAndWarnings so failures 101-200 still reach appLog;
+    // StepRecorder.fileNetwork applies the smaller NETWORK_LOG_LIMITS.errors cap to step events.
+    networkErrors: APP_LOG_LIMITS.errorsAndWarnings,
     networkInfo: NETWORK_LOG_LIMITS.info,
   };
   const pass = (event: AppEvent): void => {
@@ -145,8 +147,12 @@ export function createDownloadRoute(onFailure: (cause: unknown) => void): Downlo
   };
 }
 
-/** One engine event as an app log entry. */
-export function appLogEntry(event: Extract<EngineEvent, { type: 'console' | 'pageError' | 'system' }>): AppLogEntry {
+/**
+ * One engine event as an app log entry. A request is one line, method, URL,
+ * and status or error; an error status is a warning from 400 and an error
+ * from 500, and a request that failed is an error.
+ */
+export function appLogEntry(event: Extract<EngineEvent, { type: 'console' | 'pageError' | 'network' | 'system' }>): AppLogEntry | undefined {
   switch (event.type) {
     case 'console':
       return { source: 'console', level: event.level, text: event.text };
@@ -154,11 +160,19 @@ export function appLogEntry(event: Extract<EngineEvent, { type: 'console' | 'pag
       return { source: 'error', level: 'error', text: event.text };
     case 'system':
       return { source: 'system', level: event.level, text: event.text };
+    case 'network': {
+      if (typeof event.method !== 'string' || typeof event.url !== 'string') return undefined;
+      const outcome = typeof event.error === 'string' ? event.error : typeof event.status === 'number' ? String(event.status) : '';
+      const level = typeof event.error === 'string' || (event.status ?? 0) >= 500 ? 'error' : (event.status ?? 0) >= 400 ? 'warning' : 'info';
+      return { source: 'network', level, text: `${event.method} ${event.url}${outcome === '' ? '' : ` ${outcome}`}` };
+    }
   }
 }
 
 const nonEmpty = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined);
 const nonNegInt = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined);
+/** Matches `report-1`'s `$defs.timestamp` (`YYYY-MM-DDTHH:MM:SS.mmmZ`). */
+const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /** Validates one `network` engine event at the session seam; drops malformed ones. */
 export function normalizeNetworkEvent(event: Extract<EngineEvent, { type: 'network' }>): AppNetworkEvent | undefined {
@@ -166,9 +180,12 @@ export function normalizeNetworkEvent(event: Extract<EngineEvent, { type: 'netwo
   const url = nonEmpty(event.url);
   if (method === undefined || url === undefined) return undefined;
   const durationMs = typeof event.durationMs === 'number' && Number.isFinite(event.durationMs) && event.durationMs >= 0 ? Math.round(event.durationMs) : undefined;
-  const startedAt = typeof event.startedAt === 'string' && !Number.isNaN(Date.parse(event.startedAt)) ? event.startedAt : undefined;
+  const parsedStartedAt = typeof event.startedAt === 'string' ? Date.parse(event.startedAt) : Number.NaN;
+  const isoStartedAt = Number.isFinite(parsedStartedAt) ? new Date(parsedStartedAt).toISOString() : undefined;
+  const startedAt = isoStartedAt !== undefined && ISO_TIMESTAMP_PATTERN.test(isoStartedAt) ? isoStartedAt : undefined;
   return obj({
-    method: method.toUpperCase(),
+    // Keep original casing until StepRecorder redacts secrets; standard methods are uppercased there.
+    method,
     url,
     status: nonNegInt(event.status),
     error: nonEmpty(event.error),
@@ -228,8 +245,11 @@ export function redactHeardEvent<T extends HeardEvent>(event: T, redact: (text: 
     case 'network':
       return {
         ...event,
+        method: text(event.method),
         url: text(event.url),
         ...(event.error === undefined ? {} : { error: text(event.error) }),
+        ...(event.resourceType === undefined ? {} : { resourceType: text(event.resourceType) }),
+        ...(event.contentType === undefined ? {} : { contentType: text(event.contentType) }),
         ...(event.responseBody === undefined ? {} : { responseBody: text(event.responseBody) }),
       };
     case 'navigation':

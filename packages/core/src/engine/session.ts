@@ -588,13 +588,19 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       case 'console':
       case 'pageError':
       case 'system': {
-        appLog.push(appLogEntry(event));
+        const entry = appLogEntry(event);
+        if (entry !== undefined) appLog.push(entry);
         hear(event);
         return;
       }
       case 'network': {
-        const normalized = normalizeNetworkEvent(event);
-        if (normalized !== undefined) appLog.network(normalized);
+        if (traced) {
+          const normalized = normalizeNetworkEvent(event);
+          if (normalized !== undefined) appLog.network(normalized);
+        } else {
+          const entry = appLogEntry(event);
+          if (entry !== undefined) appLog.push(entry);
+        }
         hear(event);
         return;
       }
