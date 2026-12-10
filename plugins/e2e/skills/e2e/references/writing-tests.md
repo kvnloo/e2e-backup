@@ -674,8 +674,12 @@ user".
 
 - **Navigation:** `goto(path)`, `reload()`, `back()`, `url()`, `title()`,
   `waitForURL(glob | RegExp)`. `toHaveURL` compares a string exactly.
-- **Network:** `route(pattern, handler)` mocks or alters requests (the
+- **Network:** `route(pattern, handler, { times? })` mocks or alters requests (the
   handler calls exactly one of `fulfill`, `continue`, `fallback`, `abort`).
+  `trackRequests(pattern?, { captureBodies? })` passively records matching page
+  requests so you can `await tracker.waitFor()` *after* the action, inspect
+  `tracker.requests()` / `first()` / `last()` / `at(i)`, and assert with
+  `expect(tracker).toHaveCount(n)` or `expect(tracker).toHaveBeenCalled()`.
   `waitForResponse` and `waitForRequest` take a pattern or a predicate:
   start them before the triggering action, usually in `Promise.all`.
   `setNetwork('offline')` cuts the network until `setNetwork('online')`
