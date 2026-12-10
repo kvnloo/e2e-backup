@@ -39,7 +39,8 @@ import {
 } from './bindings.ts';
 import { deviceHolder, isNoSession, isRunnerFailure, isShortLivedClaim, message, runCommand } from './errors.ts';
 import type { AgentDeviceClient, MobileOptions, MobilePlatform, ClientFactory } from './options.ts';
-import { asDeviceProvider, LeasedDevices, type RecordingDeviceProvider } from './provider.ts';
+import { asDeviceProvider, LeasedDevices, type RecordingDeviceProvider, type StorageDeviceProvider } from './provider.ts';
+import { pruneDirtySlotLedger } from './state/lifecycle.ts';
 
 /** The environment variable `e2e run --device` sets: the one local device a run drives. */
 const DEVICE_VARIABLE = 'E2E_DEVICE';
@@ -405,6 +406,15 @@ export class DevicePool {
   }
 
   /**
+   * The device provider when its service supports persisted storage read,
+   * replace, and cleanup on its leased devices. `undefined` for a local pool,
+   * or a provider without `storage`.
+   */
+  get storageProvider(): StorageDeviceProvider | undefined {
+    return this.source instanceof LeasedDevices ? this.source.storageProvider : undefined;
+  }
+
+  /**
    * The agent-device session worker slot `slot` of run `runId` drives on
    * target `targetName`: `<prefix>-h<host>-p<pid>-<runId>-t<target hash>-<slot>`,
    * where `<prefix>` is `session` or `e2e`. Every run and nested `launch()`
@@ -476,6 +486,9 @@ export class DevicePool {
     const slots = Math.min(info.slots, source.size ?? info.slots);
     if (slots <= 0) return {};
     const run = new PreparedRun(info);
+    run.onFinish(async () => {
+      pruneDirtySlotLedger(info.runId, info.targetName);
+    });
     try {
       const workers = await this.placeAll(run, source, { ...info, slots });
       return { workers, dispose: ({ signal, timeoutMs }) => run.dispose(signal, timeoutMs) };

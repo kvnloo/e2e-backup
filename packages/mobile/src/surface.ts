@@ -29,6 +29,7 @@ import {
   type EngineScreenshotOptions,
   type EngineOpenOptions,
   type EngineSnapshot,
+  type EngineStorageData,
   type LaunchArguments,
   type ResolvedLaunchArguments,
   type LocatorAction,
@@ -75,6 +76,7 @@ import { assertAppId } from './links.ts';
 import { previousLocale, requireLocale } from './locale.ts';
 import { bootRequest, untilAborted, type DevicePool } from './pool.ts';
 import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
+import { createLeaseStorageBackend, isValidAppId, MobileStateLifecycle } from './state/lifecycle.ts';
 import {
   installedIdentity,
   invalidState,
@@ -556,6 +558,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * work ends; agent-device owns its bounded drain and device-request ordering.
    */
   private readonly inflight = new Set<Promise<unknown>>();
+  /** Attempt-scoped session state capture, restore, dirty tracking, and scrubbing. */
+  private readonly stateLifecycle = new MobileStateLifecycle(
+    (pending) => this.track(pending),
+    () => {
+      this.launching = false;
+      this.screenReplaced();
+    },
+  );
 
   /** The settle wait every action carries: quiet window from the `settle` option, or nothing when it is `false`. */
   readonly settleOptions: SettleOptions;
@@ -599,6 +609,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** Whether the target pins an app for `app.open()`, `app.restart()`, and `app.clearState()` to launch. */
   private get managesApp(): boolean {
     return this.app.bundleId !== undefined || this.app.appPath !== undefined;
+  }
+
+  /** Whether handles opened on this surface declare `storage` (true iff a working storage backend attached at `start`). */
+  get supportsStorage(): boolean {
+    return this.stateLifecycle.hasBackend;
   }
 
   /** The app `app.open()` launches: the target's `bundleId`, else the app its build `appPath` installed. */
@@ -713,6 +728,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.where = `session ${session}${label === undefined ? '' : ` on ${label}`}`;
     this.client ??= this.createClient(session, binding);
     const provider = this.pool.recorder;
+    const storageProvider = this.pool.storageProvider;
     const lease = travelledLease(binding);
     this.leaseRecorder = provider === undefined || lease === undefined ? undefined : { provider, lease, runId: worker.runId, targetName: worker.targetName };
     let boot: Promise<unknown> | undefined;
@@ -729,6 +745,21 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       throw cause;
     }
+    const slot = { runId: worker.runId, targetName: worker.targetName, session, leaseId: binding.leaseId };
+    this.stateLifecycle.attach(
+      storageProvider === undefined || lease === undefined
+        ? undefined
+        : createLeaseStorageBackend({
+            provider: storageProvider,
+            lease,
+            platform: this.options.platform,
+            runId: worker.runId,
+            targetName: worker.targetName,
+            env: process.env,
+          }),
+      { slot },
+    );
+    await this.stateLifecycle.reconcileOnStart(signal);
     this.bound = { session, deviceId: booted.id, deviceName: booted.device };
     if (typeof booted.id === 'string' && booted.id !== '') this.driving.devices.push(booted.id);
     this.installedApp = binding.installedApp;
@@ -757,6 +788,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     } else if (recording?.kind === 'lease') {
       await this.stopLeaseRecording(recording, options.signal);
     }
+    // If an earlier handle's session cleanup failed, scrub the dirty device
+    // before handing it to the next handle (failing the open if cleanup still fails).
+    await this.stateLifecycle.scrubOnRetry(options.signal, (signal) => this.settleInflight(signal));
     this.handle = { attemptId: randomUUID(), traced: options.traced === true, onEvent: options.onEvent, videoDir: undefined, recordings: [] };
     this.generation = new Map();
     this.located.clear();
@@ -769,7 +803,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * the next one. A start that outlived its budget may still be landing: it
    * settles first, so the stop cannot overtake it.
    */
-  async close(signal: AbortSignal): Promise<void> {
+  async close(options: Pick<EngineDisposeOptions, 'signal' | 'timeoutMs'>): Promise<void> {
+    const { signal } = options;
     const dangling = this.recording;
     const videoDir = this.handle?.videoDir;
     const recordings = this.handle?.recordings ?? [];
@@ -783,7 +818,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       await this.stopScreenRecording(dangling, signal).catch(() => undefined);
     }
     await untilAborted(discardVideos(videoDir, recordings), signal);
-    await this.restoreLocale(signal);
+    let localeError: unknown;
+    try {
+      await this.restoreLocale(signal);
+    } catch (cause) {
+      localeError = cause;
+    }
+    await this.stateLifecycle.drainAndScrub(options, (s) => this.settleInflight(s));
+    if (localeError !== undefined) throw localeError;
   }
 
   /**
@@ -991,13 +1033,31 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         restoreFailure = { cause };
       });
     }
+    let scrubError: unknown;
+    // Drain any timed-out state hook first, then scrub dirty session state
+    // before closing the session so a replacement worker cannot inherit credentials
+    // or race an in-flight restore/clear.
+    if (this.bound !== undefined) {
+      try {
+        await this.stateLifecycle.drainAndScrub({ signal, timeoutMs }, (s) => this.settleInflight(s));
+      } catch (cause) {
+        scrubError = cause;
+      }
+    }
     const client = this.client;
     const recording = this.recording;
     const handle = this.handle;
-    const keepSession = restoreFailure === undefined && reuseSignal !== undefined && !reuseSignal.aborted && this.device?.leaseId !== undefined && recording?.kind !== 'screen';
+    const keepSession =
+      restoreFailure === undefined &&
+      scrubError === undefined &&
+      reuseSignal !== undefined &&
+      !reuseSignal.aborted &&
+      this.device?.leaseId !== undefined &&
+      recording?.kind !== 'screen';
     this.client = undefined;
     this.bound = undefined;
     this.driving = undefined;
+    this.stateLifecycle.detach();
     this.handle = undefined;
     this.generation = new Map();
     this.located.clear();
@@ -1018,6 +1078,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       await untilAborted(client.sessions.close().catch(() => undefined), signal);
     }
     if (restoreFailure !== undefined) throw restoreFailure.cause;
+    if (scrubError !== undefined) throw scrubError;
   }
 
   /**
@@ -2146,6 +2207,35 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       operation.signal,
     );
     await this.openApp(app, { relaunch: true }, operation.signal);
+  }
+
+  /** Captures the pinned app's persisted state through the attached state backend. */
+  async captureState(operation: EngineCall): Promise<EngineStorageData> {
+    if (this.handle === undefined) throw invalidState('state capture outside an open handle');
+    return this.stateLifecycle.capture(this.requireStateAppId('saving session state'), operation);
+  }
+
+  /** Replaces the pinned app's persisted state from a saved snapshot through the attached state backend. */
+  async restoreState(state: EngineStorageData, operation: EngineCall): Promise<void> {
+    if (this.handle === undefined) throw invalidState('state restore outside an open handle');
+    await this.stateLifecycle.restore(this.requireStateAppId('restoring session state'), state, operation);
+  }
+
+  /** Validates that the engine is started and pinned to a valid reverse-DNS bundle id or Android package name. */
+  private requireStateAppId(label: string): string {
+    if (this.bound === undefined) throw invalidState('the agent-device engine is not started');
+    const app = this.pinnedApp;
+    if (app === undefined) {
+      throw unsupported(
+        `${label} needs \`app.bundleId\` so this worker knows which app to target (even if the app is already installed from \`app.appPath\`, a fresh worker/host only resolves its id after \`context.installApp()\` or from \`app.bundleId\`)`,
+      );
+    }
+    if (!isValidAppId(app)) {
+      throw unsupported(
+        `${label} needs a bundle id or Android package name in \`app.bundleId\` (for example, "com.example.app"), not ${JSON.stringify(app)}`,
+      );
+    }
+    return app;
   }
 
   /**
