@@ -554,13 +554,10 @@ function sameNetworkFold(a: StepEventNetwork, b: StepEventNetwork): boolean {
   return a.method === b.method && a.url === b.url && a.status === b.status && a.error === b.error && a.responseBody === b.responseBody;
 }
 
-/** Finds the most recent `kind: 'network'` event recorded on `step`. */
+/** Returns the final event on `step` if it is a `kind: 'network'` event, so only consecutive requests fold. */
 function lastNetworkEvent(step: StepRecord): StepEvent | undefined {
-  for (let index = step.events.length - 1; index >= 0; index -= 1) {
-    const candidate = step.events[index]!;
-    if (candidate.kind === 'network') return candidate;
-  }
-  return undefined;
+  const candidate = step.events.at(-1);
+  return candidate?.kind === 'network' ? candidate : undefined;
 }
 
 /** Characters of a step label an error message quotes before clipping it. */
@@ -1211,7 +1208,16 @@ export class StepRecorder {
         this.pushAppLog({ source: 'network', level, text: line }, at, target);
       }
       if (target === undefined) {
-        if (this.earlyNetwork.length < NETWORK_LOG_LIMITS.perStep * 2) this.earlyNetwork.push({ network, at });
+        const earlyCap = NETWORK_LOG_LIMITS.perStep * 2;
+        if (this.earlyNetwork.length < earlyCap) {
+          this.earlyNetwork.push({ network, at });
+        } else if (isNetworkErrorOrWarning(network)) {
+          const oldestInfo = this.earlyNetwork.findIndex(({ network: held }) => !isNetworkErrorOrWarning(held));
+          if (oldestInfo !== -1) {
+            this.earlyNetwork.splice(oldestInfo, 1);
+            this.earlyNetwork.push({ network, at });
+          }
+        }
       } else {
         this.fileNetwork(target, network, at);
       }
@@ -1350,10 +1356,11 @@ export class StepRecorder {
         oldestInfoIndex = index;
       }
     }
-    if (stepNetworkCount >= NETWORK_LOG_LIMITS.perStep) {
+    if (stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || target.events.length >= this.maxEventsPerStep) {
       if (!isError || oldestInfoIndex === -1) return;
       target.events.splice(oldestInfoIndex, 1);
     }
+    if (target.events.length >= this.maxEventsPerStep) return;
 
     this.networkBodyChars[bucket] += bodyCharsCharged;
     this.networkCounts[bucket] += 1;

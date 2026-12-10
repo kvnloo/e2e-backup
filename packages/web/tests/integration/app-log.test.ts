@@ -153,9 +153,10 @@ describe('app log', () => {
           expect.objectContaining({ method: 'GET', url: `${url}/api/ok`, status: 200, resourceType: 'fetch', contentType: 'application/json', responseBody: '{"ok":true}', responseBytes: 11 }),
           expect.objectContaining({ method: 'GET', url: `${url}/api/todos`, status: 500, resourceType: 'fetch', contentType: 'application/json', responseBody: '{}', responseBytes: 2 }),
         ]));
-        // Oversized 2xx JSON omits responseBody while keeping metadata.
+        // Oversized chunked 2xx JSON omits responseBody while reporting wire responseBytes.
         const big = network.find((entry) => entry.url.endsWith('/api/big'));
         expect(big).toMatchObject({ method: 'GET', status: 200, resourceType: 'fetch', contentType: 'application/json' });
+        expect(big?.responseBytes).toBeGreaterThan(40_000);
         expect(big?.responseBody).toBeUndefined();
       } finally {
         await opened.close();

@@ -283,7 +283,7 @@
                       "status": 200,
                       "resourceType": "fetch",
                       "contentType": "application/json",
-                      "responseBytes": 18,
+                      "responseBytes": 17,
                       "responseBody": "{\"orderId\":\"o-1\"}"
                     }
                   }

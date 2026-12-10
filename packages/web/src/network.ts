@@ -85,24 +85,53 @@ function timingOf(request: Request): { readonly startedAt: string; readonly dura
   return { startedAt: new Date().toISOString(), durationMs: 0 };
 }
 
-/** Reads `response.body()` within `BODY_READ_TIMEOUT_MS` and `maxBytes`; swallows rejections and timeouts. */
-async function readBoundedBody(response: Response, maxBytes: number): Promise<Buffer | undefined> {
+/** Races `promise` against a deadline; swallows rejections and returns `undefined` on failure or timeout. */
+async function raceTimeout<T>(promise: Promise<T>, deadlineMs: number): Promise<T | undefined> {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) return undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     // Attach `.catch` before racing so a rejection after timeout never surfaces as unhandled.
-    const bodyPromise = response.body().catch(() => undefined);
-    const bytes = await Promise.race<Buffer | undefined>([
-      bodyPromise,
+    const safe = promise.catch(() => undefined);
+    return await Promise.race<T | undefined>([
+      safe,
       new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), BODY_READ_TIMEOUT_MS);
+        timer = setTimeout(() => resolve(undefined), remaining);
         timer.unref?.();
       }),
     ]);
-    if (bytes === undefined || bytes.byteLength === 0 || bytes.byteLength > maxBytes) return undefined;
-    return bytes;
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
+}
+
+/**
+ * Reads `response.body()` within `BODY_READ_TIMEOUT_MS` and `maxBytes`; swallows rejections and timeouts.
+ * When `Content-Length` is absent (e.g. chunked transfer encoding), waits for completion and checks
+ * `request.sizes().responseBodySize` first so oversized payloads are never pulled over IPC into Node.
+ */
+async function readBoundedBody(
+  response: Response,
+  maxBytes: number,
+  declaredBytes: number | undefined,
+): Promise<{ readonly bytes: Buffer | undefined; readonly wireBytes: number | undefined }> {
+  const deadlineMs = Date.now() + BODY_READ_TIMEOUT_MS;
+  let wireBytes = declaredBytes;
+  if (declaredBytes === undefined) {
+    const finished = await raceTimeout(response.finished().then(() => true), deadlineMs);
+    if (finished !== true) return { bytes: undefined, wireBytes: undefined };
+    const sizes = await raceTimeout(response.request().sizes(), deadlineMs);
+    if (sizes === undefined || sizes.responseBodySize < 0) return { bytes: undefined, wireBytes: undefined };
+    wireBytes = sizes.responseBodySize > 0 ? sizes.responseBodySize : undefined;
+    if (sizes.responseBodySize === 0 || sizes.responseBodySize > maxBytes) {
+      return { bytes: undefined, wireBytes };
+    }
+  }
+  const bytes = await raceTimeout(response.body(), deadlineMs);
+  if (bytes === undefined || bytes.byteLength === 0 || bytes.byteLength > maxBytes) {
+    return { bytes: undefined, wireBytes };
+  }
+  return { bytes, wireBytes: bytes.byteLength };
 }
 
 /** Handle returned by `installNetworkTrace` so `flush` can drain in-flight body reads before teardown. */
@@ -206,9 +235,9 @@ export function installNetworkTrace(
     }
 
     // Start reading the body right away, but emit in response-arrival order.
-    const reading = readBoundedBody(response, maxBytes);
+    const reading = readBoundedBody(response, maxBytes, declaredBytes);
     const task = order.then(async () => {
-      const bytes = await reading;
+      const { bytes, wireBytes } = await reading;
       let body: string | undefined;
       if (bytes !== undefined) {
         // When content-type was omitted on an error response, skip binary payloads containing NUL bytes.
@@ -216,7 +245,7 @@ export function installNetworkTrace(
         if (!looksBinary) body = new TextDecoder().decode(bytes);
       }
       const settledTiming = timingOf(request);
-      emitEvent(bytes?.byteLength ?? declaredBytes, body, Math.max(timing.durationMs, settledTiming.durationMs));
+      emitEvent(wireBytes ?? declaredBytes, body, Math.max(timing.durationMs, settledTiming.durationMs));
     });
     order = task;
     inFlight.add(task);

@@ -154,6 +154,35 @@ describe('StepRecorder.recordAppEvent', () => {
     expect(events).toHaveLength(30);
     expect(events.at(-1)!.network).toMatchObject({ method: 'POST', status: 500, responseBody: '{"error":"preserved"}' });
   });
+
+  it('does not fold network events across an intervening event, preserves early errors past 2xx bursts, and skips quota charges when step events are full', async () => {
+    const steps = new StepRecorder('attempt', { maxEventsPerStep: 5 });
+    for (let index = 0; index < 70; index += 1) {
+      steps.recordAppEvent({ kind: 'network', network: { method: 'GET', url: `http://127.0.0.1:4000/early/${index}`, status: 200 } });
+    }
+    steps.recordAppEvent({ kind: 'network', network: { method: 'POST', url: 'http://127.0.0.1:4000/early/fail', status: 500 } });
+    await steps.run('app', 'app.open', '/', async () => {});
+    expect(steps.all()[0]!.events.some((event) => event.network?.url === 'http://127.0.0.1:4000/early/fail')).toBe(true);
+
+    // Step 2: identical requests separated by a navigation do not fold together.
+    await steps.run('locator', 'locator.tap', 'Pay', async () => {
+      steps.recordAppEvent({ kind: 'network', network: { method: 'GET', url: 'http://127.0.0.1:4000/api/cart', status: 200 } });
+      steps.recordAppEvent({ kind: 'navigation', line: 'navigated to /done' });
+      steps.recordAppEvent({ kind: 'network', network: { method: 'GET', url: 'http://127.0.0.1:4000/api/cart', status: 200 } });
+    });
+    const step2Network = steps.all()[1]!.events.filter((event) => event.kind === 'network');
+    expect(step2Network).toHaveLength(2);
+    expect(step2Network.every((event) => event.count === 1)).toBe(true);
+
+    // Step 3: full non-network step events drop incoming network requests without charging attempt quotas.
+    await steps.run('assertion', 'expect.toBeVisible', 'Done', async () => {
+      for (let index = 0; index < 5; index += 1) {
+        steps.recordEvent({ kind: 'engine', startedAt: new Date().toISOString(), durationMs: 1, status: 'passed', detail: `act ${index}` });
+      }
+      steps.recordAppEvent({ kind: 'network', network: { method: 'POST', url: 'http://127.0.0.1:4000/dropped', status: 500, responseBody: 'x'.repeat(1024) } });
+    });
+    expect(steps.all()[2]!.events.every((event) => event.kind === 'engine')).toBe(true);
+  });
 });
 
 describe('the session app log route', () => {

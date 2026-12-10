@@ -417,13 +417,23 @@ function stepDetailLines(step: ReportStep, appLog: readonly AppLogRecord[], opti
   const lines: string[] = [];
   if (step.cache !== undefined) lines.push(`   - ${cacheLine(step.cache, options.cacheDir)}`);
   const networkEvents = step.events.filter((event) => event.kind === 'network');
-  const hasStructuredNetwork = networkEvents.length > 0;
+  const representedNetwork = new Map<string, number>();
+  for (const event of networkEvents) {
+    if (event.detail !== undefined) representedNetwork.set(event.detail, (representedNetwork.get(event.detail) ?? 0) + (event.count ?? 1));
+  }
   const otherItems: PageItem[] = [
     ...step.events
       .filter((event) => event.kind === 'engine' || event.kind === 'navigation' || (event.kind === 'poll' && ((event.count ?? 0) > 1 || event.status !== 'passed')))
       .map((event) => ({ at: event.startedAt, important: event.status !== 'passed', line: eventLine(event) })),
     ...appLog
-      .filter((entry) => entry.step === step.index && !(hasStructuredNetwork && entry.source === 'network'))
+      .filter((entry) => {
+        if (entry.step !== step.index) return false;
+        if (entry.source !== 'network') return true;
+        const remaining = representedNetwork.get(entry.text) ?? 0;
+        if (remaining === 0) return true;
+        representedNetwork.set(entry.text, remaining - 1);
+        return false;
+      })
       .map((entry) => ({ at: entry.at, important: entry.level !== 'info', line: appLogLine(entry) })),
   ];
   const networkItems: PageItem[] = networkEvents.map(networkItem);

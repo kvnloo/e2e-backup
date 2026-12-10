@@ -181,8 +181,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   private readonly navigations = new Set<NavigationWatch>();
   /** What the handle tells its trace beside the app log; absent when it is not traced. */
   private readonly trace: TraceFeed | undefined;
-  /** Drains in-flight trace response body reads on the active context. */
-  private flushNetwork: ((signal: AbortSignal) => Promise<void>) | undefined;
+  /** Drains in-flight trace response body reads across every context configured for this handle. */
+  private readonly networkTraces = new Set<ReturnType<typeof installAppLog>>();
   /**
    * The handle's network routes. Registered on the context, not a page, so
    * they cover every page the handle opens (the first navigation included)
@@ -265,6 +265,11 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         }
         target.setDefaultTimeout(CONTEXT_DEFAULT_TIMEOUT_MS);
         target.on('dialog', (dialog) => { void dialogs.dispatch(dialog); });
+        if (this.networkTraces.size > 0) {
+          const prior = [...this.networkTraces];
+          this.networkTraces.clear();
+          await Promise.all(prior.map((trace) => trace.flush(AbortSignal.timeout(300))));
+        }
         const network = installAppLog(
           target,
           this.emit,
@@ -274,7 +279,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           },
           { traced: this.trace !== undefined },
         );
-        this.flushNetwork = (signal) => network.flush(signal);
+        this.networkTraces.add(network);
         await installConfiguredHeaders(target, worker.credentialScope, settings.headers);
         if (granted.length > 0) await grantPermissions(target, granted, permissions === 'all');
         for (const stored of routes) await target.route(stored.predicate, stored.handler);
@@ -308,6 +313,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     try {
       if (session !== undefined) await session.close(options.signal);
     } finally {
+      this.networkTraces.clear();
       try {
         if (lease !== undefined) await this.worker.leases?.releaseLease(lease, options.signal);
       } finally {
@@ -324,7 +330,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    */
   async flush(call: EngineCall): Promise<void> {
     await this.latch.flush(call);
-    await this.flushNetwork?.(call.signal);
+    await Promise.all([...this.networkTraces].map((trace) => trace.flush(call.signal)));
   }
 
   /** The browser the handle runs on and the user agent its page reports, for the trace header. */

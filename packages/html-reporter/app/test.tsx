@@ -109,7 +109,8 @@ function AttemptPanel({
 }) {
   const videos = useMemo(() => timedVideos(attempt.artifacts, model.media), [attempt, model.media]);
   const networkEntries = useMemo(() => attemptNetwork(attempt), [attempt]);
-  const networkErrors = useMemo(() => networkEntries.filter((entry) => entry.severity !== 'ok').length, [networkEntries]);
+  const networkErrors = useMemo(() => networkEntries.filter((entry) => entry.severity === 'error').length, [networkEntries]);
+  const networkWarnings = useMemo(() => networkEntries.filter((entry) => entry.severity === 'warning').length, [networkEntries]);
   const [tab, setTab] = useState<'steps' | 'network'>(initialTab === 'network' && networkEntries.length > 0 ? 'network' : 'steps');
   const videoRef = useRef<HTMLVideoElement>(null);
   const [videoIndex, setVideoIndex] = useState(0);
@@ -207,6 +208,7 @@ function AttemptPanel({
                 <span>network</span>
                 <span className="text-shade-500 group-aria-selected:text-shade-300">{networkEntries.length}</span>
                 {networkErrors > 0 ? <span className="text-status-failed">· {networkErrors} err</span> : null}
+                {networkWarnings > 0 ? <span className="text-status-flaky">· {networkWarnings} warn</span> : null}
               </button>
             </div>
           )}
@@ -324,7 +326,18 @@ function StepRow({
   const position = videoPosition(step, videos);
   const screenshots = attempt.artifacts.filter((artifact) => artifact.kind === 'screenshot' && step.artifacts.includes(artifact.id));
   const network = step.events.filter((event) => event.kind === 'network');
-  const appLog = attempt.appLog.filter((line) => line.step === step.index && !(network.length > 0 && line.source === 'network'));
+  const representedNetwork = new Map<string, number>();
+  for (const event of network) {
+    if (event.detail !== undefined) representedNetwork.set(event.detail, (representedNetwork.get(event.detail) ?? 0) + (event.count ?? 1));
+  }
+  const appLog = attempt.appLog.filter((line) => {
+    if (line.step !== step.index) return false;
+    if (line.source !== 'network') return true;
+    const remaining = representedNetwork.get(line.text) ?? 0;
+    if (remaining === 0) return true;
+    representedNetwork.set(line.text, remaining - 1);
+    return false;
+  });
   const actions = step.events.filter((event) => event.kind === 'engine' && event.detail !== undefined);
   // The step that failed the attempt carries the attempt's error, already shown above the steps.
   const error = step.error?.message === attempt.error?.message ? undefined : step.error;
