@@ -270,7 +270,8 @@ function reuseLoadedConfig(specifier: string, parentURL: string | undefined, gra
     return resolution;
   }
   if (loadedConfigs.byFile.size === 0 || parentURL?.startsWith('file:') !== true || !resolution.url.startsWith('file:')) return resolution;
-  if (specifier.includes('?') || specifier.includes('#')) return resolution;
+  // A leading `#` is a package subpath import (`#e2e-config`), not a URL fragment.
+  if (specifier.includes('?') || specifier.indexOf('#', 1) !== -1) return resolution;
   const child = new URL(resolution.url);
   const childFile = fileURLToPath(child);
   if (!loadedConfigs.basenames.has(path.basename(childFile))) return resolution;

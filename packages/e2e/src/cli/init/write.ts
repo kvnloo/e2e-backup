@@ -73,8 +73,8 @@ export function writeChanges(writes: InitWrites): void {
       const absolute = path.join(cwd, file.relative);
       const previous = file.existing && existsSync(absolute) ? readFileSync(absolute, 'utf8') : undefined;
       mkdirSync(path.dirname(absolute), { recursive: true });
-      writeFileSync(absolute, file.content, 'utf8');
       written.push({ absolute, previous });
+      writeFileSync(absolute, file.content, 'utf8');
       clack.log.success(`${file.existing ? 'Updated' : 'Created'} ${file.relative}`);
     }
   } catch (error) {

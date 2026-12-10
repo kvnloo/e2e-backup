@@ -280,6 +280,41 @@ test('works with user resolve hook', () => {
     expect(stdout).toContain('1 passed');
   });
 
+  it('reuses the committed config when tests/e2e.ts imports it through a package #imports alias', async () => {
+    linkWorkspacePackages(dir, 'e2e', 'core');
+    write({
+      'package.json': JSON.stringify({
+        type: 'module',
+        imports: { '#e2e-config': './e2e.config.js' },
+      }),
+      'e2e.config.ts': `import { defineConfig } from 'e2e';
+import { defineEngine } from 'e2e/engine';
+
+export default defineConfig({
+  targets: [{
+    name: 'local',
+    engine: defineEngine({ name: 'local', version: '1.0.0', platform: 'test', start: ${STUB_START} }),
+  }],
+});
+`,
+      'tests/e2e.ts': `import { createTest } from 'e2e';
+import config from '#e2e-config';
+
+export const test = createTest(config);
+`,
+      'tests/example.e2e.ts': `import { expect } from 'e2e';
+import { test } from './e2e.js';
+
+test('works with #imports alias', () => {
+  expect(true).toBe(true);
+});
+`,
+    });
+
+    const { stdout } = await execFileAsync(process.execPath, [CLI, 'run', '--workers', '1', '--no-cache'], { cwd: dir });
+    expect(stdout).toContain('1 passed');
+  });
+
   it('rejects collecting a createTest() fixture under a different --config, naming the active config', async () => {
     linkWorkspacePackages(dir, 'e2e', 'core');
     write({
