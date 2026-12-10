@@ -430,8 +430,9 @@ await agent.act('Pay with the saved card');
 | `context.create({ session })` | yes | - | - | - |
 
 A member marked - is a type error when `test` comes from the engine's
-package, with one exception: `context.create({ session })` compiles on
-Electron, where no setup test can save a session to name.
+package or from [`createTest`](/reference/test#createtest), with one
+exception: `context.create({ session })` compiles on Electron, where no
+setup test can save a session to name.
 `context.create()` on a web target without a fresh browser context, and
 `close()` on the test's own context, compile and fail at run time.
 
