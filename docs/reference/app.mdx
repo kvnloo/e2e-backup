@@ -13,7 +13,8 @@ with `UNSUPPORTED_CAPABILITY`.
 On an engine with tabs or windows, `open`, `back`, and `screenshot` act on
 the [first screen](/reference/context#which-screen-a-call-goes-to), the one
 `screen` reads, whichever tab or window is active. `logs` and `errors`
-cover the whole app.
+cover the whole app. For one tab or window, use
+[`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors).
 
 ```ts title="tests/billing.e2e.ts"
 import { expect, test } from 'e2e';
@@ -263,7 +264,9 @@ A `LogStream<T>` has two methods:
 Behavior:
 
 - Covers every tab and window of the current context, closed ones too,
-  across navigations, `app.restart()`, and `app.clearState()`.
+  across navigations, `app.restart()`, and `app.clearState()`. For one tab
+  or window, use
+  [`screen.logs`](/reference/context#screen-logs-and-screen-errors).
 - `snapshot()` returns `[]` before `app.open()`, never `APP_NOT_OPEN`.
 - Keeps up to 500 `error` and `warning` entries and 500 `info` and
   `debug` entries, and drops the oldest of each past that, so chatter never

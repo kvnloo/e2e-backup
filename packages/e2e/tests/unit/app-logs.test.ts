@@ -1,6 +1,6 @@
 /**
- * `app.logs` and `app.errors`: the console entries and uncaught errors an
- * engine reports, checked once by the session for the app log and
+ * `app.logs` and `app.errors`, and a window screen's: the console entries
+ * and uncaught errors an engine reports, checked once by the session for the app log and
  * `onEvent`, kept whole for the attempt apart from the trace's app log,
  * read redacted, and refused on an engine that does not declare them.
  */
@@ -10,7 +10,7 @@ import { defineEngine, type EngineEvent } from '@e2e-dev/core/lib/engine/index';
 import type { SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import type { AppEvent, AppLogEntry } from '@e2e-dev/core/lib/engine/surface';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
-import type { AppError, LogEntry } from '@e2e-dev/core/lib/types';
+import type { AppError, LogEntry, TestWindowContext } from '@e2e-dev/core/lib/types';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
 import { createFakeEngine, type FakeEngineBehavior } from '../helpers/fake-engine.ts';
@@ -22,6 +22,8 @@ async function attempt(behavior: FakeEngineBehavior = {}, options: { readonly re
   const fake = createFakeEngine({ logs: true, errors: true, ...behavior });
   const { fixtures, steps } = await attemptFixtures(fake.engine, options);
   return {
+    fake,
+    fixtures,
     steps,
     app: fixtures.app,
     report: (entry: AppLogEntry, at = AT) => steps.recordAppEvent({ kind: 'log', entry }, at),
@@ -174,6 +176,66 @@ describe('an engine that does not declare logs or errors', () => {
     report({ source: 'console', level: 'info', text: 'ready' });
     expect(texts(await app.logs.snapshot())).toEqual(['ready']);
   });
+
+  it('refuses it on a window screen too', async () => {
+    const { fixtures } = await attempt({ screens: {}, logs: false, errors: false });
+    const { screen } = fixtures.context as TestWindowContext;
+    expect(await failure(() => screen.logs.snapshot())).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: 'screen.logs needs an engine that declares logs, and the engine of this target does not' });
+    expect(await failure(() => screen.errors.watch())).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: 'screen.errors needs an engine that declares errors, and the engine of this target does not' });
+  });
+});
+
+describe('a window screen', () => {
+  async function windowed() {
+    const parts = await attempt({ screens: {} });
+    const { screens } = parts.fake;
+    if (screens === undefined) throw new Error('the fake declares screens');
+    return { ...parts, context: parts.fixtures.context as TestWindowContext, windows: screens };
+  }
+
+  it('holds the entries of its own screen: the first screen by its flag, another by its id; the app holds them all', async () => {
+    const { context, windows, report, app } = await windowed();
+    report({ source: 'console', level: 'info', text: 'first before any listing', screenId: 'screen-1', firstScreen: true });
+    report({ source: 'console', level: 'info', text: 'no screen' });
+    const popupId = windows.add('Popup');
+    report({ source: 'console', level: 'info', text: 'popup', screenId: popupId });
+    report({ source: 'error', level: 'error', text: 'popup failed', screenId: popupId });
+    report({ source: 'error', level: 'error', text: 'first failed', screenId: 'screen-1', firstScreen: true });
+
+    expect(texts(await context.screen.logs.snapshot())).toEqual(['first before any listing']);
+    expect(messages(await context.screen.errors.snapshot())).toEqual(['first failed']);
+    const [popup] = await context.screens({ title: 'Popup' });
+    expect(texts((await popup?.logs.snapshot()) ?? [])).toEqual(['popup']);
+    expect(messages((await popup?.errors.snapshot()) ?? [])).toEqual(['popup failed']);
+    expect(texts(await app.logs.snapshot())).toEqual(['first before any listing', 'no screen', 'popup']);
+  });
+
+  it('keeps a closed screen\'s entries, and watches its own screen only', async () => {
+    const { context, windows, report } = await windowed();
+    const popupId = windows.add('Popup');
+    const [popup] = await context.screens({ title: 'Popup' });
+    if (popup === undefined) throw new Error('the popup is listed');
+    const watched = popup.logs.watch();
+    report({ source: 'console', level: 'warning', text: 'popup says', screenId: popupId });
+    report({ source: 'console', level: 'warning', text: 'first says', screenId: 'screen-1', firstScreen: true });
+    await popup.close();
+    expect(await popup.isClosed()).toBe(true);
+    expect(texts(await popup.logs.snapshot())).toEqual(['popup says']);
+    expect(texts(await watched.snapshot())).toEqual(['popup says']);
+    expect(texts(await context.screen.logs.snapshot())).toEqual(['first says']);
+  });
+
+  it('records its reads as screen steps of their own', async () => {
+    const { context, steps } = await windowed();
+    await context.screen.logs.snapshot();
+    await context.screen.errors.snapshot();
+    expect(steps.all().map((step) => step.api)).toEqual(['screen.logs.snapshot', 'screen.errors.snapshot']);
+  });
+
+  it('is the only screen with logs: a screen of an engine without screens has none', async () => {
+    const { fixtures } = await attempt();
+    expect('logs' in fixtures.screen || 'errors' in fixtures.screen).toBe(false);
+  });
 });
 
 describe('watch', () => {
@@ -287,19 +349,19 @@ describe('the session seam', () => {
 
   it('passes the contract\'s fields on to both, and nothing else an engine put on an event', async () => {
     const line = {
-      type: 'console', level: 'debug', text: 'tick',
+      type: 'console', level: 'debug', text: 'tick', screenId: 'tab-2', firstScreen: false,
       location: { url: 'https://shop.test/app.js', line: 1, column: 2, extra: true },
       traceOnly: false, extra: 'dropped',
     };
-    const error = { type: 'pageError', text: 'boom', error: { name: 'Error', message: 'boom', stack: '', cause: 'x' }, traceOnly: true, extra: 'dropped' };
+    const error = { type: 'pageError', text: 'boom', error: { name: 'Error', message: 'boom', stack: '', cause: 'x' }, screenId: 'tab-1', firstScreen: true, traceOnly: true, extra: 'dropped' };
     const { logged, heard } = await routed([line, error]);
     expect(logged).toEqual([
-      { kind: 'log', entry: { source: 'console', level: 'debug', text: 'tick', location: { url: 'https://shop.test/app.js', line: 1, column: 2 } } },
-      { kind: 'log', entry: { source: 'error', level: 'error', text: 'boom', error: { name: 'Error', message: 'boom', stack: '' }, traceOnly: true } },
+      { kind: 'log', entry: { source: 'console', level: 'debug', text: 'tick', screenId: 'tab-2', location: { url: 'https://shop.test/app.js', line: 1, column: 2 } } },
+      { kind: 'log', entry: { source: 'error', level: 'error', text: 'boom', error: { name: 'Error', message: 'boom', stack: '' }, screenId: 'tab-1', firstScreen: true, traceOnly: true } },
     ]);
     expect(heard).toEqual([
-      { type: 'console', level: 'debug', text: 'tick', location: { url: 'https://shop.test/app.js', line: 1, column: 2 } },
-      { type: 'pageError', text: 'boom', error: { name: 'Error', message: 'boom', stack: '' }, traceOnly: true },
+      { type: 'console', level: 'debug', text: 'tick', screenId: 'tab-2', location: { url: 'https://shop.test/app.js', line: 1, column: 2 } },
+      { type: 'pageError', text: 'boom', error: { name: 'Error', message: 'boom', stack: '' }, screenId: 'tab-1', firstScreen: true, traceOnly: true },
     ]);
   });
 
@@ -318,6 +380,9 @@ describe('the session seam', () => {
     { field: 'no text', event: { type: 'console', level: 'info' } },
     { field: 'blank text', event: { type: 'console', level: 'info', text: '  ' } },
     { field: 'a traceOnly that is no boolean', event: { type: 'console', level: 'info', text: 'ok', traceOnly: 1 } },
+    { field: 'an empty screenId', event: { type: 'console', level: 'info', text: 'ok', screenId: '' } },
+    { field: 'a screenId that is no string', event: { type: 'pageError', text: 'boom', screenId: 3 } },
+    { field: 'a firstScreen that is no boolean', event: { type: 'console', level: 'info', text: 'ok', firstScreen: 'yes' } },
     { field: 'a location that is no object', event: { type: 'console', level: 'info', text: 'ok', location: 'app.js:1' } },
     { field: 'a line from 0', event: { type: 'console', level: 'info', text: 'ok', location: { url: 'app.js', line: 0 } } },
     { field: 'a fractional column', event: { type: 'console', level: 'info', text: 'ok', location: { url: 'app.js', column: 1.5 } } },

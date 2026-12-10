@@ -823,7 +823,7 @@ export function createApp(
       await restart(engine.operation(lifecycleMs()));
     });
 
-  const { logs, errors } = steps.appLogs.streams(steps, environment.session);
+  const { logs, errors } = steps.appLogs.streams({ owner: 'app', steps, session: environment.session });
 
   const app: App = {
     baseUrl: target.app.base === undefined ? undefined : baseUrlOf(target.app.base),

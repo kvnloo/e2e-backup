@@ -269,14 +269,15 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
 
   /**
    * The handle reports what the app writes to its console as `console`
-   * events, for `app.logs`. Without it `app.logs` fails with
-   * `UNSUPPORTED_CAPABILITY`.
+   * events, each with its `screenId` (and `firstScreen`) where the handle
+   * has screens, for `app.logs` and `screen.logs`. Without it those fail
+   * with `UNSUPPORTED_CAPABILITY`.
    */
   readonly logs?: boolean;
   /**
    * The handle reports each error the app did not catch as a `pageError`
-   * event with its `error` parts, for `app.errors`. Without it
-   * `app.errors` fails with `UNSUPPORTED_CAPABILITY`.
+   * event with its `error` parts, for `app.errors` and `screen.errors`.
+   * Without it those fail with `UNSUPPORTED_CAPABILITY`.
    */
   readonly errors?: boolean;
 
@@ -540,11 +541,10 @@ export interface EngineNoticeEvent {
 /** One thing the app or the engine did on its own, reported through `EngineOpenOptions.onEvent`. */
 export type EngineEvent =
   | EngineNoticeEvent
-  | {
+  | ({
       /**
-       * A line of the app's console. It is what `app.logs` reads on a
-       * handle that declares `logs`, unless it is `traceOnly`. A malformed
-       * one is dropped whole.
+       * A line of the app's console. It is what `app.logs` and `screen.logs`
+       * read on a handle that declares `logs`, unless it is `traceOnly`.
        */
       readonly type: 'console';
       /** `debug` reaches `app.logs` only: the trace page leaves it out. */
@@ -553,14 +553,12 @@ export type EngineEvent =
       readonly text: string;
       /** Where in the app's code it came from. */
       readonly location?: LogLocation;
-      /** It is for the trace page alone, such as a notice of the engine's own: `app.logs` never holds it. */
-      readonly traceOnly?: boolean;
-    }
-  | {
+    } & EngineLogOrigin)
+  | ({
       /**
-       * An error nothing in the app caught. It is what `app.errors` reads
-       * on a handle that declares `errors`, unless it is `traceOnly`. A
-       * malformed one is dropped whole.
+       * An error nothing in the app caught. It is what `app.errors` and
+       * `screen.errors` read on a handle that declares `errors`, unless it
+       * is `traceOnly`.
        */
       readonly type: 'pageError';
       /**
@@ -570,9 +568,7 @@ export type EngineEvent =
       readonly text?: string;
       /** The error's parts, which `app.errors` returns; without them its message is `text`, and its name and stack are empty. */
       readonly error?: { readonly name: string; readonly message: string; readonly stack: string };
-      /** It is for the trace page alone: `app.errors` never holds it. */
-      readonly traceOnly?: boolean;
-    }
+    } & EngineLogOrigin)
   | {
       /** A request: failed, or answered with an error status. */
       readonly type: 'network';
@@ -624,6 +620,28 @@ export type EngineEvent =
       readonly type: 'error';
       readonly error: unknown;
     };
+
+/** Where a `console` or `pageError` event came from, and who reads it. A malformed event is dropped whole. */
+export interface EngineLogOrigin {
+  /**
+   * The id of the screen it came from (`EngineScreen.id`), for
+   * `screen.logs` and `screen.errors`. Without it, only `app.logs` and
+   * `app.errors` hold it.
+   */
+  readonly screenId?: string;
+  /**
+   * It came from the screen `FIRST_SCREEN` names, for the test's own
+   * `screen`. Set it beside `screenId` on every event of that screen, from
+   * the moment the handle opens and after the screen closes: core matches
+   * `FIRST_SCREEN` by this flag alone, never by a listing.
+   */
+  readonly firstScreen?: boolean;
+  /**
+   * It is for the trace page alone, such as a notice of the engine's own
+   * or a line of the browser's: `app.logs` and `app.errors` never hold it.
+   */
+  readonly traceOnly?: boolean;
+}
 
 // =====================================================================
 // Operations

@@ -379,8 +379,9 @@ values the config's services yield (topic `setup`); `browser` from
 and records video. On web, `app.logs` and `app.errors` read the app's console
 and uncaught errors: `await app.errors.snapshot()` returns what the attempt
 kept, and `app.logs.watch()` returns a stream of what arrives after the call
-(`UNSUPPORTED_CAPABILITY` on other engines). Full reference: docs/fixtures.mdx,
-docs/reference/app.mdx, docs/reference/request.mdx.
+(`UNSUPPORTED_CAPABILITY` on other engines). `screen.logs` and `screen.errors`
+on a tab hold that tab's alone, closed or in the background. Full reference:
+docs/fixtures.mdx, docs/reference/app.mdx, docs/reference/request.mdx.
 
 ## Locators
 

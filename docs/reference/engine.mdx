@@ -296,8 +296,8 @@ which member. Two gaps are found as the handle opens:
 | `navigate`, `back`, `resize`, `restart`, `reset` | - | The `app` steering methods and the agent's `navigate`, `back`, and `resize_viewport` verbs. See [Navigation](#navigation). |
 | `flush` | - | Waiting for background handlers before the verdict. See [`flush`](#flush). |
 | `info` | - | Facts about the handle on the trace page. |
-| `logs: true` | - | [`app.logs`](/reference/app#logs), read from the handle's `console` [events](#events). Available from `e2e` 0.27.0. |
-| `errors: true` | - | [`app.errors`](/reference/app#errors), read from the handle's `pageError` [events](#events). Available from `e2e` 0.27.0. |
+| `logs: true` | - | [`app.logs`](/reference/app#logs) and [`screen.logs`](/reference/context#screen-logs-and-screen-errors), read from the handle's `console` [events](#events). Available from `e2e` 0.27.0. |
+| `errors: true` | - | [`app.errors`](/reference/app#errors) and [`screen.errors`](/reference/context#screen-logs-and-screen-errors), read from the handle's `pageError` [events](#events). Available from `e2e` 0.27.0. |
 | `extend` | - | Members on `context` and each screen, and agent tools. See [Extensions](#extensions). |
 
 #### Viewport intersection
@@ -399,8 +399,8 @@ reaches the engine.
 | `app.screenshot({ clip })` | `artifacts`, with `observe`. Available from `e2e` 0.27.0 |
 | `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `artifacts` that can capture the whole page; an engine that cannot throws `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0 |
 | every [`video` mode](/reference/config#recording) but `off`, from the config, a target, a test, or `--video` | `artifacts` |
-| `app.logs` | `logs: true`. Available from `e2e` 0.27.0 |
-| `app.errors` | `errors: true`. Available from `e2e` 0.27.0 |
+| `app.logs`, `screen.logs` | `logs: true`. Available from `e2e` 0.27.0 |
+| `app.errors`, `screen.errors` | `errors: true`. Available from `e2e` 0.27.0 |
 | `app.open()` | `navigate`; on a target with no app URL, `restart`. `app.open(path)` is always `navigate` |
 | `app.back()` | `back` |
 | `app.restart()` | `restart` |
@@ -712,19 +712,12 @@ running.
 ```ts
 export type EngineEvent =
   | EngineNoticeEvent
-  | {
-      readonly type: 'console';
-      readonly level: LogLevel;
-      readonly text: string;
-      readonly location?: LogLocation;
-      readonly traceOnly?: boolean;
-    }
-  | {
+  | ({ readonly type: 'console'; readonly level: LogLevel; readonly text: string; readonly location?: LogLocation } & EngineLogOrigin)
+  | ({
       readonly type: 'pageError';
       readonly text?: string;
       readonly error?: { readonly name: string; readonly message: string; readonly stack: string };
-      readonly traceOnly?: boolean;
-    }
+    } & EngineLogOrigin)
   | {
       readonly type: 'network';
       readonly method: string;
@@ -739,6 +732,12 @@ export type EngineEvent =
   | { readonly type: 'snapshot'; readonly snapshot: EngineSnapshot }
   | { readonly type: 'error'; readonly error: unknown };
 
+export interface EngineLogOrigin {
+  readonly screenId?: string;
+  readonly firstScreen?: boolean;
+  readonly traceOnly?: boolean;
+}
+
 export type LogLevel = 'error' | 'warning' | 'info' | 'debug';
 
 export interface LogLocation {
@@ -751,8 +750,8 @@ export interface LogLocation {
 | Event | Reports |
 | --- | --- |
 | `notice` | One line of progress, such as a device lease. It goes where `start`'s notices go, with the same worker prefix in `e2e run`, and is redacted with the session's secrets first. |
-| `console` | A line of the app's console. On a handle that declares `logs`, it is what `app.logs` reads. |
-| `pageError` | An error nothing in the app caught. On a handle that declares `errors`, it is what `app.errors` reads. |
+| `console` | A line of the app's console. On a handle that declares `logs`, it is what `app.logs` and `screen.logs` read. |
+| `pageError` | An error nothing in the app caught. On a handle that declares `errors`, it is what `app.errors` and `screen.errors` read. |
 | `network` | A request that failed (`error`) or received an error status. The app log shows the method, URL, and error or status, including the HTTP reason phrase (`statusText`) when present. Statuses from 400 are warnings. Statuses from 500 and failed requests are errors. |
 | `system` | The system the app runs on, such as a crash or an OS log. |
 | `navigation` | Where the app went on its own, as one line such as `navigated to /login`: a navigation the engine did not start, a tab, a frame. Shown under the step that was running. |
@@ -772,10 +771,12 @@ The fields of `console` and `pageError` events, available from `e2e` 0.27.0:
 
 | Field | Description |
 | --- | --- |
-| `level` | `'debug'` reaches `app.logs` only; the trace page leaves it out. |
+| `level` | `'debug'` reaches `app.logs` and `screen.logs` only; the trace page leaves it out. |
 | `text` | The whole line. The trace clips it; `app.logs` keeps it whole. A `pageError` with `error` may leave it out: core then makes it the error's `name: message` and the top frame of its stack, for the trace and for `launch({ onEvent })`. |
 | `location` | Where a `console` line came from: `url`, and 1-based `line` and `column`. |
 | `error` | The `{ name, message, stack }` of a `pageError`, which `app.errors` returns. Without it, `message` is `text`, and `name` and `stack` are `''`. |
+| `screenId` | The `EngineScreen.id` of the screen it came from, for `screen.logs` and `screen.errors`. Without it, only `app.logs` and `app.errors` hold it. |
+| `firstScreen` | `true` beside `screenId` on every event of the screen `FIRST_SCREEN` names, from the moment the handle opens and after the screen closes. Core matches `FIRST_SCREEN` by this flag alone. |
 | `traceOnly` | The event is for the trace page alone, such as a notice of the engine's own: `app.logs` and `app.errors` never hold it. |
 
 A `console` or `pageError` event with a malformed field is dropped whole, and

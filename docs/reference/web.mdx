@@ -264,8 +264,9 @@ What survives:
   before acting.
 - Code that uses [`surfaceOf(engine)`](#surfaceof) must read its accessors
   again after recovery.
-- [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors)
-  keep what arrived before the reconnect, and add no message twice.
+- [`app.logs`](/reference/app#logs) and [`app.errors`](/reference/app#errors),
+  and each screen's, keep what arrived before the reconnect, and add no
+  message twice. What a tab logs after it names the same screen.
 
 A `browser` provider with `scope: 'attempt'` rides the same persistent
 context, with the same limits. The lease's `cdpEndpoint` provisions the
@@ -1239,8 +1240,9 @@ await screen.getByRole('textbox', 'Verification code').fill(code ?? '');
 ```
 
 A screen has the whole [`screen` API](/reference/screen) and `title()`,
-`url()`, `goto()`, `locator()`, `evaluate()`, `isClosed()`, `activate()`, and
-`close()`. Every call but `activate()` runs in the background and leaves
+`url()`, `goto()`, `locator()`, `evaluate()`, `isClosed()`, `activate()`,
+`close()`, and [`logs` and `errors`](/reference/context#screen-logs-and-screen-errors).
+Every call but `activate()` runs in the background and leaves
 the active tab as it is, unless it closes that tab.
 [`context.screens()`](/reference/context#screens) lists the open tabs, and
 [`context.newScreen()`](/reference/context#newscreen) opens a blank one.
@@ -1852,7 +1854,10 @@ Available from `@e2e-dev/web` 0.18.0.
 
 The web engine reports each console message and uncaught error of a tab,
 its frames, and its workers to [`app.logs`](/reference/app#logs) and
-[`app.errors`](/reference/app#errors).
+[`app.errors`](/reference/app#errors), and to that tab's
+[`screen.logs` and `screen.errors`](/reference/context#screen-logs-and-screen-errors).
+A service worker belongs to no tab, so only `app.logs` and `app.errors` hold
+what it reports.
 
 - `console.error()` and `console.assert()` are `error` entries,
   `console.warn()` is `warning`, `console.debug()`, `console.trace()`, and

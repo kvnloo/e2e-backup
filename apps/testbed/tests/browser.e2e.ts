@@ -144,6 +144,23 @@ setTimeout(() => { throw new TypeError('thrown'); });
     await expect.poll(() => texts(later)).toEqual(['after restart']);
     expect(await texts(app.logs)).toEqual(['ready', 'slow', 'details', 'after restart']);
   });
+
+  test('a background tab keeps its own screen.logs and screen.errors, read without showing it and after it closes', async ({ app, screen, context }) => {
+    const second = await context.newScreen();
+    await second.goto(content("<script>console.warn('second tab'); setTimeout(() => { throw new Error('second tab'); });</script>"));
+
+    await expect.poll(async () => (await second.errors.snapshot()).map((error) => error.message)).toEqual(['second tab']);
+    expect(await texts(second.logs)).toEqual(['second tab']);
+    expect(await texts(app.logs)).toEqual(['second tab']);
+    expect(await screen.logs.snapshot()).toEqual([]);
+    expect(await screen.errors.snapshot()).toEqual([]);
+    await expect(context).toHaveURL('/browser');
+
+    await second.close();
+
+    expect(await texts(second.logs)).toEqual(['second tab']);
+    expect((await second.errors.snapshot()).map((error) => error.message)).toEqual(['second tab']);
+  });
 });
 
 test('app.logs and app.errors hold nothing before app.open(), and a context.create() context keeps its own', { platforms: ['web'], tags: ['browser'] }, async ({ app, context }) => {
