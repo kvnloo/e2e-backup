@@ -13,10 +13,13 @@
 import path from 'node:path';
 import {
   ConfigurationError,
+  ENGINE_ERROR_CODES,
   EngineError,
   isE2EError,
   isProviderRecording,
   obj,
+  type EngineErrorCode,
+  type EngineStorageData,
   type ProviderRecordContext,
   type ProviderRecording,
 } from '@e2e-dev/core/engine';
@@ -143,10 +146,55 @@ export interface DeviceProvider {
    * by URL.
    */
   record?(lease: DeviceLease, context: ProviderRecordContext): Promise<ProviderRecording>;
+  /**
+   * Optional session-state hooks for leased devices: captures, restores, and
+   * clears persisted app state in the worker process that drives the lease.
+   * Implementing `state` declares `storage` on handles opened on this
+   * provider's devices, enabling `test.setup`, `session.save()`, `{ session }`,
+   * and `@e2e-dev/core` `saveState()` / `newSession({ state })`; leaving it
+   * out omits `storage`.
+   */
+  readonly state?: DeviceStateProvider | undefined;
+}
+
+/** Context passed to a device provider's session-state hooks in the worker process. */
+export interface DeviceStateContext {
+  /** Platform the leased device runs. */
+  readonly platform: MobilePlatform;
+  /** Bundle id (iOS) or package name (Android) of the target app. */
+  readonly appId: string;
+  readonly runId: string;
+  readonly targetName: string;
+  /** The run's environment, as the worker received it. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  /** Remaining budget in milliseconds for this state operation. */
+  readonly timeoutMs: number;
+  /** Aborts when the operation's budget expires or the run is interrupted. */
+  readonly signal: AbortSignal;
+  /**
+   * Call before mutating app or device state (or once capture preflight passes)
+   * so the engine marks the device dirty and invokes `clear()` before reusing it.
+   */
+  readonly onMutate?: (() => void) | undefined;
+}
+
+/**
+ * Optional session-state hooks on a `DeviceProvider`: captures, restores, and
+ * clears an app's persistent state on a leased device, in the worker process
+ * that drives the lease. Like `record`, these hooks must not rely on in-memory
+ * state `acquire` kept in the runner process.
+ */
+export interface DeviceStateProvider {
+  capture(lease: DeviceLease, context: DeviceStateContext): Promise<EngineStorageData>;
+  restore(lease: DeviceLease, state: EngineStorageData, context: DeviceStateContext): Promise<void>;
+  clear(lease: DeviceLease, context: DeviceStateContext): Promise<void>;
 }
 
 /** A provider whose service records the devices it leases. */
 export type RecordingDeviceProvider = DeviceProvider & Required<Pick<DeviceProvider, 'record'>>;
+
+/** A provider whose service supports session state capture, restore, and cleanup on its leased devices. */
+export type StatefulDeviceProvider = DeviceProvider & { readonly state: DeviceStateProvider };
 
 /** Narrows an intended provider, or names what it is missing. */
 export function asDeviceProvider(device: unknown): DeviceProvider {
@@ -161,6 +209,20 @@ export function asDeviceProvider(device: unknown): DeviceProvider {
   }
   if (candidate.record !== undefined && typeof candidate.record !== 'function') {
     throw new ConfigurationError('INVALID_CONFIG', `mobile: device provider "${candidate.name}" has a record that is not a function`);
+  }
+  if (candidate.state !== undefined) {
+    if (typeof candidate.state !== 'object' || candidate.state === null) {
+      throw new ConfigurationError('INVALID_CONFIG', `mobile: device provider "${candidate.name}" has a state that is not an object`);
+    }
+    const state = candidate.state as Partial<Record<keyof DeviceStateProvider, unknown>>;
+    for (const member of ['capture', 'restore', 'clear'] as const) {
+      if (typeof state[member] !== 'function') {
+        throw new ConfigurationError(
+          'INVALID_CONFIG',
+          `mobile: device provider "${candidate.name}" state must implement ${member}()`,
+        );
+      }
+    }
   }
   return device as DeviceProvider;
 }
@@ -196,6 +258,96 @@ export async function recordLease(provider: RecordingDeviceProvider, lease: Devi
   }
   if (!isProviderRecording(recording)) throw failure('returned a recording without a start time and a stop()');
   return recording;
+}
+
+const KNOWN_ENGINE_ERROR_CODES: ReadonlySet<string> = new Set(ENGINE_ERROR_CODES);
+
+/** Translates a provider state hook failure while preserving engine error codes and cancellation. */
+function wrapLeaseStateError(
+  provider: DeviceProvider,
+  lease: DeviceLease,
+  action: string,
+  cause: unknown,
+  signal: AbortSignal,
+): EngineError {
+  if (signal.aborted) return cancelled(`${action} from device provider "${provider.name}" cancelled`);
+  const candidateCode =
+    cause instanceof Error && cause.name === 'EngineError' ? (cause as { code?: unknown }).code : undefined;
+  const code: EngineErrorCode =
+    typeof candidateCode === 'string' && KNOWN_ENGINE_ERROR_CODES.has(candidateCode)
+      ? (candidateCode as EngineErrorCode)
+      : 'ENGINE_FAILURE';
+  return new EngineError(code, `device provider "${provider.name}" ${action} failed for lease ${lease.id}`, {
+    retryable: false,
+    cause,
+  });
+}
+
+/** An ISO-8601 date and time with a zone, matching `@e2e-dev/core`'s `EngineStorageData.expiresAt`. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** Validates an `EngineStorageData` returned by a device provider before handing it to the harness. */
+function validateProviderState(provider: DeviceProvider, lease: DeviceLease, value: unknown): EngineStorageData {
+  const invalid = (detail: string): EngineError =>
+    new EngineError('ENGINE_FAILURE', `device provider "${provider.name}" returned an invalid session state for lease ${lease.id}: ${detail}`, {
+      retryable: false,
+    });
+  if (typeof value !== 'object' || value === null) {
+    throw invalid('must return { data, expiresAt? }');
+  }
+  const { data, expiresAt } = value as Partial<Record<keyof EngineStorageData, unknown>>;
+  if (!(data instanceof Blob)) {
+    throw invalid(`data: expected Blob, received ${data === null ? 'null' : typeof data}`);
+  }
+  if (expiresAt !== undefined && (typeof expiresAt !== 'string' || !ISO_TIME.test(expiresAt) || Number.isNaN(Date.parse(expiresAt)))) {
+    throw invalid('expiresAt must be a valid ISO-8601 timestamp');
+  }
+  return expiresAt === undefined ? { data } : { data, expiresAt };
+}
+
+/** Captures session state from a stateful device provider for one leased device. */
+export async function captureLeaseState(
+  provider: StatefulDeviceProvider,
+  lease: DeviceLease,
+  context: DeviceStateContext,
+): Promise<EngineStorageData> {
+  if (context.signal.aborted) throw cancelled(`state capture from device provider "${provider.name}" cancelled`);
+  let captured: unknown;
+  try {
+    captured = await provider.state.capture(lease, context);
+  } catch (cause) {
+    throw wrapLeaseStateError(provider, lease, 'state capture', cause, context.signal);
+  }
+  return validateProviderState(provider, lease, captured);
+}
+
+/** Restores session state on a leased device through its stateful device provider. */
+export async function restoreLeaseState(
+  provider: StatefulDeviceProvider,
+  lease: DeviceLease,
+  state: EngineStorageData,
+  context: DeviceStateContext,
+): Promise<void> {
+  if (context.signal.aborted) throw cancelled(`state restore from device provider "${provider.name}" cancelled`);
+  try {
+    await provider.state.restore(lease, state, context);
+  } catch (cause) {
+    throw wrapLeaseStateError(provider, lease, 'state restore', cause, context.signal);
+  }
+}
+
+/** Clears dirty session state on a leased device through its stateful device provider. */
+export async function clearLeaseState(
+  provider: StatefulDeviceProvider,
+  lease: DeviceLease,
+  context: DeviceStateContext,
+): Promise<void> {
+  if (context.signal.aborted) throw cancelled(`state cleanup from device provider "${provider.name}" cancelled`);
+  try {
+    await provider.state.clear(lease, context);
+  } catch (cause) {
+    throw wrapLeaseStateError(provider, lease, 'state cleanup', cause, context.signal);
+  }
 }
 
 let resolvedAgentDeviceVersion: string | undefined;
@@ -246,12 +398,15 @@ async function allOrFirstFailure<T>(tasks: readonly (() => Promise<T>)[], descri
 export class LeasedDevices implements DeviceSource {
   /** The provider when its service records the devices it leases; `undefined` leaves video to agent-device. */
   readonly recorder: RecordingDeviceProvider | undefined;
+  /** The provider when its service supports session state capture, restore, and cleanup on its leased devices. */
+  readonly stateProvider: StatefulDeviceProvider | undefined;
 
   constructor(
     private readonly provider: DeviceProvider,
     private readonly options: Pick<MobileOptions, 'platform'>,
   ) {
     this.recorder = provider.record === undefined ? undefined : (provider as RecordingDeviceProvider);
+    this.stateProvider = provider.state === undefined ? undefined : (provider as StatefulDeviceProvider);
   }
 
   /**

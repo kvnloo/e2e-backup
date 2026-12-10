@@ -39,7 +39,7 @@ import {
 } from './bindings.ts';
 import { deviceHolder, isNoSession, isRunnerFailure, isShortLivedClaim, message, runCommand } from './errors.ts';
 import type { AgentDeviceClient, MobileOptions, MobilePlatform, ClientFactory } from './options.ts';
-import { asDeviceProvider, LeasedDevices, type RecordingDeviceProvider } from './provider.ts';
+import { asDeviceProvider, LeasedDevices, type RecordingDeviceProvider, type StatefulDeviceProvider } from './provider.ts';
 
 /** The environment variable `e2e run --device` sets: the one local device a run drives. */
 const DEVICE_VARIABLE = 'E2E_DEVICE';
@@ -402,6 +402,23 @@ export class DevicePool {
    */
   get recorder(): RecordingDeviceProvider | undefined {
     return this.source instanceof LeasedDevices ? this.source.recorder : undefined;
+  }
+
+  /**
+   * The device provider when its service supports session state capture,
+   * restore, and cleanup on its leased devices. `undefined` for a local pool,
+   * or a provider without `state`.
+   */
+  get stateProvider(): StatefulDeviceProvider | undefined {
+    return this.source instanceof LeasedDevices ? this.source.stateProvider : undefined;
+  }
+
+  /**
+   * Whether the pool can capture and restore app session state: true when
+   * configured with a `DeviceProvider` that implements `state`.
+   */
+  get supportsState(): boolean {
+    return this.stateProvider !== undefined;
   }
 
   /**
