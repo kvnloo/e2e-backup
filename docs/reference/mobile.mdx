@@ -178,6 +178,10 @@ mobile({ platform: 'ios', session: 'checkout' }); // default: e2e
   killed and leaves an open session behind, the next run on the same
   machine closes sessions of exactly that shape whose owner pid is gone. A
   session another machine named on a shared daemon is left alone.
+- Without a custom `session` prefix, a daemon refusal to close a warmed
+  session fails run cleanup or `host.close()` with `ENGINE_FAILURE`. The
+  error names each held session. Run `agent-device close --session <name>`
+  to release its device.
 
 #### `snapshot`
 
@@ -1446,6 +1450,10 @@ provider's recording the retries come at attempt end, before another attempt
 on that worker, and during worker disposal. The next attempt starts only
 after the provider confirms the stop; a failed or cancelled stop wait
 prevents that attempt from starting.
+
+If a replacement worker loses permission to reuse a leased session during
+disposal, the engine starts closing the session even while the provider is
+still stopping its recording.
 
 A recording recovered by a retry is not added to the report: its file can
 stay in the original attempt's video directory, and a returned URL is

@@ -1006,16 +1006,23 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.knownViewport = undefined;
     // A restore that failed above is thrown below; the next start may bind another device.
     this.localeToRestore = undefined;
-    const stopping = recording?.kind === 'lease' ? this.stopLeaseRecording(recording, signal).catch(() => undefined) : undefined;
-    const closing = client === undefined || keepSession
-      ? undefined
-      : client.sessions.close().then(() => {
+    let closing: Promise<void> | undefined;
+    const close = (): void => {
+      if (client === undefined) return;
+      closing ??= client.sessions.close().then(() => {
         if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
       }).catch(() => undefined);
-    const videos = discardVideos(handle?.videoDir, handle?.recordings ?? []);
-    await untilAborted(Promise.all([stopping, closing, videos]), signal);
-    if (keepSession && client !== undefined && revoked(reuseSignal)) {
-      await untilAborted(client.sessions.close().catch(() => undefined), signal);
+    };
+    if (keepSession) reuseSignal.addEventListener('abort', close, { once: true });
+    else close();
+    try {
+      const stopping = recording?.kind === 'lease' ? this.stopLeaseRecording(recording, signal).catch(() => undefined) : undefined;
+      const videos = discardVideos(handle?.videoDir, handle?.recordings ?? []);
+      await untilAborted(Promise.all([stopping, videos]), signal);
+      // Revocation may have started a close while the recording was stopping.
+      if (closing !== undefined) await untilAborted(closing, signal);
+    } finally {
+      reuseSignal?.removeEventListener('abort', close);
     }
     if (restoreFailure !== undefined) throw restoreFailure.cause;
   }
@@ -2313,9 +2320,4 @@ async function redactSecure(
   } catch {
     return undefined;
   }
-}
-
-/** Whether a reuse permission was revoked; a function, so a check made earlier in the caller does not narrow it. */
-function revoked(reuseSignal: AbortSignal | undefined): boolean {
-  return reuseSignal?.aborted === true;
 }

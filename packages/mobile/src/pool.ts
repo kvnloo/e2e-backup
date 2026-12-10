@@ -278,9 +278,12 @@ class PreparedRun implements PreparedRunLedger {
   /** What the source registered to give back, in order. */
   private readonly finishes: ((info: PoolFinishInfo) => Promise<void>)[] = [];
   /** The closes of abandoned slots still running, which the dispose waits for too. */
-  private readonly abandoning = new Set<Promise<void>>();
+  private readonly abandoning = new Set<Promise<unknown>>();
 
-  constructor(private readonly info: PoolFinishInfo) {}
+  constructor(
+    private readonly info: PoolFinishInfo,
+    private readonly customSession: string | undefined,
+  ) {}
 
   onFinish(release: (info: PoolFinishInfo) => Promise<void>): void {
     this.finishes.push(release);
@@ -301,21 +304,25 @@ class PreparedRun implements PreparedRunLedger {
    * close before it, which would leave the device claimed under a live pid.
    */
   closeAfter(boot: Promise<unknown>, client: AgentDeviceClient): void {
-    const close = (): Promise<void> => this.closeWarmed(client);
+    const close = () => this.closeWarmed(client);
     this.track(boot.then(close, close));
   }
 
-  private track(closing: Promise<void>): Promise<void> {
+  private track(closing: Promise<unknown>): Promise<unknown> {
     this.abandoning.add(closing);
     void closing.then(() => this.abandoning.delete(closing));
     return closing;
   }
 
-  private async closeWarmed(client: AgentDeviceClient): Promise<void> {
+  private async closeWarmed(client: AgentDeviceClient): Promise<string | undefined> {
     try {
       await client.sessions.close();
     } catch (cause) {
-      if (!isNoSession(cause)) this.info.log(`a warmed session did not close: ${message(cause)}`);
+      if (!isNoSession(cause)) {
+        const reason = message(cause);
+        this.info.log(`a warmed session did not close: ${reason}`);
+        return reason;
+      }
     }
   }
 
@@ -327,9 +334,23 @@ class PreparedRun implements PreparedRunLedger {
   async dispose(signal: AbortSignal, timeoutMs: number | undefined): Promise<void> {
     const sessions = [...this.warmed];
     this.warmed.clear();
-    const closed = Promise.all([...sessions.map(([, client]) => this.closeWarmed(client)), ...this.abandoning]);
+    const open = new Map<string, string>(sessions.map(([session]) => [session, 'the close did not finish in time']));
+    const closes = sessions.map(async ([session, client]) => {
+      const reason = await this.closeWarmed(client);
+      if (signal.aborted) return;
+      if (reason === undefined) open.delete(session);
+      else open.set(session, reason);
+    });
+    const closed = untilAborted(Promise.all([...closes, ...this.abandoning]), signal);
     const finishes = this.finishes.splice(0);
-    await Promise.all([untilAborted(closed, signal), ...finishes.map((finish) => finish({ ...this.info, signal, timeoutMs }))]);
+    await Promise.all([closed, ...finishes.map((finish) => finish({ ...this.info, signal, timeoutMs }))]);
+    if (this.customSession !== undefined || open.size === 0) return;
+    const held = Array.from(open, ([session, reason]) => `"${session}" (${reason})`).join(', ');
+    throw new EngineError(
+      'ENGINE_FAILURE',
+      `agent-device session ${held} did not close, so its device stays held; close it with \`agent-device close --session <name>\``,
+      { retryable: false },
+    );
   }
 }
 
@@ -475,7 +496,7 @@ export class DevicePool {
     const source = this.runSource();
     const slots = Math.min(info.slots, source.size ?? info.slots);
     if (slots <= 0) return {};
-    const run = new PreparedRun(info);
+    const run = new PreparedRun(info, this.options.session);
     try {
       const workers = await this.placeAll(run, source, { ...info, slots });
       return { workers, dispose: ({ signal, timeoutMs }) => run.dispose(signal, timeoutMs) };

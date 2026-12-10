@@ -393,19 +393,23 @@ describe('prepare', () => {
     expect(offline.fake.methods()).not.toContain('devices.boot');
   });
 
-  it('closes every session it warmed on dispose, and logs one that will not close', async () => {
+  it('reports every warmed session that the daemon refuses to close', async () => {
     const h = harness({ device: undefined });
     h.fake.respond('devices.list', () => [booted('A'), booted('B')]);
-    const lines: string[] = [];
-    const prepared = await h.prepare({ maxWorkers: 2, onEvent: (event) => lines.push(event.message) });
+    const prepared = await h.prepare({ maxWorkers: 2 });
     h.fake.respond('sessions.close', () => {
       throw new AppError('COMMAND_FAILED', 'daemon refused');
     });
-    await prepared.dispose!({ signal: new AbortController().signal });
+    const held = prepared.workers!.map(({ session }) => `"${session}" (daemon refused)`).join(', ');
+    await expect(prepared.dispose!({ signal: new AbortController().signal })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      retryable: false,
+      message: expect.stringContaining(held),
+    });
     expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(2);
-    expect(lines.filter((line) => line === 'a warmed session did not close: daemon refused')).toHaveLength(2);
+  });
 
-    // A session its worker already closed is closed.
+  it('accepts a session its worker already closed and logs a failed close with a custom session prefix', async () => {
     const gone = harness({ device: undefined });
     gone.fake.respond('devices.list', () => [booted('A')]);
     const goneLines: string[] = [];
@@ -415,6 +419,13 @@ describe('prepare', () => {
     });
     await gonePrepared.dispose!({ signal: new AbortController().signal });
     expect(goneLines.some((line) => line.includes('did not close'))).toBe(false);
+
+    const custom = harness({ device: 'A', session: 'mine' });
+    const lines: string[] = [];
+    const prepared = await custom.prepare({ onEvent: (event) => lines.push(event.message) });
+    custom.fake.respond('sessions.close', () => { throw new AppError('COMMAND_FAILED', 'daemon refused'); });
+    await prepared.dispose!({ signal: new AbortController().signal });
+    expect(lines).toContain('a warmed session did not close: daemon refused');
   });
 
   it('closes what a prepare that fails part-way warmed, and gives up waiting on a close past the dispose budget', async () => {
@@ -424,6 +435,7 @@ describe('prepare', () => {
       if ((args as { udid?: string }).udid === 'F') throw new AppError('COMMAND_FAILED', 'simctl boot failed');
       return {};
     });
+    failing.fake.respond('sessions.close', () => { throw new AppError('COMMAND_FAILED', 'daemon refused'); });
     await expect(failing.prepare({ maxWorkers: 2 })).rejects.toThrow(/simctl boot failed/);
     expect(failing.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(2);
 
@@ -431,7 +443,13 @@ describe('prepare', () => {
     h.fake.respond('devices.list', () => [booted('A')]);
     const prepared = await h.prepare();
     h.fake.respond('sessions.close', () => new Promise(() => undefined));
-    await expect(prepared.dispose!({ signal: AbortSignal.abort() })).resolves.toBeUndefined();
+    const budget = new AbortController();
+    const disposing = prepared.dispose!({ signal: budget.signal });
+    budget.abort();
+    await expect(disposing).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining(`"${prepared.workers![0]!.session}" (the close did not finish in time)`),
+    });
     expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(1);
   });
 

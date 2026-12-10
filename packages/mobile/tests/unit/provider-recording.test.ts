@@ -470,7 +470,7 @@ describe('device provider recording', () => {
     expect(worker.fake.methods()).toEqual(['devices.boot']);
   });
 
-  it('shares a pending provider stop and closes a session it may not keep before the stop resolves', async () => {
+  it('closes a revoked session while the provider stop is pending and waits for the close', async () => {
     const stopping = deferred<void>();
     const stopped = deferred<ProviderRecordingResult>();
     const cloud = recordingProvider({ stop: () => { stopping.resolve(); return stopped.promise; } });
@@ -482,15 +482,23 @@ describe('device provider recording', () => {
     budget.abort();
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
     await worker.handle.dispose({ signal: budget.signal });
-    worker.fake.respond('sessions.close', () => ({}));
-    const disposing = worker.worker.dispose(cleanup(false));
+    const closed = deferred<void>();
+    worker.fake.respond('sessions.close', () => closed.promise);
+    const reuse = new AbortController();
+    const disposing = worker.worker.dispose(cleanup(reuse.signal));
     try {
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(worker.fake.methods()).not.toContain('sessions.close');
+      reuse.abort();
       expect(worker.fake.calls.at(-1)).toEqual({ method: 'sessions.close', args: undefined });
       expect(cloud.stopped).toHaveLength(1);
+      stopped.resolve({ url: 'https://toy.example/replay.mp4', mediaType: 'video/mp4' });
+      const nextTurn = new Promise<string>((resolve) => setImmediate(() => resolve('pending')));
+      expect(await Promise.race([disposing, nextTurn])).toBe('pending');
     } finally {
       stopped.resolve({ url: 'https://toy.example/replay.mp4', mediaType: 'video/mp4' });
+      closed.resolve();
       await disposing;
     }
+    expect(worker.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(1);
   });
 });
