@@ -1,8 +1,6 @@
 import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import {
   defineEngine,
-  EngineError,
-  FIRST_SCREEN,
   isEngineHandle,
   LOCATOR_ACTION_KINDS,
   parseKey,
@@ -16,7 +14,6 @@ import {
   type LocatorExpression,
   type SemanticNode,
 } from '@e2e-dev/core/lib/engine/index';
-import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
@@ -305,7 +302,7 @@ describe('createHandleSession', () => {
     expect(budgets).toEqual([OP.timeoutMs]);
   });
 
-  it('gives the call after a read only what the read left of one budget: the tabs of an observation, and the focus or close of a tab', async () => {
+  it('gives the call after a read only what the read left of one budget: the focus or close of a tab', async () => {
     const budgets: [string, number][] = [];
     const tabs = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }] as const;
     // Each clock read is 100 ms later, so every call after the first starts with less of the step's budget.
@@ -320,7 +317,6 @@ describe('createHandleSession', () => {
     budgets.length = 0;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 100));
     try {
-      expect((await session.observe(OP)).tabs).toEqual({ count: 2, active: 0 });
       await session.app.switchTab(1, OP);
       await session.app.closeTab(1, OP);
     } finally {
@@ -328,7 +324,6 @@ describe('createHandleSession', () => {
     }
     // A listing that opens a step has the whole budget; what follows it has only what the step left.
     expect(budgets.map(([method, timeoutMs]) => [method, timeoutMs < OP.timeoutMs])).toEqual([
-      ['list', true],
       ['list', false],
       ['focus', true],
       ['list', false],
@@ -336,74 +331,23 @@ describe('createHandleSession', () => {
     ]);
   });
 
-  it('drops the tabs from an observation that spent its whole budget, rather than list them past it', async () => {
+  it('takes the tabs of an observation from the screens its snapshot reports, two or more, and never lists the screens', async () => {
     let listed = 0;
-    let now = Date.now();
+    let screens: EngineSnapshot['screens'] = { count: 3, active: 2 };
     const session = await sessionOver(observingHandle({
-        observe: async () => {
-          now += OP.timeoutMs;
-          return snapshot([node('n1', 'Save')]);
-        },
-        screens: { list: async () => (listed += 1, []), focus: async () => undefined, close: async () => undefined },
-      }));
-    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
-    try {
-      const observation = await session.observe(OP);
-      expect(observation.tabs).toBeUndefined();
-    } finally {
-      clock.mockRestore();
-    }
-    expect(listed).toBe(0);
-  });
-
-  it('takes the tabs an observation reports from its snapshot without listing the screens', async () => {
-    let listed = 0;
-    let tabs: NonNullable<EngineSnapshot['tabs']> = { count: 3, active: 2 };
-    const session = await sessionOver(observingHandle({
-      observe: async () => snapshot([node('n1', 'Save')], { tabs }),
+      observe: async () => snapshot([node('n1', 'Save')], screens === undefined ? {} : { screens }),
       screens: { list: async () => (listed += 1, []), focus: async () => undefined, close: async () => undefined },
     }));
     expect((await session.observe(OP)).tabs).toEqual({ count: 3, active: 2 });
-    tabs = { count: 1, active: 0 };
-    expect((await session.observe(OP)).tabs).toBeUndefined();
-    tabs = { count: 2, active: 2 };
-    expect((await session.observe(OP)).tabs).toBeUndefined();
+    for (const omitted of [undefined, { count: 1, active: 0 }, { count: 0, active: 0 }]) {
+      screens = omitted;
+      expect((await session.observe(OP)).tabs).toBeUndefined();
+    }
+    for (const malformed of [{ count: 2, active: 2 }, { count: 2, active: -1 }, { count: 2, active: 0.5 }, { count: 2.5, active: 0 }, { count: Number.NaN, active: 0 }, { count: 2, active: Number.NaN }]) {
+      screens = malformed;
+      expect((await session.observe(OP)).tabs).toBeUndefined();
+    }
     expect(listed).toBe(0);
-  });
-
-  it('places the observed screen, not the focused one, among the listed tabs of a snapshot that reports none', async () => {
-    const listed = [
-      { id: 's1', title: 'One', focused: true, first: false },
-      { id: 's2', title: 'Two', focused: false, first: true },
-      { id: 's3', title: 'Three', focused: false, first: false },
-    ];
-    const session = await sessionOver(observingHandle({
-      screens: { list: async () => listed, focus: async () => undefined, close: async () => undefined },
-    }));
-    expect((await session.observe(OP)).tabs).toEqual({ count: 3, active: 0 });
-    expect((await session.observe({ ...OP, screenId: 's3' })).tabs).toEqual({ count: 3, active: 2 });
-    expect((await session.observe({ ...OP, screenId: FIRST_SCREEN })).tabs).toEqual({ count: 3, active: 1 });
-  });
-
-  it('throws a failure the screen listing surfaced after an observation, and drops the tabs when the listing ran out of time', async () => {
-    let failure: Error = new TestError('ACTION_FAILED', 'route handler failed: boom');
-    const session = await sessionOver(observingHandle({
-      screens: {
-        list: async () => {
-          throw failure;
-        },
-        focus: async () => undefined,
-        close: async () => undefined,
-      },
-    }));
-    await expect(session.observe(OP)).rejects.toThrow(/route handler failed: boom/);
-    // How a browser engine latches a dialog nothing answered, for the next call to throw.
-    failure = new EngineError('INVALID_STATE', 'unhandled alert dialog: hi', { retryable: false });
-    await expect(session.observe(OP)).rejects.toThrow(/unhandled alert dialog: hi/);
-    failure = new EngineError('OPERATION_TIMEOUT', 'the listing ran out of time', { retryable: false });
-    expect((await session.observe(OP)).tabs).toBeUndefined();
-    failure = new EngineError('NODE_STALE', 'a window closed under the read', { retryable: true });
-    expect((await session.observe(OP)).tabs).toBeUndefined();
   });
 
   it('carries the engine location and viewport onto the observation', async () => {

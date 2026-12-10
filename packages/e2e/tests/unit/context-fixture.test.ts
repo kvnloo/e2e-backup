@@ -340,10 +340,8 @@ describe('a screen of the context', () => {
     fake.operations.length = 0;
     await popup.getByRole('button').tap();
     await popup.tree();
-    // The tree reads the open screens beside the observation, which is of the handle and names none.
-    expect(fake.operations.map((operation) => operation.method)).toEqual(['locate', 'perform(node-1,tap)', 'observe', 'screens.list']);
-    const ofScreen = fake.operations.filter((operation) => operation.method !== 'screens.list');
-    expect(new Set(ofScreen.map((operation) => operation.screen))).toEqual(new Set([id]));
+    expect(fake.operations.map((operation) => operation.method)).toEqual(['locate', 'perform(node-1,tap)', 'observe']);
+    expect(new Set(fake.operations.map((operation) => operation.screen))).toEqual(new Set([id]));
   });
 
   it('reads its title and whether it closed from the engine, and activates and closes by its id', async () => {
@@ -416,7 +414,7 @@ describe('a screen of the context', () => {
     windows.relist((open) => open.filter((screen) => screen.id !== other));
     await context.screens();
     windows.relist((open) => open);
-    expect(await swipeCalls(last!)).toEqual(['observe', 'screens.list', 'perform']);
+    expect(await swipeCalls(last!)).toEqual(['observe', 'perform']);
     expect(id).not.toBe(other);
   });
 

@@ -36,10 +36,8 @@ describe('the screen an operation names', () => {
   it('is the first screen for every screen and app call on an engine that declares screens', async () => {
     const operations = await driveScreenAndApp({ screens: {} });
     const methods = operations.map((operation) => operation.method.replace(/\(.*$/, ''));
-    expect(new Set(methods)).toEqual(new Set(['navigate', 'locate', 'perform', 'observe', 'screens.list', 'performAt', 'back', 'artifacts.screenshot']));
-    // Listing the screens is of the handle, not of one screen.
-    const pinned = operations.filter((operation) => operation.method !== 'screens.list');
-    expect(pinned.filter((operation) => operation.screen !== FIRST_SCREEN).map((operation) => operation.method)).toEqual([]);
+    expect(new Set(methods)).toEqual(new Set(['navigate', 'locate', 'perform', 'observe', 'performAt', 'back', 'artifacts.screenshot']));
+    expect(operations.filter((operation) => operation.screen !== FIRST_SCREEN).map((operation) => operation.method)).toEqual([]);
     expect(operations.every((operation) => operation.origin === 'test')).toBe(true);
   });
 

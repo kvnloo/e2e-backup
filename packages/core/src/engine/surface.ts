@@ -126,7 +126,7 @@ interface ObservationMetadata {
   readonly root: NodeRef;
   /** Where the surface was when captured, when the platform has a location. */
   readonly location?: string;
-  /** The open tabs, when more than one is, read off `screens.list`. */
+  /** The open tabs, when more than one is, from `EngineSnapshot.screens`: `active` is the observed one. */
   readonly tabs?: { readonly count: number; readonly active: number };
   readonly revision: string;
   readonly capturedAt: string;

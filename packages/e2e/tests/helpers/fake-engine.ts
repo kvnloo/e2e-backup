@@ -409,10 +409,13 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
         await behavior.observe?.(call, index);
         const scene = sceneOf(handle, call);
         const captured = options.pixels === true ? behavior.pixels?.(options, index) : undefined;
+        const listed = screens?.list() ?? [];
+        const active = listed.findIndex((screen) => screen.id === screenOf(call)?.id);
         return {
           location: scene?.location ?? location,
           root: scene?.root() ?? shownOn(call, tree),
           viewport: FAKE_VIEWPORT,
+          ...(listed.length >= 2 && active >= 0 ? { screens: { count: listed.length, active } } : {}),
           ...(captured?.pixels === undefined ? {} : { pixels: captured.pixels }),
           ...(captured?.maskedRegionCount === undefined ? {} : { maskedRegionCount: captured.maskedRegionCount }),
         };

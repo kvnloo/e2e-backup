@@ -488,11 +488,11 @@ export class BidiSurface implements EngineDisposable {
     return this.tabs.shown?.closed === false ? this.tabs.shown : undefined;
   }
 
-  /** The snapshot with the open tabs and the place of the one read, as `listScreens` orders them: no tab is asked anything. */
-  private withTabs(snapshot: EngineSnapshot, tab: Tab): EngineSnapshot {
+  /** The snapshot with the open tabs, two or more, and the place of the one read, as `listScreens` orders them: no tab is asked anything. */
+  private withScreens(snapshot: EngineSnapshot, tab: Tab): EngineSnapshot {
     const open = this.tabs.open.filter((each) => !each.closed);
     const active = open.indexOf(tab);
-    return active === -1 ? snapshot : { ...snapshot, tabs: { count: open.length, active } };
+    return open.length >= 2 && active >= 0 ? { ...snapshot, screens: { count: open.length, active } } : snapshot;
   }
 
   /** Reads the screen of the call's tab, with its pixels when asked. */
@@ -500,7 +500,7 @@ export class BidiSurface implements EngineDisposable {
     return await withBudget(call, 'observe', async (budget) => {
       const tab = this.readTab(call);
       if (tab === undefined) return { root: { ref: { id: ROOT_ID, revision: '' }, role: 'document' }, viewport: this.viewport };
-      const snapshot = this.withTabs(await observeTab(tab, this.readContext(), Date.now() + budget.deadline.remaining()), tab);
+      const snapshot = this.withScreens(await observeTab(tab, this.readContext(), Date.now() + budget.deadline.remaining()), tab);
       return options.pixels === true ? await withPixels(tab, snapshot, options.fullPage === true) : snapshot;
     });
   }

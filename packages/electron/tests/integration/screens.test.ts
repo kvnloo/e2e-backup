@@ -145,11 +145,11 @@ describe('screens', () => {
   it('places the window an observation read among the open ones, a background one or the first, not the focused one', async () => {
     const { handle, call, screens } = await launchApp();
     const [, second, third] = await screens(3);
-    expect((await handle.observe!({}, call())).tabs).toEqual({ count: 3, active: 0 });
-    expect((await handle.observe!({}, call(second!.id))).tabs).toEqual({ count: 3, active: 1 });
+    expect((await handle.observe!({}, call())).screens).toEqual({ count: 3, active: 0 });
+    expect((await handle.observe!({}, call(second!.id))).screens).toEqual({ count: 3, active: 1 });
     await handle.screens!.focus({ id: third!.id }, call());
-    expect((await handle.observe!({}, call())).tabs).toEqual({ count: 3, active: 2 });
-    expect((await handle.observe!({}, call(FIRST_SCREEN))).tabs).toEqual({ count: 3, active: 0 });
+    expect((await handle.observe!({}, call())).screens).toEqual({ count: 3, active: 2 });
+    expect((await handle.observe!({}, call(FIRST_SCREEN))).screens).toEqual({ count: 3, active: 0 });
   });
 
   it('reads and drives a named background window without showing it', async () => {

@@ -768,8 +768,9 @@ describe('BidiSurface tabs on core\'s observations', () => {
     await expect(session.settle(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: 'unhandled alert dialog: nobody answers' });
   });
 
-  it('reports the place of the tab a call names, the first one included, without listing the tabs', async () => {
+  it('reports the place of the tab a call names, the first one included, and no tabs for one alone, without listing the tabs', async () => {
     const { session, surface, listed } = await watched();
+    expect((await session.observe(operation())).tabs).toBeUndefined();
     const second = await surface.openScreen(operation());
     expect((await session.observe(operation())).tabs).toEqual({ count: 2, active: 0 });
     expect((await session.observe(named(second.id))).tabs).toEqual({ count: 2, active: 1 });

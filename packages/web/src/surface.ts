@@ -1179,7 +1179,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       tab.check();
       refs.publish(capture, captured);
       tab.observed();
-      return withTabs(snapshot, this.requireSession(), tab.tab);
+      return withScreens(snapshot, this.requireSession(), tab.tab);
     } catch (cause) {
       RefRegistry.dispose(generation);
       throw cause;
@@ -1194,11 +1194,11 @@ function frameScope(page: Page, expression: LocatorExpression): Page | FrameLoca
   return scope;
 }
 
-/** The snapshot with the open tabs and the place of the one observed, read off the session: no tab's page is asked anything. */
-function withTabs(snapshot: EngineSnapshot, session: AttemptSession, observed: AttemptTab): EngineSnapshot {
+/** The snapshot with the open tabs, two or more, and the place of the one observed, read off the session: no tab's page is asked anything. */
+function withScreens(snapshot: EngineSnapshot, session: AttemptSession, observed: AttemptTab): EngineSnapshot {
   const open = session.openTabs().filter((tab) => session.isOpen(tab));
   const active = open.indexOf(observed);
-  return active === -1 ? snapshot : { ...snapshot, tabs: { count: open.length, active } };
+  return open.length >= 2 && active >= 0 ? { ...snapshot, screens: { count: open.length, active } } : snapshot;
 }
 
 /** The frame a request belongs to; undefined for a popup's first navigation, which Playwright issues before the popup's frame exists. */

@@ -1,8 +1,8 @@
 /**
  * The tabs core reports on an observation, driven through core's session
- * over a real browser: the engine says them in its snapshot, so core never
- * lists the screens after an observation. A listing would read every tab's
- * title and take the failure a dialog left for the next step.
+ * over a real browser: the engine says them in its snapshot's `screens`, so
+ * core never lists the screens after an observation. A listing would read
+ * every tab's title and take the failure a dialog left for the next step.
  */
 
 import { createServer, type Server } from 'node:http';
@@ -114,8 +114,9 @@ describe('observation tabs', () => {
     });
   });
 
-  it('reports the place of the tab a call names, the first one included, not of the focused tab', async () => {
+  it('reports the place of the tab a call names, the first one included, not of the focused tab, and no tabs for one alone', async () => {
     await withSession(async ({ session, handle, listed }) => {
+      expect((await session.observe(at())).tabs).toBeUndefined();
       const other = await handle.screens.open!(at());
       await session.app.open(`${url}/other`, at(other.id));
       expect((await session.observe(at())).tabs).toEqual({ count: 2, active: 0 });

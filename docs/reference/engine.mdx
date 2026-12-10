@@ -845,7 +845,7 @@ surface under test.
 | `viewport` | `ViewportSize` |
 | [`truncated`](#truncated-trees) | `boolean` |
 | `keyboardVisible` | `boolean` |
-| `tabs` | `{ count, active }` |
+| `screens` | `{ count, active }` |
 | [`treeUnavailable`](#pixel-fallback) | `true` |
 | `pixels` | `ObservationPixels` |
 | `maskedRegionCount` | `number` |
@@ -855,11 +855,11 @@ stamps it onto every ref; it also owns secret redaction and the observation
 byte budget. A valid empty tree may have a childless root and include
 `pixels`.
 
-`tabs` reports the open tabs: `count`, and the zero-based place of the tab
-`root` reads, in the order [`screens.list`](#screens) gives them. Report it
-on every observation of a handle that declares `screens`, one tab included.
-When it is missing, the harness lists the screens after the observation,
-which costs a call and reads every tab.
+`screens` is optional. A multi-screen engine sets it when two or more
+screens are open: `count`, and `active`, the zero-based place of the screen
+`root` reads in the order [`screens.list`](#screens) gives them. Leave it out
+with one screen open; a single-screen engine, such as mobile, never sets it.
+The harness never lists screens to fill it in.
 
 `maskedRegionCount` is the number of regions masked in the screenshot; the
 harness checks that it covers every secure node. An engine asked for pixels
@@ -876,7 +876,7 @@ export interface EngineSnapshot {
   readonly viewport: ViewportSize;
   readonly truncated?: boolean;
   readonly keyboardVisible?: boolean;
-  readonly tabs?: { readonly count: number; readonly active: number };
+  readonly screens?: { readonly count: number; readonly active: number };
   readonly treeUnavailable?: true;
   readonly pixels?: ObservationPixels;
   readonly maskedRegionCount?: number;

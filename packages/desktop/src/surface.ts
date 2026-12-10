@@ -784,8 +784,12 @@ export class DesktopSurface {
     }) : undefined;
     this.points.taken(read.where, pointIn(screen));
     // Pixels withheld for their secure fields still report the regions masked, none, so the harness reads masking it could not prove (MASKING_UNPROVEN), not a missing screenshot.
+    // The listing that found the window also places it among the ones `screens` lists: no second listing.
+    const listed = this.openWindows.inOrder(read.windows);
+    const active = listed.findIndex((window) => window.id === screen.windowId);
     return {
       ...this.snapshotOf(screen),
+      ...(listed.length >= 2 && active >= 0 ? { screens: { count: listed.length, active } } : {}),
       ...(pixels === undefined ? (withheld ? { maskedRegionCount: 0 } : {}) : { pixels: pixels.pixels, maskedRegionCount: pixels.masked }),
     };
   }
