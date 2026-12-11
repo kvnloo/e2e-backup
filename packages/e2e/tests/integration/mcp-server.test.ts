@@ -541,6 +541,9 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     const opened = await invoke('open_session', { config: 'custom.config.ts', target: 'kiosk' });
     expect(opened.isError, opened.text).toBe(false);
     expect(opened.text).toContain('platform kiosk, engine fake');
+    // With no app.url nothing opens the kiosk until a navigate does.
+    expect(opened.text).toContain('No screen to show: target "kiosk" has no app.url');
+    expect((await call('navigate', { url: 'https://kiosk.example.com/' })).isError).toBe(false);
     expect((await call('observe')).text).toContain('button "Start order"');
     expect(opened.text).toContain('- seed_data {tenant}: Seed a tenant with demo data.');
     expect(opened.text).toContain('- count_nodes: Count the nodes on screen. [read-only]');

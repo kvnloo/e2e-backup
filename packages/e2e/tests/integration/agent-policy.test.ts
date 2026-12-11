@@ -511,7 +511,8 @@ describe('a secret fill the engine rejects', () => {
     };
     const suite = `import { test, secrets } from 'e2e';
 
-test('fills a token the engine rejects', async ({ agent }) => {
+test('fills a token the engine rejects', async ({ app, agent }) => {
+  await app.open();
   await agent.act('fill the token', { params: { token: secrets.get('token') } });
 });
 `;
@@ -520,7 +521,7 @@ test('fills a token the engine rejects', async ({ agent }) => {
       {
         appUrl: FAKE_APP_URL,
         config: {
-          targets: [{ name: 'fake', engine: fake.engine }],
+          targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
           agents: { default: { executor } },
           secrets: { token: () => 'tok-7Qz-rejected' },
           cache: 'off',
@@ -562,9 +563,9 @@ describe('tool output sent to the model', () => {
       return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'checked' } }];
     });
     const { outcome, project } = await runProject({
-      'tests/redact.e2e.ts': `import { test } from 'e2e'; test('tool redaction', async ({ agent }) => { await agent.act('try the tools'); });`,
+      'tests/redact.e2e.ts': `import { test } from 'e2e'; test('tool redaction', async ({ app, agent }) => { await app.open(); await agent.act('try the tools'); });`,
     }, { config: {
-      targets: [{ name: 'fake', engine: fake.engine }],
+      targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
       secrets: { key: token }, cache: 'off',
       agents: { default: { model, tools: {
         lookup: defineTool({ description: 'lookup', inputSchema: z.object({}), execute: async () => `row ${token}` }, { mutates: false }),
@@ -605,9 +606,9 @@ describe('tool output sent to the model', () => {
       ? [{ toolName: 'large', input: {} }, { toolName: 'rendered', input: {} }]
       : [{ toolName: 'complete_step', input: { status: 'passed', summary: 'checked' } }]);
     const { outcome, project } = await runProject({
-      'tests/large.e2e.ts': `import { test } from 'e2e'; test('large results', async ({ agent }) => { await agent.act('read the rows'); });`,
+      'tests/large.e2e.ts': `import { test } from 'e2e'; test('large results', async ({ app, agent }) => { await app.open(); await agent.act('read the rows'); });`,
     }, { config: {
-      targets: [{ name: 'fake', engine: fake.engine }],
+      targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
       cache: 'off',
       agents: { default: { model, tools: {
         large: defineTool({ description: 'large', inputSchema: z.object({}), execute: async () => rows() }, { mutates: false }),

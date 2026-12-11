@@ -303,7 +303,7 @@ describe('e2e init', () => {
     expect(read('tests/example.e2e.ts').includes("import { test } from '@e2e-dev/desktop';")).toBe(engine === 'desktop');
     // A digit key reads the same in every system language, where a named key such as All Clear is translated.
     expect(read('tests/example.e2e.ts').includes("await expect(screen.getByRole('button', '7')).toBeVisible();")).toBe(engine === 'desktop');
-    expect(read('tests/example.e2e.ts').includes("// test('the agent adds two numbers', async ({ agent }) => {")).toBe(engine === 'desktop');
+    expect(read('tests/example.e2e.ts').includes("// test('the agent adds two numbers', async ({ agent, app }) => {")).toBe(engine === 'desktop');
     expect(read('e2e.config.ts').includes('APP_URL')).toBe(engine === 'web');
     expect(output()).toContain(`Next: npm install, then ${engine === 'web' ? 'APP_URL=http://localhost:3000 ' : ''}npm run test:e2e`);
     expect(spawnSync).not.toHaveBeenCalled();
@@ -377,8 +377,8 @@ describe('e2e init', () => {
     expect(existsSync(path.join(dir, 'tests/example.e2e.ts'))).toBe(false);
     expect(read('tests/web.e2e.ts')).toContain("test('app opens', { platforms: ['web'] }, async ({ screen }) => {");
     expect(read('tests/web.e2e.ts')).toContain("// test('the agent drives a flow', { platforms: ['web'] }, async ({ agent, screen }) => {");
-    expect(read('tests/mobile.e2e.ts')).toContain("test('Settings opens', { platforms: ['ios'] }, async ({ screen }) => {");
-    expect(read('tests/mobile.e2e.ts')).toContain("// test('the agent opens General', { platforms: ['ios'] }, async ({ agent, screen }) => {");
+    expect(read('tests/mobile.e2e.ts')).toContain("test('Settings opens', { platforms: ['ios'] }, async ({ app, screen }) => {");
+    expect(read('tests/mobile.e2e.ts')).toContain("// test('the agent opens General', { platforms: ['ios'] }, async ({ agent, app, screen }) => {");
     expect(output()).toContain('  - Create tests/web.e2e.ts\n');
     expect(output()).toContain('  - Create tests/mobile.e2e.ts\n');
     expect(output()).toContain('Next: npm install, then APP_URL=http://localhost:3000 npm run test:e2e');
@@ -2241,7 +2241,7 @@ export default {
       expect(await init(dir, { yes: true, engines: ['web', 'desktop'], ci: 'github-actions' })).toMatchObject({ exitCode: 0, ci: 'github-actions' });
       expect(read(workflow)).toContain('run: npx e2e run --target web --reporter list,junit');
       expect(read(workflow)).not.toContain('macos');
-      expect(read('tests/desktop.e2e.ts')).toContain("test('Calculator opens', { platforms: ['macos'] }, async ({ screen }) => {");
+      expect(read('tests/desktop.e2e.ts')).toContain("test('Calculator opens', { platforms: ['macos'] }, async ({ app, screen }) => {");
       expect(output()).toContain('No CI job runs macos: a macOS app needs a Mac runner whose CI agent has the Accessibility permission; see https://e2e.com/docs/desktop#set-up');
 
       const alone = mkdtempSync(path.join(os.tmpdir(), 'e2e-init-desktop-'));

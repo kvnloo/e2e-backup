@@ -20,10 +20,7 @@ export function testSteps(actionMs: number, options: { readonly assertionMs?: nu
         : declared === 'test' || declared === 'lifecycle' ? (options.testMs ?? 30_000)
         : (stepTimeout(declared, step.name) ?? actionMs);
       const call: EngineCall = { signal, timeoutMs: budget === false ? (options.testMs ?? 30_000) : budget, origin: 'test', ...(options.screenId === undefined ? {} : { screenId: options.screenId }) };
-      const pending = (async () => {
-        step.check?.(...args);
-        return await run(call, ...args);
-      })();
+      const pending = run(call, ...args);
       if (budget === false) return pending;
       return withTimeout(pending, budget, () => new TestError('ACTION_FAILED', `${step.name} exceeded its timeout of ${budget}ms`));
     };

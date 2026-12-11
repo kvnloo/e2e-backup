@@ -9,7 +9,7 @@ import { frontmost, TESTBED_APP } from './frontmost.ts';
 const test = base.extend<{ controls: WindowScreen }>({
   controls: [
     async ({ screen, context, desktop }, use) => {
-      await context.restart();
+      await context.app.open();
       // Through the deprecated `desktop.waitForWindow`, which makes the window active: the window handles below act on the active one.
       await desktop.waitForWindow(() => screen.getByRole('button', 'Controls…').tap());
       const [controls] = await context.screens({ title: 'Controls' });

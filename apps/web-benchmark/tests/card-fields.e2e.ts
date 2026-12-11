@@ -67,8 +67,8 @@ test.describe('card fields', () => {
     );
   });
 
-  test('frame messages omit full card values and keep parent state minimized', async ({ screen, context }) => {
-    await context.evaluate(() => {
+  test('frame messages omit full card values and keep parent state minimized', async ({ screen }) => {
+    await screen.evaluate(() => {
       const messages: unknown[] = [];
       (window as unknown as { cardFieldMessages: unknown[] }).cardFieldMessages = messages;
       window.addEventListener('message', (event) => {
@@ -89,7 +89,7 @@ test.describe('card fields', () => {
     );
 
     const serialized = String(
-      await context.evaluate(() =>
+      await screen.evaluate(() =>
         JSON.stringify((window as unknown as { cardFieldMessages: unknown[] }).cardFieldMessages),
       ),
     );
@@ -162,8 +162,8 @@ test.describe('card fields', () => {
     await expect(frame.getByRole('alert')).toHaveText('');
   });
 
-  test('the page cannot read inside the sandboxed frames', async ({ context }) => {
-    const readable = await context.evaluate(() =>
+  test('the page cannot read inside the sandboxed frames', async ({ screen }) => {
+    const readable = await screen.evaluate(() =>
       [...document.querySelectorAll('iframe')].map((frame) => {
         try {
           return frame.contentDocument !== null;

@@ -27,7 +27,7 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest(`${PREFIX}/digits/2.png`),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -40,7 +40,7 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest((candidate) => candidate.url === `${PREFIX}/digits/2.png`),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -65,7 +65,7 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest(`${PREFIX}/digits/2.png`, { timeout: 0 }),
-      context.evaluate(`() => setTimeout(() => {
+      screen.evaluate(`() => setTimeout(() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -78,7 +78,7 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest(/digits\/\d\.png/),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
       }`),
     ]);
@@ -92,7 +92,7 @@ test.describe('page wait for request', { platforms: ['web'], tags: ['playwright'
     await screen.navigate(EMPTY_PAGE);
     const [request] = await Promise.all([
       context.waitForRequest(regexp),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
       }`),
     ]);

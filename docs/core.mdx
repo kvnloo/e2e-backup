@@ -85,7 +85,7 @@ returned a host whose `newSession()` opened one.
 
 `screen` is the same API as in a test: see [screen](/reference/screen).
 `await using` disposes of the context, with its browser, at the end of the
-block. It needs Node.js 24 or Bun. On Node.js 22, call `dispose()` in a
+block. It needs Node.js 24 or Bun. On Node.js 22, call `close()` in a
 `finally`:
 
 ```ts
@@ -93,7 +93,7 @@ const context = await launch(web(), { app: { url: 'https://shop.example.com' } }
 try {
   await context.screen.navigate('/products/A-1001');
 } finally {
-  await context.dispose(); // disposes of every context create() made too
+  await context.close(); // closes every context create() made too
 }
 ```
 
@@ -102,11 +102,11 @@ try {
 | Engine instances | Contexts may share one engine instance: each `launch()` starts its own worker, such as its own browser. |
 | More contexts | `context.create()` opens another context on the same worker, with storage of its own: a second user. Any number may be open at once. On `desktop()` it throws `UNSUPPORTED_CAPABILITY`: a desktop worker drives one context. |
 | Devices | Each `mobile()` launch claims its own device session. See [Several launches on devices](#several-launches-on-devices). |
-| App launch | A device, desktop, or Electron app launches before the first `screen` operation. A browser opens no page until `screen.navigate()`. |
-| Timeouts | Actions, waits, and reads default to 30s; `screen.navigate()` and `context.restart()` default to 120s. Override with `launch({ timeout })`. |
+| App launch | Nothing opens until `context.app.open()` or `screen.navigate()`. A `screen` read or action before that fails with `APP_NOT_OPEN`. |
+| Timeouts | Actions, waits, and reads default to 30s; `screen.navigate()` and `app.open()` default to 120s. Override with `launch({ timeout })`. |
 | Cancellation | Pass an `AbortSignal` to `launch({ signal })` or `create({ signal })`. |
-| Ctrl-C | `launch` installs no signal handlers. Dispose of the context in your own `SIGINT` handler so browsers and devices don't linger. |
-| Files | Screenshots and downloads go to a temp folder that's deleted on `dispose()`. Pass `artifactsDir` to keep them. |
+| Ctrl-C | `launch` installs no signal handlers. Close the context in your own `SIGINT` handler so browsers and devices don't linger. |
+| Files | Screenshots and downloads go to a temp folder that's deleted on `close()`. Pass `artifactsDir` to keep them. |
 
 The [reference](/reference/core) lists every option.
 
@@ -128,10 +128,10 @@ session holds, whether that is another launch or a worker of `e2e run`.
   device. When none is left, its launch fails. A target
   with `appPath` can still collide: see the next point.
 - A launch holds its device from the moment its app opens. An app that names
-  only `appPath` opens before the first `screen` operation, so a second
-  launch before then can pick the same device. Call `context.installApp()`
-  and a `screen` operation on each context before you launch the next one,
-  or name each launch's device in its `device` option.
+  only `appPath` opens at `context.app.open()`, so a second launch before
+  then can pick the same device. Call `context.app.install()` and
+  `context.app.open()` on each context before you launch the next one, or
+  name each launch's device in its `device` option.
 - If a program is killed, the next run automatically closes orphaned local
   sessions whose owner pid is gone. A context in a still-running process whose
   `dispose()` fails to close its session throws an error naming that session;
@@ -171,9 +171,8 @@ await context.screen.navigate('/products/A-1001');
 `app.linkBase` makes `screen.navigate(path)` open a link in the app:
 `https://shop.example.com/products/A-1001` as a universal link here, or
 `shopapp://products/A-1001` with `linkBase: 'shopapp://'`. Without it,
-`screen.navigate()` opens only an `http` or `https` URL: open a custom-scheme
-deep link with `context.openLink()`, or set `linkBase` to its scheme. The app launches on its own before the first `screen`
-operation, so a program that starts on the home screen needs no call. `linkBase` also works in an
+`screen.navigate()` takes a full URL of any app scheme. A program that
+starts on the home screen calls `context.app.open()` instead. `linkBase` also works in an
 `e2e.config.ts` target; see [config](/reference/config#linkbase).
 
 The iOS simulator can stop a custom-scheme link at an "Open in ...?" prompt.
@@ -183,17 +182,18 @@ Tap its `Open` button when it shows:
 ## Drive a desktop app
 
 Pass `desktop()` and a Mac or Windows app: `appPath` for a built `.app`
-bundle or `.exe`, or `bundleId` for an installed app. The desktop members,
-such as `closeApp()`, sit on the context beside `screen`.
+bundle or `.exe`, or `bundleId` for an installed app. Open it with
+`context.app.open()` and close it with `context.app.close()`.
 
 ```ts title="sign-in.ts"
 import { launch } from '@e2e-dev/core';
 import { desktop } from '@e2e-dev/desktop/engine';
 
 await using context = await launch(desktop(), { app: { appPath: 'build/MyApp.app' } });
+await context.app.open();
 await context.screen.getByRole('textbox', 'Username').fill('ada');
 await context.screen.getByRole('button', 'Sign in').tap();
-await context.closeApp();
+await context.app.close();
 ```
 
 <Note>
@@ -204,7 +204,7 @@ needs the Accessibility and Screen Recording permissions: see
 package; only the `e2e doctor` check on that page uses it.
 </Note>
 
-The app launches in the background before the first `screen` operation, unless you pass
+`context.app.open()` launches the app in the background, unless you pass
 `headed: true` to `launch`. An app that opens no window in the background,
 like a document-based app, needs `headed: true` or
 `desktop({ physicalInput: true })`.
@@ -392,6 +392,7 @@ context per worker or test file.
 
       device: async ({ e2eDevice }, use, testInfo) => {
         await e2eDevice.storage.clear();
+        await e2eDevice.app.open();
         await use(e2eDevice);
         if (testInfo.status !== testInfo.expectedStatus) {
           const shot = await e2eDevice.screen.screenshot('failure');
@@ -478,10 +479,10 @@ import { expect } from 'e2e';
 import { launch, secrets } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
-test('delivers a message to the recipient', { session: 'sender' }, async ({ context, screen }) => {
+test('delivers a message to the recipient', { session: 'sender' }, async ({ app, screen }) => {
   const message = `Hello ${randomUUID()}`;
   await using recipient = await launch(web(), {
-    app: { url: context.baseUrl },
+    app: { url: app.baseUrl },
     secrets: { RECIPIENT_PASSWORD: process.env.RECIPIENT_PASSWORD ?? '' },
   });
   await recipient.screen.navigate('/login');

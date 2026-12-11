@@ -8,7 +8,13 @@ void (desktop().platform satisfies 'macos' | 'windows' | undefined);
 declare const fixtures: DesktopFixtures;
 void (fixtures.context.screens() satisfies Promise<readonly WindowScreen[]>);
 void (fixtures.context.waitForScreen({ title: 'Settings' }) satisfies Promise<WindowScreen>);
-void (fixtures.context.closeApp() satisfies Promise<void>);
+void (fixtures.app.open({ timeout: 30_000 }) satisfies Promise<void>);
+void (fixtures.app.open({ restart: true }) satisfies Promise<void>);
+void (fixtures.context.app.close() satisfies Promise<void>);
+// @ts-expect-error `app.open()` replaces it
+void fixtures.context.launch();
+// @ts-expect-error `app.close()` replaces it
+void fixtures.context.closeApp();
 void (fixtures.context.platform satisfies 'macos' | 'windows');
 void (fixtures.context.metadata.driverVersion satisfies string);
 // @ts-expect-error the members are flat: there is no `context.desktop`
@@ -23,7 +29,8 @@ void fixtures.context.create({ name: 'second' });
 void (fixtures.desktop satisfies Desktop);
 test('the desktop fixture keeps the same members, deprecated', async ({ desktop: alias, context }) => {
   void (alias satisfies Desktop);
-  void (alias.closeApp === context.closeApp);
+  void (alias.closeApp satisfies () => Promise<void>);
+  void context;
 });
 test('a desktop context has no create()', async ({ context, screen }) => {
   await screen.keyboard.press('Enter');

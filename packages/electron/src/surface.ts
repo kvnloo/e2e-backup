@@ -52,7 +52,7 @@ import { outsideApp } from './file-bound.ts';
 import { menuItems, pressMenuPath } from './menu.ts';
 import { nativeCombo } from './native-keys.ts';
 import { locateIn, readWindow, snapshotOf, type ReadContext, type WindowRead } from './locate.ts';
-import type { ElectronApp, ResolvedElectronOptions } from './options.ts';
+import type { ElectronAppDeclaration, ResolvedElectronOptions } from './options.ts';
 import type { WindowMatcher } from './fixtures.ts';
 import { Recorder } from './video.ts';
 import { closedScreen, ROOT_ID, Windows, type AppWindow } from './windows.ts';
@@ -83,7 +83,7 @@ function crashed(): Error {
 export interface SurfaceSetup {
   /** Directory relative paths in options and `app` resolve against. */
   readonly projectRoot: string;
-  readonly app: ElectronApp;
+  readonly app: ElectronAppDeclaration;
   /** The Electron binary, or a packaged app's, the worker resolved. */
   readonly executable: string;
   /** The run's environment, of which the app gets only a few variables. */
@@ -110,13 +110,11 @@ export class ElectronSurface {
   private scratchDir: string | undefined;
   /** Downloads copied into the scratch directory, which names each copy. */
   private downloads = 0;
-  /** What `context.restart(options)` added to this handle's launches. */
+  /** What `app.open(options)` added to this handle's launches. */
   private launchExtra: LaunchExtra = NO_EXTRA;
   private recorder: Recorder | undefined;
   /** Recordings started on this handle, for their file names. */
   private recordings = 0;
-  /** Whether a launch of this handle's app went through, which leaves `autoLaunch` nothing to do. */
-  private launched = false;
   /** The versions the last launch reported, for `info`. */
   private versions: Readonly<Record<string, string>> | undefined;
   private disposed: Promise<void> | undefined;
@@ -200,7 +198,7 @@ export class ElectronSurface {
 
   // --- the app ---
 
-  /** `app.open()` and `context.restart()`: quits the app if it runs and launches it again on the handle's app data. */
+  /** `app.open()` and `app.restart()`: quits the app if it runs and launches it again on the handle's app data. */
   async restart(operation: EngineCall): Promise<void> {
     this.failOnDialog();
     // Started now: the quit, and a launch or quit ahead in the queue, spend the operation's time too.
@@ -213,20 +211,36 @@ export class ElectronSurface {
     });
   }
 
-  /** Launches the app before the first screen operation of a handle that has not launched it yet. */
-  async autoLaunch(operation: EngineCall): Promise<void> {
-    if (this.launched) return;
+  /**
+   * `app.open()`: launches the app unless it runs, with `extra` in place of
+   * what an earlier launch added when the call gives it. A running app is
+   * left as it is and takes no new options, unless `restart` relaunches it.
+   */
+  async openApp(extra: LaunchExtra | undefined, restart: boolean, operation: EngineCall): Promise<void> {
     this.failOnDialog();
-    const budget = new Budget(operation, 'launching the app');
+    const budget = new Budget(operation, 'app.open');
     return await this.app.serialized(async () => {
-      // A launch ahead in the queue may have been the first.
-      if (this.launched) return;
       budget.check();
+      if (this.app.running && !restart) {
+        if (extra !== undefined) throw new TestError('INVALID_ARGUMENT', 'the app is already running; pass { restart: true } or call app.close() first');
+        return;
+      }
+      if (extra !== undefined) this.launchExtra = extra;
+      if (this.app.running) await this.app.quit(operation, RESTART_CLOSE_MS);
       await this.launch(operation, budget);
     });
   }
 
-  /** `app.clearState()`: quits the app, empties its data, and launches it again. */
+  /** `app.close()`: quits the app and keeps the handle, its app data and launch options with it, for the next `app.open()`. */
+  async closeApp(operation: EngineCall): Promise<void> {
+    const budget = new Budget(operation, 'app.close');
+    return await this.app.serialized(async () => {
+      budget.check();
+      await this.app.quit(operation, RESTART_CLOSE_MS);
+    });
+  }
+
+  /** `storage.clear()`: quits the app and empties its data, leaving it closed for the next `app.open()`. */
   async reset(operation: EngineCall): Promise<void> {
     this.failOnDialog();
     const budget = new Budget(operation, 'app.clearState');
@@ -240,19 +254,18 @@ export class ElectronSurface {
       rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       // As private as mkdtemp made it: the app's data is no other local user's to list.
       mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 });
-      await this.launch(operation, budget);
     });
   }
 
-  /** `context.userDataDir`: the handle's own directory, there before the app is launched so a test can put data in it. */
+  /** `app.userDataDir`: the handle's own directory, there before the app is launched so a test can put data in it. */
   dataDirectory(): string {
     return this.userDataDir;
   }
 
-  /** `context.restart(options)`: a fresh launch as `app.open()` does, with `extra` added to this and every later launch of the handle. */
+  /** The deprecated `electron.launch(options)`: a fresh launch as `app.open()` does, with `extra` added to this and every later launch of the handle. */
   async launchWith(extra: LaunchExtra | undefined, operation: EngineCall): Promise<void> {
     this.failOnDialog();
-    const budget = new Budget(operation, 'context.restart');
+    const budget = new Budget(operation, 'electron.launch');
     return await this.app.serialized(async () => {
       budget.check();
       // Set in turn with the launches: one already under way starts with what it was asked for. None keeps what was added before.
@@ -275,7 +288,6 @@ export class ElectronSurface {
     this.checkOpen();
     const { executable, projectRoot, app, env } = this.setup;
     await this.app.launch({ executable, projectRoot, app, env, userDataDir: this.userDataDir, events: this.events, extra: this.launchExtra }, operation, budget);
-    this.launched = true;
     await this.recorder?.snap();
   }
 

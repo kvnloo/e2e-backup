@@ -52,7 +52,7 @@ async function networkIdleTest(context: WebContext, action: () => Promise<void>)
   await a.requested.promise;
   expect(actionFinished).toBe(false);
 
-  await context.evaluate("() => window['fetchSecond']()");
+  await context.screen.evaluate("() => window['fetchSecond']()");
   a.answer.resolve();
 
   await b.requested.promise;
@@ -106,7 +106,7 @@ test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] },
     await networkIdleTest(context, () => screen.navigate('/networkidle-frame.html', { waitUntil: 'networkidle' }));
   });
 
-  test('should wait for networkidle when iframe attaches and detaches', async ({ context, screen }) => {
+  test('should wait for networkidle when iframe attaches and detaches', async ({ screen }) => {
     let done = false;
     const promise = screen.navigate(content(`
       <body>
@@ -119,7 +119,7 @@ test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] },
     `), { waitUntil: 'networkidle' }).then(() => (done = true));
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(done).toBe(false);
-    await context.evaluate("() => { document.querySelector('iframe').remove(); }");
+    await screen.evaluate("() => { document.querySelector('iframe').remove(); }");
     await promise;
     expect(done).toBe(true);
   });
@@ -152,7 +152,7 @@ test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] },
     expect(response.status).toBe(200);
   });
 
-  test('should not wait for an open EventSource connection in setContent', async ({ context, screen }) => {
+  test('should not wait for an open EventSource connection in setContent', async ({ screen }) => {
     await screen.navigate(EMPTY_PAGE);
     await screen.navigate(content(`<script>
       window.__sseOpened = new Promise(resolve => {
@@ -160,6 +160,6 @@ test.describe('page network idle', { platforms: ['web'], tags: ['playwright'] },
         es.onmessage = () => resolve();
       });
     </script>`), { waitUntil: 'networkidle' });
-    await context.evaluate("() => window['__sseOpened'].then(() => null)");
+    await screen.evaluate("() => window['__sseOpened'].then(() => null)");
   });
 });

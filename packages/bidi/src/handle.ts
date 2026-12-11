@@ -4,9 +4,9 @@
  * and state stay the engine's.
  */
 
-import { LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, type EngineSessionHandle } from '@e2e-dev/core/engine';
-import { contextMembers } from './browser.ts';
-import type { BidiExtension } from './fixtures.ts';
+import { baseUrlOf, expectable, LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, type EngineSessionHandle, type Expectable } from '@e2e-dev/core/engine';
+import { browserExpectation, contextMembers, waitForUrlStep } from './browser.ts';
+import type { BidiContextExpectation, BidiExtension, BidiScreenMembers } from './fixtures.ts';
 import { navigation, screenKeyboard, screenMembers, urlResolver } from './page-members.ts';
 import type { BidiSurface } from './surface.ts';
 
@@ -27,6 +27,7 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     back: (call) => surface.back(call),
     resize: (size, call) => surface.resize(size, call),
     restart: (call) => surface.restart(call),
+    closeApp: (call) => surface.closeApp(call),
     reset: (call) => surface.reset(call),
     flush: (call) => surface.flush(call),
     keyboard: {
@@ -49,12 +50,21 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     },
     extend(step) {
       const { members, metadata } = contextMembers(surface, step, resolveUrl);
+      const base = surface.app.base;
       return {
         context: members,
         metadata,
-        screen: (screen, _info, screenStep) => ({ ...screenMembers(surface, screen, screenStep) }),
+        app: { baseUrl: base === undefined ? undefined : baseUrlOf(base) },
+        screen: (screen, _info, screenStep) => {
+          const expectation = browserExpectation(surface, screenStep, resolveUrl);
+          const screenParts: Omit<BidiScreenMembers, 'keyboard' | keyof Expectable<BidiContextExpectation>> = {
+            ...screenMembers(surface, screen, screenStep),
+            navigate: navigation(surface, screenStep, resolveUrl, 'screen.navigate'),
+            waitForURL: waitForUrlStep(surface, screenStep, resolveUrl),
+          };
+          return expectable<Record<string, unknown>, BidiContextExpectation>({ ...screenParts }, () => expectation(false));
+        },
         keyboard: (_core, _info, screenStep) => screenKeyboard(surface, screenStep),
-        navigate: (_info, screenStep) => navigation(surface, screenStep, resolveUrl, 'screen.navigate'),
       };
     },
     dispose: (options) => surface.dispose(options),

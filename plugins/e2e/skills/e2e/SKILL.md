@@ -100,10 +100,14 @@ examples live at https://github.com/e2e-inc/e2e/tree/main/examples.
   is required.
 - **Imports:** import `test`, `describe`, hooks, `expect`, `credentials`, and
   `secrets` from `e2e`; import `test`, `describe`, and hooks from
-  `@e2e-dev/web`, `@e2e-dev/mobile`, or `@e2e-dev/desktop` when using what
-  their engine adds to `context`, flat (`context.cookies()`,
-  `context.setLocale()`, `context.closeApp()`). The `browser`, `device`,
+  `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/electron`, or
+  `@e2e-dev/desktop` when using what their engine adds to `context`,
+  `screen`, or `app` (`context.cookies()`, `context.setLocale()`,
+  `screen.navigate()`, `app.install()`). The `browser`, `device`,
   `desktop`, and `electron` fixtures are deprecated: write `context`.
+- **Open the app first:** nothing launches on its own. Start every test with
+  `await app.open()` (or `await screen.navigate('/path')` on web); a screen
+  call before it fails with `APP_NOT_OPEN`.
 - **Secrets:** never put secrets in test code. Declare them under
   `credentials` or `secrets` and pass `credentials.user(name).password` or
   `secrets.get(name)` only to `fill()` or `agent.act` `params`.

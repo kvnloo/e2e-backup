@@ -180,7 +180,7 @@ describe('BidiSurface handles', () => {
     const handle = await (await startedWorker(fakeBrowser())).open(listening());
     expect(Object.getPrototypeOf(handle)).toBe(Object.prototype);
     expect(Object.keys(handle).toSorted()).toEqual(
-      ['actions', 'artifacts', 'back', 'dispose', 'extend', 'flush', 'info', 'keyboard', 'locate', 'measureViewportIntersection', 'navigate', 'observe', 'perform', 'performAt', 'pointerActions', 'readStyle', 'reset', 'resize', 'restart', 'screens', 'storage'].toSorted(),
+      ['actions', 'artifacts', 'back', 'closeApp', 'dispose', 'extend', 'flush', 'info', 'keyboard', 'locate', 'measureViewportIntersection', 'navigate', 'observe', 'perform', 'performAt', 'pointerActions', 'readStyle', 'reset', 'resize', 'restart', 'screens', 'storage'].toSorted(),
     );
     await handle.dispose(cleanup);
   });
@@ -189,7 +189,7 @@ describe('BidiSurface handles', () => {
     const surface = await started(fakeBrowser());
     const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
     const { members, metadata } = contextMembers(surface, steps, (url: string) => url);
-    expect(Object.keys(members).toSorted()).toEqual(['clearCookies', 'cookies', 'evaluate', 'onDialog', 'setCookies', 'setViewport', 'title', 'url', 'waitForURL']);
+    expect(Object.keys(members).toSorted()).toEqual(['clearCookies', 'cookies', 'onDialog', 'setCookies', 'setViewport']);
     expect({ ...metadata }).toEqual({ browser: surface.identity().name, version: surface.identity().version });
     // `expect(context)` reaches the matchers.
     const brand = Symbol.for('e2e.expectation.v1');

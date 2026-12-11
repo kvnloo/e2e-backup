@@ -122,7 +122,7 @@ URL goes where it names, on any target.
 - A leading `/` starts at the origin. With `app.url` set to
   `https://example.com/shop`, `/api/orders` goes to
   `https://example.com/api/orders`. To keep the base path, write
-  ``request.get(`${context.baseUrl}/api/orders`)``.
+  ``request.get(`${app.baseUrl}/api/orders`)``.
 - The call runs in the runner's process, on the runner's network. An app the
   runner cannot reach, such as one inside a virtual machine the runner only
   drives a browser in, is out of reach for `request` too.

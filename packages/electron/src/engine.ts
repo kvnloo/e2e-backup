@@ -134,7 +134,7 @@ export function electronHandle(surface: ElectronSurface): EngineSessionHandle<El
     back: (call) => surface.back(call),
     restart: (call) => surface.restart(call),
     reset: (call) => surface.reset(call),
-    autoLaunch: (call) => surface.autoLaunch(call),
+    closeApp: (call) => surface.closeApp(call),
     flush: (call) => surface.flush(call),
     keyboard: {
       type: ({ text, replace }, call) => surface.typeText(text, { replace: replace === true }, call),

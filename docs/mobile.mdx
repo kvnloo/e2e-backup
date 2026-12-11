@@ -46,10 +46,8 @@ names, and the `appPath` build. Without `appPath`, it checks that the
 ## Point at your app
 
 Set the target's `app.bundleId` to your app's bundle id or package name.
-The app launches before a test's first `screen` or `agent` step, and
-`context.restart()` and `context.storage.clear()` relaunch it. Available
-from `e2e` 0.27.0 with `@e2e-dev/mobile` 0.14.0; earlier releases use
-`app.open()`, `app.restart()`, and `app.clearState()`.
+A test launches it with `app.open()`, and `app.open({ restart: true })`
+relaunches it.
 
 Add `appPath` to name a build, an `.app` bundle for iOS or an `.apk` for
 Android:
@@ -66,7 +64,7 @@ Android:
 ```
 
 A device target needs `bundleId`, `appPath`, or both. The engine installs
-nothing on its own. Call `context.installApp()` once per device, in a
+nothing on its own. Call `app.install()` once per device, in a
 fixture with [`auto: true`](/fixtures#run-a-fixture-for-every-test) that
 remembers the devices it installed on (`context.metadata.deviceId`).
 With no path, it installs `app.appPath`.
@@ -100,29 +98,30 @@ app: {
   skips permissions it grants at install, such as `INTERNET`. The simulator
   refuses to set notifications, so accept that prompt with
   `context.alert('accept')`.
-- Start each test with `screen.navigate()`, which carries both.
+- Start each test with `app.open()`, which carries both.
 - Arguments that select a build mode change what the app is. Give each mode
   its own `app.identity` so its recordings stay apart.
 
-To launch one test with its own, use `context.openApp`. Each option it passes
-replaces the target's whole value: `permissions: { camera: 'deny' }` drops
-the target's other permissions. On a relaunch of the target's app, options
-it doesn't pass keep the target's values:
+To launch one test with its own, pass them to `app.open()`. Each option it
+passes replaces the target's whole value: `permissions: { camera: 'deny' }`
+drops the target's other permissions. Options it doesn't pass keep the
+target's values:
 
 ```ts
-await context.openApp('com.example.app', { relaunch: true, permissions: { camera: 'deny' } });
+await app.open({ permissions: { camera: 'deny' } });
 ```
 
 ### Run the app in another language
 
 `context.setLocale` sets the device's language and region on an iOS
 simulator or an Android device, and e2e puts the old one back when the test
-ends. Call it before the test's first `screen` or `agent` step, since an iOS
-app reads the locale when it launches. Available from `@e2e-dev/mobile` 0.14.0.
+ends. Call it before `app.open()`, since an iOS app reads the locale when
+it launches. Available from `@e2e-dev/mobile` 0.14.0.
 
 ```ts
-test('opens Settings in French', async ({ screen, context }) => {
+test('opens Settings in French', async ({ app, screen, context }) => {
   await context.setLocale('fr-FR');
+  await app.open();
   await expect(screen.getByText('Réglages')).toBeVisible();
 });
 ```
@@ -170,11 +169,11 @@ export default {
 } satisfies E2EConfig;
 ```
 
-- Start each test with `screen.navigate()`.
+- Start each test with `app.open()`.
 - The first launch waits for the dev server to bundle the app. Give the
   test's first check a longer timeout.
 - On Android, expo-dev-launcher doesn't read `--initialUrl`. Open the server
-  with `context.openLink` and the build's
+  with `screen.navigate()` and the build's
   `exp+<slug>://expo-development-client/?url=<encoded server URL>` link.
 
 ## Write a device test
@@ -188,8 +187,9 @@ and `screen.locator()` for an agent-device selector (from
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('shows the version in dark mode', async ({ agent, screen, context }) => {
+test('shows the version in dark mode', async ({ app, agent, screen, context }) => {
   await context.setAppearance('dark');
+  await app.open();
   await agent.act('go to General, then About');
   await expect(screen.getByRole('button', /^iOS Version/)).toBeVisible();
   await expect(screen.locator('role=navigation-bar id=About')).toBeVisible();
@@ -242,29 +242,30 @@ on Android. Each UI framework sets them its own way:
 ## Control the device
 
 `context` on a device target changes device settings without a model call:
-network, permissions, appearance, app installs, and more. Each call, such as
-`context.setLocale()`, is a `device.<method>` step in the report. The
+network, permissions, appearance, and more. Each call, such as
+`context.setLocale()`, is a `context.<method>` step in the report. The
 [mobile engine reference](/reference/mobile#device) lists every method.
 
 `screen.locator` takes an agent-device selector, as in the test above, for
 controls that `screen` queries can't name.
 
-`context.installApp` also tests upgrades and fresh installs:
+`app.install` also tests upgrades and fresh installs:
 
 ```ts
-const { app } = await context.installApp('./build/MyApp.app', { reinstall: true });
-await context.openApp(app);
+await app.install('./build/MyApp.app', { reinstall: true });
+await app.open();
 ```
 
-`context.uninstallApp(id)` removes an app and `context.isAppInstalled(id)`
-checks for one; without an id, both use the pinned app.
+`app.uninstall(id)` removes an app and `app.isInstalled(id)` checks for
+one; without an id, both use the pinned app.
 
-`context.openApp` takes a bundle id, package, or display name, never a link.
-`context.openLink` opens a deep link or a web link into the pinned app, or
-the `app` in its options, for magic-link sign-in and deep-link routes:
+`context.openApp` opens another app, by bundle id, package, or display
+name, never a link. `screen.navigate` opens a deep link or a web link into
+the pinned app, or the `app` in its options, for magic-link sign-in and
+deep-link routes. It launches the app first when it isn't running:
 
 ```ts
-await context.openLink('myapp://orders/42');
+await screen.navigate('myapp://orders/42');
 await expect(screen.getByText('Order #42')).toBeVisible();
 ```
 
@@ -288,8 +289,9 @@ afterEach(async ({ context }) => {
   await context.setAirplaneMode(false);
 });
 
-test('shows the offline banner', { platforms: ['android'] }, async ({ screen, context }) => {
+test('shows the offline banner', { platforms: ['android'] }, async ({ app, screen, context }) => {
   await context.setAirplaneMode(true);
+  await app.open();
   await expect(screen.getByText('You are offline')).toBeVisible();
 });
 ```
@@ -316,8 +318,8 @@ nothing waits for the screen to settle after one.
 <Accordion title="Text size and animations">
 `device` has no method for the system text size or animations, so set them
 through `unstable_raw`. Change the text size before the app launches. A running
-app can keep the old size until it launches again, so call `context.restart()`
-after a change mid-test:
+app can keep the old size until it launches again, so call
+`app.open({ restart: true })` after a change mid-test:
 
 ```ts
 import { afterEach, test } from '@e2e-dev/mobile';
@@ -328,9 +330,10 @@ afterEach(async ({ context }) => {
   await client.settings.update({ ...selection, setting: 'text-size', state: 'large' });
 });
 
-test('the checkout button shows at the largest text size', async ({ screen, context }) => {
+test('the checkout button shows at the largest text size', async ({ app, screen, context }) => {
   const { client, selection } = context.unstable_raw;
   await client.settings.update({ ...selection, setting: 'text-size', state: 'accessibility-extra-extra-extra-large' });
+  await app.open();
   await expect(screen.getByRole('button', 'Checkout')).toBeVisible();
 });
 ```
@@ -373,8 +376,9 @@ function addPhotoOnce(deviceId: string, file: string): void {
   writeFileSync(marker, file);
 }
 
-test('attaches the receipt from the photo library', { platforms: ['ios'] }, async ({ screen, context }) => {
+test('attaches the receipt from the photo library', { platforms: ['ios'] }, async ({ app, screen, context }) => {
   addPhotoOnce(context.metadata.deviceId, receipt);
+  await app.open();
   await screen.getByLabel('Choose photo').tap();
   await screen.getByRole('image', /^Photo, /).first().tap();
   await expect(screen.getByText(/^Receipt attached/)).toBeVisible();
@@ -415,7 +419,8 @@ afterEach(async ({ context }) => {
   await context.fold('closed');
 });
 
-test('the list and the detail split across the fold', async ({ agent, context }) => {
+test('the list and the detail split across the fold', async ({ app, agent, context }) => {
+  await app.open();
   await context.fold('half-open');
   await agent.assert('the list and the detail sit on either side of the fold', { vision: true });
 });
@@ -435,12 +440,13 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 
 ### Record a transition
 
-[`screen.startRecording()` and `screen.stopRecording()`](/reference/app#startrecording)
+[`screen.startRecording()` and `screen.stopRecording()`](/reference/screen#screen-startrecording)
 record one span of the screen as an `.mp4`. A locator's `boundingBox()`
 gives an element's frame in points (physical pixels on Android).
 
 ```ts
-test('the sheet slides up', { video: 'off' }, async ({ screen }) => {
+test('the sheet slides up', { video: 'off' }, async ({ app, screen }) => {
+  await app.open();
   await expect(screen.getByRole('button', 'Open sheet')).toBeVisible();
   await screen.startRecording({ name: 'sheet' });
   await screen.getByRole('button', 'Open sheet').tap();
@@ -449,9 +455,8 @@ test('the sheet slides up', { video: 'off' }, async ({ screen }) => {
 });
 ```
 
-Start it once the app is open, after a first `screen` step. A recording
-started after `context.closeApp()` ends the device session when it stops,
-so open the app again after it. Taps show when [`videoTouches`](/reference/mobile#videotouches) is `true`,
+Start it once the app is open. A recording started after `app.close()`
+ends the device session when it stops, so open the app again after it. Taps show when [`videoTouches`](/reference/mobile#videotouches) is `true`,
 except in a device provider's own recording.
 
 ## Several devices
@@ -604,11 +609,11 @@ with agent-device's message.
   biometric methods, and `context.clearKeychain`. So are `context.clipboard`, `context.setClipboard`,
   `context.fold`, `context.lock`, and `context.unlock`.
 - For a fresh start on an iPhone, reinstall with
-  `context.installApp(path, { reinstall: true })`. Set `app.bundleId` or the
+  `app.install(path, { reinstall: true })`. Set `app.bundleId` or the
   `app` option so agent-device knows which app to remove.
 - agent-device drives an older iPhone without CoreDevice when
   `xcrun devicectl list devices` doesn't list it. Taps, typing, and the
-  screen work. Installs, `--video`, `context.openLink`, and
+  screen work. Installs, `--video`, links through `screen.navigate()`, and
   `app.launchArguments` fail. Install the build from Xcode and pin
   `app.bundleId`.
 - On an Android phone, `context.setLocation` is emulator-only.
@@ -828,7 +833,7 @@ export function cloudDevices(options: { provider: string; device: string; osVers
 
 | On the web | On a device |
 | --- | --- |
-| `screen.navigate('/path')` and the agent's `navigate` verb | No app URL and no `navigate`. Each test launches `app.bundleId` fresh, and `context.openLink(url)` opens a link into it. With [`app.linkBase`](/reference/config#linkbase), `screen.navigate('/path')` opens the path as a link |
+| `screen.navigate('/path')` and the agent's `navigate` verb | No app URL. `app.open()` launches `app.bundleId` fresh, and `screen.navigate(url)` opens a deep link or web link into it. With [`app.linkBase`](/reference/config#linkbase), `screen.navigate('/path')` opens the path as a link |
 | `test.setup` saves a session, `session:` restores it | Not available. A simulator has no portable session snapshot; sign in per test or seed the app |
 | Secret input | `type_secret` and `screen.getByLabel(...).fill(secret)` fill declared secrets into secure fields |
 | `--video` writes a WebM screencast | `--video` writes an MP4 of the device screen (`videoTouches: true` shows taps), or keeps a device provider's own recording |
@@ -880,7 +885,7 @@ message itself, not just the wrapper error code.
 Ctrl-C'd run can wedge the runner. Try rerunning once; if it persists, stop
 the daemon and reboot the simulator with the commands below.
 
-**`context.installApp()` can't detect the Android package.** If agent-device
+**`app.install()` can't detect the Android package.** If agent-device
 can't read the APK manifest, either set `app.bundleId` explicitly in your
 config or export `ANDROID_HOME` and restart the agent-device daemon.
 

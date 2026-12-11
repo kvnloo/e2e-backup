@@ -24,9 +24,9 @@ test.describe('dialogs', { platforms: ['web'] }, () => {
   test('a throwing handler dismisses its unanswered dialog', async ({ screen, context }) => {
     await screen.navigate('/dialogs');
     await context.onDialog(() => { throw new Error('handler exploded'); });
-    expect(await context.evaluate('confirm("Really delete everything?")')).toBe(false);
-    expect(await failure(() => context.title())).toHaveProperty('code', 'ENGINE_FAILURE');
-    expect(await context.title()).toBe('Dialogs');
+    expect(await screen.evaluate('confirm("Really delete everything?")')).toBe(false);
+    expect(await failure(() => screen.title())).toHaveProperty('code', 'ENGINE_FAILURE');
+    expect(await screen.title()).toBe('Dialogs');
   });
 });
 

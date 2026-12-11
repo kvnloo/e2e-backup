@@ -3,6 +3,7 @@ import { expect, openScenario, test } from './fixtures.ts';
 // The home list is the app's first screen; each row's test id is the scenario
 // name and its label joins the name and the description.
 test('home lists the scenarios and opens one', { tags: ['smoke'] }, async ({ context, screen }) => {
+  await context.app.open();
   await expect(screen.getByTestId('Login Form')).toBeVisible();
   await expect(screen.getByTestId('Modal Flow')).toBeVisible();
 

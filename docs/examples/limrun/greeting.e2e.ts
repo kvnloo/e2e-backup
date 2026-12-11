@@ -1,7 +1,8 @@
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/mobile';
 
-test('corrects an empty submission', async ({ screen }) => {
+test('corrects an empty submission', async ({ app, screen }) => {
+  await app.open();
   await screen.getByTestId('greet').click();
   await expect(screen.getByText('Enter a name first.', { exact: true })).toBeVisible();
 

@@ -79,11 +79,14 @@ export async function launched(): Promise<void> {
   assertType<Equal<typeof aliased.metadata.browser, string>>();
   // @ts-expect-error: a deprecated alias is a test fixture only, never on a launched context
   void aliased.browser;
-  // @ts-expect-error: a launched context has no deprecated `app`
-  void aliased.app;
+  await aliased.app.open();
+  // @ts-expect-error: a launched context's app keeps none of the members kept for 0.26
+  await aliased.app.restart();
+  // @ts-expect-error: navigation is an engine's member of `screen`; this engine adds none
   await aliased.screen.navigate('/');
   await aliased.storage.clear();
-  await aliased.dispose();
+  await aliased.app.close();
+  await aliased.close();
 }
 
 defineEngine({

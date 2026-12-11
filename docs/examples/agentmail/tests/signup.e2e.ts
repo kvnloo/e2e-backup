@@ -13,10 +13,10 @@ async function createInbox() {
   };
 }
 
-test('signing up sends a welcome email', async ({ screen }) => {
+test('signing up sends a welcome email', async ({ app, screen }) => {
   await using inbox = await createInbox();
 
-  await screen.navigate('/');
+  await app.open();
   await screen.getByRole('textbox', { name: 'Email' }).fill(inbox.email);
   await screen.getByRole('button', { name: 'Sign up' }).click();
 

@@ -359,22 +359,19 @@ describe('DesktopSurface: screens', () => {
     expect(await surface.screens(operation())).toEqual([]);
   });
 
-  it('auto-launches the app once per handle, and never after the handle launched or closed it', async () => {
+  it('launches the app once per handle, and again after the handle closed it', async () => {
     const { scenario } = scriptedApp([MAIN]);
     const fake = fakeDriver(scenario);
     const surface = new DesktopSurface(resolveOptions({ settle: false }), 'macos', () => fake);
     surfaces.push(surface);
     await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.form' } }, env: {}, headed: false, signal, onEvent: () => undefined });
     surface.open({});
-    await surface.autoLaunch(operation());
-    await surface.autoLaunch(operation());
+    await surface.launch(operation());
+    await surface.launch(operation());
     expect(fake.of('launch')).toHaveLength(1);
-    await surface.close(signal, 2_000);
-
-    surface.open({});
     await surface.closeApp(signal, 2_000);
-    await surface.autoLaunch(operation());
-    expect(fake.of('launch')).toHaveLength(1);
+    await surface.launch(operation());
+    expect(fake.of('launch')).toHaveLength(2);
     await surface.close(signal, 2_000);
   });
 

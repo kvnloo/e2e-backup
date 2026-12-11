@@ -4,7 +4,7 @@ import path from 'node:path';
 import type { EngineAppDeclaration, EngineSessionHandle, EngineValidateOptions, EngineWorker, Screen } from '@e2e-dev/core/engine';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { electron } from '../../src/engine.ts';
-import type { ElectronExtension } from '../../src/fixtures.ts';
+import type { ElectronApp, ElectronExtension } from '../../src/fixtures.ts';
 import { checkCwd, checkLaunchArguments, checkLaunchOptions, ownedArgument, resolveOptions } from '../../src/options.ts';
 import { testSteps } from './helpers/steps.ts';
 
@@ -24,7 +24,7 @@ describe('electron()', () => {
 
   /** The user-data directory a handle's app runs on, read through what it adds to `context`. */
   function dataDirectory(handle: EngineSessionHandle<ElectronExtension>): string {
-    return handle.extend!(testSteps(1_000), {} as Screen).context!.userDataDir;
+    return (handle.extend!(testSteps(1_000), {} as Screen).app as ElectronApp).userDataDir;
   }
 
   it('declares only the static engine, its operations on the handles it opens', () => {
@@ -41,8 +41,8 @@ describe('electron()', () => {
     expect(Object.keys(handle).toSorted()).toEqual([
       'actions',
       'artifacts',
-      'autoLaunch',
       'back',
+      'closeApp',
       'dispose',
       'extend',
       'flush',
@@ -128,14 +128,15 @@ describe('electron()', () => {
     expect(existsSync(directory)).toBe(false);
   });
 
-  it('adds the app members to context flat, its versions to metadata, and keeps electron as the deprecated alias', async () => {
+  it('adds the app members to app, dialogs and downloads to context, its versions to metadata, and keeps electron as the deprecated alias', async () => {
     const worker = await startWorker();
     const handle = await worker.open({ signal });
     const extension = handle.extend!(testSteps(1_000), {} as Screen);
-    expect(typeof extension.context?.evaluate).toBe('function');
-    expect(typeof extension.restart).toBe('function');
-    // The deprecated alias keeps the window members, locator, input, and launch; context leaves them out.
-    for (const aliasOnly of ['launch', 'keyboard', 'mouse']) {
+    expect(Object.keys(extension.app ?? {}).toSorted()).toEqual(['evaluate', 'menu', 'userDataDir']);
+    expect(Object.keys(extension.context ?? {}).toSorted()).toEqual(['onDialog', 'waitForDownload']);
+    expect(typeof extension.appOpen).toBe('function');
+    // The deprecated alias keeps the window members, locator, input, launch, and the app's members; context leaves them out.
+    for (const aliasOnly of ['launch', 'keyboard', 'mouse', 'evaluate', 'menu', 'userDataDir', 'waitForURL']) {
       expect(extension.aliases?.electron).toHaveProperty(aliasOnly);
       expect(extension.context).not.toHaveProperty(aliasOnly);
     }
@@ -222,7 +223,7 @@ describe('checkLaunchOptions', () => {
     refused({ headless: true }, /headless/);
     refused({ args: ['--flag'] }, /args/);
     refused({ launchArguments: '--flag' }, /launchArguments \}\) must be a list of strings/);
-    refused({ launchArguments: ['--user-data-dir=/tmp/x'] }, /context\.restart\(\{ launchArguments \}\) must not set --user-data-dir/);
+    refused({ launchArguments: ['--user-data-dir=/tmp/x'] }, /app\.open\(\{ launchArguments \}\) must not set --user-data-dir/);
     refused({ launchArguments: ['--inspect=9229'] }, /--inspect/);
     refused({ env: { A: 1 } }, /string value/);
     refused({ env: { node_options: '--inspect' } }, /node_options: the engine starts the app with its own Node\.js switches/);

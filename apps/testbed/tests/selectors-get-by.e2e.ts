@@ -134,12 +134,12 @@ test.describe('selectors get by', { platforms: ['web'], tags: ['playwright'] }, 
     await expect(screen.locator('div').getByPlaceholder('hello', { exact: false })).toHaveCount(2);
   });
 
-  test('getBy escaping', async ({ screen, context }) => {
+  test('getBy escaping', async ({ screen }) => {
     const setAttributes = "(value) => { const input = document.querySelector('input'); for (const name of ['placeholder', 'title', 'alt']) input.setAttribute(name, value); }";
 
     await screen.navigate(content(`<label id=label for=control>Hello my
 wo"rld</label><input id=control />`));
-    await context.evaluate(setAttributes, 'hello my\nwo"rld');
+    await screen.evaluate(setAttributes, 'hello my\nwo"rld');
     await expect.soft(screen.getByText('hello my\nwo"rld', { exact: false })).toHaveAttribute('id', 'label');
     await expect.soft(screen.getByText('hello       my     wo"rld', { exact: false })).toHaveAttribute('id', 'label');
     await expect.soft(screen.getByLabel('hello my\nwo"rld', { exact: false })).toHaveAttribute('id', 'control');
@@ -147,14 +147,14 @@ wo"rld</label><input id=control />`));
 
     await screen.navigate(content(`<label id=label for=control>Hello my
 world</label><input id=control />`));
-    await context.evaluate(setAttributes, 'hello my\nworld');
+    await screen.evaluate(setAttributes, 'hello my\nworld');
     await expect.soft(screen.getByText('hello my\nworld', { exact: false })).toHaveAttribute('id', 'label');
     await expect.soft(screen.getByText('hello        my    world', { exact: false })).toHaveAttribute('id', 'label');
     await expect.soft(screen.getByLabel('hello my\nworld', { exact: false })).toHaveAttribute('id', 'control');
     await expect.soft(screen.getByPlaceholder('hello my\nworld', { exact: false })).toHaveAttribute('id', 'control');
 
     await screen.navigate(content(`<label for=target>foo &gt;&gt; bar</label><input id=target>`));
-    await context.evaluate(setAttributes, 'foo >> bar');
+    await screen.evaluate(setAttributes, 'foo >> bar');
     expect.soft(await screen.getByText('foo >> bar', { exact: false }).textContent()).toBe('foo >> bar');
     await expect.soft(screen.locator('label')).toHaveText('foo >> bar');
     await expect.soft(screen.getByText('foo >> bar', { exact: false })).toHaveText('foo >> bar');

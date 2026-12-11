@@ -12,16 +12,21 @@ import { createAgentDeviceClient } from 'agent-device';
 import { ConfigurationError, defineEngine, obj, type EngineExtension, type EngineHandle } from '@e2e-dev/core/engine';
 import { mobileApp, validateApp } from './app.ts';
 import type { MobileWorkerData } from './bindings.ts';
-import type { Device, DeviceScreenMember, MobileMetadata } from './device.ts';
-import type { MobileScreenMembers } from './fixtures.ts';
+import type { Device, DeviceAppMember, DeviceScreenMember, MobileMetadata } from './device.ts';
+import type { MobileApp, MobileScreenMembers } from './fixtures.ts';
 import { mobileDoctor } from './doctor.ts';
 import type { ClientFactory, MobileOptions, MobilePlatform } from './options.ts';
 import { DevicePool } from './pool.ts';
 import { surfaceSettings } from './surface.ts';
 import { startWorker, type MobileRuntime } from './worker.ts';
 
-/** What a `mobile()` target adds to a test's `context`, flat: deterministic device management on the context's device. Its locator and keyboard are on `screen`. */
-export type MobileContextMembers = Omit<Device, DeviceScreenMember>;
+/**
+ * What a `mobile()` target adds to a test's `context`, flat: deterministic
+ * device management on the context's device. Its locator, keyboard,
+ * `navigate`, and `back` are on `screen`; opening, closing, and installing
+ * the app are on `app`.
+ */
+export type MobileContextMembers = Omit<Device, DeviceScreenMember | DeviceAppMember>;
 
 /** What a mobile handle's `extend` returns, as the `mobile()` engine's type carries it. */
 export type MobileExtension = EngineExtension<
@@ -31,7 +36,9 @@ export type MobileExtension = EngineExtension<
     /** @deprecated Use `context.<method>()` instead, such as `context.setLocale()`. */
     readonly device: Device;
   },
-  MobileScreenMembers
+  MobileScreenMembers,
+  false,
+  MobileApp
 >;
 
 /**

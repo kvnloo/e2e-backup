@@ -132,8 +132,8 @@ in scope; there is no `page`.
   JavaScript, and `return` the answer.
 - A flow of several steps you already know: write them as one call, with
   the `expect` that checks the outcome at the end.
-- Something `screen` does not reach: call the engine's member, such as
-  `await context.evaluate(() => document.title)`.
+- Something the queries do not reach: call the engine's member, such as
+  `await screen.evaluate(() => document.title)` or `await context.cookies()`.
 
 ```js
 const rows = screen.getByRole('listitem');
@@ -157,7 +157,8 @@ screen looks: `run_code` reads the accessibility tree, not pixels.
    before `open_session`, create `tests/<feature>.e2e.ts` (its "Structure"
    section) with its imports, the feature's `describe(...)`, a `test(...)`
    titled with the one behavior it verifies, and the call that opens the
-   screen it covers, such as `screen.navigate('/settings/members')`. A setup test
+   screen it covers, such as `screen.navigate('/settings/members')` on the
+   web or `app.open()` on a device or desktop app. A setup test
    (`test.setup`) goes top-level instead, outside any `describe`.
    Then `open_session` and go to that screen: on the web,
    `call {tool: "navigate", args: {url: "<the path screen.navigate names>"}}`; on

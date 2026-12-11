@@ -80,8 +80,9 @@ appId: com.example.app
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('asks for the email', async ({ agent, screen, context }) => {
+test('asks for the email', async ({ app, agent, screen, context }) => {
   await context.storage.clear();
+  await app.open();
   await agent.act('get started with the email {email}', { params: { email: 'ada@example.test' } });
   await expect(screen.getByText('Check your inbox')).toBeVisible();
   await screen.scrollUntilVisible(screen.getByTestId('resend'));
@@ -107,8 +108,9 @@ The device calls on `context` run only on a device, so a test that uses them dec
 | `launchApp: { arguments }` | `app.launchArguments` on the target, with the same keys, or a list of strings for an iOS app that reads `ProcessInfo.processInfo.arguments` (an object is spelled for `UserDefaults`: `NO` for `false`, quotes around `a b` or `-1`); `context.openApp(app, { relaunch: true, launchArguments })` for one launch |
 | `launchApp: { permissions }`, `setPermissions` | `app.permissions` on the target, or `context.openApp(app, { relaunch: true, permissions })` for one launch; `grant`, `deny`, `reset` for `allow`, `deny`, `unset`. `context.setPermission(name, state)` before the app launches |
 | `permissions: { all: allow }` | `app.permissions: 'all'` |
-| `stopApp`, `killApp` | `context.closeApp()`, a force stop; `context.restart()` to stop the app and launch it again |
-| `clearKeychain`, `openLink`, `setLocation`, `setAirplaneMode`, `setOrientation`, `setClipboard` | the same on `context`, such as `context.openLink(url)`. `clearKeychain` is iOS simulator only, `setAirplaneMode(true)` Android 11 or newer. For `travel`, loop `context.setLocation` |
+| `stopApp`, `killApp` | `app.close()`, a force stop; `app.open({ restart: true })` to stop the app and launch it again |
+| `openLink` | `screen.navigate(url)` |
+| `clearKeychain`, `setLocation`, `setAirplaneMode`, `setOrientation`, `setClipboard` | the same on `context`, such as `context.setLocation(...)`. `clearKeychain` is iOS simulator only, `setAirplaneMode(true)` Android 11 or newer. For `travel`, loop `context.setLocation` |
 | `back`, `pressKey: Home`, `hideKeyboard`, `setDarkMode` | `screen.back()`, `context.home()`, `screen.keyboard.dismiss()`, `context.setAppearance('dark')` |
 | `pressKey: lock` | [`context.lock()`](/reference/mobile#lock) on Android 11 or newer or an iOS simulator; [`context.unlock()`](/reference/mobile#unlock) to come back |
 | `pressKey: Remote Dpad Up`, `Down`, `Left`, `Right`, `Remote Dpad Center` | `context.pressRemote('up')`, `'down'`, `'left'`, `'right'`, `'select'` |
@@ -142,7 +144,7 @@ The device calls on `context` run only on a device, so a test that uses them dec
 | `assertVisible: { enabled, checked, selected, focused }` | `.toBeVisible()`, then `.toBeEnabled()`, `.toBeChecked()`, `.toBeSelected()`, or `.toBeFocused()` |
 | `assertTrue: ${...}` | `expect(value).toBe(true)`, or `expect.poll` for a value that is still changing |
 | `assertScreenshot: { path, thresholdPercentage }` | `await expect(screen).toHaveScreenshot(name, { maxDiffPixelRatio })`, see [Visual comparison](/visual-testing) |
-| `takeScreenshot`, `takeScreenshot: { cropOn }`, `startRecording`, `stopRecording` | `screen.screenshot('label')`, `locator.screenshot('label')`, [`screen.startRecording()`, `screen.stopRecording()`](/reference/app#startrecording) |
+| `takeScreenshot`, `takeScreenshot: { cropOn }`, `startRecording`, `stopRecording` | `screen.screenshot('label')`, `locator.screenshot('label')`, [`screen.startRecording()`, `screen.stopRecording()`](/reference/screen#screen-startrecording) |
 | `assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI` | `agent.assert('...', { vision: true })`, `agent.extract('...', { schema })` |
 | `label` on a command | [`test.step('label', fn)`](/reference/test#test-step) around the call; reports show the label with the call under it |
 | `runFlow: file.yaml`, `onFlowStart`, `onFlowComplete` | a function or a `test.extend` fixture; `beforeEach`, `afterEach` |

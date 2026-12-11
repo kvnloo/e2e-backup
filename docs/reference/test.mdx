@@ -76,9 +76,9 @@ Registers one test, with or without [options](#options).
 import { describe, test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('app opens', async ({ screen, context }) => {
+test('app opens', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(context).toHaveURL('/');
+  await expect(screen).toHaveURL('/');
 });
 
 test('checks out', { tags: ['billing'], retries: 2, timeout: 60_000 }, async ({ screen }) => {
@@ -384,7 +384,8 @@ Runs a function as one step with a name of your own. Reports show the name,
 with the calls the function makes nested under it.
 
 ```ts
-test('buys a ticket', async ({ screen }) => {
+test('buys a ticket', async ({ app, screen }) => {
+  await app.open();
   await test.step('Log in as test user', async () => {
     await screen.getByLabel('Email').fill('ada@example.com');
     await screen.getByRole('button', 'Log in').tap();
@@ -892,7 +893,8 @@ test('checkout', { trace: 'retain-on-failure' }, async ({ agent }) => {});
 Which of the test's attempts record a video, in place of the run's.
 
 ```ts
-test('checkout', { video: 'on' }, async ({ agent }) => {
+test('checkout', { video: 'on' }, async ({ app, agent }) => {
+  await app.open();
   await agent.act('Buy the first product in the catalog');
 });
 ```
@@ -1016,25 +1018,25 @@ A static array of unique names. Each name matches
 ### Fixtures
 
 Built-in fixtures are the eight fixtures a `test` has without `test.extend`,
-on every engine. What an engine adds goes on `context` and `screen`, flat:
-`context.cookies()` on web and bidi, `context.setLocale()` on mobile,
-`context.closeApp()` on the desktop, and `context.evaluate()` on Electron.
+on every engine. What an engine adds goes on `context`, `screen`, and
+`app`, flat: `context.cookies()` on web and bidi, `context.setLocale()` on
+mobile, `screen.evaluate()` on web, and `app.evaluate()` on Electron.
 
 | Built-in fixture | Type | Scope |
 | --- | --- | --- |
 | [`agent`](/reference/agent) | `Agent` | test |
 | [`screen`](/reference/screen) | `Screen` | test |
-| [`app`](/reference/app) (deprecated) | `App` | test |
+| [`app`](/reference/app) | `App` | test |
 | [`context`](/reference/context) | `Context` | test |
 | `platform` | `string` | worker |
 | [`request`](/reference/request) | `APIRequest` | test |
 | [`services`](#services) | `Record<string, unknown>` | worker |
 | [`session`](#test-setup) | `SetupSession` | test |
 
-The `app` fixture is a deprecated alias whose members forward to `screen` and
-`context`: `app.open(url)` is [`screen.navigate(url)`](/reference/screen),
-`app.clearState()` is `context.storage.clear()`, and `app.baseUrl` is
-`context.baseUrl`. See [`app`](/reference/app). Deprecated from `e2e` 0.27.0.
+`app` opens and closes the app: a test calls `app.open()`, or
+`screen.navigate()`, before its first screen read or action. Its 0.26
+members, such as `app.open(url)` and `app.clearState()`, still work,
+deprecated: see [`app`](/reference/app#deprecated-members).
 
 From `e2e` 0.27.0, what the `browser`, `device`, `desktop`, and `electron`
 fixtures did is on `context`, and `screen` is a test fixture on
@@ -1070,10 +1072,10 @@ destructuring their first parameter: `async ({ screen, context }) => {}`. A
 | `COLLECTION_ERROR` | A test body, a hook, or a fixture function takes the whole object (`async (fixtures) => {}`), a rest property (`{ screen, ...rest }`), or a computed property, or is a bound function (`fn.bind()`), whose parameters cannot be read. |
 
 <Note>
-Built-in fixtures are lazy. From `e2e` 0.27.0 the engine starts, and the app
-launches, only before the first call that reads or acts on a screen, so a
-test that only calls [`request`](/reference/request) never launches the app,
-and a test needs no `screen.navigate()` before its first query. [Your own
+From `e2e` 0.27.0 nothing opens the app on its own: a test calls
+[`app.open()`](/reference/app#open) or `screen.navigate()` first, and a
+screen read or action before that fails with `APP_NOT_OPEN`. A test that
+only calls [`request`](/reference/request) never opens the app. [Your own
 fixtures](#your-own-fixtures) are set up before the first `beforeEach`.
 </Note>
 
@@ -1135,6 +1137,7 @@ export const test = base.extend<{ workspace: Workspace }>({
 });
 
 test('renames the workspace', async ({ workspace, screen }) => {
+  await screen.navigate('/settings');
   await screen.getByLabel('Name').fill(`${workspace.name} (renamed)`);
 });
 ```
@@ -1314,7 +1317,7 @@ export const test = base.extend({
 - Tests, hooks, and other fixtures that name the fixture get the value passed
   to `use`. What the runner does with a built-in fixture does not change.
 - An override of `screen` or `agent` is also what the test's own
-  [`context`](/reference/context#screen-agent) holds, and code that names
+  [`context`](/reference/context#app-screen-agent) holds, and code that names
   `context` sets it up. When one of these overrides names `context` itself,
   that context holds only the overrides it names itself, and the built-in
   fixture for the rest. A fixture that names `context` gets no override that
@@ -1459,8 +1462,7 @@ export interface SetupOptions extends Omit<TestOptions, 'session' | 'sessions' |
 ```ts
 export interface TestFixtures {
   readonly agent: Agent;
-  /** @deprecated Use `screen` and `context`. */
-  readonly app: App;
+  readonly app: TestApp;
   readonly screen: Screen;
   readonly context: Context;
   readonly platform: string;
@@ -1485,7 +1487,7 @@ export type SuiteFixtures = WorkerFixtures;
 | Field | Description |
 | --- | --- |
 | `agent` | Agent steps. Acquiring the built-in agent without a configured model is `MODEL_UNAVAILABLE`. |
-| `app` | Deprecated: use `screen` and `context`. See [Fixtures](#fixtures). |
+| `app` | The app under test: `open()` and `close()`. See [`app`](/reference/app). |
 | `screen` | Semantic queries and the actions on their matches, on the first screen of the test's context for the whole test. |
 | `context` | The test's own [context](/reference/context): its `screen`, `agent`, and storage, and on an engine with tabs or windows, its other screens. |
 | `platform` | The target's platform label: `web`, `ios`, `android`, or an engine's own string. |

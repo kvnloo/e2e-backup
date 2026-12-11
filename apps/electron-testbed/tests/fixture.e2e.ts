@@ -14,24 +14,25 @@ function failure(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(() => undefined, (error: unknown) => error);
 }
 
-test.describe('electron.launch', () => {
-  test('launches the app once for the first calls that read it, made together', async ({ screen, context }) => {
+test.describe('app.open', () => {
+  test('launches the app once, for the calls that read it after, made together', async ({ screen, context }) => {
+    await context.app.open();
     const [title, mainPid, url] = await Promise.all([
       screen.evaluate(() => (globalThis as unknown as PageGlobals).document.title),
-      context.evaluate(() => process.pid),
+      context.app.evaluate(() => process.pid),
       screen.url(),
     ]);
     expect(title).toBe('Sign In');
     expect(url).toMatch(/index\.html$/);
-    expect(await context.evaluate(() => process.pid)).toBe(mainPid);
+    expect(await context.app.evaluate(() => process.pid)).toBe(mainPid);
     expect(await context.screens()).toHaveLength(1);
   });
 
   test('gives the test its data directory before the app runs, and launches on what it put there', async ({ context }) => {
-    expect(existsSync(context.userDataDir)).toBe(true);
-    writeFileSync(path.join(context.userDataDir, 'seeded'), 'by the test');
-    // The first call that reads the app launches it, on what the test put there.
-    const read = await context.evaluate(({ app }) => {
+    expect(existsSync(context.app.userDataDir)).toBe(true);
+    writeFileSync(path.join(context.app.userDataDir, 'seeded'), 'by the test');
+    await context.app.open();
+    const read = await context.app.evaluate(({ app }) => {
       const fs = process.getBuiltinModule('node:fs');
       const file = process.getBuiltinModule('node:path').join(app.getPath('userData'), 'seeded');
       return fs.readFileSync(file, 'utf8');
@@ -41,37 +42,39 @@ test.describe('electron.launch', () => {
 
   test('adds arguments and variables of the test\'s own, and keeps them through a restart', async ({ screen, context }) => {
     const launched = (): Promise<{ readonly args: readonly string[]; readonly mode: string | undefined }> =>
-      context.evaluate(() => ({ args: process.argv.filter((argument) => argument.startsWith('--greeting=') || argument === '--per-test'), mode: process.env['TESTBED_MODE'] }));
-    await context.restart({ launchArguments: ['--per-test'], env: { TESTBED_MODE: 'per-test' } });
+      context.app.evaluate(() => ({ args: process.argv.filter((argument) => argument.startsWith('--greeting=') || argument === '--per-test'), mode: process.env['TESTBED_MODE'] }));
+    await context.app.open({ launchArguments: ['--per-test'], env: { TESTBED_MODE: 'per-test' } });
     await expect(screen.getByRole('heading', 'Hello from e2e')).toBeVisible();
     // After the target's own arguments, and over the engine's `env`, which is still there.
     expect(await launched()).toEqual({ args: ['--greeting=Hello from e2e', '--per-test'], mode: 'per-test' });
-    expect(await context.evaluate(() => process.env['E2E_ELECTRON_HIDDEN'])).toBeDefined();
-    await context.restart();
+    expect(await context.app.evaluate(() => process.env['E2E_ELECTRON_HIDDEN'])).toBeDefined();
+    await context.app.close();
+    await context.app.open();
     expect(await launched()).toEqual({ args: ['--greeting=Hello from e2e', '--per-test'], mode: 'per-test' });
   });
 
   test('starts the app\'s process in the directory the test names', async ({ context }) => {
-    await context.restart({ cwd: 'app' });
-    expect(await context.evaluate(() => process.cwd())).toMatch(/electron-testbed[\\/]app$/);
+    await context.app.open({ cwd: 'app' });
+    expect(await context.app.evaluate(() => process.cwd())).toMatch(/electron-testbed[\\/]app$/);
   });
 
   test('starts the next test without them', async ({ screen, context }) => {
+    await context.app.open();
     await expect(screen.getByRole('heading', 'Hello from e2e')).toBeVisible();
-    expect(await context.evaluate(() => process.env['TESTBED_MODE'] ?? null)).toBeNull();
+    expect(await context.app.evaluate(() => process.env['TESTBED_MODE'] ?? null)).toBeNull();
   });
 
   test('refuses an argument the engine owns, a variable it never sets, and an option it does not know', async ({ context }) => {
-    expect(await failure(context.restart({ launchArguments: ['--user-data-dir=/tmp/elsewhere'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('context.restart({ launchArguments })') });
-    expect(await failure(context.restart({ launchArguments: ['-user-data-dir=/tmp/elsewhere'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--user-data-dir') });
-    expect(await failure(context.restart({ launchArguments: ['--inspect-port=9229'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--inspect-port') });
-    expect(await failure(context.restart({ launchArguments: ['--inspect-brk-node'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--inspect-brk-node') });
-    expect(await failure(context.restart({ env: { TOKEN: credentials.user('ada').password as never } }))).toMatchObject({ code: 'POLICY_DENIED' });
-    expect(await failure(context.restart({ env: { NODE_OPTIONS: '--inspect' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await failure(context.restart({ env: { 'NODE_OPTIONS=--inspect': '1' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await failure(context.restart({ env: { '': '1' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await failure(context.restart({ cwd: 'no-such-directory' }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('not a directory') });
-    expect(await failure(context.restart({ headless: true } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.app.open({ launchArguments: ['--user-data-dir=/tmp/elsewhere'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('context.app.open({ launchArguments })') });
+    expect(await failure(context.app.open({ launchArguments: ['-user-data-dir=/tmp/elsewhere'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--user-data-dir') });
+    expect(await failure(context.app.open({ launchArguments: ['--inspect-port=9229'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--inspect-port') });
+    expect(await failure(context.app.open({ launchArguments: ['--inspect-brk-node'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--inspect-brk-node') });
+    expect(await failure(context.app.open({ env: { TOKEN: credentials.user('ada').password as never } }))).toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await failure(context.app.open({ env: { NODE_OPTIONS: '--inspect' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.app.open({ env: { 'NODE_OPTIONS=--inspect': '1' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.app.open({ env: { '': '1' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.app.open({ cwd: 'no-such-directory' }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('not a directory') });
+    expect(await failure(context.app.open({ headless: true } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 });
 
@@ -89,7 +92,7 @@ test.describe('the app not running', () => {
 
 test.describe('electron.keyboard and a window\'s page', () => {
   test.beforeEach(async ({ context }) => {
-    await context.restart();
+    await context.app.open();
   });
 
   test('types and presses into whatever holds focus, with a held modifier', async ({ screen }) => {
@@ -263,10 +266,10 @@ test.describe('electron.keyboard and a window\'s page', () => {
 
 test.describe('expect(context) and the fixture\'s waits', () => {
   test.beforeEach(async ({ context }) => {
-    await context.restart();
+    await context.app.open();
   });
 
-  test('waits for the active window\'s URL and title, and says what it saw when they never come', async ({ context, electron }) => {
+  test('waits for the active window\'s URL and title, and says what it saw when they never come', async ({ context, electron, screen }) => {
     const here = await electron.activeWindow().url();
     const controls = here.replace(/index\.html$/, 'controls.html');
     await expect(context).toHaveURL(/app\/index\.html$/);
@@ -285,27 +288,27 @@ test.describe('expect(context) and the fixture\'s waits', () => {
     // The title stays, so its negation fails at the deadline rather than on a read the deadline cut short.
     expect(await failure(expect(context).not.toHaveTitle('Sign In', { timeout: 300 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('observed: title "Sign In"') });
     // The wait goes on through the page load, to the absolute URL it names.
-    const opened = context.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
-    await context.waitForURL(controls);
+    const opened = context.app.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
+    await screen.waitForURL(controls);
     await opened;
     await expect(context).toHaveTitle(/^Contr/);
     expect(await failure(expect(context).toHaveTitle('Sign In', { timeout: 300 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('observed: title "Controls"') });
-    expect(await failure(context.waitForURL(here, { timeout: 300 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('controls.html') });
+    expect(await failure(screen.waitForURL(here, { timeout: 300 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('controls.html') });
   });
 
-  test('refuses a URL with nothing to resolve against, and an option it does not take', async ({ context }) => {
+  test('refuses a URL with nothing to resolve against, and an option it does not take', async ({ context, screen }) => {
     // An Electron app has no base URL, and the window's own moves with the wait.
     for (const relative of ['index.html', 'sub/page.html', '/index.html', '']) {
       expect(await failure(expect(context).toHaveURL(relative))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('absolute URL') });
-      expect(await failure(context.waitForURL(relative))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+      expect(await failure(screen.waitForURL(relative))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
     expect(await failure(expect(context).toHaveURL(/x/, { ignoreCase: 'yes' } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await failure(context.waitForURL(/x/, { ignoreCase: true } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(screen.waitForURL(/x/, { ignoreCase: true } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await failure(expect(context).toHaveTitle('x', { ignoreCase: true } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
   test('reads the OS window\'s title for a document with none', async ({ context, electron }) => {
-    await context.evaluate(({ BrowserWindow }) => {
+    await context.app.evaluate(({ BrowserWindow }) => {
       const untitled = new BrowserWindow({ show: false, title: 'Inspector' });
       untitled.on('page-title-updated', (event) => event.preventDefault());
       void untitled.loadURL('data:text/html,<h1>No title</h1>');
@@ -315,7 +318,7 @@ test.describe('expect(context) and the fixture\'s waits', () => {
   });
 
   test('waits for the OS window\'s title when the main process answers late', async ({ context, electron }) => {
-    await context.evaluate(({ BrowserWindow }) => {
+    await context.app.evaluate(({ BrowserWindow }) => {
       const untitled = new BrowserWindow({ show: false, title: 'Inspector' });
       untitled.on('page-title-updated', (event) => event.preventDefault());
       const getTitle = untitled.getTitle.bind(untitled);
@@ -334,13 +337,13 @@ test.describe('expect(context) and the fixture\'s waits', () => {
       void untitled.loadURL('data:text/html,<h1>No title</h1>');
     });
     await (await electron.window({ title: 'Inspector' })).activate();
-    await context.evaluate(() => (globalThis as unknown as { slowTitleOnce: () => void }).slowTitleOnce());
+    await context.app.evaluate(() => (globalThis as unknown as { slowTitleOnce: () => void }).slowTitleOnce());
     // The main process answers after a second and a half: until then the window has no title to compare, not an empty one.
     expect(await failure(expect(context).not.toHaveTitle('Inspector', { timeout: 3000 }))).toMatchObject({ code: 'ASSERTION_FAILED', message: expect.stringContaining('observed: title "Inspector"') });
   });
 
   test('reads the title of the window that is active when the read answers', async ({ context, electron }) => {
-    await context.evaluate(({ BrowserWindow }) => {
+    await context.app.evaluate(({ BrowserWindow }) => {
       void new BrowserWindow({ show: false, title: 'Secondary' }).loadURL('data:text/html,<title>Secondary</title>');
     });
     const secondary = await electron.window({ title: 'Secondary' });
@@ -361,7 +364,7 @@ test.describe('expect(context) and the fixture\'s waits', () => {
   });
 
   test('reads the window that became active without waiting for the read of the one before', async ({ context, electron }) => {
-    await context.evaluate(({ BrowserWindow }) => {
+    await context.app.evaluate(({ BrowserWindow }) => {
       void new BrowserWindow({ show: false, title: 'Secondary' }).loadURL('data:text/html,<title>Secondary</title>');
     });
     const secondary = await electron.window({ title: 'Secondary' });
@@ -388,9 +391,10 @@ test.describe('expect(context) and the fixture\'s waits', () => {
     await expect(context).toHaveURL(/index\.html$/);
   });
 
-  test('waits through the window closing while the app opens another', async ({ context }) => {
-    const waiting = context.waitForURL(/controls\.html$/, { timeout: 5000 });
-    await context.evaluate(({ app, BrowserWindow }) => {
+  test('waits through the window closing while the app opens another', async ({ context, electron }) => {
+    // The deprecated fixture's wait follows the active window: screen.waitForURL waits on one window, which closes here.
+    const waiting = electron.waitForURL(/controls\.html$/, { timeout: 5000 });
+    await context.app.evaluate(({ app, BrowserWindow }) => {
       app.removeAllListeners('window-all-closed');
       BrowserWindow.getAllWindows()[0]?.close();
       setTimeout(() => {
@@ -414,7 +418,7 @@ test.describe('expect(context) and the fixture\'s waits', () => {
   test('says a crashed window\'s title and classes cannot be read, and reads the title again once the app reloads it', async ({ context, screen }) => {
     const started = Date.now();
     const waiting = failure(expect(context).not.toHaveTitle('Sign In', { timeout: 20_000 }));
-    await context.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer());
+    await context.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.forcefullyCrashRenderer());
     // The crash ends the wait that was running, and one that starts after it, each after a moment for a reload.
     expect(await waiting).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('renderer crashed') });
     expect(await failure(expect(context).toHaveTitle('Sign In', { timeout: 20_000 }))).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('renderer crashed') });
@@ -422,7 +426,7 @@ test.describe('expect(context) and the fixture\'s waits', () => {
     // A class read goes through the same wait, and ends the same way.
     expect(await failure(expect(context).toHaveClass(screen.locator('body'), 'x', { timeout: 20_000 }))).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('renderer crashed') });
     // Reloaded, as the error says to: the wait goes on to the page that loads.
-    await context.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.reload());
+    await context.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.webContents.reload());
     await expect(context).toHaveTitle('Sign In', { timeout: 5000 });
   });
 
@@ -446,16 +450,16 @@ test.describe('expect(context) and the fixture\'s waits', () => {
     expect(String(await failure(expect(context).toHaveTitle('Sign In')))).toContain('unhandled confirm dialog: During title read?');
   });
 
-  test('ends a wait at once when the app quits under it', async ({ context }) => {
+  test('ends a wait at once when the app quits under it', async ({ context, screen }) => {
     const started = Date.now();
-    const waiting = failure(context.waitForURL(/never\.html$/, { timeout: 20_000 }));
-    await failure(context.evaluate(({ app }) => app.quit()));
+    const waiting = failure(screen.waitForURL(/never\.html$/, { timeout: 20_000 }));
+    await failure(context.app.evaluate(({ app }) => app.quit()));
     expect(await waiting).toMatchObject({ code: 'APP_NOT_OPEN' });
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
   test('waits for an element\'s class', async ({ screen, context, electron }) => {
-    await context.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
+    await context.app.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
     await expect(screen.getByRole('heading', 'Controls')).toBeVisible();
     const scan = screen.getByTestId('glyph-button');
     await expect(context).toHaveClass(screen.locator('i.glyph'), 'glyph');

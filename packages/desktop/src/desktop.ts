@@ -1,10 +1,10 @@
 /**
- * The desktop members on `context`: what a test asks of the desktop itself rather than of
- * a control on screen. Each call is recorded as a `context.<method>` step
- * bounded by the action timeout.
+ * The deprecated `desktop` fixture, what a test asked of the desktop itself
+ * rather than of a control on screen, and `app.open()`. Each call is
+ * recorded as a step bounded by the action timeout.
  */
 
-import { ConfigurationError, Deadline, EngineError, isSecret, keyLabel, pollCondition, TestError, type EngineCall, type EngineStepFactory, type RevocableHandle } from '@e2e-dev/core/engine';
+import { ConfigurationError, Deadline, EngineError, isSecret, keyLabel, pollCondition, rejectUnknownOptions, TestError, type AppOpenOptions, type EngineCall, type EngineStepFactory, type RevocableHandle } from '@e2e-dev/core/engine';
 import type { DesktopPlatform } from './options.ts';
 import type { DesktopSurface, OpenWindow } from './surface.ts';
 
@@ -87,17 +87,10 @@ export interface Desktop {
    * An app that the app opened through LaunchServices (`NSWorkspace`, `open`) keeps running, and so does a process it
    * started as another user (`sudo`).
    * `app.open()` launches it again.
+   * @deprecated Use `app.close()`.
    */
   closeApp(): Promise<void>;
 }
-
-/**
- * What a desktop target adds to `context`, flat: every `Desktop` member but
- * `platform`, which is `context.platform`, the window calls
- * `context.screens()` and `context.waitForScreen()` replace, and the
- * keyboard, which is `screen.keyboard`.
- */
-export type DesktopMembers = Omit<Desktop, 'platform' | 'windows' | 'window' | 'waitForWindow' | 'keyboard'>;
 
 /** What `context.metadata` reads on a desktop target. */
 export interface DesktopMetadata {
@@ -106,20 +99,41 @@ export interface DesktopMetadata {
 }
 
 /**
- * What a desktop handle adds over a context: its flat members, its
- * metadata, and the deprecated `desktop` fixture, each call recorded as a
+ * What a desktop handle adds over a context: `app.open()`, its metadata,
+ * and the deprecated `desktop` fixture, each call recorded as a
  * step through `step`. Each call reads the handle's surface through `held`,
  * so one made after the context closed fails with `INVALID_STATE`.
  */
-export function createDesktop(held: Pick<RevocableHandle<DesktopSurface>, 'value'>, step: EngineStepFactory): { readonly members: DesktopMembers; readonly metadata: DesktopMetadata; readonly desktop: Desktop } {
-  const all = createMembers(held, step);
+export function createDesktop(
+  held: Pick<RevocableHandle<DesktopSurface>, 'value'>,
+  step: EngineStepFactory,
+): { readonly appOpen: (options?: unknown) => Promise<void>; readonly metadata: DesktopMetadata; readonly desktop: Desktop } {
   const metadata: DesktopMetadata = {
     get driverVersion() {
       return held.value.driverVersion;
     },
   };
-  const { windows: _windows, window: _window, waitForWindow: _waitForWindow, keyboard: _keyboard, ...members } = all;
-  return { members, metadata, desktop: { platform: held.value.platform, ...all } };
+  const appOpen = step(
+    { name: 'app.open', label: (options?: unknown) => (restarts(options) ? '{ restart: true }' : ''), opens: true, timeout: (options?: unknown) => timeoutOf(options) ?? 'lifecycle' },
+    async (call, options?: unknown) => {
+      if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', 'app.open() takes { restart, timeout }');
+      rejectUnknownOptions('app.open', options, ['restart', 'timeout']);
+      const { restart } = (options ?? {}) as AppOpenOptions;
+      if (restart !== undefined && typeof restart !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'app.open() option restart must be a boolean');
+      await (restart === true ? held.value.restart(call) : held.value.launch(call));
+    },
+  );
+  return { appOpen, metadata, desktop: { platform: held.value.platform, ...createMembers(held, step) } };
+}
+
+/** Whether `app.open()` was asked to relaunch a running app: its step label. */
+function restarts(options: unknown): boolean {
+  return typeof options === 'object' && options !== null && (options as { readonly restart?: unknown }).restart === true;
+}
+
+/** A call's own `timeout`, read off options of any shape: the step checks it as a budget. */
+function timeoutOf(options: unknown): number | undefined {
+  return typeof options === 'object' && options !== null ? ((options as { readonly timeout?: unknown }).timeout as number | undefined) : undefined;
 }
 
 function createMembers(held: Pick<RevocableHandle<DesktopSurface>, 'value'>, step: EngineStepFactory): Omit<Desktop, 'platform'> {
@@ -178,16 +192,13 @@ function createMembers(held: Pick<RevocableHandle<DesktopSurface>, 'value'>, ste
     return found;
   };
   return {
-    windows: step({ name: 'desktop.windows', launches: true }, async (call) => (await held.value.windows(call)).map(windowOf)),
+    windows: step({ name: 'desktop.windows' }, async (call) => (await held.value.windows(call)).map(windowOf)),
     waitForWindow: step(
       {
-        name: 'desktop.waitForWindow', launches: true, timeout: (_trigger: () => Promise<void>, options?: { readonly timeout?: number }) => options?.timeout,
-        // Checked before the step launches the app.
-        check: (trigger: () => Promise<void>) => {
-          if (typeof trigger !== 'function') throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.waitForWindow() takes the function that opens the window');
-        },
+        name: 'desktop.waitForWindow', timeout: (_trigger: () => Promise<void>, options?: { readonly timeout?: number }) => options?.timeout,
       },
       async (call, trigger: () => Promise<void>, _options?: { readonly timeout?: number }) => {
+        if (typeof trigger !== 'function') throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.waitForWindow() takes the function that opens the window');
         const waitMs = call.timeoutMs;
         const before = new Set((await held.value.windows(call)).map((window) => window.id));
         const started = Date.now();
@@ -208,16 +219,13 @@ function createMembers(held: Pick<RevocableHandle<DesktopSurface>, 'value'>, ste
     window: step(
       {
         name: 'desktop.window',
-        launches: true,
         timeout: (_which: WindowMatcher, options?: { readonly timeout?: number }) => options?.timeout,
         label: (which: WindowMatcher) => String((which as WindowMatcher | undefined)?.title),
-        check: (which: WindowMatcher) => {
-          if (typeof which !== 'object' || which === null || (typeof which.title !== 'string' && !(which.title instanceof RegExp))) {
-            throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.window() takes { title }, a string or a RegExp; desktop.windows() lists every window');
-          }
-        },
       },
       async (call, which: WindowMatcher, _options?: { readonly timeout?: number }) => {
+        if (typeof which !== 'object' || which === null || (typeof which.title !== 'string' && !(which.title instanceof RegExp))) {
+          throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.window() takes { title }, a string or a RegExp; desktop.windows() lists every window');
+        }
         const { title } = which;
         // Without the flags that make a RegExp remember where its last match ended.
         const pattern = typeof title === 'string' ? undefined : new RegExp(title.source, title.flags.replace(/[gy]/g, ''));
@@ -233,26 +241,18 @@ function createMembers(held: Pick<RevocableHandle<DesktopSurface>, 'value'>, ste
       },
     ),
     keyboard: {
-      press: step({
-        name: 'desktop.keyboard.press', launches: true, label: keyLabel,
-        check: (key: string) => {
-          if (isSecret(key)) throw new ConfigurationError('POLICY_DENIED', 'desktop.keyboard.press cannot take a secret: fill it into a field with locator.fill, which never types it as keystrokes');
-        },
-      }, async (call, key: string) => {
+      press: step({ name: 'desktop.keyboard.press', label: keyLabel }, async (call, key: string) => {
+        if (isSecret(key)) throw new ConfigurationError('POLICY_DENIED', 'desktop.keyboard.press cannot take a secret: fill it into a field with locator.fill, which never types it as keystrokes');
         await held.value.pressKey(key, call);
       }),
-      type: step({
-        name: 'desktop.keyboard.type', launches: true, label: (text: string) => (typeof text === 'string' ? `${text.length} chars` : ''),
-        check: (text: string) => {
-          // As `screen.keyboard.type` refuses one: keystrokes would put the value where nothing redacts it.
-          if (isSecret(text)) throw new ConfigurationError('POLICY_DENIED', 'desktop.keyboard.type cannot take a secret: fill it into a field with locator.fill, which never types it as keystrokes');
-          if (typeof text !== 'string') throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.keyboard.type() takes the text to type');
-        },
-      }, async (call, text: string) => {
+      type: step({ name: 'desktop.keyboard.type', label: (text: string) => (typeof text === 'string' ? `${text.length} chars` : '') }, async (call, text: string) => {
+        // As `screen.keyboard.type` refuses one: keystrokes would put the value where nothing redacts it.
+        if (isSecret(text)) throw new ConfigurationError('POLICY_DENIED', 'desktop.keyboard.type cannot take a secret: fill it into a field with locator.fill, which never types it as keystrokes');
+        if (typeof text !== 'string') throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.keyboard.type() takes the text to type');
         await held.value.typeText(text, { replace: false }, call);
       }),
     },
-    closeApp: step({ name: 'context.closeApp' }, async (call) => {
+    closeApp: step({ name: 'desktop.closeApp' }, async (call) => {
       await held.value.closeApp(call.signal, call.timeoutMs);
     }),
   };

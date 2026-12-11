@@ -6,7 +6,7 @@ import { frontmost, TESTBED_APP } from './frontmost.ts';
 
 test.describe('sign-in form', () => {
   test.beforeEach(async ({ context }) => {
-    await context.restart();
+    await context.app.open();
   });
 
   test('signs in with every control set', async ({ screen }) => {

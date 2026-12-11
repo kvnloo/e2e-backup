@@ -63,7 +63,7 @@ export async function captureAppScreenshot(engine: LocatorEngine, artifactsDir: 
   if (fullPage) return screenshot(label, engine.operation(), { fullPage: true, ...(clip === undefined ? {} : { clip }) });
   if (clip === undefined) return screenshot(label, engine.operation());
   // The viewport read and the capture each get the budget a plain screenshot has, so a slow read on a heavy page does not starve the capture.
-  const viewport = await engine.viewport(await engine.deadlineAfterLaunch());
+  const viewport = await engine.viewport(engine.deadline());
   if (!overlapsViewport(clip, viewport)) throw clipOutsideViewport(API, clip, viewport);
   const relative = await screenshot(label, engine.operation());
   const file = artifactFile(artifactsDir, relative);

@@ -77,7 +77,6 @@ function makeEngine(script: ScreenScript, options: { actionTimeout?: number; bud
     return step;
   };
   const session = {
-    app: { ensureLaunched: async () => undefined },
       async locate(_expression: LocatorExpression, operation: EngineCall) {
         resolveTimeouts.push(operation.timeoutMs);
         const step = next(script.resolve, 'resolve');
@@ -842,7 +841,6 @@ describe('locator failure candidate counts', () => {
     const resolved: string[] = [];
     const resolveTimeouts: number[] = [];
     const session = {
-      app: { ensureLaunched: async () => undefined },
       async locate(expression: LocatorExpression, operation: EngineCall) {
         const key = describeExpression(expression);
         resolved.push(key);
@@ -977,7 +975,6 @@ describe('locator failure candidate counts', () => {
     const resolved: string[] = [];
     const resolveTimeouts: number[] = [];
     const session = {
-      app: { ensureLaunched: async () => undefined },
       async locate(expression: LocatorExpression, operation: EngineCall) {
         resolved.push(describeExpression(expression));
         resolveTimeouts.push(operation.timeoutMs);
@@ -1022,7 +1019,6 @@ describe('locator failure candidate counts', () => {
     const controller = new AbortController();
     const resolved: string[] = [];
     const session = {
-      app: { ensureLaunched: async () => undefined },
       async locate(expression: LocatorExpression) {
         const key = describeExpression(expression);
         resolved.push(key);

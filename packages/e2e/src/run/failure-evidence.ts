@@ -74,7 +74,7 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
 
   let observation: AgentObservation | undefined;
   try {
-    const raw = await bounded(() => options.session.observe(operation, { launch: false }));
+    const raw = await bounded(() => options.session.observe(operation));
     // The screen withheld from a model is not written beside the report either: only where it was.
     if (leftFileApp(raw.location, options.appBase) !== undefined) {
       return finish(raw.location === undefined ? evidence : { url: truncateUtf8(options.ledger.redact(raw.location), MAX_URL_BYTES) });
@@ -114,7 +114,7 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
   const { screenshot } = options.session.artifacts;
   if (!signal.aborted && !fileApp && screenshot !== undefined) {
     try {
-      const relative = await bounded(() => screenshot('failure', operation, { launch: false }));
+      const relative = await bounded(() => screenshot('failure', operation));
       evidence.screenshot = options.artifacts.register('screenshot', relative);
     } catch {
       // A screenshot the engine could not take is not evidence the report claims.

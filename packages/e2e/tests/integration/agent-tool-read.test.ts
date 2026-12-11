@@ -30,7 +30,7 @@ describe('project tool computed style', () => {
       import { test, expect } from 'e2e';
       test('measures an error style', async ({ app, context, agent, screen }) => {
         await app.open();
-        await context.evaluate(() => {
+        await screen.evaluate(() => {
           document.body.innerHTML = '<button style="color: red; font-weight: 700; opacity: ${sentinel}">Error</button>';
         });
         await agent.act('measure the error style');

@@ -30,7 +30,8 @@ test.describe('permission prompt', () => {
     await context.alert('dismiss');
     await expect(screen.getByTestId('denied-banner')).toBeVisible();
     await context.setPermission('microphone', 'grant');
-    await context.openApp('dev.e2e.benchmark', { relaunch: true });
+    await context.app.close();
+    await context.app.open();
     await openScenario(context, 'Permission Prompt');
     await screen.getByTestId('request-permission').tap();
     await expect(screen.getByTestId('success-message')).toHaveText('Microphone enabled');
@@ -42,7 +43,8 @@ test.describe('permission prompt', () => {
 // scenario on its prompt and fail the check.
 test('permissions all grants the microphone without a system dialog', async ({ context, screen }) => {
   await context.setPermission('microphone', 'reset');
-  await context.openApp('dev.e2e.benchmark', { relaunch: true, permissions: 'all' });
+  await context.app.close();
+  await context.app.open({ permissions: 'all' });
   await openScenario(context, 'Permission Prompt');
   await screen.getByTestId('request-permission').tap();
   await expect(screen.getByTestId('success-message')).toHaveText('Microphone enabled');

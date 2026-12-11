@@ -121,6 +121,8 @@ export interface AttemptGuests {
    * `call` is what opens it, as a failure to await it names it.
    */
   session(made?: MadeGuest, call?: GuestOpeningCall): GuestSeat<GuestSession, GuestSteps>;
+  /** The name of the next context the test makes unnamed: `context-<n>`, counted with the ones `create()` makes on a `launch()` context. */
+  unnamed(): string;
   /**
    * Says an opening failed because the attempt gave up its seat: the error is
    * the attempt's doing and already told, so a caller that never awaited the

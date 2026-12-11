@@ -191,7 +191,7 @@ class AsyncExpectationImpl implements AsyncExpectation {
     const { engine } = this.internals.context;
     const api = this.api(spec.name);
     await this.internals.context.steps.run('assertion', api, this.label, async () => {
-      const deadline = await engine.deadlineAfterLaunch(timeout ?? engine.assertionTimeout);
+      const deadline = engine.deadline(timeout ?? engine.assertionTimeout);
       let lastSample: Sample = { count: 0, node: null, nodes: [] };
       const samples = new SampleHistory('expect', (text) => engine.redact(text));
       await samples.record(engine, () =>

@@ -1,4 +1,5 @@
-import { expect, test } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 
 test.describe.configure({ parallel: true });
 

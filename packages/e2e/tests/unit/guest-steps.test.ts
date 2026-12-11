@@ -165,13 +165,13 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
     };
   }
 
-  it('tells a session opened under a name under that name, and leaves the launch-N count to the others', async () => {
+  it('tells a session opened under a name under that name, and leaves the context-N count to the others', async () => {
     const { steps, guests } = attempt();
     const named = guests.offer.session({ name: 'reviewer', key: 'reviewer' }).take(session().session)!;
     const launched = guests.offer.session().take(session().session)!;
     await new StepRecorder('reviewer-attempt', { mirror: named.progress }).run('app', 'app.open', '/r', async () => undefined);
     await new StepRecorder('launch-attempt', { mirror: launched.progress }).run('app', 'app.open', '/l', async () => undefined);
-    expect(steps.all().map((step) => [step.actor, step.label])).toEqual([['reviewer', '/r'], ['launch-1', '/l']]);
+    expect(steps.all().map((step) => [step.actor, step.label])).toEqual([['reviewer', '/r'], ['context-1', '/l']]);
   });
 
   it('says where a session\'s step stands in the test\'s record, and lets its checks confirm what came before', async () => {
@@ -352,13 +352,13 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
         });
         expect(await guests.settle('passed')).toEqual([]);
         expect(registered).toEqual([
-          { kind: 'screenshot', relativePath: 'screenshots/launch-1-fake.png', actor: 'launch-1', stepId: 'test-attempt:0' },
-          { kind: 'screenshot', relativePath: 'screenshots/launch-1-fake-2.png', actor: 'launch-1', stepId: 'test-attempt:1' },
+          { kind: 'screenshot', relativePath: 'screenshots/context-1-fake.png', actor: 'context-1', stepId: 'test-attempt:0' },
+          { kind: 'screenshot', relativePath: 'screenshots/context-1-fake-2.png', actor: 'context-1', stepId: 'test-attempt:1' },
         ]);
         expect(steps.all().map((step) => step.artifacts)).toEqual([['test-attempt:artifact:0'], ['test-attempt:artifact:1']]);
-        expect(readFileSync(path.join(sink.dir, 'screenshots/launch-1-fake.png'), 'utf8')).toBe('png-one');
-        expect(readFileSync(path.join(sink.dir, 'screenshots/launch-1-fake-2.png'), 'utf8')).toBe('png-two');
-        expect(existsSync(path.join(sink.dir, 'screenshots/launch-1-fake.png'))).toBe(true);
+        expect(readFileSync(path.join(sink.dir, 'screenshots/context-1-fake.png'), 'utf8')).toBe('png-one');
+        expect(readFileSync(path.join(sink.dir, 'screenshots/context-1-fake-2.png'), 'utf8')).toBe('png-two');
+        expect(existsSync(path.join(sink.dir, 'screenshots/context-1-fake.png'))).toBe(true);
       } finally {
         rmSync(sink.dir, { recursive: true, force: true });
       }

@@ -132,7 +132,7 @@ The default timeout of one operation, in milliseconds. Without it:
 | Operation | Default |
 | --- | --- |
 | An action, a wait, or a read | 30000 |
-| `screen.navigate()`, `screen.back()`, `context.restart()`, `context.storage.*` | 120000 |
+| `app.open()`, `screen.navigate()`, `screen.back()`, `context.storage.*` | 120000 |
 | The app's launch | 60000 |
 | An agent step | 120000, or the call's own `timeout` |
 
@@ -195,9 +195,9 @@ await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
 Available from `@e2e-dev/core` 0.27.0.
 
 What `launch` and `create()` return: the [`context`](/reference/context) of
-a test, without its `name`, `target`, or deprecated `app`. The engine's
+a test, without its `name` or `target`. The engine's
 members are flat on it: `context.cookies()` with `web()`,
-`context.setLocale()` with `mobile()`, `context.closeApp()` with
+`context.setLocale()` with `mobile()`, `app.close()` with
 `desktop()`. Its type is `CoreContext<Engine>`, such as
 `CoreContext<WebEngine>`.
 

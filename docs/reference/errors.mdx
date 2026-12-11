@@ -13,7 +13,8 @@ and the code names the cause. `e2e login`,
 ```ts title="tests/upgrade.e2e.ts"
 import { isAgentError, test } from 'e2e';
 
-test('upgrade to Pro', async ({ agent }) => {
+test('upgrade to Pro', async ({ app, agent }) => {
+  await app.open();
   try {
     await agent.act('upgrade the workspace to Pro');
   } catch (error) {
@@ -118,7 +119,7 @@ category a blocked verdict reports as the obstacle.
 | `MODEL_PROVIDER_FAILED` | Provider transport failure (network error, 5xx, rate limit, a key the provider rejected, or no response within 120 s) after up to 5 transport retries per model call, which honor `retry-after` and stay within the step timeout. The 120 s covers the whole request, so a model that needs longer for one answer fails here too. An error body the provider package cannot read shows as the HTTP status and the body, secrets redacted. Also a call the provider ended on an `error` finish, whatever text came with it, and an `e2e doctor --check-model` call with no answer within 1 minute. Evicts no [recording](/cache) | infrastructure | 3 |
 | `CANCELLED` | The runner cancelled the operation without a process signal: an `e2e mcp` `open_session` cut short by a client cancel, a closed connection, or the server's shutdown, after it stopped what it had started. In `@e2e-dev/core`, an operation a `signal` aborted, or one on a disposed context. Some calls in test code fail with `CANCELLED` as a [test code error](#test-code-errors) instead | infrastructure | 3 |
 | `MODEL_OUTPUT_INVALID` | Structured output still failed validation after the repair budget was spent. Under a [decision model](/decision-models): an answer without a valid choice distribution, a choice the request never offered, or a question the provider refused. Decisions are not repaired | test | 1 |
-| `APP_NOT_OPEN` | An operation needed an open app that was not running, or the engine reported invalid state | test | 1 |
+| `APP_NOT_OPEN` | A screen read or action ran before `app.open()` or `screen.navigate()`, or after `app.close()`, or the engine reported invalid state | test | 1 |
 | `LOCATOR_NOT_FOUND` | No matching node within the deadline, or an agent action refers to a node that is no longer available. For a filtered locator the message can also list how many candidates each filter step left | test | 1 |
 | `LOCATOR_AMBIGUOUS` | More than one match for a single-node operation. Fails at once, with no polling. For a filtered locator the message can list how many candidates each filter step left | test | 1 |
 | `ACTION_FAILED` | Actionability failure, operation timeout, or an action that may already have committed. Also `inputValue()` on a node with no value, `isChecked()` on a node with no checked state, and a `request` call whose network failed | test | 1 |
@@ -199,7 +200,7 @@ These appear in terminal output and in the report as plain string codes.
 | `WORKER_PROTOCOL` | A worker reported the wrong unit or an attempt overlapped a live attempt | infrastructure | 3 |
 | `SESSION_KEY_INVALID` | A worker received a session key that is not 32 bytes. Packaging or IPC fault. | infrastructure | 3 |
 | `REPORT_WRITE_FAILED` | `report.json` or `ai-trace.json` could not be written. Recorded as a run error; the in-memory outcome is still complete. A `junit.xml`, `summary.md`, or `ctrf.json` that could not be written is a line on its reporter's stderr instead | infrastructure | 3 |
-| `EVALUATE_FAILED` | `context.evaluate` threw inside the page, or in the main process on `@e2e-dev/electron`, where `window.evaluate` threw in a window's page too, a page timer threw while `context.clock` ran it, or the page deleted or replaced a JavaScript built-in (such as `Map`) that the engine's in-page code needs, which fails later evaluates and locators (`@e2e-dev/web`) | test | 1 |
+| `EVALUATE_FAILED` | `screen.evaluate` threw inside the page, or `app.evaluate` in the main process on `@e2e-dev/electron`, where `window.evaluate` threw in a window's page too, a page timer threw while `context.clock` ran it, or the page deleted or replaced a JavaScript built-in (such as `Map`) that the engine's in-page code needs, which fails later evaluates and locators (`@e2e-dev/web`) | test | 1 |
 | `INTERRUPTED` | A user or CI signal aborted the run. A test cut short by `--max-failures` or the time limit also ends with this code, and its message names the limit; that run exits 1, not 130 | interrupted | 130 |
 
 #### Test code errors
@@ -208,7 +209,7 @@ These appear in terminal output and in the report as plain string codes.
 | --- | --- | --- | ---: |
 | `INVALID_ARGUMENT` | Argument validation in test code refused an argument | test | 1 |
 | `INVALID_LOCATOR` | Argument validation in test code refused a locator's arguments, or the engine could not parse the selector it was given (a malformed CSS selector, `xpath=`, `text=/(/`, an unknown engine) | test | 1 |
-| `CANCELLED` | A `test.step()`, a `request` call, or a call on what an engine adds to `context`, like `context.evaluate`, cut short while it ran, as at the test timeout. Also a `test.step()` called from work its phase left running, such as a body or hook past its timeout | test | 1 |
+| `CANCELLED` | A `test.step()`, a `request` call, or a call on what an engine adds to `context` or `screen`, like `screen.evaluate`, cut short while it ran, as at the test timeout. Also a `test.step()` called from work its phase left running, such as a body or hook past its timeout | test | 1 |
 | `ERROR` | A value thrown from test code that no other code classifies | test | 1 |
 
 ## Common errors

@@ -5,7 +5,7 @@
 
 import type { EngineHandle, EngineWindowing } from '../engine/index.ts';
 import type { engineExtension, engineSurfaceTypes, targetAnnotation } from '../internal/brands.ts';
-import type { App, Screen, TestFixtures, WindowContext, WindowScreen } from '../types.ts';
+import type { App, DeprecatedAppMembers, Screen, TestFixtures, WindowContext, WindowScreen } from '../types.ts';
 import type { ServiceValues } from './services.ts';
 
 /**
@@ -81,7 +81,7 @@ export type WorkerFixtureDefinition<Worker, Value> = readonly [
  * a worker fixture is declared with `scope: 'worker'` here, since the
  * fixtures this call returns keep it a worker fixture:
  *
- *   base.extend({ app: async ({ app }, use) => { await app.open('/'); await use(app); } })
+ *   base.extend({ app: async ({ app }, use) => { await app.open(); await use(app); } })
  */
 export type FixtureDefinitions<Base, Extra, Worker = {}, ExtraWorker = {}> = {
   readonly [K in keyof Extra]: K extends keyof Base
@@ -161,7 +161,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
     ? { readonly platform: EnginePlatformOf<Engine> }
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
       & (Half extends 'test'
-        ? { readonly app: EngineAppOf<Engine>; readonly screen: EngineScreenOf<Engine> }
+        ? { readonly app: EngineAppOf<Engine> & DeprecatedAppMembers; readonly screen: EngineScreenOf<Engine> }
           & { readonly context: Omit<TestFixtures['context'], 'app' | 'screen' | 'platform' | 'metadata'> & EngineContextOf<Engine, EnginePlatformOf<Engine>> }
           & EngineAliasesOf<Engine>
           // Another target's aliases, as undefined here, so a test can destructure every alias of the config.
@@ -249,17 +249,7 @@ interface DefaultSurface {
   readonly screen: {};
   readonly windowed: false;
   readonly app: App;
-  readonly restartOptions: (options: never) => void;
 }
-
-/**
- * `context.restart` as an engine types it: with the options its
- * `EngineExtension.restart` takes, or none. Carried as a parameter, so a
- * handle with options is still an engine with none.
- */
-type EngineRestartOf<Engine, Options = SurfaceOf<Engine>['restartOptions'] extends (options: infer Each) => void ? Each : never> = [Options] extends [never]
-  ? { restart(): Promise<void> }
-  : { restart(options?: Options): Promise<void> };
 
 /** Whether an engine's handle holds more than one screen, from its handle's type: an engine that leaves it unset holds one. */
 type WindowedOf<Engine, Windowed = SurfaceOf<Engine>['windowed']> = EngineWindowing extends Windowed ? false : [Windowed] extends [false] ? false : true;
@@ -271,7 +261,7 @@ type WindowedOf<Engine, Windowed = SurfaceOf<Engine>['windowed']> = EngineWindow
  */
 export type EngineScreenOf<Engine> = (WindowedOf<Engine> extends true ? WindowScreen : Screen) & SurfaceOf<Engine>['screen'];
 
-/** An engine's `app`, from its handle's type: `App`, or the engine's own, such as the web's with `baseUrl` always set. */
+/** An engine's `app`, from its handle's type: `App`, or the engine's own, such as the web's with `baseUrl`. */
 export type EngineAppOf<Engine> = SurfaceOf<Engine>['app'];
 
 /**
@@ -292,12 +282,11 @@ type EngineScreensOf<Engine, S = EngineScreenOf<Engine>> = WindowedOf<Engine> ex
  */
 export type EngineContextOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = EngineContextBaseOf<Engine, Platform> & { readonly app: EngineAppOf<Engine> };
 
-/** `EngineContextOf` without the deprecated `app`: what a context `launch()` opens reads off its engine. */
+/** `EngineContextOf` without `app`, which a context `launch()` opens types for a program. */
 export type EngineContextBaseOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = {
   readonly platform: Platform;
   readonly metadata: ExtensionMember<Engine, 'metadata', Readonly<Record<string, unknown>>>;
-  readonly baseUrl: EngineAppOf<Engine>['baseUrl'];
-} & EngineScreensOf<Engine> & EngineRestartOf<Engine> & ExtensionMember<Engine, 'context', {}>;
+} & EngineScreensOf<Engine> & ExtensionMember<Engine, 'context', {}>;
 
 /**
  * The top-level fixtures kept so tests written before an engine's members

@@ -169,10 +169,7 @@ timeout: 180_000, // default: 120000
 
 #### `launchTimeout`
 
-The budget for engine init and attempt start, in milliseconds. It also
-bounds the app's lazy first launch (`autoLaunch`) on engines that launch
-the app on the first screen call, so that launch spends none of an
-action's or an assertion's timeout.
+The budget for engine init and attempt start, in milliseconds.
 
 ```ts
 launchTimeout: 90_000, // default: 60000
@@ -662,7 +659,7 @@ installed Windows app (`mspaint`).
 bundleId: 'com.example.app',
 ```
 
-A link is `INVALID_CONFIG`: a test opens one with `context.openLink`.
+A link is `INVALID_CONFIG`: a test opens one with `screen.navigate`.
 
 #### `appPath`
 
@@ -689,11 +686,12 @@ linkBase: 'shopapp://', // screen.navigate('/orders/42') opens shopapp://orders/
 
 - One slash joins the base and the path; none follows a bare scheme
   (`shopapp://`).
-- An absolute link passed to `screen.navigate` opens as given on `http:`, `https:`,
-  or the link base's own scheme; any other scheme is `POLICY_DENIED`. Open
-  another app's link with [`context.openLink`](/reference/mobile#openlink).
-- Without `linkBase`, `screen.navigate(path)` on a device takes a web URL
-  alone (`APP_URL_REQUIRED` for a path).
+- An absolute link passed to `screen.navigate` opens as given, on any
+  scheme but the ones [the mobile engine refuses](/reference/mobile#navigate).
+  The agent's `navigate` verb takes `http:`, `https:`, and the link base's
+  own scheme only.
+- Without `linkBase`, `screen.navigate(path)` on a device takes an absolute
+  link alone (`APP_URL_REQUIRED` for a path).
 
 | Throws | When |
 | --- | --- |
@@ -732,8 +730,8 @@ environment: 'staging', // default: 'test' for a local host or no URL, else 'pro
 
 #### `launchArguments`
 
-Arguments every fresh launch passes the app: the launch before the first
-screen operation, `context.restart()`, and `context.storage.clear()`. Give a list of strings, the arguments themselves, or
+Arguments every fresh launch passes the app: `app.open()` and
+`app.open({ restart: true })`. Give a list of strings, the arguments themselves, or
 an object of argument name to value. On iOS and macOS an entry becomes
 `-name value`. On Android it becomes an `am start` extra of the value's type.
 
@@ -967,7 +965,7 @@ app: {
   will bind.
 - Each target asking for port `0` gets its own port and its own process. Two
   targets that declare the same command on a fixed port share one.
-- Tests read the allocated URL from [`context.baseUrl`](/reference/context).
+- Tests read the allocated URL from [`app.baseUrl`](/reference/context).
 
 ### output
 

@@ -223,7 +223,7 @@ app: {
   itself, not a wrapper script.
 - `url: 'http://127.0.0.1:0'` (never `localhost:0`) takes a free port; the
   command receives it as `{port}` in `args`, `env`, and `readyUrl`. Tests
-  read the URL from `context.baseUrl`.
+  read the URL from `app.baseUrl`.
 
 For an app started elsewhere, point `app.url` at it, literally or via
 `process.env.APP_URL ?? 'http://localhost:3000'`; the runner reads no
@@ -311,10 +311,10 @@ export default {
 } satisfies E2EConfig;
 ```
 
-- `app.bundleId` is the app a test launches fresh before its first screen
-  operation, and `context.restart()` relaunches. `app.appPath` is the
+- `app.bundleId` is the app `app.open()` launches, and
+  `app.open({ restart: true })` relaunches. `app.appPath` is the
   `.app` or `.apk` under test, but the engine installs nothing: a fixture
-  with `auto: true` calls `context.installApp()` once per device,
+  with `auto: true` calls `app.install()` once per device,
   keyed by `context.metadata.deviceId`.
 - One worker per device. Without `device`, booted simulators and emulators
   (and connected phones) form the pool. Two sessions on one device fight
@@ -329,8 +329,8 @@ export default {
   per test with `screen` actions or `agent.act` (topic `writing-tests`,
   "Sign-in sessions").
 - `test` from `@e2e-dev/mobile` types the device methods on `context`
-  (`installApp`, `openLink`, `setPermission`, `setNetwork`, `clearKeychain`,
-  and more).
+  (`setPermission`, `setNetwork`, `clearKeychain`, `openApp`, and more),
+  `app.install()`, and `screen.navigate(link)`.
   Portable suites declare `platforms: ['ios', 'android']`; a check for one
   platform takes `{ platforms: ['ios'] }`.
 - `selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`, and

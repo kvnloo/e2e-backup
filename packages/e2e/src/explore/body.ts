@@ -16,7 +16,7 @@ import { BLOCKABLE_CODES } from '@e2e-dev/core/lib/agent/executor';
 import { credentials } from '@e2e-dev/core/lib/secrets';
 import type { ReportExplore, ReportExploreStep } from '../report/build.ts';
 import type { Agent, AgentErrorCode, AgentParams, App, TestFn } from '@e2e-dev/core/lib/types';
-import { opensApp } from '@e2e-dev/core/lib/run/fixtures';
+import { opensApp } from '@e2e-dev/core/lib/run/app';
 import { planNext, type PlanAccount, type PlanDecision } from './plan.ts';
 import type { ExploreState } from './state.ts';
 

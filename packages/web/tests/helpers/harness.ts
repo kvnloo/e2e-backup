@@ -143,10 +143,7 @@ export function testStep(steps: RecordedStep[] = [], timeouts: StepTimeouts = {}
     const timer = setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', `the step exceeded its ${String(timeoutMs)}ms budget`, { retryable: false })), timeoutMs);
     const stepCall: EngineCall = { signal: controller.signal, timeoutMs, origin: 'test', ...(screenId === undefined ? {} : { screenId }) };
     return Promise.resolve()
-      .then(() => {
-        options.check?.(...args);
-        return run(stepCall, ...args);
-      })
+      .then(() => run(stepCall, ...args))
       .finally(() => clearTimeout(timer));
   };
 }

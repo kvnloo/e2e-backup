@@ -12,6 +12,7 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import type { Agent, Screen } from 'e2e';
+import type { WebScreen } from '@e2e-dev/web';
 import { LIVE, UNRECORDED } from './recordings.ts';
 
 interface Scenario {
@@ -174,7 +175,7 @@ const SCENARIOS: readonly Scenario[] = [
 
 async function complete(
   scenario: Scenario,
-  { agent, screen }: { agent: Agent; screen: Screen },
+  { agent, screen }: { agent: Agent; screen: WebScreen },
 ): Promise<void> {
   await screen.navigate(`/e/${scenario.slug}`);
   await agent.act(

@@ -64,8 +64,8 @@ await using context = await launch(mobile({ platform: 'ios' }), {
 await context.screen.navigate('/products/A-1001');
 ```
 
-The app launches before the first screen operation; `screen.navigate`
-opens a path under `linkBase` or a deep link.
+`screen.navigate` opens the app at a path under `linkBase` or a deep link;
+`context.app.open()` opens it on its first screen.
 
 ## Secrets and saved state
 

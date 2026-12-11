@@ -24,6 +24,8 @@ export interface OpenEngineSessionOptions {
   readonly app?: EngineApp;
   /** Aborts the start and the open; default never. */
   readonly signal?: AbortSignal;
+  /** Whether the app counts as open, as after a test's `app.open()`; default true. False keeps screen reads at `APP_NOT_OPEN`. */
+  readonly appOpen?: boolean;
 }
 
 /** Starts `engine`'s worker and opens one session's handle on it. */
@@ -39,5 +41,6 @@ export async function openEngineSession(engine: EngineHandle, options: OpenEngin
     ...(options.redact === undefined ? {} : { redact: options.redact }),
   });
   await open(worker, { signal });
+  if (options.appOpen !== false) session.app.opened();
   return session;
 }

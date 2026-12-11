@@ -84,21 +84,24 @@ test('app opens', ${options}async ({ screen }) => {
       example: (options: string) => `import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('Settings opens', ${options}async ({ screen }) => {
+test('Settings opens', ${options}async ({ app, screen }) => {
+  await app.open();
   await expect(${ios ? "screen.getByRole('button', 'General')" : "screen.getByText('Network & internet')"}).toBeVisible();
 });
 `,
       aiExample: (options: string) => ios
         ? `
 // With the model key in the environment, uncomment:
-// test('the agent opens General', ${options}async ({ agent, screen }) => {
+// test('the agent opens General', ${options}async ({ agent, app, screen }) => {
+//   await app.open();
 //   await agent.act('open General settings');
 //   await expect(screen.locator('role=NavigationBar id=General')).toBeVisible();
 // });
 `
         : `
 // With the model key in the environment, uncomment:
-// test('the agent opens Network settings', ${options}async ({ agent, screen }) => {
+// test('the agent opens Network settings', ${options}async ({ agent, app, screen }) => {
+//   await app.open();
 //   await agent.act('open Network & internet settings');
 //   await expect(screen.locator('id=com.android.settings:id/collapsing_toolbar')).toHaveText('Network & internet');
 // });
@@ -120,13 +123,15 @@ test('Settings opens', ${options}async ({ screen }) => {
       example: (options: string) => `import { test } from '@e2e-dev/electron';
 import { expect } from 'e2e';
 
-test('app opens', ${options}async ({ context }) => {
+test('app opens', ${options}async ({ app, context }) => {
+  await app.open();
   expect((await context.screens()).length).toBeGreaterThan(0);
 });
 `,
       aiExample: (options: string) => `
 // With the model key in the environment, uncomment:
-// test('the agent drives a flow', ${options}async ({ agent }) => {
+// test('the agent drives a flow', ${options}async ({ agent, app }) => {
+//   await app.open();
 //   await agent.act('one goal in natural language');
 //   await agent.assert('one question about the window');
 // });
@@ -149,13 +154,15 @@ test('app opens', ${options}async ({ context }) => {
       example: (options: string) => `import { test } from '@e2e-dev/desktop';
 import { expect } from 'e2e';
 
-test('Calculator opens', ${options}async ({ screen }) => {
+test('Calculator opens', ${options}async ({ app, screen }) => {
+  await app.open();
   await expect(screen.getByRole('button', '7')).toBeVisible();
 });
 `,
       aiExample: (options: string) => `
 // With the model key in the environment, uncomment:
-// test('the agent adds two numbers', ${options}async ({ agent }) => {
+// test('the agent adds two numbers', ${options}async ({ agent, app }) => {
+//   await app.open();
 //   await agent.act('add 2 and 3');
 //   await agent.assert('the display shows 5');
 // });

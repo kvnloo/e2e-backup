@@ -21,7 +21,6 @@ const call = (extra: Partial<EngineCall> = {}): EngineCall => ({ signal, timeout
 /** A step builder that records nothing and runs each call on the test's own budget. */
 const steps: EngineStepFactory = <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (step: EngineCall, ...args: Args) => Promise<Result>) =>
   async (...args: Args): Promise<Result> => {
-    options.check?.(...args);
     return await run(call(), ...args);
   };
 
@@ -194,7 +193,7 @@ describe('desktop(): worker and handles', () => {
   it('opens a handle whose own keys are contract members only', async () => {
     const { worker } = await started(undefined, { physicalInput: true });
     const handle = await worker.open({ signal });
-    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'autoLaunch', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'perform', 'performAt', 'pointerActions', 'restart', 'screens']);
+    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'perform', 'performAt', 'pointerActions', 'restart', 'screens']);
     await handle.dispose({ signal });
   });
 
@@ -246,22 +245,19 @@ describe('desktop(): worker and handles', () => {
     await expect(handle.restart?.(call({ signal: spent }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
 
-  it('adds the desktop members to context flat, whose calls run on the open handle, and keeps desktop as the deprecated alias', async () => {
+  it('adds nothing to context but its launch, whose calls run on the open handle, and keeps desktop as the deprecated alias', async () => {
     const { worker, fake } = await started();
     const handle = await worker.open({ signal });
     await handle.restart?.(call());
     // Desktop builds no locator over the focused screen, so it never reads the one `extend` gets.
     const extension = handle.extend?.(steps, {} as Screen);
-    const context = extension?.context;
-    expect(context).not.toHaveProperty('platform');
-    // Deprecated on arrival: screens replace them on `context`, so only the alias keeps them.
-    for (const deprecated of ['windows', 'window', 'waitForWindow']) expect(context).not.toHaveProperty(deprecated);
-    // The keyboard is `screen.keyboard`: only the alias keeps its own.
-    expect(context).not.toHaveProperty('keyboard');
+    // Screens replace the windows on `context`, `screen.keyboard` the keyboard, and `app.close()` closeApp: only the alias keeps them.
+    expect(extension?.context).toBeUndefined();
     expect(extension?.aliases?.desktop.windows).toBeTypeOf('function');
     expect({ ...extension?.metadata }).toEqual({ driverVersion: expect.any(String) });
     expect(extension?.aliases?.desktop.platform).toBe('macos');
-    expect(extension?.aliases?.desktop.closeApp).toBe(context?.closeApp);
+    expect(extension?.aliases?.desktop.closeApp).toBeTypeOf('function');
+    expect(extension?.appOpen).toBeTypeOf('function');
     await extension?.aliases?.desktop.keyboard.press('Enter');
     expect(fake.of('press').at(-1)?.args[0]).toMatchObject({ combo: 'return' });
     await handle.dispose({ signal });

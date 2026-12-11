@@ -77,9 +77,42 @@ describe('HandleSession operations', () => {
   it('runs a member that answers undefined rather than a promise, and refuses only a member the handle lacks', async () => {
     const reset: string[] = [];
     const session = await openOver({ reset: ((): undefined => void reset.push('reset')) as never });
+    await expect(session.app.back(OP)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     await expect(session.app.reset(OP)).resolves.toBeUndefined();
     expect(reset).toEqual(['reset']);
-    await expect(session.app.back(OP)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
+});
+
+describe('HandleSession open state', () => {
+  it('counts the app open while an open runs, so a call alongside reaches it, and closed again when that open fails', async () => {
+    const pending: { resolve: () => void; reject: (cause: Error) => void }[] = [];
+    const back: string[] = [];
+    const engine = defineEngine({
+      name: 'toy',
+      version: '1.0.0',
+      platform: 'toy',
+      start: async () => ({
+        open: async () => ({
+          navigate: () => new Promise<void>((resolve, reject) => void pending.push({ resolve, reject })),
+          back: async () => void back.push('back'),
+          dispose: noop,
+        }),
+        dispose: noop,
+      }),
+    });
+    const session = await openEngineSession(engine, { targetName: 'toy', appOpen: false });
+    await expect(session.app.back(OP)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    const failing = session.app.open('https://example.test/', OP);
+    await session.app.back(OP);
+    expect(back).toEqual(['back']);
+    pending[0]!.reject(new Error('refused'));
+    await expect(failing).rejects.toBeDefined();
+    await expect(session.app.back(OP)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    const opening = session.app.open('https://example.test/', OP);
+    pending[1]!.resolve();
+    await opening;
+    await session.app.back(OP);
+    expect(back).toEqual(['back', 'back']);
   });
 });
 

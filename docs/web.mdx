@@ -88,7 +88,7 @@ app: {
 
 - Write `127.0.0.1` or `[::1]`, the address the command binds.
   `localhost:0` is rejected.
-- Tests read the URL with the real port from `context.baseUrl`.
+- Tests read the URL with the real port from `app.baseUrl`.
 - Cache entries stay valid when the port changes.
 - `reuseExisting` doesn't work with port `0`.
 - A Next.js dev server needs an `allowedDevOrigins` entry for the host. See
@@ -221,7 +221,7 @@ works.
 ### Resize inside a test
 
 `context.setViewport` resizes the page for the rest of the attempt, also
-after `context.restart()` and `context.storage.clear()`. Use it when one
+after `app.open({ restart: true })` and `context.storage.clear()`. Use it when one
 test checks a layout before and after a resize:
 
 ```ts

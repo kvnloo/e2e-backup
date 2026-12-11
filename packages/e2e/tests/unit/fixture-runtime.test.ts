@@ -764,13 +764,13 @@ describe('app steering hooks', () => {
     return { engine, calls, app };
   }
 
-  it('restart and clearState run the hook, then reopen the app at its base URL', async () => {
+  it('the deprecated restart and clearState run the hook, then reopen the app at its base URL through app.open', async () => {
     const { engine, calls, app } = steerable({ url: 'http://127.0.0.1:4599' });
     const { fixtures, steps } = await runtime(engine, {}, app);
     await fixtures.app.restart();
     await fixtures.app.clearState();
     expect(calls).toEqual(['restart', 'open http://127.0.0.1:4599/', 'reset', 'open http://127.0.0.1:4599/']);
-    expect(steps.all().map((step) => step.api)).toEqual(['app.restart', 'app.clearState']);
+    expect(steps.all().map((step) => [step.api, step.label])).toEqual([['app.open', '{ restart: true }'], ['app.clearState', ''], ['app.open', '']]);
   });
 
   it('baseUrl has no trailing slash, so a template joins a path onto it; app.open hands the engine the base URL, or the path as written', async () => {
@@ -786,12 +786,12 @@ describe('app steering hooks', () => {
     expect((await runtime(empty())).fixtures.app.baseUrl).toBeUndefined();
   });
 
-  it('reopen nothing on a surface without an address', async () => {
+  it('opens nothing on a surface without an address: a restart is APP_URL_REQUIRED, and a clear leaves the app closed before it fails the same way', async () => {
     const { engine, calls, app } = steerable({});
     const { fixtures } = await runtime(engine, {}, app);
-    await fixtures.app.restart();
-    await fixtures.app.clearState();
-    expect(calls).toEqual(['restart', 'reset']);
+    await expect(fixtures.app.restart()).rejects.toMatchObject({ code: 'APP_URL_REQUIRED' });
+    await expect(fixtures.app.clearState()).rejects.toMatchObject({ code: 'APP_URL_REQUIRED' });
+    expect(calls).toEqual(['reset']);
   });
 
   /** A device: no address, a pinned app `restart` launches fresh, and links it opens (`navigate`); `links: false` is a desktop app's engine, which opens none. */
@@ -838,12 +838,12 @@ describe('app steering hooks', () => {
     expect(steps.all().map((step) => [step.api, step.label, step.status])).toEqual([['app.open', '/orders', 'passed']]);
   });
 
-  it('app.open(path) and screen.navigate(path) on an engine that opens no links are UNSUPPORTED_CAPABILITY and name no device', async () => {
+  it('app.open(path) on an engine that opens no links is UNSUPPORTED_CAPABILITY and names no device, and its screen has no navigate', async () => {
     const { engine, calls } = device(true, false);
     const { fixtures } = await runtime(engine);
     const refused = await fixtures.app.open('/settings').then(() => undefined, (error: unknown) => error);
     expect(refused).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('takes no path') });
-    await expect(fixtures.screen.navigate('/settings')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('opens no URL or link') });
+    expect('navigate' in fixtures.screen).toBe(false);
     expect(String((refused as Error).message)).not.toContain('linkBase');
     expect(calls).toEqual([]);
   });

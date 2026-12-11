@@ -136,9 +136,9 @@ export interface OwnedGuest extends SessionGuest {
  * from a hook or the top of a file, it visits whichever test is running
  * when it starts a step, and a step outside every test is told to nobody.
  */
-export function sessionGuest(call: GuestOpeningCall): SessionGuest {
+export function sessionGuest(call: GuestOpeningCall, made?: MadeGuest): SessionGuest {
   const opener = currentGuests();
-  return opener === undefined ? visitingGuest() : ownedGuest(opener, undefined, call);
+  return opener === undefined ? visitingGuest() : ownedGuest(opener, made, call);
 }
 
 /** The screenshots, recordings, and downloads a guest's steps are still saving, which a session waits out before it closes. */

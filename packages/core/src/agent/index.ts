@@ -113,8 +113,6 @@ export function createAgentFixture(runtime: AgentContext): Agent {
       options.api,
       label,
       async () => {
-        // A cold launch spends none of the step's timeout, which starts with the invocation.
-        await runtime.engine.ensureLaunched();
         const invocation = new Invocation(runtime, { ...options, label });
         try {
           return await body(invocation);

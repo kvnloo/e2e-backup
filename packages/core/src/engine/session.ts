@@ -18,7 +18,7 @@ import path from 'node:path';
 import { asEngineError, ConfigurationError, errorMessage, isE2EError, TestError } from '../internal/errors.ts';
 import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
-import { MAX_TIMER_MS, pollDelay, sleep, withAbort } from '../internal/time.ts';
+import { MAX_TIMER_MS, pollDelay, sleep } from '../internal/time.ts';
 import { pixelsProvenMasked } from '../run/secrecy.ts';
 import type {
   EngineDisposeOptions,
@@ -57,7 +57,6 @@ import {
   type NodeRef,
   type Observation,
   type PointerActionKind,
-  type RunnerReadOptions,
   type SemanticNode,
   type SessionApp,
   type SessionArtifacts,
@@ -81,8 +80,6 @@ export interface HandleSessionOptions {
   readonly onEvent?: ((event: SessionEvent) => void) | undefined;
   /** Redacts a caller's label before it names a file, and an event before `onEvent` hears it, so no secret lands in either; the session's ledger exists only once the session does. */
   readonly redact?: ((text: string) => string) | undefined;
-  /** The budget of the handle's `autoLaunch`: the target's `launchTimeout`. */
-  readonly launchTimeoutMs?: number | undefined;
 }
 
 /** What the engine or the app did on its own, as a program's `onEvent` hears it: an engine event other than a download or a snapshot. */
@@ -366,15 +363,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    * handle, so a class-based handle keeps its `this`. Read apart, so a
    * member that answers `undefined` is never taken for a missing one. The
    * call's signal is bounded by the operation's budget and its failure
-   * normalized. An `onScreen` one waits for the app's first launch first.
+   * normalized.
    */
   const guard =
-    <A extends unknown[], R>(what: string, member: (current: EngineSessionHandle) => unknown, invoke: (current: EngineSessionHandle, call: EngineCall, ...args: A) => Promise<R> | undefined, onScreen = false) =>
+    <A extends unknown[], R>(what: string, member: (current: EngineSessionHandle) => unknown, invoke: (current: EngineSessionHandle, call: EngineCall, ...args: A) => Promise<R> | undefined) =>
     async (operation: EngineCall, ...args: A): Promise<R> => {
       const current = requireHandle();
       if (member(current) === undefined) return unsupported(what);
-      // The one cold launch waits on the caller's signal alone, on its own budget: the operation's timeout starts once it is over.
-      if (onScreen) await autoLaunched(current, operation).catch((cause: unknown) => normalize(cause, what));
       const { call, done } = engineCall(operation);
       try {
         // The member is there, so what it answered is its own, undefined included.
@@ -386,45 +381,57 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       }
     };
 
-  /** Ends with the session: what a launch started for the first screen operation runs on, apart from the operation that asked. */
-  const life = new AbortController();
-  let launching: Promise<void> | undefined;
   /**
-   * The handle's `autoLaunch`, once per handle, before the first operation
-   * on the screen. It runs on the launch budget, not the operation's: the
-   * operation's timeout starts after it, and an operation whose signal ends
-   * first stops waiting while the launch goes on for the next. A launch that
-   * fails is tried again by the next operation.
+   * Whether the app is open in this handle: set by an open, a navigation,
+   * or a launch, cleared by a close, a reset, or a storage restore. A screen
+   * read or action before it fails fast, whatever the engine still shows.
    */
-  const autoLaunched = async (current: EngineSessionHandle, operation: EngineCall): Promise<void> => {
-    if (current.autoLaunch === undefined) return;
-    if (launching === undefined) {
-      const run = (async () => {
-        const timeoutMs = options.launchTimeoutMs ?? operation.timeoutMs;
-        const { call, done } = engineCall({ signal: life.signal, timeoutMs, origin: operation.origin });
-        try {
-          // Raced, so a launch that ignores its signal still ends at the launch timeout; a late rejection is absorbed.
-          await withAbort(async () => current.autoLaunch?.(call), call.signal, () => signalError(call.signal));
-        } catch (cause) {
-          normalize(cause, 'launching the app');
-        } finally {
-          done();
-        }
-      })();
-      launching = run;
-      // Cleared once it is stored, so even a launch that threw before its first await is tried again.
-      run.catch(() => {
-        if (launching === run) launching = undefined;
-      });
-    }
-    // An operation whose budget ran out fails as a timeout, not as a cancellation.
-    await withAbort(launching, operation.signal, () => signalError(operation.signal));
+  let appOpen = false;
+  /** Counts the changes to `appOpen`, so a failed open puts back what it found only when nothing changed it since. */
+  let appStateChanges = 0;
+  const markOpen = (open: boolean): void => {
+    appOpen = open;
+    appStateChanges += 1;
   };
-  /** Why `signal` ended the launch: its own engine error, such as a timeout, else a cancellation. */
-  const signalError = (signal: AbortSignal): Error => {
-    const reason: unknown = signal.reason;
-    return reason instanceof Error && asEngineError(reason) !== undefined ? reason : new EngineError('CANCELLED', 'launching the app cancelled', { retryable: false });
+  /** Marks the app open while an open runs, so a read alongside it (a page script during a navigation) reaches the app; a failed open puts back what it found. */
+  const beginOpen = (): ((succeeded: boolean) => void) => {
+    const before = appOpen;
+    markOpen(true);
+    const mine = appStateChanges;
+    return (succeeded) => {
+      if (!succeeded && appStateChanges === mine) markOpen(before);
+    };
   };
+  const requireOpen = (): void => {
+    if (!appOpen) throw new EngineError('INVALID_STATE', 'the app is not open: call app.open() or screen.navigate() first', { retryable: false });
+  };
+  const gated =
+    <A extends unknown[], R>(raw: (operation: EngineCall, ...args: A) => Promise<R>) =>
+    async (operation: EngineCall, ...args: A): Promise<R> => {
+      requireOpen();
+      return raw(operation, ...args);
+    };
+  /** A close takes effect once it is done: until then the app still answers reads. */
+  const closing =
+    <A extends unknown[], R>(raw: (operation: EngineCall, ...args: A) => Promise<R>) =>
+    async (operation: EngineCall, ...args: A): Promise<R> => {
+      const result = await raw(operation, ...args);
+      markOpen(false);
+      return result;
+    };
+  const opens =
+    <A extends unknown[], R>(raw: (operation: EngineCall, ...args: A) => Promise<R>) =>
+    async (operation: EngineCall, ...args: A): Promise<R> => {
+      const settle = beginOpen();
+      try {
+        const result = await raw(operation, ...args);
+        settle(true);
+        return result;
+      } catch (cause) {
+        settle(false);
+        throw cause;
+      }
+    };
 
   let locateRevision = 0;
 
@@ -443,26 +450,23 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     if (known !== undefined && known.ref.revision !== ref.revision) throw stale(ref);
   };
 
-  const listScreensRaw = guard('screens', (h) => h.screens?.list, (h, call) => h.screens?.list(call), true);
-  const listScreensAsIsRaw = guard('screens', (h) => h.screens?.list, (h, call) => h.screens?.list(call));
-  const focusScreenRaw = guard('screens', (h) => h.screens?.focus, (h, call, target: EngineScreenTarget) => h.screens?.focus(target, call), true);
+  const listScreensRaw = guard('screens', (h) => h.screens?.list, (h, call) => h.screens?.list(call));
+  const focusScreenRaw = guard('screens', (h) => h.screens?.focus, (h, call, target: EngineScreenTarget) => h.screens?.focus(target, call));
   const closeScreenRaw = guard('screens', (h) => h.screens?.close, (h, call, target: EngineScreenTarget) => h.screens?.close(target, call));
   const openScreenRaw = guard('opening a screen', (h) => h.screens?.open, (h, call) => h.screens?.open?.(call));
-  const locateRaw = guard('locators (screen)', (h) => h.locate, (h, call, expression: LocatorExpression) => h.locate?.(expression, call), true);
-  const observeRaw = guard('observation', (h) => h.observe, (h, call, observeOptions: EngineObserveOptions) => h.observe?.(observeOptions, call), true);
-  const observeAsIsRaw = guard('observation', (h) => h.observe, (h, call, observeOptions: EngineObserveOptions) => h.observe?.(observeOptions, call));
-  const readStyleRaw = guard('computed styles', (h) => h.readStyle, (h, call, ref: NodeRef, properties: readonly ComputedStyleProperty[]) => h.readStyle?.(ref, properties, call), true);
-  const viewportIntersectionRaw = guard('viewport geometry (toBeInViewport)', (h) => h.measureViewportIntersection, (h, call, ref: NodeRef) => h.measureViewportIntersection?.(ref, call), true);
-  const performRaw = guard('actions', (h) => h.perform, (h, call, ref: NodeRef, action: LocatorAction) => h.perform?.(ref, action, call), true);
-  const performAtRaw = guard('point actions', (h) => h.performAt, (h, call, point: ViewportPoint, action: PointerAction) => h.performAt?.(point, action, call), true);
-  const screenshotRaw = guard('screenshots', (h) => h.artifacts?.screenshot, (h, call, screenshotOptions: EngineScreenshotOptions) => h.artifacts?.screenshot(screenshotOptions, call), true);
-  const screenshotAsIsRaw = guard('screenshots', (h) => h.artifacts?.screenshot, (h, call, screenshotOptions: EngineScreenshotOptions) => h.artifacts?.screenshot(screenshotOptions, call));
-  const navigateRaw = guard('navigation', (h) => h.navigate, (h, call, navigateOptions: EngineNavigateOptions) => h.navigate?.(navigateOptions, call));
+  const locateRaw = gated(guard('locators (screen)', (h) => h.locate, (h, call, expression: LocatorExpression) => h.locate?.(expression, call)));
+  const observeRaw = gated(guard('observation', (h) => h.observe, (h, call, observeOptions: EngineObserveOptions) => h.observe?.(observeOptions, call)));
+  const readStyleRaw = gated(guard('computed styles', (h) => h.readStyle, (h, call, ref: NodeRef, properties: readonly ComputedStyleProperty[]) => h.readStyle?.(ref, properties, call)));
+  const viewportIntersectionRaw = gated(guard('viewport geometry (toBeInViewport)', (h) => h.measureViewportIntersection, (h, call, ref: NodeRef) => h.measureViewportIntersection?.(ref, call)));
+  const performRaw = gated(guard('actions', (h) => h.perform, (h, call, ref: NodeRef, action: LocatorAction) => h.perform?.(ref, action, call)));
+  const performAtRaw = gated(guard('point actions', (h) => h.performAt, (h, call, point: ViewportPoint, action: PointerAction) => h.performAt?.(point, action, call)));
+  const screenshotRaw = guard('screenshots', (h) => h.artifacts?.screenshot, (h, call, screenshotOptions: EngineScreenshotOptions) => h.artifacts?.screenshot(screenshotOptions, call));
+  const navigateRaw = opens(guard('navigation', (h) => h.navigate, (h, call, navigateOptions: EngineNavigateOptions) => h.navigate?.(navigateOptions, call)));
   // Read into memory inside the call: a Blob backed by the engine's file would fail to read once the handle is disposed.
   const storageGetRaw = guard('storage read', (h) => h.storage?.get, (h, call) => h.storage?.get(call).then((state) => inMemory(checkStorage(state, engine.name))));
-  const storageSetRaw = guard('storage restore', (h) => h.storage?.set, (h, call, state: EngineStorageData) => h.storage?.set(state, call));
-  const typeRaw = guard('keyboard input', (h) => h.keyboard?.type, (h, call, typeOptions: EngineTypeOptions) => h.keyboard?.type(typeOptions, call), true);
-  const pressRaw = guard('keyboard input', (h) => h.keyboard?.press, (h, call, pressOptions: EnginePressOptions) => h.keyboard?.press(pressOptions, call), true);
+  const storageSetRaw = closing(guard('storage restore', (h) => h.storage?.set, (h, call, state: EngineStorageData) => h.storage?.set(state, call)));
+  const typeRaw = gated(guard('keyboard input', (h) => h.keyboard?.type, (h, call, typeOptions: EngineTypeOptions) => h.keyboard?.type(typeOptions, call)));
+  const pressRaw = gated(guard('keyboard input', (h) => h.keyboard?.press, (h, call, pressOptions: EnginePressOptions) => h.keyboard?.press(pressOptions, call)));
   const startVideoRaw = guard('video recording', (h) => h.artifacts?.startVideo, (h, call) => h.artifacts?.startVideo?.(call));
   const stopVideoRaw = guard('video recording', (h) => h.artifacts?.stopVideo, (h, call) => h.artifacts?.stopVideo?.(call));
   const flushRaw = guard('flushing background handlers', (h) => h.flush, (h, call) => h.flush?.(call));
@@ -488,12 +492,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     return checkScreen(screen);
   };
 
-  const restart = guard('app restart', (h) => h.restart, (h, call) => h.restart?.(call));
+  const restart = opens(guard('app restart', (h) => h.restart, (h, call) => h.restart?.(call)));
+  const closeApp = closing(guard('closing the app', (h) => h.closeApp, (h, call) => h.closeApp?.(call)));
   const app: SessionApp = {
     open: (url, operation) => navigateRaw(operation, { url }),
-    ensureLaunched: (operation) => autoLaunched(requireHandle(), operation),
-    get handleOpen() { return handle !== undefined; }, get autoLaunches() { return handle?.autoLaunch !== undefined; },
-    back: guard('back navigation', (h) => h.back, (h, call) => h.back?.(call), true),
+    back: gated(guard('back navigation', (h) => h.back, (h, call) => h.back?.(call))),
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {
       const startedMs = Date.now();
@@ -513,7 +516,18 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     get restart() {
       return handle?.restart === undefined ? undefined : restart;
     },
-    reset: guard('app state reset', (h) => h.reset, (h, call) => h.reset?.(call)),
+    get close() {
+      return handle?.closeApp === undefined ? undefined : closeApp;
+    },
+    reset: closing(guard('app state reset', (h) => h.reset, (h, call) => h.reset?.(call))),
+    get isOpen() {
+      return appOpen;
+    },
+    opened() {
+      markOpen(true);
+    },
+    opening: beginOpen,
+    requireOpen,
   };
 
   let screenshots = 0;
@@ -544,9 +558,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     return written;
   };
   const startVideo = (operation: EngineCall): Promise<void> => startVideoRaw(operation);
-  const screenshot = async (label: string | undefined, operation: EngineCall, screenshotOptions?: EngineScreenshotOptions & RunnerReadOptions): Promise<string> => {
-    const { launch, ...engineOptions } = screenshotOptions ?? {};
-    const png = await (launch === false ? screenshotAsIsRaw : screenshotRaw)(operation, engineOptions);
+  const screenshot = async (label: string | undefined, operation: EngineCall, screenshotOptions?: EngineScreenshotOptions): Promise<string> => {
+    const png = await screenshotRaw(operation, screenshotOptions ?? {});
     if (!(png instanceof Blob) || png.size === 0) throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} answered a screenshot with something other than a non-empty PNG Blob`, { retryable: false });
     const bytes = new Uint8Array(await png.arrayBuffer());
     screenshots += 1;
@@ -654,8 +667,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /** The open screens with the first one at the front, the rest in the engine's order. */
-  const listWindows = async (operation: EngineCall, listOptions?: RunnerReadOptions): Promise<readonly EngineScreen[]> => {
-    const listed = (await retryListing(listOptions?.launch === false ? listScreensAsIsRaw : listScreensRaw, operation)).map(checkScreen);
+  const listWindows = async (operation: EngineCall): Promise<readonly EngineScreen[]> => {
+    const listed = (await retryListing(listScreensRaw, operation)).map(checkScreen);
     forgetClosedScreens(listed);
     const first = listed.findIndex((screen) => screen.first);
     return first <= 0 ? listed : [listed[first]!, ...listed.slice(0, first), ...listed.slice(first + 1)];
@@ -666,10 +679,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    * of the observation's budget since `startedMs`; undefined without screens,
    * when reading them fails, or when the observation spent the budget.
    */
-  const tabsOf = async (operation: EngineCall, startedMs: number, launch: boolean): Promise<{ readonly count: number; readonly active: number } | undefined> => {
+  const tabsOf = async (operation: EngineCall, startedMs: number): Promise<{ readonly count: number; readonly active: number } | undefined> => {
     if (handle?.screens === undefined) return undefined;
     try {
-      return observedTabs(await (launch ? listScreensRaw : listScreensAsIsRaw)(leftSince(operation, startedMs)));
+      return observedTabs(await listScreensRaw(leftSince(operation, startedMs)));
     } catch {
       return undefined;
     }
@@ -715,14 +728,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     async observe(operation, observeOptions) {
       const startedMs = Date.now();
-      const launch = observeOptions?.launch !== false;
-      const snapshot = await (launch ? observeRaw : observeAsIsRaw)(operation, {
+      const snapshot = await observeRaw(operation, {
         ...(observeOptions?.pixels === true ? { pixels: true } : {}),
         ...(observeOptions?.pixelFallback === true ? { pixelFallback: true } : {}),
         ...(observeOptions?.comparable === true ? { comparable: true } : {}),
         ...(observeOptions?.fullPage === true ? { fullPage: true } : {}),
       });
-      const tabs = await tabsOf(operation, startedMs, launch);
+      const tabs = await tabsOf(operation, startedMs);
       const minted = `${OBSERVE_REVISION_PREFIX}${revision + 1}`;
       const metadata = {
         root: { ...snapshot.root.ref, revision: minted },
@@ -857,7 +869,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         requireKey(key);
         return pressRaw(operation, { key });
       },
-      dismiss: guard('keyboard dismissal', (h) => h.keyboard?.dismiss, (h, call) => h.keyboard?.dismiss?.(call), true),
+      dismiss: gated(guard('keyboard dismissal', (h) => h.keyboard?.dismiss, (h, call) => h.keyboard?.dismiss?.(call))),
     },
     async settle(operation) {
       // Again here, not only at open: some facts exist once the attempt ran, such as a page's user agent or a launched app's versions.
@@ -887,7 +899,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (ended) return;
       // Latched before a handle exists too: an open that settles after the close disposes what it opened.
       ended = true;
-      life.abort(new EngineError('CANCELLED', 'the session closed', { retryable: false }));
       if (handle === undefined) return;
       const current = handle;
       const { call, done } = engineCall(operation);
@@ -949,6 +960,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         throw new EngineError('INVALID_STATE', `the session on target "${targetName}" closed while its handle was opening`, { retryable: false });
       }
       handle = opening;
+      markOpen(false);
       declared = declaredOf(opening);
       await readFacts(openOptions.signal);
     },

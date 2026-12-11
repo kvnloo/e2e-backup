@@ -47,7 +47,8 @@ are the switches every launch gets, the app's own and Chromium's. For a packaged
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 
-test('signs in', async ({ screen }) => {
+test('signs in', async ({ app, screen }) => {
+  await app.open();
   await screen.getByRole('textbox', 'Username').fill('ada');
   await screen.getByRole('textbox', 'Password').fill(credentials.user('ada').password);
   await screen.getByRole('button', 'Sign in').tap();
@@ -57,18 +58,18 @@ test('signs in', async ({ screen }) => {
 
 ## How it works
 
-- **Launch.** The first screen operation starts the app on an empty
-  user-data directory and waits for a window to load; `context.restart()`
-  launches it fresh. Every test ends with the app quit.
+- **Launch.** `app.open()` starts the app on an empty user-data directory
+  and waits for a window to load; `app.open({ restart: true })` launches it
+  fresh. Every test ends with the app quit.
 - **Read.** One in-page read of the window's document by `@e2e-dev/dom`,
   the reader `web()` uses, so a window has the roles and names a web page has.
 - **Act.** Trusted mouse and keyboard input, once the node is enabled, on
   screen, and topmost at its point.
-- **Windows.** The agent sees them as tabs. `context` has
-  `restart(options)` (per-test arguments and environment), `userDataDir`,
-  `evaluate` (main process), `waitForDownload`, `onDialog`, `menu` (the
-  menu bar, on macOS), and `waitForURL`. `expect(context)` asserts the active window's URL and
-  title, and an element's class. Each window is a screen of the test's
+- **Windows.** The agent sees them as tabs. `app` has `open(options)`
+  (per-test arguments and environment), `userDataDir`, `evaluate` (main
+  process), and `menu` (the menu bar, on macOS); `context` has
+  `waitForDownload` and `onDialog`. `expect(screen)` asserts the active
+  window's URL and title, and an element's class. Each window is a screen of the test's
   `context`: `screen` stays on the first window, `context.screens()` lists
   every window, `context.waitForScreen()` returns one the app opens, and
   each has `url`, `reload`, `locator` (CSS), `evaluate` (its page),
@@ -86,14 +87,14 @@ Not on Electron, because the platform has no such thing:
 | --- | --- |
 | `prompt()` | Electron does not implement it. Build the prompt in the page |
 | Headless mode | On Linux CI, run under a virtual display such as `xvfb-run` |
-| Menu accelerators from key presses sent to the page | On macOS, `screen.keyboard.press(key, { native: true })` or `context.menu.click`; elsewhere, call the menu item from `context.evaluate` |
+| Menu accelerators from key presses sent to the page | On macOS, `screen.keyboard.press(key, { native: true })` or `app.menu.click`; elsewhere, call the menu item from `app.evaluate` |
 
 Not supported yet:
 
 | What | Until then |
 | --- | --- |
 | Content inside an `iframe` or `webview` | A `webview` guest is listed as a window: `context.waitForScreen()` |
-| Routes and cookies | `session.defaultSession` in `context.evaluate` |
+| Routes and cookies | `session.defaultSession` in `app.evaluate` |
 | Session save and restore | |
 
 [The Electron guide](https://e2e.com/docs/electron) lists every difference

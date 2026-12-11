@@ -1,5 +1,5 @@
 /**
- * What `context` and every `screen` share: `url` and
+ * What the deprecated `browser` and every `screen` share: `url` and
  * `evaluate`, on the tab a call names. The browser's calls name no screen,
  * so they go to the tab shown; a screen's name that screen's tab. Each
  * screen adds `locator` and `frameLocator`, the engine's own queries on it.
@@ -9,9 +9,8 @@
 import {
   ConfigurationError,
   customLocator,
-  Deadline,
+  expectable,
   isSecret,
-  isTimeoutReason,
   keyLabel,
   rejectUnknownOptions,
   resolveNavigationUrl,
@@ -27,10 +26,13 @@ import {
   type LocatorExpression,
   type ScreenScope,
 } from '@e2e-dev/core/engine';
-import type { ActionOptions } from '@e2e-dev/core';
+import type { ActionOptions, Expectable } from '@e2e-dev/core';
 import type { Page } from 'playwright-core';
 import { classifyInputError } from './actions.ts';
 import { compileEvaluation, decodeEvaluation, pageFunctionSource } from './evaluation.ts';
+import { pageExpectation } from './expectation.ts';
+import { timeoutOption } from './operation-budget.ts';
+import type { BrowserExpectation } from './browser.ts';
 import type { FrameScreen, WebExtension, WebKeyboard, WebMouse, WebScreenMembers, WebTypeOptions } from './fixtures.ts';
 import { frameNode, selectorNode } from './locators.ts';
 import { pageScriptFailure } from './support.ts';
@@ -49,29 +51,6 @@ export interface GotoOptions {
 
 export type PageMembers = Pick<WebScreenMembers, 'url' | 'evaluate'>;
 
-/** How much earlier than its call a wait inside it gives up, so it reports what it waited for rather than the step's bare timeout. */
-const WAIT_MARGIN_MS = 250;
-
-/** The deadline a wait inside a call of `timeoutMs` gives up at: a little before the call's own. */
-export function waitDeadline(timeoutMs: number): Deadline {
-  return new Deadline(Math.max(0, timeoutMs - Math.min(WAIT_MARGIN_MS, timeoutMs / 10)));
-}
-
-/**
- * Whether `call` ended because its own budget ran out, not because the test
- * was cancelled. Under load the call's timer can fire before the earlier
- * `waitDeadline` of a wait inside it, which then reports what it waited for
- * rather than a bare cancellation.
- */
-export function callTimedOut(call: EngineCall): boolean {
-  return call.signal.aborted && isTimeoutReason(call.signal.reason);
-}
-
-/** The timeout a call's options name, for a step whose budget they may set. */
-export function timeoutOption(options: unknown): number | undefined {
-  return typeof options === 'object' && options !== null ? (options as { readonly timeout?: number }).timeout : undefined;
-}
-
 /** Resolves a URL a test wrote against the app's: relative to `app.url` on the run's port, refused for a scheme or a file the harness refuses. */
 export function urlResolver(app: EngineApp): (url: string) => string {
   return (url) => resolveNavigationUrl(url, app.base).url;
@@ -84,8 +63,8 @@ function requireSelector(method: string, selector: unknown): string {
   return selector;
 }
 
-/** The page members of `owner` (`context`, or `screen`), which names them in their failures and steps. */
-export function pageMembers(surface: PlaywrightSurface, step: EngineStepFactory, owner: 'context' | 'screen'): PageMembers {
+/** The page members of `owner` (the deprecated `browser`, or `screen`), which names them in their failures and steps. */
+export function pageMembers(surface: PlaywrightSurface, step: EngineStepFactory, owner: 'browser' | 'screen'): PageMembers {
   const evaluate = step({ name: `${owner}.evaluate` }, async (call, fn: string | ((arg?: never) => JsonValue | Promise<JsonValue>), arg?: JsonValue): Promise<JsonValue> => {
     const source = typeof fn === 'string' ? fn : pageFunctionSource(fn);
     validateJsonValue(arg, 'evaluate argument');
@@ -122,7 +101,7 @@ export function pageMembers(surface: PlaywrightSurface, step: EngineStepFactory,
 export function navigation(surface: PlaywrightSurface, step: EngineStepFactory, name: string) {
   // Options of any type: core passes `screen.navigate` whatever the test gave it.
   return step<[url: string, options?: unknown], void>(
-    { name, label: (url) => String(url), timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
+    { name, label: (url) => String(url), opens: true, timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
     async (call, url, options) => {
       if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${name} takes the URL to open, as a string`);
       if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', `${name} options must be a plain object`);
@@ -141,12 +120,13 @@ const NAVIGATION_EVENTS: readonly NavigationEvent[] = ['load', 'domcontentloaded
 
 /**
  * A history step of the tab `owner`'s calls name (the shown one for
- * `context`, its own for a screen): the lifecycle budget unless its options
- * name one.
+ * `context`, its own for a screen): `budget`, the lifecycle timeout unless
+ * given, unless its options name one.
  */
-export function historyStep(surface: PlaywrightSurface, step: EngineStepFactory, name: string, run: (page: Page, call: EngineCall) => Promise<unknown>) {
+export function historyStep(surface: PlaywrightSurface, step: EngineStepFactory, name: string, run: (page: Page, call: EngineCall) => Promise<unknown>, budget: 'lifecycle' | 'action' = 'lifecycle') {
   // Through `acted`, as `back` is: a traced run keeps the screen the navigation led to.
-  return step<[options?: ActionOptions], void>({ name, timeout: (options) => timeoutOption(options) ?? 'lifecycle' }, async (call) => {
+  return step<[options?: ActionOptions], void>({ name, timeout: (options) => timeoutOption(options) ?? budget }, async (call, options) => {
+    rejectUnknownOptions(name, options, ['timeout']);
     await surface.acted(call, surface.guard(call, 'navigation', (operation) => surface.navigating(operation, (page) => run(page, operation))));
   });
 }
@@ -206,7 +186,8 @@ interface TabInput<Args extends unknown[]> {
  */
 function tabInput(surface: PlaywrightSurface, step: EngineStepFactory): { readonly keyboard: WebKeyboard; readonly mouse: WebMouse } {
   const input = <Args extends unknown[]>(name: string, { label, timeout, check, send }: TabInput<Args>) =>
-    step<Args, void>({ name: `screen.${name}`, ...(label === undefined ? {} : { label }), ...(timeout === undefined ? {} : { timeout }), ...(check === undefined ? {} : { check }) }, async (call, ...args) => {
+    step<Args, void>({ name: `screen.${name}`, ...(label === undefined ? {} : { label }), ...(timeout === undefined ? {} : { timeout }) }, async (call, ...args) => {
+      check?.(...args);
       await surface.acted(call, surface.guard(call, name, (operation) => surface.onTab(operation, (tab) => send(tab, operation.signal, ...args)), classifyInputError));
     });
   const plainText = (value: unknown, method: string): void => {
@@ -254,17 +235,34 @@ function tabInput(surface: PlaywrightSurface, step: EngineStepFactory): { readon
   };
 }
 
-/** What `extend()` gives each screen: its members, its keyboard (Playwright's, so every key name it has works), and a `navigate` that takes `waitUntil`. */
-export function screenHooks(surface: PlaywrightSurface): Pick<WebExtension, 'screen' | 'keyboard' | 'navigate'> {
+/**
+ * What `extend()` gives each screen: its members, with `navigate` (which
+ * takes `waitUntil`), `back`, and `waitForURL`, its keyboard (Playwright's,
+ * so every key name it has works), and `expect(screen)`'s `toHaveURL`,
+ * `toHaveTitle`, and `toHaveClass` on its own tab.
+ */
+export function screenHooks(surface: PlaywrightSurface, waitForURL: (step: EngineStepFactory) => WebScreenMembers['waitForURL'], resolveUrl: (url: string) => string): Pick<WebExtension, 'screen' | 'keyboard'> {
   return {
-    screen: (screen, _info, step) => ({ ...screenMembers(surface, screen, step) }),
+    screen: (screen, _info, step) => {
+      const expectation = pageExpectation(step, {
+        url: (call) => surface.guard(call, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url())),
+        title: (call) => surface.guard(call, 'title', (operation) => surface.onTab(operation, ({ page }) => page.title())),
+        baseHref: () => resolveUrl(''),
+      });
+      const members: Omit<WebScreenMembers, 'keyboard' | keyof Expectable<BrowserExpectation>> = {
+        ...screenMembers(surface, screen, step),
+        navigate: navigation(surface, step, 'screen.navigate'),
+        back: historyStep(surface, step, 'screen.back', (page, call) => page.goBack({ waitUntil: 'load', timeout: call.timeoutMs }), 'action'),
+        waitForURL: waitForURL(step),
+      };
+      return expectable<Record<string, unknown>, BrowserExpectation>({ ...members }, () => expectation(false));
+    },
     keyboard: (_core, _info, step) => tabInput(surface, step).keyboard,
-    navigate: (_info, step) => navigation(surface, step, 'screen.navigate'),
   };
 }
 
-/** `extend().screen`: the page members of one screen, on that screen's tab whichever one is shown, its history, mouse, and selector queries. Its keyboard and `navigate` are `extend()`'s own hooks. */
-export function screenMembers(surface: PlaywrightSurface, screen: ScreenScope, step: EngineStepFactory): Omit<WebScreenMembers, 'keyboard' | 'navigate'> {
+/** The page members of one screen, on that screen's tab whichever one is shown: its page calls, `reload` and `forward`, mouse, and selector queries. */
+export function screenMembers(surface: PlaywrightSurface, screen: ScreenScope, step: EngineStepFactory): Omit<WebScreenMembers, 'keyboard' | 'navigate' | 'back' | 'waitForURL' | keyof Expectable<BrowserExpectation>> {
   return {
     ...pageMembers(surface, step, 'screen'),
     reload: historyStep(surface, step, 'screen.reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),

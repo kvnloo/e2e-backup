@@ -14,7 +14,7 @@ const echoing = (): ScriptedNode[] => [{ id: 'echo', role: 'paragraph', name: ''
 
 describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
   let dir = '';
-  let launched: CoreContext[] = [];
+  let launched: { close(): Promise<void> }[] = [];
 
   beforeEach(() => {
     mkdirSync(PROJECTS, { recursive: true });
@@ -23,10 +23,10 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
   });
 
   afterEach(async () => {
-    for (const opened of launched) await opened.dispose().catch(() => undefined);
+    for (const opened of launched) await opened.close().catch(() => undefined);
   });
 
-  async function host(engine: Parameters<typeof launch>[0], options: Parameters<typeof launch>[1] = {}): Promise<CoreContext> {
+  async function host<Engine extends Parameters<typeof launch>[0]>(engine: Engine, options: Parameters<typeof launch>[1] = {}): Promise<CoreContext<Engine>> {
     const opened = await launch(engine, { cwd: dir, ...options });
     launched.push(opened);
     return opened;
@@ -36,7 +36,7 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
   async function savedStorage(): Promise<Blob> {
     const saving = await launch(createFakeEngine({ scene: echoing, storage: true }).engine, { cwd: dir, app: FAKE_APP, secrets: { TOKEN } });
     const storage = await saving.storage.get();
-    await saving.dispose();
+    await saving.close();
     return storage;
   }
 
@@ -59,7 +59,7 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
     const sibling = await plain.create({ storage });
     await sibling.screen.navigate('/');
     expect(await sibling.screen.tree()).not.toContain(TOKEN);
-    await sibling.dispose();
+    await sibling.close();
 
     const other = await host(createFakeEngine({ scene: echoing, storage: true }).engine, { app: FAKE_APP });
     await other.storage.set(storage);
@@ -126,10 +126,10 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
     });
     const context = await launch(fake.engine, { cwd: dir, app: FAKE_APP });
     const sibling = await context.create();
-    const siblingDisposing = sibling.dispose().then(() => void order.push('sibling disposed'));
+    const siblingDisposing = sibling.close().then(() => void order.push('sibling disposed'));
     // The sibling's handle is closing when the first context's dispose starts.
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const disposing = context.dispose().then(() => void order.push('first disposed'));
+    const disposing = context.close().then(() => void order.push('first disposed'));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(order).toEqual([]);
     release();
@@ -141,11 +141,11 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
     const fake = createFakeEngine();
     const context = await launch(fake.engine, { cwd: dir, app: FAKE_APP });
     const child = await context.create();
-    await child.dispose();
+    await child.close();
     await expect(child.create()).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.stats()).toMatchObject({ opens: 2 });
     const other = await context.create();
-    await context.dispose();
+    await context.close();
     await expect(context.create()).rejects.toMatchObject({ code: 'CANCELLED' });
     await expect(other.create()).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.stats()).toMatchObject({ opens: 3, closes: 3, disposes: 1 });
@@ -157,7 +157,7 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
     const fake = createFakeEngine({
       extend: () => (handle) => {
         // The dispose starts while the sibling's members are built.
-        if (handle.index === 1) disposing = first!.dispose();
+        if (handle.index === 1) disposing = first!.close();
         return {};
       },
     });
@@ -195,7 +195,7 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
     const opening = context.create();
     // The sibling's handle is opening when the dispose starts.
     await new Promise((resolve) => setTimeout(resolve, 50));
-    const disposing = context.dispose();
+    const disposing = context.close();
     release();
     await expect(opening).rejects.toMatchObject({ code: 'CANCELLED' });
     await disposing;

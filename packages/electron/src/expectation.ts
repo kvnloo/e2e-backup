@@ -1,5 +1,5 @@
 /**
- * `expect(context)` and `context.waitForURL`: conditions of the active
+ * `expect(context)` and `screen.waitForURL`: conditions of the active
  * window polled against the assertion timeout, as `expect(context)` polls
  * a tab's on the web. Each failure reports the last read.
  */
@@ -79,30 +79,48 @@ export class WindowConditions {
     return cause.retryable || (cause.code === 'INVALID_STATE' && this.surface.appRunning && !this.surface.shownCrashed);
   }
 
-  private url(call: PollCall, expected: string | RegExp, options: { readonly ignoreCase?: boolean; readonly timeout?: number } | undefined, engineCall: EngineCall): Promise<void> {
+  private url(
+    call: PollCall,
+    expected: string | RegExp,
+    options: { readonly ignoreCase?: boolean; readonly timeout?: number } | undefined,
+    engineCall: EngineCall,
+    window: () => AppWindow = () => this.surface.shownWindow(),
+  ): Promise<void> {
     const ignoreCase = options?.ignoreCase;
     const wanted = wantedUrl(call.name, expected, options);
     return this.poll(call, `URL ${String(wanted)}${ignoreCase === true ? ' (ignoring case)' : ''}`, () => {
-      const url = this.surface.shownWindow().page.url();
+      const url = window().page.url();
       return Promise.resolve({ matches: urlMatches(url, wanted, String(wanted), ignoreCase), observed: `URL ${url}` });
     }, engineCall);
   }
 
-  /** `context.waitForURL()`: the poll `expect(context).toHaveURL` runs. */
-  waitForURL(expected: string | RegExp, options: { readonly timeout?: number } | undefined, engineCall: EngineCall): Promise<void> {
-    checkWaitForURL(expected, options);
-    return this.url({ api: 'context.waitForURL', name: 'context.waitForURL', negated: false }, expected, options, engineCall);
+  /**
+   * `screen.waitForURL()` on the window the call names, and the deprecated
+   * `electron.waitForURL()` on the active one: the poll
+   * `expect(context).toHaveURL` runs.
+   */
+  async waitForURL(api: string, expected: string | RegExp, options: { readonly timeout?: number } | undefined, engineCall: EngineCall): Promise<void> {
+    checkWaitForURL(api, expected, options);
+    const { screenId } = engineCall;
+    const window = screenId === undefined ? undefined : () => this.surface.screenWindow(screenId);
+    await this.url({ api, name: api, negated: false }, expected, options, engineCall, window);
+  }
+
+  /** The window a call reads: the screen's own for a call that names one, else the active one. */
+  private windowOf(engineCall: EngineCall): () => AppWindow {
+    const { screenId } = engineCall;
+    return screenId === undefined ? () => this.surface.shownWindow() : () => this.surface.screenWindow(screenId);
   }
 
   /**
-   * The `expect(context)` matchers, or their negations, each an assertion
+   * The `expect(context)` and `expect(screen)` matchers, or their negations, each an assertion
    * step whose budget is the assertion timeout, or its own `timeout`.
    */
   expectation(step: EngineStepFactory, negated = false): ElectronExpectation {
     const prefix = `expect.${negated ? 'not.' : ''}`;
     const call = (api: string): PollCall => ({ api, name: `${prefix}${api}`, negated });
     const assertion = <Args extends unknown[]>(api: string, label: (...args: Args) => string, run: (engineCall: EngineCall, ...args: Args) => Promise<void>): ((...args: Args) => Promise<void>) =>
-      step<Args, void>({ name: `${prefix}${api}`, kind: 'assertion', launches: true, label, timeout: (...args) => timeoutOption(args.at(-1)) ?? 'assertion' }, run);
+      step<Args, void>({ name: `${prefix}${api}`, kind: 'assertion', label, timeout: (...args) => timeoutOption(args.at(-1)) ?? 'assertion' }, run);
     const timeoutOnly = (api: string, options: object | undefined): void => rejectUnknownOptions(`${prefix}${api}`, options, ['timeout']);
     let negation: ElectronExpectation | undefined;
     const negate = (): ElectronExpectation => (negation ??= this.expectation(step, !negated));
@@ -112,18 +130,24 @@ export class WindowConditions {
       },
       toHaveURL: assertion('toHaveURL', (expected: string | RegExp) => String(expected), (engineCall, expected: string | RegExp, options?: { readonly ignoreCase?: boolean; readonly timeout?: number }) => {
         rejectUnknownOptions(`${prefix}toHaveURL`, options, ['ignoreCase', 'timeout']);
-        return this.url(call('toHaveURL'), expected, options, engineCall);
+        return this.url(call('toHaveURL'), expected, options, engineCall, this.windowOf(engineCall));
       }),
       toHaveTitle: assertion('toHaveTitle', (expected: string | RegExp) => String(expected), (engineCall, expected: string | RegExp, options?: { readonly timeout?: number }) => {
         timeoutOnly('toHaveTitle', options);
         const pattern = toTextPattern(expected, { exact: true });
         return this.poll(call('toHaveTitle'), `title ${describePattern(pattern)}`, async (deadline) => {
-          const window = this.surface.shownWindow();
+          const window = this.windowOf(engineCall)();
+          const read = this.surface.currentTitle(window, { ...engineCall, timeoutMs: deadline.remaining() });
+          // A screen's own window is the one asked about, active or not.
+          if (engineCall.screenId !== undefined) {
+            const own = await read;
+            return { matches: matchesText(own, pattern), observed: `title ${JSON.stringify(own)}` };
+          }
           const switched = whenInactive(this.surface, window);
           let title: string | undefined;
           try {
             // A slow read of a window that is no longer the active one is not waited for: the next poll reads the one that is.
-            title = await Promise.race([this.surface.currentTitle(window, { ...engineCall, timeoutMs: deadline.remaining() }), switched.changed]);
+            title = await Promise.race([read, switched.changed]);
           } finally {
             switched.stop();
           }
@@ -182,10 +206,10 @@ async function readClass(target: Locator): Promise<string | null | undefined> {
   return target.getAttribute('class');
 }
 
-/** Refuses what `context.waitForURL()` cannot wait for, before anything launches the app. */
-export function checkWaitForURL(expected: string | RegExp, options?: { readonly timeout?: number }): void {
-  rejectUnknownOptions('context.waitForURL', options, ['timeout']);
-  wantedUrl('context.waitForURL', expected, undefined);
+/** Refuses what `waitForURL()`, called as `api`, cannot wait for. */
+function checkWaitForURL(api: string, expected: string | RegExp, options?: { readonly timeout?: number }): void {
+  rejectUnknownOptions(api, options, ['timeout']);
+  wantedUrl(api, expected, undefined);
 }
 
 /** The URL a URL condition named `name` waits for: a RegExp as given, or a string parsed as an absolute URL. */

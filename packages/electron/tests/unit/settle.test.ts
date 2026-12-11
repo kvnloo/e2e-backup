@@ -125,17 +125,15 @@ describe('app.restart() and app.clearState() in their time', () => {
     expect(existsSync(file)).toBe(true);
   });
 
-  it('auto-launches once, with no quit first, and never after a restart launched the app', async () => {
-    const launchedFirst = surfaceWith(0);
-    await Promise.all([launchedFirst.surface.autoLaunch(operation(1000)), launchedFirst.surface.autoLaunch(operation(1000))]);
-    await launchedFirst.surface.autoLaunch(operation(1000));
-    expect(launchedFirst.budgets).toHaveLength(1);
-    expect(launchedFirst.quit).not.toHaveBeenCalled();
-
-    const restarted = surfaceWith(0);
-    await restarted.surface.restart(operation(1000));
-    await restarted.surface.autoLaunch(operation(1000));
-    expect(restarted.budgets).toHaveLength(1);
+  it('launches with no quit first, and quits on close() so the next launch starts fresh', async () => {
+    const { surface, quit, budgets } = surfaceWith(0);
+    await surface.openApp(undefined, false, operation(1000));
+    expect(budgets).toHaveLength(1);
+    expect(quit).not.toHaveBeenCalled();
+    await surface.closeApp(operation(1000));
+    expect(quit).toHaveBeenCalledTimes(1);
+    await surface.openApp(undefined, false, operation(1000));
+    expect(budgets).toHaveLength(2);
   });
 
   it('gives the launch after a restart\'s quit what the quit left of the time, not all of it', async () => {

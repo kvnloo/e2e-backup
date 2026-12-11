@@ -39,21 +39,20 @@ export function inputMembers(surface: ElectronSurface, step: EngineStepFactory, 
     if (!hasKey(name)) throw unsupported(`the keyboard has no key ${JSON.stringify(name)}: name a key such as "Shift" or "Enter", or a character of a US keyboard`);
   };
   const holdKey = (direction: 'down' | 'up') =>
-    step({ name: `${owner}.keyboard.${direction}`, label: keyLabel, launches: true, check: (key: string) => knownKey(key, direction) }, async (call, key: string) => {
+    step({ name: `${owner}.keyboard.${direction}`, label: keyLabel }, async (call, key: string) => {
+      knownKey(key, direction);
       await surface.input(`keyboard.${direction}`, (window, budget) => budget.send(() => window.page.keyboard[direction](key)), call);
     });
   return {
     keyboard: {
       press: step<[key: string, options?: ElectronPressOptions], void>(
         {
-          name: `${owner}.keyboard.press`, label: pressLabel, launches: true, timeout: (_key, options) => timeoutOption(options),
-          check: (key, options) => {
-            keyChord(plainText(key, 'press'));
-            rejectUnknownOptions(`${owner}.keyboard.press`, options, ['native', 'timeout']);
-            if (options?.native !== undefined && typeof options.native !== 'boolean') throw new TestError('INVALID_ARGUMENT', `${owner}.keyboard.press({ native }) takes a boolean`);
-          },
+          name: `${owner}.keyboard.press`, label: pressLabel, timeout: (_key, options) => timeoutOption(options),
         },
         async (call, key, options) => {
+          keyChord(plainText(key, 'press'));
+          rejectUnknownOptions(`${owner}.keyboard.press`, options, ['native', 'timeout']);
+          if (options?.native !== undefined && typeof options.native !== 'boolean') throw new TestError('INVALID_ARGUMENT', `${owner}.keyboard.press({ native }) takes a boolean`);
           await (options?.native === true ? surface.pressNativeKey(key, call) : surface.pressKey(key, call));
         },
       ),
@@ -62,36 +61,36 @@ export function inputMembers(surface: ElectronSurface, step: EngineStepFactory, 
       type: step<[text: string, options?: ElectronTypeOptions], void>(
         // A delay per character can outlast the action timeout: paced typing gets the test's.
         {
-          name: `${owner}.keyboard.type`, label: charsLabel, launches: true, timeout: (_value, options) => timeoutOption(options) ?? (paced(options) ? 'test' : 'action'),
-          check: (value, options) => {
-            plainText(value, 'type');
-            rejectUnknownOptions(`${owner}.keyboard.type`, options, ['delay', 'timeout']);
-            const delay = options?.delay ?? 0;
-            if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) throw new TestError('INVALID_ARGUMENT', `${owner}.keyboard.type({ delay }) takes a number of milliseconds`);
-          },
+          name: `${owner}.keyboard.type`, label: charsLabel, timeout: (_value, options) => timeoutOption(options) ?? (paced(options) ? 'test' : 'action'),
         },
         async (call, value, options) => {
+          plainText(value, 'type');
+          rejectUnknownOptions(`${owner}.keyboard.type`, options, ['delay', 'timeout']);
           const delay = options?.delay ?? 0;
+          if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) throw new TestError('INVALID_ARGUMENT', `${owner}.keyboard.type({ delay }) takes a number of milliseconds`);
           await surface.input('keyboard.type', (window, budget) => typeKeys(window, value, delay, budget), call);
         },
       ),
-      insertText: step({ name: `${owner}.keyboard.insertText`, label: charsLabel, launches: true, check: (value: string) => void plainText(value, 'insertText') }, async (call, value: string) => {
+      insertText: step({ name: `${owner}.keyboard.insertText`, label: charsLabel }, async (call, value: string) => {
+        plainText(value, 'insertText');
         await surface.input('keyboard.insertText', (window, budget) => budget.send(() => window.page.keyboard.insertText(value)), call);
       }),
     },
     mouse: {
-      move: step({ name: `${owner}.mouse.move`, launches: true, check: (x: number, y: number) => numbers('move(x, y)', x, y) }, async (call, x: number, y: number) => {
+      move: step({ name: `${owner}.mouse.move` }, async (call, x: number, y: number) => {
+        numbers('move(x, y)', x, y);
         await surface.input('mouse.move', (window, budget) => budget.send(() => window.page.mouse.move(x, y)), call);
       }),
-      down: step({ name: `${owner}.mouse.down`, launches: true, check: (options?: { readonly button?: MouseButton }) => void mouseButton(options) }, async (call, options?: { readonly button?: MouseButton }) => {
+      down: step({ name: `${owner}.mouse.down` }, async (call, options?: { readonly button?: MouseButton }) => {
         const pressed = mouseButton(options);
         await surface.input('mouse.down', (window, budget) => budget.send(() => window.page.mouse.down(pressed)), call);
       }),
-      up: step({ name: `${owner}.mouse.up`, launches: true, check: (options?: { readonly button?: MouseButton }) => void mouseButton(options) }, async (call, options?: { readonly button?: MouseButton }) => {
+      up: step({ name: `${owner}.mouse.up` }, async (call, options?: { readonly button?: MouseButton }) => {
         const released = mouseButton(options);
         await surface.input('mouse.up', (window, budget) => budget.send(() => window.page.mouse.up(released)), call);
       }),
-      wheel: step({ name: `${owner}.mouse.wheel`, launches: true, check: (deltaX: number, deltaY: number) => numbers('wheel(deltaX, deltaY)', deltaX, deltaY) }, async (call, deltaX: number, deltaY: number) => {
+      wheel: step({ name: `${owner}.mouse.wheel` }, async (call, deltaX: number, deltaY: number) => {
+        numbers('wheel(deltaX, deltaY)', deltaX, deltaY);
         await surface.input('mouse.wheel', (window, budget) => sendWheel(budget, window, deltaX, deltaY), call);
       }),
     },

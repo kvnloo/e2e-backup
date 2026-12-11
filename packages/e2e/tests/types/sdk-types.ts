@@ -22,6 +22,7 @@ import {
   type APIRequest,
   type WebResponse,
   type App,
+  type TestApp,
   type ArtifactStore,
   type AsyncExpectation,
   type Context,
@@ -156,7 +157,15 @@ exploreFromE2E;
 removedOpenHost;
 
 declare const agent: Agent;
-declare const appFixture: App;
+declare const appFixture: TestApp;
+declare const coreApp: App;
+// The deprecated members are the test fixture's alone: core's app opens and closes.
+// @ts-expect-error a plain app has no screenshot: screen.screenshot() replaces it
+void coreApp.screenshot();
+void (coreApp.open({ restart: true, timeout: 1_000 }) satisfies Promise<void>);
+// @ts-expect-error app.open() takes options, not a path: screen.navigate() opens one
+void coreApp.open('/cart');
+void (coreApp.close({ timeout: 1_000 }) satisfies Promise<void>);
 declare const remoteStore: CacheStore;
 // @ts-expect-error TraceCacheStore is CacheStore: the store serves the replay cache
 declare const renamedStore: import('../../src/index.ts').TraceCacheStore;
@@ -1223,9 +1232,9 @@ test('uses its context', { session: 'author', sessions: ['reviewer'] }, async ({
   context.agent satisfies Agent;
   const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
   reviewer satisfies Context;
-  await reviewer.dispose();
-  // @ts-expect-error a context needs a name
-  await context.create({ session: 'reviewer' });
+  await reviewer.close();
+  await (await context.create({ session: 'reviewer' })).close();
+  await (await context.create()).close();
   // @ts-expect-error screens come from an engine with tabs or windows, not from the base context
   await context.screens();
 });
@@ -2247,7 +2256,10 @@ const gadgetContext = await launch(gadgetEngine);
 void (gadgetContext satisfies CoreContext<typeof gadgetEngine>);
 await gadgetContext.gadget.poke('typed without an argument');
 void (gadgetContext.screen satisfies Screen);
-void (gadgetContext.screen.navigate('/cart') satisfies Promise<void>);
+// @ts-expect-error navigation is the engine's: a gadget engine adds none to its screens
+void gadgetContext.screen.navigate('/cart');
+void (gadgetContext.app.open() satisfies Promise<void>);
+void (gadgetContext.close() satisfies Promise<void>);
 void (gadgetContext.storage.get() satisfies Promise<Blob>);
 void (gadgetContext.create({ storage: new Blob() }) satisfies Promise<CoreContext<typeof gadgetEngine>>);
 void (gadgetContext.agent.act('checkout', { cacheKey: 'checkout' }));
@@ -2256,8 +2268,10 @@ await using disposed = gadgetContext;
 void disposed;
 // @ts-expect-error a program's context has no test name
 void gadgetContext.name;
-// @ts-expect-error nor the deprecated app
-void gadgetContext.app;
+// @ts-expect-error nor the deprecated app members
+void gadgetContext.app.restart();
+// @ts-expect-error the app restarts with app.open({ restart: true })
+void gadgetContext.restart();
 // @ts-expect-error launch takes no env: the process's is read
 void launch(gadgetEngine, { env: {} });
 // @ts-expect-error nor handleSignals: a program installs its own handlers
@@ -2395,7 +2409,9 @@ void (true satisfies (Exclude<import('e2e/engine').LocatorActionKind, (typeof im
 
 // An engine's extension types its screens and app too, so launch() and a config's test.extend read them without a hand-written type.
 const webContext = await launch(webEngine());
-void (webContext.baseUrl satisfies string);
+void (webContext.app.baseUrl satisfies string | undefined);
+// @ts-expect-error the base URL is the app's
+void webContext.baseUrl;
 void ((await webContext.screens()) satisfies readonly WebScreen[]);
 void ((await webContext.newScreen('/help')) satisfies WebScreen);
 void ((await webContext.waitForScreen({ title: 'Help' })) satisfies WebScreen);
@@ -2407,9 +2423,17 @@ await webContext.screen.mouse.move(1, 2);
 await webContext.screen.reload();
 // @ts-expect-error navigation is the screen's
 void webContext.goto('/');
-await webContext.restart();
-// @ts-expect-error a web context restarts with no options of its own
-void webContext.restart({ bogus: 1 });
+await webContext.app.close();
+await webContext.app.open({ timeout: 1_000 });
+// @ts-expect-error a web app opens with core's options alone
+void webContext.app.open({ bogus: 1 });
+await webContext.screen.navigate('/');
+await webContext.screen.back({ timeout: 1_000 });
+await expect(webContext.screen).toHaveURL('/');
+await expect(webContext.screen).not.toHaveTitle('Gone');
+// @ts-expect-error reads are the screen's
+void webContext.url();
+await webContext.screen.waitForURL('/done');
 // The engine's metadata replaces core's open record: a key it does not declare is a mistake.
 void (webContext.metadata.browser satisfies string);
 // @ts-expect-error web metadata names its fields
@@ -2423,7 +2447,7 @@ declare const bareWorker: EngineWorker<EngineExtension>;
 const bareEngine = defineEngine({ name: 'bare', version: '1.0.0', platform: 'web', start: async () => bareWorker });
 const bareContext = await launch(bareEngine);
 void (bareContext.platform satisfies string);
-void (bareContext.dispose() satisfies Promise<void>);
+void (bareContext.close() satisfies Promise<void>);
 // @ts-expect-error platform stays a string, not whatever an untyped member may be
 void (bareContext.platform satisfies number);
 const webConfig = { targets: [{ engine: webEngine(), app: { url: 'http://localhost:3000' } }] } satisfies E2EConfig;

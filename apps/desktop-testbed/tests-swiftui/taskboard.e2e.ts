@@ -8,7 +8,7 @@ import { expect } from 'e2e';
  */
 test.describe('TaskBoard (SwiftUI)', () => {
   test.beforeEach(async ({ context }) => {
-    await context.restart();
+    await context.app.open();
   });
 
   test('navigates the sidebar and reads per-project lists', async ({ screen }) => {

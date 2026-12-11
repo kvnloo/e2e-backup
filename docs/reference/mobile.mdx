@@ -9,8 +9,8 @@ keywords: [iOS, Android]
 `@e2e-dev/mobile` is the engine for iOS simulators, Android emulators, and
 connected phones, driven through
 [agent-device](https://github.com/callstack/agent-device). It adds device
-methods to `context`, such as `context.setLocale()` and
-`context.installApp()`. `agent`, `screen`, and `expect` work as they do
+methods to `context`, such as `context.setLocale()`, and installs to `app`,
+such as `app.install()`. `agent`, `screen`, and `expect` work as they do
 everywhere; this page covers what is specific to a device target.
 
 ```ts title="e2e.config.ts"
@@ -28,8 +28,9 @@ export default {
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/mobile';
 
-test('General opens in dark mode', async ({ screen, context }) => {
+test('General opens in dark mode', async ({ app, screen, context }) => {
   await context.setAppearance('dark');
+  await app.open();
   await screen.getByText('General').tap();
   await expect(screen.getByText('About')).toBeVisible();
 });
@@ -141,7 +142,7 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
   version, so the name decides.
 - A `DeviceProvider` leases hosted devices instead, one per worker slot at
   `prepare`, and holds each lease until the run ends.
-- `context.closeApp()` ends the agent-device session, so another session can
+- `app.close()` ends the agent-device session, so another session can
   take the device.
 - Two workers never drive the same device, as long as each `device` entry
   names a different one.
@@ -206,7 +207,7 @@ mobile({ platform: 'ios', settle: 300 }); // default: 150
   scroll, or back before the agent observes again. `false` skips the wait.
 - Raise it for slow devices or apps that settle in stages, or lower it to `0`
   to keep only the first re-observation.
-- A test's steps do not settle, except `context.back()`: `expect` verifies
+- A test's steps do not settle, except `screen.back()`: `expect` verifies
   their outcome, and [`transition`](#transition) covers a control that is
   still arriving.
 
@@ -272,17 +273,15 @@ export default {
 ```
 
 - A device target needs `app.bundleId` or `app.appPath`.
-- The app launches fresh before the test's first screen operation. A test
-  that never touches `screen` or `agent` launches nothing.
-- [`screen.navigate(path)`](/reference/screen#screen-navigate) opens the
-  path as a link in the app when the target declares
-  [`app.linkBase`](/reference/config#linkbase), and takes a web URL or a link
-  on the link base's own scheme as given. Without it, `screen.navigate`
-  takes a web URL alone, and any other link goes through
-  [`context.openLink`](#openlink). It launches the app first when it isn't
-  running.
+- Nothing launches the app on its own: a test calls
+  [`app.open()`](#open) or [`screen.navigate(url)`](#navigate) first.
+  Until then, a screen read fails with `APP_NOT_OPEN`.
+- [`screen.navigate(url)`](#navigate) opens a path as a link in the app
+  when the target declares [`app.linkBase`](/reference/config#linkbase),
+  and a web link or a deep link as given. It launches the app first when
+  this test has not launched it.
 - `app.appPath` is the build the suite runs against. The engine installs
-  nothing on its own: [`context.installApp()`](#installapp) installs it where
+  nothing on its own: [`app.install()`](#install) installs it where
   the suite says so. A device provider installs it on the device it leases.
 - Without `bundleId`, the installed bundle id or package becomes the app
   the test launches.
@@ -291,15 +290,14 @@ export default {
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | At config load: no `app.bundleId` and no `app.appPath`; an `app.url` (not supported yet); a link in `bundleId` (a test opens one with `context.openLink`); an unknown permission name; an Apple launch argument such as `AppleLocale`, or a list item `am start` cannot carry, in an object on an Android target. |
-| `UNSUPPORTED_CAPABILITY` | Launching the app (the first screen operation, `screen.navigate()`, `context.restart()`, or `context.storage.clear()`) on a target with no `app.bundleId` before its build is installed. |
+| `INVALID_CONFIG` | At config load: no `app.bundleId` and no `app.appPath`; an `app.url` (not supported yet); a link in `bundleId` (a test opens one with `screen.navigate`); an unknown permission name; an Apple launch argument such as `AppleLocale`, or a list item `am start` cannot carry, in an object on an Android target. |
+| `UNSUPPORTED_CAPABILITY` | Launching the app (`app.open()` or `screen.navigate()`) on a target with no `app.bundleId` before its build is installed. |
 
 #### Launch arguments and permissions
 
 `app.launchArguments` and `app.permissions` ride every fresh launch of the
-pinned app: the launch before the first screen operation,
-`context.restart()`, and `context.storage.clear()`, which resets the
-permissions with the data.
+pinned app: `app.open()` and the launch `screen.navigate()` makes.
+`context.storage.clear()` resets the permissions with the data.
 
 ```ts title="e2e.config.ts"
 export default {
@@ -359,13 +357,13 @@ export default {
   - On an iOS simulator: each privacy service the runtime can set, with
     location `always`. The simulator refuses notifications, so accept that
     prompt with `context.alert('accept')`.
-- [`context.openApp(app, { relaunch: true, launchArguments, permissions })`](#openapp)
-  does the same for one launch of any app.
+- [`app.open({ launchArguments, permissions })`](#open) replaces
+  them for one launch.
 
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | In `app.permissions`: a permission name outside `DevicePermission` (naming the nearest one when it is a likely typo), or a state other than `grant`, `deny`, or `reset`. Fails before any device command. |
-| `INVALID_ARGUMENT` | The same, in `context.openApp`. |
+| `INVALID_ARGUMENT` | The same, in `app.open` or `context.openApp`. |
 
 #### Boot and prepare
 
@@ -374,11 +372,10 @@ so a cold boot on CI is never charged against `launchTimeout`.
 
 - On iOS, `prepare` starts the automation runner on every device.
 - From `@e2e-dev/mobile` 0.14.0, `prepare` doesn't open the app and the
-  first `screen.navigate()` launches it; earlier releases open the pinned app once
-  per device. Before that first `screen.navigate()`, a screen read fails with
-  `APP_NOT_OPEN` on iOS and reads whatever is on screen on Android.
+  test's `app.open()` launches it; earlier releases open the pinned app once
+  per device. Before it, a screen read fails with `APP_NOT_OPEN`.
 - On a reused device, automatic video can show the previous foreground app
-  until `screen.navigate()` runs.
+  until the app opens.
 - A device that cannot boot, or a runner that is busy, wedged, or past its
   watchdog, ends the run in `prepare`.
 - A runner that does not start for another reason is logged and left to the
@@ -410,10 +407,156 @@ timeout; the next attempt waits for them to finish.
 | `keyboard` | `type` and `press` into the focused field, the agent's `type` and `press` without a target and the fallback of `type_at` and `press_at`, and `dismiss`, the agent's `dismiss_keyboard`. |
 | `locate` | Every `screen` query. Text and label queries answer with the innermost match. On Android a test id query, a string or a RegExp, also matches a resource id without its `<package>:id/` prefix, for any package but the framework's `android`, when nothing on the screen matches the full id. `screen.locator('id=…')` is agent-device's selector and takes the full id. |
 | `validate` | Requires `app.bundleId` or `app.appPath` and refuses `app.url` for now, with a note on reaching this machine from the platform's device. |
-| `navigate`, `back`, `restart`, `reset` | `navigate` opens a link in the pinned app, behind `screen.navigate(path)` and the agent's `navigate` tool: a path joined on `app.linkBase`, or a link on `http:`, `https:`, or the link base's own scheme. `restart` is the fresh launch of the pinned app, and `context.openLink(url)` opens any deep link or web link. |
+| `navigate`, `back`, `restart`, `reset` | `navigate` opens a link in the pinned app, behind `screen.navigate(path)` and the agent's `navigate` tool: a path joined on `app.linkBase`, or a link on `http:`, `https:`, or the link base's own scheme. `restart` is the fresh launch of the pinned app behind `app.open()`, and `screen.navigate(url)` also opens any deep link or web link. |
 | `artifacts` | Redacted screenshots under `screenshots/NNN-<label>.png`; a screenshot that cannot be redacted fails instead of being written. Video, when the attempt's [video mode](/reference/config#video) records, as `video/video.mp4`, or a device provider's own recording. |
 | `location` | `<bundle id> / <screen title>`, the replay cache's anchor. The title is the navigation bar's on iOS and the toolbar's on Android. |
 | `storage` | Not declared. `test.setup` and `session:` are unavailable. |
+
+### App
+
+A device target's `app` is the pinned app on the context's device:
+`app.open()` launches it, `app.close()` terminates it, and `install`,
+`uninstall`, and `isInstalled` manage builds on the device. Available from
+`@e2e-dev/mobile` 0.14.0: earlier releases have them on the `device`
+fixture as `installApp`, `uninstallApp`, `isAppInstalled`, and `closeApp`,
+which it keeps, deprecated.
+
+| Member | Returns |
+| --- | --- |
+| [`open`](#open) | `Promise<void>` |
+| [`close`](#close) | `Promise<void>` |
+| [`install`](#install) | `Promise<InstalledApp>` |
+| [`uninstall`](#uninstall) | `Promise<boolean>` |
+| [`isInstalled`](#isinstalled) | `Promise<boolean>` |
+
+#### `open`
+
+```ts
+open(options?: MobileAppOpenOptions): Promise<void>;
+```
+
+```ts
+await app.open();
+await app.open({ restart: true, permissions: { camera: 'deny' } });
+```
+
+- It launches the pinned app fresh when it isn't running, and brings a
+  running app forward as it is, as after `context.home()`.
+- `restart: true` terminates a running app and launches it again, its data
+  kept.
+- `launchArguments` and `permissions` replace the target's
+  `app.launchArguments` and `app.permissions` for a fresh launch. With the
+  app running, they need `restart: true`.
+- `timeout` bounds the launch. Without it, [`timeout`](/reference/config#timeout) does.
+- Open another app with [`context.openApp()`](#openapp).
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | Launch options while the app runs without `restart: true`; an invalid permission name or state; or `launchArguments` outside the declared shape, or one Android cannot carry (see [Launch arguments and permissions](#launch-arguments-and-permissions)). |
+| `UNSUPPORTED_CAPABILITY` | No `app.bundleId` pinned and the build not installed yet. |
+
+<a id="closeapp" />
+
+#### `close`
+
+```ts
+close(options?: ActionOptions): Promise<void>;
+```
+
+```ts
+await app.close();
+await app.open(); // launches fresh, on its first screen
+```
+
+- It terminates the app and ends the agent-device session. The device and
+  the app's data stay.
+- Until the next `app.open()`, `screen.navigate()`, or `context.openApp()`,
+  a screen read and [`foregroundApp`](#foregroundapp) fail with
+  `APP_NOT_OPEN`.
+
+<a id="installapp" />
+
+#### `install`
+
+```ts
+install(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
+```
+
+```ts
+await app.install(); // the target's app.appPath
+const { app: companion } = await app.install('./build/Companion.app', { reinstall: true });
+await context.openApp(companion);
+```
+
+- The build is an iOS `.app` bundle or an Android `.apk`.
+- The engine installs nothing on its own, so call it once per device in a
+  fixture or test, before `app.open()`.
+- `reinstall: true` removes the app first, so the build starts with no data;
+  a plain install replaces the binary and keeps its data.
+- `app` in the options is the build's bundle id or package, and defaults to
+  the pinned app. `reinstall` needs one.
+- A remote daemon receives an upload when the build exists on the runner.
+  Otherwise it checks the absolute path on its own filesystem and reports
+  the install error if the build is missing.
+- The resolved id is the bundle id or package agent-device read from the
+  build, or the `app` passed in.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_STATE` | No path was passed and the target has no `app.appPath`; or `reinstall: true` with no `app` passed and no app pinned (no `app.bundleId`, build not installed yet). |
+| `INVALID_ARGUMENT` | The explicit path is empty or blank, or a required runner-side build is missing. Relative paths resolve against the project root. Fails before any device command. |
+| `ENGINE_FAILURE` | agent-device reported no id and no `app` was passed. See [Troubleshooting](/mobile#troubleshooting). |
+
+<a id="uninstallapp" />
+
+#### `uninstall`
+
+```ts
+uninstall(app?: string): Promise<boolean>;
+```
+
+```ts
+expect(await app.uninstall()).toBe(true);
+expect(await app.isInstalled('com.example.app')).toBe(false);
+await app.install(); // a fresh install, for a first-launch flow
+await app.open();
+```
+
+- `app` is a bundle id or package; without one, the pinned app is removed.
+- It resolves to whether the app was installed, so removing an app that is
+  not there passes.
+- Without `app.bundleId` on the target, removing the build `install`
+  pinned unpins it: launching the app then needs another install.
+- Removing the app on screen leaves the device on its home screen, and
+  locators resolved before point at nothing. Install it again with
+  `app.install()`, then `app.open()`, to keep testing it.
+- The device keeps the removal for the tests that run on it later. Reinstall
+  the app before the test ends, in a `finally` block, or any later test on
+  that device that opens it fails to launch it.
+
+| Throws | When |
+| --- | --- |
+| `APP_NOT_OPEN` | No `app` was passed and none is pinned (no `app.bundleId`, build not installed yet). |
+
+<a id="isappinstalled" />
+
+#### `isInstalled`
+
+```ts
+isInstalled(app?: string): Promise<boolean>;
+```
+
+```ts
+expect(await app.isInstalled('com.example.companion')).toBe(true);
+```
+
+- `app` is a bundle id or package; without one, the pinned app is checked.
+- System apps count. On Android, only launchable apps do.
+- The app's display name, as the device lists it, matches too.
+
+| Throws | When |
+| --- | --- |
+| `APP_NOT_OPEN` | No `app` was passed and none is pinned. |
 
 ### Screen
 
@@ -424,6 +567,8 @@ them on the `device` fixture as `device.locator()`,
 
 | Member | Returns |
 | --- | --- |
+| [`navigate`](#navigate) | `Promise<void>` |
+| [`back`](#back) | `Promise<void>` |
 | [`locator`](#locator) | `Locator` |
 | [`keyboard`](#keyboard) | `MobileKeyboard` |
 | [`keyboard.dismiss`](#keyboard-dismiss) | `Promise<void>` |
@@ -431,6 +576,50 @@ them on the `device` fixture as `device.locator()`,
 
 The methods are bounded by `config.actionTimeout` and fail as the
 [device methods](#device) do.
+
+<a id="openlink" />
+
+#### `navigate`
+
+```ts
+navigate(url: string, options?: MobileNavigateOptions): Promise<void>;
+```
+
+```ts
+await screen.navigate('myapp://orders/42');
+await expect(screen.getByText('Order #42')).toBeVisible();
+```
+
+- It opens a deep link of any scheme (`myapp://orders/42`), a web link
+  (`https://...`), or a path joined on
+  [`app.linkBase`](/reference/config#linkbase) into the `app` option, by
+  default the pinned app. On Android without one, the OS routes the link.
+- `timeout` bounds it. Without it, [`timeout`](/reference/config#timeout) does.
+- When this test has not launched the pinned app yet, it launches it fresh
+  first, with the target's permissions and launch arguments, and then opens
+  the link.
+- iOS launches the app for a web link and then opens the URL. A web link the
+  app does not claim goes to Safari, and the next observation brings the app
+  back. Android starts the link on that package.
+- The report shows the link without its userinfo (`user:password@` or `token@`),
+  query, or fragment, where a login or a magic link's token rides.
+- The agent's `navigate` verb takes `http:`, `https:`, and the link base's
+  own scheme only.
+
+| Throws | When |
+| --- | --- |
+| `POLICY_DENIED` | A `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`, `intent:`, or `content:` link. |
+| `APP_URL_REQUIRED` | A path on a target with no `app.linkBase`. |
+| `INVALID_ARGUMENT` | A string that does not parse as a URL. The message names no part of the input, which may carry a magic-link token. |
+
+#### `back`
+
+```ts
+back(options?: ActionOptions): Promise<void>;
+```
+
+Navigates back once, as the system back gesture or button does, within the
+action timeout or `timeout`.
 
 #### `locator`
 
@@ -575,7 +764,8 @@ a simulator UDID or Android serial, its name, and its agent-device session.
 The platform is `context.platform`.
 
 ```ts
-test('offline banner', { platforms: ['android'] }, async ({ screen, context }) => {
+test('offline banner', { platforms: ['android'] }, async ({ app, screen, context }) => {
+  await app.open();
   await context.setNetwork('offline');
   await expect(screen.getByText('You are offline')).toBeVisible();
   await context.setNetwork('online');
@@ -596,17 +786,11 @@ test('offline banner', { platforms: ['android'] }, async ({ screen, context }) =
 | [`fold`](#fold) | `Promise<void>` |
 | [`setBiometrics`](#setbiometrics) | `Promise<void>` |
 | [`enrollBiometrics`](#enrollbiometrics) | `Promise<void>` |
-| [`installApp`](#installapp) | `Promise<InstalledApp>` |
-| [`uninstallApp`](#uninstallapp) | `Promise<boolean>` |
-| [`isAppInstalled`](#isappinstalled) | `Promise<boolean>` |
 | [`openApp`](#openapp) | `Promise<void>` |
-| [`openLink`](#openlink) | `Promise<void>` |
-| [`closeApp`](#closeapp) | `Promise<void>` |
 | [`clearKeychain`](#clearkeychain) | `Promise<void>` |
 | [`foregroundApp`](#foregroundapp) | `Promise<ForegroundApp>` |
 | [`viewport`](#viewport) | `Promise<ViewportSize>` |
 | [`home`](#home) | `Promise<void>` |
-| [`back`](#back) | `Promise<void>` |
 | [`pressRemote`](#pressremote) | `Promise<void>` |
 | [`pressButton`](#pressbutton) | `Promise<void>` |
 | [`shake`](#shake) | `Promise<void>` |
@@ -755,7 +939,8 @@ setLocale(locale: string): Promise<void>;
 
 ```ts
 await context.setLocale('fr-FR');
-await screen.getByText('Réglages').waitFor(); // the app launches here
+await app.open();
+await screen.getByText('Réglages').waitFor();
 ```
 
 - It sets the language and region of the whole device, so every app on it
@@ -765,7 +950,7 @@ await screen.getByText('Réglages').waitFor(); // the app launches here
   optional region: `'fr-FR'`, `'ja'`, `'zh-Hans-CN'`. e2e writes it in
   canonical case, so `'fr-fr'` is `'fr-FR'`.
 - An iOS app reads the locale when it launches, so call `setLocale` before
-  the test's first screen operation, or call `context.restart()`. Android
+  `app.open()`, or reopen it with `app.open({ restart: true })`. Android
   applies it to running apps at once.
 - When the test ends, e2e puts back the locale the device had before the
   test's first `setLocale`, or resets it when there was none. The members
@@ -858,83 +1043,6 @@ await context.enrollBiometrics('touchid', true);
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | Any call on Android or a physical iOS device. |
 
-#### `installApp`
-
-```ts
-installApp(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
-```
-
-```ts
-await context.installApp(); // the target's app.appPath
-const { app } = await context.installApp('./build/MyApp.app', { reinstall: true });
-await context.openApp(app);
-```
-
-- The build is an iOS `.app` bundle or an Android `.apk`.
-- The engine installs nothing on its own, so call it once per device in a
-  fixture or test.
-- `reinstall: true` removes the app first, so the build starts with no data;
-  a plain install replaces the binary and keeps its data.
-- `app` in the options is the build's bundle id or package, and defaults to
-  the pinned app. `reinstall` needs one.
-- A remote daemon receives an upload when the build exists on the runner.
-  Otherwise it checks the absolute path on its own filesystem and reports
-  the install error if the build is missing.
-- The resolved id is the bundle id or package agent-device read from the
-  build, or the `app` passed in.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_STATE` | No path was passed and the target has no `app.appPath`; or `reinstall: true` with no `app` passed and no app pinned (no `app.bundleId`, build not installed yet). |
-| `INVALID_ARGUMENT` | The explicit path is empty or blank, or a required runner-side build is missing. Relative paths resolve against the project root. Fails before any device command. |
-| `ENGINE_FAILURE` | agent-device reported no id and no `app` was passed. See [Troubleshooting](/mobile#troubleshooting). |
-
-#### `uninstallApp`
-
-```ts
-uninstallApp(app?: string): Promise<boolean>;
-```
-
-```ts
-expect(await context.uninstallApp()).toBe(true);
-expect(await context.isAppInstalled('com.example.app')).toBe(false);
-await context.installApp(); // a fresh install, for a first-launch flow
-```
-
-- `app` is a bundle id or package; without one, the pinned app is removed.
-- It resolves to whether the app was installed, so removing an app that is
-  not there passes.
-- Without `app.bundleId` on the target, removing the build `installApp`
-  pinned unpins it: launching the app then needs another install.
-- Removing the app on screen leaves the device on its home screen, and
-  locators resolved before point at nothing. Install it again with
-  `context.installApp()`, then `context.openApp(app)`, to keep testing it.
-- The device keeps the removal for the tests that run on it later. Reinstall
-  the app before the test ends, in a `finally` block, or any later test on
-  that device that opens it fails to launch it.
-
-| Throws | When |
-| --- | --- |
-| `APP_NOT_OPEN` | No `app` was passed and none is pinned (no `app.bundleId`, build not installed yet). |
-
-#### `isAppInstalled`
-
-```ts
-isAppInstalled(app?: string): Promise<boolean>;
-```
-
-```ts
-expect(await context.isAppInstalled('com.example.companion')).toBe(true);
-```
-
-- `app` is a bundle id or package; without one, the pinned app is checked.
-- System apps count. On Android, only launchable apps do.
-- The app's display name, as the device lists it, matches too.
-
-| Throws | When |
-| --- | --- |
-| `APP_NOT_OPEN` | No `app` was passed and none is pinned. |
-
 #### `openApp`
 
 ```ts
@@ -943,66 +1051,24 @@ openApp(app: string, options?: OpenAppOptions): Promise<void>;
 
 ```ts
 await context.openApp('Settings');
-await context.openApp('com.example.app', { relaunch: true, permissions: { camera: 'grant' } });
-await context.openApp('com.example.app', { relaunch: true, launchArguments: { AppleLocale: 'fr_FR' } });
+await context.openApp('com.example.companion', { relaunch: true, permissions: { camera: 'grant' } });
 ```
+
+Opens another app on the device, such as Settings or a companion app. Open
+the pinned app with [`app.open()`](#open).
 
 - `app` is a bundle id, package, or display name.
 - `relaunch: true` terminates the app first, so it starts fresh. Without it,
   a running app is brought forward as it is.
 - `launchArguments` and `permissions` apply to this launch alone. On a
   relaunch of the pinned app they replace the target's `app.launchArguments`
-  and `app.permissions`, which apply otherwise. An open without `relaunch`
-  gets neither of the target's, only what the call passes.
+  and `app.permissions`, which apply otherwise.
+- Screen reads and actions then go to that app, as they do after
+  `app.open()`.
 
 | Throws | When |
 | --- | --- |
-| `POLICY_DENIED` | A `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, or `filesystem:` link. |
-| `INVALID_ARGUMENT` | Any other link, with a message pointing at `openLink`; an invalid permission name or state; or `launchArguments` outside the declared shape, or one Android cannot carry (see [Launch arguments and permissions](#launch-arguments-and-permissions)). |
-
-#### `openLink`
-
-```ts
-openLink(url: string, options?: { app?: string }): Promise<void>;
-```
-
-```ts
-await context.openLink('myapp://orders/42');
-await expect(screen.getByText('Order #42')).toBeVisible();
-```
-
-- It opens a deep link (`myapp://orders/42`) or a web link (`https://...`)
-  into `app`, by default the pinned app, which the session observes
-  afterwards.
-- iOS launches the app for a web link and then opens the URL. A web link the
-  app does not claim goes to Safari, and the next observation brings the app
-  back. Android starts the link on that package.
-- Without an app, Android routes the link to a verified app link owner or
-  the browser, and the session follows the package that took it.
-- The report shows the link without its userinfo (`user:password@` or `token@`),
-  query, or fragment, where a login or a magic link's token rides. A string
-  that does not parse shows as `<link>`, never as typed.
-
-| Throws | When |
-| --- | --- |
-| `POLICY_DENIED` | A `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, or `filesystem:` link. |
-| `INVALID_ARGUMENT` | No app on iOS. |
-| `INVALID_ARGUMENT` | A string that does not parse as an absolute URL. The message names no part of the input, which may carry a magic-link token in its query, path, or userinfo. |
-
-#### `closeApp`
-
-```ts
-closeApp(): Promise<void>;
-```
-
-```ts
-await context.closeApp();
-await context.openApp('com.example.app'); // launches fresh, on its first screen
-```
-
-- It terminates the session's app and ends the session.
-- Until the next `openApp`, the screen is unobservable: a screen query and
-  [`foregroundApp`](#foregroundapp) fail with `APP_NOT_OPEN`.
+| `INVALID_ARGUMENT` | A link in `app`, with a message pointing at `screen.navigate`; an invalid permission name or state; or `launchArguments` outside the declared shape, or one Android cannot carry (see [Launch arguments and permissions](#launch-arguments-and-permissions)). |
 
 #### `clearKeychain`
 
@@ -1012,7 +1078,7 @@ clearKeychain(): Promise<void>;
 
 ```ts
 await context.clearKeychain();
-await context.restart(); // see it signed out
+await app.open({ restart: true }); // see it signed out
 ```
 
 It resets the keychain of an iOS simulator, every app's: what
@@ -1038,7 +1104,7 @@ opened even after `home()`. Android reads the device's foreground activity.
 
 | Throws | When |
 | --- | --- |
-| `APP_NOT_OPEN` | `closeApp` ended the session. |
+| `APP_NOT_OPEN` | `app.close()` ended the session. |
 
 #### `viewport`
 
@@ -1065,16 +1131,6 @@ home(): Promise<void>;
 
 ```ts
 await context.home();
-```
-
-#### `back`
-
-```ts
-back(): Promise<void>;
-```
-
-```ts
-await context.back();
 ```
 
 #### `pressRemote`
@@ -1172,7 +1228,7 @@ To lock the screen for a time, as Appium's `lock(seconds)` does, wait between `l
 
 On an iPhone simulator with an always-on display, such as the iPhone 17 Pro, `unlock()` can leave the display off while the device reports it unlocked. Taps and screen reads still work, but a screenshot shows the last frame before the display went off, and on iOS 26.5 every later `fill` on that simulator fails its read-back for the rest of the run. An iPhone without an always-on display, such as the iPhone 16e, is not affected.
 
-The engine never unlocks the device for you. A test that fails while the screen is locked leaves it locked for the next test on that device, so unlock in a `finally` block or in `afterEach`. Both methods run on the app session: after [`closeApp`](#closeapp) they fail with `APP_NOT_OPEN` until `openApp` opens an app, so unlock before you close the app.
+The engine never unlocks the device for you. A test that fails while the screen is locked leaves it locked for the next test on that device, so unlock in a `finally` block or in `afterEach`. Both methods run on the app session: after [`app.close()`](#close) they fail with `APP_NOT_OPEN` until `app.open()` or `openApp` opens an app, so unlock before you close the app.
 
 | Throws | When |
 | --- | --- |
@@ -1305,7 +1361,7 @@ A tool that fails during a built-in agent step returns
 `Tool "<name>" failed: <message>` to the model as the call's result; the step
 goes on. `open_app` fails with `INVALID_STATE` when it names no app, the
 target has no `app.bundleId`, and nothing has installed its `app.appPath`
-build yet (no `context.installApp()`, no device provider install); with
+build yet (no `app.install()`, no device provider install); with
 `INVALID_ARGUMENT` when it names an app that is not installed or a link; and
 with `POLICY_DENIED` for a link with a forbidden scheme. Any tool fails with
 `INVALID_STATE` when no device attempt is running, or when several device
@@ -1488,7 +1544,7 @@ await agent.act('Open About and read the iOS version');
   start on the same screen.
 - Switch apps through `context.openApp()` between steps rather than inside
   one.
-- A step recorded after [`context.openLink`](#openlink) replays when the link
+- A step recorded after [`screen.navigate(url)`](#navigate) replays when the link
   lands on the same screen again.
 
 ## Types
@@ -1508,7 +1564,9 @@ export type LaunchPermissions = Readonly<Partial<Record<DevicePermission, Permis
 
 Each `Device` member is declared in its [Device](#device) entry. A device
 target's `context` (`MobileContext`) has every one of them, and `metadata`
-as `MobileMetadata`.
+as `MobileMetadata`. The deprecated `device` fixture also keeps
+`installApp`, `uninstallApp`, `isAppInstalled`, `closeApp`, `back`,
+`locator`, `keyboard`, `dismissKeyboard`, and `isKeyboardShown`.
 
 ```ts
 export interface MobileMetadata {
@@ -1521,6 +1579,21 @@ export interface OpenAppOptions {
   readonly relaunch?: boolean;
   readonly launchArguments?: LaunchArguments;
   readonly permissions?: LaunchPermissions;
+}
+
+export interface MobileAppOpenOptions extends AppOpenOptions {
+  readonly launchArguments?: LaunchArguments;
+  readonly permissions?: LaunchPermissions;
+}
+
+export interface MobileApp extends App<MobileAppOpenOptions> {
+  install(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
+  uninstall(app?: string): Promise<boolean>;
+  isInstalled(app?: string): Promise<boolean>;
+}
+
+export interface MobileNavigateOptions extends ActionOptions {
+  readonly app?: string;
 }
 
 export type DevicePermission =
@@ -1607,8 +1680,8 @@ export interface DeviceSelection {
 `PermissionState`, `DeviceClientConfig`, `DeviceConnection`, `DeviceDaemon`,
 `DeviceProvider`, `DeviceLease`, `DeviceReleaseContext`, `DeviceRequest`,
 `Device`, `DeviceSession`, `DeviceSessionClient`, `DeviceSelection`, `DeviceOrientation`, `BiometricSensor`, `ForegroundApp`,
-`FoldPose`, `InstallAppOptions`, `InstalledApp`, `OpenAppOptions`, `MobileContext`, `MobileMetadata`,
-`MobileScreen`, and `MobileKeyboard` are exported from
+`FoldPose`, `InstallAppOptions`, `InstalledApp`, `OpenAppOptions`, `MobileApp`, `MobileAppOpenOptions`,
+`MobileNavigateOptions`, `MobileContext`, `MobileMetadata`, `MobileScreen`, and `MobileKeyboard` are exported from
 `@e2e-dev/mobile`. The runtime exports are `mobile`, and `test`, `describe`,
 `beforeEach`, `afterEach`, `beforeAll`, and `afterAll`. `test`, `beforeEach`,
 and `afterEach` are typed with the device methods on `context`; `beforeAll` and `afterAll`
@@ -1618,4 +1691,4 @@ come from `@e2e-dev/mobile/tools`.
 ## Related
 
 The [Mobile](/mobile) guide covers setup, hosted devices, and troubleshooting.
-The portable lifecycle methods are on [`screen`](/reference/screen#screen-lifecycle) and [`context`](/reference/context).
+The portable lifecycle methods are on [`app`](/reference/app), [`screen`](/reference/screen#screen-lifecycle), and [`context`](/reference/context).

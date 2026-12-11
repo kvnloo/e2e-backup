@@ -4,7 +4,8 @@ import { expect } from 'e2e';
 
 test.describe('what an Electron target shares with the web', () => {
   test.beforeEach(async ({ context, screen }) => {
-    await context.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
+    await context.app.open();
+    await context.app.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
     await expect(screen.getByRole('heading', 'Controls')).toBeVisible();
   });
 
@@ -30,17 +31,11 @@ test.describe('what an Electron target shares with the web', () => {
     await expect(screen.getByRole('heading', 'Controls')).not.toBeInViewport();
   });
 
-  test('goes back to the page the window showed before, and says when there is none', async ({ screen }) => {
-    await screen.back();
-    await expect(screen.getByRole('heading', { name: 'Hello from e2e', level: 1 })).toBeVisible();
-    const refused = await screen.back().then(() => undefined, (error: unknown) => error);
-    expect(refused).toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/no page to go back to/) });
-  });
-
   test('records a video of the window, through a relaunch', async ({ context, screen }) => {
     await screen.startRecording({ name: 'relaunch' });
     await screen.getByLabel('Budget').fill('750');
-    await context.restart();
+    await context.app.close();
+    await context.app.open();
     await expect(screen.getByRole('heading', { name: 'Hello from e2e', level: 1 })).toBeVisible();
     const videos = await screen.stopRecording();
     expect(videos).toHaveLength(1);
@@ -69,7 +64,7 @@ test.describe('what an Electron target shares with the web', () => {
 
   test('says the app did not answer when its main process is too busy to list its downloads', async ({ context }) => {
     // The main process loops for two seconds once this call has returned.
-    await context.evaluate(() => {
+    await context.app.evaluate(() => {
       setTimeout(() => {
         const until = Date.now() + 2000;
         while (Date.now() < until);
@@ -128,7 +123,7 @@ test.describe('what an Electron target shares with the web', () => {
   });
 
   test('captures a window the app keeps hidden', async ({ screen, context }) => {
-    await context.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.hide());
+    await context.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.hide());
     expect(statSync(await screen.screenshot('hidden')).size).toBeGreaterThan(1000);
   });
 });

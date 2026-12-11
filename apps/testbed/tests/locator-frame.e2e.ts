@@ -75,9 +75,9 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
     await navigated;
   });
 
-  test('should wait for frame to go', async ({ screen, context }) => {
+  test('should wait for frame to go', async ({ screen }) => {
     await screen.navigate(routed);
-    const removed = delay(300).then(() => context.evaluate("() => { document.querySelector('iframe').remove(); }"));
+    const removed = delay(300).then(() => screen.evaluate("() => { document.querySelector('iframe').remove(); }"));
     await expect(screen.frameLocator('iframe').locator('button')).toBeHidden();
     await removed;
   });
@@ -97,13 +97,13 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
     await expect(screen.frameLocator('iframe').locator('span')).toHaveCount(0);
   });
 
-  test('should click in lazy iframe', async ({ screen, context }) => {
+  test('should click in lazy iframe', async ({ screen }) => {
     const lazy = content('<html><button>Hello iframe</button></html>');
     await screen.navigate('/empty.html');
     const attached = delay(500)
-      .then(() => context.evaluate("() => { document.body.appendChild(document.createElement('iframe')); }"))
+      .then(() => screen.evaluate("() => { document.body.appendChild(document.createElement('iframe')); }"))
       .then(() => delay(500))
-      .then(() => context.evaluate("(src) => { document.querySelector('iframe').src = src; }", lazy));
+      .then(() => screen.evaluate("(src) => { document.querySelector('iframe').src = src; }", lazy));
     const button = screen.frameLocator('iframe').locator('button');
     const [, text] = await Promise.all([
       button.tap(),
@@ -114,29 +114,29 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(text).toBe('Hello iframe');
   });
 
-  test('waitFor should survive frame reattach', async ({ screen, context }) => {
+  test('waitFor should survive frame reattach', async ({ screen }) => {
     await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.waitFor();
-    await context.evaluate("() => { document.querySelector('iframe').remove(); }");
-    await context.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", nested);
+    await screen.evaluate("() => { document.querySelector('iframe').remove(); }");
+    await screen.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", nested);
     await promise;
   });
 
-  test('click should survive frame reattach', async ({ screen, context }) => {
+  test('click should survive frame reattach', async ({ screen }) => {
     await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.tap();
-    await context.evaluate("() => { document.querySelector('iframe').remove(); }");
-    await context.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", nested);
+    await screen.evaluate("() => { document.querySelector('iframe').remove(); }");
+    await screen.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", nested);
     await promise;
   });
 
-  test('click should survive iframe navigation', async ({ screen, context }) => {
+  test('click should survive iframe navigation', async ({ screen }) => {
     await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.tap();
-    const navigated = context.evaluate("(src) => { document.querySelector('iframe').src = src; }", nested);
+    const navigated = screen.evaluate("(src) => { document.querySelector('iframe').src = src; }", nested);
     await promise;
     await navigated;
   });
@@ -194,27 +194,27 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
     await button.waitFor({ state: 'visible' });
   });
 
-  test('should wait for hidden iframe to become visible', async ({ screen, context }) => {
+  test('should wait for hidden iframe to become visible', async ({ screen }) => {
     await screen.navigate(content(`<iframe name="frame" style="visibility: hidden" srcdoc="<button onclick='window.__clicked = true'>Button</button>"></iframe>`));
     const button = screen.frameLocator('[name=frame]').locator('button');
     await expect(button).toBeHidden();
 
     const error = await button.tap({ timeout: 1000 }).catch((caught: unknown) => caught);
     expect(error).toBeDefined();
-    expect(await context.evaluate("() => document.querySelector('iframe').contentWindow.__clicked === true")).toBe(false);
+    expect(await screen.evaluate("() => document.querySelector('iframe').contentWindow.__clicked === true")).toBe(false);
 
     const clickPromise = button.tap();
     const visiblePromise = expect(button).toBeVisible();
-    await context.evaluate("() => { document.querySelector('iframe').style.visibility = 'visible'; }");
+    await screen.evaluate("() => { document.querySelector('iframe').style.visibility = 'visible'; }");
     await Promise.all([clickPromise, visiblePromise]);
-    expect(await context.evaluate("() => document.querySelector('iframe').contentWindow.__clicked")).toBe(true);
+    expect(await screen.evaluate("() => document.querySelector('iframe').contentWindow.__clicked")).toBe(true);
 
-    await context.evaluate("() => { document.querySelector('iframe').style.visibility = 'hidden'; }");
+    await screen.evaluate("() => { document.querySelector('iframe').style.visibility = 'hidden'; }");
     await expect(button).toBeHidden();
     expect(await button.isVisible()).toBe(false);
   });
 
-  test('should treat elements inside hidden cross-origin iframe as hidden', async ({ screen, context }) => {
+  test('should treat elements inside hidden cross-origin iframe as hidden', async ({ screen }) => {
     await screen.navigate('/empty.html');
     await screen.navigate(content(`<iframe style="visibility: hidden" src="${CROSS}/frames/frame.html"></iframe>`));
     const div = screen.frameLocator('iframe').locator('div');
@@ -222,7 +222,7 @@ test.describe('locator frame', { platforms: ['web'], tags: ['playwright'] }, () 
     expect(await div.isVisible()).toBe(false);
     await expect(div).toBeHidden();
 
-    await context.evaluate("() => { document.querySelector('iframe').style.visibility = 'visible'; }");
+    await screen.evaluate("() => { document.querySelector('iframe').style.visibility = 'visible'; }");
     await expect(div).toBeVisible();
     expect(await div.isVisible()).toBe(true);
   });

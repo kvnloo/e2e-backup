@@ -42,7 +42,7 @@ A path such as `/api/users` resolves against the target's `app.url`, with
 the port the run picked when the URL declares port `0`. So one file runs
 against the `app.command` the config starts and against a deployed preview.
 A leading `/` starts at the origin: when `app.url` has a path, such as
-`/shop`, write ``request.get(`${context.baseUrl}/api/users`)``.
+`/shop`, write ``request.get(`${app.baseUrl}/api/users`)``.
 
 When the API writes state after it answers, use
 [`expect.poll`](/reference/expect#polling-a-value) to read again until a

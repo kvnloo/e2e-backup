@@ -1,7 +1,8 @@
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/desktop';
 
-test('opens a menu bar app on its status items, with no window', async ({ desktop, screen }) => {
+test('opens a menu bar app on its status items, with no window', async ({ desktop, screen, context }) => {
+  await context.app.open();
   await expect(screen.getByRole('menuitem', 'Focus')).toBeVisible();
   expect(await desktop.windows()).toHaveLength(0);
   await expect(screen.getByRole('menuitem', 'Focus')).not.toBeExpanded();
@@ -12,7 +13,8 @@ test('opens a menu bar app on its status items, with no window', async ({ deskto
   await expect(screen.getByRole('menuitem', 'Start focus')).toBeHidden();
 });
 
-test('opens the status item menu and picks from it', async ({ screen }) => {
+test('opens the status item menu and picks from it', async ({ screen, context }) => {
+  await context.app.open();
   const focus = screen.getByRole('menubar').getByRole('menuitem').first();
   await focus.tap();
   await expect(focus).toBeExpanded();
@@ -27,7 +29,8 @@ test('opens the status item menu and picks from it', async ({ screen }) => {
   await expect(screen.getByRole('menuitem', 'Stop focus')).toBeVisible();
 });
 
-test('closes the menu on a second tap of its status item', async ({ screen }) => {
+test('closes the menu on a second tap of its status item', async ({ screen, context }) => {
+  await context.app.open();
   const focus = screen.getByRole('menuitem', 'Focus');
   await focus.tap();
   await expect(screen.getByRole('menuitem', 'Settings…')).toBeVisible();
@@ -37,7 +40,8 @@ test('closes the menu on a second tap of its status item', async ({ screen }) =>
   await expect(screen.getByRole('menuitem', 'Settings…')).toBeVisible();
 });
 
-test('picks from a submenu', async ({ screen }) => {
+test('picks from a submenu', async ({ screen, context }) => {
+  await context.app.open();
   const focus = screen.getByRole('menuitem', 'Focus');
   await focus.tap();
   // A submenu's items show once its item is tapped.
@@ -49,7 +53,8 @@ test('picks from a submenu', async ({ screen }) => {
   await expect(screen.getByRole('menuitem', 'Focus 50:00')).toBeVisible();
 });
 
-test('follows the window a menu item opens, and still reads the status items', async ({ desktop, screen }) => {
+test('follows the window a menu item opens, and still reads the status items', async ({ desktop, screen, context }) => {
+  await context.app.open();
   await screen.getByRole('menuitem', 'Focus').tap();
   const settings = await desktop.waitForWindow(() => screen.getByRole('menuitem', 'Settings…').tap());
   expect(await settings.title()).toBe('FocusTimer Settings');
@@ -61,7 +66,8 @@ test('follows the window a menu item opens, and still reads the status items', a
   await expect(screen.getByRole('menuitem', 'Focus')).toBeVisible();
 });
 
-test('reads and fills the popover a status item shows', async ({ screen }) => {
+test('reads and fills the popover a status item shows', async ({ screen, context }) => {
+  await context.app.open();
   const note = screen.getByRole('menuitem', 'Quick note');
   await note.tap();
   await screen.getByRole('textbox', 'Note').fill('Ship the menu bar tests');
@@ -71,7 +77,8 @@ test('reads and fills the popover a status item shows', async ({ screen }) => {
   await expect(screen.getByRole('button', 'Save note')).toBeHidden();
 });
 
-test("finds an item of the popover's long list out of view, and taps it", async ({ screen }) => {
+test("finds an item of the popover's long list out of view, and taps it", async ({ screen, context }) => {
+  await context.app.open();
   const note = screen.getByRole('menuitem', 'Quick note');
   await note.tap();
   // Out of view, the item is still read for a locator by test id, which an observation counts and leaves out.

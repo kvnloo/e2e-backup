@@ -18,6 +18,7 @@ import {
   type EngineApp,
   type EngineCall,
   type EngineStepFactory,
+  type Expectable,
   type JsonValue,
   type LocatorExpression,
   type ScreenScope,
@@ -25,7 +26,7 @@ import {
 import type { Budget } from './budget.ts';
 import { unsupported } from './errors.ts';
 import { decodeEvaluation, evaluationDeclaration, localValue, pageFunctionSource } from './evaluation.ts';
-import type { BidiKeyboard, BidiScreenMembers, FrameScreen } from './fixtures.ts';
+import type { BidiContextExpectation, BidiKeyboard, BidiScreenMembers, FrameScreen } from './fixtures.ts';
 import { hasKey } from './input.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
@@ -55,7 +56,7 @@ function requireSelector(method: string, selector: unknown): string {
 export function navigation(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string, api: string): (url: string, options?: unknown) => Promise<void> {
   // Options of any type: core passes `screen.navigate` whatever the test gave it.
   return step<[url: string, options?: unknown], void>(
-    { name: api, label: (url) => String(url), timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
+    { name: api, label: (url) => String(url), opens: true, timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
     async (call, url, options) => {
       if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${api} takes the URL to open, as a string`);
       if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', `${api} options must be a plain object`);
@@ -69,8 +70,8 @@ export function navigation(surface: BidiSurface, step: EngineStepFactory, resolv
   );
 }
 
-/** What `extend().screen` gives one screen: on that screen's tab whichever one is shown, its page calls, history, mouse, and selector queries. Its keyboard and `navigate` are `extend()`'s own hooks. */
-export function screenMembers(surface: BidiSurface, screen: ScreenScope, step: EngineStepFactory): Omit<BidiScreenMembers, 'navigate' | 'keyboard'> {
+/** The page members of one screen, on that screen's tab whichever one is shown: its page calls, history, mouse, and selector queries. */
+export function screenMembers(surface: BidiSurface, screen: ScreenScope, step: EngineStepFactory): Omit<BidiScreenMembers, 'navigate' | 'keyboard' | 'waitForURL' | keyof Expectable<BidiContextExpectation>> {
   /** A history step of the call's tab: the lifecycle budget unless its options name one. */
   const history = (name: 'reload' | 'forward', run: (tab: Tab, call: EngineCall) => Promise<void>) =>
     step<[options?: Options], void>({ name: `screen.${name}`, timeout: (options) => timeoutOption(options) ?? 'lifecycle' }, async (call, options) => {
@@ -84,6 +85,11 @@ export function screenMembers(surface: BidiSurface, screen: ScreenScope, step: E
   return {
     url: currentUrl(surface, step, 'screen.url'),
     evaluate: evaluation(surface, step, 'screen.evaluate'),
+    // An action's budget, as a tap that goes back is: a page that never finishes loading the entry before fails at the action timeout.
+    back: step<[options?: Options], void>({ name: 'screen.back', timeout: (options) => timeoutOption(options) ?? 'action' }, async (call, options) => {
+      rejectUnknownOptions('screen.back', options, ['timeout']);
+      await surface.traverse(surface.tabFor(call), -1, call);
+    }),
     reload: history('reload', (tab, call) => surface.reload(tab, call)),
     forward: history('forward', (tab, call) => surface.traverse(tab, 1, call)),
     mouse: {
@@ -104,12 +110,12 @@ export function screenMembers(surface: BidiSurface, screen: ScreenScope, step: E
 }
 
 /** A read of the URL of the tab the call names, recorded as `api`: `screen.url`, or `context.url` for the shown tab. */
-export function currentUrl(surface: BidiSurface, step: EngineStepFactory, api: string): () => Promise<string> {
+function currentUrl(surface: BidiSurface, step: EngineStepFactory, api: string): () => Promise<string> {
   return step({ name: api }, async (call) => await surface.currentUrl(surface.tabFor(call), call));
 }
 
 /** Trusted test code evaluated in the tab the call names, recorded as `api`: `screen.evaluate`, or `context.evaluate` for the shown tab. */
-export function evaluation(surface: BidiSurface, step: EngineStepFactory, api: string): BidiScreenMembers['evaluate'] {
+function evaluation(surface: BidiSurface, step: EngineStepFactory, api: string): BidiScreenMembers['evaluate'] {
   return step({ name: api }, async (call, fn: string | ((arg?: never) => JsonValue | Promise<JsonValue>), arg?: JsonValue): Promise<JsonValue> => {
     if (typeof fn !== 'string' && typeof fn !== 'function') throw new TestError('INVALID_ARGUMENT', `${api} takes a function or a string expression`);
     if (holdsSecret(arg)) throw new ConfigurationError('POLICY_DENIED', `${api} cannot take a secret as its argument: fill it into a field with locator.fill`);

@@ -556,7 +556,7 @@ describe('actions.tapAt on an engine that taps listed nodes only', () => {
     const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
     const engine = defineEngine({
       name: 'node-taps-only', version: '1', platform: 'fixture',
-      start: startWith({ actions: { kinds: ['tap'] }, perform: async (ref: NodeRef) => { performed.push(ref.id); }, observe: async () => ({
+      start: startWith({ actions: { kinds: ['tap'] }, navigate: async () => undefined, perform: async (ref: NodeRef) => { performed.push(ref.id); }, observe: async () => ({
         root: {
           ref: { id: 'root', revision: '' },
           rect: rect(0, 0, 1280, 720),
@@ -586,7 +586,8 @@ describe('actions.tapAt on an engine that taps listed nodes only', () => {
     const run = await runProject(
       {
         'tests/outside.e2e.ts': `import { test, expect } from 'e2e';
-test('taps outside the popover', async ({ agent }) => {
+test('taps outside the popover', async ({ app, agent }) => {
+  await app.open();
   await agent.act('dismiss the calendar popover', {
     onAction: (event) => { expect(event).not.toHaveProperty('point'); },
   });
@@ -595,7 +596,7 @@ test('taps outside the popover', async ({ agent }) => {
       },
       {
         appUrl: 'https://fixture.test',
-        config: { tests: 'tests/**/*.e2e.ts', cache: 'off', targets: [{ name: 'fixture', engine }], agents: { default: { executor } } },
+        config: { tests: 'tests/**/*.e2e.ts', cache: 'off', targets: [{ name: 'fixture', engine, app: { url: 'https://fixture.test' } }], agents: { default: { executor } } },
       },
     );
     outcome = run.outcome;
@@ -623,7 +624,7 @@ describe('actions.dragAt on an engine that drags listed nodes only', () => {
     const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
     const engine = defineEngine({
       name: 'node-drags-only', version: '1', platform: 'fixture',
-      start: startWith({ actions: { kinds: ['dragTo'] }, perform: async (ref: NodeRef, action: LocatorAction) => { performed.push(action.kind === 'dragTo' ? `${ref.id} onto ${action.target.id}` : ref.id); }, observe: async () => ({
+      start: startWith({ actions: { kinds: ['dragTo'] }, navigate: async () => undefined, perform: async (ref: NodeRef, action: LocatorAction) => { performed.push(action.kind === 'dragTo' ? `${ref.id} onto ${action.target.id}` : ref.id); }, observe: async () => ({
         root: {
           ref: { id: 'root', revision: '' },
           rect: rect(0, 0, 1280, 720),
@@ -652,7 +653,8 @@ describe('actions.dragAt on an engine that drags listed nodes only', () => {
     const run = await runProject(
       {
         'tests/board.e2e.ts': `import { test, expect } from 'e2e';
-test('moves the card to done', async ({ agent }) => {
+test('moves the card to done', async ({ app, agent }) => {
+  await app.open();
   await agent.act('move the card to done', {
     onAction: (event) => {
       expect(event).not.toHaveProperty('from');
@@ -664,7 +666,7 @@ test('moves the card to done', async ({ agent }) => {
       },
       {
         appUrl: 'https://fixture.test',
-        config: { tests: 'tests/**/*.e2e.ts', cache: 'off', targets: [{ name: 'fixture', engine }], agents: { default: { executor } } },
+        config: { tests: 'tests/**/*.e2e.ts', cache: 'off', targets: [{ name: 'fixture', engine, app: { url: 'https://fixture.test' } }], agents: { default: { executor } } },
       },
     );
     outcome = run.outcome;

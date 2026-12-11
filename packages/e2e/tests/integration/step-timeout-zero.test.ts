@@ -61,7 +61,7 @@ describe('timeout: 0 on an engine with no session deadline', { timeout: 120_000 
     await app?.close();
   });
 
-  async function inSession(engine: Parameters<typeof launch>[0], appKey: NonNullable<Parameters<typeof launch>[1]>['app'], body: (context: CoreContext) => Promise<void>) {
+  async function inSession<Engine extends Parameters<typeof launch>[0]>(engine: Engine, appKey: NonNullable<Parameters<typeof launch>[1]>['app'], body: (context: CoreContext<Engine>) => Promise<void>) {
     await using context = await launch(engine, { app: appKey, cwd: dir });
     await body(context);
   }

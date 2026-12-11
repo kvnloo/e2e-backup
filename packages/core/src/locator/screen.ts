@@ -317,7 +317,7 @@ class ScreenImpl implements Omit<ScreenScope, 'keyboard'> {
         : engine.performUntil(scope, { kind: 'swipe', direction, momentum }, deadline);
     const label = describeExpression(internals.expression);
     await this.context.steps.run('screen', 'screen.scrollUntilVisible', label, async () => {
-      const deadline = await engine.deadlineAfterLaunch(options?.timeout ?? 30_000);
+      const deadline = engine.deadline(options?.timeout ?? 30_000);
       const notVisible = (cause?: unknown) =>
         new TestError('LOCATOR_NOT_FOUND', `target did not become visible while scrolling: ${label}`, {
           details: locatorDetails(internals.expression, deadline.elapsed()),
@@ -396,7 +396,7 @@ class ScreenImpl implements Omit<ScreenScope, 'keyboard'> {
     }
     return await this.context.steps.run('screen', api, 'whole screen', async () => {
       const { engine } = this.context;
-      return this.context.renderTree(await engine.session.observe(engine.operationWithin(await engine.deadlineAfterLaunch(options?.timeout))));
+      return this.context.renderTree(await engine.session.observe(engine.operationWithin(engine.deadline(options?.timeout))));
     });
   }
 
@@ -794,7 +794,7 @@ class LocatorImpl extends ScreenImpl implements Locator {
     }
     await this.context.steps.run('locator', 'locator.waitFor', `${this.label} → ${state}`, async () => {
       const { engine } = this.context;
-      const deadline = await engine.deadlineAfterLaunch(options?.timeout);
+      const deadline = engine.deadline(options?.timeout);
       const samples = new SampleHistory('waitFor', (text) => engine.redact(text));
       let absent = false;
       await samples.record(engine, () =>

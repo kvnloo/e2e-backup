@@ -118,7 +118,7 @@ engine: web({
 
 The engine adds browser members to `context`, flat: routes, cookies, dialogs,
 downloads, the page clock (`context.clock`), plus
-`expect(context).toHaveURL()` and `toHaveTitle()` and `toHaveClass()`.
+`expect(screen).toHaveURL()` and `toHaveTitle()` and `toHaveClass()`.
 Navigation (`navigate`, `reload`, `back`, `forward`), the keyboard and mouse,
 CSS and XPath selectors, and frames are on the screen: `screen.keyboard`,
 `screen.mouse`, `screen.locator()`, and `screen.frameLocator()`. Import `test` from this package to have it typed; it is
@@ -133,7 +133,7 @@ import { expect } from 'e2e';
 test('signs in', async ({ screen, context }) => {
   await screen.navigate('/login');
   await screen.getByLabel('Email').fill('user@example.test');
-  await expect(context).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
 });
 ```
 

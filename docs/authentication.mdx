@@ -43,7 +43,7 @@ test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ screen, se
   await screen.getByLabel('Password').fill(admin.password);
   await screen.getByRole('button', 'Sign in').tap();
 
-  await expect(context).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
   await expect(screen.getByRole('status', 'Greeting')).toContainText('admin');
 
   await session.save('admin');
@@ -60,7 +60,7 @@ import { expect } from 'e2e';
 test('the dashboard opens directly', { session: 'admin' }, async ({ screen, context }) => {
   await screen.navigate('/dashboard');
 
-  await expect(context).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
   await expect(screen.getByRole('status', 'Greeting')).toHaveText(
     'Welcome back, admin!',
   );
@@ -262,7 +262,7 @@ test.setup('sign in each persona', { sessions: [...PERSONAS] }, async ({ screen,
     await screen.getByLabel('Username').fill(user.username);
     await screen.getByLabel('Password').fill(user.password);
     await screen.getByRole('button', 'Sign in').tap();
-    await expect(context).toHaveURL('/dashboard');
+    await expect(screen).toHaveURL('/dashboard');
     await session.save(name);
     await screen.navigate('/logout');
   }

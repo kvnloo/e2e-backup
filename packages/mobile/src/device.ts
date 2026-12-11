@@ -7,7 +7,7 @@
 
 import type { AgentDeviceClient as DeviceSessionClient } from 'agent-device';
 import { customLocator, parseKey, TestError, type EngineCall, type EngineStepFactory, type Locator, type RevocableHandle, type ScreenScope, type ViewportSize } from '@e2e-dev/core/engine';
-import { appLabel, linkLabel, linkTarget } from './links.ts';
+import { appLabel } from './links.ts';
 import { pressRemote, requireRemoteKey, type RemoteKey } from './remote.ts';
 import { pressButton, requireHardwareButton, type HardwareButton } from './buttons.ts';
 import type { DevicePermission, MobilePlatform, PermissionState } from './options.ts';
@@ -26,8 +26,11 @@ import type { AgentDeviceSurface, FoldPose, InstallAppOptions, InstalledApp, Ope
 const IOS_OFFLINE =
   "on iOS agent-device can only repaint a simulator's status bar, since the simulator shares the Mac's network, and cannot switch an iPhone's radios, so the app would stay online";
 
-/** The `Device` members `screen` holds on `context`: its selector queries and its keyboard. */
-export type DeviceScreenMember = 'locator' | 'keyboard' | 'dismissKeyboard' | 'isKeyboardShown';
+/** The `Device` members `screen` holds on `context`: its selector queries, its keyboard, and `back`. */
+export type DeviceScreenMember = 'locator' | 'keyboard' | 'dismissKeyboard' | 'isKeyboardShown' | 'back';
+
+/** The `Device` members `app` holds on `context`: closing the app, and installing it. */
+export type DeviceAppMember = 'closeApp' | 'installApp' | 'uninstallApp' | 'isAppInstalled';
 
 /** Orientations `setOrientation` accepts. */
 export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
@@ -162,6 +165,7 @@ export interface Device {
    * plain install replaces the binary and keeps its data. Resolves to the
    * identity to `openApp` it by, which becomes the app `app.open()` launches
    * when the target's build is installed and no `app.bundleId` is pinned.
+   * @deprecated Use `app.install()`.
    */
   installApp(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
   /**
@@ -170,35 +174,28 @@ export interface Device {
    * id that is not there passes. Without `app.bundleId` on the target,
    * removing the build `installApp` pinned unpins it: `app.open()` then
    * needs another install.
+   * @deprecated Use `app.uninstall()`.
    */
   uninstallApp(app?: string): Promise<boolean>;
   /**
    * Whether an app, by bundle id or package, is on the device, system apps
    * included (Android: launchable apps only); without one, the pinned app.
+   * @deprecated Use `app.isInstalled()`.
    */
   isAppInstalled(app?: string): Promise<boolean>;
   /**
    * Brings an app to the foreground; `relaunch` restarts it fresh.
    * `launchArguments` and `permissions` apply to this launch alone; the
    * target's `app.launchArguments` and `app.permissions` apply to a
-   * `relaunch` of the pinned app, and to no foreground-only open.
+   * `relaunch` of the pinned app, and to no foreground-only open. Open the
+   * pinned app with `app.open()`.
    */
   openApp(app: string, options?: OpenAppOptions): Promise<void>;
-  /**
-   * Opens a deep link (`myapp://orders/42`) or a web link (`https://...`)
-   * into `app` (default: the pinned app), which the session observes
-   * afterwards. iOS launches the app for a web link and then opens the URL;
-   * a web link the app does not claim goes to Safari, and the next
-   * observation brings the app back. Android starts the link on that
-   * package. Without an app, Android lets the OS route the link; iOS needs
-   * one (`INVALID_ARGUMENT` without). `file:`, `data:`, `javascript:`,
-   * `view-source:`, `blob:`, and `filesystem:` links are `POLICY_DENIED`.
-   */
-  openLink(url: string, options?: { app?: string }): Promise<void>;
   /**
    * Terminates the session's app and ends the session, so the next
    * `openApp` launches it fresh. Until then the screen is unobservable and
    * `foregroundApp` is `APP_NOT_OPEN`.
+   * @deprecated Use `app.close()`.
    */
   closeApp(): Promise<void>;
   /**
@@ -217,7 +214,10 @@ export interface Device {
   foregroundApp(): Promise<ForegroundApp>;
   /** Sends the device to its home screen. */
   home(): Promise<void>;
-  /** Navigates back once (in-app back). */
+  /**
+   * Navigates back once (in-app back).
+   * @deprecated Use `screen.back()`.
+   */
   back(): Promise<void>;
   /**
    * Presses one TV remote button: the D-pad's `'up'`, `'down'`, `'left'`,
@@ -401,16 +401,7 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     name: string,
     run: (call: EngineCall, ...args: Args) => Promise<Result>,
     label?: (...args: Args) => string,
-    launches = false,
-    check?: (...args: Args) => void,
-  ): ((...args: Args) => Promise<Result>) =>
-    step<Args, Result>({ name: `context.${name}`, ...(label === undefined ? {} : { label }), ...(launches ? { launches } : {}), ...(check === undefined ? {} : { check }) }, run);
-  /**
-   * A step on the app's screen, such as a key: it launches the pinned app first when the test has not, where a device
-   * setting does not. `check` refuses its arguments before that launch.
-   */
-  const onApp = <Args extends unknown[], Result>(name: string, run: (call: EngineCall, ...args: Args) => Promise<Result>, label?: (...args: Args) => string, check?: (...args: Args) => void) =>
-    resource(name, run, label, true, check);
+  ): ((...args: Args) => Promise<Result>) => step<Args, Result>({ name: `context.${name}`, ...(label === undefined ? {} : { label }) }, run);
   const setting = (call: EngineCall, label: string, update: (client: DeviceSessionClient) => Promise<unknown>): Promise<unknown> =>
     held.value.command(label, update, call.signal);
   return {
@@ -478,12 +469,10 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     ),
     uninstallApp: resource('uninstallApp', (call, app?: string) => held.value.uninstallApp(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
     isAppInstalled: resource('isAppInstalled', (call, app?: string) => held.value.isAppInstalled(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
-    openApp: resource('openApp', async (call, app: string, options?: OpenAppOptions) => {
+    // Opens an app in the session, so screen reads and actions run on it after.
+    openApp: step({ name: 'context.openApp', label: (app: string) => appLabel(app), opens: true }, async (call, app: string, options?: OpenAppOptions) => {
       await held.value.openApp(app, options ?? {}, call.signal);
-    }, (app) => appLabel(app)),
-    openLink: resource('openLink', async (call, url: string, options?: { app?: string }) => {
-      await held.value.openLink(linkTarget(url), options?.app, call.signal);
-    }, (url) => linkLabel(url)),
+    }),
     closeApp: resource('closeApp', (call) => held.value.closeApp(call.signal)),
     clearKeychain: resource('clearKeychain', (call) => held.value.clearKeychain(call.signal)),
     foregroundApp: resource('foregroundApp', async (call): Promise<ForegroundApp> => {
@@ -523,24 +512,22 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     alert: resource('alert', async (call, action: 'accept' | 'dismiss') => {
       await held.value.screenCommand('context.alert', (client) => client.command.alert({ ...held.value.selection(), action }), call.signal);
     }, (action) => action),
-    dismissKeyboard: onApp('dismissKeyboard', (call) => held.value.dismissKeyboard(call.signal, held.value.inputBudget('context.dismissKeyboard', call))),
-    isKeyboardShown: onApp('isKeyboardShown', (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('context.isKeyboardShown', call))),
+    dismissKeyboard: resource('dismissKeyboard', (call) => held.value.dismissKeyboard(call.signal, held.value.inputBudget('context.dismissKeyboard', call))),
+    isKeyboardShown: resource('isKeyboardShown', (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('context.isKeyboardShown', call))),
     keyboard: {
-      type: onApp('keyboard.type', async (call, text: string) => {
-        await held.value.typeText(text, { replace: false }, call, held.value.inputBudget('context.keyboard.type', call));
-      }, (text) => (typeof text === 'string' ? `${text.length} chars` : typeof text), (text) => {
+      type: resource('keyboard.type', async (call, text: string) => {
         if (typeof text !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.keyboard.type(text): text must be a string; fill a Secret into its field with locator.fill');
-      }),
-      press: onApp('keyboard.press', async (call, key: string) => {
-        await held.value.pressFocusedKey(key, call, held.value.inputBudget('context.keyboard.press', call));
-      }, pressLabel, (key) => {
+        await held.value.typeText(text, { replace: false }, call, held.value.inputBudget('context.keyboard.type', call));
+      }, (text) => (typeof text === 'string' ? `${text.length} chars` : typeof text)),
+      press: resource('keyboard.press', async (call, key: string) => {
         if (typeof key !== 'string' || parseKey(key) === undefined) {
           throw new TestError(
             'INVALID_ARGUMENT',
             `context.keyboard.press(${typeof key === 'string' ? `a string of ${key.length} chars` : typeof key}): not a key; press Enter, Space, Backspace, or one character`,
           );
         }
-      }),
+        await held.value.pressFocusedKey(key, call, held.value.inputBudget('context.keyboard.press', call));
+      }, pressLabel),
     },
     clipboard: resource('clipboard', async (call) => {
       const result = await held.value.command('context.clipboard', (client) => client.command.clipboard({ ...held.value.selection(), action: 'read' }), call.signal);

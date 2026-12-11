@@ -90,8 +90,8 @@ that resets data:
 
 ```ts title="tests/fixtures.ts"
 export const test = base.extend<{ cleanData: void }>({
-  cleanData: [async ({ context }, use) => {
-    await fetch(`${context.baseUrl}/api/test/reset`, { method: 'POST' });
+  cleanData: [async ({ app }, use) => {
+    await fetch(`${app.baseUrl}/api/test/reset`, { method: 'POST' });
     await use();
   }, { auto: true }],
 });

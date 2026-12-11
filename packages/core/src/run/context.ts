@@ -14,13 +14,14 @@ import { testPattern } from '../internal/regexp.ts';
 import { POLL_INTERVAL_MS, sleep } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { createScreen, type ScreenContext } from '../locator/screen.ts';
-import type { ActionOptions, Agent, Context, ContextOptions, ContextStorage, Keyboard, Screen, ScreenMatcher, WindowContext, WindowScreen } from '../types.ts';
-import { pinnedEngine, screenLifecycle, type AppLifecycle } from './screen-lifecycle.ts';
+import type { ActionOptions, Agent, App, Context, ContextOptions, ContextStorage, Keyboard, Screen, ScreenMatcher, WindowContext, WindowScreen } from '../types.ts';
+import type { AppLifecycle } from './app.ts';
+import { pinnedEngine, screenLifecycle } from './screen-lifecycle.ts';
 import { redactOpening } from './redact-opening.ts';
 
 /** What makes the contexts of one test beside its own, for `context.create()`. */
 export interface ContextMaker {
-  create(options: ContextOptions): Promise<Context>;
+  create(options?: ContextOptions): Promise<Context>;
 }
 
 /** What a context is built from. */
@@ -31,26 +32,24 @@ export interface ContextParts {
   readonly platform: string;
   /** The context's own `screen`: the built-in `screen` fixture. */
   readonly screen: OwnScreen;
+  /** The context's `app`: the built-in `app` fixture, read on first access. */
+  readonly app: () => App;
   /** The screen context whose engine names no screen, which every other screen's is made from. */
   readonly base: ScreenContext;
-  /** The app lifecycle over the screen an engine names: each screen's `navigate`, `back`, and recording, and the context's `restart` and `storage` on the first. */
+  /** The app lifecycle over the screen an engine names: each screen's screenshots and recording, and the context's `storage` on the first. */
   readonly lifecycle: (engine: LocatorEngine) => AppLifecycle;
   /** What the engine adds to the context (`EngineExtension.context`): a plain object, as `addMembers` copies own properties only. */
   readonly members?: (() => object) | undefined;
   /** What `context.metadata` reads (`EngineExtension.metadata`), read on each access. */
   readonly metadata?: (() => object | undefined) | undefined;
-  /** What the engine gives each screen (`EngineExtension`'s `keyboard`, `navigate`, and `screen`). */
+  /** What the engine gives each screen (`EngineExtension`'s `keyboard` and `screen`). */
   readonly screenExtension?: ScreenExtender | undefined;
-  /** How the engine restarts the context with options of its own (`EngineExtension.restart`). */
-  readonly restartWith?: (() => ((options: unknown) => Promise<void>) | undefined) | undefined;
 }
 
 /** What the engine gives one screen, each hook bound to that screen's steps. */
 export interface ScreenExtension {
   /** The screen's `keyboard`, from core's (`EngineExtension.keyboard`). */
   readonly keyboard?: ((core: Keyboard) => Keyboard) | undefined;
-  /** The screen's `navigate`, in place of core's (`EngineExtension.navigate`). */
-  readonly navigate?: ((url: string, options?: unknown) => Promise<void>) | undefined;
   /** What the engine adds to the screen beside core's members (`EngineExtension.screen`). */
   readonly members?: ((screen: Screen) => object) | undefined;
 }
@@ -65,7 +64,9 @@ const PINNED_SCREEN: EngineScreen = { id: FIRST_SCREEN, title: '', focused: fals
 export interface ContextOwnerParts {
   /** `context.create()`: makes a sibling of the context, whichever context of its family it is called on. */
   readonly create: (options: unknown) => Promise<object>;
-  /** `context.dispose()`. */
+  /** `context.close()`. */
+  readonly close: () => Promise<void>;
+  /** `context[Symbol.asyncDispose]()`: `close()`, or nothing on a test's own context, which the test ends. */
   readonly dispose: () => Promise<void>;
   /** Read on first use: acquiring an agent checks its model, which a test that never names one must not pay for. */
   readonly agent: () => Agent;
@@ -148,7 +149,7 @@ function buildScreen<Built extends Screen>(
   const screen = compose<Built>(
     core,
     extension.keyboard === undefined ? {} : { keyboard: extension.keyboard(core.keyboard) },
-    screenLifecycle(() => lifecycle(context.engine), extension.navigate),
+    screenLifecycle(() => lifecycle(context.engine)),
     window,
   );
   return extension.members === undefined ? screen : addMembers(screen, extension.members(screen), 'screen');
@@ -200,11 +201,11 @@ function describeMatcher(match: ScreenMatcher): string {
  * members are every other name on it.
  */
 export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof WindowContext, symbol> | 'newScreen'>([
-  'name', 'target', 'platform', 'metadata', 'baseUrl', 'agent', 'screen', 'storage', 'restart', 'create', 'dispose', 'screens', 'waitForScreen', 'newScreen',
+  'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'create', 'close', 'screens', 'waitForScreen', 'newScreen',
 ]);
 
 /** The members a context has only with an owner (`ContextOwnerParts`); an engine's member may take none of their names anywhere. */
-export const OWNER_MEMBERS = ['agent', 'create', 'dispose'] as const satisfies readonly (keyof Context)[];
+export const OWNER_MEMBERS = ['agent', 'create', 'close'] as const satisfies readonly (keyof Context)[];
 
 /** A context without the owner's members: what `e2e mcp` gives the code of a session attached to a held test. */
 export type OwnerlessContext = Omit<Context, (typeof OWNER_MEMBERS)[number] | typeof Symbol.asyncDispose>;
@@ -219,8 +220,8 @@ function compose<T extends object>(...parts: readonly object[]): T {
   return built as T;
 }
 
-/** The members every context has: `platform`, `metadata`, `baseUrl`, `screen`, `storage`, and `restart`. */
-function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata' | 'baseUrl' | 'screen' | 'storage' | 'restart'> {
+/** The members every context has: `platform`, `metadata`, `app`, `screen`, and `storage`. */
+function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata' | 'app' | 'screen' | 'storage'> {
   const lifecycle = parts.lifecycle(pinnedEngine(parts.base.engine));
   const storage: ContextStorage = {
     get: () => lifecycle.readStorage('context.storage.get'),
@@ -232,15 +233,11 @@ function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata'
     get metadata() {
       return metadataOf(parts);
     },
-    baseUrl: lifecycle.baseUrl,
+    get app() {
+      return parts.app();
+    },
     screen: parts.screen.screen,
     storage,
-    restart: (options?: unknown) => {
-      if (options === undefined) return lifecycle.restart('context.restart');
-      const restartWith = parts.restartWith?.();
-      if (restartWith === undefined) return Promise.reject(new TestError('INVALID_ARGUMENT', `context.restart() takes no options on target "${parts.target}"`));
-      return restartWith(options);
-    },
   };
 }
 
@@ -249,14 +246,14 @@ function testMembers(parts: ContextParts): Pick<Context, 'name' | 'target'> {
   return { name: parts.name, target: parts.target };
 }
 
-/** The members an owner gives a context: `agent`, `create`, and `dispose`. */
-function ownerMembers(owner: ContextOwnerParts): Pick<Context, 'agent' | 'create' | 'dispose' | typeof Symbol.asyncDispose> {
+/** The members an owner gives a context: `agent`, `create`, `close`, and `Symbol.asyncDispose`. */
+function ownerMembers(owner: ContextOwnerParts): Pick<Context, 'agent' | 'create' | 'close' | typeof Symbol.asyncDispose> {
   return {
     get agent() {
       return owner.agent();
     },
     create: (options) => owner.create(options) as never,
-    dispose: () => owner.dispose(),
+    close: () => owner.close(),
     [Symbol.asyncDispose]: () => owner.dispose(),
   };
 }
@@ -320,6 +317,12 @@ export function withHeldOverrides<Built extends object>(context: Built, override
   return view;
 }
 
+/** A screen's `navigate`, which an engine that navigates adds (`EngineExtension.screen`); undefined elsewhere. */
+function navigateOf(screen: object): ((url: string) => Promise<void>) | undefined {
+  const navigate: unknown = (screen as { readonly navigate?: unknown }).navigate;
+  return typeof navigate === 'function' ? (url) => (navigate as (url: string) => Promise<void>).call(screen, url) : undefined;
+}
+
 /** Read when there is no engine metadata, so `context.metadata` is always an object. */
 const NO_METADATA: Readonly<Record<string, unknown>> = Object.freeze({});
 
@@ -371,7 +374,7 @@ function screensMembers(parts: ContextParts): Partial<Omit<WindowContext, keyof 
       }
       rejectUnknownOptions('context.waitForScreen', options, ['timeout']);
       return steps.run('screen', 'context.waitForScreen', '', async () => {
-        const deadline = await engine.deadlineAfterLaunch(options?.timeout);
+        const deadline = engine.deadline(options?.timeout);
         let wanted: (each: EngineScreen) => boolean;
         if (typeof what === 'function') {
           const before = new Set((await windows.list(engine.operationWithin(deadline))).map((each) => each.id));
@@ -409,10 +412,11 @@ function screensMembers(parts: ContextParts): Partial<Omit<WindowContext, keyof 
       ? {
           newScreen: async (url?: string): Promise<WindowScreen> => {
             if (url !== undefined && typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.newScreen takes the URL to open, as a string, or nothing for a blank screen');
+            if (url !== undefined && navigateOf(first) === undefined) throw new TestError('UNSUPPORTED_CAPABILITY', 'context.newScreen(url) needs a screen that navigates: open a blank one with newScreen()');
             const opened = await steps.run('screen', 'context.newScreen', url ?? '', async () => screenOf(await windows.open(engine.operation())));
             if (url === undefined) return opened;
             try {
-              await opened.navigate(url);
+              await navigateOf(opened)?.(url);
             } catch (cause) {
               // A screen the caller never got back is closed here, or it stays open with nothing to close it.
               await opened.close().catch(() => undefined);

@@ -107,7 +107,7 @@ function storedPath(name: string): string {
  * the stored screenshot `name`, then takes the boxes away.
  */
 async function storeMaskedReference(context: WebContext, screen: WebScreen, name: string, targets: readonly MaskTarget[], color = '#ff00ff'): Promise<void> {
-  await context.evaluate(`({ targets, color }) => {
+  await screen.evaluate(`({ targets, color }) => {
     for (const { frame, selector, index } of targets) {
       const host = frame === undefined ? undefined : document.querySelector(frame);
       const origin = host === undefined ? { left: 0, top: 0 } : host.getBoundingClientRect();
@@ -126,7 +126,7 @@ async function storeMaskedReference(context: WebContext, screen: WebScreen, name
     }
   }`, { targets: targets.map((target) => ({ ...target })), color });
   await storeReference(screen, name);
-  await context.evaluate("() => { for (const box of document.querySelectorAll('[data-test-mask]')) box.remove(); }");
+  await screen.evaluate("() => { for (const box of document.querySelectorAll('[data-test-mask]')) box.remove(); }");
 }
 
 /** Keeps the viewport, as `screen.screenshot` takes it, as the stored screenshot `name` until the test ends. */
@@ -139,7 +139,7 @@ async function storeReference(screen: WebScreen, name: string): Promise<void> {
 
 /** Appends an iframe with `id` loading `url`, Playwright's `attachFrame`, once it has loaded. */
 async function attachFrame(context: WebContext, id: string, url: string): Promise<void> {
-  await context.evaluate(`async ({ id, url }) => {
+  await context.screen.evaluate(`async ({ id, url }) => {
     const frame = document.createElement('iframe');
     frame.src = url;
     frame.id = id;
@@ -150,7 +150,7 @@ async function attachFrame(context: WebContext, id: string, url: string): Promis
 
 /** Adds a `<style>` with `css` to the page, Playwright's `addStyleTag({ content })`. */
 async function addStyleTag(context: WebContext, css: string): Promise<void> {
-  await context.evaluate("(css) => { const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style); }", css);
+  await context.screen.evaluate("(css) => { const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style); }", css);
 }
 
 test.afterEach(() => {
@@ -190,9 +190,9 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     }
   });
 
-  test('should capture blinking caret in shadow dom', async ({ screen, context }) => {
+  test('should capture blinking caret in shadow dom', async ({ screen }) => {
     await screen.navigate('/empty.html');
-    await context.evaluate(`() => {
+    await screen.evaluate(`() => {
       class CustomElementContainer extends HTMLElement {
         #shadowRoot;
         constructor() {
@@ -241,9 +241,9 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(rgb(screenshot, 8 + 140, 8 + 140)).toEqual([255, 255, 255]);
   });
 
-  test('should capture canvas changes', async ({ screen, context }) => {
+  test('should capture canvas changes', async ({ screen }) => {
     await screen.navigate(content('<canvas></canvas>'));
-    await context.evaluate(`() => {
+    await screen.evaluate(`() => {
       const canvas = document.querySelector('canvas');
       canvas.width = 600;
       canvas.height = 600;
@@ -251,7 +251,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
 
     /** Draws the horizontal line of `step`, 100 pixels below the one before. */
     async function addLine(step: number): Promise<void> {
-      await context.evaluate(`(n) => {
+      await screen.evaluate(`(n) => {
         const canvas = document.querySelector('canvas');
         const ctx = canvas.getContext('2d');
         ctx.lineWidth = 1;
@@ -304,17 +304,17 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     expect(rgb(screenshot, 400, 400)).toEqual([255, 255, 255]);
   });
 
-  test('should not issue resize event', async ({ screen, context }) => {
+  test('should not issue resize event', async ({ screen }) => {
     await screen.navigate('/grid.html');
-    await context.evaluate("() => { window.__resized = false; window.addEventListener('resize', () => { window.__resized = true; }); }");
+    await screen.evaluate("() => { window.__resized = false; window.addEventListener('resize', () => { window.__resized = true; }); }");
     await screen.screenshot();
-    expect(await context.evaluate('window.__resized')).toBe(false);
+    expect(await screen.evaluate('window.__resized')).toBe(false);
   });
 
   test('should work with Array deleted', async ({ screen, context }) => {
     await context.setViewport({ width: 500, height: 500 });
     await screen.navigate('/grid.html');
-    await context.evaluate('() => { delete window.Array; }');
+    await screen.evaluate('() => { delete window.Array; }');
     const screenshot = readPng(await screen.screenshot());
     expect([screenshot.width, screenshot.height]).toEqual([500, 500]);
     expect(near(rgb(screenshot, 3, 3), [255, 204, 204])).toBe(true);
@@ -334,7 +334,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     await screen.navigate('/grid.html');
     const clip = { x: 50, y: 100, width: 150, height: 100 };
     const unscrolled = crop(readPng(await screen.screenshot()), clip);
-    await context.evaluate('() => window.scrollBy(150, 200)');
+    await screen.evaluate('() => window.scrollBy(150, 200)');
     const screenshot = readPng(await screen.screenshot({ fullPage: true, clip }));
     expect([screenshot.width, screenshot.height]).toEqual([150, 100]);
     expect(crop(screenshot, { x: 0, y: 0, width: 150, height: 100 }).equals(unscrolled)).toBe(true);
@@ -379,12 +379,12 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
   test('should take fullPage screenshots', async ({ screen, context }) => {
     await context.setViewport({ width: 500, height: 500 });
     await screen.navigate('/grid.html');
-    const height = Number(await context.evaluate('() => document.documentElement.scrollHeight'));
+    const height = Number(await screen.evaluate('() => document.documentElement.scrollHeight'));
     expect(height).toBeGreaterThan(500);
     const screenshot = readPng(await screen.screenshot({ fullPage: true }));
     expect([screenshot.width, screenshot.height]).toEqual([500, height]);
     for (const top of [0, height - 500]) {
-      await context.evaluate(`() => window.scrollTo(0, ${top})`);
+      await screen.evaluate(`() => window.scrollTo(0, ${top})`);
       const shown = { x: 0, y: top, width: 500, height: 500 };
       expect(crop(screenshot, shown).equals(crop(readPng(await screen.screenshot()), { ...shown, y: 0 }))).toBe(true);
     }
@@ -394,7 +394,7 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
     await context.setViewport({ width: 500, height: 500 });
     await screen.navigate('/grid.html');
     await screen.screenshot({ fullPage: true });
-    expect(await context.evaluate('() => [window.innerWidth, window.innerHeight]')).toEqual([500, 500]);
+    expect(await screen.evaluate('() => [window.innerWidth, window.innerHeight]')).toEqual([500, 500]);
   });
 
   test.describe('mask option', () => {
@@ -495,9 +495,9 @@ test.describe('page screenshot', { platforms: ['web'], tags: ['playwright'] }, (
       await expect(screen.frameLocator('iframe').locator('body')).toBeAttached();
     });
 
-    test('should work when subframe used document.open after a weird url', async ({ context, screen }) => {
+    test('should work when subframe used document.open after a weird url', async ({ screen }) => {
       await screen.navigate('/empty.html');
-      await context.evaluate(`() => {
+      await screen.evaluate(`() => {
         const iframe = document.createElement('iframe');
         iframe.src = 'javascript:hi';
         document.body.appendChild(iframe);
@@ -539,7 +539,7 @@ test.describe('full page screenshot', { platforms: ['web'] }, () => {
     await context.setViewport({ width: 500, height: 500 });
     await screen.navigate('/grid.html');
     // The boxes take the page's own coordinates, so the reference holds wherever the page is scrolled.
-    await context.evaluate(`() => {
+    await screen.evaluate(`() => {
       for (const index of [5, 144]) {
         const rect = document.querySelectorAll('.box')[index].getBoundingClientRect();
         const box = document.createElement('div');
@@ -556,8 +556,8 @@ test.describe('full page screenshot', { platforms: ['web'] }, () => {
     mkdirSync(path.dirname(file), { recursive: true });
     stored.add(file);
     copyFileSync(await screen.screenshot({ fullPage: true }), file);
-    await context.evaluate("() => { for (const box of document.querySelectorAll('[data-test-mask]')) box.remove(); }");
-    await context.evaluate('() => window.scrollTo(0, 300)');
+    await screen.evaluate("() => { for (const box of document.querySelectorAll('[data-test-mask]')) box.remove(); }");
+    await screen.evaluate('() => window.scrollTo(0, 300)');
     await expect(screen).toHaveScreenshot('full-page-masks', {
       fullPage: true,
       mask: [screen.locator('.box').nth(5), screen.locator('.box').nth(144)],
@@ -581,7 +581,7 @@ test.describe('full page screenshot', { platforms: ['web'] }, () => {
     stored.add(file);
     copyFileSync(await screen.screenshot({ fullPage: true, clip }), file);
     await expect(screen).toHaveScreenshot('full-page-clip', { fullPage: true, clip });
-    expect(await context.evaluate('() => window.scrollY')).toBe(0);
+    expect(await screen.evaluate('() => window.scrollY')).toBe(0);
   });
 });
 
@@ -611,7 +611,7 @@ test.describe('locator screenshot', { platforms: ['web'] }, () => {
     const last = screen.locator('.box').last();
     const shot = readPng(await last.screenshot());
     expect([shot.width, shot.height]).toEqual([50, 50]);
-    expect(await context.evaluate('() => window.scrollY')).toBeGreaterThan(0);
+    expect(await screen.evaluate('() => window.scrollY')).toBeGreaterThan(0);
     expect(crop(shot, { x: 0, y: 0, width: 50, height: 50 }).equals(crop(readPng(await screen.screenshot()), (await last.boundingBox())!))).toBe(true);
   });
 });

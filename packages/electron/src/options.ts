@@ -74,7 +74,7 @@ export function ownedArgument(argument: string, platform: NodeJS.Platform = proc
 }
 
 /** The fields of a target's `app` an Electron target reads. */
-export interface ElectronApp {
+export interface ElectronAppDeclaration {
   /** The app the Electron binary runs: its directory or main script, relative to the project root. */
   readonly appPath?: string;
   /** Arguments after the app path: the app's own switches and Chromium's. */
@@ -82,7 +82,7 @@ export interface ElectronApp {
 }
 
 /** The Electron fields of a declaration `validate` accepted. */
-export function electronApp(declared: EngineAppDeclaration): ElectronApp {
+export function electronApp(declared: EngineAppDeclaration): ElectronAppDeclaration {
   const { appPath, launchArguments } = declared;
   return {
     ...(typeof appPath === 'string' ? { appPath } : {}),
@@ -169,11 +169,11 @@ export function checkCwd(label: string, projectRoot: string, cwd: string | undef
 
 const LAUNCH_KEYS = ['launchArguments', 'env', 'cwd', 'timeout'];
 
-/** What `context.restart()` (or the deprecated `electron.launch()`) was given, checked: the arguments, variables, and directory one test adds to its launches. */
+/** What `app.open()` (or the deprecated `electron.launch()`) was given, checked: the arguments, variables, and directory one test adds to its launches. */
 export function checkLaunchOptions(
   options: unknown,
   projectRoot: string,
-  api: 'electron.launch' | 'context.restart' = 'context.restart',
+  api: 'electron.launch' | 'app.open' = 'app.open',
 ): { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string } {
   const label = `${api}()`;
   if (options === undefined) return { args: [], env: {} };

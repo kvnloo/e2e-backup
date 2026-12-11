@@ -37,7 +37,7 @@ test('drives a second session between its own steps', async ({ app, screen }) =>
   const context = await open();
   await context.screen.navigate('/');
   await context.screen.getByRole('button', 'Confirm').tap();
-  await context.dispose();
+  await context.close();
   await screen.getByRole('button', 'Send').tap();
 });
 
@@ -47,23 +47,23 @@ test('opens two more sessions', async ({ app }) => {
   const other = await open();
   await other.screen.navigate('/b');
   await first.screen.navigate('/a');
-  await first.dispose();
-  await other.dispose();
+  await first.close();
+  await other.close();
 });
 
 test('uses the host opened at the top of the file', async ({ app }) => {
   await app.open();
   const context = await shared.create();
   await context.screen.navigate('/shared');
-  await context.dispose();
+  await context.close();
 });
 
 test('uses it again', async ({ app }) => {
   await app.open();
   const context = await shared.create();
   await context.screen.navigate('/shared-again');
-  await context.dispose();
-  await shared.dispose();
+  await context.close();
+  await shared.close();
 });
 
 test('uses the session opened at the top of the file', async ({ app }) => {
@@ -75,14 +75,14 @@ test('uses the session opened at the top of the file', async ({ app }) => {
 test('uses that session again', async ({ app }) => {
   await app.open();
   await visiting.screen.navigate('/visit-again');
-  await visiting.dispose();
+  await visiting.close();
 });
 
 test('passes while keeping videos of failures only', { video: 'retain-on-failure' }, async ({ app }) => {
   await app.open();
   const context = await open();
   await context.screen.navigate('/');
-  await context.dispose();
+  await context.close();
 });
 
 test('never closes the host and session it opened', async ({ app }) => {
@@ -97,7 +97,7 @@ test('keeps the link of a session a hosted service recorded', async ({ app }) =>
   await app.open();
   const context = await open({ videoLinks: ['https://videos.example.test/session-2'] });
   await context.screen.navigate('/');
-  await context.dispose();
+  await context.close();
 });
 
 test('leaves a step of the second session running', async ({ app }) => {
@@ -195,7 +195,7 @@ test('catches a session refused for its state', async ({ app }) => {
   await app.open();
   const context = await open();
   globalThis.launchReportRefused.state = await refusal(context.create({ storage: 'not a state' }));
-  await context.dispose();
+  await context.close();
 });
 
 test('catches a session whose engine fails to start it', async ({ app }) => {
@@ -214,7 +214,7 @@ test('catches a session whose options throw when read', async ({ app }) => {
     opening = Promise.resolve('thrown at once');
   }
   globalThis.launchReportRefused.createGetter = await refusal(opening);
-  await context.dispose();
+  await context.close();
 });
 
 test('fails a locator on the second session', async ({ app }) => {
@@ -231,7 +231,7 @@ const withPhone = test.extend({
     globalThis.launchReportWorkerFixture = engine;
     const context = await launch(engine.engine, { app: FAKE_APP });
     await use(context);
-    await context.dispose();
+    await context.close();
   }, { scope: 'worker' }],
 });
 
@@ -293,7 +293,7 @@ test('passes on its retry', { retries: 1 }, async ({ app }) => {
   const tries = (globalThis.launchReportTries = (globalThis.launchReportTries ?? 0) + 1);
   const context = await open();
   await context.screen.navigate('/try-' + tries);
-  await context.dispose();
+  await context.close();
   if (tries === 1) throw new Error('the first try fails');
 });
 
@@ -304,7 +304,7 @@ test('screenshots from a second session are attached without artifactsDir', { vi
   await context.screen.navigate('/');
   await context.screen.screenshot('second');
   await context.screen.screenshot('third');
-  await context.dispose();
+  await context.close();
 });
 
 test('screenshots from a second session are attached when artifactsDir is set', async ({ app }) => {
@@ -314,7 +314,7 @@ test('screenshots from a second session are attached when artifactsDir is set', 
   const context = await open({}, { artifactsDir: customDir });
   await context.screen.navigate('/');
   globalThis.launchReportCustomScreenshot = await context.screen.screenshot('second');
-  await context.dispose();
+  await context.close();
 });
 
 test('screenshots from an unclosed second session are attached', async ({ app }) => {
@@ -330,7 +330,7 @@ describe('two members of a serial group', { serial: true }, () => {
       const context = await open();
       await context.screen.navigate('/' + member);
       await context.screen.screenshot(member);
-      await context.dispose();
+      await context.close();
     });
   }
 });
@@ -393,7 +393,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
 
   it('names each session in the order the test opened them', () => {
     expect(attemptOf('opens two more sessions').steps.map((step) => [step.actor, step.label])).toEqual([
-      [undefined, '/'],
+      [undefined, ''],
       ['launch-2', '/b'],
       ['launch-1', '/a'],
     ]);
@@ -410,7 +410,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
 
   it('gives each test that opens a session on a host from outside it that session\'s steps and video', () => {
     for (const [title, label] of [['uses the host opened at the top of the file', '/shared'], ['uses it again', '/shared-again']] as const) {
-      expect(attemptOf(title).steps.map((step) => [step.actor, step.label])).toEqual([[undefined, '/'], ['launch-1', label]]);
+      expect(attemptOf(title).steps.map((step) => [step.actor, step.label])).toEqual([[undefined, ''], ['context-1', label]]);
       expect(sessionVideos(title)).toHaveLength(1);
     }
   });
@@ -424,7 +424,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
     const { results: ordinary, serialGroups } = outcome.report.run;
     const artifacts = [...ordinary, ...serialGroups].flatMap((result) => result.attempts.flatMap((each) => each.artifacts));
     const kept = new Set(artifacts.flatMap((artifact) => (artifact.kind !== 'video' || artifact.actor === undefined || artifact.path === undefined ? [] : [artifact.path])));
-    const onDisk = readdirSync(results(), { recursive: true, encoding: 'utf8' }).map((file) => file.split(path.sep).join('/')).filter((file) => /\/video\/[^/]*launch-\d/u.test(file));
+    const onDisk = readdirSync(results(), { recursive: true, encoding: 'utf8' }).map((file) => file.split(path.sep).join('/')).filter((file) => /\/video\/[^/]*(?:launch|context)-\d/u.test(file));
     expect(onDisk.toSorted()).toEqual([...kept].toSorted());
   });
 
@@ -440,8 +440,8 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
 
   it('records the steps a session opened outside every test runs in each test that uses it, and leaves its end to the file', () => {
     for (const [title, expected] of [
-      ['uses the session opened at the top of the file', [[undefined, '/'], ['launch-1', '/visit'], ['launch-1', 'visiting']]],
-      ['uses that session again', [[undefined, '/'], ['launch-1', '/visit-again']]],
+      ['uses the session opened at the top of the file', [[undefined, ''], ['launch-1', '/visit'], ['launch-1', 'visiting']]],
+      ['uses that session again', [[undefined, ''], ['launch-1', '/visit-again']]],
     ] as const) {
       const attempt = attemptOf(title);
       expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
@@ -538,7 +538,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
     for (const [title, label] of [['uses the session a worker fixture opened', '/worker-first'], ['uses that fixture again', '/worker-second']] as const) {
       const attempt = attemptOf(title);
       expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
-      expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, '/'], ['launch-1', label]]);
+      expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, ''], ['launch-1', label]]);
       expect(sessionVideos(title)).toEqual([]);
     }
     // One session served both tests, and ended when the worker did.
@@ -548,7 +548,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
   it('owns a host a hook of the test launched, and closes it with the test', () => {
     const attempt = attemptOf('uses the session its hook opened');
     expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
-    expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, '/'], ['launch-1', '/from-the-hook']]);
+    expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, ''], ['launch-1', '/from-the-hook']]);
     expect((globalThis as { launchReportFromHook?: FakeEngineHandle }).launchReportFromHook!.stats()).toMatchObject({ closes: 1, disposes: 1 });
   });
 
@@ -556,7 +556,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
     const attempt = attemptOf('awaits the context its hook started launching, and leaves it open');
     expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
     expect(attempt.secondaryErrors).toEqual([]);
-    expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, '/'], ['launch-1', '/awaited-late']]);
+    expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, ''], ['launch-1', '/awaited-late']]);
     expect((globalThis as { launchReportUnawaited?: FakeEngineHandle }).launchReportUnawaited!.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
   });
 

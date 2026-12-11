@@ -4,10 +4,10 @@ import { expect } from 'e2e';
 import { launch, secrets } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
-test('delivers a message to the recipient', { session: 'sender' }, async ({ context, screen }) => {
+test('delivers a message to the recipient', { session: 'sender' }, async ({ app, screen }) => {
   const message = `Hello ${randomUUID()}`;
   await using recipient = await launch(web(), {
-    app: { url: context.baseUrl },
+    app: { url: app.baseUrl },
     secrets: { RECIPIENT_PASSWORD: process.env.RECIPIENT_PASSWORD ?? '' },
   });
   await recipient.screen.navigate('/login');

@@ -17,7 +17,7 @@ test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ screen, se
 
 test.setup('authenticate as admin with a cookie', { sessions: ['admin-cookie'] }, async ({ screen, session, context }) => {
   await screen.navigate('/');
-  await context.setCookies([{ name: 'session', value: 'admin', url: await context.url(), httpOnly: true }]);
+  await context.setCookies([{ name: 'session', value: 'admin', url: await screen.url(), httpOnly: true }]);
   await screen.navigate('/dashboard');
 
   await expect(context).toHaveURL('/dashboard');

@@ -13,8 +13,8 @@ function failure(promise: Promise<unknown>): Promise<unknown> {
 }
 
 /** The main process's counts. */
-function counts(context: { evaluate<R>(fn: () => R): Promise<R> }): Promise<TestbedState> {
-  return context.evaluate(() => {
+function counts(context: { readonly app: { evaluate<R>(fn: () => R): Promise<R> } }): Promise<TestbedState> {
+  return context.app.evaluate(() => {
     const { menuCounts } = (globalThis as unknown as { testbedState: TestbedState }).testbedState;
     return { menuCounts };
   });
@@ -32,9 +32,10 @@ function itemAt(items: readonly ElectronMenuItem[], ...path: readonly string[]):
 }
 
 // The menu bar and native keys go through the desktop engine's native driver, which runs on macOS only.
-test.describe('context.menu', () => {
+test.describe('app.menu', () => {
   test.skipIf(process.platform !== 'darwin')('reads the menu bar with each item\'s state and accelerator', async ({ context }) => {
-    const items = await context.menu.items();
+    await context.app.open();
+    const items = await context.app.menu.items();
     expect(items.map((item) => item.label)).toEqual(expect.arrayContaining(['Edit', 'Testbed', 'Window']));
     expect(itemAt(items, 'Testbed', 'Count')).toEqual({ label: 'Count', enabled: true, checked: false, shortcut: 'Shift+Meta+K' });
     expect(itemAt(items, 'Testbed', 'Unavailable')).toMatchObject({ enabled: false });
@@ -49,26 +50,28 @@ test.describe('context.menu', () => {
   });
 
   test.skipIf(process.platform !== 'darwin')('clicks an item by its path, a string or a RegExp per level, with the window hidden', async ({ context, electron }) => {
-    await context.menu.click(['Testbed', 'Count']);
-    await context.menu.click([/^Test/, 'Advanced', /twice/i]);
+    await context.app.open();
+    await context.app.menu.click(['Testbed', 'Count']);
+    await context.app.menu.click([/^Test/, 'Advanced', /twice/i]);
     expect((await counts(context)).menuCounts).toBe(3);
-    await context.menu.click(['Testbed', 'Remember Me']);
+    await context.app.menu.click(['Testbed', 'Remember Me']);
     // Electron updates the mark a moment after the click.
-    await expect.poll(async () => itemAt(await context.menu.items(), 'Testbed', 'Remember Me')?.checked).toBe(true);
-    const opened = await electron.waitForWindow(() => context.menu.click(['Testbed', /^Open Settings/]));
+    await expect.poll(async () => itemAt(await context.app.menu.items(), 'Testbed', 'Remember Me')?.checked).toBe(true);
+    const opened = await electron.waitForWindow(() => context.app.menu.click(['Testbed', /^Open Settings/]));
     expect(await opened.title()).toBe('Settings');
   });
 
   test.skipIf(process.platform !== 'darwin')('refuses an item that is missing, disabled, opens a submenu, or is not named one way', async ({ context }) => {
-    expect(await failure(context.menu.click(['Testbed', 'Unavailable'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('is disabled') });
-    expect(await failure(context.menu.click(['Testbed', 'Nowhere'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('has no item') });
-    expect(await failure(context.menu.click(['Testbed', 'Hidden'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('has no item') });
-    expect(await failure(context.menu.click(['Testbed', 'Advanced'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('opens a submenu') });
-    expect(await failure(context.menu.click(['Testbed', /Count|Settings/]))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('matches 2 items') });
-    expect(await failure(context.menu.click([] as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await context.app.open();
+    expect(await failure(context.app.menu.click(['Testbed', 'Unavailable'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('is disabled') });
+    expect(await failure(context.app.menu.click(['Testbed', 'Nowhere'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('has no item') });
+    expect(await failure(context.app.menu.click(['Testbed', 'Hidden'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('has no item') });
+    expect(await failure(context.app.menu.click(['Testbed', 'Advanced'], { timeout: 500 }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('opens a submenu') });
+    expect(await failure(context.app.menu.click(['Testbed', /Count|Settings/]))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('matches 2 items') });
+    expect(await failure(context.app.menu.click([] as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     const holed: string[] = ['Testbed'];
     holed.length = 2;
-    expect(await failure(context.menu.click(holed))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.app.menu.click(holed))).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect((await counts(context)).menuCounts).toBe(0);
   });
 });
@@ -76,7 +79,7 @@ test.describe('context.menu', () => {
 test.describe('screen.keyboard.press({ native: true })', () => {
   test.skipIf(process.platform !== 'darwin')('reaches the menu\'s accelerator, which a key sent to the page does not', async ({ context, screen }) => {
     // A native key goes to an OS window, so the window must be on screen.
-    await context.restart({ env: { E2E_ELECTRON_HIDDEN: '0' } });
+    await context.app.open({ env: { E2E_ELECTRON_HIDDEN: '0' } });
     await screen.keyboard.press('ControlOrMeta+Shift+K');
     expect((await counts(context)).menuCounts).toBe(0);
     await screen.keyboard.press('ControlOrMeta+Shift+K', { native: true });
@@ -95,7 +98,7 @@ test.describe('screen.keyboard.press({ native: true })', () => {
 
   test.skipIf(process.platform !== 'darwin')('refuses a hidden window, and a shortcut that would quit', async ({ context, screen }) => {
     // Hidden even in a headed run (E2E_ELECTRON_HEADED=1), which shows the windows.
-    await context.restart({ env: { E2E_ELECTRON_HIDDEN: '1' } });
+    await context.app.open({ env: { E2E_ELECTRON_HIDDEN: '1' } });
     expect(await failure(screen.keyboard.press('Meta+Shift+K', { native: true }))).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('not on screen') });
     expect(await failure(screen.keyboard.press('Meta+Q', { native: true }))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(await failure(screen.keyboard.press('Meta+K', { native: 'yes' } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
@@ -104,7 +107,8 @@ test.describe('screen.keyboard.press({ native: true })', () => {
   });
 
   test.skipIf(process.platform === 'darwin')('is refused off macOS, as the menu bar is', async ({ context, screen }) => {
+    await context.app.open();
     expect(await failure(screen.keyboard.press('ControlOrMeta+Shift+K', { native: true }))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    expect(await failure(context.menu.items())).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(await failure(context.app.menu.items())).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 });

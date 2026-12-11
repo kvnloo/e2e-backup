@@ -131,8 +131,8 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
       ['tap', { target: nodeId(screen, /button testid="star"/) }, 'await screen.getByTestId("star").tap();'],
       ['tap', { target: nodeId(screen, /button "Sign in"/) }, 'await screen.getByRole("button", "Sign in").tap();'],
     ];
-    // open_session opened the app's base URL, which a test's browser does not do on its own.
-    const lines = ['await screen.navigate("/");', 'await screen.navigate("/test-lines");'];
+    // open_session opened the app at its base URL, as a test's app.open() does.
+    const lines = ['await app.open();', 'await screen.navigate("/test-lines");'];
     for (const [tool, args, line] of steps) {
       if (tool === 'tap_at') {
         lines.push(...(await tapAtPoint(String(args['name']))));

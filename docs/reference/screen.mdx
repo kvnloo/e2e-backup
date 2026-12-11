@@ -419,19 +419,19 @@ await screen.getByRole('row').nth(2).getByRole('checkbox').check();
 | [`screen.startRecording`](#screen-startrecording) | `Promise<void>` |
 | [`screen.stopRecording`](#screen-stoprecording) | `Promise<[RecordedVideo, ...RecordedVideo[]]>` |
 
-Available from `e2e` 0.27.0. Earlier releases have them on the deprecated
-[`app`](/reference/app) fixture.
+Available from `e2e` 0.27.0. Earlier releases have them on the
+[`app`](/reference/app#deprecated-members) fixture, which keeps them,
+deprecated.
 
 These drive the whole screen, so a locator and a frame scope don't have
-them. A method the engine can't perform fails with `UNSUPPORTED_CAPABILITY`.
+them. `navigate` and `back` are on the web, bidi, and mobile engines only.
+A method the engine can't perform fails with
+`UNSUPPORTED_CAPABILITY`.
 
-On a device, desktop, or Electron, the app launches before the first
-operation that reads or acts on the screen, so a test needs no `navigate()`
-to start. A web or bidi test starts on a blank page and calls
-`screen.navigate()` first. A test that never destructures an
-engine-launching fixture (`screen`, `agent`, `context`, `app`, `session`, or
-a deprecated alias such as `browser`, `device`, `electron`, or `desktop`)
-never launches the app or the browser.
+Nothing opens the app on its own. A test calls
+[`app.open()`](/reference/app#open) or `screen.navigate()` first; every
+screen read or action before that, and after `app.close()`, fails with
+`APP_NOT_OPEN`.
 
 #### `screen.navigate`
 
@@ -446,17 +446,19 @@ await screen.navigate('https://example.com/login', { timeout: 60_000 }); // defa
 On [web](/reference/web#navigate) and [bidi](/bidi#what-the-browser-covers) it
 also takes `waitUntil`, the event it waits for.
 
-On a browser it opens the first tab when none is open yet. On a device, a
-path opens as a link in the app when the target declares
+On a browser it opens the first tab when none is open yet, so it opens
+the app as [`app.open()`](/reference/app#open) does. On a device, a path
+opens as a link in the app when the target declares
 [`app.linkBase`](/reference/config#linkbase), and is `APP_URL_REQUIRED`
 without it; the app launches first when it isn't running. An absolute link
-opens as given on `http:`, `https:`, or the link base's own scheme; open any
-other link with [`context.openLink`](/reference/mobile#openlink).
+opens as given, a deep link of any scheme included: see
+[mobile](/reference/mobile#navigate). The desktop engine has no
+`navigate`.
 
 | Throws | When |
 | --- | --- |
 | `APP_URL_REQUIRED` | A path, on a target that declares no `app.url` (or, on a device, no `app.linkBase`). |
-| `POLICY_DENIED` | A URL whose scheme is not `http:` or `https:`. `about:blank` is allowed. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. On a device, a link on any scheme but `http:`, `https:`, and the scheme of `app.linkBase`. |
+| `POLICY_DENIED` | On a browser, a URL whose scheme is not `http:` or `https:`. `about:blank` is allowed. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. On a device, a `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`, `intent:`, or `content:` link. |
 | `APP_UNREACHABLE` | The app URL could not be reached. |
 | `ACTION_FAILED` | The operation failed or timed out. |
 | `UNSUPPORTED_CAPABILITY` | The engine can't open a URL. On a device with no `app.bundleId`, also the target's build not installed yet ([mobile](/reference/mobile#the-app-under-test)). |
@@ -527,7 +529,8 @@ Starts recording the session, until `stopRecording`. On an engine with
 several screens it records them all, not only the one you call it on.
 
 ```ts
-test('the dialog slides in', { video: 'off' }, async ({ screen }) => {
+test('the dialog slides in', { video: 'off' }, async ({ app, screen }) => {
+  await app.open();
   await screen.startRecording({ name: 'dialog' });
   await screen.getByRole('button', 'Open').tap();
   await expect(screen.getByRole('dialog')).toBeVisible();
@@ -561,8 +564,8 @@ if ('path' in video) console.log(video.path);
   keeps the recording.
 - There is one video. The web screencast instead writes one per page it
   showed: a new one starts when the active tab changes or the page is
-  replaced ([`context.restart()`](/reference/context#restart),
-  [`context.storage.clear()`](/reference/context#storage)).
+  replaced ([`app.open({ restart: true })`](/reference/app#open),
+  [`app.close()`](/reference/app#close)).
 - Each video has `startedAt`, an ISO timestamp of when it started
   recording. A `url` video is an `http(s)` URL with a `mediaType`:
   `video/mp4`, or `text/html` for a player page.

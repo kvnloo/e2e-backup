@@ -458,7 +458,8 @@ test.describe('control inventory', () => {
     expect(shot).toMatch(/[\\/]screenshots[\\/]\d{3}-inventory\.png$/);
     expect(existsSync(shot)).toBe(true);
 
-    await context.restart();
+    await context.app.close();
+    await context.app.open();
     await expect(screen.getByTestId('Login Form')).toBeVisible();
     await expect(screen.getByTestId('inventory-header')).toBeHidden();
 

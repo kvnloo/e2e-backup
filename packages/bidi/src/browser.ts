@@ -23,9 +23,9 @@ import { waitDeadline } from './budget.ts';
 import { cookieMatchesUrl, cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies } from './cookies.ts';
 import type { BrowserCookie } from './cookie-store.ts';
 import type { DialogHandler } from './dialogs.ts';
-import type { BidiContextExpectation, BidiContextMembers, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
+import type { BidiContextExpectation, BidiContextMembers, BidiScreenMembers, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
 import { isSize } from './options.ts';
-import { currentUrl, evaluation, timeoutOption } from './page-members.ts';
+import { timeoutOption } from './page-members.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
 import { urlPattern, describeExpectedUrl } from './url-glob.ts';
@@ -50,43 +50,65 @@ export interface BidiContextParts {
   readonly metadata: BidiMetadata;
 }
 
-/** Builds what a bidi handle adds over a context. */
-export function contextMembers(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): BidiContextParts {
-  /** The tab a call that names no screen goes to, which a context member never names. */
-  const shown = (call: EngineCall): Tab => surface.tabFor(call);
+/** A read within what is left of a poll's deadline. */
+function within(call: EngineCall, remaining: number): EngineCall {
+  return { ...call, timeoutMs: Math.max(1, remaining) };
+}
 
+
+/** Polls `read` until it matches, or fails with the last read a little before the call's own timeout. */
+async function pollBrowser(surface: BidiSurface, call: EngineCall, what: PollCall, label: string, read: (remaining: number) => Promise<Sample>): Promise<void> {
+  const deadline = waitDeadline(call.timeoutMs);
+  let last: Sample | undefined;
+  await pollCondition({
+    deadline,
+    signal: call.signal,
+    negated: what.negated,
+    evaluate: async () => {
+      // A dialog nothing answered fails this step, as it fails any other: one that opens under the wait, too.
+      surface.failOnDialog();
+      try {
+        last = await read(deadline.remaining());
+      } catch (cause) {
+        // A read under a navigation finds no document: the next one reads the page that replaced it.
+        if (!(cause instanceof EngineError && cause.retryable)) throw cause;
+        last = { matches: undefined, observed: last?.observed ?? 'nothing: the page was loading' };
+      }
+      // One that opened while the read ran is this step's too. Outside the catch: it is no read to wait through.
+      surface.failOnDialog();
+      return last.matches;
+    },
+    onTimeout: (cause) =>
+      new TestError('ASSERTION_FAILED', `${what.name} failed\nexpected: ${what.negated ? 'not ' : ''}${label}\nobserved: ${last?.observed ?? 'nothing'}`, cause === undefined ? undefined : { cause }),
+  });
+}
+
+/** `screen.waitForURL`: waits for the URL of the tab the call names to match, a string as a URL glob resolved against the base URL. */
+export function waitForUrlStep(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): BidiScreenMembers['waitForURL'] {
+  return step<[url: string | RegExp, options?: Options], void>(
+    { name: 'screen.waitForURL', label: (url) => String(url), verifies: true, timeout: (_url, options) => timeoutOption(options) ?? 'test' },
+    async (call, url, options) => {
+      rejectUnknownOptions('screen.waitForURL', options, ['timeout']);
+      const { matches, label } = urlPattern(toTextPattern(url), () => resolveUrl(''));
+      await pollBrowser(surface, call, { name: 'screen.waitForURL', negated: false }, `URL ${label}`, async (remaining) => {
+        const current = await surface.currentUrl(surface.tabFor(call), within(call, remaining));
+        return { matches: matches(current), observed: `URL ${current}` };
+      });
+    },
+  );
+}
+
+/**
+ * `toHaveURL`, `toHaveTitle`, and `toHaveClass` over the tab each call
+ * names: the screen's for a step `extend().screen` built, the tab shown for
+ * a context's. `expect(screen)` and `expect(context)` reach them.
+ */
+export function browserExpectation(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): (negated: boolean) => BidiContextExpectation {
+  /** The tab the call names: the screen's, or the one shown for a call that names none. */
+  const shown = (call: EngineCall): Tab => surface.tabFor(call);
   /** Relative URLs and URL matching need the configured base; resolving the empty reference yields it, or raises `APP_URL_REQUIRED`. */
   const baseHref = (): string => resolveUrl('');
-
-  /** A read within what is left of a poll's deadline. */
-  const within = (call: EngineCall, remaining: number): EngineCall => ({ ...call, timeoutMs: Math.max(1, remaining) });
-
-  /** Polls `read` until it matches, or fails with the last read a little before the call's own timeout. */
-  const poll = async (call: EngineCall, what: PollCall, label: string, read: (remaining: number) => Promise<Sample>): Promise<void> => {
-    const deadline = waitDeadline(call.timeoutMs);
-    let last: Sample | undefined;
-    await pollCondition({
-      deadline,
-      signal: call.signal,
-      negated: what.negated,
-      evaluate: async () => {
-        // A dialog nothing answered fails this step, as it fails any other: one that opens under the wait, too.
-        surface.failOnDialog();
-        try {
-          last = await read(deadline.remaining());
-        } catch (cause) {
-          // A read under a navigation finds no document: the next one reads the page that replaced it.
-          if (!(cause instanceof EngineError && cause.retryable)) throw cause;
-          last = { matches: undefined, observed: last?.observed ?? 'nothing: the page was loading' };
-        }
-        // One that opened while the read ran is this step's too. Outside the catch: it is no read to wait through.
-        surface.failOnDialog();
-        return last.matches;
-      },
-      onTimeout: (cause) =>
-        new TestError('ASSERTION_FAILED', `${what.name} failed\nexpected: ${what.negated ? 'not ' : ''}${label}\nobserved: ${last?.observed ?? 'nothing'}`, cause === undefined ? undefined : { cause }),
-    });
-  };
+  const poll = (call: EngineCall, what: PollCall, label: string, read: (remaining: number) => Promise<Sample>): Promise<void> => pollBrowser(surface, call, what, label, read);
 
   const expectation = (negated: boolean): BidiContextExpectation => {
     const prefix = `expect.${negated ? 'not.' : ''}`;
@@ -144,21 +166,14 @@ export function contextMembers(surface: BidiSurface, step: EngineStepFactory, re
     };
   };
 
+  return expectation;
+}
+
+/** Builds what a bidi handle adds over a context. */
+export function contextMembers(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): BidiContextParts {
+  const expectation = browserExpectation(surface, step, resolveUrl);
+
   const members = {
-    url: currentUrl(surface, step, 'context.url'),
-    evaluate: evaluation(surface, step, 'context.evaluate'),
-    title: step({ name: 'context.title' }, (call) => surface.titleOf(shown(call), call)),
-    waitForURL: step<[url: string | RegExp, options?: Options], void>(
-      { name: 'context.waitForURL', label: (url) => String(url), verifies: true, timeout: (_url, options) => timeoutOption(options) ?? 'test' },
-      async (call, url, options) => {
-        rejectUnknownOptions('context.waitForURL', options, ['timeout']);
-        const { matches, label } = urlPattern(toTextPattern(url), baseHref);
-        await poll(call, { name: 'context.waitForURL', negated: false }, `URL ${label}`, async (remaining) => {
-          const current = await surface.currentUrl(shown(call), within(call, remaining));
-          return { matches: matches(current), observed: `URL ${current}` };
-        });
-      },
-    ),
     cookies: step({ name: 'context.cookies', label: cookieUrlsLabel }, async (call, urls?: string | readonly string[]) => {
       const targets = resolveCookieUrls(urls, resolveUrl);
       const all = await surface.cookies(call);
@@ -178,7 +193,7 @@ export function contextMembers(surface: BidiSurface, step: EngineStepFactory, re
     }),
     setCookies: step({ name: 'context.setCookies' }, async (call, cookies: readonly Cookie[]) => {
       validateCookies(cookies);
-      const scheme = new URL(baseHref()).protocol === 'https:' ? 'https' : 'http';
+      const scheme = new URL(resolveUrl('')).protocol === 'https:' ? 'https' : 'http';
       // The harness's URL rule decides which cookie targets are admitted; a domain cookie is checked as the origin it would be sent to.
       const stored = cookies.map((cookie): BrowserCookie => {
         const target = resolveCookieUrl(cookie.url === undefined ? `${scheme}://${cookie.domain.replace(/^\./, '')}` : cookie.url, resolveUrl);

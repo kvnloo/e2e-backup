@@ -1,8 +1,8 @@
 /** Compile-time assertions for `context` and `screen` on a web target: each screen is a tab with its own page calls. */
-import type { Locator } from 'e2e';
+import { expect, type Locator } from 'e2e';
 import { test, type WebContext, type WebScreen } from '../../src/index.ts';
 
-test('a web test reads its tabs as screens', async ({ context, screen }) => {
+test('a web test reads its tabs as screens', async ({ app, context, screen }) => {
   void (screen satisfies WebScreen);
   void (context satisfies WebContext);
   void (context.screen satisfies WebScreen);
@@ -19,11 +19,33 @@ test('a web test reads its tabs as screens', async ({ context, screen }) => {
   await screen.keyboard.up('Shift');
   await screen.mouse.move(1, 2);
   void ((await screen.screenshot('home')) satisfies string);
-  void (context.baseUrl satisfies string);
+  void (app.baseUrl satisfies string);
+  void (context.app.baseUrl satisfies string);
+  // @ts-expect-error the base URL is the app's
+  void context.baseUrl;
   void ((await context.storage.get()) satisfies Blob);
-  await context.restart();
-  // @ts-expect-error a web context restarts with no options of its own
-  void context.restart({ bogus: 1 });
+  await app.close();
+  await app.open({ timeout: 1_000 });
+  await app.open({ restart: true });
+  // @ts-expect-error a web app opens with no options of its own
+  void app.open({ bogus: 1 });
+  // @ts-expect-error the app is opened and closed on app
+  void context.launch();
+  // @ts-expect-error restart is app.open({ restart: true })
+  void context.restart();
+  await expect(screen).toHaveURL('/done');
+  await expect(screen).not.toHaveTitle('Gone');
+  await expect(context).toHaveURL('/done');
+  // @ts-expect-error reads are on the screen
+  void context.url();
+  // @ts-expect-error reads are on the screen
+  void context.title();
+  // @ts-expect-error evaluate is on the screen
+  void context.evaluate('1');
+  // @ts-expect-error waitForURL is on the screen
+  void context.waitForURL('/');
+  await screen.waitForURL('/done', { timeout: 1_000 });
+  void ((await screen.title()) satisfies string);
   // @ts-expect-error navigation is on the screen
   void context.goto('/');
   // @ts-expect-error the keyboard is on the screen
@@ -55,9 +77,10 @@ test('a context a web test makes is a web context', { session: 'author', session
   void (reviewer.screen satisfies WebScreen);
   void ((await reviewer.newScreen()) satisfies WebScreen);
   void ((await reviewer.create({ name: 'third' })) satisfies WebContext);
+  await reviewer.close();
+  // @ts-expect-error close() replaced dispose()
   await reviewer.dispose();
-  // @ts-expect-error A context needs a name.
-  await context.create({ session: 'reviewer' });
+  void ((await context.create({ session: 'reviewer' })) satisfies WebContext);
   // @ts-expect-error sessions lists session names.
   test('lists sessions', { sessions: 'reviewer' }, async () => undefined);
 });

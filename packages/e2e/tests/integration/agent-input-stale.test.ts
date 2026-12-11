@@ -3,12 +3,13 @@
 import { describe, expect, it } from 'vitest';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
 import { EngineError, type SemanticNode } from 'e2e/engine';
-import { createFakeEngine } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, resultByTitle, runExisting } from '../helpers/run-project.ts';
 
 const SUITE = `import { test, credentials, expect } from 'e2e';
-test('fills the account password', async ({ agent, screen }) => {
+test('fills the account password', async ({ app, agent, screen }) => {
+  await app.open();
   await agent.act('fill the password', { params: { password: credentials.user('member').password } });
   await expect(screen.getByRole('status')).toBeVisible();
 });
@@ -53,7 +54,7 @@ describe('secret fill stale retry', () => {
       const project = createProject({ 'tests/input.e2e.ts': SUITE });
       const options = {
         config: {
-          targets: [{ name: 'fake', engine: fake.engine }],
+          targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
           agents: { default: { executor } },
           credentials: { member: { username: 'example', password: 'private-fixture-value' } },
           cache: 'read-write' as const,

@@ -391,7 +391,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 
 | Action | Line |
 | --- | --- |
-| Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` at a `path`. Without one, a web session with an app URL prints `screen.navigate("/")`, and a pinned app prints none, since it launches before the first screen call |
+| Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` at a `path`. Without one, a web session with an app URL prints `screen.navigate("/")`, and a pinned app prints none, since the session opens it before the first call |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, with any `modifiers` |
 | `type` into a node | `fill(value)`; a credential's username as `credentials.user(name).username` |
 | `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))`, never the value |

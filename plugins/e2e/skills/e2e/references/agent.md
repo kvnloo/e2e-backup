@@ -237,7 +237,7 @@ takes over from the current screen when the app no longer matches.
 - On by default (`read-write`), `read-only` in CI, off with `--no-cache`.
   Entries live in `.e2e/cache/`; deleting it only slows the next run.
 - Only a later verification records an entry: a locator or engine matcher,
-  `locator.waitFor`, `context.waitForURL`, `agent.assert`, or
+  `locator.waitFor`, `screen.waitForURL`, `agent.assert`, or
   `agent.waitFor`. A plain-value `expect`, `expect.poll`, `agent.extract`,
   another `act`, or the test passing confirms nothing.
 - The key holds the test file and title path, the target, the instruction

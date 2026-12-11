@@ -37,7 +37,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     await screen.getByText('Story', { exact: false }).tap({ timeout: 2000 });
   });
 
-  test('should scroll into view display:contents', async ({ screen, context }) => {
+  test('should scroll into view display:contents', async ({ screen }) => {
     await screen.navigate(content(`
       <div style="background:red;height:2000px">filler</div>
       <div>
@@ -46,26 +46,26 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
       </div>
     `));
     await screen.getByText('click me', { exact: false }).tap({ timeout: 5000 });
-    expect(await context.evaluate('window._clicked')).toBe(true);
+    expect(await screen.evaluate('window._clicked')).toBe(true);
   });
 
-  test('should scroll into view display:contents with a child', async ({ screen, context }) => {
+  test('should scroll into view display:contents with a child', async ({ screen }) => {
     await screen.navigate(content(`
       <div style="background:red;height:2000px">filler</div>
       Example text, and button here:
       <button style="display: contents" onclick="window._clicked=true;"><div>click me</div></button>
     `));
     await screen.getByText('click me', { exact: false }).tap({ timeout: 5000 });
-    expect(await context.evaluate('window._clicked')).toBe(true);
+    expect(await screen.evaluate('window._clicked')).toBe(true);
   });
 
-  test('should scroll into view span element', async ({ screen, context }) => {
+  test('should scroll into view span element', async ({ screen }) => {
     await screen.navigate(content(`
       <div id=big style="height: 10000px;"></div>
       <span id=small>foo</span>
     `));
     await screen.locator('#small').scrollIntoView();
-    expect(await context.evaluate<number>('() => window.scrollY')).toBeGreaterThan(9000);
+    expect(await screen.evaluate<number>('() => window.scrollY')).toBeGreaterThan(9000);
   });
 
   test('should scroll into view element in iframe', async ({ screen }) => {
@@ -77,7 +77,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     await screen.frameLocator('iframe').getByRole('button').tap({ timeout: 5000 });
   });
 
-  test('should scroll instantly on retry when scroll-behavior is smooth', async ({ screen, context }) => {
+  test('should scroll instantly on retry when scroll-behavior is smooth', async ({ screen }) => {
     await screen.navigate(content(`
       <style>
         html { scroll-behavior: smooth; }
@@ -96,8 +96,8 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
       </script>
     `));
     await screen.locator('button').tap();
-    expect(await context.evaluate('window.clicked')).toBe(true);
-    const scrolls = await context.evaluate<number[]>("() => window['scrolls']");
+    expect(await screen.evaluate('window.clicked')).toBe(true);
+    const scrolls = await screen.evaluate<number[]>("() => window['scrolls']");
     expect(scrolls.length).toBeLessThanOrEqual(2);
   });
 });

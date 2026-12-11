@@ -28,6 +28,7 @@ import type { LaunchPermissions, MobileOptions, MobilePlatform } from '../../src
 import type { DeviceConnection, MobileWorkerData, SlotBinding } from '../../src/bindings.ts';
 import type { Device } from '../../src/device.ts';
 import type { AgentDeviceSurface } from '../../src/surface.ts';
+import type { MobileNavigateOptions, MobileScreenMembers } from '../../src/fixtures.ts';
 import { surfaceOf, type MobileHandle } from '../../src/handle.ts';
 import { MobileWorkerScope, type MobileRuntime } from '../../src/worker.ts';
 
@@ -206,11 +207,7 @@ export function harness(options: HarnessOptions = {}, pinned = true): Harness {
 
 /** The step factory core hands `extend`: each step runs under one call of its own, with the signal and budget given. */
 export function stepFactory(signal = new AbortController().signal, timeoutMs = 30_000): EngineStepFactory {
-  // The step's check runs first, as the harness runs it before a launching step launches the app.
-  return (options, run) => async (...args) => {
-    options.check?.(...args);
-    return await run({ signal, timeoutMs, origin: 'test' }, ...args);
-  };
+  return (_options, run) => (...args) => run({ signal, timeoutMs, origin: 'test' }, ...args);
 }
 
 /** The deprecated `device` alias a handle adds, as a test reads it: the context's members with the screen's keyboard and locator. */
@@ -245,12 +242,15 @@ export function recordedDevices(): RecordedDevices {
     deviceFor: (h, callFor = () => testCall(undefined, 5_000)) =>
       deviceOf(h, (options, run) => {
         steps.set(options.name, options as unknown as EngineStepOptions<never[]>);
-        return async (...args) => {
-          options.check?.(...args);
-          return await run(callFor(), ...args);
-        };
+        return (...args) => run(callFor(), ...args);
       }),
   };
+}
+
+/** `screen.navigate` on the first screen of `h`'s open handle, as a test holds it. */
+export function navigatorFor(h: Harness): (url: string, options?: MobileNavigateOptions) => Promise<void> {
+  const members = h.handle.extend!(stepFactory(), UNREAD_SCREEN).screen!(UNREAD_SCREEN, { id: 'first', title: '', first: true, focused: true }, stepFactory()) as Pick<MobileScreenMembers, 'navigate'>;
+  return (url, options) => members.navigate(url, options);
 }
 
 /** Starts a worker and opens a handle, and launches the pinned app the way a test's `app.open()` does. */

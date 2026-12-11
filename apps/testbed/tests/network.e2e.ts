@@ -51,10 +51,10 @@ test.describe('network', { platforms: ['web'], tags: ['network'] }, () => {
     await expect(screen.getByText('Grace')).toBeVisible();
   });
 
-  test('evaluate inspects live page state', async ({ screen, context }) => {
+  test('evaluate inspects live page state', async ({ screen }) => {
     await screen.getByRole('button', 'Load users').tap();
     await expect(screen.getByRole('status', 'Network state')).toHaveText('loaded 3');
-    const names = await context.evaluate(() =>
+    const names = await screen.evaluate(() =>
       Array.from(document.querySelectorAll('#users li')).map((item) => item.textContent),
     );
     expect(names).toEqual(['Ada', 'Grace', 'Margaret']);

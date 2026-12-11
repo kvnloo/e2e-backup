@@ -130,10 +130,8 @@ target's name is free, such as `windows`.
 
 ## Write a test
 
-Import `test` from `@e2e-dev/desktop`. The app launches before the first
-`screen` or `agent` step (available from `e2e` 0.27.0 with
-`@e2e-dev/desktop` 0.2.0; earlier releases call `app.open()` first). By
-default, it stays in the background. Run with `--headed` for apps that need to come forward
+Import `test` from `@e2e-dev/desktop` and start the test with `app.open()`.
+By default, the app stays in the background. Run with `--headed` for apps that need to come forward
 before they show a window. `desktop({ physicalInput: true })` brings the app
 forward too, and turns on the physical input described below. When the engine
 launched it before, it quits that copy first. A copy you opened yourself is left alone,
@@ -155,8 +153,9 @@ To let a coding agent use a desktop app for you, with no e2e project, see
 import { test } from '@e2e-dev/desktop';
 import { credentials, expect } from 'e2e';
 
-test('signs in', async ({ screen }) => {
+test('signs in', async ({ app, screen }) => {
   const ada = credentials.user('ada');
+  await app.open();
   await screen.getByRole('textbox', 'Username').fill(ada.username);
   await screen.getByRole('textbox', 'Password').fill(ada.password);
   await screen.getByRole('combobox', 'Plan').selectOption('Team');
@@ -178,7 +177,7 @@ for how elements map to roles.
 ## Control the app
 
 Send keys with `screen.keyboard.press()` and `screen.keyboard.type()`, and
-end the app with `context.closeApp()`. The window methods on the deprecated
+end the app with `app.close()`. The window methods on the deprecated
 `desktop` fixture are replaced: windows are screens of
 [`context`](/reference/context).
 The [desktop engine reference](/reference/desktop#context-members) lists
@@ -240,7 +239,7 @@ and what doesn't work without a window.
 | Input | The app runs in the background. Actions use the macOS Accessibility API or Windows UI Automation, so your mouse and keyboard stay free. On Windows, some actions can still bring the app forward, as in WPF and WinUI apps and in an app that runs as administrator. Apps that don't open a window in the background, like document-based apps, need `--headed` or `physicalInput: true`. See [Input](/reference/desktop#input) |
 | Physical input | `doubleTap`, `hover`, and coordinate taps require `desktop({ physicalInput: true })`, which brings the app forward and uses the real pointer and keyboard. See [Physical input](/reference/desktop#physical-input) |
 | Clipboard | On macOS, e2e puts back your clipboard when a test or session that pressed Copy or Cut ends. On Windows, a Copy or Cut replaces your clipboard. See [Clipboard](/reference/desktop#clipboard) |
-| Keys | `press` and typing reach only the focused control in the app's key window. Shortcuts that quit, lock, or log out, like `ControlOrMeta+q` on macOS and `Alt+F4` on Windows, are blocked: `context.closeApp()` ends the app instead. `ControlOrMeta` is Command on macOS and Control on Windows, and some shortcuts need `physicalInput`. See [Keys](/reference/desktop#keys) |
+| Keys | `press` and typing reach only the focused control in the app's key window. Shortcuts that quit, lock, or log out, like `ControlOrMeta+q` on macOS and `Alt+F4` on Windows, are blocked: `app.close()` ends the app instead. `ControlOrMeta` is Command on macOS and Control on Windows, and some shortcuts need `physicalInput`. See [Keys](/reference/desktop#keys) |
 | Select | `selectOption` matches by option label, not index. For editable combo boxes, use `fill()` instead. See [Select](/reference/desktop#select) |
 | Windows | `screen` reads the app's [first window](#work-with-several-windows), with its sheets and open menus. Minimized windows and rows scrolled out of their list read as hidden, so `getByRole` skips them. See [Visibility](/reference/desktop#visibility) |
 | Reading | A read that finds the screen locked fails at once. If the window is too deep or too large to read whole, locators keep retrying until timeout instead of returning false negatives. See [Reading a window](/reference/desktop#reading-a-window) |

@@ -482,10 +482,11 @@ describe('context.newScreen', () => {
   });
   it('closes the screen it opened when navigating it to the URL fails, and rethrows', async () => {
     const extend = () => (_handle: FakeHandle, _step: EngineStepFactory): EngineExtension => ({
-      navigate: (_info, screenStep) =>
-        screenStep({ name: 'screen.navigate' }, async () => {
+      screen: (_screen, _info, screenStep) => ({
+        navigate: screenStep({ name: 'screen.navigate', opens: true }, async () => {
           throw new TestError('APP_UNREACHABLE', 'connection refused');
         }),
+      }),
     });
     const { context, windows } = await windowed({ screens: { open: true }, extend });
     const opening = (context as WindowContext & { newScreen(url: string): Promise<WindowScreen> }).newScreen('/down');
@@ -541,7 +542,6 @@ describe('engine members', () => {
     ['screen', 'getByRole', 'the engine\'s screen member "getByRole" would replace the core one'],
     ['screen', 'title', 'the engine\'s screen member "title" would replace the core one'],
     ['screen', 'keyboard', 'the engine\'s screen member "keyboard" would replace the core one'],
-    ['screen', 'navigate', 'the engine\'s screen member "navigate" would replace the core one'],
   ] as const)('refuses a %s member named %s, which a core member already is', async (where, name, message) => {
     const member = { [name]: async () => 'engine' };
     const colliding = () => (): EngineExtension => (where === 'context' ? { context: member } : { screen: () => member });
@@ -570,32 +570,37 @@ describe('engine members', () => {
     expect(apis(steps)).toEqual(['screen.keyboard.down:passed', 'screen.keyboard.down:passed', 'keyboard.press:passed']);
   });
 
-  it('runs the engine\'s navigate in place of core\'s, with options of its own, over each screen\'s id', async () => {
+  it('runs the engine\'s screen navigate, with options of its own, over each screen\'s id', async () => {
     const extend = (calls: string[]) => (_handle: FakeHandle, _step: EngineStepFactory): EngineExtension => ({
-      navigate: (_info, screenStep) =>
-        screenStep({ name: 'screen.navigate' }, async (call, url: string, options?: unknown) => {
+      screen: (_screen, _info, screenStep) => ({
+        navigate: screenStep({ name: 'screen.navigate', opens: true }, async (call, url: string, options?: unknown) => {
           calls.push(`navigate:${url}:${JSON.stringify(options)}:${call.screenId}`);
         }),
+      }),
     });
     const { fake, context, windows, fixtures } = await windowed({ extend });
     const id = windows.add('Popup');
     const [, popup] = await context.screens();
-    await (fixtures.screen.navigate as (url: string, options?: unknown) => Promise<void>)('/a', { waitUntil: 'commit' });
-    await popup!.navigate('/b');
+    type Navigating = { navigate(url: string, options?: unknown): Promise<void> };
+    await (fixtures.screen as unknown as Navigating).navigate('/a', { waitUntil: 'commit' });
+    await (popup as unknown as Navigating).navigate('/b');
     expect(fake.extensionCalls).toEqual([`navigate:/a:{"waitUntil":"commit"}:${FIRST_SCREEN}`, `navigate:/b:undefined:${id}`]);
     expect(screensNamed(fake, 'navigate')).toEqual([]);
   });
 
   it.each([
     ['keyboard', { keyboard: () => undefined }, 'extend().keyboard must return an object of keys'],
-    ['navigate', { navigate: () => undefined }, 'extend().navigate must return a function'],
   ] as const)('refuses a %s hook that returns nothing', async (_hook, extension, message) => {
     const { fixtures } = await windowed({ extend: () => () => extension as unknown as EngineExtension });
     expect(await failure(() => fixtures.screen)).toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining(message) });
   });
 
-  it('refuses a restart hook that is not a function', async () => {
-    const { fixtures } = await windowed({ extend: () => () => ({ restart: true }) as unknown as EngineExtension });
-    expect(await failure(() => fixtures.context)).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('extend() restart must be a function') });
+  it('refuses an appOpen hook that is not a function, and the navigate and launch hooks it replaced', async () => {
+    const { fixtures } = await windowed({ extend: () => () => ({ appOpen: true }) as unknown as EngineExtension });
+    expect(await failure(() => fixtures.context)).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('appOpen must be a function') });
+    for (const removed of ['navigate', 'launch']) {
+      const { fixtures: old } = await windowed({ extend: () => () => ({ [removed]: () => undefined }) as unknown as EngineExtension });
+      expect(await failure(() => old.context), removed).toMatchObject({ code: 'ENGINE_FAILURE' });
+    }
   });
 });

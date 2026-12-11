@@ -51,8 +51,8 @@ For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migra
 | `appium:processArguments`, `appium:optionalIntentArguments` | `app.launchArguments`, a list of strings or an object of argument name to value |
 | `appium:permissions` | `app.permissions: { camera: 'grant' }`. Each [`DevicePermission`](/reference/mobile#device-fixture) name takes `grant`, `deny`, or `reset` |
 | `appium:autoGrantPermissions` (Android) | `app.permissions: 'all'`, which grants every runtime permission the app declares |
-| `appium:noReset` | `true` is the default, so nothing clears the app's data. For `false`, call `context.storage.clear()` at the start of the test (from `e2e` 0.27.0 with `@e2e-dev/mobile` 0.14.0; earlier releases call `app.clearState()`). On a physical iPhone, which has no data reset, reinstall with `context.installApp(path, { reinstall: true })` |
-| `appium:fullReset` | `context.installApp(path, { reinstall: true })` |
+| `appium:noReset` | `true` is the default, so nothing clears the app's data. For `false`, call `context.storage.clear()` at the start of the test, then `app.open()`. On a physical iPhone, which has no data reset, reinstall with `app.install(path, { reinstall: true })` |
+| `appium:fullReset` | `app.install(path, { reinstall: true })` |
 | `appium:newCommandTimeout`, WebDriverAgent timeouts | Not needed. Actions use `actionTimeout`, assertions [`expect.timeout`](/reference/config#expect-timeout), and tests `timeout` |
 | `bstack:options`, `lt:options` | A device provider: [`browserstack()`](/integrations/browserstack) or [`testmu()`](/integrations/testmu) |
 | `appium:platformVersion`, `appium:language`, `appium:locale` on a hosted device | `osVersion`, `language`, and `locale` on `browserstack()` and `testmu()`; `android.osVersion` on [`limrun()`](/integrations/limrun) |
@@ -109,7 +109,8 @@ describe('login', () => {
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('signs in', async ({ screen }) => {
+test('signs in', async ({ app, screen }) => {
+  await app.open();
   await screen.getByTestId('email').fill('ada@example.test');
   await screen.getByTestId('password').fill('hunter2');
   await screen.getByRole('button', 'Sign in').tap();
@@ -198,12 +199,12 @@ declares `platforms: ['ios', 'android']` on those tests.
 | --- | --- |
 | The launch at session start | a fresh launch of the target's app before the test's first `screen` or `agent` step |
 | `driver.activateApp(id)` | `context.openApp(id)`; `{ relaunch: true }` restarts it |
-| `driver.terminateApp(id)` on the app under test | `context.closeApp()`. It ends the session, so open an app next |
-| `terminateApp`, then `activateApp` | `context.restart()` |
-| `mobile: clearApp`, `driver.installApp(path)` | `context.storage.clear()`, `context.installApp(path)` |
-| `driver.removeApp(id)`, `driver.isAppInstalled(id)` | `context.uninstallApp(id)`, `context.isAppInstalled(id)`. Both resolve to a boolean |
+| `driver.terminateApp(id)` on the app under test | `app.close()`. It ends the session, so open an app next |
+| `terminateApp`, then `activateApp` | `app.open({ restart: true })` |
+| `mobile: clearApp`, `driver.installApp(path)` | `context.storage.clear()`, `app.install(path)` |
+| `driver.removeApp(id)`, `driver.isAppInstalled(id)` | `app.uninstall(id)`, `app.isInstalled(id)`. Both resolve to a boolean |
 | `driver.background(seconds)` | `context.home()`, then `context.openApp(id)` |
-| `driver.url('myapp://x')`, `mobile: deepLink` | `context.openLink('myapp://x')` |
+| `driver.url('myapp://x')`, `mobile: deepLink` | `screen.navigate('myapp://x')` |
 | `driver.back()`, `driver.hideKeyboard()`, `pressKeyCode` for Home | `screen.back()`, `screen.keyboard.dismiss()`, `context.home()` |
 | `mobile: pressButton` with `volumeUp` or `volumeDown`, `pressKeyCode` for power or volume | [`context.pressButton('volume-up')`](/reference/mobile#pressbutton), `'volume-down'`, `'power'`; not on an iOS simulator |
 | `driver.lock()`, `driver.unlock()`, `mobile: lock`, `mobile: unlock` | [`context.lock()`](/reference/mobile#lock), [`context.unlock()`](/reference/mobile#unlock); Android 11 or newer, or an iOS simulator. For `lock(seconds)`, wait between the two |
@@ -266,7 +267,7 @@ import { expect } from 'e2e';
 
 test('opens an order from a link', async ({ context, screen }) => {
   await context.setPermission('location', 'grant');
-  await context.openLink('myapp://orders/42');
+  await screen.navigate('myapp://orders/42');
   await expect(screen.getByText('Order #42')).toBeVisible();
 });
 ```
@@ -309,7 +310,7 @@ is not a step, so it skips the report and secret redaction.
 | Android permissions off the list, iOS location `always` | `app.permissions: 'all'` grants every runtime permission an Android app declares, and location `always` on an iOS simulator. Or run `adb shell pm grant` before the run, and on a physical iPhone tap the prompt's button |
 | Device settings and alerts on a `browserstack()` or `testmu()` device | Tap the prompt as UI. Run those tests on a local device |
 | `bstack:options.local`, `lt:options.tunnel` | Point the app at a backend the hosted device can reach |
-| `appium:appActivity`, `appWaitActivity`, `startActivity()` | `context.openLink(url)`, or `client.apps.open` through [`unstable_raw`](/reference/mobile#unstable_raw) |
+| `appium:appActivity`, `appWaitActivity`, `startActivity()` | `screen.navigate(url)`, or `client.apps.open` through [`unstable_raw`](/reference/mobile#unstable_raw) |
 | `appium:processArguments.env` | Pass a launch argument and read it in the app |
 | `appium:language`, `appium:locale`, `mobile: configureLocalization` on a local device | On an iOS simulator or Android device, `context.setLocale('fr-FR')` before the app launches (from `@e2e-dev/mobile` 0.14.0). On a physical iPhone, `app.launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' }`. See [Run the app in another language](/mobile#run-the-app-in-another-language) |
 | `appium:disableWindowAnimation`, `reduceMotion` | On Android, `client.settings.update` through [`unstable_raw`](/reference/mobile#unstable_raw) |
@@ -331,7 +332,7 @@ is not a step, so it skips the report and secret redaction.
 | Appium | Use today |
 | --- | --- |
 | `driver.getLogs('logcat')`, `'syslog'`, `'crashlog'` | Run `adb logcat` or `xcrun simctl spawn <udid> log stream` from a hook |
-| `driver.queryAppState(id)` | Partial: `context.isAppInstalled(id)` for installed, `context.foregroundApp()` for the app in front. Running in the background has no equivalent |
+| `driver.queryAppState(id)` | Partial: `app.isInstalled(id)` for installed, `context.foregroundApp()` for the app in front. Running in the background has no equivalent |
 | `driver.openNotifications()`, `mobile: pushNotification` | `screen.swipe({ from, to })` from the top edge; `xcrun simctl push` from Node |
 | `driver.pushFile()`, `pullFile()`, `pullFolder()` | `adb push`, `adb pull`, or `xcrun simctl addmedia` from Node; local devices only |
 | `driver.getAlertText()` | `screen.getByRole('alert').textContent()` on iOS, `getByText` on Android |

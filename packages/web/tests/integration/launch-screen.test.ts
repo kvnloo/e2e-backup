@@ -48,7 +48,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
       await expect(context.screen.reload()).rejects.toBeInstanceOf(Error);
       expect(Date.now() - reloading).toBeLessThan(TIMEOUT_MS + 2_000);
     } finally {
-      await context.dispose();
+      await context.close();
     }
   });
 
@@ -62,7 +62,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
       await context.screen.keyboard.press('Shift+KeyA');
       expect(await context.screen.evaluate(() => document.querySelector('input')!.value)).toBe('ł5A');
     } finally {
-      await context.dispose();
+      await context.close();
     }
   });
 });

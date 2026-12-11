@@ -6,15 +6,26 @@
  * for one reads the same on the other.
  */
 
-import type { ActionOptions, Keyboard, ScreenScope, WindowContext, WindowScreen } from '@e2e-dev/core';
+import type { ActionOptions, App, DeprecatedAppMembers, Keyboard, ScreenScope, WindowContext, WindowScreen } from '@e2e-dev/core';
 import type { EngineExtension, Expectable, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
 
 /** What a session on a `bidi()` target holds, typed for it. */
 export interface BidiFixtures {
+  readonly app: BidiApp & DeprecatedAppMembers;
   readonly context: BidiContext;
   readonly screen: BidiScreen;
+}
+
+/**
+ * The app of a bidi target: `open()` opens the first tab at `app.url`,
+ * `close()` closes every tab and keeps the context's cookies and storage.
+ * A bidi target declares `app.url`, so `baseUrl` is always set.
+ */
+export interface BidiApp extends App {
+  /** The target's `app.url` with the run's port and no trailing slash: `${app.baseUrl}/api/users`. */
+  readonly baseUrl: string;
 }
 
 /** What `screen.navigate` takes beside the URL on a bidi target. */
@@ -24,7 +35,7 @@ export interface BidiNavigateOptions {
 }
 
 /** What a bidi target adds to each screen: the tab's page calls, its history, keys, and mouse, and its selector queries. */
-export interface BidiScreenMembers {
+export interface BidiScreenMembers extends Expectable<BidiContextExpectation> {
   /**
    * Opens a URL in this tab: a path against `app.url`, or an absolute URL.
    * Waits for `load` unless `waitUntil` is `domcontentloaded`.
@@ -32,12 +43,16 @@ export interface BidiScreenMembers {
   navigate(url: string, options?: BidiNavigateOptions): Promise<void>;
   /** Returns the tab's current URL. */
   url(): Promise<string>;
+  /** Waits for this tab's URL to match: a string is a URL glob, resolved against the base URL. */
+  waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
   /** Evaluates trusted test code in the tab: a function, or a string expression whose value is returned, called first if it is a function. */
   evaluate<T extends JsonValue>(fn: string | (() => T | Promise<T>)): Promise<T>;
   /** Evaluates trusted test code with one required JSON-safe argument. */
   evaluate<T extends JsonValue, Arg extends JsonValue>(fn: string | ((arg: Arg) => T | Promise<T>), arg: Arg): Promise<T>;
   /** Reloads the tab's document. */
   reload(options?: { timeout?: number }): Promise<void>;
+  /** Navigates the tab's history back once, within the action timeout. */
+  back(options?: ActionOptions): Promise<void>;
   /** Navigates the tab's history forward once. */
   forward(options?: { timeout?: number }): Promise<void>;
   /** Keys sent to this tab, for whatever holds focus there. */
@@ -85,15 +100,11 @@ export interface BidiScreen extends WindowScreen, BidiScreenMembers {
 }
 
 /**
- * What a bidi target adds to `context`: reads of the active tab, cookies,
- * dialogs, the viewport, and `expect(context)`'s matchers, as `@e2e-dev/web`
- * names them. Navigation, the keyboard, and the mouse are on `screen`.
+ * What a bidi target adds to `context`: cookies, dialogs, the viewport,
+ * and `expect(context)`'s matchers, as `@e2e-dev/web` names them.
+ * Navigation, page reads, the keyboard, and the mouse are on `screen`.
  */
-export interface BidiContextMembers extends Pick<BidiScreenMembers, 'url' | 'evaluate'>, Expectable<BidiContextExpectation> {
-  /** Returns the active tab's title. */
-  title(): Promise<string>;
-  /** Waits for the active tab's URL to match: a string is a URL glob, resolved against the base URL. */
-  waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
+export interface BidiContextMembers extends Expectable<BidiContextExpectation> {
   /**
    * Returns every cookie of the context, or only those a request to `urls`
    * (one URL or several) would carry. A relative URL resolves against the
@@ -119,7 +130,7 @@ export interface BidiMetadata {
 }
 
 /** What a bidi handle's `extend` returns, as the `bidi()` engine's type carries it. */
-export type BidiExtension = EngineExtension<BidiContextMembers, BidiMetadata, {}, BidiScreenMembers, 'opens'>;
+export type BidiExtension = EngineExtension<BidiContextMembers, BidiMetadata, {}, BidiScreenMembers, 'opens', BidiApp>;
 
 /**
  * `context` on a bidi target: the context's tabs, each a screen of its
@@ -128,8 +139,7 @@ export type BidiExtension = EngineExtension<BidiContextMembers, BidiMetadata, {}
  */
 export interface BidiContext extends WindowContext<BidiScreen, 'web', BidiMetadata>, BidiContextMembers {
   readonly metadata: BidiMetadata;
-  /** The target's `app.url` with the run's port and no trailing slash: `${context.baseUrl}/api/users`. */
-  readonly baseUrl: string;
+  readonly app: BidiApp;
   /** Opens a tab of the context, blank or at `url`, sharing its cookies and storage. It does not become the active one, and `screen` stays the first. */
   newScreen(url?: string): Promise<BidiScreen>;
 }

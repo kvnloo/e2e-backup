@@ -36,6 +36,6 @@ test.describe('contexts', { tags: ['auth'] }, () => {
     const second = await other.newScreen();
     await second.navigate('/login');
     expect((await other.screens()).length).toBe(2);
-    await visitor.dispose();
+    await visitor.close();
   });
 });

@@ -17,76 +17,76 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('page check', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should check the box', async ({ screen, context }) => {
+  test('should check the box', async ({ screen }) => {
     await screen.navigate(content("<input id='checkbox' type='checkbox'></input>"));
     await screen.locator('input').check();
-    expect(await context.evaluate('() => window.checkbox.checked')).toBe(true);
+    expect(await screen.evaluate('() => window.checkbox.checked')).toBe(true);
   });
 
-  test('should not check the checked box', async ({ screen, context }) => {
+  test('should not check the checked box', async ({ screen }) => {
     await screen.navigate(content("<input id='checkbox' type='checkbox' checked></input>"));
     await screen.locator('input').check();
-    expect(await context.evaluate('() => window.checkbox.checked')).toBe(true);
+    expect(await screen.evaluate('() => window.checkbox.checked')).toBe(true);
   });
 
-  test('should uncheck the box', async ({ screen, context }) => {
+  test('should uncheck the box', async ({ screen }) => {
     await screen.navigate(content("<input id='checkbox' type='checkbox' checked></input>"));
     await screen.locator('input').uncheck();
-    expect(await context.evaluate('() => window.checkbox.checked')).toBe(false);
+    expect(await screen.evaluate('() => window.checkbox.checked')).toBe(false);
   });
 
-  test('should not uncheck the unchecked box', async ({ screen, context }) => {
+  test('should not uncheck the unchecked box', async ({ screen }) => {
     await screen.navigate(content("<input id='checkbox' type='checkbox'></input>"));
     await screen.locator('input').uncheck();
-    expect(await context.evaluate('() => window.checkbox.checked')).toBe(false);
+    expect(await screen.evaluate('() => window.checkbox.checked')).toBe(false);
   });
 
-  test('should check radio', async ({ screen, context }) => {
+  test('should check radio', async ({ screen }) => {
     await screen.navigate(content(`
       <input type='radio'>one</input>
       <input id='two' type='radio'>two</input>
       <input type='radio'>three</input>`));
     await screen.locator('#two').check();
-    expect(await context.evaluate('() => window.two.checked')).toBe(true);
+    expect(await screen.evaluate('() => window.two.checked')).toBe(true);
   });
 
-  test('should check radio by aria role', async ({ screen, context }) => {
+  test('should check radio by aria role', async ({ screen }) => {
     await screen.navigate(content(`<div role='radio' id='checkbox'>CHECKBOX</div>
       <script>
         checkbox.addEventListener('click', () => checkbox.setAttribute('aria-checked', 'true'));
       </script>`));
     await screen.locator('div').check();
-    expect(await context.evaluate("() => window.checkbox.getAttribute('aria-checked')")).toBe('true');
+    expect(await screen.evaluate("() => window.checkbox.getAttribute('aria-checked')")).toBe('true');
   });
 
-  test('should uncheck radio by aria role', async ({ screen, context }) => {
+  test('should uncheck radio by aria role', async ({ screen }) => {
     await screen.navigate(content(`<div role='radio' id='checkbox' aria-checked="true">CHECKBOX</div>
       <script>
         checkbox.addEventListener('click', () => checkbox.setAttribute('aria-checked', 'false'));
       </script>`));
     await screen.locator('div').uncheck();
-    expect(await context.evaluate("() => window.checkbox.getAttribute('aria-checked')")).toBe('false');
+    expect(await screen.evaluate("() => window.checkbox.getAttribute('aria-checked')")).toBe('false');
   });
 
-  test('should check the box by aria role', async ({ screen, context }) => {
+  test('should check the box by aria role', async ({ screen }) => {
     for (const role of ['checkbox', 'menuitemcheckbox', 'option', 'radio', 'switch', 'menuitemradio', 'treeitem']) {
       await screen.navigate(content(`<div role='${role}' id='checkbox'>CHECKBOX</div>
         <script>
           checkbox.addEventListener('click', () => checkbox.setAttribute('aria-checked', 'true'));
         </script>`));
       await screen.locator('div').check();
-      expect(await context.evaluate("() => window.checkbox.getAttribute('aria-checked')")).toBe('true');
+      expect(await screen.evaluate("() => window.checkbox.getAttribute('aria-checked')")).toBe('true');
     }
   });
 
-  test('should uncheck the box by aria role', async ({ screen, context }) => {
+  test('should uncheck the box by aria role', async ({ screen }) => {
     for (const role of ['checkbox', 'menuitemcheckbox', 'option', 'radio', 'switch', 'menuitemradio', 'treeitem']) {
       await screen.navigate(content(`<div role='${role}' id='checkbox' aria-checked="true">CHECKBOX</div>
         <script>
           checkbox.addEventListener('click', () => checkbox.setAttribute('aria-checked', 'false'));
         </script>`));
       await screen.locator('div').uncheck();
-      expect(await context.evaluate("() => window.checkbox.getAttribute('aria-checked')")).toBe('false');
+      expect(await screen.evaluate("() => window.checkbox.getAttribute('aria-checked')")).toBe('false');
     }
   });
 
@@ -102,10 +102,10 @@ test.describe('page check', { platforms: ['web'], tags: ['playwright'] }, () => 
     expect((error as Error).message).toContain('Not a checkbox or radio button');
   });
 
-  test('should check the box inside a button', async ({ screen, context }) => {
+  test('should check the box inside a button', async ({ screen }) => {
     await screen.navigate(content("<div role='button'><input type='checkbox'></div>"));
     await screen.locator('input').check();
-    expect(await context.evaluate("() => document.querySelector('input').checked")).toBe(true);
+    expect(await screen.evaluate("() => document.querySelector('input').checked")).toBe(true);
     expect(await screen.locator('input').isChecked()).toBe(true);
   });
 

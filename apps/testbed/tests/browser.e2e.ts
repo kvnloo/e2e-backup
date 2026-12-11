@@ -13,8 +13,8 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     await screen.navigate('/about');
     await expect(context).toHaveURL('/about');
     await expect(context).toHaveTitle('About page');
-    expect(await context.url()).toMatch(/\/about$/);
-    expect(await context.title()).toBe('About page');
+    expect(await screen.url()).toMatch(/\/about$/);
+    expect(await screen.title()).toBe('About page');
 
     await screen.back();
     await expect(context).toHaveURL('/browser');
@@ -70,7 +70,7 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
   test('cookies set from the test reach the page and read back', async ({ screen, context }) => {
     await expect(screen.getByLabel('Cookies')).toHaveText('no cookies');
 
-    await context.setCookies([{ name: 'theme', value: 'dark', url: await context.url() }]);
+    await context.setCookies([{ name: 'theme', value: 'dark', url: await screen.url() }]);
     await screen.reload();
     await expect(screen.getByLabel('Cookies')).toContainText('theme=dark');
     const theme = (await context.cookies()).find((cookie) => cookie.name === 'theme');
@@ -78,9 +78,9 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
   });
 
   test('cookies(url) returns only the cookies a request to the URL carries', async ({ context }) => {
-    const { hostname } = new URL(context.baseUrl);
+    const { hostname } = new URL(context.app.baseUrl);
     await context.setCookies([
-      { name: 'everywhere', value: '1', url: context.baseUrl },
+      { name: 'everywhere', value: '1', url: context.app.baseUrl },
       { name: 'scoped', value: '1', domain: hostname, path: '/browser' },
       { name: 'elsewhere', value: '1', domain: 'other.example', path: '/' },
       { name: 'encrypted', value: '1', domain: 'shop.example', path: '/', secure: true },
@@ -88,7 +88,7 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     ]);
     const names = async (urls?: string | string[]) => (await context.cookies(urls)).map((cookie) => cookie.name).toSorted();
 
-    expect(await names(context.baseUrl)).toEqual(['everywhere']);
+    expect(await names(context.app.baseUrl)).toEqual(['everywhere']);
     expect(await names('/browser')).toEqual(['everywhere', 'scoped']);
     expect(await names('/browsers')).toEqual(['everywhere']);
     expect(await names('http://shop.example/')).toEqual(['shared']);
@@ -145,7 +145,8 @@ test('emulated media reaches the page\'s own @media rules, from the first paint 
   await expect(screen.getByLabel('Media')).toHaveText('dark, full motion');
   await context.emulateMedia({ reducedMotion: 'reduce' });
   await expect(screen.getByLabel('Media')).toHaveText('dark, reduced motion');
-  await context.restart();
+  await context.app.close();
+  await context.app.open();
   await screen.navigate('/browser');
   await expect(screen.getByLabel('Media')).toHaveText('dark, reduced motion');
   await context.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });

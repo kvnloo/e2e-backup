@@ -414,6 +414,14 @@ export class BidiSurface implements EngineDisposable {
     });
   }
 
+  /** `closeApp`: closes every tab of the handle and keeps its user context, cookies and storage with it; the next navigation opens a fresh first tab. */
+  async closeApp(call: EngineCall): Promise<void> {
+    this.failOnDialog();
+    await withBudget(call, 'context.close', async (budget) => {
+      for (const each of this.tabs.open.slice()) await budget.send(() => this.closeContext(each));
+    });
+  }
+
   /** `reset`: a fresh user context, with nothing of the handle's cookies, storage, or tabs. */
   async reset(call: EngineCall): Promise<void> {
     this.failOnDialog();

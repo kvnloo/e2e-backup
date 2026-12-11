@@ -48,13 +48,13 @@ import {
   type ViewportPoint,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
-import { matchesText } from '@e2e-dev/core/engine';
+import { baseUrlOf, matchesText } from '@e2e-dev/core/engine';
 import { classifyActionError, classifyInputError, dispatchLocatorAction, dispatchPointerAction } from './actions.ts';
 import { isBrowserName, type BrowserName } from './browser-connection.ts';
 import { grantedPermissions, grantPermissions } from './permissions.ts';
 import { pressCharacter, pressCharacterOn, requireCharacterPress } from './press-character.ts';
 import { AttemptSession, type AttemptTab } from './attempt-session.ts';
-import { createBrowser } from './browser.ts';
+import { createBrowser, waitForUrlStep } from './browser.ts';
 import type { WebExtension } from './fixtures.ts';
 import { screenHooks, urlResolver, type NavigationEvent } from './page-members.ts';
 import { screensOf } from './screens.ts';
@@ -328,15 +328,17 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     return environmentFacts(identity, this.openPage(), call.signal);
   }
 
-  /** What the browser does, flat on `context`, its metadata, the deprecated `browser`, and `locator` and `frameLocator` on each screen, all over this handle. */
+  /** What the browser does, flat on `context`, its metadata, `app.baseUrl`, the deprecated `browser`, and each screen's navigation, page calls, and selector queries, all over this handle. */
   extend(step: EngineStepFactory): WebExtension {
     const resolveUrl = urlResolver(this.worker.app);
     const { members, metadata, browser } = createBrowser(this, step, resolveUrl);
+    const base = this.worker.app.base;
     return {
       context: members,
       metadata,
+      app: { baseUrl: base === undefined ? undefined : baseUrlOf(base) },
       aliases: { browser },
-      ...screenHooks(this),
+      ...screenHooks(this, (screenStep) => waitForUrlStep(this, screenStep, 'screen.waitForURL', resolveUrl), resolveUrl),
     };
   }
 
@@ -715,14 +717,15 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     return this.guard(operation, 'restart', () => this.requireSession().restart());
   }
 
-  /** Replaces the context with a clean one and opens its blank page; a persistent context cannot be replaced. */
+  /** Closes every tab and keeps the context, its storage, routes, and scripts with it: the next navigation opens a fresh first tab. */
+  closeApp(operation: EngineCall): Promise<void> {
+    return this.guard(operation, 'close', () => this.requireSession().closeTabs());
+  }
+
+  /** Replaces the context with a clean one with no tab open, as `closeApp` leaves it; a persistent context cannot be replaced. */
   reset(operation: EngineCall): Promise<void> {
     if (isPersistent(this.worker.settings)) return Promise.reject(persistentContextLimit(this.worker.settings));
-    return this.guard(operation, 'state reset', async (currentOperation) => {
-      const session = this.requireSession();
-      await session.replace(undefined, currentOperation);
-      await session.ensurePage();
-    });
+    return this.guard(operation, 'state reset', (currentOperation) => this.requireSession().replace(undefined, currentOperation));
   }
 
   /** Reads computed styles from the element an observation ref names, without input or actionability waits. */

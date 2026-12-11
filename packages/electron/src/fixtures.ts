@@ -5,7 +5,7 @@
  */
 
 import type { EngineExtension, Expectable, Locator, TextMatch } from '@e2e-dev/core/engine';
-import type { ActionOptions, App, WindowContext, WindowScreen } from '@e2e-dev/core';
+import type { ActionOptions, App, AppOpenOptions, DeprecatedAppMembers, WindowContext, WindowScreen } from '@e2e-dev/core';
 import type { DialogHandler } from './dialogs.ts';
 import type { ElectronScreenMembers } from './screen-members.ts';
 
@@ -57,7 +57,7 @@ export interface WindowMatcher {
  */
 export type ElectronMainModule = typeof import('electron');
 
-/** What `context.restart()` adds to the target's own launch arguments and the engine's `env`. */
+/** What the deprecated `electron.launch()` adds to the target's own launch arguments and the engine's `env`. */
 export interface ElectronLaunchOptions {
   /** Arguments after the target's `app.launchArguments`: the app's own switches and Chromium's. */
   readonly launchArguments?: readonly string[] | undefined;
@@ -67,6 +67,39 @@ export interface ElectronLaunchOptions {
   readonly cwd?: string | undefined;
   /** How long the launch may take, in milliseconds. Default: the test's `timeout`. */
   readonly timeout?: number | undefined;
+}
+
+/**
+ * What `app.open()` takes on an Electron target: arguments and variables of
+ * the test's own over the target's. They stay for the rest of the context,
+ * so a later `open()` with none starts the app with them too; another set
+ * replaces them. A running app refuses them without `restart`.
+ */
+export interface ElectronAppOpenOptions extends AppOpenOptions, Omit<ElectronLaunchOptions, 'timeout'> {}
+
+/**
+ * The app of an `electron()` target. `open()` launches it unless it runs;
+ * `{ restart: true }` relaunches it. `close()` quits it and keeps
+ * `userDataDir` and the launch options for the next `open()`.
+ */
+export interface ElectronApp extends App<ElectronAppOpenOptions> {
+  /**
+   * The directory the app keeps its data in for this context, empty until
+   * the app writes to it. It exists before the app is launched, so a test can
+   * put data in it first, or pass it on with `open({ env })`.
+   */
+  readonly userDataDir: string;
+  /** The app's menu bar, on macOS. */
+  readonly menu: ElectronMenu;
+  /**
+   * Runs `fn` in the app's main process and returns what it returns, which
+   * must be serializable. `fn` is sent as source text: it cannot close over
+   * the test's variables, so pass them as `arg`. Code with the main
+   * process's full authority, as trusted as the test itself.
+   */
+  evaluate<R>(fn: (electron: ElectronMainModule) => R | Promise<R>): Promise<R>;
+  /** Runs `fn` in the main process with `arg`, which a function that takes one must be given. */
+  evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R>;
 }
 
 /** What `keyboard.type` takes beside the text. */
@@ -178,18 +211,19 @@ export interface ElectronExpectation {
   toHaveClass(target: Locator, expected: TextMatch, options?: { readonly timeout?: number }): Promise<void>;
 }
 
-/** Deterministic Electron app management: flat on `context` (`context.evaluate()`), and the deprecated `electron` fixture. */
+/** The deprecated `electron` fixture: the app, its windows, and its input, over the active window. */
 export interface Electron extends Expectable<ElectronExpectation> {
   /**
    * The directory the app keeps its data in for this context, empty until
    * the app writes to it. It exists before the app is launched, so a test can
    * put data in it first, or pass it on with `launch({ env })`.
+   * @deprecated Use `app.userDataDir`.
    */
   readonly userDataDir: string;
   /**
    * Launches the app fresh with arguments and variables of this test's own
    * added to the target's.
-   * @deprecated Use `context.restart(options)`.
+   * @deprecated Use `app.open({ restart: true, ...options })`.
    */
   launch(options?: ElectronLaunchOptions): Promise<void>;
   /**
@@ -201,6 +235,7 @@ export interface Electron extends Expectable<ElectronExpectation> {
    * Waits for the active window's URL to match: a string is an absolute URL,
    * never a glob or a path; a `RegExp` is tested against it. Rejects with `ASSERTION_FAILED` after
    * `timeout` milliseconds, or else the assertion timeout.
+   * @deprecated Use `screen.waitForURL()`.
    */
   waitForURL(url: string | RegExp, options?: { readonly timeout?: number }): Promise<void>;
   /**
@@ -213,16 +248,17 @@ export interface Electron extends Expectable<ElectronExpectation> {
    * @deprecated Use `screen.mouse`.
    */
   readonly mouse: ElectronMouse;
-  /** The app's menu bar, on macOS. */
+  /**
+   * The app's menu bar, on macOS.
+   * @deprecated Use `app.menu`.
+   */
   readonly menu: ElectronMenu;
   /**
-   * Runs `fn` in the app's main process and returns what it returns, which
-   * must be serializable. `fn` is sent as source text: it cannot close over
-   * the test's variables, so pass them as `arg`. Code with the main
-   * process's full authority, as trusted as the test itself.
+   * Runs `fn` in the app's main process and returns what it returns.
+   * @deprecated Use `app.evaluate()`.
    */
   evaluate<R>(fn: (electron: ElectronMainModule) => R | Promise<R>): Promise<R>;
-  /** Runs `fn` in the main process with `arg`, which a function that takes one must be given. */
+  /** @deprecated Use `app.evaluate()`. */
   evaluate<R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg: A): Promise<R>;
   /**
    * The app's open windows, in the order the engine registered them: each once
@@ -274,14 +310,20 @@ export interface Electron extends Expectable<ElectronExpectation> {
  * One window of the app as a screen of the test's `context`: everything
  * `screen` has, on that window, whichever one is active.
  */
-export interface ElectronScreen extends WindowScreen {
+export interface ElectronScreen extends WindowScreen, Expectable<ElectronExpectation> {
   /**
-   * The window's page's current URL. On `screen`, an app the test has not
-   * launched yet is launched first, as `title()` launches it. Rejects with
-   * `ACTION_FAILED` once the window has closed, and on `screen` while the
-   * running app has no open window, as `title()` does.
+   * The window's page's current URL. Rejects with `ACTION_FAILED` once the
+   * window has closed, and on `screen` while the app runs no open window or
+   * does not run, as `title()` does.
    */
   url(): Promise<string>;
+  /**
+   * Waits for this window's URL to match: a string is an absolute URL,
+   * never a glob or a path; a `RegExp` is tested against it. Rejects with
+   * `ASSERTION_FAILED` after `timeout` milliseconds, or else the assertion
+   * timeout.
+   */
+  waitForURL(url: string | RegExp, options?: { readonly timeout?: number }): Promise<void>;
   /**
    * A locator for a CSS selector in this window, for an element no role,
    * label, text, or test id names. It matches in the window's document and
@@ -293,14 +335,13 @@ export interface ElectronScreen extends WindowScreen {
    * Runs `fn` in the window's page, with the app's own globals, and returns
    * what it returns as plain data: JSON, or `undefined` when it returns
    * nothing. `fn` is sent as source text: it cannot close over the test's
-   * variables, so pass them as `arg`.
-   * Launches an app the test has not launched yet first, and rejects with
-   * `ACTION_FAILED` in the states `url()` does.
+   * variables, so pass them as `arg`. Rejects with `ACTION_FAILED` in the
+   * states `url()` does.
    */
   evaluate<R>(fn: () => R | Promise<R>): Promise<R>;
   /** Runs `fn` in the window's page with `arg`, which must be JSON. */
   evaluate<R, A>(fn: (arg: A) => R | Promise<R>, arg: A): Promise<R>;
-  /** Reloads the window's document and resolves once it has loaded again. Launches an app the test has not launched yet first, and rejects with `ACTION_FAILED` in the states `url()` does. */
+  /** Reloads the window's document and resolves once it has loaded again. Rejects with `ACTION_FAILED` in the states `url()` does. */
   reload(): Promise<void>;
   /** Keys sent to this window, for whatever holds focus there. */
   readonly keyboard: ElectronKeyboard;
@@ -309,13 +350,12 @@ export interface ElectronScreen extends WindowScreen {
 }
 
 /**
- * What an `electron()` target adds to the test's `context`, flat: the app
- * itself, rather than a control in one of its windows. The window calls are
- * left out, since `context.screens()` and `context.waitForScreen()` replace
- * them, and so are `locator`, `keyboard`, and `mouse`, which each screen has
- * for its own window, and `launch`, which `context.restart(options)` is.
+ * What an `electron()` target adds to the test's `context`, flat: its
+ * dialogs and downloads, and `expect(context)`'s matchers on the active
+ * window. The app's own members are on `app`, and each window's on its
+ * screen.
  */
-export type ElectronContextMembers = Omit<Electron, 'activeWindow' | 'windows' | 'window' | 'waitForWindow' | 'locator' | 'keyboard' | 'mouse' | 'launch'>;
+export type ElectronContextMembers = Pick<Electron, 'onDialog' | 'waitForDownload' | keyof Expectable<ElectronExpectation>>;
 
 /** What `context.metadata` reads on an `electron()` target: the versions the app's last launch reported, else the installed binary's. */
 export interface ElectronMetadata {
@@ -330,39 +370,32 @@ export type ElectronExtension = EngineExtension<
   ElectronContextMembers,
   ElectronMetadata,
   {
-    /** @deprecated Use `context.<method>()` instead, such as `context.restart()` and `expect(context).toHaveURL()`. */
+    /** @deprecated Use `app`, `screen`, and `context` instead, such as `app.evaluate()` and `expect(screen).toHaveURL()`. */
     readonly electron: Electron;
   },
   ElectronScreenMembers,
   true,
-  App,
-  ElectronLaunchOptions
+  ElectronApp
 >;
 
 /**
  * The test's `context` on an `electron()` target: the app, each of its
- * windows as a screen, and what the app does, flat on it:
- * `context.evaluate()`, `expect(context).toHaveURL()`.
+ * windows as a screen, and its dialogs and downloads, flat on it:
+ * `context.onDialog()`, `context.waitForDownload()`.
  */
 export interface ElectronContext extends WindowContext<ElectronScreen, 'electron', ElectronMetadata>, ElectronContextMembers {
   readonly metadata: ElectronMetadata;
-  /**
-   * Quits the app and launches it fresh. With options, the launch adds
-   * arguments and variables of this test's own to the target's; they stay
-   * for the rest of the test, so a later `restart()`, `screen.navigate()`,
-   * and `storage.clear()` launch with them too. Another `restart(options)`
-   * replaces them; it does not add to them.
-   */
-  restart(options?: ElectronLaunchOptions): Promise<void>;
+  readonly app: ElectronApp;
 }
 
 /** What a session on an `electron()` target holds beside `app`: `context` and `screen` with each window's own members. */
 export interface ElectronFixtures {
+  readonly app: ElectronApp & DeprecatedAppMembers;
   readonly context: ElectronContext;
   readonly screen: ElectronScreen;
   /**
    * The app itself.
-   * @deprecated Use `context.<method>()` directly, such as `context.restart()` and `expect(context).toHaveURL()`.
+   * @deprecated Use `app`, `screen`, and `context` directly, such as `app.evaluate()` and `expect(screen).toHaveURL()`.
    */
   readonly electron: Electron;
 }

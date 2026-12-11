@@ -61,7 +61,7 @@ test.describe('download event', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(fs.readFileSync(download.path).toString()).toBe('Hello world');
     expect(responseOrError instanceof Error).toBeTruthy();
     expect((responseOrError as Error).message).toContain('Download is starting');
-    expect(await context.url()).toBe(`${PREFIX}/empty.html`);
+    expect(await screen.url()).toBe(`${PREFIX}/empty.html`);
   });
 
   test('should work with Cross-Origin-Opener-Policy', async ({ context, screen }) => {
@@ -76,7 +76,7 @@ test.describe('download event', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(fs.readFileSync(download.path).toString()).toBe('Hello world');
     expect(responseOrError instanceof Error).toBeTruthy();
     expect((responseOrError as Error).message).toContain('Download is starting');
-    expect(await context.url()).toBe(`${PREFIX}/empty.html`);
+    expect(await screen.url()).toBe(`${PREFIX}/empty.html`);
   });
 
   test('should report downloads with acceptDownloads: true', async ({ screen, context }) => {

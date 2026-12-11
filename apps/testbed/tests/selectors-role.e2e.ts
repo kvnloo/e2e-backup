@@ -58,7 +58,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.getByRole('option', { selected: false }).allTextContents()).toEqual(['Hi', 'Hello']);
   });
 
-  test('should support checked', async ({ screen, context }) => {
+  test('should support checked', async ({ screen }) => {
     await screen.navigate(content(`
       <input type=checkbox>
       <input type=checkbox checked>
@@ -67,7 +67,7 @@ test.describe('selectors role', { platforms: ['web'], tags: ['playwright'] }, ()
       <div role=checkbox aria-checked="false">Hello</div>
       <div role=checkbox>Unknown</div>
     `));
-    await context.evaluate("() => { document.querySelector('[indeterminate]').indeterminate = true; }");
+    await screen.evaluate("() => { document.querySelector('[indeterminate]').indeterminate = true; }");
 
     const checked = screen.getByRole('checkbox', { checked: true });
     await expect(checked).toHaveCount(2);

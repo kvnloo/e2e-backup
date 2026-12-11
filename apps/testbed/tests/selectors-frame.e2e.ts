@@ -110,13 +110,13 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
     expect(await screen.frameLocator('iframe').locator('span').allTextContents()).toEqual(['1', '2']);
   });
 
-  test('should click in lazy iframe', async ({ screen, context }) => {
+  test('should click in lazy iframe', async ({ screen }) => {
     const lazy = content('<html><button>Hello iframe</button></html>');
     await screen.navigate('/empty.html');
     const attached = delay(500)
-      .then(() => context.evaluate("() => { document.body.appendChild(document.createElement('iframe')); }"))
+      .then(() => screen.evaluate("() => { document.body.appendChild(document.createElement('iframe')); }"))
       .then(() => delay(500))
-      .then(() => context.evaluate("(src) => { document.querySelector('iframe').src = src; }", lazy));
+      .then(() => screen.evaluate("(src) => { document.querySelector('iframe').src = src; }", lazy));
     const button = screen.frameLocator('iframe').locator('button');
     const [, text] = await Promise.all([
       button.tap(),
@@ -127,29 +127,29 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
     expect(text).toBe('Hello iframe');
   });
 
-  test('waitFor should survive frame reattach', async ({ screen, context }) => {
+  test('waitFor should survive frame reattach', async ({ screen }) => {
     await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.waitFor();
-    await context.evaluate("() => { document.querySelector('iframe').remove(); }");
-    await context.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", iframe2);
+    await screen.evaluate("() => { document.querySelector('iframe').remove(); }");
+    await screen.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", iframe2);
     await promise;
   });
 
-  test('click should survive frame reattach', async ({ screen, context }) => {
+  test('click should survive frame reattach', async ({ screen }) => {
     await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.tap();
-    await context.evaluate("() => { document.querySelector('iframe').remove(); }");
-    await context.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", iframe2);
+    await screen.evaluate("() => { document.querySelector('iframe').remove(); }");
+    await screen.evaluate("(src) => { const iframe = document.createElement('iframe'); iframe.src = src; document.body.appendChild(iframe); }", iframe2);
     await promise;
   });
 
-  test('click should survive iframe navigation', async ({ screen, context }) => {
+  test('click should survive iframe navigation', async ({ screen }) => {
     await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.tap();
-    const navigated = context.evaluate("(src) => { document.querySelector('iframe').src = src; }", iframe2);
+    const navigated = screen.evaluate("(src) => { document.querySelector('iframe').src = src; }", iframe2);
     await promise;
     await navigated;
   });

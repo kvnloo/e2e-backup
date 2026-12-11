@@ -76,7 +76,7 @@ the target. For Android, `bundleId` is the app's package name.
 
 Without `app`, each device starts with no app, and the device provider uploads
 the target's `app.appPath` to it and installs it there: a zipped iOS
-simulator `.app` or an Android `.apk`. Do not also call `context.installApp()`
+simulator `.app` or an Android `.apk`. Do not also call `app.install()`
 for that build, because that uploads it a second time.
 
 ```ts title="e2e.config.ts"
@@ -100,7 +100,8 @@ Tests use the same mobile APIs as on any other device, except the ones under [Li
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/mobile';
 
-test('opens the cart', async ({ screen }) => {
+test('opens the cart', async ({ app, screen }) => {
+  await app.open();
   await screen.getByText('Cart').click();
   await expect(screen.getByText('Your cart is empty')).toBeVisible();
   await screen.screenshot('cart');

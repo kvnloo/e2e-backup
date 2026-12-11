@@ -162,9 +162,9 @@ calls on `context` run only in a browser, so a test that uses them declares
 | --- | --- |
 | `toBeVisible()`, `toBeHidden()`, `toBeEnabled()`, `toBeDisabled()`, `toBeChecked()`, `toBeFocused()`, `toBeAttached()`, `toBeInViewport()`, `toHaveText()`, `toContainText()`, `toHaveValue()`, `toHaveAttribute()`, `toHaveCount()`, `toHaveAccessibleName()`, `toHaveRole()`, `toBeEditable()` | the same, with `{ visible }`, `{ enabled }`, `{ editable }`, `{ checked }`, `{ attached }`, `{ ratio }`, and `{ ignoreCase }`; `toBeInViewport` reads a zero-size element as outside and [differs on a device](/reference/expect#tobeinviewport) |
 | `toBeEmpty()` | the same, with `{ timeout }` |
-| `.not` on a locator or `expect(page)` matcher | the same on a locator or `expect(context)` matcher: it passes on the first read that satisfies the negation |
+| `.not` on a locator or `expect(page)` matcher | the same on a locator or `expect(screen)` matcher: it passes on the first read that satisfies the negation |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`, `toHaveAttribute('class', RegExp)` |
-| `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(context).toHaveURL()`, `toHaveTitle()` |
+| `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(screen).toHaveURL()`, `toHaveTitle()` |
 | `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`, which takes `{ fullPage, clip }`, and the locator form, see [Visual comparison](/visual-testing). The options are available from `e2e` 0.27.0, and `fullPage` also needs `@e2e-dev/web` 0.18.0 or `@e2e-dev/electron` 0.2.0 |
 | `expect(value)` with `toBe()`, `toEqual()`, `toStrictEqual()`, `toMatchObject()`, `toContain()`, `toContainEqual()`, `toHaveLength()`, `toHaveProperty()`, `toMatch()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects`, `expect.closeTo()`, and the truthiness and number matchers | the same, see [value matchers](/reference/expect#value-matchers). `toContain()` on a collection compares items by deep equality, as `toContainEqual()` does. `toBeNaN()` is `toBe(NaN)`. `toStrictEqual()`, `toContainEqual()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects`, and `expect.closeTo()` are available from `e2e` 0.27.0 |
 | `expect(locator, 'message')`, `expect(page, 'message').toHaveScreenshot()`, `expect(value, 'message')` | the same, `expect(screen, 'message')` for the page; the message opens the failure, see [locator matchers](/reference/expect#locator-matchers) |
@@ -179,11 +179,11 @@ calls on `context` run only in a browser, so a test that uses them declares
 | Playwright | e2e |
 | --- | --- |
 | `page.goto(path)` | `screen.navigate(path)`, or `screen.navigate(url, { timeout })` |
-| `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `screen.back()`, `forward()`, `reload()`, `url()`; `context.title()`, `setViewport()` |
-| `page.waitForURL(url)` | `context.waitForURL(url)` with a glob, a `RegExp`, or an exact URL |
+| `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `screen.back()`, `forward()`, `reload()`, `url()`, `title()`; `context.setViewport()` |
+| `page.waitForURL(url)` | `screen.waitForURL(url)` with a glob, a `RegExp`, or an exact URL |
 | `page.screenshot({ fullPage, clip })` | `screen.screenshot(label, { fullPage, clip })`, attached to the report; `fullPage` on web and Electron only. The options are available from `e2e` 0.27.0, and `fullPage` also needs `@e2e-dev/web` 0.18.0 or `@e2e-dev/electron` 0.2.0 |
 | `locator.screenshot()` | `locator.screenshot(label)`, the part of the match inside the viewport, attached to the report |
-| A fresh `context` for each test | the same for each attempt; `context.restart()` recreates it with its storage, `context.storage.clear()` without |
+| A fresh `context` for each test | the same for each attempt; `app.open({ restart: true })` recreates it with its storage, `context.storage.clear()` then `app.open()` without |
 
 </Accordion>
 <Accordion title="Network and browser">
@@ -197,7 +197,7 @@ calls on `context` run only in a browser, so a test that uses them declares
 | `page.waitForEvent('popup')` | `const popup = await context.waitForScreen(() => trigger)`, then `popup.getByRole(...)`. `screen` stays on the first tab, see [Tabs](/reference/web#tabs) |
 | `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`, `context.newScreen()`, `popup.activate()`; no `context.on('page')` event. Cookies and routes are on `context` too |
 | `browser.newContext()` for a second user | `await context.create({ name: 'reviewer', session: 'reviewer' })`, see [Two users in one test](/authentication#two-users-in-one-test) |
-| `page.evaluate(fn, arg)` | `context.evaluate(fn, arg)`, JSON in and out |
+| `page.evaluate(fn, arg)` | `screen.evaluate(fn, arg)`, JSON in and out |
 | `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | the same on `context.webmcp`, with `web({ webmcp: true })` in place of the launch argument or preferences; the main frame only, see [WebMCP](/reference/web#webmcp) |
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `context.addInitScript()` or `web({ initScripts })`; `context.emulateMedia()` |
 | `page.clock.install()`, `pauseAt()`, `runFor()`, `fastForward()`, `resume()`, `setFixedTime()`, `setSystemTime()` | `context.clock`, the same methods and arguments; it covers every tab, like Playwright's `context.clock` |
@@ -297,8 +297,8 @@ purpose. Use the workaround, or keep the test in Playwright.
 | Playwright | Use today |
 | --- | --- |
 | `locator.and()`, `filter({ visible })` | One `screen.locator` selector, or a `screen` query inside the scope |
-| `locator.evaluate()`, `expect(locator).toHaveClass()`, `toHaveCSS()`, `dispatchEvent()` | `context.evaluate(fn, selector)`; `expect(context).toHaveClass(locator, cls)` |
-| `selectOption([...])`, `hover({ position })` | `context.evaluate` for a multi-select; `screen.mouse` with `boundingBox()` |
+| `locator.evaluate()`, `expect(locator).toHaveClass()`, `toHaveCSS()`, `dispatchEvent()` | `screen.evaluate(fn, selector)`; `expect(screen).toHaveClass(locator, cls)` |
+| `selectOption([...])`, `hover({ position })` | `screen.evaluate` for a multi-select; `screen.mouse` with `boundingBox()` |
 
 </Accordion>
 <Accordion title="Assertions">
@@ -306,7 +306,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | Playwright | Use today |
 | --- | --- |
 | `expect.configure()` | `{ timeout }` on each call |
-| `@axe-core/playwright` | axe-core through `context.addInitScript({ path: 'node_modules/axe-core/axe.min.js' })`, then `axe.run()` in `context.evaluate` |
+| `@axe-core/playwright` | axe-core through `context.addInitScript({ path: 'node_modules/axe-core/axe.min.js' })`, then `axe.run()` in `screen.evaluate` |
 | `expect.extend()` | An async helper that calls `expect` |
 
 </Accordion>
@@ -315,7 +315,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | Playwright | Use today |
 | --- | --- |
 | `devices['iPhone 15']`, `isMobile`, `hasTouch` | `web({ viewport, userAgent, deviceScaleFactor })`; a mobile target for real touch |
-| `waitForFunction()` | `expect.poll` over `context.evaluate` |
+| `waitForFunction()` | `expect.poll` over `screen.evaluate` |
 | `page.on('request')`, `response.ok()` | Wait for one request with `context.waitForRequest` or `context.waitForResponse`. To observe every request, record `route.request` in a `context.route` handler and call `route.fallback()`. For `response.ok()`, use `expect(response).toBeOK()` or check `response.status` |
 | `route.fulfill({ response })`, `route.abort(code)`, `route.fetch(options)`, `request.postDataJSON()` | Pass `status`, `headers`, and `body` from `route.fetch()` to `route.fulfill()`. For `postDataJSON()`, read `postData` on the `WebRequest`: `undefined` with no body, where Playwright returns `null`; `JSON.parse` it for JSON, `Object.fromEntries(new URLSearchParams(postData))` for a form |
 | `page.addLocatorHandler()` | Dismiss the overlay in `beforeEach`, or set its consent cookie with `context.setCookies` |
@@ -354,7 +354,7 @@ purpose. Use the workaround, or keep the test in Playwright.
 | Option fixtures, overriding `page` or `context` in `extend` | `process.env` in the fixture; a new fixture under its own name |
 | `const response = await page.goto()` | Start `context.waitForResponse` before the navigation |
 | A Playwright `Reporter` class, third-party reporters | A [custom reporter](/reference/reporters#custom-reporters) with `onEvent` and `onRunFinished`; `junit.xml` for a dashboard |
-| `page.exposeFunction()`, `addStyleTag()`, `innerHTML()`, `page.viewportSize()` | `context.evaluate` |
+| `page.exposeFunction()`, `addStyleTag()`, `innerHTML()`, `page.viewportSize()` | `screen.evaluate` |
 | `routeFromHAR()`, `routeWebSocket()`, `page.setExtraHTTPHeaders()` | A `context.route` for each endpoint or header; a `context.addInitScript` that stubs `WebSocket` |
 | `emulateMedia({ media, forcedColors, contrast })` | - |
 | `npx playwright show-trace`, `trace.zip`, `context.tracing` | `trace.md` in the test's directory under `.e2e/results/`. A trace is a markdown page, with no zip and no viewer |
@@ -365,9 +365,9 @@ purpose. Use the workaround, or keep the test in Playwright.
 | --- | --- |
 | `selectOption('pro')` by value | `selectOption({ value: 'pro' })`. A bare string matches the label only |
 | `use.storageState: 'file.json'`, `context.storageState({ path })` | `test.setup` and `{ session }`. [Sessions last one run](#what-differs-on-purpose), so there is no file |
-| `page.waitForTimeout(ms)`, `page.waitForNavigation()` | A locator assertion on the state you wait for; `context.waitForURL(url)` |
+| `page.waitForTimeout(ms)`, `page.waitForNavigation()` | A locator assertion on the state you wait for; `screen.waitForURL(url)` |
 | `--only-changed` | `--changed-since <ref>` with a [test filter](/filters) in `filters` |
-| `page.$()`, `$eval()`, `elementHandle()`, non-JSON `evaluate` values, `locator.page()` | Locators, and `context.evaluate` with JSON in and out, which the report records and redacts. Pass `context` to a page object |
+| `page.$()`, `$eval()`, `elementHandle()`, non-JSON `evaluate` values, `locator.page()` | Locators, and `screen.evaluate` with JSON in and out, which the report records and redacts. Pass `screen` to a page object |
 | A dialog with no handler, dismissed silently | `context.onDialog('dismiss')`. An unhandled dialog fails the next step |
 | `page.goto('data:...')`, `'file://...'` | `route.fulfill({ body, contentType: 'text/html' })` on an app URL. Only `http` and `https` open |
 | `getByRole(role, { includeHidden })` | `screen.locator('role=button[include-hidden=true]')`. A role query follows the accessibility tree |
@@ -439,15 +439,15 @@ an example test.
 
 | Playwright | e2e |
 | --- | --- |
-| `_electron.launch({ args })` in a fixture, `electronApp.firstWindow()` | Nothing: the app launches before the test's first `screen` step. Arguments the app reads, and Chromium switches, go in the target's `app.launchArguments`, the same for every test |
-| `_electron.launch({ args, env })` with values of one test, a data directory filled before the launch | `await context.restart({ launchArguments, env })` and `context.userDataDir`, see [per-test arguments](/electron#launch-with-per-test-arguments). The app doesn't inherit the runner's environment: name a variable it reads, such as `PLAYWRIGHT_TEST`, in `electron({ env })` |
-| `electronApp.evaluate(fn, arg)` | `context.evaluate(fn, arg)` |
+| `_electron.launch({ args })` in a fixture, `electronApp.firstWindow()` | `await app.open()` at the start of the test. Arguments the app reads, and Chromium switches, go in the target's `app.launchArguments`, the same for every test |
+| `_electron.launch({ args, env })` with values of one test, a data directory filled before the launch | `await app.open({ launchArguments, env })` and `app.userDataDir`, see [per-test arguments](/electron#launch-with-per-test-arguments). The app doesn't inherit the runner's environment: name a variable it reads, such as `PLAYWRIGHT_TEST`, in `electron({ env })` |
+| `electronApp.evaluate(fn, arg)` | `app.evaluate(fn, arg)` |
 | `page.evaluate(fn, arg)` in the renderer, `page.reload()`, `page.url()` | `screen.evaluate(fn, arg)`, `reload()`, `url()` on the window's screen |
 | `page.keyboard`, `page.mouse` | `screen.keyboard`, `screen.mouse` |
-| `page.waitForURL(re)` | `context.waitForURL(re)`. A string is an absolute URL: rewrite a glob or a path as a `RegExp` |
+| `page.waitForURL(re)` | `screen.waitForURL(re)`. A string is an absolute URL: rewrite a glob or a path as a `RegExp` |
 | `page.waitForFunction(fn, arg)` | `await expect.poll(() => screen.evaluate(fn, arg)).toBeTruthy()` |
-| `expect(page).toHaveURL(url)`, `toHaveTitle(title)` | `expect(context).toHaveURL(url)`, `toHaveTitle(title)` |
-| `expect(locator).toHaveClass(cls)` | `expect(context).toHaveClass(locator, cls)` |
+| `expect(page).toHaveURL(url)`, `toHaveTitle(title)` | `expect(screen).toHaveURL(url)`, `toHaveTitle(title)` |
+| `expect(locator).toHaveClass(cls)` | `expect(screen).toHaveClass(locator, cls)` |
 | `expect(locator).toHaveCSS(name, value)` | `expect.poll` over `screen.evaluate()` with `getComputedStyle` |
 | `electronApp.waitForEvent('window')` | `const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap())`, then `settings.getByRole(...)`. `screen` stays on the first window. For a window the app opens on its own, `const settings = await context.waitForScreen({ title: 'Settings' })` |
 | `page.on('dialog')` | `await context.onDialog('accept')`, `'dismiss'`, or a handler |

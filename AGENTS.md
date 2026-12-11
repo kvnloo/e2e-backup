@@ -107,7 +107,8 @@ the way a user would.
     checks that need a stored login and are never part of `pnpm test`.
 - `packages/web` — the published `@e2e-dev/web` package: the
   browser engine, built with the public `defineEngine`, adding the browser
-  members flat on `context` (`context.cookies()`, `expect(context)`),
+  members flat on `context` (`context.cookies()`), the browser screen
+  members (`screen.url()`, `expect(screen).toHaveURL()`), `app.baseUrl`,
   `context.metadata`, the deprecated `browser` alias, and `locator` and
   `frameLocator` on each screen through its handle's `extend`. `@e2e-dev/web/engine` (and
   `@e2e-dev/mobile/engine`) export the factory and types without `test`, so
@@ -190,13 +191,13 @@ the way a user would.
   and speaks the DevTools protocol itself (`src/cdp/`, typed by
   `devtools-protocol`), never another engine or an automation library. What it needs from core becomes public
   contract (`customLocator` and the custom `LocatorExpression` node came from it). The one native exception:
-  on macOS, `context.menu` and `keyboard.press(key, { native: true })` load
+  on macOS, `app.menu` and `keyboard.press(key, { native: true })` load
   the desktop engine's NAPI addon from its platform packages through the
   loader in `src/desktop-driver.ts`, which passes over an addon that lacks
   one of the calls. The packages are optional dependencies here, and the
   desktop engine's JavaScript is never loaded. `DesktopDriver` there names the calls it makes, and
   `tests/types/desktop-driver.ts` checks the generated
-  `packages/desktop/src/native.ts` against it. The first screen operation (`autoLaunch`) or `context.restart()`
+  `packages/desktop/src/native.ts` against it. `app.open()` (the `appOpen` hook)
   launches the project's `electron`
   package on `app.appPath` (or `executablePath`) with a private
   `--user-data-dir` per attempt; `prepare` downloads the Electron binary,
@@ -1105,9 +1106,10 @@ trees, on both platforms, without a device.
     app for any engine and calls its `validate` with `fileApp: true`, where
     an engine that cannot read the runner's disk refuses it; the scheme is
     read once, in core (`namesFile`). The web engine refuses a provider and `connect` there,
-    since the bound is checked against the runner's disk. `context.openLink` on mobile takes custom app
+    since the bound is checked against the runner's disk. `screen.navigate` on mobile takes custom app
     schemes, so it refuses a list instead (`packages/mobile/src/links.ts`):
-    `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`.
+    `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`,
+    `intent:`, `content:`.
     There is no origin or host allowlist; PR #290 removed them on purpose, since a
     click reaches any origin a typed URL could.
   - Sessions are per-run, target-bound, AES-256-GCM encrypted with a

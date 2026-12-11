@@ -1,13 +1,15 @@
 /** What a `web()` target adds to a test's `context` and each `screen`, as types only. */
 
-import type { ActionOptions, App, JsonValue, Keyboard, Locator, ScreenScope, WindowContext, WindowScreen } from '@e2e-dev/core';
+import type { ActionOptions, App, DeprecatedAppMembers, Expectable, JsonValue, Keyboard, Locator, ScreenScope, WindowContext, WindowScreen } from '@e2e-dev/core';
 import type { EngineExtension } from '@e2e-dev/core/engine';
-import type { Browser, BrowserMembers, WebMetadata } from './browser.ts';
+import type { Browser, BrowserExpectation, BrowserMembers, WebMetadata } from './browser.ts';
 import type { GotoOptions } from './page-members.ts';
 
 /**
- * `app` on a web target. A `web()` target always declares `app.url`, so `baseUrl` is always set.
- * @deprecated Use `screen.navigate()`, `screen.back()`, `screen.screenshot()`, `context.restart()`, `context.storage.clear()`, and `context.baseUrl`.
+ * `app` on a web target: `open()` opens the first tab at `app.url`, which a
+ * tab already open navigates to; `close()` closes every tab and keeps the
+ * browser context, its cookies, storage, and routes. A `web()` target always
+ * declares `app.url`, so `baseUrl` is always set.
  */
 export interface WebApp extends App {
   /** The target's `app.url` with the run's port and no trailing slash: `${app.baseUrl}/api/users`. */
@@ -28,16 +30,24 @@ export interface FrameScreen extends ScreenScope {
   frameLocator(selector: string): FrameScreen;
 }
 
-/** What a web target adds to each screen: the tab's page calls, its history, keys, and mouse, and its selector queries. */
-export interface WebScreenMembers {
+/**
+ * What a web target adds to each screen: the tab's page calls, its history,
+ * keys, and mouse, its selector queries, and `expect(screen)`'s
+ * `toHaveURL`, `toHaveTitle`, and `toHaveClass`, on this tab.
+ */
+export interface WebScreenMembers extends Expectable<BrowserExpectation> {
   /** Returns the tab's current URL. */
   url(): Promise<string>;
+  /** Waits for this tab's URL to match: a glob against `app.url`, or a RegExp. */
+  waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
   /**
    * Opens a URL in this tab: a path against `app.url`, or an absolute URL.
    * Waits for `load` unless `waitUntil` names `domcontentloaded` or
    * `networkidle`.
    */
   navigate(url: string, options?: GotoOptions): Promise<void>;
+  /** Navigates the tab's history back once. */
+  back(options?: ActionOptions): Promise<void>;
   /** Reloads the tab's document. */
   reload(options?: ActionOptions): Promise<void>;
   /** Navigates the tab's history forward once. */
@@ -111,8 +121,9 @@ export interface WebScreen extends WindowScreen, WebScreenMembers {
 
 /**
  * What a web target adds to `context`, flat: routes, cookies, dialogs,
- * downloads, the clock, and `expect(context)`'s `toHaveURL` and
- * `toHaveTitle`. Navigation, the keyboard, and the mouse are on `screen`.
+ * downloads, and the clock. Navigation, the page's URL and title, the
+ * keyboard, and the mouse are on `screen`; `expect(context)` keeps the
+ * matchers `expect(screen)` has, on the tab shown.
  */
 export type WebContextMembers = BrowserMembers;
 
@@ -121,7 +132,7 @@ export type WebExtension = EngineExtension<
   WebContextMembers,
   WebMetadata,
   {
-    /** @deprecated Use `screen` and `context` instead, such as `screen.navigate()` and `expect(context).toHaveURL()`. */
+    /** @deprecated Use `screen` and `context` instead, such as `screen.navigate()` and `expect(screen).toHaveURL()`. */
     readonly browser: Browser;
   },
   WebScreenMembers,
@@ -132,13 +143,11 @@ export type WebExtension = EngineExtension<
 /**
  * The context of a web target: one browser context, its tabs as screens,
  * and what the browser does, flat on it: `context.cookies()`,
- * `expect(context).toHaveURL()`. `metadata` names the
- * browser and its version.
+ * `context.route()`. `metadata` names the browser and its version.
  */
 export interface WebContext extends WindowContext<WebScreen, 'web', WebMetadata>, WebContextMembers {
   readonly metadata: WebMetadata;
-  /** The target's `app.url` with the run's port and no trailing slash: `${context.baseUrl}/api/users`. */
-  readonly baseUrl: string;
+  readonly app: WebApp;
   /** Opens a tab, blank or at `url`, which becomes neither the active one nor `screen`. */
   newScreen(url?: string): Promise<WebScreen>;
 }
@@ -149,14 +158,13 @@ export interface WebContext extends WindowContext<WebScreen, 'web', WebMetadata>
  * `screen` with what a tab adds.
  */
 export interface WebFixtures {
-  /** @deprecated Use `screen` and `context`. */
-  readonly app: WebApp;
+  readonly app: WebApp & DeprecatedAppMembers;
   readonly context: WebContext;
   readonly screen: WebScreen;
   /**
    * The browser this context drives. `browser.name` and `browser.version`
    * are `context.metadata.browser` and `context.metadata.version`.
-   * @deprecated Use `screen` and `context` directly, such as `screen.navigate()` and `expect(context).toHaveURL()`.
+   * @deprecated Use `screen` and `context` directly, such as `screen.navigate()` and `expect(screen).toHaveURL()`.
    */
   readonly browser: Browser;
 }

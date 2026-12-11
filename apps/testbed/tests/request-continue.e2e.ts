@@ -29,12 +29,12 @@ function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => voi
 
 /** The request the server received for the page now open, which `/cors-echo` printed as its text. */
 async function served(context: WebContext): Promise<Served> {
-  return JSON.parse(await context.evaluate<string>('document.body.textContent')) as Served;
+  return JSON.parse(await context.screen.evaluate<string>('document.body.textContent')) as Served;
 }
 
 /** The request the server received for a page `fetch` to `url` with `init`, which `/cors-echo` answered with. */
 async function fetched(context: WebContext, url: string, init = '{}'): Promise<Served> {
-  return JSON.parse(await context.evaluate<string, string>(`(url) => fetch(url, ${init}).then((response) => response.text())`, url)) as Served;
+  return JSON.parse(await context.screen.evaluate<string, string>(`(url) => fetch(url, ${init}).then((response) => response.text())`, url)) as Served;
 }
 
 test.describe('page request continue', { platforms: ['web'], tags: ['playwright'] }, () => {
@@ -80,7 +80,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     await context.route('**/foo', (route) => route.continue({ url: `${PREFIX}/global-var.html` }));
     const [response] = await Promise.all([context.waitForResponse(/\/(foo|global-var\.html)$/), screen.navigate(`${PREFIX}/foo`)]);
     expect(response.url).toBe(`${PREFIX}/global-var.html`);
-    expect(await context.evaluate("() => window['globalVar']")).toBe(123);
+    expect(await screen.evaluate("() => window['globalVar']")).toBe(123);
   });
 
   test('should not allow changing protocol when overriding url', async ({ context, screen }) => {
@@ -110,14 +110,14 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
       await route.continue();
     });
     await screen.navigate(EMPTY_PAGE);
-    await context.evaluate(`(url) => {
+    await screen.evaluate(`(url) => {
       globalThis.controller = new AbortController();
       globalThis.failure = fetch(url, { signal: globalThis.controller.signal }).then(() => 'loaded', (error) => error.name);
     }`, `${PREFIX}/data.json`);
     await routed.promise;
-    expect(await context.evaluate('() => { globalThis.controller.abort(); return globalThis.failure; }')).toBe('AbortError');
+    expect(await screen.evaluate('() => { globalThis.controller.abort(); return globalThis.failure; }')).toBe('AbortError');
     release.resolve();
-    await context.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
+    await screen.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
   });
 
   test('should override method along with url', async ({ context, screen }) => {
@@ -205,10 +205,10 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
       await route.continue({ headers: { ...route.request.headers, custom: 'value' } });
     });
     await screen.navigate('/preload.html');
-    await context.evaluate('() => new Promise((resolve) => { const check = () => window.preloadedStyles ? resolve(true) : setTimeout(check, 20); check(); })');
+    await screen.evaluate('() => new Promise((resolve) => { const check = () => window.preloadedStyles ? resolve(true) : setTimeout(check, 20); check(); })');
     expect(intercepted).toBe(true);
     // preload.html sets the flag before switching the link to a stylesheet, which applies a task later.
-    await expect.poll(() => context.evaluate('() => window.getComputedStyle(document.body).backgroundColor')).toBe('rgb(255, 192, 203)');
+    await expect.poll(() => screen.evaluate('() => window.getComputedStyle(document.body).backgroundColor')).toBe('rgb(255, 192, 203)');
   });
 
   test('should respect set-cookie in redirect response', async ({ context, screen }) => {
@@ -216,12 +216,12 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
     await context.route('**/bounce?**', (route) => route.continue({ headers: { ...route.request.headers } }));
     await screen.navigate(`/bounce?cookie=${encodeURIComponent('foo=bar;  max-age=36000')}&to=/cors-echo`);
     expect((await served(context)).headers['cookie']).toBe('foo=bar');
-    expect(await context.evaluate('() => document.cookie')).toBe('foo=bar');
+    expect(await screen.evaluate('() => document.cookie')).toBe('foo=bar');
   });
 
   test('continue should not propagate cookie override to redirects', async ({ context, screen }) => {
     await screen.navigate('/set-cookie?cookie=foo=bar;');
-    expect(await context.evaluate('() => document.cookie')).toBe('foo=bar');
+    expect(await screen.evaluate('() => document.cookie')).toBe('foo=bar');
     await context.route('**/redirect?**', (route) => route.continue({ headers: { ...route.request.headers, cookie: 'override' } }));
     await screen.navigate(`/redirect?to=${encodeURIComponent(`${PREFIX}/cors-echo`)}`);
     expect((await served(context)).headers['cookie']).toBe('foo=bar');
@@ -229,7 +229,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
 
   test('continue should not override cookie', async ({ context, screen }) => {
     await screen.navigate('/set-cookie?cookie=foo=bar;');
-    expect(await context.evaluate('() => document.cookie')).toBe('foo=bar');
+    expect(await screen.evaluate('() => document.cookie')).toBe('foo=bar');
     await context.route('**', (route) => route.continue({ headers: { ...route.request.headers, cookie: 'override', custom: 'value' } }));
     await screen.navigate('/cors-echo');
     const serverRequest = await served(context);
@@ -239,7 +239,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
 
   test('continue with headers should send fresh cookie from the browser cookie store', async ({ context, screen }) => {
     await screen.navigate('/set-cookie?cookie=foo=v1;');
-    expect(await context.evaluate('() => document.cookie')).toBe('foo=v1');
+    expect(await screen.evaluate('() => document.cookie')).toBe('foo=v1');
     await context.route('**/cors-echo', async (route) => {
       await context.setCookies([{ name: 'foo', value: 'v2', url: PREFIX }]);
       await route.continue({ headers: route.request.headers });
@@ -250,7 +250,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
 
   test('continue with headers should send fresh cookie after a redirect', async ({ context, screen }) => {
     await screen.navigate('/set-cookie?cookie=foo=v1;');
-    expect(await context.evaluate('() => document.cookie')).toBe('foo=v1');
+    expect(await screen.evaluate('() => document.cookie')).toBe('foo=v1');
     await context.route('**/bounce?**', (route) => route.continue({ headers: route.request.headers }));
     await screen.navigate(`/bounce?cookie=${encodeURIComponent('foo=v2;')}&to=${encodeURIComponent(`${PREFIX}/cors-echo`)}`);
     expect((await served(context)).headers['cookie']).toBe('foo=v2');
@@ -258,7 +258,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
 
   test('redirect after continue should be able to delete cookie', async ({ context, screen }) => {
     await screen.navigate('/set-cookie?cookie=foo=bar;');
-    expect(await context.evaluate('() => document.cookie')).toBe('foo=bar');
+    expect(await screen.evaluate('() => document.cookie')).toBe('foo=bar');
     await context.route('**/redirect?**', (route) => route.continue({ headers: { ...route.request.headers } }));
     await screen.navigate(`/redirect?to=${encodeURIComponent(`/set-cookie?cookie=${encodeURIComponent('foo=bar; expires=Thu, 01 Jan 1970 00:00:00 GMT')}`)}`);
     await screen.navigate('/cors-echo');
@@ -293,7 +293,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
 
   test('propagate headers same origin redirect', async ({ context, screen }) => {
     await screen.navigate('/empty.html');
-    await context.evaluate("() => { document.cookie = 'a=b'; }");
+    await screen.evaluate("() => { document.cookie = 'a=b'; }");
     const serverRequest = await fetched(
       context,
       `${PREFIX}/redirect?to=${encodeURIComponent('/cors-echo?preflight')}`,
@@ -317,7 +317,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
 
   test('propagate headers cross origin redirect', async ({ context, screen }) => {
     await screen.navigate('/empty.html');
-    await context.evaluate("() => { document.cookie = 'a=b'; }");
+    await screen.evaluate("() => { document.cookie = 'a=b'; }");
     const serverRequest = await fetched(
       context,
       `${PREFIX}/bounce?status=301&to=${encodeURIComponent(`${CROSS}/cors-echo?preflight`)}`,
@@ -330,7 +330,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
 
   test('propagate headers cross origin redirect after interception', async ({ context, screen }) => {
     await screen.navigate('/empty.html');
-    await context.evaluate("() => { document.cookie = 'a=b'; }");
+    await screen.evaluate("() => { document.cookie = 'a=b'; }");
     await context.route('**/bounce?**', (route) => route.continue({ headers: { ...route.request.headers, authorization: 'credentials', custom: 'foo' } }));
     const serverRequest = await fetched(
       context,
@@ -351,7 +351,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
       </form>`));
     await context.route('**/*', (route) => route.continue());
     await Promise.all([
-      context.waitForURL(final),
+      screen.waitForURL(final),
       screen.locator('input').tap(),
     ]);
     await expect(screen.locator('p')).toHaveText('ok');
@@ -387,7 +387,7 @@ test.describe('page request continue', { platforms: ['web'], tags: ['playwright'
   test('continue should not change multipart/form-data body', async ({ context, screen }) => {
     await screen.navigate(EMPTY_PAGE);
     const sendFormData = async (): Promise<string> => {
-      const [status, body] = await context.evaluate<[number, string]>(`async () => {
+      const [status, body] = await screen.evaluate<[number, string]>(`async () => {
         const newFile = new File(['file content'], 'file.txt');
         const formData = new FormData();
         formData.append('file', newFile);

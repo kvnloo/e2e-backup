@@ -1,5 +1,6 @@
 import { FIRST_SCREEN, type Screen } from '@e2e-dev/core/engine';
 import { describe, expect, it } from 'vitest';
+import { WindowConditions } from '../../src/expectation.ts';
 import { createScreenMembers } from '../../src/screen-members.ts';
 import type { ElectronSurface } from '../../src/surface.ts';
 import { testSteps } from './helpers/steps.ts';
@@ -7,7 +8,7 @@ import { call, testSurface } from './helpers/surface.ts';
 
 /** A screen's members, with steps whose calls name `screen`. */
 function members(surface: ElectronSurface, screen: string) {
-  return createScreenMembers(surface, {} as Screen, testSteps(1_000, { screenId: screen }));
+  return createScreenMembers(surface, {} as Screen, testSteps(1_000, { screenId: screen }), new WindowConditions(surface));
 }
 
 describe('a screen of an app that is not running', () => {

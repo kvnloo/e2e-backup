@@ -11,7 +11,10 @@ import { assertValidReport } from '../helpers/report-schema.ts';
 import { startWith } from '../helpers/fake-engine.ts';
 
 const SUITE = `import { test } from 'e2e';
-test('fallback', async ({ agent }) => { await agent.act('inspect the current result', { timeout: 1500 }); });`;
+test('fallback', async ({ app, agent }) => {
+  await app.open();
+  await agent.act('inspect the current result', { timeout: 1500 });
+});`;
 const VIEWPORT = { width: 2, height: 2 };
 
 /** The engine keeps a viewport reference while exposing no semantic nodes. */
@@ -30,7 +33,7 @@ describe('semantic fallback handoff', () => {
   it.each([true, undefined])('requests pixels=%s after a semantic cache probe', async (pixels) => {
     const captures: boolean[] = [];
     const engine = defineEngine({
-      name: 'requested-pixels-fixture', version: '1', platform: 'fixture', start: startWith({ observe: async (options) => {
+      name: 'requested-pixels-fixture', version: '1', platform: 'fixture', start: startWith({ restart: async () => undefined, observe: async (options) => {
         captures.push(options?.pixels === true);
         return {
           root: { ref: { id: 'root', revision: '' }, children: [{ ref: { id: 'save', revision: '' }, role: 'button', name: 'Save' }] },
@@ -68,7 +71,7 @@ describe('semantic fallback handoff', () => {
   it('takes no cache capture on a read-only miss, and the first look settles', async () => {
     let captures = 0;
     const engine = defineEngine({
-      name: 'loading-fixture', version: '1', platform: 'fixture', start: startWith({ observe: async () => {
+      name: 'loading-fixture', version: '1', platform: 'fixture', start: startWith({ restart: async () => undefined, observe: async () => {
         captures += 1;
         // The previous step's page changes on each of its first three captures, then holds still.
         const name = captures <= 3 ? `Loading ${captures}` : 'Save';
@@ -103,7 +106,7 @@ describe('semantic fallback handoff', () => {
     let captures = 0;
     const dispatched: unknown[] = [];
     const engine = defineEngine({
-      name: 'fallback-keyboard-fixture', version: '1', platform: 'fixture', start: startWith({ actions: { kinds: ['fill', 'press'] }, perform: async () => { throw new Error('fallback must use pointer and keyboard input'); }, observe: async () => { captures += 1; return pixelSnapshot(captures); }, performAt: async (point, action) => { dispatched.push([action.kind, point]); }, pointerActions: { kinds: ['tap'] }, keyboard: {
+      name: 'fallback-keyboard-fixture', version: '1', platform: 'fixture', start: startWith({ restart: async () => undefined, actions: { kinds: ['fill', 'press'] }, perform: async () => { throw new Error('fallback must use pointer and keyboard input'); }, observe: async () => { captures += 1; return pixelSnapshot(captures); }, performAt: async (point, action) => { dispatched.push([action.kind, point]); }, pointerActions: { kinds: ['tap'] }, keyboard: {
         type: async ({ text, replace }) => { dispatched.push(['type', text, { replace }]); },
         press: async () => undefined,
       } }),
@@ -135,7 +138,7 @@ describe('semantic fallback handoff', () => {
   it('uses a completed fallback directly with the default read-write cache', async () => {
     const captures: boolean[] = [];
     const engine = defineEngine({
-      name: 'fallback-fixture', version: '1', platform: 'fixture', start: startWith({ observe: async (options, call) => {
+      name: 'fallback-fixture', version: '1', platform: 'fixture', start: startWith({ restart: async () => undefined, observe: async (options, call) => {
         const permitted = options?.pixelFallback === true;
         captures.push(permitted);
         await new Promise((resolve) => setTimeout(resolve, Math.min(permitted ? 350 : call.timeoutMs, call.timeoutMs)));
@@ -169,7 +172,7 @@ describe('semantic fallback handoff', () => {
   it('shows unavailable evidence and recovered semantics without reusing old node assurances', async () => {
     let phase: 'initial' | 'pixels' | 'recovered' = 'initial';
     const engine = defineEngine({
-      name: 'transition-fixture', version: '1', platform: 'fixture', start: startWith({ actions: { kinds: ['tap'] }, perform: async () => { phase = 'pixels'; }, observe: async () => {
+      name: 'transition-fixture', version: '1', platform: 'fixture', start: startWith({ restart: async () => undefined, actions: { kinds: ['tap'] }, perform: async () => { phase = 'pixels'; }, observe: async () => {
         if (phase === 'pixels') {
           phase = 'recovered';
           return pixelSnapshot();
@@ -241,7 +244,7 @@ describe('semantic fallback handoff', () => {
     let captures = 0;
     let actions = 0;
     const engine = defineEngine({
-      name: 'replay-fixture', version: '1', platform: 'fixture', start: startWith({ actions: { kinds: ['tap', 'swipe'] }, perform: async () => { actions += 1; }, observe: async () => {
+      name: 'replay-fixture', version: '1', platform: 'fixture', start: startWith({ restart: async () => undefined, actions: { kinds: ['tap', 'swipe'] }, perform: async () => { actions += 1; }, observe: async () => {
         captures += 1;
         if (captures <= 2) {
           return {
@@ -300,7 +303,7 @@ describe('semantic fallback handoff', () => {
     let captures = 0;
     let value = 1;
     const engine = defineEngine({
-      name: 'reuse-fixture', version: '1', platform: 'fixture', start: startWith({ actions: { kinds: ['swipe'] }, observe: async () => { captures += 1; return pixelSnapshot(value); }, perform: async () => {
+      name: 'reuse-fixture', version: '1', platform: 'fixture', start: startWith({ restart: async () => undefined, actions: { kinds: ['swipe'] }, observe: async () => { captures += 1; return pixelSnapshot(value); }, perform: async () => {
         value = 9;
         if (action === 'failed-scroll') throw new EngineError('OPERATION_TIMEOUT', 'scroll timed out', { retryable: false });
       } }),
@@ -339,17 +342,21 @@ describe('semantic fallback handoff', () => {
 });
 
 const SEMANTIC_SUITE = `import { test, credentials } from 'e2e';
-test('vision judgment receives fallback', async ({ agent }) => {
+test('vision judgment receives fallback', async ({ app, agent }) => {
+  await app.open();
   await agent.assert('the screenshot shows the result', { vision: true });
 });
-test('tree-only judgment cannot infer absence', async ({ agent }) => {
+test('tree-only judgment cannot infer absence', async ({ app, agent }) => {
+  await app.open();
   await agent.assert('nothing is visible', { vision: false });
 });
-test('act reads fallback pixels after a secret fill', async ({ agent, screen }) => {
+test('act reads fallback pixels after a secret fill', async ({ app, agent, screen }) => {
+  await app.open();
   await screen.getByRole('textbox').fill(credentials.user('member').password);
   await agent.act('read the screenshot');
 });
-test('judgment reads fallback pixels after a secret fill', async ({ agent, screen }) => {
+test('judgment reads fallback pixels after a secret fill', async ({ app, agent, screen }) => {
+  await app.open();
   await screen.getByRole('textbox').fill(credentials.user('member').password);
   await agent.assert('the screenshot shows the result', { vision: true });
 });`;
@@ -367,6 +374,7 @@ describe('agent semantic fallback through the engine contract', () => {
         open: async () => {
           filled = false;
           return {
+            restart: async () => undefined,
             actions: { kinds: ['fill'] },
             locate: async () => [{ ref: { id: 'password', revision: '' }, role: 'textbox', inputPurpose: 'password', states: { secure: true } }],
             perform: async () => { filled = true; },

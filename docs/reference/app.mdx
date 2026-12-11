@@ -1,92 +1,172 @@
 ---
 title: app
-description: "API reference for the deprecated app fixture, whose members forward to screen and context."
+description: "API reference for the app fixture in e2e: open, close, and restart the app under test."
 "og:image": "https://e2e.com/docs/images/og/reference/app.png?v=0b63e99aab"
 "twitter:image": "https://e2e.com/docs/images/og/reference/app.png?v=0b63e99aab"
 ---
 
-The `app` fixture is deprecated from `e2e` 0.27.0. Each member forwards to
-[`screen`](/reference/screen#screen-lifecycle) or
-[`context`](/reference/context) and behaves as that member does, recorded as
-`app.<member>`. New code uses `screen` and `context`.
+The `app` fixture is the app under test in the test's
+[`context`](/reference/context): a browser's tabs on the web, the pinned app
+on a device, Electron, or the desktop. Nothing opens it on its own: a test
+calls `app.open()`, or `screen.navigate()`, before it reads or acts on a
+screen.
 
-```ts title="tests/billing.e2e.ts"
+```ts title="tests/settings.e2e.ts"
 import { expect, test } from 'e2e';
 
-test('billing page', async ({ screen }) => {
-  await screen.navigate('/settings/billing'); // was app.open('/settings/billing')
-  await expect(screen.getByRole('heading', { name: 'Billing' })).toBeVisible();
-  await screen.screenshot('billing'); // was app.screenshot('billing')
+test('settings open', async ({ app, screen }) => {
+  await app.open();
+  await screen.getByRole('link', 'Settings').tap();
+  await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
 });
 ```
 
-The app now launches before the first screen operation, so a test no longer
-needs `app.open()` to start.
+Available from `e2e` 0.27.0. `context.app` is the same object without the
+[deprecated members](#deprecated-members).
 
 ## Reference
 
-| Member | Use |
+| Member | Returns |
 | --- | --- |
-| [`baseUrl`](#baseurl) | `context.baseUrl` |
-| [`open`](#open) | `screen.navigate(url)` |
-| [`restart`](#restart) | `context.restart()` |
-| [`clearState`](#clearstate) | `context.storage.clear()` |
-| [`back`](#back) | `screen.back()` |
-| [`screenshot`](#screenshot) | `screen.screenshot()` |
-| [`startRecording`](#startrecording) | `screen.startRecording()` |
-| [`stopRecording`](#stoprecording) | `screen.stopRecording()` |
-
-### `baseUrl`
-
-Use [`context.baseUrl`](/reference/context#baseurl).
+| [`open`](#open) | `Promise<void>` |
+| [`close`](#close) | `Promise<void>` |
+| [the engine's members](#engine-members) | the engine's |
 
 ### `open`
 
-Use [`screen.navigate(url)`](/reference/screen#screen-navigate). `open()`
-with no path opens the target's `app.url`, as `screen.navigate('/')` does,
-and on a device or a desktop app launches the pinned app fresh, as
-[`context.restart()`](/reference/context#restart) does.
+Opens the app. On the web and bidi it opens the first tab at `app.url`, or
+navigates the open tab there. On a device, Electron, or the desktop it
+launches the pinned app when it isn't running, and leaves a running app as
+it is.
 
-### `restart`
+```ts
+await app.open();
+await app.open({ restart: true }); // start the running app fresh, data kept
+await app.open({ timeout: 60_000 }); // default: the config's timeout
+```
 
-Use [`context.restart()`](/reference/context#restart).
+| Option | Type | Default |
+| --- | --- | --- |
+| `restart` | `boolean` | `false` |
+| `timeout` | `number` | the config's [`timeout`](/reference/config#timeout) |
 
-### `clearState`
+- `restart: true` starts a running app fresh and keeps its storage: a
+  browser recreates its context with the same cookies and storage, a device
+  or desktop app quits and launches again with its data.
+- Engines take options of their own beside these: mobile
+  [`launchArguments` and `permissions`](/reference/mobile#app), Electron
+  [`launchArguments`, `env`, and `cwd`](/reference/electron#app). They apply
+  to a launch, so passing them while the app runs without `restart: true` is
+  `INVALID_ARGUMENT`.
+- To open a path on the web, or a link on a device, call
+  [`screen.navigate()`](/reference/screen#screen-navigate) instead. It opens
+  the app too.
 
-Use [`context.storage.clear()`](/reference/context#storage).
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | An unknown option, or launch options while the app runs without `restart: true`. |
+| `APP_URL_REQUIRED` | On a browser, no `app.url` to open. |
+| `APP_UNREACHABLE` | On a browser, nothing answered at `app.url`. |
+| `ACTION_FAILED`, `ENGINE_FAILURE` | The operation or the engine failed. |
+| `UNSUPPORTED_CAPABILITY` | On a device with no `app.bundleId`, the build not installed yet ([mobile](/reference/mobile#the-app-under-test)). |
 
-### `back`
+### `close`
 
-Use [`screen.back()`](/reference/screen#screen-back).
+Closes the app and keeps the context. The next `app.open()` starts it fresh.
 
-### `screenshot`
+```ts
+await app.close();
+await app.open(); // a fresh start, storage kept
+```
 
-Use [`screen.screenshot()`](/reference/screen#screen-screenshot). It takes
-the same label and options.
+| Engine | `close()` |
+| --- | --- |
+| `web()`, `bidi()` | Closes every tab. Cookies, storage, routes, dialog handlers, and init scripts stay. `screen.navigate()` reopens the same `screen`. |
+| `mobile()` | Terminates the app. Its data stays. |
+| `electron()` | Quits the app. Its `userDataDir` stays. |
+| `desktop()` | Quits the app. |
 
-### `startRecording`
+- It takes `{ timeout }`.
+- Closing an app that isn't open does nothing.
+- After it, screen reads and actions fail with `APP_NOT_OPEN` until the app
+  opens again. On the web, `screen.isClosed()` is `true`.
 
-Use [`screen.startRecording()`](/reference/screen#screen-startrecording).
+| Throws | When |
+| --- | --- |
+| `ACTION_FAILED`, `ENGINE_FAILURE` | The operation or the engine failed. |
+| `UNSUPPORTED_CAPABILITY` | The engine can't close the app, or on the desktop a copy the session attached to. |
 
-### `stopRecording`
+<a id="baseurl" />
 
-Use [`screen.stopRecording()`](/reference/screen#screen-stoprecording).
+### Engine members
+
+What the target's engine adds to `app`:
+
+| Engine | Members | Reference |
+| --- | --- | --- |
+| `web()`, `bidi()` | `baseUrl` | [web](/reference/web#app) |
+| `mobile()` | `install`, `uninstall`, `isInstalled` | [mobile](/reference/mobile#app) |
+| `electron()` | `userDataDir`, `evaluate`, `menu` | [Electron](/reference/electron#app) |
+
+`app.baseUrl` is the target's `app.url` with the run's port and no trailing
+slash, for requests beside the browser:
+
+```ts
+const health = await request.get(`${app.baseUrl}/api/health`);
+```
+
+## When the app isn't open
+
+Every screen read and action, on every engine, fails at once with
+`APP_NOT_OPEN` before the first `app.open()` or `screen.navigate()`, and
+after `app.close()`. On a device,
+[`context.openApp()`](/reference/mobile#openapp) opens the app as well.
+`context.storage.clear()` and `context.storage.set()` close a running app
+and leave it closed, so call `app.open()` after them.
+
+```ts
+await context.storage.clear();
+await app.open();
+```
+
+<a id="restart" />
+<a id="clearstate" />
+<a id="back" />
+<a id="screenshot" />
+<a id="startrecording" />
+<a id="stoprecording" />
+
+## Deprecated members
+
+The test's `app` fixture keeps these for tests written before `e2e` 0.27.0. Each
+is recorded as `app.<member>`.
+
+| Deprecated | Use |
+| --- | --- |
+| `app.open(path)` | [`screen.navigate(path)`](/reference/screen#screen-navigate) |
+| `app.restart()` | `app.open({ restart: true })` |
+| `app.clearState()` | [`context.storage.clear()`](/reference/context#storage), then `app.open()` |
+| `app.back()` | [`screen.back()`](/reference/screen#screen-back) |
+| `app.screenshot()` | [`screen.screenshot()`](/reference/screen#screen-screenshot) |
+| `app.startRecording()` | [`screen.startRecording()`](/reference/screen#screen-startrecording) |
+| `app.stopRecording()` | [`screen.stopRecording()`](/reference/screen#screen-stoprecording) |
+| `app.baseUrl` from `e2e` | `app.baseUrl` with `test` from `@e2e-dev/web` or `@e2e-dev/bidi` |
 
 ## Types
 
 ```ts
-export interface App {
-  readonly baseUrl: string | undefined;
-  open(path?: string): Promise<void>;
-  restart(): Promise<void>;
-  clearState(): Promise<void>;
-  back(): Promise<void>;
-  screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
-  screenshot(options: AppScreenshotOptions): Promise<string>;
-  startRecording(options?: RecordingOptions): Promise<void>;
-  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
+export interface AppOpenOptions {
+  readonly restart?: boolean;
+  readonly timeout?: number;
 }
+
+export interface App<OpenOptions extends AppOpenOptions = AppOpenOptions> {
+  open(options?: OpenOptions): Promise<void>;
+  close(options?: ActionOptions): Promise<void>;
+}
+
+export type TestApp<OpenOptions extends AppOpenOptions = AppOpenOptions> = App<OpenOptions> & DeprecatedAppMembers;
 ```
 
-`AppScreenshotOptions`, `RecordingOptions`, and `RecordedVideo` are under
-[`screen`'s types](/reference/screen#types).
+`@e2e-dev/web` exports `WebApp`, and `@e2e-dev/mobile` `MobileApp` and
+`MobileAppOpenOptions`.

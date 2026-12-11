@@ -60,13 +60,13 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     await context.route('**/index\\?hello', (route) => route.fulfill({ body: 'intercepted question mark' }));
 
     await screen.navigate(`${PREFIX}/index?hello`);
-    expect(await context.evaluate<string>('document.body.textContent')).toBe('intercepted question mark');
+    expect(await screen.evaluate<string>('document.body.textContent')).toBe('intercepted question mark');
 
     await screen.navigate(`${PREFIX}/index`);
-    expect(await context.evaluate<string>('document.body.textContent')).toBe('server /index');
+    expect(await screen.evaluate<string>('document.body.textContent')).toBe('server /index');
 
     await screen.navigate(`${PREFIX}/index1hello`);
-    expect(await context.evaluate<string>('document.body.textContent')).toBe('server /index1hello');
+    expect(await screen.evaluate<string>('document.body.textContent')).toBe('server /index1hello');
   });
 
   test('should unroute', async ({ context, screen }) => {
@@ -110,8 +110,8 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       </form>
     `));
     await Promise.all([
-      context.evaluate("() => { document.querySelector('form').submit(); }"),
-      context.waitForURL('/empty.html'),
+      screen.evaluate("() => { document.querySelector('form').submit(); }"),
+      screen.waitForURL('/empty.html'),
     ]);
   });
 
@@ -127,7 +127,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       delete headers['foo'];
       await route.continue({ headers });
     });
-    const served = await context.evaluate<{ headers: Record<string, string> }, string>(
+    const served = await screen.evaluate<{ headers: Record<string, string> }, string>(
       "(url) => fetch(url, { headers: { foo: 'bar' } }).then((response) => response.json())",
       `${PREFIX}/cors-echo`,
     );
@@ -155,7 +155,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
 
   test('should not override cookie header', async ({ context, screen }) => {
     await screen.navigate(EMPTY_PAGE);
-    await context.evaluate("() => { document.cookie = 'original=value'; }");
+    await screen.evaluate("() => { document.cookie = 'original=value'; }");
     let cookieValueInRoute: string | undefined;
     await context.route('**', async (route) => {
       const headers = { ...route.request.headers };
@@ -164,7 +164,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       await route.continue({ headers });
     });
     await screen.navigate('/cors-echo');
-    const served = JSON.parse(await context.evaluate<string>('document.body.textContent')) as { headers: Record<string, string> };
+    const served = JSON.parse(await screen.evaluate<string>('document.body.textContent')) as { headers: Record<string, string> };
     expect(cookieValueInRoute).toBe('original=value');
     expect(served.headers['cookie']).toBe('original=value');
   });
@@ -176,7 +176,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       await route.continue();
       continued = true;
     });
-    const status = await context.evaluate(`() => {
+    const status = await screen.evaluate(`() => {
       const request = new XMLHttpRequest();
       request.open('GET', '/redirect?to=/pptr.png', false);
       request.send(null);
@@ -196,7 +196,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       await route.continue();
     });
     let xhrFinished = false;
-    const statusPromise = context.evaluate(`() => {
+    const statusPromise = screen.evaluate(`() => {
       const request = new XMLHttpRequest();
       request.open('GET', '/global-var.html', false);
       request.send(null);
@@ -222,7 +222,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       await route.continue();
     });
     let fetchFinished = false;
-    const statusPromise = context.evaluate("async () => (await fetch('/global-var.html')).status").then((status) => {
+    const statusPromise = screen.evaluate("async () => (await fetch('/global-var.html')).status").then((status) => {
       fetchFinished = true;
       return status;
     });
@@ -237,7 +237,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     await context.route(/\.css$/, (route) => route.abort());
     const [response] = await Promise.all([context.waitForResponse('**/one-style.html'), screen.navigate('/one-style.html')]);
     expect(response.status).toBe(200);
-    expect(await context.evaluate('getComputedStyle(document.body).backgroundColor')).not.toBe('rgb(255, 192, 203)');
+    expect(await screen.evaluate('getComputedStyle(document.body).backgroundColor')).not.toBe('rgb(255, 192, 203)');
   });
 
   test('should not throw if request was cancelled by the page', async ({ context, screen }) => {
@@ -249,14 +249,14 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       await route.abort();
     });
     await screen.navigate(EMPTY_PAGE);
-    await context.evaluate(`(url) => {
+    await screen.evaluate(`(url) => {
       globalThis.controller = new AbortController();
       globalThis.failure = fetch(url, { signal: globalThis.controller.signal }).then(() => 'loaded', (error) => error.name);
     }`, `${PREFIX}/data.json`);
     await routed.promise;
-    expect(await context.evaluate('() => { globalThis.controller.abort(); return globalThis.failure; }')).toBe('AbortError');
+    expect(await screen.evaluate('() => { globalThis.controller.abort(); return globalThis.failure; }')).toBe('AbortError');
     release.resolve();
-    await context.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
+    await screen.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
   });
 
   test('should fail navigation when aborting main resource', async ({ context, screen }) => {
@@ -310,7 +310,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     });
     const results = [];
     for (let i = 0; i < 3; i++) {
-      results.push(await context.evaluate("(key) => fetch('/count?key=' + key).then((response) => response.text()).catch(() => 'FAILED')", key));
+      results.push(await screen.evaluate("(key) => fetch('/count?key=' + key).then((response) => response.text()).catch(() => 'FAILED')", key));
     }
     expect(results).toEqual(['11', 'FAILED', '22']);
   });
@@ -322,7 +322,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       requests.push(route.request);
       await route.continue();
     });
-    const text = await context.evaluate('(url) => fetch(url).then((response) => response.text())', 'data:text/html,<div>yo</div>');
+    const text = await screen.evaluate('(url) => fetch(url).then((response) => response.text())', 'data:text/html,<div>yo</div>');
     expect(text).toBe('<div>yo</div>');
     expect(requests.length).toBe(0);
   });
@@ -376,11 +376,11 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       await release.promise;
       await route.continue();
     });
-    await context.evaluate("(url) => { document.querySelector('iframe').src = url; }", EMPTY_PAGE);
+    await screen.evaluate("(url) => { document.querySelector('iframe').src = url; }", EMPTY_PAGE);
     await routed.promise;
-    await context.evaluate("() => document.querySelector('iframe').remove()");
+    await screen.evaluate("() => document.querySelector('iframe').remove()");
     release.resolve();
-    await context.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
+    await screen.evaluate('() => new Promise((resolve) => setTimeout(resolve, 100))');
   });
 
   test('should intercept main resource during cross-process navigation', async ({ context, screen }) => {
@@ -401,7 +401,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       if (route.request.url !== `${PREFIX}/redirect_this`) return route.continue();
       await route.fulfill({ status: 301, headers: { location: '/status?body=foo' } });
     });
-    const text = await context.evaluate('async (url) => (await fetch(url)).text()', `${PREFIX}/redirect_this`);
+    const text = await screen.evaluate('async (url) => (await fetch(url)).text()', `${PREFIX}/redirect_this`);
     expect(text).toBe('foo');
   });
 
@@ -411,9 +411,9 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       const headers = { 'access-control-allow-origin': route.request.url.endsWith('allow') ? '*' : 'none' };
       await route.fulfill({ contentType: 'application/json', headers, status: 200, body: JSON.stringify(['electric', 'gas']) });
     });
-    const resp = await context.evaluate("async () => (await fetch('https://example.com/cars?allow', { mode: 'cors' })).json()");
+    const resp = await screen.evaluate("async () => (await fetch('https://example.com/cars?allow', { mode: 'cors' })).json()");
     expect(resp).toEqual(['electric', 'gas']);
-    const error = await context.evaluate("async () => (await fetch('https://example.com/cars?reject', { mode: 'cors' })).json()").catch((caught: Error) => caught);
+    const error = await screen.evaluate("async () => (await fetch('https://example.com/cars?reject', { mode: 'cors' })).json()").catch((caught: Error) => caught);
     expect((error as Error).message).toContain('Failed');
   });
 
@@ -421,7 +421,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     await screen.navigate(EMPTY_PAGE);
     await context.route('**/cars', (route) => route.fulfill({ contentType: 'application/json', status: 200, body: JSON.stringify(['electric', 'gas']) }));
     const [result, response] = await Promise.all([
-      context.evaluate(`async () => {
+      screen.evaluate(`async () => {
         const response = await fetch('https://example.com/cars', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -442,7 +442,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     await context.route('**/something', (route) => route.fulfill({ contentType: 'text/plain', status: 200, body: 'done' }));
     const [response, text] = await Promise.all([
       context.waitForResponse(`${CROSS}/something`),
-      context.evaluate(`async (url) => {
+      screen.evaluate(`async (url) => {
         const data = await fetch(url, { method: 'GET', headers: { 'X-PINGOTHER': 'pingpong' } });
         return data.text();
       }`, `${CROSS}/something`),
@@ -459,17 +459,17 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       headers: { 'Access-Control-Allow-Origin': 'http://non-existent' },
       body: 'done',
     }));
-    const error = await context.evaluate(`async (url) => {
+    const error = await screen.evaluate(`async (url) => {
       const data = await fetch(url, { method: 'GET', headers: { 'X-PINGOTHER': 'pingpong' } });
       return data.text();
     }`, `${CROSS}/something`).catch((caught: Error) => caught);
     expect((error as Error).message).toContain('Failed to fetch');
   });
 
-  test('should not auto-intercept non-preflight OPTIONS without network interception', async ({ context, screen }) => {
+  test('should not auto-intercept non-preflight OPTIONS without network interception', async ({ screen }) => {
     await screen.navigate(EMPTY_PAGE);
     const key = `options-${Date.now()}-${Math.random()}`;
-    const [text1, text2] = await context.evaluate<string[], string>(`async (url) => {
+    const [text1, text2] = await screen.evaluate<string[], string>(`async (url) => {
       const response1 = await fetch(url, { method: 'OPTIONS' });
       const text1 = await response1.text();
       const response2 = await fetch(url, { method: 'GET' });
@@ -478,14 +478,14 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     }`, `${CROSS}/options?key=${key}`);
     expect(text1).toBe('Hello');
     expect(text2).toBe('World');
-    expect(await context.evaluate('(key) => fetch(`/options-log?key=${key}`).then((response) => response.json())', key)).toEqual(['OPTIONS:/options', 'OPTIONS:/options', 'GET:/options']);
+    expect(await screen.evaluate('(key) => fetch(`/options-log?key=${key}`).then((response) => response.json())', key)).toEqual(['OPTIONS:/options', 'OPTIONS:/options', 'GET:/options']);
   });
 
   test('should not auto-intercept non-preflight OPTIONS with network interception', async ({ context, screen }) => {
     await screen.navigate(EMPTY_PAGE);
     const key = `options-${Date.now()}-${Math.random()}`;
     await context.route('**/options?*', (route) => route.continue());
-    const [text1, text2] = await context.evaluate<string[], string>(`async (url) => {
+    const [text1, text2] = await screen.evaluate<string[], string>(`async (url) => {
       const response1 = await fetch(url, { method: 'OPTIONS' });
       const text1 = await response1.text();
       const response2 = await fetch(url, { method: 'GET' });
@@ -494,7 +494,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
     }`, `${CROSS}/options?key=${key}`);
     expect(text1).toBe('Hello');
     expect(text2).toBe('World');
-    const requests = await context.evaluate('(key) => fetch(`/options-log?key=${key}`).then((response) => response.json())', key);
+    const requests = await screen.evaluate('(key) => fetch(`/options-log?key=${key}`).then((response) => response.json())', key);
     expect(requests).toEqual(['OPTIONS:/options', 'GET:/options']);
   });
 
@@ -506,7 +506,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       status: 200,
       body: JSON.stringify(['electric', 'gas']),
     }));
-    const resp = await context.evaluate(`async () => {
+    const resp = await screen.evaluate(`async () => {
       const response = await fetch('https://example.com/cars', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -526,7 +526,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       status: 200,
       body: JSON.stringify(['electric', 'gas']),
     }));
-    const resp = await context.evaluate(`async () => {
+    const resp = await screen.evaluate(`async () => {
       const response = await fetch('https://example.com/cars', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -542,7 +542,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
   test('should not abort preflighted cross-origin redirect when a route is registered', async ({ context, screen }) => {
     await screen.navigate(EMPTY_PAGE);
     await context.route('**/never-matches', (route) => route.continue());
-    const result = await context.evaluate<string, string>(`async (url) => {
+    const result = await screen.evaluate<string, string>(`async (url) => {
       const response = await fetch(url, { credentials: 'include', headers: { 'X-App-Version': '1.2.3' } });
       const served = await response.json();
       return response.status + ' ' + served.method + ' ' + served.headers['x-app-version'];
@@ -558,7 +558,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       status: 200,
       body: JSON.stringify(['electric', 'gas']),
     }));
-    const error = await context.evaluate(`async () => {
+    const error = await screen.evaluate(`async () => {
       const response = await fetch('https://example.com/cars', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -579,7 +579,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       status: 200,
       body: JSON.stringify([route.request.method, 'electric', 'gas']),
     }));
-    const post = await context.evaluate(`async () => {
+    const post = await screen.evaluate(`async () => {
       const response = await fetch('https://example.com/cars', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -589,7 +589,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       return response.json();
     }`);
     expect(post).toEqual(['POST', 'electric', 'gas']);
-    const remove = await context.evaluate(`async () => {
+    const remove = await screen.evaluate(`async () => {
       const response = await fetch('https://example.com/cars', { method: 'DELETE', headers: {}, mode: 'cors', body: '' });
       return response.json();
     }`);
@@ -629,7 +629,7 @@ test.describe('page route', { platforms: ['web'], tags: ['playwright'] }, () => 
       await route.abort();
       intercepted.resolve(route.request.postData);
     });
-    await context.evaluate("(body) => fetch('/404.html', { method: 'POST', body }).then(() => null, () => null)", POST_BODY);
+    await screen.evaluate("(body) => fetch('/404.html', { method: 'POST', body }).then(() => null, () => null)", POST_BODY);
     expect(await intercepted.promise).toBe(POST_BODY);
   });
 });

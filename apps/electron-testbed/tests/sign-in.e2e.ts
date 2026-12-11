@@ -10,6 +10,10 @@ function causeCode(error: unknown): string | undefined {
 }
 
 test.describe('sign-in window', () => {
+  test.beforeEach(async ({ context }) => {
+    await context.app.open();
+  });
+
   test('signs in through the preload bridge with every control set', async ({ screen, context }) => {
     const ada = credentials.user('ada');
     await expect(screen.getByRole('status').first()).toHaveText('Not signed in');
@@ -21,21 +25,21 @@ test.describe('sign-in window', () => {
     await expect(screen.getByRole('combobox', 'Plan')).toHaveValue('Team');
     await screen.getByRole('button', 'Sign in').tap();
     await expect(screen.getByTestId('status')).toHaveText('Signed in as ada on Team, remembered (main process saw 7 characters)');
-    const signIns = await context.evaluate(() => (globalThis as unknown as { testbedState: { signIns: unknown[] } }).testbedState.signIns);
+    const signIns = await context.app.evaluate(() => (globalThis as unknown as { testbedState: { signIns: unknown[] } }).testbedState.signIns);
     expect(signIns).toEqual([{ username: 'ada', plan: 'Team', remember: true }]);
     // The function's own error is the test's, whatever it says.
-    const thrown = await context.evaluate(() => {
+    const thrown = await context.app.evaluate(() => {
       throw new Error('the dialog has been closed by the user');
     }).then(() => undefined, (error: unknown) => error);
     expect(thrown).toMatchObject({ code: 'EVALUATE_FAILED' });
-    expect(await context.evaluate((_main, arg: { readonly times: number }) => arg.times * 2, { times: 3 })).toBe(6);
+    expect(await context.app.evaluate((_main, arg: { readonly times: number }) => arg.times * 2, { times: 3 })).toBe(6);
     // @ts-expect-error A function that takes an argument must be given one.
-    const missingArgument = (): Promise<number> => context.evaluate((_main, arg: { readonly times: number }) => arg.times);
+    const missingArgument = (): Promise<number> => context.app.evaluate((_main, arg: { readonly times: number }) => arg.times);
     expect(typeof missingArgument).toBe('function');
     // The module is typed by the project's electron package.
-    expect(await context.evaluate(({ app: main }) => main.isReady())).toBe(true);
+    expect(await context.app.evaluate(({ app: main }) => main.isReady())).toBe(true);
     // @ts-expect-error Electron's app has no such method.
-    const unknownMethod = (): Promise<unknown> => context.evaluate(({ app: main }) => main.notAnElectronMethod());
+    const unknownMethod = (): Promise<unknown> => context.app.evaluate(({ app: main }) => main.notAnElectronMethod());
     expect(typeof unknownMethod).toBe('function');
   });
 
@@ -302,7 +306,7 @@ test.describe('sign-in window', () => {
     await expect(screen.getByTestId('username')).toHaveValue('');
     await expect(screen.getByRole('checkbox', 'Remember me')).not.toBeChecked();
     await expect(screen.getByRole('combobox', 'Plan')).toHaveValue('Pro');
-    const state = await context.evaluate(() => (globalThis as unknown as { testbedState: { signIns: unknown[] } }).testbedState);
+    const state = await context.app.evaluate(() => (globalThis as unknown as { testbedState: { signIns: unknown[] } }).testbedState);
     expect(state.signIns).toEqual([]);
   });
 
@@ -325,17 +329,18 @@ test.describe('an app that quits on its own', () => {
   test('relaunches with app.restart() and ends the test cleanly', async ({ app, screen, context, electron }) => {
     await app.open();
     await screen.getByTestId('username').fill('ada');
-    await context.evaluate(({ app: main }) => setTimeout(() => main.quit(), 50));
+    await context.app.evaluate(({ app: main }) => setTimeout(() => main.quit(), 50));
     await expect.poll(() => electron.windows().length).toBe(0);
     await app.restart();
     await expect(screen.getByTestId('status')).toHaveText('Not signed in');
-    await context.evaluate(({ app: main }) => setTimeout(() => main.quit(), 50));
+    await context.app.evaluate(({ app: main }) => setTimeout(() => main.quit(), 50));
     await expect.poll(() => electron.windows().length).toBe(0);
   });
 });
 
 test.describe('screenshots', () => {
   test('paints the password field over and keeps the field beside it', async ({ screen, context }) => {
+    await context.app.open();
     const password = screen.getByTestId('password');
     await screen.getByTestId('username').fill('ada');
     await password.fill(credentials.user('ada').password);
@@ -345,26 +350,28 @@ test.describe('screenshots', () => {
     expect(beside).not.toBeNull();
     const image = decode(new Uint8Array(readFileSync(await screen.screenshot('filled'))));
     // The capture's width over the content's is its scale: the window's own width counts its frame on Windows.
-    const { width } = await context.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentBounds());
+    const { width } = await context.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentBounds());
     const scale = image.width / width;
     expect(blackShare(image, field!, scale)).toBe(1);
     expect(blackShare(image, beside!, scale)).toBeLessThan(0.5);
   });
 
   test('paints over a password field in a modal dialog, which sits above the rest of the page', async ({ screen, context }) => {
+    await context.app.open();
     await screen.getByRole('button', 'Open vault dialog').tap();
     await screen.getByTestId('vault-pin').fill('4321');
     const field = await screen.getByTestId('vault-pin').boundingBox();
     const image = decode(new Uint8Array(readFileSync(await screen.screenshot('vault-dialog'))));
-    const { width } = await context.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentBounds());
+    const { width } = await context.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentBounds());
     expect(blackShare(image, field!, image.width / width)).toBe(1);
   });
 
   test('captures the whole page with the password field below the window painted over', async ({ screen, context }) => {
+    await context.app.open();
     const password = screen.getByTestId('password');
     await password.fill(credentials.user('ada').password);
     // A window shorter than the form leaves the password field below its bottom edge.
-    const scale = await context.evaluate(({ BrowserWindow, screen: displays }) => {
+    const scale = await context.app.evaluate(({ BrowserWindow, screen: displays }) => {
       const window = BrowserWindow.getAllWindows()[0]!;
       window.setContentSize(window.getContentBounds().width, 60);
       return displays.getDisplayMatching(window.getBounds()).scaleFactor;
@@ -378,6 +385,7 @@ test.describe('screenshots', () => {
   });
 
   test('withholds a screenshot of a window whose password field no mask reaches', async ({ screen, context }) => {
+    await context.app.open();
     const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
     await expect(settings.getByRole('textbox', 'Vault key')).toHaveCount(1);
     const refused = await settings.getByRole('textbox', 'Vault key').screenshot('vault').then(() => undefined, (error: unknown) => error);
@@ -390,6 +398,7 @@ test.describe('screenshots', () => {
 
 test.describe('windows', () => {
   test('drives a second window the app opens', async ({ screen, context, electron }) => {
+    await context.app.open();
     const settings = await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
     expect(await settings.title()).toBe('Settings');
     expect(settings.isActive()).toBe(true);
@@ -426,7 +435,7 @@ test.describe('windows', () => {
     expect(await (await electron.window({ title: runInNewContext('/^Settings$/') as RegExp })).title()).toBe('Settings');
     const none = await electron.waitForWindow(() => Promise.resolve(), { timeout: 500 }).then(() => undefined, (error: unknown) => error);
     expect(none).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringMatching(/no window opened within 500ms/) });
-    expect(await context.evaluate(() => (globalThis as unknown as { testbedState: { settingsOpened: number } }).testbedState.settingsOpened)).toBe(1);
+    expect(await context.app.evaluate(() => (globalThis as unknown as { testbedState: { settingsOpened: number } }).testbedState.settingsOpened)).toBe(1);
     // The wait includes the trigger's own time: a trigger still running when it ran out fails the wait, and the window
     // it opened before then is not taken.
     const late = await electron.waitForWindow(async () => {
@@ -438,7 +447,8 @@ test.describe('windows', () => {
   });
 
   test('gives a window with no document title the OS window\'s, which is a title it is found by', async ({ context, electron }) => {
-    await context.evaluate(({ BrowserWindow }) => {
+    await context.app.open();
+    await context.app.evaluate(({ BrowserWindow }) => {
       const untitled = new BrowserWindow({ show: false, title: 'Inspector' });
       untitled.on('page-title-updated', (event) => event.preventDefault());
       void untitled.loadURL('data:text/html,<h1>No title</h1>');
@@ -448,7 +458,8 @@ test.describe('windows', () => {
     expect(await electron.windows()[0]?.title()).toBe('Sign In');
   });
 
-  test('closes a window from its handle, and the one active before it is active again', async ({ screen, electron }) => {
+  test('closes a window from its handle, and the one active before it is active again', async ({ screen, electron, context }) => {
+    await context.app.open();
     const settings = await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
     await settings.close();
     expect(settings.isClosed()).toBe(true);
@@ -464,6 +475,7 @@ test.describe('windows', () => {
   });
 
   test('types into a field inside a closed shadow root', async ({ screen, context }) => {
+    await context.app.open();
     const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
     const note = settings.getByRole('textbox', 'Vault note');
     await note.pressSequentially('kept');

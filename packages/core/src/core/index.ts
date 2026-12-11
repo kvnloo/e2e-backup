@@ -5,7 +5,7 @@
  * test runner, `e2e`, is built on it.
  */
 
-export { launch, type AgentsConfig, type CoreContext, type CoreContextMembers, type CreateContextOptions, type LaunchApp, type LaunchOptions } from './launch.ts';
+export { launch, type AgentsConfig, type CoreAppOf, type CoreContext, type CoreContextMembers, type CreateContextOptions, type LaunchApp, type LaunchOptions } from './launch.ts';
 export { secrets } from '../secrets.ts';
 export type { Secrets } from '../types.ts';
 export { ConfigurationError, isE2EError, type ErrorCategory, type ErrorDetails } from '../internal/errors.ts';
@@ -17,6 +17,7 @@ export type {
   ActOptions,
   Agent,
   App,
+  AppOpenOptions,
   AppScreenshotOptions,
   CacheConfig,
   CacheMode,
@@ -25,6 +26,7 @@ export type {
   Context,
   ContextOptions,
   ContextStorage,
+  DeprecatedAppMembers,
   Expectable,
   FilePayload,
   JsonPrimitive,
@@ -58,6 +60,7 @@ export type {
   SwipeOptions,
   SwipePathOptions,
   TapOptions,
+  TestApp,
   TextMatch,
   TextMatchOptions,
   WebResponse,

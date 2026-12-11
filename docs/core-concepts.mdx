@@ -169,15 +169,10 @@ group or a test. The [test reference](/reference/test) shows all options.
   attempt, so create data in a [fixture](/fixtures), restore a
   [saved session](/authentication), open a direct URL, or use a mobile
   [deep link](/mobile#control-the-device).
-- **The app launches when a step needs it.** `screen.navigate(url)` opens a
-  page or a deep link, and a device or desktop app launches before the
-  first `screen` or `agent` step. A test whose body, hooks, and fixtures
-  destructure none of `screen`, `agent`, `context`, `app`, and `session`, nor
-  a deprecated engine alias (`browser`, `device`, `electron`, `desktop`),
-  never launches it. `context.restart()` relaunches
-  the app, and `context.storage.clear()` relaunches it on empty data.
-  Available from `e2e` 0.27.0; the `app` fixture they replace is a
-  deprecated alias.
+- **A test opens the app.** `app.open()` launches it and
+  `screen.navigate(url)` opens a page or a deep link. A `screen` or `agent`
+  step before either fails with `APP_NOT_OPEN`. `app.open({ restart: true })`
+  relaunches the app, and `context.storage.clear()` closes it on empty data.
 - **Share what repeats.** Use a `const` for a repeated locator, a hook or
   fixture for setup, and a [page object](/page-object-model) for a screen
   that several tests drive.

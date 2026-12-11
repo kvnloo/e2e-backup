@@ -5,8 +5,8 @@ description: "API reference for the context fixture in e2e: the test's own clien
 
 The `context` fixture is one isolated client of the app: a browser context
 on the web, an app process on Electron and the desktop, the app on a device.
-It holds the `screen` and `agent` a test gets, the app's storage and
-lifecycle, what the engine adds
+It holds the `app`, `screen`, and `agent` a test gets, the app's storage,
+what the engine adds
 (`context.cookies()` on a browser, `context.setLocale()` on a device), and on
 an engine with tabs or windows, every other screen the app opened.
 
@@ -39,34 +39,17 @@ with what that engine adds.
 | [`name`, `target`](#name-target) | `string` |
 | [`platform`](#platform) | `string`, the target's platform label |
 | [`metadata`](#metadata) | the engine's, such as `WebMetadata` |
-| [`screen`, `agent`](#screen-agent) | `Screen`, `Agent` |
-| [`baseUrl`](#baseurl) | `string \| undefined` |
+| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
 | [`storage`](#storage) | `ContextStorage` |
-| [`restart`](#restart) | `Promise<void>` |
 | [the engine's members](#engine-members) | the engine's |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>`, on bidi `Promise<BidiScreen>` |
 | [`create`](#create) | `Promise<this>` |
-| [`dispose`](#dispose) | `Promise<void>` |
+| [`close`](#close) | `Promise<void>` |
 
 `screens`, `waitForScreen`, and `newScreen` exist only where
 [the engine has them](#what-each-engine-has).
-
-#### `baseUrl`
-
-The resolved base URL of the target's app.
-
-```ts
-const health = await fetch(`${context.baseUrl}/api/health`);
-```
-
-- It has no trailing slash, so `${context.baseUrl}/path` joins with one slash.
-- When `app.url` declares port `0`, `baseUrl` carries the port the run
-  allocated.
-- On a target that declares no `app.url`, it is `undefined`. With `test`
-  from `@e2e-dev/web` or `@e2e-dev/bidi` it is typed `string`: those targets
-  always declare `app.url`.
 
 #### `storage`
 
@@ -82,13 +65,21 @@ await context.storage.clear();
 | Method | Does |
 | --- | --- |
 | `get()` | Reads the storage. |
-| `set(storage)` | Replaces the whole storage with what `get()` returned. |
-| `clear()` | Clears the storage and recreates the app's execution, then reopens the app at its base URL when the target declares one. |
+| `set(storage)` | Closes the app if it runs, then replaces the whole storage with what `get()` returned. |
+| `clear()` | Closes the app if it runs, then clears the storage. |
+
+The app stays closed after `set` and `clear`: call
+[`app.open()`](/reference/app#open) next.
+
+```ts
+await context.storage.clear();
+await app.open();
+```
 
 - `get` and `set` need an engine that saves sessions: web and bidi, but not
   a [persistent web context](/reference/web#recovering-a-cdp-transport).
   Elsewhere they fail with `UNSUPPORTED_CAPABILITY`.
-- `get`, `set`, `clear`, and the reopen are bounded by
+- `get`, `set`, and `clear` are bounded by
   [`timeout`](/reference/config#timeout).
 
 | Throws | When |
@@ -105,26 +96,6 @@ The blob holds credentials. Keep it out of logs and version control.
 depends on: use it in `beforeEach` of an ordinary group instead.
 </Warning>
 
-#### `restart`
-
-Recreates the app's execution and keeps persisted storage. Then it reopens
-the app at its base URL when the target declares one.
-
-```ts
-await context.restart();
-```
-
-- What it takes is the engine's own. On Electron it takes
-  [launch options](/reference/electron#context-members):
-  `context.restart({ launchArguments, env })`. Other engines take none.
-- It is bounded by [`timeout`](/reference/config#timeout).
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | Options, on an engine that takes none. |
-| `ACTION_FAILED`, `ENGINE_FAILURE` | The operation or the engine failed. |
-| `UNSUPPORTED_CAPABILITY` | The engine can't restart, or on a device with no `app.bundleId`, the build not installed yet. |
-
 #### Engine members
 
 Available from `e2e` 0.27.0. Earlier releases have them on fixtures of their
@@ -132,15 +103,14 @@ own: `async ({ browser }) => {}`.
 
 What the target's engine adds to the context, flat on it: deterministic
 control of the platform beside `screen`, such as `context.cookies()` on a
-browser and `context.setLocale()` on a device. `expect(context)` reaches the
-engine's matchers, such as `toHaveURL` on a browser.
+browser and `context.setLocale()` on a device.
 
 | Engine | Members | Reference |
 | --- | --- | --- |
 | `web()`, `bidi()` | routes, cookies, dialogs, downloads, page code | [The browser](/reference/web#the-browser) |
-| `mobile()` | device settings, apps, hardware keys | [Device](/reference/mobile#device) |
-| `desktop()` | quitting the app | [Desktop](/reference/desktop#context-members) |
-| `electron()` | main process, dialogs, downloads | [Electron](/reference/electron#context-members) |
+| `mobile()` | device settings, other apps, hardware keys | [Device](/reference/mobile#device) |
+| `desktop()` | none | [Desktop](/reference/desktop#context-members) |
+| `electron()` | dialogs, downloads | [Electron](/reference/electron#context-members) |
 
 ```ts
 // web() only: bidi() has no waitForDownload.
@@ -194,9 +164,11 @@ An engine that reports none leaves it empty.
 [`create`](#create) for one a test made. `target` is the name of the config
 target the context runs on.
 
-#### `screen`, `agent`
+<a id="screen-agent" />
 
-The context's own [`screen`](/reference/screen) and
+#### `app`, `screen`, `agent`
+
+The context's own [`app`](/reference/app), [`screen`](/reference/screen), and
 [`agent`](/reference/agent). On the test's own context they are the fixtures
 of the same names, including an
 [override from `test.extend()`](/reference/test#extending-a-fixture). Code
@@ -204,7 +176,9 @@ that names `context` sets up the overrides of both, as if it named them,
 except an override that needs that code: a fixture that wraps a member of
 `context` and a `screen` override that names that fixture are no cycle, and
 the fixture's context holds the built-in `screen`. A context made by
-[`create`](#create) holds its own and gets no override.
+[`create`](#create) holds its own and gets no override. The `app` fixture
+also keeps [deprecated members](/reference/app#deprecated-members) that
+`context.app` doesn't have.
 
 ```ts
 test('same objects', async ({ screen, context }) => {
@@ -290,7 +264,7 @@ cookies, storage, and app data of its own.
 
 ```ts
 test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
-  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await using reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
   await reviewer.screen.navigate('/inbox');
   await reviewer.screen.getByRole('link', 'Drafts').tap();
 });
@@ -298,13 +272,14 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 
 | Option | Type | Default |
 | --- | --- | --- |
-| `name` | `string` | required |
+| `name` | `string` | `context-1`, `context-2`, ... |
 | `session` | `string` | - |
 
 - `name` is what the report calls the context. It is 1 to 64 ASCII letters,
   digits, `_`, `.`, or `-`, and unique among the test's open contexts.
   Names are compared without case: `Reviewer` and `reviewer` are one name,
-  and `default`, `video`, and `launch-<n>` are refused.
+  and `default`, `video`, `launch-<n>`, and `context-<n>` are refused.
+  Without `name` the contexts are `context-1`, `context-2`, and so on.
 - `session` is a session a setup test saved. The test must list it in its
   [`sessions`](/reference/test#sessions) or `session` option, so the setup
   test runs first. Without `session` the context starts signed out.
@@ -317,14 +292,15 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   on Electron a second app process, and on mobile another free device of
   the target's pool. It uses the target's app as configured and starts no
   app command.
-- It has its own `screen`, `agent`, `storage`, and engine members, and the
-  same screen members as the test's context.
+- It has its own `app`, `screen`, `agent`, `storage`, and engine members,
+  and the same screen members as the test's context. Its app is not open:
+  call `app.open()` or `screen.navigate()` on it first.
 - The report lists its steps under `name`. When the test records video, its
   video is kept as `video/<name>.webm`, with later parts as
   `video/<name>~part<n>.webm`. Its agent steps have recordings of their own.
 - A name used again after its context closed keeps its files apart, under
   `<name>~2`, then `<name>~3`.
-- It is disposed of with the test, or earlier with [`dispose`](#dispose).
+- It is closed with the test, or earlier with [`close`](#close).
 
 | Throws | When |
 | --- | --- |
@@ -332,15 +308,18 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
 | `INVALID_CONFIG` | `session` names a session the test lists in neither `sessions` nor `session`. |
 | `UNSUPPORTED_CAPABILITY` | The engine hosts one context per test: desktop, mobile with no other free device in the pool or with a leased pool, and a web target on `connect.reconnectEndpoint`. Also in a `beforeAll` or `afterAll` hook and in an `e2e mcp` session, where no test would close the context. |
 
-#### `dispose`
+<a id="dispose" />
+
+#### `close`
 
 Ends a context that `create` made and cancels the calls still running on
-it, which fail with `CANCELLED`. Disposing of it twice does nothing.
-`await using` disposes of it at the end of the block.
+it, which fail with `CANCELLED`. Closing it twice does nothing.
+`await using` closes it at the end of the block. To close the app and keep
+the context, call [`app.close()`](/reference/app#close).
 
 ```ts
 await using reviewer = await context.create({ name: 'reviewer' });
-await reviewer.dispose(); // or let await using do it
+await reviewer.close(); // or let await using do it
 ```
 
 | Throws | When |
@@ -363,6 +342,7 @@ these members too, each on the engines
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
+| [`waitForURL`](#screen-waitforurl) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |
@@ -410,6 +390,17 @@ recorded step named `screen.close`.
 
 Web, bidi, and Electron. The page's current URL.
 
+#### `screen.waitForURL`
+
+Web, bidi, and Electron. Waits for this screen's URL to match: a string as a
+URL glob against `app.url`, or a RegExp. Electron takes an absolute URL or a
+RegExp. It is bounded by the test's timeout, or its own `timeout` option.
+
+```ts
+await screen.getByRole('button', 'Pay').tap();
+await screen.waitForURL('**/receipt');
+```
+
 #### `screen.locator`
 
 Web, bidi, and Electron. A CSS locator on this screen, for an element no
@@ -421,7 +412,7 @@ role, label, text, or test id names. On the web it also takes XPath and
 #### `screen.evaluate`
 
 Web, bidi, and Electron. Runs trusted test code in the screen's page, JSON
-in and out, by the rules of [`context.evaluate`](/reference/web#evaluate) on
+in and out, by the rules of [`screen.evaluate`](/reference/web#evaluate) on
 the web and of a [window's `evaluate`](/reference/electron#windows-and-the-active-window)
 on Electron.
 
@@ -458,21 +449,20 @@ await screen.keyboard.up('Shift');
 ## Which screen a call goes to
 
 - `screen` stays on the first screen for the whole test: the first tab or
-  window the app showed since the last launch, `context.restart()`, or
-  `context.storage.clear()`. A popup or a second window never moves them. When a
+  window the app showed since the last `app.open()` that started it. A popup or a second window never moves them. When a
   locator or assertion on `screen` finds nothing while another screen is
   active, its error has a hint that points at `context.waitForScreen()` and
   `context.screens()`.
 - A screen from `context.screens()`, `waitForScreen()`, or `newScreen()`
   reads and acts on itself, whichever screen is active.
 - The agent, the engine's members on `context` (such as
-  `context.evaluate()`), and matchers such as `expect(context).toHaveURL()`
+  `context.cookies()`), and the deprecated `expect(context).toHaveURL()`
   act on the active screen. That is the first screen until `activate()` or the agent's
   `switch_tab` changes it.
 - When the first screen closes while another is open, `screen` calls fail
   with `ACTION_FAILED`. They never read another screen in its place.
-  `context.restart()` starts a new first screen. So does closing the
-  other screens: the next one to open is then the first.
+  `app.close()`, then `app.open()`, starts a new first screen. So does
+  closing the other screens: the next one to open is then the first.
 - A locator belongs to the screen that made it. Passing it to a method of
   another screen is `INVALID_LOCATOR`. A locator from the engine's members,
   such as the deprecated `electron.locator()`, goes with any screen.
@@ -514,7 +504,7 @@ await agent.act('Pay with the saved card');
 | `context.screens`, `context.waitForScreen` | yes | yes | yes | - |
 | `context.newScreen` | yes | - | - | - |
 | `title`, `isClosed`, `isActive`, `activate`, `close` on a screen | yes | yes | yes | - |
-| `url`, `evaluate` on a screen | yes | yes | - | - |
+| `url`, `waitForURL`, `evaluate` on a screen | yes | yes | - | - |
 | `locator` on a screen | yes | yes | - | yes |
 | `reload`, `keyboard.down`, `keyboard.up`, `mouse` on a screen | yes | yes | - | - |
 | `keyboard.insertText` on a screen | web | yes | - | - |
@@ -529,7 +519,7 @@ package, with these exceptions, which compile and fail at run time:
 `context.storage.get` and `context.storage.set` on Electron, desktop, and
 mobile (`UNSUPPORTED_CAPABILITY`); `context.create({ session })` on Electron
 and mobile, where no setup test can save a session to name; `context.create()`
-on a web target without a fresh browser context; and `dispose()` on the
+on a web target without a fresh browser context; and `close()` on the
 test's own context.
 
 A mobile target has one screen. Electron and the desktop engine save no
@@ -543,13 +533,12 @@ export interface Context<Platform extends string = string, Metadata = Readonly<R
   readonly target: string;
   readonly platform: Platform;
   readonly metadata: Metadata;
-  readonly baseUrl: string | undefined;
+  readonly app: App;
   readonly agent: Agent;
   readonly screen: Screen;
   readonly storage: ContextStorage;
-  restart(): Promise<void>;
-  create(options: ContextOptions): Promise<this>;
-  dispose(): Promise<void>;
+  create(options?: ContextOptions): Promise<this>;
+  close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
 }
 
@@ -560,7 +549,7 @@ export interface ContextStorage {
 }
 
 export interface ContextOptions {
-  name: string;
+  name?: string;
   session?: string;
 }
 

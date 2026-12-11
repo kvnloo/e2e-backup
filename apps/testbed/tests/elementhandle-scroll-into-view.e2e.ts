@@ -29,16 +29,16 @@ async function testWaiting(screen: WebScreen, after: string): Promise<void> {
 }
 
 test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work @smoke', async ({ screen, context }) => {
+  test('should work @smoke', async ({ screen }) => {
     await screen.navigate('/offscreenbuttons.html');
     const overflow = '(id) => document.getElementById(id).getBoundingClientRect().right - window.innerWidth';
     for (let i = 0; i < 11; ++i) {
-      const before = await context.evaluate<number, string>(overflow, `btn${i}`);
+      const before = await screen.evaluate<number, string>(overflow, `btn${i}`);
       expect(before).toBe(10 * i);
       await screen.locator(`#btn${i}`).scrollIntoView();
-      const after = await context.evaluate<number, string>(overflow, `btn${i}`);
+      const after = await screen.evaluate<number, string>(overflow, `btn${i}`);
       expect(after <= 0).toBe(true);
-      await context.evaluate('() => window.scrollTo(0, 0)');
+      await screen.evaluate('() => window.scrollTo(0, 0)');
     }
   });
 
@@ -47,7 +47,7 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
     await testWaiting(screen, "div => div.style.display = 'block'");
   });
 
-  test('should scroll display:contents into view', async ({ screen, context }) => {
+  test('should scroll display:contents into view', async ({ screen }) => {
     await screen.navigate(content(`
       <style>
         html, body { margin: 0; padding: 0; width: 100%; height: 100%; }
@@ -63,7 +63,7 @@ test.describe('elementhandle scroll into view', { platforms: ['web'], tags: ['pl
       </div>
     `));
     await screen.locator('#target').scrollIntoView();
-    const scrollTop = await context.evaluate<number>("() => document.querySelector('#container').scrollTop");
+    const scrollTop = await screen.evaluate<number>("() => document.querySelector('#container').scrollTop");
     expect(Math.abs(scrollTop - 350)).toBeLessThan(1);
   });
 

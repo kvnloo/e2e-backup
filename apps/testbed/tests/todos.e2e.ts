@@ -1,4 +1,5 @@
-import { test, expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 
 test.describe('todos', { tags: ['todos'] }, () => {
   test.beforeEach(async ({ screen }) => {
@@ -88,7 +89,8 @@ test.describe('todos', { tags: ['todos'] }, () => {
     await screen.getByLabel('New todo').press('Enter');
     await expect(screen.getByTestId('todo')).toHaveCount(1);
 
-    await context.restart();
+    await context.app.close();
+    await context.app.open();
     await screen.navigate('/todos');
     await expect(screen.getByTestId('todo')).toHaveCount(1);
     await expect(screen.getByTestId('todo').first()).toContainText('Survive restart');

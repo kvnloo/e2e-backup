@@ -4,13 +4,13 @@ import { expect } from 'e2e';
 import { z } from 'zod';
 
 const projectTest = test.extend<{ project: { id: string } }>({
-  project: async ({ context, request }, use) => {
-    const cookies = await context.cookies(`${context.baseUrl}/api/projects`);
+  project: async ({ app, context, request }, use) => {
+    const cookies = await context.cookies(`${app.baseUrl}/api/projects`);
     if (cookies.length === 0) throw new Error('not signed in: the app has no cookies');
     const headers = { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
     let projectId: string | undefined;
     try {
-      const created = await request.post(`${context.baseUrl}/api/projects`, { json: { name: `Project ${randomUUID()}` }, headers });
+      const created = await request.post(`${app.baseUrl}/api/projects`, { json: { name: `Project ${randomUUID()}` }, headers });
       const parsed = z.object({ id: z.string() }).safeParse(await created.json().catch(() => undefined));
       if (parsed.success && created.status >= 200 && created.status < 300) projectId = parsed.data.id;
       expect(created.status).toBe(201);
@@ -18,7 +18,7 @@ const projectTest = test.extend<{ project: { id: string } }>({
       await use(parsed.data);
     } finally {
       if (projectId !== undefined) {
-        const deleted = await request.delete(`${context.baseUrl}/api/projects/${projectId}`, { headers });
+        const deleted = await request.delete(`${app.baseUrl}/api/projects/${projectId}`, { headers });
         expect([200, 204, 404]).toContain(deleted.status);
       }
     }

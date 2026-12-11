@@ -19,22 +19,22 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('locator misc 2', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should press @smoke', async ({ screen, context }) => {
+  test('should press @smoke', async ({ screen }) => {
     await screen.navigate(content(`<input type='text' />`));
     await screen.locator('input').press('h');
-    expect(await context.evaluate("() => document.querySelector('input').value")).toBe('h');
+    expect(await screen.evaluate("() => document.querySelector('input').value")).toBe('h');
   });
 
-  test('should scroll into view', async ({ screen, context }) => {
+  test('should scroll into view', async ({ screen }) => {
     await screen.navigate('/offscreenbuttons.html');
     const overflow = '(id) => document.getElementById(id).getBoundingClientRect().right - window.innerWidth';
     for (let i = 0; i < 11; ++i) {
-      const before = await context.evaluate<number, string>(overflow, `btn${i}`);
+      const before = await screen.evaluate<number, string>(overflow, `btn${i}`);
       expect(before).toBe(10 * i);
       await screen.locator(`#btn${i}`).scrollIntoView();
-      const after = await context.evaluate<number, string>(overflow, `btn${i}`);
+      const after = await screen.evaluate<number, string>(overflow, `btn${i}`);
       expect(after <= 0).toBe(true);
-      await context.evaluate('() => window.scrollTo(0, 0)');
+      await screen.evaluate('() => window.scrollTo(0, 0)');
     }
   });
 
@@ -67,10 +67,10 @@ test.describe('locator misc 2', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(await screen.locator('#lazyload').boundingBox()).toEqual({ x: 0, y: 720, width: 1280, height: 20 });
   });
 
-  test('should pressSequentially', async ({ screen, context }) => {
+  test('should pressSequentially', async ({ screen }) => {
     await screen.navigate(content(`<input type='text' />`));
     await screen.locator('input').pressSequentially('hello');
-    expect(await context.evaluate("() => document.querySelector('input').value")).toBe('hello');
+    expect(await screen.evaluate("() => document.querySelector('input').value")).toBe('hello');
   });
 
   test('should return bounding box', async ({ screen, context }) => {
@@ -81,26 +81,26 @@ test.describe('locator misc 2', { platforms: ['web'], tags: ['playwright'] }, ()
     expect(box).toEqual({ x: 100, y: 50, width: 50, height: 50 });
   });
 
-  test('should waitFor', async ({ screen, context }) => {
+  test('should waitFor', async ({ screen }) => {
     await screen.navigate(content(`<div></div>`));
     const locator = screen.locator('span');
     const promise = locator.waitFor();
-    await context.evaluate("() => { document.querySelector('div').innerHTML = '<span>target</span>'; }");
+    await screen.evaluate("() => { document.querySelector('div').innerHTML = '<span>target</span>'; }");
     await promise;
     await expect(locator).toHaveText('target');
   });
 
-  test('should waitFor hidden', async ({ screen, context }) => {
+  test('should waitFor hidden', async ({ screen }) => {
     await screen.navigate(content(`<div><span>target</span></div>`));
     const locator = screen.locator('span');
     const promise = locator.waitFor({ state: 'hidden' });
-    await context.evaluate("() => { document.querySelector('div').innerHTML = ''; }");
+    await screen.evaluate("() => { document.querySelector('div').innerHTML = ''; }");
     await promise;
   });
 
-  test('locator.count should work with deleted Map in main world', { fail: 'locators resolve in Playwright\'s main world, which a page that replaces `Map` breaks; Playwright resolves its own in a utility world, but e2e\'s closed-shadow reach and locate reads need the main world' }, async ({ screen, context }) => {
+  test('locator.count should work with deleted Map in main world', { fail: 'locators resolve in Playwright\'s main world, which a page that replaces `Map` breaks; Playwright resolves its own in a utility world, but e2e\'s closed-shadow reach and locate reads need the main world' }, async ({ screen }) => {
     await screen.navigate('/empty.html');
-    await context.evaluate('() => { window.Map = 1; }');
+    await screen.evaluate('() => { window.Map = 1; }');
     await screen.locator('#searchResultTableDiv .x-grid3-row').count();
     await expect(screen.locator('#searchResultTableDiv .x-grid3-row')).toHaveCount(0);
   });

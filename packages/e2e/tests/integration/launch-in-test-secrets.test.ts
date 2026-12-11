@@ -36,8 +36,8 @@ const second = () => createFakeEngine({
 test('the test session shows a value only the host was given', async ({ app, screen }) => {
   await app.open();
   const context = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE } });
-  // Disposed of before the failure: the screen still shows the value, and the test that launched the context still redacts it.
-  await context.dispose();
+  // Closed before the failure: the screen still shows the value, and the test that launched the context still redacts it.
+  await context.close();
   await expect(screen.getByText('never on the screen')).toBeVisible();
 });
 
@@ -48,7 +48,7 @@ test('an assertion fails on a value read from the host session, in a test that n
     await context.screen.getByLabel('Code').fill(launchSecrets.get('INVITE'));
     expect(await context.screen.getByLabel('Code').inputValue()).toBe('another value');
   } finally {
-    await context.dispose();
+    await context.close();
   }
 });
 
@@ -58,7 +58,7 @@ test('the test session names a locator with the value', async ({ app, screen }) 
   try {
     await screen.getByText(HOST_VALUE).tap();
   } finally {
-    await context.dispose();
+    await context.close();
   }
 });
 
@@ -72,7 +72,7 @@ test('the host session, opened after the test session resolved a provider value,
     // Fails with the value in its label and on the context's screen: both reach the test's report through the context.
     await context.screen.getByRole('button', CODE_VALUE).tap();
   } finally {
-    await context.dispose();
+    await context.close();
   }
 });
 
@@ -83,7 +83,7 @@ test('the host session redacts what the run declared', async ({ app }) => {
     await context.screen.navigate('/');
     expect(await context.screen.tree()).toContain('the run sent <secret:RUN_ONLY>');
   } finally {
-    await context.dispose();
+    await context.close();
   }
 });
 `;
@@ -149,7 +149,7 @@ test('the test session shows a value only a context it closed resolved', async (
   const guest = await context.create({ name: 'guest' });
   await guest.screen.navigate('/');
   await guest.screen.getByLabel('Code').fill(secrets.get('CODE'));
-  await guest.dispose();
+  await guest.close();
   globalThis.madeContextSecretTree = await screen.tree();
   await expect(screen.getByText('never on the screen')).toBeVisible();
 });

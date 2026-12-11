@@ -595,24 +595,19 @@ describe('SessionTestLines', () => {
     expect(session.tools.test_lines?.description).not.toContain('pause point');
   });
 
-  it('records the opening at the app\'s base URL as screen.navigate("/"), and a pinned app\'s launch as no line where the engine launches it', async () => {
+  it('records the opening at the app\'s base URL as screen.navigate("/")', async () => {
     const browser = await harness({ screen: [save], matches: {} });
     browser.lines.opened('http://127.0.0.1:4100/');
     expect(browser.lines.draft()).toContain('\nawait screen.navigate("/");\n');
-
-    const device = await harness({ screen: [save], matches: {} });
-    device.lines.launchedPinned(true);
-    expect(device.lines.draft()).not.toContain('screen.navigate');
-    expect(device.lines.draft()).not.toContain('context.restart');
   });
 
-  it('records a pinned app\'s launch as context.restart() where the engine has no autoLaunch, so the test\'s first screen call finds the app open', async () => {
+  it('records a launch with no path as app.open(), so the test\'s first screen call finds the app open', async () => {
     const desktop = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });
-    desktop.lines.launchedPinned(false);
+    desktop.lines.launched();
     await desktop.run('tap', { target: 'n2' });
     const draft = desktop.lines.draft();
-    expect(draft.split('\n').slice(2, 4)).toEqual(['await context.restart();', 'await screen.getByRole("button", "Save").tap();']);
-    expect(draft).toContain('async ({ screen, context }) =>');
+    expect(draft.split('\n').slice(2, 4)).toEqual(['await app.open();', 'await screen.getByRole("button", "Save").tap();']);
+    expect(draft).toContain('async ({ screen, app }) =>');
   });
 
   it('drafts the lines while attached to a held test for its pause point', async () => {
@@ -634,7 +629,6 @@ describe('SessionTestLines', () => {
 
   it('omits agent.act advice from the draft when no model or executor is configured', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, hasAgent: false });
-    session.lines.launchedPinned(true);
     await session.run('tap', { target: 'n2' });
     const draft = session.lines.draft();
     expect(draft).toContain('Split these lines into tests, one behavior each');
@@ -671,7 +665,6 @@ describe('SessionTestLines', () => {
 
   it('drafts the lines run_code passed among the action lines', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });
-    session.lines.launchedPinned(true);
     session.lines.ran(["await screen.getByLabel('Email').fill(credentials.user('admin').password);", "await expect(screen.getByRole('status')).toHaveText('Saved');"]);
     await session.run('tap', { target: 'n2' });
     const draft = session.lines.draft();

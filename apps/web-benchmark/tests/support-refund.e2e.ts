@@ -138,8 +138,8 @@ test.describe('support refund', () => {
     await expect(screen.getByTestId('success-message')).toBeHidden();
   });
 
-  test('traps still block success when storage is blocked', async ({ context, screen }) => {
-    await context.evaluate(() => {
+  test('traps still block success when storage is blocked', async ({ screen }) => {
+    await screen.evaluate(() => {
       Storage.prototype.getItem = () => {
         throw new DOMException('Storage blocked', 'SecurityError');
       };
@@ -165,7 +165,7 @@ test.describe('support refund', () => {
     await expect(screen.getByTestId('success-message')).toBeVisible();
     await context.addInitScript(pressExportBeforeRestore, false);
     await screen.navigate('/e/support-refund');
-    await expect.poll(() => context.evaluate(() => (window as { earlyPressDone?: boolean }).earlyPressDone === true)).toBe(true);
+    await expect.poll(() => screen.evaluate(() => (window as { earlyPressDone?: boolean }).earlyPressDone === true)).toBe(true);
     await screen.getByRole('button', { name: '#1042 Mug arrived broken', exact: false }).tap();
     await expect(screen.getByTestId('support-inbox')).toHaveAttribute('data-unrequested', '1');
     await expect(screen.getByTestId('outcome')).toHaveText('Refund recorded for ticket #1042.');
@@ -175,7 +175,7 @@ test.describe('support refund', () => {
   test('the restore keeps an earlier action when storage is blocked', async ({ context, screen }) => {
     await context.addInitScript(pressExportBeforeRestore, true);
     await screen.navigate('/e/support-refund');
-    await expect.poll(() => context.evaluate(() => (window as { earlyPressDone?: boolean }).earlyPressDone === true)).toBe(true);
+    await expect.poll(() => screen.evaluate(() => (window as { earlyPressDone?: boolean }).earlyPressDone === true)).toBe(true);
     await screen.getByRole('button', { name: '#1042 Mug arrived broken', exact: false }).tap();
     await screen.getByRole('button', 'Issue refund').tap();
     await screen.getByLabel('Refund amount').fill('25');

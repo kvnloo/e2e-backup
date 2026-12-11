@@ -17,6 +17,7 @@ export const test = base.extend<{ device: Device }, { e2eDevice: Device }>({
 
   device: async ({ e2eDevice }, use, testInfo) => {
     await e2eDevice.storage.clear();
+    await e2eDevice.app.open();
     await use(e2eDevice);
     if (testInfo.status !== testInfo.expectedStatus) {
       const shot = await e2eDevice.screen.screenshot('failure');

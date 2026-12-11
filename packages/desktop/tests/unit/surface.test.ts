@@ -72,7 +72,6 @@ function steps(timeoutMs = 10_000): EngineStepFactory {
   return <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (call: EngineCall, ...args: Args) => Promise<Result>) =>
     async (...args: Args): Promise<Result> => {
       const declared = typeof options.timeout === 'function' ? options.timeout(...args) : options.timeout;
-      options.check?.(...args);
       return await run({ ...operation(), timeoutMs: typeof declared === 'number' ? declared : timeoutMs }, ...args);
     };
 }

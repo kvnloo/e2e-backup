@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { cleanup, harness, openHandle, operation, recordedDevices, stepFactory, testCall, UNREAD_SCREEN, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
+import { cleanup, deviceOn, harness, openHandle, operation, recordedDevices, stepFactory, testCall, UNREAD_SCREEN, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, remoteTool, screenRootOf, sleep } from '../helpers/engine.ts';
 
 afterEach(() => {
@@ -74,15 +74,13 @@ describe('context device members', () => {
     expect(labelOf('context.keyboard.press', 8 as never)).toBe('number');
   });
 
-  it('context.keyboard declares launching steps whose check refuses a bad argument and passes a good one', async () => {
+  it('context.keyboard refuses a bad argument before it reaches the device', async () => {
     const h = harness();
     await openHandle(h);
-    deviceFor(h);
-    const check = (name: string, ...args: unknown[]): void => (steps.get(name)?.check as ((...values: unknown[]) => void) | undefined)?.(...args);
-    expect(steps.get('context.keyboard.type')?.launches).toBe(true);
-    expect(() => check('context.keyboard.type', 42)).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
-    expect(() => check('context.keyboard.press', 'Backspace2')).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
-    expect(() => check('context.keyboard.press', 'Enter')).not.toThrow();
+    const device = deviceOn(h.handle);
+    await expect(device.keyboard.type(42 as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(device.keyboard.press('Backspace2')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(h.fake.methods()).not.toContain('type');
   });
 
   it.each([

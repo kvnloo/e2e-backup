@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 import { Resend } from 'resend';
 
 const resend = new Resend(process.env.RESEND_API_KEY);

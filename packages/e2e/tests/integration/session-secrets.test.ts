@@ -19,12 +19,14 @@ const SENTINEL = 'synthetic-session-token-3141';
 
 const files = {
   'tests/store.setup.e2e.ts': `import { test, secrets } from 'e2e';
-test.setup('stores the token', { sessions: ['acct'] }, async ({ screen, session }) => {
+test.setup('stores the token', { sessions: ['acct'] }, async ({ app, screen, session }) => {
+  await app.open();
   await screen.getByRole('textbox').fill(secrets.get('token'));
   await session.save('acct');
 });`,
   'tests/echo.e2e.ts': `import { test, expect } from 'e2e';
-test('meets the stored token again', { session: 'acct' }, async ({ screen, agent }) => {
+test('meets the stored token again', { session: 'acct' }, async ({ app, screen, agent }) => {
+  await app.open();
   await agent.act('look at the echo');
   await expect(screen.getByRole('status')).toHaveText('nothing stored', { timeout: 200 });
 });`,
@@ -59,6 +61,7 @@ describe('session secrecy across save and restore', () => {
               perform: async (_ref, action) => {
                 if (action.kind === 'fill') echo = action.value;
               },
+              navigate: async () => undefined,
               storage: {
                 get: async (): Promise<EngineStorageData> => ({ data: new Blob([echo]) }),
                 set: async (storage) => {
@@ -76,7 +79,7 @@ describe('session secrecy across save and restore', () => {
         const outcome = await runExisting(project, {
           appUrl: 'http://127.0.0.1:4599',
           config: {
-            targets: [{ name: 'fake', engine }],
+            targets: [{ name: 'fake', engine, app: { url: 'http://127.0.0.1:4599' } }],
             cache: 'off',
             secrets: { token: source === 'static' ? SENTINEL : () => SENTINEL },
             agents: {

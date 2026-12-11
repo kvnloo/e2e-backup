@@ -13,7 +13,6 @@ const recorded = (label: string, into: string[]): EngineStepFactory =>
   <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (call: EngineCall, ...args: Args) => Promise<Result>) =>
     async (...args: Args): Promise<Result> => {
       into.push(`${label} ${options.name}`);
-      options.check?.(...args);
       return await run(operation(), ...args);
     };
 

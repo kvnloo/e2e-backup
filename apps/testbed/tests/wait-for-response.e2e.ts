@@ -26,7 +26,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
     await screen.navigate(EMPTY_PAGE);
     const [response] = await Promise.all([
       context.waitForResponse(`${PREFIX}/digits/2.png`),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -53,7 +53,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
     await screen.navigate(EMPTY_PAGE);
     const [response] = await Promise.all([
       context.waitForResponse(`${PREFIX}/digits/2.png`, { timeout: 0 }),
-      context.evaluate(`() => setTimeout(() => {
+      screen.evaluate(`() => setTimeout(() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -66,7 +66,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
     await screen.navigate(EMPTY_PAGE);
     const [response] = await Promise.all([
       context.waitForResponse((candidate) => candidate.url === `${PREFIX}/digits/2.png`),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/digits/1.png');
         void fetch('/digits/2.png');
         void fetch('/digits/3.png');
@@ -86,7 +86,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
         const text = await candidate.text();
         return text.includes('bar');
       }),
-      context.evaluate(`() => {
+      screen.evaluate(`() => {
         void fetch('/simple.json').then(r => r.json());
         void fetch('/file-to-upload.txt').then(r => r.text());
       }`),
@@ -103,7 +103,7 @@ test.describe('page wait for response', { platforms: ['web'], tags: ['playwright
         ++counter;
         return candidate.url === `${PREFIX}/digits/1.png`;
       }),
-      context.evaluate(`async () => {
+      screen.evaluate(`async () => {
         await fetch('/digits/1.png');
         await fetch('/digits/2.png');
         await fetch('/digits/3.png');

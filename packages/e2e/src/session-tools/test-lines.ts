@@ -221,18 +221,14 @@ export class SessionTestLines {
     });
   }
 
-  /** Records the session's opening of the app at `url`, the path or the app's base URL it navigated to, as a `screen.navigate` line. */
-  opened(url: string): void {
-    this.entries.push({ tool: 'open_session', line: navigationLine(url, this.options.appBase) });
+  /** Records the session's opening of `path`, as a `screen.navigate` line. */
+  opened(path: string): void {
+    this.entries.push({ tool: 'open_session', line: navigationLine(path, this.options.appBase) });
   }
 
-  /**
-   * Records the session's launch of a pinned app. An engine that launches it
-   * before a test's first screen call (`autoLaunches`) takes no line; on any
-   * other, a test launches it as the session did, with a restart.
-   */
-  launchedPinned(autoLaunches: boolean): void {
-    if (!autoLaunches) this.entries.push({ tool: 'open_session', line: 'await context.restart();' });
+  /** Records the session's opening of the app, at its URL or its pinned app, as a test opens it. */
+  launched(): void {
+    this.entries.push({ tool: 'open_session', line: 'await app.open();' });
   }
 
   /** Records the lines `run_code` ran and passed, as its recorder wrote them. */

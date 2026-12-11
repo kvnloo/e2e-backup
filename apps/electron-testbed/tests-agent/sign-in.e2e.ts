@@ -1,7 +1,8 @@
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 
-test('the agent signs in on the Team plan', async ({ agent, screen }) => {
+test('the agent signs in on the Team plan', async ({ agent, screen, context }) => {
+  await context.app.open();
   await agent.act('sign in with the given credentials on the Team plan, with "Remember me" checked', {
     params: { username: 'ada', password: credentials.user('ada').password },
   });
@@ -10,6 +11,7 @@ test('the agent signs in on the Team plan', async ({ agent, screen }) => {
 });
 
 test('the agent turns on dark mode in the settings window', async ({ agent, context }) => {
+  await context.app.open();
   await agent.act('open the settings window and turn dark mode on');
   const [settings] = await context.screens({ title: 'Settings' });
   await expect(settings!.getByTestId('theme')).toHaveText('Theme: dark');

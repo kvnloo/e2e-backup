@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { cleanup, deviceOn, harness, openHandle, operation, testCall, IOS_TARGET, OWNER, HOST_TAG } from '../helpers/harness.ts';
+import { cleanup, deviceOn, harness, openHandle, operation, stepFactory, testCall, UNREAD_SCREEN, IOS_TARGET, OWNER, HOST_TAG } from '../helpers/harness.ts';
 import { surfaceOf } from '../../src/handle.ts';
 import { observed, screenRootOf } from '../helpers/engine.ts';
 
@@ -43,47 +43,62 @@ describe('lifecycle', () => {
     expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`, 'e2e-second']);
   });
 
-  it('auto-launches the pinned app once per handle, and never after the handle launched or closed it', async () => {
+  it('app.open() starts the pinned app fresh once, brings it forward after, relaunches on restart, and starts fresh again after close()', async () => {
     const h = harness();
     await h.start();
-    const first = await h.open();
-    await first.autoLaunch!(operation());
-    await first.autoLaunch!(operation());
-    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(1);
+    const handle = await h.open();
+    const extension = handle.extend!(stepFactory(), UNREAD_SCREEN);
+    const opens = () => h.fake.methods().filter((m) => m === 'apps.open').length;
+    await extension.appOpen!();
     expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios', relaunch: true });
-    await first.dispose(cleanup());
+    await extension.appOpen!();
+    expect(opens()).toBe(2);
+    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios' });
+    // A running app takes no new launch options without restart.
+    await expect(extension.appOpen!({ launchArguments: ['-flag'] })).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+      message: expect.stringContaining('the app is already running; pass { restart: true } or call app.close() first'),
+    });
+    expect(opens()).toBe(2);
+    await extension.appOpen!({ restart: true, launchArguments: ['-flag'] });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios', relaunch: true, launchArgs: ['-flag'] });
+    await handle.closeApp!(operation());
+    expect(h.fake.methods()).toContain('apps.close');
+    await extension.appOpen!({ launchArguments: ['-flag'] });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios', relaunch: true, launchArgs: ['-flag'] });
+    // Another app opens with context.openApp; app.open() takes no app.
+    await extension.context!.openApp('com.apple.Preferences');
+    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'com.apple.Preferences', platform: 'ios' });
+    await expect(extension.appOpen!({ app: 'com.apple.Preferences' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(extension.appOpen!({ restart: 'yes' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await handle.dispose(cleanup());
 
-    // A handle that launched the app itself, or closed it, is left as it is.
-    const second = await h.open();
-    await second.restart!(operation());
-    await second.autoLaunch!(operation());
-    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
-    await second.dispose(cleanup());
-    const third = await h.open();
-    await h.surface.closeApp(operation().signal);
-    await third.autoLaunch!(operation());
-    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
-    await third.dispose(cleanup());
-    // Nor after it removed the app: what shows next is the home screen.
-    h.fake.respond('apps.uninstall', (args) => ({ app: (args as { app: string }).app, wasInstalled: true }));
-    const fourth = await h.open();
-    await h.surface.uninstallApp(undefined, operation().signal);
-    await fourth.autoLaunch!(operation());
-    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
-    await fourth.dispose(cleanup());
-    // Removing another app leaves the pinned one to launch.
-    const fifth = await h.open();
-    await h.surface.uninstallApp('dev.other', operation().signal);
-    await fifth.autoLaunch!(operation());
-    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(3);
-    await fifth.dispose(cleanup());
-
-    // Nothing pinned, nothing to launch.
+    // Nothing pinned: nothing to launch.
     const unpinned = harness({}, false);
     await unpinned.start();
-    const handle = await unpinned.open();
-    await handle.autoLaunch!(operation());
+    const bare = await unpinned.open();
+    await expect(bare.extend!(stepFactory(), UNREAD_SCREEN).appOpen!()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(unpinned.fake.methods()).not.toContain('apps.open');
+  });
+
+  it('screen.navigate() starts the pinned app fresh before its first link, then delivers links to it as it runs', async () => {
+    const h = harness();
+    await h.start();
+    const handle = await h.open();
+    const extension = handle.extend!(stepFactory(), UNREAD_SCREEN);
+    const members = extension.screen!(UNREAD_SCREEN, { id: 'first', title: '', first: true, focused: true }, stepFactory()) as { navigate(url: string, options?: object): Promise<void> };
+    const navigate = (url: string, options?: object) => members.navigate(url, options);
+    await navigate('myapp://orders/42');
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
+    expect(h.fake.calls.find((call) => call.method === 'apps.open')?.args).toEqual({ app: 'Settings', platform: 'ios', relaunch: true });
+    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios', url: 'myapp://orders/42' });
+    await navigate('https://example.com/verify');
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(3);
+    for (const refused of ['file:///etc/passwd', 'intent://scan#Intent;end', 'content://contacts/people/1', 'javascript:alert(1)']) {
+      await expect(navigate(refused)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    }
+    await expect(navigate('/orders/42')).rejects.toMatchObject({ code: 'APP_URL_REQUIRED' });
+    await expect(navigate('myapp://x', { bogus: true })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
   it('never lets a stale handle disposed again close the handle that replaced it on the worker\'s device', async () => {
@@ -388,7 +403,7 @@ describe('lifecycle', () => {
       expect(() => validate!({ bundleId: link }, {})).toThrowError(
         expect.objectContaining({
           code: 'INVALID_CONFIG',
-          message: expect.stringContaining('context.openLink'),
+          message: expect.stringContaining('screen.navigate'),
         }),
       );
     }
@@ -467,7 +482,7 @@ describe('lifecycle', () => {
     expect(h.surface.pinnedApp).toBeUndefined();
     await expect(h.handle.restart!(operation())).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
-      message: expect.stringContaining('context.installApp()'),
+      message: expect.stringContaining('app.install()'),
     });
     expect(h.fake.methods()).not.toContain('apps.open');
   });
@@ -536,7 +551,7 @@ describe('lifecycle', () => {
     expect(unnamed.surface.pinnedApp).toBeUndefined();
     await expect(unnamed.handle.restart!(operation())).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
-      message: expect.stringContaining('context.installApp()'),
+      message: expect.stringContaining('app.install()'),
     });
     expect(unnamed.fake.methods()).not.toContain('apps.open');
 

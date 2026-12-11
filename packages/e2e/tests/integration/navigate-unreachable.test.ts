@@ -69,7 +69,29 @@ test('navigates', async ({ screen }) => {
       expect(failure?.message).not.toContain(token);
       expect(failure?.message).toContain('nothing answered at');
     } finally {
-      await context.dispose();
+      await context.close();
+    }
+  }, 60_000);
+
+  it('fails app.open() at the app URL with the APP_UNREACHABLE, recorded on its step with a secret in the URL redacted', async () => {
+    const url = await stoppedUrl();
+    const token = 'sekret-token-5120';
+    const file = `import { test } from 'e2e';
+
+test('opens the app', async ({ app }) => {
+  await app.open();
+});
+`;
+    const { outcome, project } = await runProject({ 'tests/a.e2e.ts': file }, { config: { secrets: { token }, targets: [{ name: 'web', engine: web(), app: { url: `${url}/${token}` } }] } });
+    try {
+      const attempt = resultByTitle(outcome, 'opens the app').attempts[0]!;
+      expect(attempt.error).toMatchObject({ code: 'APP_UNREACHABLE' });
+      expect(attempt.error?.message).not.toContain(token);
+      const step = attempt.steps.find((each) => each.api === 'app.open');
+      expect(step?.error).toMatchObject({ code: 'APP_UNREACHABLE' });
+      expect(step?.error?.message).not.toContain(token);
+    } finally {
+      project.cleanup();
     }
   }, 60_000);
 });

@@ -27,7 +27,8 @@ import { createScreen, type ScreenContext } from '@e2e-dev/core/lib/locator/scre
 import { contextMembers } from './engine-context.ts';
 import { ownScreen } from '@e2e-dev/core/lib/run/context';
 import { engineStepFactory } from '@e2e-dev/core/lib/run/engine-steps';
-import { appLifecycle, createScreenContext, engineScreenExtender, pinnedScreenContext, type LifecycleEnvironment } from '@e2e-dev/core/lib/run/fixtures';
+import { appLifecycle, type LifecycleEnvironment } from '@e2e-dev/core/lib/run/app';
+import { createScreenContext, engineScreenExtender, pinnedScreenContext } from '@e2e-dev/core/lib/run/fixtures';
 import { lazily } from '@e2e-dev/core/lib/run/screen-lifecycle';
 import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
 import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
@@ -52,7 +53,7 @@ type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'sessi
     /** The session's context, as a test body's: `platform`, `metadata`, `app`, `screen`, and what the engine adds (`EngineSessionHandle.extend`). */
     readonly context?: object;
   };
-  /** What the screen's `navigate`, `back`, and recording are built over, as a test's are. */
+  /** What the screen's screenshots and recording are built over, as a test's are. */
   readonly fixtureBase: LifecycleEnvironment;
 };
 
@@ -109,16 +110,16 @@ function contextLine(session: RunCodeSession): string {
     // Members that cannot be built now fail where the code first calls one, with their own error.
   }
   const windows = ['screens', 'waitForScreen', 'newScreen'].filter((name) => context !== undefined && name in context).map((name) => `${name}()`);
-  const core = ['platform', 'metadata', 'baseUrl', 'screen', 'storage', 'restart()', ...windows].join(', ');
+  const core = ['platform', 'metadata', 'app', 'screen', 'storage', ...windows].join(', ');
   return `context: a test body's context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`;
 }
 
 const RUN_CODE_API: readonly string[] = [
   'These are the objects an e2e test body gets; there is no page.',
-  "screen: getByRole(role, name?), getByLabel(text), getByText(text), getByPlaceholder(text), getByTestId(id), getByDisplayValue(value), each returning a locator; scrollUntilVisible(locator), scrollTo('bottom'), swipe({ direction: 'down' }), tapAt({ x, y }), tree(), keyboard.type(text), keyboard.press(key), navigate(url), back(), screenshot(label?).",
+  "screen: getByRole(role, name?), getByLabel(text), getByText(text), getByPlaceholder(text), getByTestId(id), getByDisplayValue(value), each returning a locator; scrollUntilVisible(locator), scrollTo('bottom'), swipe({ direction: 'down' }), tapAt({ x, y }), tree(), keyboard.type(text), keyboard.press(key), screenshot(label?); on a browser or a device navigate(url) and back(), on a browser url() and waitForURL(url) too.",
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
-  'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(context): the matchers its engine attaches, such as toHaveURL and toHaveTitle on a browser. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
-  'context: restart(), storage.clear(), baseUrl.',
+  'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(screen): the matchers its engine attaches, such as toHaveURL and toHaveTitle on a browser. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
+  'app: open(), open({ restart: true }), close(). context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().',
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
   "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
@@ -331,9 +332,9 @@ function memberAliases(scope: Readonly<Record<string, unknown>>, attempt: RunCod
  * run their steps in this call's budget.
  */
 function codeScreen(pinned: ScreenContext, attempt: Pick<RunCodeAttempt, 'session' | 'budget' | 'agentRuntime' | 'fixtureBase'>): Screen {
-  const stepOf = (engine: ScreenContext['engine']) => engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget, config: attempt.fixtureBase.config }, engine);
+  const stepOf = (engine: ScreenContext['engine'], scope?: 'context' | 'screen') => engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget, config: attempt.fixtureBase.config, target: attempt.fixtureBase.target }, engine, scope);
   const extension = lazily(() => attempt.session.extend(stepOf(pinned.engine), createScreen(pinned)));
-  const extender = engineScreenExtender(extension, stepOf, attempt.fixtureBase.target);
+  const extender = engineScreenExtender(extension, (engine) => stepOf(engine, 'screen'), attempt.fixtureBase.target);
   return ownScreen(pinned, extender, (engine) => appLifecycle(attempt.fixtureBase, engine)).screen;
 }
 

@@ -260,7 +260,6 @@ export class WorkerEngine {
         else this.options.onEvent?.(event);
       },
       redact: (text) => sessionLedger(session, this.config.allSecrets).redact(text),
-      launchTimeoutMs: this.config.launchTimeout,
     });
     const launch = <T>(label: string, run: (launchSignal: AbortSignal) => Promise<T>) =>
       this.lifecycle(label, this.config.launchTimeout, 'LAUNCH_TIMEOUT', signal, run);

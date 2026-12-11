@@ -13,6 +13,7 @@ async function lifecycleBudget(lifecycleTimeout: number | undefined, deadlineMs:
     actionTimeout: 30_000,
     assertionTimeout: 5_000,
     operation: (timeoutMs: number | undefined): EngineCall => ({ signal, timeoutMs: timeoutMs ?? 30_000, origin: 'test' }),
+    session: { app: { opening: () => () => undefined, requireOpen: () => undefined } },
   } as unknown as LocatorEngine;
   const environment = {
     steps: { run: (_kind: string, _name: string, _label: string, body: () => Promise<unknown>) => body() },

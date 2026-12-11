@@ -34,6 +34,7 @@ describe('standalone session deadline', { timeout: 30_000 }, () => {
     const fake = createFakeEngine({ perform: () => new Promise<never>(() => undefined) });
     const opened = await openOn(fake.engine);
     const attempt = await opened.openAttempt({ signal: new AbortController().signal, timeoutMs: 100 });
+    await attempt.fixtures.app.open();
     const started = Date.now();
     await expect(attempt.fixtures.screen.getByRole('button', 'Submit').click()).rejects.toMatchObject({ code: 'TEST_TIMEOUT' });
     expect(Date.now() - started).toBeLessThan(5_000);

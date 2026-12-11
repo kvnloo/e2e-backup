@@ -1,4 +1,5 @@
-import { test, expect } from 'e2e';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
 
 test('hover reveals the card menu action', async ({ screen }) => {
   await screen.navigate('/board');

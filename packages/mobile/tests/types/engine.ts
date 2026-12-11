@@ -99,8 +99,8 @@ test('a mobile context drives its device through its own members', async ({ cont
   const second = await context.create({ name: 'second' });
   void (second satisfies MobileContextMembers);
   void (second.platform satisfies 'ios' | 'android');
-  await second.installApp();
-  await second.dispose();
+  await second.app.install();
+  await second.close();
 });
 
 // Inferred from a config, `context` stays a test fixture: the device outlives a test, the context does not.
@@ -112,3 +112,28 @@ configTest.beforeAll(async ({ platform }) => { void platform; });
 configTest.beforeAll(async ({ device: workerDevice }) => { await workerDevice.lock(); });
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 configTest.beforeAll(async ({ context }) => { void context.name; });
+
+// The app's lifecycle and builds are `app`'s, links and history are the screen's; the device keeps the old names as deprecated.
+configTest('opens, links, and closes', async ({ app, context, screen }) => {
+  await app.open();
+  await app.open({ restart: true, launchArguments: ['-flag'], permissions: { camera: 'grant' }, timeout: 60_000 });
+  await context.app.install('./build/App.app', { reinstall: true });
+  void ((await app.isInstalled('dev.example')) satisfies boolean);
+  void ((await app.uninstall()) satisfies boolean);
+  await context.openApp('com.apple.Preferences');
+  await screen.navigate('myapp://orders/42', { app: 'dev.example', timeout: 10_000 });
+  await screen.back({ timeout: 5_000 });
+  await app.close();
+  // @ts-expect-error app.open() opens the pinned app alone: another one opens with context.openApp()
+  void app.open({ app: 'Settings' });
+  // @ts-expect-error context.deliverLink() is screen.navigate() now
+  void context.deliverLink('myapp://orders/42');
+  // @ts-expect-error context.closeApp() is app.close() now
+  void context.closeApp();
+  // @ts-expect-error context.installApp() is app.install() now
+  void context.installApp();
+  // @ts-expect-error context.back() is screen.back() now
+  void context.back();
+  // @ts-expect-error the context stays open across app closes: there is no context.restart()
+  void context.restart();
+});

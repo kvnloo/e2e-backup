@@ -13,7 +13,8 @@ and model-call budget.
 ```ts title="tests/team.e2e.ts"
 import { test } from 'e2e';
 
-test('invite a teammate', async ({ agent }) => {
+test('invite a teammate', async ({ app, agent }) => {
+  await app.open();
   await agent.act('invite {email} as an editor', { params: { email: 'ada@example.test' } });
   await agent.waitFor('the members list shows ada@example.test');
   await agent.assert('ada@example.test is listed as an editor');

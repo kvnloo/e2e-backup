@@ -11,7 +11,7 @@ const PROJECTS = path.join(import.meta.dirname, '..', 'tmp-projects');
 describe('storage Blob facts', { timeout: 60_000 }, () => {
   let launched: CoreContext[] = [];
   afterEach(async () => {
-    for (const opened of launched) await opened.dispose().catch(() => undefined);
+    for (const opened of launched) await opened.close().catch(() => undefined);
     launched = [];
   });
   async function host(engine: Parameters<typeof launch>[0], options: Parameters<typeof launch>[1] = {}): Promise<CoreContext> {
