@@ -892,6 +892,12 @@ locators and `expect()` wait through cold starts, while immediate reads like
 app that crashed before rendering. Prefer positive `expect(...).toBeVisible()`
 checks after launch.
 
+**A verification code lands in its first box only.** A row of
+one-character fields that moves focus as each character lands needs the
+value typed at the focus, not filled into the field the step named. Set
+[`fillMode: 'focused'`](/reference/mobile#fillmode) on the target,
+available from `@e2e-dev/mobile` 0.14.0.
+
 **Device timeouts.** If a simulator boot, launch, or action times out, e2e
 fails the step instead of retrying an action that might have already landed
 on the device. For long gestures like `longPress`, raise `actionTimeout` or

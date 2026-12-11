@@ -88,6 +88,7 @@ The app under test is the target's `app`, not an engine option; see
 | [`snapshot`](#snapshot) | `'full' \| 'interactive'` | `'full'` |
 | [`settle`](#settle) | `number \| false` | `150` |
 | [`transition`](#transition) | `number` | `500` |
+| [`fillMode`](#fillmode) | `'targeted' \| 'focused'` | `'targeted'` |
 | [`videoTouches`](#videotouches) | `boolean` | `false` |
 
 Every optional value also accepts `undefined`, so values read straight from
@@ -98,7 +99,7 @@ Every optional value also accepts `undefined`, so values read straight from
 | `INVALID_CONFIG` | An empty `device` list, a blank `device` name, or a blank or non-string list entry. |
 | `INVALID_CONFIG` | A `device` value that is neither a string, a list, nor a valid provider: a provider without a non-empty `name`, without `acquire()` or `release()`, or with a `record` that is not a function. |
 | `INVALID_CONFIG` | `platform` is missing or not `'ios'` or `'android'`; the match is case-sensitive. |
-| `INVALID_CONFIG` | A provided `snapshot` value is not `'full'` or `'interactive'`, or a provided `videoTouches` value is not a boolean. |
+| `INVALID_CONFIG` | A provided `snapshot` value is not `'full'` or `'interactive'`, a provided `fillMode` value is not `'targeted'` or `'focused'`, or a provided `videoTouches` value is not a boolean. |
 | `INVALID_CONFIG` | An option `mobile()` does not take, such as `mobile({ app })` and the other old app options. The message names the nearest known option for a likely typo, or lists every option. |
 | `INVALID_CONFIG` | `settle` or `transition` is not a non-negative integer of milliseconds (`settle` may also be `false`). |
 
@@ -241,6 +242,49 @@ a fresh observation. Non-input targets return `UNSUPPORTED_CAPABILITY`. An
 iOS `other`, the type of an element the platform did not classify, is typed
 into when it holds a value or only text, as a custom-drawn field (Compose
 Multiplatform, Flutter) can.
+
+#### `fillMode`
+
+Available from `@e2e-dev/mobile` 0.14.0.
+
+```ts
+readonly fillMode?: 'targeted' | 'focused' | undefined;
+```
+
+```ts
+mobile({ platform: 'ios', fillMode: 'focused' }); // default: 'targeted'
+```
+
+How `fill` replaces a field's value. `'targeted'` hands the value to
+agent-device's fill, which targets the field for the whole value.
+`'focused'` clears the field the same way, presses it unless it then holds
+focus, and types the whole value at the focus in one command, with an 80 ms
+pause between characters.
+
+Use `'focused'` for a row of one-character fields that moves focus to the
+next as each character lands, such as a verification code: under
+`'targeted'` every character goes back to the field the fill targeted.
+
+- It applies to every `fill` of the target, a test's and the agent's. A
+  `Secret` is still filled into its field by ref, since typed at the focus it
+  could reach a field the fill did not name. `clear` and a `fill` of `''` are
+  the same in both modes.
+- Some fills are refused before the clear, leaving the field as it was:
+  - `NOT_ACTIONABLE` when the step's timeout cannot cover the typing, 80 ms
+    for each character after the first.
+  - `UNSUPPORTED_CAPABILITY` for a value whose first word reads as a node
+    ref, such as `@e12`, which agent-device's `type` refuses.
+  - `UNSUPPORTED_CAPABILITY` on a device leased from Revyl, which types only
+    at a screen point.
+- The field is read again after the clear, with the checks a fill makes
+  before it types, so a field that changed is `NODE_STALE`. Once the clear
+  has landed, a cancelled or timed-out step can leave the field empty or
+  half typed; out of time, it fails with `ACTION_MAY_HAVE_COMMITTED`, which
+  the runner never repeats.
+- The agent's [`settle`](#settle) wait follows the clear, not the typing:
+  agent-device's `type` has no settle, as with `context.keyboard.type`.
+- On a hosted device the provider's backend types the text, and may not
+  pause between characters.
 
 #### `videoTouches`
 

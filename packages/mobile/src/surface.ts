@@ -406,11 +406,41 @@ const MOBILE_OPTION_KEYS: readonly string[] = Object.keys({
   snapshot: true,
   settle: true,
   transition: true,
+  fillMode: true,
   videoTouches: true,
 } satisfies Record<keyof MobileOptions, true>);
 
 /** Every `snapshot` value, kept equal to `MobileOptions['snapshot']` by the compiler. */
 const SNAPSHOT_MODES: readonly string[] = Object.keys({ full: true, interactive: true } satisfies Record<NonNullable<MobileOptions['snapshot']>, true>);
+
+/** Every `fillMode` value, kept equal to `MobileOptions['fillMode']` by the compiler. */
+const FILL_MODES: readonly string[] = Object.keys({ targeted: true, focused: true } satisfies Record<NonNullable<MobileOptions['fillMode']>, true>);
+
+/** How `fill` replaces a field's value, from the `fillMode` option. */
+type FillMode = NonNullable<MobileOptions['fillMode']>;
+
+/**
+ * The pause between characters a `focused` fill types, in milliseconds: a
+ * field that moves focus to the next one on input needs the app to handle
+ * each character before the next arrives, or the next lands in the field
+ * focus is leaving.
+ */
+const KEYBOARD_FILL_DELAY_MS = 80;
+
+/**
+ * Device providers whose backend types text only at a screen point, never at
+ * the focus, so a `focused` fill is refused there before the field is cleared.
+ */
+const POINT_TEXT_PROVIDERS: ReadonlySet<string> = new Set(['revyl']);
+
+/**
+ * The node ref a value starts with, which agent-device's `type` refuses as a
+ * target (its first word, `@e` and a digit), else undefined.
+ */
+function leadingRef(value: string): string | undefined {
+  const word = value.trim().split(/\s+/, 1)[0];
+  return word !== undefined && /^@e\d/i.test(word) ? word : undefined;
+}
 
 /** Resolves the `transition` option: the default budget or a custom one. */
 function transitionMs(transition: MobileOptions['transition']): number {
@@ -453,6 +483,14 @@ function interactiveSnapshots(snapshot: MobileOptions['snapshot']): boolean {
   return snapshot === 'interactive';
 }
 
+/** Resolves the `fillMode` option; anything but `'targeted'` or `'focused'` is refused. */
+function fillModeOf(fillMode: MobileOptions['fillMode']): FillMode {
+  if (fillMode !== undefined && !FILL_MODES.includes(fillMode)) {
+    throw new ConfigurationError('INVALID_CONFIG', `mobile: \`fillMode\` must be ${FILL_MODES.map((mode) => `'${mode}'`).join(' or ')}, got ${JSON.stringify(fillMode)}`);
+  }
+  return fillMode ?? 'targeted';
+}
+
 /**
  * Resolves the `videoTouches` option to whether recordings hide the touch
  * overlay, which they do unless it is `true`. Anything but a boolean is
@@ -491,6 +529,8 @@ export interface SurfaceSettings {
   readonly interactiveSnapshots: boolean;
   /** Whether recordings hide the touch overlay, from the `videoTouches` option. */
   readonly hideTouches: boolean;
+  /** How `fill` replaces a field's value, from the `fillMode` option. */
+  readonly fillMode: FillMode;
 }
 
 /** Checks `mobile()`'s options and resolves the settings its surfaces share; `INVALID_CONFIG` for a bad one. */
@@ -501,6 +541,7 @@ export function surfaceSettings(options: MobileOptions): SurfaceSettings {
     transitionMs: transitionMs(options.transition),
     interactiveSnapshots: interactiveSnapshots(options.snapshot),
     hideTouches: hideTouches(options.videoTouches),
+    fillMode: fillModeOf(options.fillMode),
   };
 }
 
@@ -573,6 +614,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private readonly interactiveSnapshots: boolean;
   /** Whether recordings hide the touch overlay, from the `videoTouches` option. */
   private readonly hideTouches: boolean;
+  /** How `fill` replaces a field's value, from the `fillMode` option. */
+  private readonly fillMode: FillMode;
   /**
    * The screen's logical size as last learned from a snapshot with geometry
    * or from the device itself, so a snapshot without geometry (an empty
@@ -594,6 +637,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.transitionMs = settings.transitionMs;
     this.interactiveSnapshots = settings.interactiveSnapshots;
     this.hideTouches = settings.hideTouches;
+    this.fillMode = settings.fillMode;
   }
 
   /** Whether the target pins an app for `app.open()`, `app.restart()`, and `app.clearState()` to launch. */
@@ -1775,6 +1819,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         case 'hover':
           return input.send(() => client.interactions.hover(this.actionTarget(target)));
         case 'fill':
+          // A Secret keeps the targeted fill: typed at the focus, it could
+          // leave the field the step authorized, and split across fields no
+          // longer match the whole value the ledger redacts.
+          if (this.fillMode === 'focused' && action.value !== '' && !action.sensitive) {
+            return this.fillAtFocus(client, target, action.value, settle, operation, input, before);
+          }
           // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- agent-device fill, not Array#fill
           return input.send(() => client.interactions.fill({ ...this.actionTarget(target), text: action.value, ...settle }));
         case 'clear':
@@ -1837,6 +1887,64 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       throw staleOr(cause, label, this.where);
     }
     this.markAction(before);
+  }
+
+  /**
+   * A `focused` fill: clears the field by its ref, makes sure it holds focus,
+   * then types the whole value at the focus in one command, a pause between
+   * characters, so a field that hands focus on as a character lands is
+   * followed rather than targeted again. Everything that would refuse the
+   * typing is checked before the clear, so a refusal leaves the field as it
+   * was. Once the clear has landed the action counts, even if the typing fails.
+   */
+  private async fillAtFocus(
+    client: AgentDeviceClient,
+    target: NodeBinding,
+    value: string,
+    settle: SettleOptions,
+    operation: EngineCall,
+    input: InputBudget,
+    before: ProjectedScreen | undefined,
+  ): Promise<unknown> {
+    const provider = this.device?.client?.leaseProvider;
+    if (provider !== undefined && POINT_TEXT_PROVIDERS.has(provider)) {
+      throw unsupported(`agent-device types only at a screen point on a device leased from ${provider}, so fillMode 'focused' cannot type at the focus; use fillMode 'targeted' on this target`);
+    }
+    const ref = leadingRef(value);
+    if (ref !== undefined) {
+      throw unsupported(`agent-device cannot type a value that starts with a node ref like "${ref}" at the focus; fill it with fillMode 'targeted'`);
+    }
+    const characters = Array.from(value).length;
+    const typingMs = (characters - 1) * KEYBOARD_FILL_DELAY_MS;
+    const requireTypingTime = (): void => {
+      const remaining = input.remainingMs();
+      if (typingMs >= remaining) {
+        throw notActionable(`fill types ${characters} characters ${KEYBOARD_FILL_DELAY_MS} ms apart, at least ${typingMs} ms, but only ${Math.max(0, Math.floor(remaining))} ms of its timeout are left; raise the timeout`);
+      }
+    };
+    const cancelled = (): void => {
+      if (operation.signal.aborted) throw new EngineError('CANCELLED', 'fill cancelled', { retryable: false });
+    };
+    requireTypingTime();
+    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- agent-device fill, not Array#fill
+    await input.send((signal) => client.interactions.fill({ ...this.actionTarget(target), text: '', ...settle, signal }));
+    try {
+      cancelled();
+      // The value goes wherever focus is, so the field is read again, with the
+      // checks a fill makes before it types, and pressed unless it holds focus.
+      const cleared = await this.relocated(target, operation, input, true);
+      if (!cleared.takesText) throw unsupported(`agent-device can only fill editable fields; node ${cleared.id} is ${cleared.node.role ?? 'unknown'}`);
+      if (cleared.node.states?.focused !== true) {
+        cancelled();
+        await input.press(client, { ...this.actionTarget(cleared), ...settle });
+      }
+      cancelled();
+      requireTypingTime();
+      return await input.send((signal) => client.interactions.type({ text: value, delayMs: KEYBOARD_FILL_DELAY_MS, signal }));
+    } catch (cause) {
+      this.markAction(before);
+      throw cause;
+    }
   }
 
   /**

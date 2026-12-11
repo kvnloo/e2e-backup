@@ -399,6 +399,30 @@ describe('device provider', () => {
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual(sent);
   });
 
+  it("refuses fillMode 'focused' on a device Revyl leases before the field is cleared", async () => {
+    const cloud: DeviceProvider = {
+      name: 'cloud',
+      async acquire() {
+        return { id: 'l-0', client: { leaseProvider: 'revyl', leaseBackend: 'android-instance' } };
+      },
+      async release() {},
+    };
+    const h = harness({ platform: 'android', device: cloud, fillMode: 'focused' });
+    const prepared = await h.prepare({ targetName: 'android' });
+    await h.start({ worker: workerData(prepared, 0) });
+    await h.open();
+    const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' };
+    const { root } = await h.handle.observe!({}, operation);
+    const field = root.children?.flatMap(function all(node): typeof root[] { return [node, ...(node.children ?? []).flatMap(all)]; }).find((node) => node.role === 'textbox');
+    expect(field).toBeDefined();
+    const before = h.fake.calls.length;
+    await expect(h.handle.perform!(field!.ref, { kind: 'fill', value: '483920', sensitive: false }, operation)).rejects.toMatchObject({
+      code: 'UNSUPPORTED_CAPABILITY',
+      message: expect.stringContaining('leased from revyl'),
+    });
+    expect(h.fake.calls.slice(before).filter((call) => call.method.startsWith('interactions.'))).toEqual([]);
+  });
+
   it('refuses a lease that names neither a daemon nor client configuration, or a client with reserved keys, and still releases it', async () => {
     for (const lease of [
       { id: 'bare' },

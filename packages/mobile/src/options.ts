@@ -128,6 +128,17 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    */
   readonly transition?: number | undefined;
   /**
+   * How `fill` replaces a field's value. `targeted` (default) hands the
+   * value to agent-device's fill, which targets the field for the whole
+   * value. `focused` clears the field the same way, which leaves it
+   * focused, then types the whole value through the keyboard in one
+   * command, a short pause between characters. Use it for a row of
+   * one-character fields that moves focus to the next as each character
+   * lands, such as a verification code, where `targeted` keeps writing
+   * into the first. `clear` is the same in both modes.
+   */
+  readonly fillMode?: 'targeted' | 'focused' | undefined;
+  /**
    * Whether a video the engine records through agent-device draws its touch
    * indicator where a test tapped. Default `false`, which records the plain
    * screen. `true` adds a pass that draws the indicator while the recording

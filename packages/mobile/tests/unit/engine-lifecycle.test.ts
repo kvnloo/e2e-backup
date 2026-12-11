@@ -339,6 +339,17 @@ describe('lifecycle', () => {
     expect(() => harness({ snapshot: 'Full' } as never)).toThrow('got "Full"');
   });
 
+  it("refuses a fillMode other than 'targeted' or 'focused', and keeps the valid ones", () => {
+    for (const [fillMode, shown] of [['Focused', '"Focused"'], ['keyboard', '"keyboard"'], [true, 'true'], [null, 'null']] as const) {
+      expect(() => harness({ fillMode } as never)).toThrowError(
+        expect.objectContaining({ code: 'INVALID_CONFIG', message: `mobile: \`fillMode\` must be 'targeted' or 'focused', got ${shown}` }),
+      );
+    }
+    for (const fillMode of ['targeted', 'focused', undefined] as const) {
+      expect(() => harness({ fillMode })).not.toThrow();
+    }
+  });
+
   it('rejects a link as the bundle id at config time, before prepare could open it on a device', () => {
     const { validate } = harness().engine;
     for (const link of ['file:///etc/passwd', 'https://example.com/verify?token=s3cret', 'myapp://orders/42']) {
