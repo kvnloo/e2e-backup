@@ -63,7 +63,7 @@ export interface PageLibrary {
    * For a point of the frame's own viewport, `hit` says whether the frame is
    * what a click there reaches here: shown, and not covered.
    */
-  frameBox(selector: string, x?: number, y?: number): FrameBox | null;
+  frameBox(selector: string, x?: number, y?: number, withVisible?: boolean): FrameBox | null;
   /**
    * The right and bottom border widths of the elements with these ids, for
    * each one whose right or bottom border differs from its left or top one.
@@ -98,6 +98,8 @@ export interface DrawnFrame {
 
 export interface FrameBox extends DrawnFrame {
   readonly hit: boolean;
+  /** With `withVisible`, the part of the frame element its ancestors and this document's viewport leave in view, in this document's viewport; null when none of it is, or when not asked for. */
+  readonly visible: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
 }
 
 export interface FarBorders {

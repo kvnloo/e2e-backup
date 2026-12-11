@@ -262,10 +262,15 @@ export function createPageLibrary(deps: PageLibraryDeps) {
       const active = activeUnder(document, closedRoots);
       return active !== null && (active.localName === 'iframe' || active.localName === 'frame') ? (active as HTMLIFrameElement).contentWindow : null;
     },
-    frameBox(selector: string, x?: number, y?: number): { readonly x: number; readonly y: number; readonly scaleX: number; readonly scaleY: number; readonly exact: boolean; readonly hit: boolean } | null {
+    frameBox(
+      selector: string,
+      x?: number,
+      y?: number,
+      withVisible?: boolean,
+    ): { readonly x: number; readonly y: number; readonly scaleX: number; readonly scaleY: number; readonly exact: boolean; readonly hit: boolean; readonly visible: ReturnType<NodeOps['visibleBox']> } | null {
       const frame = frameAt(selector);
       if (frame === null) return null;
-      const mapped = drawnFrame(frame);
+      const mapped = { ...drawnFrame(frame), visible: withVisible === true ? nodeOp(frame, 'visibleBox', []) : null };
       if (typeof x !== 'number' || typeof y !== 'number') return { ...mapped, hit: true };
       if (!frame.checkVisibility({ visibilityProperty: true })) return { ...mapped, hit: false };
       const atX = mapped.x + x * mapped.scaleX;

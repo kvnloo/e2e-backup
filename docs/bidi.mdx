@@ -83,9 +83,49 @@ needs chromedriver, geckodriver, or Playwright.
 | `viewport` | `{ width, height }` in CSS pixels | `1280` by `720` |
 | `testIdAttribute` | the attribute `getByTestId` reads | `'data-testid'` |
 | `settle` | ms to wait after an agent action, or `false` | `100` |
+| `touchscreen` | `boolean`, [emulate a touchscreen](#emulate-a-touchscreen) | `false` |
 
 `args` can't set the profile, the debugging endpoint, or headless mode: the
 engine owns those. Run with `--headed` to see the browser.
+
+### Emulate a touchscreen
+
+`bidi({ touchscreen: true })`, available from `@e2e-dev/bidi` 0.1.0, makes
+the page report a touchscreen, and touch operations send touch input. It
+works on Chromium only: on Firefox, the config fails to load with
+`UNSUPPORTED_CAPABILITY`.
+
+```ts
+bidi({ touchscreen: true }); // default: false
+```
+
+<Accordion title="Which operations use touch">
+  - `tap()`, `doubleTap()`, `tap({ count })`, `longPress()`, `check()`,
+    `uncheck()`, `dragTo()`, `swipe()`, `screen.tapAt()`,
+    `screen.doubleTapAt()`, and the tap that opens a file chooser send touch
+    input, and so do the agent's taps and swipes.
+  - `click()`, `dblclick()`, `click({ count })`, `click({ position })`,
+    `hover()`, `secondaryTap()`, and `screen.mouse` stay mouse input, so
+    one test can use both.
+  - Touch input waits until the element stops moving, its box the same in
+    two animation frames in a row, as an animated drawer or carousel
+    settles, and until the frames it is in stop moving too. For a checkbox
+    or radio with no box of its own, that is the label that draws it. Mouse
+    input waits for the element only, not for its frames.
+  - Every touch reports the keys the test holds with `screen.keyboard.down()`,
+    as a device does, and a tap's `modifiers` add to them. A tap presses only
+    the modifiers the test doesn't hold already, and releases only those.
+  - A touch `swipe()` scrolls as far as the same swipe does without
+    `touchscreen: true`, whether or not the page's touch listeners are
+    passive. A page that cancels the touch, with `preventDefault()` in a
+    `touchmove` listener, doesn't scroll, as on a device.
+  - A touch `dragTo()` sends touch events and doesn't trigger native HTML
+    drag-and-drop (`draggable="true"`). To test HTML drag-and-drop on BiDi,
+    run `dragTo()` on a target without `touchscreen: true`.
+  - A touch `dragTo()` fails with `ACTION_FAILED` when its target is off
+    screen or covered once the source is in view. A finger holding the
+    source can't scroll, so the target is never scrolled to.
+</Accordion>
 
 ## Write a test
 

@@ -91,6 +91,8 @@ export interface NodeOps {
   viewportIntersection(): { readonly intersects: boolean; readonly ratio: number };
   /** The element's first box with an area, in its document's viewport; null when it lays out none. */
   box(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
+  /** The part of the element's box its overflow-clipping ancestors and the viewport leave in view, in viewport CSS pixels; null when none of it is. */
+  visibleBox(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
   /**
    * The box a pointer action aims at: the element's `box`, else, for a
    * checkbox or radio with no box that a label of its own draws, the
@@ -120,8 +122,8 @@ export interface NodeOps {
   scrollBy(dx: number, dy: number): { readonly moved: boolean };
   /** Scrolls the element's container to an edge, as far as it goes; whether it is there now. */
   scrollToEdge(edge: 'top' | 'bottom' | 'left' | 'right'): { readonly atEdge: boolean };
-  /** Checks enabled/visible, scrolls into view, waits for a stable box, re-checks enabled, clips to the document viewport, and hit-tests in one call. */
-  probeActionable(enabled: boolean, center: boolean): Promise<ActionableProbe>;
+  /** Checks enabled/visible, scrolls into view (to the centre with `center`, not at all without `scroll`), waits for a stable box, re-checks enabled, clips to the document viewport, and hit-tests in one call. */
+  probeActionable(enabled: boolean, center: boolean, scroll?: boolean): Promise<ActionableProbe>;
   /** Runs `setValue`, else `selectContents` + `insertText`, in one call. */
   fillValue(value: string): FillOutcome;
   /** Reads checked state and native-radio refusal for `check`/`uncheck` in one call. */
@@ -775,6 +777,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     viewportIntersection() {
       return intersection(live());
     },
+    visibleBox() {
+      return inView(live()).shown;
+    },
     box() {
       const element = live();
       for (const rect of Array.from(element.getClientRects())) {
@@ -929,11 +934,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (active === active.ownerDocument.body || active === active.ownerDocument.documentElement) return false;
       return !(active instanceof HTMLSelectElement || active instanceof HTMLButtonElement || active instanceof HTMLAnchorElement || active instanceof SVGAElement);
     },
-    async probeActionable(enabled, center) {
+    async probeActionable(enabled, center, scroll = true) {
       const ready = ops.checkEnabled(enabled);
       if (!ready.ok) return { ok: false, reason: ready.reason };
-      if (center) ops.scrollIntoView();
-      else ops.scrollIntoViewIfNeeded(true);
+      if (scroll && center) ops.scrollIntoView();
+      else if (scroll) ops.scrollIntoViewIfNeeded(true);
       const { box, moving } = await ops.stableBox();
       if (box === null) return { ok: false, reason: 'it has no box on screen (hidden, or empty)' };
       if (moving) return { ok: false, reason: 'it is still moving' };

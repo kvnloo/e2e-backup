@@ -438,7 +438,8 @@ sort copies before comparing the complete observed and expected lists.
   `setInputFiles()`, and more. `fill` sends no key events; when the app
   reacts to keystrokes (autocomplete, masked input) use
   `pressSequentially`. Coordinates (`screen.tapAt`) are a last resort.
-- **Touch**: with `web({ touchscreen: true })` (Chromium only) or
+- **Touch**: with `web({ touchscreen: true })` or
+  `bidi({ touchscreen: true })` (Chromium only), or
   `electron({ touchscreen: true })`, `tap()`, `doubleTap()`, `longPress()`,
   `check()`, `uncheck()`, `dragTo()`, `swipe()`, and `screen.tapAt()` send
   touch input, while `click()`, `dblclick()`, `hover()`, `secondaryTap()`,
