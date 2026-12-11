@@ -43,7 +43,7 @@ export { validateJsonValue, type JsonValueRules } from '../internal/json-value.t
 export { describePattern, matchesText, toTextPattern } from '../internal/text.ts';
 export { resolveExpression, shownText, type ResolveExpressionOptions } from './resolve.ts';
 export type { TestContext, TestWindowContext, TextMatch } from '../types.ts';
-export { raceAbort } from './timing.ts';
+export { callAborted, CallBudget, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from './timing.ts';
 export { isProviderRecording, stopProviderRecording } from './recording.ts';
 export type {
   ProviderRecordContext,
@@ -579,8 +579,9 @@ export type EngineEvent =
   | {
       /**
        * A failure on a path no step awaited (a throwing route or dialog
-       * handler, an unhandled native dialog). The attempt fails with the
-       * first one, as a step would; an error already classified keeps its code.
+       * handler, an unhandled native dialog), reported as it happens. The
+       * next step that enters the handle fails with it, or the settle when
+       * none does; an error already classified keeps its code.
        */
       readonly type: 'error';
       readonly error: unknown;

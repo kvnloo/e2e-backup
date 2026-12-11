@@ -11,6 +11,7 @@
 
 import path from 'node:path';
 import {
+  callAborted,
   ConfigurationError,
   EngineError,
   isProviderRecording,
@@ -23,7 +24,6 @@ import {
   type ProviderRecording,
 } from '@e2e-dev/core/engine';
 import type { CdpTarget } from './browser-connection.ts';
-import { connectionAbort } from './operation-budget.ts';
 import { invalidState, message } from './support.ts';
 
 /**
@@ -539,7 +539,7 @@ export class WorkerLeases {
       try {
         recording = await record(leased, { runId: this.run.runId, targetName: this.run.targetName, attemptId, env: this.env, signal });
       } catch (cause) {
-        if (signal.aborted) throw connectionAbort(signal, `recording from "${provider.name}"`);
+        if (signal.aborted) throw callAborted(signal, `recording from "${provider.name}"`);
         throw new EngineError('ENGINE_FAILURE', `${label} could not start recording browser ${leased.id}: ${message(cause)}`, { retryable: false, cause });
       }
       if (!isProviderRecording(recording)) {
@@ -568,7 +568,7 @@ export class WorkerLeases {
         try {
           return await served.read(leased, file, { runId: this.run.runId, targetName: this.run.targetName, env: this.env, signal, suggestedFilename });
         } catch (cause) {
-          if (signal.aborted) throw connectionAbort(signal, `download from "${provider.name}"`);
+          if (signal.aborted) throw callAborted(signal, `download from "${provider.name}"`);
           throw new EngineError('ENGINE_FAILURE', `${label} could not read download ${file} from browser ${leased.id}: ${message(cause)}`, { retryable: false, cause });
         }
       },

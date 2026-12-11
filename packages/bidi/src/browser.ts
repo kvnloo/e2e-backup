@@ -16,6 +16,7 @@ import {
   TestError,
   toTextPattern,
   urlMatches,
+  waitDeadline,
   withTimeout,
   type EngineCall,
   type EngineStepFactory,
@@ -23,7 +24,7 @@ import {
   type Locator,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
-import { waitDeadline, type Budget } from './budget.ts';
+import type { Budget } from './budget.ts';
 import { cookieMatchesUrl, cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies } from './cookies.ts';
 import type { BrowserCookie } from './cookie-store.ts';
 import type { DialogHandler } from './dialogs.ts';
@@ -94,8 +95,6 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
       signal: call.signal,
       negated: what.negated,
       evaluate: async () => {
-        // A dialog nothing answered fails this step, as it fails any other: one that opens under the wait, too.
-        surface.failOnDialog();
         try {
           last = await read(deadline.remaining());
         } catch (cause) {
@@ -103,8 +102,6 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
           if (!(cause instanceof EngineError && cause.retryable)) throw cause;
           last = { matches: undefined, observed: last?.observed ?? 'nothing: the page was loading' };
         }
-        // One that opened while the read ran is this step's too. Outside the catch: it is no read to wait through.
-        surface.failOnDialog();
         return last.matches;
       },
       onTimeout: (cause) =>
@@ -195,7 +192,6 @@ export function createBrowser(surface: BidiSurface, step: EngineStepFactory, res
     { name: 'context.setViewport', viewport: (size) => ({ ...size, scale: 1 }) },
     async (call, size) => {
       if (!isSize(size)) throw new TestError('INVALID_ARGUMENT', 'context.setViewport takes { width, height }, whole CSS pixels above 0');
-      surface.failOnDialog();
       await surface.resize(size, call);
     },
   );

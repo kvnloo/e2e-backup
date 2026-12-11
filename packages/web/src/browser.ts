@@ -752,7 +752,7 @@ export interface WebBrowserParts {
 
 /** Builds what a web handle adds over a context: the members `context` and the deprecated `browser` share. */
 export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): WebBrowserParts {
-  const latch = surface.latch;
+  const { handlers } = surface;
   const routes: StoredRoute[] = [];
   /** One handle per tab, so the same tab is the same object for the context. */
   const tabHandles = new WeakMap<AttemptTab, BrowserTab>();
@@ -952,7 +952,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     const fetchMs = call.timeoutMs;
     // Playwright never surfaces a throwing route handler to the test, so a
     // contract violation (no decision, two decisions) or a failing handler
-    // is latched on the handle and fails the next step with its real cause.
+    // goes out as the handle's error event, which fails the next step with its real cause.
     const handleRoute = async (pwRoute: Route): Promise<void> => {
       let decided = false;
       const request = pwRoute.request();
@@ -1034,11 +1034,11 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
           throw new TestError('ACTION_FAILED', 'route handler returned without calling fulfill, continue, fallback, or abort');
         }
       } catch (cause) {
-        latch.latch(cause instanceof Error ? cause : new TestError('ACTION_FAILED', `route handler failed: ${causeMessage(cause)}`));
+        handlers.fail(cause instanceof Error ? cause : new TestError('ACTION_FAILED', `route handler failed: ${causeMessage(cause)}`));
         if (!decided) await abort().catch(() => undefined);
       }
     };
-    // Tracked so `flush` waits for a handler still running and reports what it latched.
+    // Tracked so `flush` waits for a handler still running.
     const pwHandler = (pwRoute: Route): Promise<void> => {
       // A route narrowed to another method steps aside for the routes
       // registered before it, exactly as if its URL predicate had not
@@ -1050,7 +1050,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
         return pwRoute.fallback().catch(() => undefined);
       }
       const work = handleRoute(pwRoute);
-      latch.track('route', work);
+      handlers.track('route', work);
       return work;
     };
     return surface.guard(call, 'route', async () => {

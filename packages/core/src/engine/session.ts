@@ -24,7 +24,7 @@ import {
 } from '../internal/errors.ts';
 import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
-import { MAX_TIMER_MS, pollDelay, sleep, withAbort } from '../internal/time.ts';
+import { pollDelay, sleep, withAbort } from '../internal/time.ts';
 import { pixelsProvenMasked } from '../run/secrecy.ts';
 import { screenPixels } from './screen-pixels.ts';
 import type {
@@ -39,6 +39,7 @@ import type {
   EngineScreenTarget,
   EngineSessionHandle,
   EngineSnapshot,
+  EngineStepFactory,
   EngineStorageData,
   EngineTypeOptions,
   EngineWorker,
@@ -56,7 +57,7 @@ import {
 } from './contract.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem } from './results.ts';
 import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell } from './session-routes.ts';
-import { raceAbort } from './timing.ts';
+import { engineCall, raceAbort } from './timing.ts';
 import {
   EngineError,
   type GrammarVerb,
@@ -171,33 +172,6 @@ function normalize(cause: unknown, label: string): never {
     retryable: false,
     cause,
   });
-}
-
-/** The `signal.reason` of an `EngineCall` whose budget ran out. */
-function callTimeoutReason(timeoutMs: number): EngineError {
-  return new EngineError('OPERATION_TIMEOUT', `the operation exceeded its ${String(Math.max(0, Math.round(timeoutMs)))}ms budget`, { retryable: false });
-}
-
-/**
- * The call an engine receives for `operation`: its signal also aborts when
- * the budget runs out, with the timeout reason `isTimeoutReason` reads.
- * `done` clears the timer once the call settles.
- */
-export function engineCall(operation: EngineCall): { readonly call: EngineCall; readonly done: () => void } {
-  const timeout = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  if (operation.timeoutMs <= 0) timeout.abort(callTimeoutReason(operation.timeoutMs));
-  else if (operation.timeoutMs <= MAX_TIMER_MS) {
-    timer = setTimeout(() => timeout.abort(callTimeoutReason(operation.timeoutMs)), operation.timeoutMs);
-    timer.unref?.();
-  }
-  const call: EngineCall = {
-    signal: AbortSignal.any([operation.signal, timeout.signal]),
-    timeoutMs: operation.timeoutMs,
-    origin: operation.origin,
-    ...(operation.screenId === undefined ? {} : { screenId: operation.screenId }),
-  };
-  return { call, done: () => clearTimeout(timer) };
 }
 
 /**
@@ -373,23 +347,49 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    * handle, so a class-based handle keeps its `this`. Read apart, so a
    * member that answers `undefined` is never taken for a missing one. The
    * call's signal is bounded by the operation's budget and its failure
-   * normalized.
+   * normalized. A step's operation (`steps`, the default) throws a pending
+   * `error` event first; the harness's own reads and cleanup leave it.
    */
   const guard =
-    <A extends unknown[], R>(what: string, member: (current: EngineSessionHandle) => unknown, invoke: (current: EngineSessionHandle, call: EngineCall, ...args: A) => Promise<R> | undefined) =>
+    <A extends unknown[], R>(
+      what: string,
+      member: (current: EngineSessionHandle) => unknown,
+      invoke: (current: EngineSessionHandle, call: EngineCall, ...args: A) => Promise<R> | undefined,
+      steps = true,
+    ) =>
     async (operation: EngineCall, ...args: A): Promise<R> => {
       const current = requireHandle();
       if (member(current) === undefined) return unsupported(what);
+      if (steps) throwPending();
       const { call, done } = engineCall(operation);
       try {
         // The member is there, so what it answered is its own, undefined included.
         return (await invoke(current, call, ...args)) as R;
       } catch (cause) {
+        // One reported while the call ran is its cause: a route handler that failed aborts the request the call waited on.
+        if (steps) throwPending();
         return normalize(cause, what);
       } finally {
         done();
       }
     };
+
+  /**
+   * Builds steps that throw a pending `error` event before their body runs,
+   * and in place of the body's own failure, as the handle's own operations do.
+   */
+  const pendingFirst =
+    (step: EngineStepFactory): EngineStepFactory =>
+    (stepOptions, run) =>
+      step(stepOptions, async (call, ...args) => {
+        throwPending();
+        try {
+          return await run(call, ...args);
+        } catch (cause) {
+          throwPending();
+          throw cause;
+        }
+      });
 
   let locateRevision = 0;
 
@@ -426,9 +426,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const typeRaw = guard('keyboard input', (h) => h.keyboard?.type, (h, call, typeOptions: EngineTypeOptions) => h.keyboard?.type(typeOptions, call));
   const pressRaw = guard('keyboard input', (h) => h.keyboard?.press, (h, call, pressOptions: EnginePressOptions) => h.keyboard?.press(pressOptions, call));
   const startVideoRaw = guard('video recording', (h) => h.artifacts?.startVideo, (h, call) => h.artifacts?.startVideo?.(call));
-  const stopVideoRaw = guard('video recording', (h) => h.artifacts?.stopVideo, (h, call) => h.artifacts?.stopVideo?.(call));
-  const flushRaw = guard('flushing background handlers', (h) => h.flush, (h, call) => h.flush?.(call));
-  const infoRaw = guard('handle facts', (h) => h.info, (h, call) => h.info?.(call));
+  // Collecting a video is the harness's, at the attempt's end too: a failure left for the settle never costs the recording.
+  const stopVideoRaw = guard('video recording', (h) => h.artifacts?.stopVideo, (h, call) => h.artifacts?.stopVideo?.(call), false);
+  const flushRaw = guard('flushing background handlers', (h) => h.flush, (h, call) => h.flush?.(call), false);
+  const infoRaw = guard('handle facts', (h) => h.info, (h, call) => h.info?.(call), false);
   const resizeRaw = guard('viewport resizing', (h) => h.resize, (h, call, size: ViewportSize) => h.resize?.(size, call));
 
   /**
@@ -566,16 +567,21 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const appLog = createAppLogRoute();
   // A download that could not be kept fails the attempt when it settles, as an engine's own failure does.
   const downloads = createDownloadRoute((cause) => {
-    if (unsettled.length < MAX_UNSETTLED) unsettled.push(cause);
+    if (unkeptDownloads.length < MAX_UNSETTLED) unkeptDownloads.push(cause);
   });
   const environment = createEnvironmentFacts();
   /**
-   * Failures the engine reported as `error` events that no settle has thrown
-   * yet, oldest first. The attempt fails with the first, so past
-   * `MAX_UNSETTLED` the rest are dropped: a handler that throws on every
-   * event cannot grow it without bound.
+   * Failures the engine reported as `error` events that nothing threw yet,
+   * oldest first: the next step that enters the handle throws the first, and
+   * the settle what no step took. Past `MAX_UNSETTLED` the rest are dropped,
+   * so a handler that throws on every event cannot grow it without bound.
    */
-  const unsettled: unknown[] = [];
+  const pending: unknown[] = [];
+  /** Downloads that could not be kept, which fail the attempt when it settles, as `pending` does. */
+  const unkeptDownloads: unknown[] = [];
+  const throwPending = (): void => {
+    if (pending.length > 0) throw pending.shift();
+  };
 
   const pushScreen = (snapshot: EngineSnapshot): void => {
     if (screenSink === undefined || !isEngineSnapshot(snapshot) || snapshot.treeUnavailable === true) return;
@@ -607,8 +613,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         hear({ type: 'notice', message: String(event.message) });
         return;
       case 'error':
-        // Kept, never thrown here: the attempt fails with it when it settles.
-        if (unsettled.length < MAX_UNSETTLED) unsettled.push(event.error);
+        // Kept, never thrown here: the next step, or the settle, fails with it.
+        if (pending.length < MAX_UNSETTLED) pending.push(event.error);
         hear({ type: 'error', error: event.error });
         return;
       case 'console':
@@ -840,13 +846,16 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       // Every download the flush delivered is on disk, or among the failures, before the verdict reads them.
       await downloads.settled();
       // A failure a handler reported comes first: it is what went wrong, and a flush that failed after it never masks it.
-      if (unsettled.length > 0) throw unsettled.shift();
+      throwPending();
+      if (unkeptDownloads.length > 0) throw unkeptDownloads.shift();
       if (flushed !== undefined) throw flushed.failure;
     },
     extend(step, screen) {
       const current = requireHandle();
       if (current.extend === undefined) return undefined;
-      return checkExtension(current.extend(step, screen), engine.name);
+      const extension = checkExtension(current.extend(pendingFirst(step), screen), engine.name);
+      const members = extension.screen;
+      return members === undefined ? extension : { ...extension, screen: (shown, info, screenStep) => members(shown, info, pendingFirst(screenStep)) };
     },
     // Only this handle ends here, exactly once; the worker belongs to the
     // worker's owner.
@@ -960,7 +969,7 @@ async function disposeLate(handle: unknown): Promise<void> {
   }
 }
 
-/** Failures `error` events keep for the settle, at most. */
+/** Failures `error` events, and downloads that could not be kept, hold for a step or the settle, at most. */
 const MAX_UNSETTLED = 16;
 
 /** How long a handle that opened after its session closed gets to dispose. */

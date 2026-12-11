@@ -1,14 +1,16 @@
 /**
  * What the handle session holds an opened handle to at its seam: a
- * half-declared capability fails at open, storage outlives the handle, and a
- * program's `onEvent` hears every event redacted and never fails the engine.
+ * half-declared capability fails at open, storage outlives the handle, a
+ * pending `error` event fails the next step, and a program's `onEvent` hears
+ * every event redacted and never fails the engine.
  */
 
 import { mkdtempSync, openAsBlob, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { defineEngine, type EngineCall, type EngineEvent, type EngineSessionHandle } from '@e2e-dev/core/lib/engine/index';
+import { defineEngine, EngineError, TestError, type EngineCall, type EngineEvent, type EngineSessionHandle, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
+import type { Screen } from '@e2e-dev/core/lib/types';
 import type { SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import { openEngineSession } from '../helpers/engine-session.ts';
 
@@ -80,6 +82,105 @@ describe('HandleSession operations', () => {
     await expect(session.app.reset(OP)).resolves.toBeUndefined();
     expect(reset).toEqual(['reset']);
     await expect(session.app.back(OP)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
+});
+
+describe('HandleSession pending error events', () => {
+  /** A session over a handle with `members`, and what reports an `error` event on it, as a route or dialog handler would. */
+  async function failing(members: Omit<EngineSessionHandle, 'dispose'>) {
+    let report: ((event: EngineEvent) => void) | undefined;
+    const engine = defineEngine({
+      name: 'toy',
+      version: '1.0.0',
+      platform: 'toy',
+      start: async () => ({
+        open: async (options) => {
+          report = options.onEvent;
+          return { ...members, dispose: noop };
+        },
+        dispose: noop,
+      }),
+    });
+    const session = await openEngineSession(engine, { targetName: 'toy' });
+    return { session, fail: (error: unknown) => report?.({ type: 'error', error }) };
+  }
+
+  it('fails the next step with it, once, before the engine sees the step', async () => {
+    const reset: string[] = [];
+    const { session, fail } = await failing({ reset: async () => void reset.push('reset') });
+    const unhandled = new EngineError('INVALID_STATE', 'unhandled alert dialog: hello', { retryable: false });
+    fail(unhandled);
+    await expect(session.app.reset(OP)).rejects.toBe(unhandled);
+    expect(reset).toEqual([]);
+    await expect(session.app.reset(OP)).resolves.toBeUndefined();
+    expect(reset).toEqual(['reset']);
+    await expect(session.settle(OP)).resolves.toBeUndefined();
+  });
+
+  it('fails a step whose call failed with the error reported while it ran, its cause', async () => {
+    const refused = new TestError('INVALID_ARGUMENT', 'route.fulfill has an invalid header name');
+    let fail: (error: unknown) => void = () => undefined;
+    const opened = await failing({
+      navigate: async () => {
+        fail(refused);
+        throw new Error('page.goto: net::ERR_FAILED');
+      },
+    });
+    fail = opened.fail;
+    await expect(opened.session.app.open('/', OP)).rejects.toBe(refused);
+    await expect(opened.session.settle(OP)).resolves.toBeUndefined();
+  });
+
+  it('leaves one reported while a step succeeded to the next step', async () => {
+    const late = new TestError('ASSERTION_FAILED', 'dialog handler expected another message');
+    let fail: (error: unknown) => void = () => undefined;
+    const opened = await failing({ reset: async () => fail(late) });
+    fail = opened.fail;
+    await expect(opened.session.app.reset(OP)).resolves.toBeUndefined();
+    await expect(opened.session.app.reset(OP)).rejects.toBe(late);
+  });
+
+  it('leaves it to the settle when no step follows, and the settle throws each in turn', async () => {
+    const flushed: string[] = [];
+    const { session, fail } = await failing({ flush: async () => void flushed.push('flush'), info: async () => ({ browser: 'toy' }) });
+    fail(new Error('first'));
+    fail(new Error('second'));
+    // The harness's own reads leave them: the facts, the flush.
+    await expect(session.settle(OP)).rejects.toThrow('first');
+    await expect(session.settle(OP)).rejects.toThrow('second');
+    await expect(session.settle(OP)).resolves.toBeUndefined();
+    expect(flushed).toEqual(['flush', 'flush', 'flush']);
+  });
+
+  it('never costs the attempt its video: collecting it leaves the failure for the settle', async () => {
+    const { session, fail } = await failing({
+      artifacts: { screenshot: async () => new Blob(['png'], { type: 'image/png' }), startVideo: noop, stopVideo: async () => [] },
+    });
+    fail(new Error('handler broke'));
+    await expect(session.artifacts.stopVideo!(OP)).resolves.toEqual([]);
+    await expect(session.artifacts.screenshot!('after', OP)).rejects.toThrow('handler broke');
+  });
+
+  it('fails an engine\'s own steps too, the context\'s and each screen\'s, before their body runs', async () => {
+    const ran: string[] = [];
+    const { session, fail } = await failing({
+      extend: (step: EngineStepFactory) => ({
+        context: { cookies: step({ name: 'context.cookies' }, async () => void ran.push('cookies')) },
+        screen: (_screen, _info, screenStep) => ({ evaluate: screenStep({ name: 'screen.evaluate' }, async () => void ran.push('evaluate')) }),
+      }),
+    });
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
+    const extension = session.extend(steps, {} as Screen)!;
+    const cookies = (extension.context as { cookies: () => Promise<void> }).cookies;
+    const evaluate = (extension.screen!({} as Screen, { id: 'first', title: '', focused: true, first: true }, steps) as { evaluate: () => Promise<void> }).evaluate;
+    fail(new Error('route handler broke'));
+    await expect(cookies()).rejects.toThrow('route handler broke');
+    fail(new Error('dialog handler broke'));
+    await expect(evaluate()).rejects.toThrow('dialog handler broke');
+    expect(ran).toEqual([]);
+    await cookies();
+    await evaluate();
+    expect(ran).toEqual(['cookies', 'evaluate']);
   });
 });
 

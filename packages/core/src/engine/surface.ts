@@ -345,7 +345,7 @@ export interface TargetSession {
   /**
    * Waits for the engine's background handlers (`EngineSessionHandle.flush`), then
    * rethrows the first failure the engine reported as an `error` event that
-   * no settle threw yet.
+   * no step or settle threw yet.
    */
   settle(operation: EngineCall): Promise<void>;
   /** Disposes the handle within the operation's budget. Idempotent. */

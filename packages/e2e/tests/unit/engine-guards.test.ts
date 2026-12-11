@@ -1,11 +1,13 @@
 /**
  * The cancellation and cleanup primitives every engine wraps its calls in:
- * `raceAbort` never dispatches cancelled work and never leaks the rejection of
- * work it abandoned, and `withinCleanupBudget` never outlives its budget.
+ * `raceAbort` never dispatches cancelled work, never leaks the rejection of
+ * work it abandoned, and tells a timeout from a cancellation; `CallBudget`
+ * reports a failure after input went out as one that may have committed; and
+ * `withinCleanupBudget` never outlives its budget.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { raceAbort, withinCleanupBudget } from '@e2e-dev/core/lib/engine/index';
+import { CallBudget, EngineError, raceAbort, sleep, withinCleanupBudget, type EngineCall } from '@e2e-dev/core/lib/engine/index';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -42,6 +44,93 @@ describe('raceAbort', () => {
     } finally {
       process.off('unhandledRejection', unhandled);
     }
+  });
+
+  it.each([
+    ['an OPERATION_TIMEOUT engine error, as itself', () => new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its 5ms budget', { retryable: false })],
+    ['one from another copy of the contract', () => Object.assign(new Error('timed out elsewhere'), { name: 'EngineError', code: 'OPERATION_TIMEOUT' })],
+    ['a native TimeoutError', () => new DOMException('signal timed out', 'TimeoutError')],
+  ] as const)('keeps a timeout reason a timeout: %s', async (_name, reason) => {
+    const controller = new AbortController();
+    const raced = raceAbort(new Promise<never>(() => undefined), controller.signal, 'call');
+    const timeout = reason();
+    controller.abort(timeout);
+    const failure = await raced.catch((error: unknown) => error);
+    expect(failure).toMatchObject({ name: 'EngineError', code: 'OPERATION_TIMEOUT', retryable: false });
+    if (timeout instanceof EngineError) expect(failure).toBe(timeout);
+  });
+
+  it('reads AbortSignal.timeout as a timeout, before and after dispatch', async () => {
+    await expect(raceAbort(new Promise<never>(() => undefined), AbortSignal.timeout(5), 'call')).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', message: 'call timed out' });
+    const spent = AbortSignal.timeout(0);
+    await sleep(5);
+    const work = vi.fn(async () => 'ran');
+    await expect(raceAbort(work, spent, 'call')).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(work).not.toHaveBeenCalled();
+  });
+});
+
+describe('CallBudget', () => {
+  const call = (timeoutMs: number, signal = new AbortController().signal): EngineCall => ({ signal, timeoutMs, origin: 'test' });
+  const codeOf = (pending: Promise<unknown>): Promise<unknown> => pending.then(() => 'resolved', (error: { readonly code?: unknown }) => error.code);
+
+  it('times out a call that outlives its budget, and says so before any input', async () => {
+    const budget = new CallBudget(call(20), 'tap');
+    await expect(budget.run(() => sleep(200))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', message: 'tap timed out after 20ms' });
+    expect(budget.live()).toBe(false);
+    expect(() => budget.check()).toThrow(expect.objectContaining({ code: 'OPERATION_TIMEOUT' }));
+    expect(() => budget.send(async () => undefined)).toThrow(expect.objectContaining({ code: 'OPERATION_TIMEOUT' }));
+  });
+
+  it('reports a timeout or a cancellation after input went out as ACTION_MAY_HAVE_COMMITTED', async () => {
+    const timedOut = new CallBudget(call(20), 'tap');
+    expect(await codeOf(timedOut.run(() => timedOut.send(() => sleep(200))))).toBe('ACTION_MAY_HAVE_COMMITTED');
+    const controller = new AbortController();
+    const cancelled = new CallBudget(call(5_000, controller.signal), 'tap');
+    const sent = cancelled.run(() => cancelled.send(() => sleep(200)));
+    controller.abort();
+    expect(await codeOf(sent)).toBe('ACTION_MAY_HAVE_COMMITTED');
+  });
+
+  it('tells the call\'s own timeout from a cancellation of its signal', async () => {
+    const timingOut = new AbortController();
+    const budget = new CallBudget(call(5_000, timingOut.signal), 'tap');
+    const running = budget.run(() => sleep(200));
+    timingOut.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its 5000ms budget', { retryable: false }));
+    await expect(running).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', message: 'tap timed out after 5000ms' });
+    const cancelling = new AbortController();
+    const cancelled = new CallBudget(call(5_000, cancelling.signal), 'tap');
+    const waiting = cancelled.run(() => sleep(200));
+    cancelling.abort();
+    await expect(waiting).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
+
+  it('withdraws an input that reached nothing, so a later timeout is not one that may have committed', async () => {
+    const budget = new CallBudget(call(20), 'tap');
+    const failed = budget.run(async () => {
+      await budget.send(async () => 'refused');
+      budget.withdraw();
+      expect(budget.sent).toBe(false);
+      await sleep(200);
+    });
+    expect(await codeOf(failed)).toBe('OPERATION_TIMEOUT');
+  });
+
+  it('hands its failures to the engine\'s translation with whether input went out', async () => {
+    const seen: [string, boolean][] = [];
+    const translate = (cause: unknown, label: string, committed: boolean): Error => {
+      seen.push([label, committed]);
+      return new EngineError('NODE_STALE', `${label}: ${String(cause)}`, { retryable: true });
+    };
+    const budget = new CallBudget(call(1_000), 'tap', translate);
+    await expect(budget.run(() => budget.send(() => Promise.reject(new Error('No node found'))))).rejects.toMatchObject({ code: 'NODE_STALE' });
+    expect(seen).toEqual([['tap', true]]);
+  });
+
+  it('keeps a classified failure as it is, and makes an unclassified one ENGINE_FAILURE', async () => {
+    const refused = new EngineError('NOT_ACTIONABLE', 'covered', { retryable: false });
+    await expect(new CallBudget(call(1_000), 'tap').run(() => Promise.reject(refused))).rejects.toBe(refused);
+    await expect(new CallBudget(call(1_000), 'tap').run(() => Promise.reject(new Error('socket hang up\nat ...')))).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: 'tap failed: socket hang up' });
   });
 });
 

@@ -767,9 +767,15 @@ export type EngineEvent =
 #### `flush`
 
 An `error` event reports a failure on a path no step awaited, such as a throwing
-request interceptor, a dialog handler, or an unhandled native dialog. The
-attempt fails with the first one the way a step would, and an error already
-classified keeps its code. Report each failure once.
+request interceptor, a dialog handler, or an unhandled native dialog. Report
+each failure once, as it happens. Core holds it for the test: the next step
+that reaches the handle fails with it before the engine sees the step, and so
+does a step whose call fails while the event arrives, since the event is its
+cause. That covers the handle's operations and the steps an engine builds
+with [`step`](#steps). Core's own reads (`info`, `flush`, the end-of-attempt
+video) leave it alone. With no step left, the attempt fails with it as it
+settles. An error already classified keeps its code. Don't hold failures in
+the engine to throw from a later call: core already does that.
 
 `flush(call)` waits for handlers still running, so the failure they
 report lands before core captures failure evidence and fixes the verdict.
@@ -1608,7 +1614,8 @@ carrying a copy.
 | [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
 | [`obj`](#obj) | `WithoutUndefined<T>` |
-| [`raceAbort`, `withTimeout`, `sleep`, `stepTimeout`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `Promise<T>`, `Promise<void>`, `number \| undefined`, `Promise<void>` |
+| [`raceAbort`, `callAborted`, `withTimeout`, `sleep`, `stepTimeout`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `EngineError`, `Promise<T>`, `Promise<void>`, `number \| undefined`, `Promise<void>` |
+| [`CallBudget`, `waitDeadline`, `translateCallFailure`](#callbudget) | `CallBudget`, `Deadline`, `Error` |
 | [`isSecret`](#issecret) | `boolean` |
 | [`isProviderRecording`, `stopProviderRecording`](#provider-recordings) | `boolean`, `Promise<VideoSegment>` |
 
@@ -1949,6 +1956,7 @@ obj({ a: 1, b: undefined, c: 3 }); // { a: 1, c: 3 }
 
 ```ts
 export function raceAbort<T>(work: Promise<T> | (() => Promise<T>), signal: AbortSignal, label: string): Promise<T>;
+export function callAborted(signal: AbortSignal, label: string): EngineError;
 export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => Error): Promise<T>;
 export function sleep(ms: number, signal?: AbortSignal): Promise<void>;
 export function stepTimeout(timeout: unknown, api: string): number | undefined;
@@ -1963,8 +1971,13 @@ await raceAbort(() => session.tap(ref.id), call.signal, 'kiosk tap');
 const print = step({ name: 'kiosk.print', timeout: (_text: string, options?: { timeout?: number }) => stepTimeout(options?.timeout, 'kiosk.print') }, run);
 ```
 
-- `raceAbort` abandons the wait when `signal` aborts. Pass a thunk to check
-  cancellation before dispatch.
+- `raceAbort` abandons the wait when `signal` aborts, and throws what
+  `callAborted` makes of the abort. Pass a thunk to check cancellation before
+  dispatch.
+- `callAborted` is the error for a call whose signal aborted:
+  `OPERATION_TIMEOUT` when its budget ran out (an `OPERATION_TIMEOUT` reason
+  from any copy of the contract, as itself when it's this copy's, or the
+  `TimeoutError` of `AbortSignal.timeout`), and `CANCELLED` otherwise.
 - `withTimeout` races a promise against a timeout and throws what
   `onTimeout` builds.
 - `sleep` waits `ms`, and rejects as soon as `signal` aborts, with the
@@ -1976,6 +1989,55 @@ const print = step({ name: 'kiosk.print', timeout: (_text: string, options?: { t
   and a negative, `NaN`, or infinite one is `INVALID_ARGUMENT`.
 - `withinCleanupBudget` never rejects. It resolves when the promise settles,
   failures included, when `signal` aborts, or when `timeoutMs` passes.
+
+#### `CallBudget`
+
+One call's budget: its deadline, the check each input passes, and whether
+any input went out, which decides how a failure is reported.
+
+```ts
+export class CallBudget {
+  constructor(call: EngineCall, label: string, translate?: CallFailureTranslation);
+  readonly call: EngineCall;
+  readonly label: string;
+  readonly deadline: Deadline;
+  readonly waits: Deadline;
+  readonly sent: boolean;
+  live(): boolean;
+  check(): void;
+  send<T>(input: () => Promise<T>): Promise<T>;
+  withdraw(): () => void;
+  run<T>(work: () => Promise<T>): Promise<T>;
+}
+export type CallFailureTranslation = (cause: unknown, label: string, committed: boolean) => Error;
+export function translateCallFailure(cause: unknown, label: string, committed: boolean): Error;
+export function waitDeadline(timeoutMs: number): Deadline;
+```
+
+```ts
+async tap(ref: NodeRef, call: EngineCall) {
+  const budget = new CallBudget(call, 'kiosk tap', kioskTranslate);
+  return budget.run(async () => {
+    const node = await session.find(ref.id); // nothing sent yet: a timeout here is OPERATION_TIMEOUT
+    await budget.send(() => session.tap(node));
+  });
+}
+```
+
+| Member | Description |
+| --- | --- |
+| `deadline` | When the call ends. |
+| `waits` | A little before `deadline` (`waitDeadline`), for a wait inside the call, so it reports what it waited for rather than a bare timeout. |
+| `check()` | Throws `CANCELLED` once the call is cancelled, and `OPERATION_TIMEOUT` once its budget ran out. `live()` asks the same without throwing. |
+| `send(input)` | Checks, then runs one input. From here on `sent` is `true`, and a timeout, a cancellation, or a retryable failure is `ACTION_MAY_HAVE_COMMITTED`, which the runner never retries. |
+| `withdraw()` | Takes back what `send` marked, for an input that reached nothing after all, such as a refusal; returns what marks it sent again. Only for the call's first input. |
+| `run(work)` | Runs `work` within the deadline and the call's signal, and passes a failure to `translate` with `sent`. |
+
+`translate` defaults to `translateCallFailure`, which keeps a runner error and
+an `EngineError` as they are, applies the rule `send` describes, and makes
+anything else `ENGINE_FAILURE`, or `ACTION_MAY_HAVE_COMMITTED` once input went
+out. An engine with its own failures, such as a protocol's "node is gone",
+maps those first and hands the rest to `translateCallFailure`.
 
 #### `isSecret`
 
@@ -2455,7 +2517,7 @@ extend() {
 `EngineErrorCode`, `JsonWorkerCheck`, `AgentTool`, `Expectable`, `Locator`,
 `Screen`, `Secret`, `isSecret`, `TextMatch`, `JsonValue`, `JsonValueRules`,
 `ResolveExpressionOptions`, `PollConditionOptions`, `Deadline`, `ReadWindow`,
-`WithoutUndefined`, `OBSERVED_NAME_LIMIT`, and `OBSERVED_TEXT_LIMIT` are
+`CallFailureTranslation`, `WithoutUndefined`, `OBSERVED_NAME_LIMIT`, and `OBSERVED_TEXT_LIMIT` are
 exported from `e2e/engine`, beside every interface on this page.
 
 ### `SemanticNode`
