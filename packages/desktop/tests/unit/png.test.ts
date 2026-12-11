@@ -1,9 +1,9 @@
-import { encodeSync } from '@swc/anyfiles-image';
+import { decodeSync, encodeSync } from '@swc/anyfiles-image';
 import { describe, expect, it } from 'vitest';
-import { encodePng, windowImage } from '../../src/png.ts';
+import { encodePng, windowImage, windowPng } from '../../src/png.ts';
 
 /** A capture as macOS takes it: the opaque window inside a half-transparent shadow. */
-function capture(width: number, height: number, window: { x: number; y: number; width: number; height: number }): Uint8Array {
+function capture(width: number, height: number, window: { x: number; y: number; width: number; height: number }): Uint8Array<ArrayBuffer> {
   const data = new Uint8Array(width * height * 4);
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
@@ -98,5 +98,16 @@ describe('windowImage', () => {
 
   it('withholds a capture whose window is not the size expected', async () => {
     expect(await windowImage(capture(30, 24, { x: 6, y: 3, width: 16, height: 10 }), { width: 40, height: 10 }, [])).toBeUndefined();
+  });
+
+  it('windowPng returns raw bytes untouched when unmasked and unclipped, and crops directly when clipped', async () => {
+    const raw = capture(16, 10, { x: 0, y: 0, width: 16, height: 10 });
+    const direct = await windowPng(raw, { width: 16, height: 10 }, []);
+    expect(direct.kind).toBe('ok');
+    if (direct.kind === 'ok') expect(direct.data).toBe(raw);
+    const clipped = await windowPng(raw, { width: 16, height: 10 }, [], { x: 2, y: 3, width: 6, height: 4 });
+    expect(clipped.kind).toBe('ok');
+    if (clipped.kind === 'ok') expect(decodeSync(clipped.data)).toMatchObject({ width: 6, height: 4 });
+    expect(await windowPng(raw, { width: 16, height: 10 }, [], { x: 50, y: 50, width: 4, height: 4 })).toEqual({ kind: 'outside' });
   });
 });

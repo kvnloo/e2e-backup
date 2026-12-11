@@ -45,7 +45,7 @@ import { QUIT, STATUS_ITEMS_UNREAD, windowReadable } from './launch-wait.ts';
 import { ancestors, bounded, holds, pressable, sameNode, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
 import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type ProjectOptions, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
-import { cropTo, describeCapture, encodePng, windowImage } from './png.ts';
+import { describeCapture, windowPng } from './png.ts';
 import { AppProcess, NOT_SENT, type LaunchTarget } from './app-process.ts';
 import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, isReadable, lockedScreen, pointIn, sameSheet, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
 
@@ -1473,20 +1473,19 @@ export class DesktopSurface {
       const raw = new Uint8Array(await readFile(file));
       const expected = { width: Math.round(screen.viewport.width * scale), height: Math.round(screen.viewport.height * scale) };
       const rects: Rect[] = secure.map((rect) => ({ x: rect.x * scale, y: rect.y * scale, width: rect.width * scale, height: rect.height * scale }));
-      const image = await windowImage(raw, expected, rects);
-      if (image === undefined) {
+      const scaledClip = clip === undefined ? undefined : { x: clip.x * scale, y: clip.y * scale, width: clip.width * scale, height: clip.height * scale };
+      const result = await windowPng(raw, expected, rects, scaledClip);
+      if (result.kind === 'mismatch') {
         const mismatch = `the window capture (${await describeCapture(raw)}) does not match the window's ${expected.width}x${expected.height} pixels`;
         if (rects.length > 0) throw unmasked(`${mismatch}, so its secure fields cannot be placed`);
         throw new EngineError('ENGINE_FAILURE', mismatch, { retryable: false });
       }
-      const kept = clip === undefined ? image : cropTo(image, { x: clip.x * scale, y: clip.y * scale, width: clip.width * scale, height: clip.height * scale });
-      if (kept === undefined) {
+      if (result.kind === 'outside') {
         throw new TestError('INVALID_ARGUMENT', `the clip (${clip?.width}x${clip?.height} at ${clip?.x}, ${clip?.y}) is outside the ${screen.viewport.width}x${screen.viewport.height} window`);
       }
-      const data = await encodePng(kept);
       // Masking runs off the event loop; a capture cancelled meanwhile is not returned.
       if (operation.signal.aborted) throw abortError(operation.signal, 'screenshot');
-      return { pixels: { data, mediaType: 'image/png', scale }, masked: rects.length };
+      return { pixels: { data: result.data, mediaType: 'image/png', scale }, masked: rects.length };
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
