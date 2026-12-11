@@ -7,9 +7,9 @@
  * a failing one; a provider's lease is still released.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { AppError } from 'agent-device';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EnginePrepareResult } from '@e2e-dev/core/engine';
@@ -186,6 +186,9 @@ describe('prepare on an attached session', () => {
     // One URL with or without a trailing slash is one daemon.
     expect(() => claimAttachment(SESSION, { daemon: { baseUrl: 'http://localhost:4310/rpc/' } }, 'd')).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }));
     expect(() => claimAttachment(SESSION, { client: { stateDir: '/tmp/daemon-a/' } }, 'e')).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }));
+    // An empty daemon URL is the client's local daemon, named by its state directory.
+    expect(() => claimAttachment(SESSION, { daemon: { baseUrl: '' }, client: { stateDir: '/tmp/daemon-a' } }, 'f')).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }));
+    releases.push(claimAttachment(SESSION, { daemon: { baseUrl: '' }, client: { stateDir: '/tmp/daemon-c' } }, 'g'));
     for (const give of releases) {
       give();
       give();
@@ -202,6 +205,29 @@ describe('prepare on an attached session', () => {
       expect(() => claimAttachment(SESSION, { client: { stateDir } }, 'b')).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }));
     }
     giveBack();
+  });
+
+  it('knows a state directory by its real path, through a link or before it exists', () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'e2e-attach-'));
+    try {
+      mkdirSync(path.join(root, 'real'));
+      symlinkSync(path.join(root, 'real'), path.join(root, 'link'));
+      const giveBack = claimAttachment(SESSION, { client: { stateDir: path.join(root, 'real', 'state') } }, 'a');
+      expect(() => claimAttachment(SESSION, { client: { stateDir: path.join(root, 'link', 'state') } }, 'b')).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }));
+      giveBack();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('shares its claims with every copy of the package loaded in the process', async () => {
+    vi.resetModules();
+    const copy = await import('../../src/pool.ts');
+    expect(copy.claimAttachment).not.toBe(claimAttachment);
+    const giveBack = claimAttachment(SESSION, { daemon: { baseUrl: 'http://localhost:4310' } }, 'a');
+    expect(() => copy.claimAttachment(SESSION, { daemon: { baseUrl: 'http://localhost:4310' } }, 'b')).toThrow(expect.objectContaining({ code: 'UNSUPPORTED_CAPABILITY' }));
+    giveBack();
+    copy.claimAttachment(SESSION, { daemon: { baseUrl: 'http://localhost:4310' } }, 'b')();
   });
 
   it('leases one device from a provider, drives the session through its daemon, and releases the lease without closing the session', async () => {
@@ -456,6 +482,25 @@ describe('recordings on an attached session', () => {
     });
   });
 
+  it('holds the claim past the worker\'s cleanup budget until a device call its caller gave up on settles', async () => {
+    const h = attached();
+    await openHandle(h, { worker: attachedWorker() });
+    // A screen read that hangs on the daemon, given up on by its caller, stays in flight.
+    const answered = deferred<unknown>();
+    h.fake.respond('capture.snapshot', () => answered.promise);
+    const controller = new AbortController();
+    const reading = h.handle.observe!({}, operation(controller.signal));
+    controller.abort();
+    await expect(reading).rejects.toMatchObject({ code: 'CANCELLED' });
+    await h.worker.dispose(cleanup());
+    const other = attached();
+    await expect(other.start({ worker: null })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    answered.resolve({ nodes: [] });
+    await vi.waitFor(async () => {
+      await other.start({ worker: null });
+    });
+  });
+
   it('stops a recording without waiting on an unrelated command that outlived its budget', async () => {
     const h = attached();
     h.fake.respond('recording.record', () => ({ recording: 'stopped' }));
@@ -473,12 +518,13 @@ describe('recordings on an attached session', () => {
 
   it('sends no second stop after one found nothing recording, and keeps the file of a recording a failed stop left running', async () => {
     const h = attached();
-    let answer: 'none' | 'wedged' = 'none';
+    let answer: 'none' | 'wedged' | 'stopped' = 'none';
     let file = '';
     h.fake.respond('recording.record', (args) => {
       const { action, path: requested } = args as { action: string; path?: string };
       if (requested !== undefined) file = requested;
       if (action === 'start') return { recording: 'started' };
+      if (answer === 'stopped') return { recording: 'stopped' };
       throw new Error(answer === 'none' ? 'no active recording' : 'recorder wedged');
     });
     await openHandle(h, { worker: attachedWorker() });
@@ -493,7 +539,33 @@ describe('recordings on an attached session', () => {
     await h.handle.artifacts!.startVideo!(operation());
     await h.handle.dispose(cleanup());
     expect(existsSync(path.dirname(file))).toBe(true);
+    // The next open's stop goes through, and the directory goes with it.
+    answer = 'stopped';
+    await h.open();
+    expect(existsSync(path.dirname(file))).toBe(false);
     await h.worker.dispose(cleanup());
+  });
+
+  it('removes the directory a failed stop kept when the worker ends, whether its last stop goes through or not', async () => {
+    for (const last of ['stopped', 'wedged'] as const) {
+      const h = attached();
+      let answer: 'stopped' | 'wedged' = 'wedged';
+      let file = '';
+      h.fake.respond('recording.record', (args) => {
+        const { action, path: requested } = args as { action: string; path?: string };
+        if (requested !== undefined) file = requested;
+        if (action === 'start') return { recording: 'started' };
+        if (answer === 'stopped') return { recording: 'stopped' };
+        throw new Error('recorder wedged');
+      });
+      await openHandle(h, { worker: attachedWorker() });
+      await h.handle.artifacts!.startVideo!(operation());
+      await h.handle.dispose(cleanup());
+      expect(existsSync(path.dirname(file))).toBe(true);
+      answer = last;
+      await h.worker.dispose(cleanup());
+      await vi.waitFor(() => expect(existsSync(path.dirname(file))).toBe(false));
+    }
   });
 
   it('lets the next handle open once the owner closed the session a recording ran in', async () => {
@@ -527,7 +599,7 @@ describe('runner-managed sessions', () => {
     const h = harness({ session: 'qa' });
     h.fake.respond('devices.list', () => [{ platform: 'ios', id: 'U-17', name: 'iPhone 17', booted: true }]);
     const prepared = await h.prepare();
-    expect(h.fake.methods()).toEqual(['devices.list', 'devices.boot', 'command.prepare', 'apps.open']);
+    expect(h.fake.methods()).toEqual(['devices.list', 'devices.boot', 'command.prepare']);
     await release(prepared);
     expect(h.fake.methods().at(-1)).toBe('sessions.close');
     await openHandle(h);

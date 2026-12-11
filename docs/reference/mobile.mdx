@@ -211,15 +211,23 @@ owns it.
   is stopped instead of being reset with the session; when that stop fails,
   the next handle's open fails. A recording it did not start, such as the
   owner's, is never stopped: while the owner records, an attempt that
-  records video fails to start its own.
+  records video fails to start its own. When the worker's last stop fails
+  too, the engine's recording may still be running after the run: check
+  before the session records again.
 - With a [`DeviceProvider`](#device-option), one device is leased and the
   session is driven through that lease's daemon. The session must already
   be open there, and the provider's `release` must leave it open. The
   providers built on `@e2e-dev/mobile/lease` start a fresh daemon per lease,
   so they cannot attach.
 - The target runs one worker, whatever `workers` says.
+- In one process, one target or `launch()` drives the session at a time,
+  across every copy of `@e2e-dev/mobile` loaded there. A worker holds it
+  until its last recording stop and device call have settled, past its
+  cleanup budget if need be. Nothing keeps another process off it.
 - The session decides the device: a provider's lease names the daemon,
-  and the device it reports is not checked against the session's.
+  and the device it reports is not checked against the session's. The
+  provider's `record` and the app its lease installed are taken to be on
+  the session's device, so the provider must route the lease to it.
 - The engine cannot tell the owner's session apart from one the owner
   closed and reopened under the same name during the run. If the owner
   closes it, the next app open makes a new session under that name, and

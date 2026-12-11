@@ -40,6 +40,7 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
 
 it('connects an externally managed session\'s client to a running daemon only, even when a lease asks for a managed one', async () => {
   for (const client of [undefined, { daemonLifecycle: 'managed' as const }]) {
+    created.mockClear();
     const engine = mobile({ platform: 'ios', session: 'qa-session', externallyManaged: true });
     const binding: SlotBinding = client === undefined ? {} : { client };
     const starting = engine.start({
@@ -51,7 +52,7 @@ it('connects an externally managed session\'s client to a running daemon only, e
       signal: new AbortController().signal,
     });
     // The scripted daemon lists no session, so the start fails after its client was made.
-    await expect(starting).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(starting).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/no agent-device session "qa-session" is open/) });
     expect(created).toHaveBeenLastCalledWith(expect.objectContaining({ session: 'qa-session', daemonLifecycle: 'attach' }));
   }
 });

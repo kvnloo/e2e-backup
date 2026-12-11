@@ -25,6 +25,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import path from 'node:path';
 import type { AgentDeviceSession, DeviceBootOptions } from 'agent-device';
@@ -209,15 +210,17 @@ export function attachedDevice(listed: unknown, session: string, platform: Mobil
 
 /**
  * Which daemon a binding's client reaches, as `mobile()`'s client factory
- * routes it: a provider's local daemon by its state directory, else the
- * lease's or the environment's daemon URL without a trailing slash, else the
- * local daemon of the environment's state directory.
+ * routes it: the lease's daemon URL, or the environment's when the binding
+ * names neither a daemon nor a state directory, without a trailing slash;
+ * else, the URL being empty, the local daemon of the client's state
+ * directory, or of the environment's.
  */
 function daemonIdentity(binding: Pick<SlotBinding, 'daemon' | 'client'>): string {
-  // agent-device takes a blank state directory as its default one, as the factory still routes the client locally.
   const stateDir = binding.client?.stateDir;
-  if (typeof stateDir === 'string' && binding.daemon === undefined) return `state:${stateDirectory(stateDir.trim() === '' ? defaultStateDirectory() : stateDir)}`;
-  const url = binding.daemon?.baseUrl ?? process.env['AGENT_DEVICE_DAEMON_BASE_URL']?.trim();
+  // The factory sends a provider's local daemon an empty URL, and an empty URL is local in agent-device either way.
+  const url = binding.daemon !== undefined ? binding.daemon.baseUrl : typeof stateDir === 'string' ? '' : process.env['AGENT_DEVICE_DAEMON_BASE_URL']?.trim();
+  // agent-device takes a blank state directory as its default one.
+  if (typeof stateDir === 'string' && (url === undefined || url === '')) return `state:${stateDirectory(stateDir.trim() === '' ? defaultStateDirectory() : stateDir)}`;
   if (url !== undefined && url !== '') {
     try {
       const parsed = new URL(url);
@@ -235,11 +238,27 @@ function defaultStateDirectory(): string {
   return path.join(process.env['HOME'] || homedir(), '.agent-device');
 }
 
-/** A state directory as one path, `~` expanded and no trailing separator, so two spellings of one directory name one daemon. */
+/**
+ * A state directory as one path, `~` expanded, links resolved, and no
+ * trailing separator, so two spellings of one directory (`/tmp` and
+ * `/private/tmp` on macOS) name one daemon. A directory not made yet is
+ * named through its nearest existing parent.
+ */
 function stateDirectory(dir: string): string {
   const trimmed = dir.trim();
   const expanded = trimmed === '~' || trimmed.startsWith('~/') ? path.join(process.env['HOME'] || homedir(), trimmed.slice(1)) : trimmed;
-  return path.resolve(expanded);
+  const missing: string[] = [];
+  let existing = path.resolve(expanded);
+  for (;;) {
+    try {
+      return path.join(realpathSync.native(existing), ...missing);
+    } catch {
+      const parent = path.dirname(existing);
+      if (parent === existing) return path.resolve(expanded);
+      missing.unshift(path.basename(existing));
+      existing = parent;
+    }
+  }
 }
 
 /** Whether two device names or ids are one, as agent-device matches them: case aside, `_` read as a space, runs of spaces as one. */
@@ -248,8 +267,19 @@ function sameDeviceName(a: string, b: string): boolean {
   return fold(a) === fold(b);
 }
 
-/** The externally managed sessions this process drives, by daemon and session, and the run's target that holds each. */
-const attachments = new Map<string, { readonly holder: string; holds: number }>();
+/** Where every copy of this package in the process finds the attachment registry. */
+const ATTACHMENTS: unique symbol = Symbol.for('@e2e-dev/mobile/attachments');
+
+/**
+ * The externally managed sessions this process drives, by daemon and
+ * session, and the run's target that holds each. Kept on `globalThis`, so
+ * every copy of this package loaded in the process shares it.
+ */
+const attachments: Map<string, { readonly holder: string; holds: number }> = (() => {
+  const realm = globalThis as { [ATTACHMENTS]?: Map<string, { readonly holder: string; holds: number }> };
+  realm[ATTACHMENTS] ??= new Map();
+  return realm[ATTACHMENTS];
+})();
 
 /**
  * Claims the externally managed `session` on `binding`'s daemon for one
