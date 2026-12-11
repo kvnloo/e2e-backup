@@ -1,10 +1,10 @@
 /** What the electron members on `context` and each screen's members check of a test's arguments alike. */
 
-import { customLocator, isSecret, TestError, type Locator, type Screen } from '@e2e-dev/core/engine';
+import { customLocator, isSecret, TestError, type Locator, type ScreenScope } from '@e2e-dev/core/engine';
 import { selectorExpression } from './locate.ts';
 
 /** A locator for a CSS selector, in the window `screen` reads. */
-export function selectorLocator(screen: Screen, selector: string, api: string): Locator {
+export function selectorLocator(screen: ScreenScope, selector: string, api: string): Locator {
   if (typeof selector !== 'string' || selector.trim() === '') throw new TestError('INVALID_ARGUMENT', `${api} takes a CSS selector string`);
   return customLocator(screen, selectorExpression(selector));
 }

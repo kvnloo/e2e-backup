@@ -129,7 +129,8 @@ test('never starts', async () => {});
       {
         'tests/throws.e2e.ts': `import { test } from 'e2e';
 
-test('throws off the stack', async () => {
+test('throws off the stack', async ({ app }) => {
+  void app;
   setTimeout(() => {
     throw new Error('boom-uncaught');
   });

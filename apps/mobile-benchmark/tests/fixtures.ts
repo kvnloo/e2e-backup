@@ -62,7 +62,7 @@ export const test = base.extend<{ build: undefined }>({
 export async function openScenario(
   context: MobileContext,
   name: string,
-  launch: () => Promise<void> = () => context.app.open(),
+  launch: () => Promise<void> = () => context.restart(),
 ): Promise<void> {
   const { screen } = context;
   await launch();

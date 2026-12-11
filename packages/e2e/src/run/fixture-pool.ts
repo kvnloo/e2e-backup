@@ -426,9 +426,10 @@ export function planAttemptFixtures(
   target: BuiltInTarget,
   test: RegisteredTest,
   hooks: AttemptHooks,
-): { open(options: AttemptFixturesOptions): TestAttemptFixtures } {
+): { readonly launches: boolean; open(options: AttemptFixturesOptions): TestAttemptFixtures } {
   const plan = planAttempt(target, test, [...hooks.beforeEach, ...hooks.afterEach]);
   return {
+    launches: plan.launches,
     open({ builtIns, pool, signal }) {
       const bound = bindFixtures({ plan, builtIns: attemptBuiltIns(builtIns), pool, signal });
       return {

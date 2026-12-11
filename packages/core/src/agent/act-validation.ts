@@ -56,6 +56,9 @@ export function validateActOptions(options: ActOptions | undefined): void {
     throw new TestError('INVALID_ARGUMENT', 'agent.act options must be a plain object');
   }
   const loose = options as { readonly schema?: unknown; readonly vision?: unknown };
+  if (options.cacheKey !== undefined) {
+    throw new TestError('INVALID_ARGUMENT', "agent.act takes cacheKey only on a context launch() opened: a test's recordings are keyed by the test already");
+  }
   if (loose.schema !== undefined) {
     throw new ConfigurationError(
       'UNSUPPORTED_CAPABILITY',

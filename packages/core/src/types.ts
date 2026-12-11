@@ -246,6 +246,14 @@ export interface ActOptions extends AgentOption {
    * the action runs.
    */
   onBeforeAction?: BeforeActionHook;
+  /**
+   * Keeps this call's replay recording apart from another call of the same
+   * instruction and params: `checkout`, `cart-best-coupon`. Standalone
+   * `@e2e-dev/core` only: the agent of a context `launch()` opened, or one
+   * `createAgent` made. A test's agent refuses it with `INVALID_ARGUMENT`:
+   * its recordings are keyed by the test already.
+   */
+  cacheKey?: string;
 }
 
 /** The `onBeforeAction` hook of an `act` call. */
@@ -552,6 +560,22 @@ export interface SwipePathOptions {
   momentum?: never;
 }
 
+/**
+ * The queries and input of a screen, without what drives the whole screen
+ * (`ScreenLifecycleMember`): what a frame scope (`scopeScreen`) is, and what
+ * an engine's `extend` builds its members over.
+ */
+export type ScreenScope = Omit<Screen, ScreenLifecycleMember>;
+
+/** The members of a screen that drive the whole screen, which a locator and a frame scope leave out. */
+export type ScreenLifecycleMember = 'navigate' | 'back' | 'screenshot' | 'startRecording' | 'stopRecording';
+
+/** What `screen.navigate` takes beside the URL. */
+export interface NavigateOptions {
+  /** Deadline in milliseconds; defaults to the test's timeout, or `launch`'s `timeout`. */
+  timeout?: number;
+}
+
 export interface Screen {
   /** Creates a lazy role query. An alias such as `img` is rewritten to its role. */
   getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;
@@ -612,6 +636,32 @@ export interface Screen {
   pause(): Promise<void>;
   /** Keys sent to this screen, to whatever holds focus on it. */
   readonly keyboard: Keyboard;
+  /**
+   * Opens `url` on this screen: a path relative to the app's URL, or any
+   * absolute http(s) URL on a browser, which opens the first tab when none
+   * is open yet; a deep link or a path under `app.linkBase` on a device,
+   * which launches the app when it is not running.
+   */
+  navigate(url: string, options?: NavigateOptions): Promise<void>;
+  /** Navigates back once. */
+  back(options?: ActionOptions): Promise<void>;
+  /**
+   * Captures a redacted evidence screenshot and returns its absolute path:
+   * the viewport, the whole page with `fullPage`, or the part `clip` keeps.
+   */
+  screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
+  screenshot(options: AppScreenshotOptions): Promise<string>;
+  /**
+   * Starts recording the screen, until `stopRecording`. One recording at a
+   * time, and none while the test's `video` records: set `{ video: 'off' }`
+   * on the test.
+   */
+  startRecording(options?: RecordingOptions): Promise<void>;
+  /**
+   * Stops the recording and returns its videos in play order: one, or on the
+   * web one per page it showed: a tab switch or a replaced page starts another.
+   */
+  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
 }
 
 /** Keyboard input to one screen. */
@@ -650,12 +700,12 @@ export interface ScreenMatcher {
 
 /**
  * One isolated client of the app: a browser context, an app process, a
- * device. Its `app`, `screen`, and `agent` are the built-in ones, which a
- * test's `app`, `screen`, and `agent` fixtures are too unless `test.extend`
- * overrides them: an override replaces the fixture, never the context's.
- * What only its engine does (cookies on a browser, a locale on a device) is
- * a member of the context itself, `context.<fn>()`; on a config with
- * targets of several engines, checking `platform` narrows to one engine's.
+ * device. Its `screen` and `agent` are the built-in ones, which a test's
+ * `screen` and `agent` fixtures are too unless `test.extend` overrides them:
+ * an override replaces the fixture, never the context's. What only its
+ * engine does (cookies on a browser, a locale on a device) is a member of
+ * the context itself, `context.<fn>()`; on a config with targets of several
+ * engines, checking `platform` narrows to one engine's.
  */
 export interface Context<Platform extends string = string, Metadata = object> {
   /** `default` for the test's own context. */
@@ -671,23 +721,48 @@ export interface Context<Platform extends string = string, Metadata = object> {
    * reports none.
    */
   readonly metadata: Metadata;
-  /** App lifecycle of this context. */
-  readonly app: App;
+  /**
+   * The resolved base URL of the target's app, with the port the run
+   * allocated when `app.url` declared port 0 and no trailing slash, so
+   * `${context.baseUrl}/api/users` joins with one slash; undefined for a
+   * target that declares no `app.url`.
+   */
+  readonly baseUrl: string | undefined;
   /** Agent steps on this context. */
   readonly agent: Agent;
   /** The first screen of this context, for the whole test. */
   readonly screen: Screen;
+  /** The context's persisted storage: cookies and local storage on a browser, app data on a device. */
+  readonly storage: ContextStorage;
+  /**
+   * Recreates the app's execution while keeping persisted storage, then
+   * reopens the app at its base URL when the target declares one. An engine
+   * may take options of its own, as Electron's context takes the launch
+   * options.
+   */
+  restart(): Promise<void>;
   /**
    * Makes another context of the test on the same target: a second user,
-   * with cookies, storage, and app data of its own, and its own `app`,
-   * `screen`, and `agent`. It gets the target's app as configured, and does
-   * not run the target's `app.command`. It closes with the test, or earlier
-   * through its `close()`. Rejects with `UNSUPPORTED_CAPABILITY` on an engine
-   * that cannot host a second one, and outside a test.
+   * with cookies, storage, and app data of its own, and its own `screen` and
+   * `agent`. It gets the target's app as configured, and does not run the
+   * target's `app.command`. It is disposed of with the test, or earlier
+   * through its `dispose()`. Rejects with `UNSUPPORTED_CAPABILITY` on an
+   * engine that cannot host a second one, and outside a test.
    */
   create(options: ContextOptions): Promise<this>;
-  /** Closes a context `create()` made, and cancels the calls still running on it. Idempotent. The test's own context closes with the test, and throws here. */
-  close(): Promise<void>;
+  /** Disposes of a context `create()` made, and cancels the calls still running on it. Idempotent. The test's own context ends with the test, and throws here. */
+  dispose(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+/** A context's persisted storage, as one opaque `Blob` a context of the same engine and app restores. */
+export interface ContextStorage {
+  /** Reads the storage: cookies and local storage on a browser, app data on a device. The blob holds credentials: keep it out of logs and version control. */
+  get(): Promise<Blob>;
+  /** Replaces the whole storage with what `get()` returned. */
+  set(storage: Blob): Promise<void>;
+  /** Clears the storage and recreates the app's execution, then reopens the app at its base URL when the target declares one. */
+  clear(): Promise<void>;
 }
 
 /** What `context.create()` takes. */
@@ -728,7 +803,7 @@ export interface WindowContext<S extends WindowScreen = WindowScreen, Platform e
   waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
 }
 
-export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyboard'> {
+export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyboard' | ScreenLifecycleMember> {
   /** Taps exactly one matching actionable node, `count` times in a row; with `position`, taps that point of its box once it is in view, with no other actionability check. */
   tap(options?: TapOptions): Promise<void>;
   /** Alias of tap. */
@@ -821,6 +896,10 @@ export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyb
   nth(index: number): Locator;
 }
 
+/**
+ * The deprecated `app` fixture: each member forwards to `screen` or `context`.
+ * @deprecated Use `screen.navigate()`, `screen.back()`, `screen.screenshot()`, `screen.startRecording()`, `screen.stopRecording()`, `context.restart()`, `context.storage.clear()`, and `context.baseUrl`.
+ */
 export interface App {
   /**
    * The resolved base URL of the target's app, with the port the run
@@ -1006,11 +1085,14 @@ export interface SetupSession {
 export interface TestFixtures {
   /** Agent steps. Acquiring the built-in agent without a configured model is `MODEL_UNAVAILABLE`. */
   readonly agent: Agent;
-  /** App lifecycle: open, restart, clear state, back, screenshot, recording. */
+  /**
+   * App lifecycle: open, restart, clear state, back, screenshot, recording.
+   * @deprecated Use `screen.navigate()`, `screen.back()`, `screen.screenshot()`, `screen.startRecording()`, `context.restart()`, `context.storage.clear()`, and `context.baseUrl`.
+   */
   readonly app: App;
   /** Semantic queries and the actions on their matches, on the first screen of the test's context for the whole test. */
   readonly screen: Screen;
-  /** The test's own context: its `app`, `screen`, and `agent`, and on an engine with tabs or windows, its other screens. */
+  /** The test's own context: its `screen`, `agent`, and storage, and on an engine with tabs or windows, its other screens. */
   readonly context: Context;
   /** The target's platform label: `web`, `ios`, `android`, or an engine's own string. */
   readonly platform: string;

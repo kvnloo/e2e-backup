@@ -46,8 +46,12 @@ names, and the `appPath` build. Without `appPath`, it checks that the
 ## Point at your app
 
 Set the target's `app.bundleId` to your app's bundle id or package name.
-`app.open()`, `app.restart()`, and `app.clearState()` launch that app. Add
-`appPath` to name a build, an `.app` bundle for iOS or an `.apk` for
+The app launches before a test's first `screen` or `agent` step, and
+`context.restart()` and `context.storage.clear()` relaunch it. Available
+from `e2e` 0.27.0 with `@e2e-dev/mobile` 0.14.0; earlier releases use
+`app.open()`, `app.restart()`, and `app.clearState()`.
+
+Add `appPath` to name a build, an `.app` bundle for iOS or an `.apk` for
 Android:
 
 ```ts
@@ -66,7 +70,7 @@ nothing on its own. Call `context.installApp()` once per device, in a
 fixture with [`auto: true`](/fixtures#run-a-fixture-for-every-test) that
 remembers the devices it installed on (`context.metadata.deviceId`).
 With no path, it installs `app.appPath`.
-Without `bundleId`, `app.open()` launches the app the build installed.
+Without `bundleId`, the app the build installed launches.
 
 To run the suite in CI, see [Mobile jobs](/ci#mobile-jobs).
 
@@ -87,7 +91,7 @@ app: {
   `-e2e YES` on iOS and `--ez e2e true` on Android. See
   [the reference](/reference/mobile#launch-arguments-and-permissions).
 - Permissions are set before the launch, so no system prompt appears.
-  `app.clearState()` resets them with the data, then sets them again.
+  `context.storage.clear()` resets them with the data, then sets them again.
 - `deny` on iOS tells the app no without a prompt. On Android it revokes
   the permission, so the OS asks again.
 - `permissions: 'all'` grants every permission the platform can set: each
@@ -96,7 +100,7 @@ app: {
   skips permissions it grants at install, such as `INTERNET`. The simulator
   refuses to set notifications, so accept that prompt with
   `context.alert('accept')`.
-- Start each test with `app.open()`, which carries both.
+- Start each test with `screen.navigate()`, which carries both.
 - Arguments that select a build mode change what the app is. Give each mode
   its own `app.identity` so its recordings stay apart.
 
@@ -113,13 +117,12 @@ await context.openApp('com.example.app', { relaunch: true, permissions: { camera
 
 `context.setLocale` sets the device's language and region on an iOS
 simulator or an Android device, and e2e puts the old one back when the test
-ends. Call it before `app.open()`, since an iOS app reads the locale when it
-launches. Available from `@e2e-dev/mobile` 0.14.0.
+ends. Call it before the test's first `screen` or `agent` step, since an iOS
+app reads the locale when it launches. Available from `@e2e-dev/mobile` 0.14.0.
 
 ```ts
-test('opens Settings in French', async ({ app, screen, context }) => {
+test('opens Settings in French', async ({ screen, context }) => {
   await context.setLocale('fr-FR');
-  await app.open();
   await expect(screen.getByText('Réglages')).toBeVisible();
 });
 ```
@@ -167,7 +170,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-- Start each test with `app.open()`.
+- Start each test with `screen.navigate()`.
 - The first launch waits for the dev server to bundle the app. Give the
   test's first check a longer timeout.
 - On Android, expo-dev-launcher doesn't read `--initialUrl`. Open the server
@@ -177,18 +180,19 @@ export default {
 ## Write a device test
 
 `screen` maps native controls to common roles such as `button`, `textbox`,
-`listitem`, and `switch`. Use `getByTestId` for native element identifiers.
+`listitem`, and `switch`. Use `getByTestId` for native element identifiers,
+and `screen.locator()` for an agent-device selector (from
+`@e2e-dev/mobile` 0.14.0; earlier releases call `device.locator()`).
 
 ```ts
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('shows the version in dark mode', async ({ agent, app, screen, context }) => {
+test('shows the version in dark mode', async ({ agent, screen, context }) => {
   await context.setAppearance('dark');
-  await app.open();
   await agent.act('go to General, then About');
   await expect(screen.getByRole('button', /^iOS Version/)).toBeVisible();
-  await expect(context.locator('role=navigation-bar id=About')).toBeVisible();
+  await expect(screen.locator('role=navigation-bar id=About')).toBeVisible();
 });
 ```
 
@@ -242,7 +246,7 @@ network, permissions, appearance, app installs, and more. Each call, such as
 `context.setLocale()`, is a `device.<method>` step in the report. The
 [mobile engine reference](/reference/mobile#device) lists every method.
 
-`context.locator` takes an agent-device selector, as in the test above, for
+`screen.locator` takes an agent-device selector, as in the test above, for
 controls that `screen` queries can't name.
 
 `context.installApp` also tests upgrades and fresh installs:
@@ -284,15 +288,14 @@ afterEach(async ({ context }) => {
   await context.setAirplaneMode(false);
 });
 
-test('shows the offline banner', { platforms: ['android'] }, async ({ app, screen, context }) => {
-  await app.open();
+test('shows the offline banner', { platforms: ['android'] }, async ({ screen, context }) => {
   await context.setAirplaneMode(true);
   await expect(screen.getByText('You are offline')).toBeVisible();
 });
 ```
 
 `context.clearKeychain()` resets the simulator's keychain, which
-`app.clearState()` leaves alone, so a stored session token is gone on the
+`context.storage.clear()` leaves alone, so a stored session token is gone on the
 next launch. It is iOS only.
 
 For anything `device` doesn't cover, `context.unstable_raw` has an
@@ -312,23 +315,22 @@ nothing waits for the screen to settle after one.
 
 <Accordion title="Text size and animations">
 `device` has no method for the system text size or animations, so set them
-through `unstable_raw`. Change the text size before `app.open()`. A running
-app can keep the old size until it launches again, so call `app.restart()`
+through `unstable_raw`. Change the text size before the app launches. A running
+app can keep the old size until it launches again, so call `context.restart()`
 after a change mid-test:
 
 ```ts
 import { afterEach, test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-afterEach(async ({ app, context }) => {
+afterEach(async ({ context }) => {
   const { client, selection } = context.unstable_raw;
   await client.settings.update({ ...selection, setting: 'text-size', state: 'large' });
 });
 
-test('the checkout button shows at the largest text size', async ({ app, screen, context }) => {
+test('the checkout button shows at the largest text size', async ({ screen, context }) => {
   const { client, selection } = context.unstable_raw;
   await client.settings.update({ ...selection, setting: 'text-size', state: 'accessibility-extra-extra-extra-large' });
-  await app.open();
   await expect(screen.getByRole('button', 'Checkout')).toBeVisible();
 });
 ```
@@ -337,12 +339,12 @@ test('the checkout button shows at the largest text size', async ({ app, screen,
 both. `setting: 'animations'` with `state: 'off'` or `'on'` is Android only
 and fails on iOS. On Android it sets the window, transition, and animator
 scales to 0 or 1. Both settings outlast the test, so put them back in `afterEach`. The next
-test's `app.open()` relaunches the app, so restoring the setting is enough.
+test launches the app fresh, so restoring the setting is enough.
 </Accordion>
 
 <Accordion title="Photos for a picker test">
 `device` can't add photos to the library, so add them from the host before
-`app.open()`. On an iOS simulator, `xcrun simctl addmedia` does it, and
+the app launches. On an iOS simulator, `xcrun simctl addmedia` does it, and
 `deviceId` is the simulator's UDID. `addmedia` adds a copy on every call, and
 an agent step can't tell identical photos apart, so the sample leaves a marker
 file in the simulator's own data directory and adds the photo once. The marker
@@ -371,9 +373,8 @@ function addPhotoOnce(deviceId: string, file: string): void {
   writeFileSync(marker, file);
 }
 
-test('attaches the receipt from the photo library', { platforms: ['ios'] }, async ({ app, screen, context }) => {
+test('attaches the receipt from the photo library', { platforms: ['ios'] }, async ({ screen, context }) => {
   addPhotoOnce(context.metadata.deviceId, receipt);
-  await app.open();
   await screen.getByLabel('Choose photo').tap();
   await screen.getByRole('image', /^Photo, /).first().tap();
   await expect(screen.getByText(/^Receipt attached/)).toBeVisible();
@@ -414,8 +415,7 @@ afterEach(async ({ context }) => {
   await context.fold('closed');
 });
 
-test('the list and the detail split across the fold', async ({ agent, app, context }) => {
-  await app.open();
+test('the list and the detail split across the fold', async ({ agent, context }) => {
   await context.fold('half-open');
   await agent.assert('the list and the detail sit on either side of the fold', { vision: true });
 });
@@ -435,23 +435,23 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 
 ### Record a transition
 
-[`app.startRecording()` and `app.stopRecording()`](/reference/app#startrecording)
+[`screen.startRecording()` and `screen.stopRecording()`](/reference/app#startrecording)
 record one span of the screen as an `.mp4`. A locator's `boundingBox()`
 gives an element's frame in points (physical pixels on Android).
 
 ```ts
-test('the sheet slides up', { video: 'off' }, async ({ app, screen }) => {
-  await app.open();
-  await app.startRecording({ name: 'sheet' });
+test('the sheet slides up', { video: 'off' }, async ({ screen }) => {
+  await expect(screen.getByRole('button', 'Open sheet')).toBeVisible();
+  await screen.startRecording({ name: 'sheet' });
   await screen.getByRole('button', 'Open sheet').tap();
   await expect(screen.getByText('Sheet title')).toBeVisible();
-  const [video] = await app.stopRecording();
+  const [video] = await screen.stopRecording();
 });
 ```
 
-Start it after `app.open()`. A recording started after `context.closeApp()`
-ends the device session when it stops, so open the app again after it.
-Taps show when [`videoTouches`](/reference/mobile#videotouches) is `true`,
+Start it once the app is open, after a first `screen` step. A recording
+started after `context.closeApp()` ends the device session when it stops,
+so open the app again after it. Taps show when [`videoTouches`](/reference/mobile#videotouches) is `true`,
 except in a device provider's own recording.
 
 ## Several devices
@@ -599,7 +599,7 @@ Some device controls need a simulator or emulator. On a phone, they fail
 with agent-device's message.
 
 - On an iPhone, every device setting is simulator-only: `app.permissions`,
-  `context.setPermission`, `app.clearState()`, `context.setLocation`,
+  `context.setPermission`, `context.storage.clear()`, `context.setLocation`,
   `context.clearLocation`, `context.setAppearance`, `context.setLocale`, the
   biometric methods, and `context.clearKeychain`. So are `context.clipboard`, `context.setClipboard`,
   `context.fold`, `context.lock`, and `context.unlock`.
@@ -828,7 +828,7 @@ export function cloudDevices(options: { provider: string; device: string; osVers
 
 | On the web | On a device |
 | --- | --- |
-| `app.open('/path')` and the agent's `navigate` verb | No app URL and no `navigate`. `app.open()` launches `app.bundleId` fresh, and `context.openLink(url)` opens a link into it. With [`app.linkBase`](/reference/config#linkbase), `app.open('/path')` opens the path as a link |
+| `screen.navigate('/path')` and the agent's `navigate` verb | No app URL and no `navigate`. Each test launches `app.bundleId` fresh, and `context.openLink(url)` opens a link into it. With [`app.linkBase`](/reference/config#linkbase), `screen.navigate('/path')` opens the path as a link |
 | `test.setup` saves a session, `session:` restores it | Not available. A simulator has no portable session snapshot; sign in per test or seed the app |
 | Secret input | `type_secret` and `screen.getByLabel(...).fill(secret)` fill declared secrets into secure fields |
 | `--video` writes a WebM screencast | `--video` writes an MP4 of the device screen (`videoTouches: true` shows taps), or keeps a device provider's own recording |
@@ -846,7 +846,7 @@ export function cloudDevices(options: { provider: string; device: string; osVers
   `filter({ has })` on it and queries scoped to it match nothing, while
   `filter({ hasNot })` keeps every such row, including one you meant to
   exclude. Scope to the screen's `ScrollView`
-  (`context.locator('role=scroll-area')`), or give the children test ids.
+  (`screen.locator('role=scroll-area')`), or give the children test ids.
 - A Jetpack Compose clickable drawn smaller than 48dp shows as two buttons
   in the tree, and a tap fails with `has no parent-owned touch point`. Make
   the control at least 48dp, Android's minimum touch target.
@@ -857,7 +857,7 @@ export function cloudDevices(options: { provider: string; device: string; osVers
   so does the focused field. A container stays visible while one of its
   children shows above the keyboard. `toBeVisible()` fails on other covered
   nodes, and a tap on one fails with `ACTION_FAILED`. Call
-  `context.dismissKeyboard()` or scroll the node clear first. See
+  `screen.keyboard.dismiss()` or scroll the node clear first. See
   [Visibility](/reference/mobile#visibility).
 - `doubleTap()` and `screen.doubleTapAt()` on iOS are two taps about 285 to
   335 ms apart. Give a double-tap detector a window of 350 ms or more.

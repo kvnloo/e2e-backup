@@ -298,6 +298,8 @@ interface OpenHandle {
   videoDir: string | undefined;
   /** Every recording started on the handle, whose stops the close waits for before it removes the directory. */
   readonly recordings: Recording[];
+  /** The handle launched, relaunched, or closed an app: `autoLaunch` leaves it as it is. */
+  appSettled: boolean;
 }
 
 /** One recording of the device: agent-device's screen recording, or the device provider's own. */
@@ -527,6 +529,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private appIdentity: string | undefined;
   /** True from a launch until a snapshot succeeds: an app iOS reports not running in between is still starting, not gone. */
   private launching = false;
+  /** The relaunches of the pinned app, one at a time (`serially`). */
+  private relaunches: Promise<unknown> = Promise.resolve();
   /** The app the build `appPath` installed, once `start` has, itself or through a lease. */
   private installedApp: string | undefined;
   /** The target's app, as `start` received it. */
@@ -757,7 +761,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     } else if (recording?.kind === 'lease') {
       await this.stopLeaseRecording(recording, options.signal);
     }
-    this.handle = { attemptId: randomUUID(), traced: options.traced === true, onEvent: options.onEvent, videoDir: undefined, recordings: [] };
+    this.handle = { attemptId: randomUUID(), traced: options.traced === true, onEvent: options.onEvent, videoDir: undefined, recordings: [], appSettled: false };
     this.generation = new Map();
     this.located.clear();
   }
@@ -1137,6 +1141,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    */
   private launched(identity: string | undefined): void {
     if (identity !== undefined) this.appIdentity = identity;
+    if (this.handle !== undefined) this.handle.appSettled = true;
     this.launching = true;
     this.screenReplaced();
   }
@@ -1162,9 +1167,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * only the session ends.
    */
   async closeApp(signal: AbortSignal): Promise<void> {
-    const app = this.appIdentity ?? this.pinnedApp;
-    await this.command('context.closeApp', (client) => client.apps.close({ ...this.selection(), ...(app === undefined ? {} : { app }) }), signal);
-    this.screenReplaced();
+    // In the launch queue, so an `autoLaunch` queued behind it sees the app settled and launches nothing.
+    await this.serially(async () => {
+      const app = this.appIdentity ?? this.pinnedApp;
+      await this.command('context.closeApp', (client) => client.apps.close({ ...this.selection(), ...(app === undefined ? {} : { app }) }), signal);
+      if (this.handle !== undefined) this.handle.appSettled = true;
+      this.screenReplaced();
+    });
   }
 
   /**
@@ -1220,6 +1229,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // The identity may be a display name no id comparison matches, so it always goes: the next snapshot fills it again.
     this.appIdentity = undefined;
     this.launching = false;
+    // A screen read after removing the pinned app shows what is left, the home screen, not a launch of the app the test
+    // just removed. Removing another app leaves the pinned one to launch as it would have.
+    if (this.handle !== undefined && this.pinnedApp !== undefined && (target === this.pinnedApp || removed === this.pinnedApp)) this.handle.appSettled = true;
     this.screenReplaced();
     if (target === this.installedApp || removed === this.installedApp) this.installedApp = undefined;
     return result['wasInstalled'] === true;
@@ -2130,10 +2142,36 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.markAction(before);
   }
 
+  /**
+   * Launches the pinned app as `app.open()` does, before the first screen
+   * operation of a handle that has not launched, relaunched, or closed an app
+   * yet. Without a pinned app there is nothing to launch.
+   */
+  async autoLaunch(operation: EngineCall): Promise<void> {
+    if (this.handle === undefined || this.handle.appSettled || this.pinnedApp === undefined) return;
+    await this.serially(async () => {
+      // A restart ahead in the queue may have launched the app already.
+      if (this.handle === undefined || this.handle.appSettled) return;
+      await this.relaunch(operation);
+    });
+  }
+
   async restart(operation: EngineCall): Promise<void> {
+    await this.serially(() => this.relaunch(operation));
+  }
+
+  /** Relaunches the pinned app; `serially`, so `autoLaunch` sees a restart that launched it first. */
+  private async relaunch(operation: EngineCall): Promise<void> {
     const app = this.pinnedApp;
     if (app === undefined) throw unsupported(`launching the app needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
     await this.openApp(app, { relaunch: true }, operation.signal);
+  }
+
+  /** Runs a relaunch of the pinned app once no other one is running. */
+  private serially<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.relaunches.then(run, run);
+    this.relaunches = next.catch(() => undefined);
+    return next;
   }
 
   /** Clears the pinned app's persisted state and relaunches it: the device equivalent of a fresh context. */

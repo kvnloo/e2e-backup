@@ -22,7 +22,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { createScreen, locatorInternals, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import type { Browser } from '../../src/browser.ts';
-import { screenMembers, urlResolver } from '../../src/page-members.ts';
+import { navigation, screenMembers } from '../../src/page-members.ts';
 import type { WebScreen } from '../../src/index.ts';
 import type { PlaywrightSurface } from '../../src/surface.ts';
 import { appAt, browserOf, call, startWorker, testStep } from '../helpers/harness.ts';
@@ -109,7 +109,7 @@ describe('screens', () => {
   });
 
   /** What `extend().screen` gives the screen `screen` names, its locator read back as an expression. */
-  type Members = Pick<WebScreen, 'url' | 'goto' | 'evaluate'> & { locator(selector: string): LocatorExpression };
+  type Members = Pick<WebScreen, 'url' | 'navigate' | 'evaluate'> & { locator(selector: string): LocatorExpression };
 
   interface Opened {
     readonly handle: PlaywrightSurface;
@@ -133,12 +133,12 @@ describe('screens', () => {
         if (event.type === 'navigation') went.push(event.line);
       },
     });
-    const resolveUrl = urlResolver(handle.worker.app);
     const members = (screen: string): Members => {
-      const own = screenMembers(handle, createScreen({} as ScreenContext), testStep([], TIMEOUTS, screen), resolveUrl);
+      const step = testStep([], TIMEOUTS, screen);
+      const own = screenMembers(handle, createScreen({} as ScreenContext), step);
       return {
         url: own.url,
-        goto: own.goto,
+        navigate: navigation(handle, step, 'screen.navigate'),
         evaluate: own.evaluate,
         locator: (target) => {
           const internals = locatorInternals(own.locator(target));
@@ -373,14 +373,14 @@ describe('screens', () => {
       await focus(handle, FIRST_SCREEN);
       const download = await browser.waitForDownload(() => tap(handle, selector('#export'), popup.id), { timeout: 10_000 });
       expect(download.suggestedFilename).toBe('export.csv');
-      expect(existsSync(download.absolutePath)).toBe(true);
+      expect(existsSync(download.path)).toBe(true);
     });
   });
 
   it('the trace leaves a navigation the engine made in a background tab to its step, and tells one the app made there', async () => {
     await withHandle(async ({ handle, members, went }) => {
       const popup = await openPopup(handle);
-      await members(popup.id).goto('/other');
+      await members(popup.id).navigate('/other');
       await members(popup.id).evaluate("setTimeout(() => { location.href = '/popup'; }, 0)");
       await expect.poll(() => [...went], { timeout: 10_000 }).toContain(`a background tab navigated to ${url}/popup`);
       expect(went.filter((line) => line.endsWith('/other'))).toEqual([]);
@@ -421,7 +421,7 @@ describe('screens', () => {
       expect(opened).toMatchObject({ title: '', location: 'about:blank', focused: false, first: false });
       expect((await list(handle)).map(({ focused, first }) => ({ focused, first }))).toEqual([{ focused: true, first: true }, { focused: false, first: false }]);
       expect((await handle.observe({}, at())).location).toBe(`${url}/opener`);
-      await members(opened.id).goto('/other');
+      await members(opened.id).navigate('/other');
       expect(await members(opened.id).url()).toBe(`${url}/other`);
       expect((await list(handle)).map((screen) => screen.focused)).toEqual([true, false]);
     });
@@ -441,7 +441,7 @@ describe('screens', () => {
   it('lists a tab too busy to say its title with an empty one, holding no other tab back', async () => {
     await withHandle(async ({ handle, members }) => {
       const opened = await handle.screens.open!(at());
-      await members(opened.id).goto('/busy');
+      await members(opened.id).navigate('/busy');
       const listed = await handle.screens.list({ ...at(), timeoutMs: 10_000 });
       expect(listed.map(({ title, location }) => ({ title, location }))).toEqual([{ title: 'Opener', location: `${url}/opener` }, { title: '', location: `${url}/busy` }]);
     });
@@ -462,7 +462,7 @@ describe('screens', () => {
     });
   });
 
-  it('each screen has url, goto, evaluate, and locator on its own tab, in the background', async () => {
+  it('each screen has url, navigate, evaluate, and locator on its own tab, in the background', async () => {
     await withHandle(async ({ handle, browser, members }) => {
       const popup = await openPopup(handle);
       const screen = members(popup.id);
@@ -473,7 +473,7 @@ describe('screens', () => {
       expect((await handle.locate(screen.locator('h1'), at(popup.id))).map((node) => node.name)).toEqual(['Popup']);
       expect(() => screen.locator('')).toThrow(/screen\.locator\(\) requires a nonempty selector/);
 
-      await screen.goto('/other', { waitUntil: 'domcontentloaded' });
+      await screen.navigate('/other', { waitUntil: 'domcontentloaded' });
       expect(await screen.url()).toBe(`${url}/other`);
       expect(await members(FIRST_SCREEN).url()).toBe(`${url}/opener`);
       expect(await browser.url()).toBe(`${url}/opener`);

@@ -159,7 +159,7 @@ await screen.getByRole('button', 'Increment').tap();`,
   it('adds the lines that passed to test_lines, reads and failures aside, and keeps the ids its screen listed', async () => {
     const drafted = await call('test_lines');
     expect(drafted.text.split('\n').filter((line) => line.startsWith('await '))).toEqual([
-      'await app.open();',
+      'await screen.navigate("/");',
       "await app.open('/');",
       "await screen.getByRole('button', 'Increment').tap();",
       "await expect(screen.getByRole('status', 'Counter')).toHaveText('1');",
@@ -179,13 +179,13 @@ await screen.getByRole('button', 'Increment').tap();`,
 
   it("calls any member of the engine's fixture, and hands it the code's own functions", async () => {
     const result = await runCode(`const before = await context.url();
-await context.goto(before + 'echo');
+await screen.navigate(before + 'echo');
 const inputs = await context.evaluate((selector) => document.querySelectorAll(selector).length, 'input');
 await screen.locator('input').first().fill('by selector');
 const value = await context.evaluate(() => document.querySelector('input').value);
 const tabs = await context.screens();
-await context.keyboard.press('Tab');
-await context.goto(before);
+await screen.keyboard.press('Tab');
+await screen.navigate(before);
 return { path: before.replace(/^https?:\\/\\/[^/]+/, ''), inputs: inputs > 0, value, tabs: tabs.length };`);
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toMatch(/^Returned: \{"path":"\/","inputs":true,"value":"by selector","tabs":1\}\n/);
@@ -202,7 +202,7 @@ return { path: before.replace(/^https?:\\/\\/[^/]+/, ''), inputs: inputs > 0, va
     // A handler is the code's own function, called in the server as a test's is.
     const routed = await runCode(`let requests = 0;
 await context.route('**/*', (route) => { requests++; return route.continue(); });
-await context.reload();
+await screen.reload();
 return requests > 0;`);
     expect(routed.text, routed.text).toMatch(/^Returned: true\n/);
     // What a call resolves with can be a function of the fixture's, called like any other.
@@ -240,20 +240,22 @@ try {
     const result = await runCode(`const tab = await context.newScreen();
 await tab.activate();
 await tab.close();
-return (await context.reload()) === undefined;`);
+return (await screen.reload()) === undefined;`);
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toMatch(/^Returned: true\n/);
     const drafted = await call('test_lines');
-    expect(drafted.text).toMatch(/\nconst (newScreen\d+) = await context\.newScreen\(\);\nawait \1\.activate\(\);\nawait \1\.close\(\);\nawait context\.reload\(\);\n/);
-    expect(drafted.text).toContain('async ({ app, screen, context }) => { ... }');
+    expect(drafted.text).toMatch(/\nconst (newScreen\d+) = await context\.newScreen\(\);\nawait \1\.activate\(\);\nawait \1\.close\(\);\nawait screen\.reload\(\);\n/);
+    expect(drafted.text).toContain('async ({ screen, app, context }) => { ... }');
   });
 
-  it('gives the code the deprecated browser alias too, written down as a context call', async () => {
-    const result = await runCode("await browser.reload();\nreturn [typeof context.reload, typeof context.browser, context.platform, typeof context.metadata.browser].join(' ');");
+  it('gives the code the deprecated browser alias too, written down as a context call, and as itself for a screen member', async () => {
+    const result = await runCode("await browser.reload();\nawait browser.title();\nreturn [typeof context.reload, typeof screen.reload, typeof context.browser, context.platform, typeof context.metadata.browser].join(' ');");
     expect(result.isError, result.text).toBe(false);
-    expect(result.text).toMatch(/^Returned: "function undefined web string"\n/);
-    expect(result.text).toContain('await context.reload();\n');
-    expect(result.text).not.toMatch(/^(?:\d+\. )?await browser\./m);
+    expect(result.text).toMatch(/^Returned: "undefined function undefined web string"\n/);
+    // The alias goes to the shown tab, which the code may change on any line, so a screen member keeps it.
+    expect(result.text).toContain('await browser.reload();\n');
+    expect(result.text).not.toContain('await screen.reload();');
+    expect(result.text).toContain('await context.title(); -> ');
     const drafted = await runCode('await expect(context).toHaveURL(/./);');
     expect(drafted.isError, drafted.text).toBe(false);
   });
@@ -262,6 +264,48 @@ return (await context.reload()) === undefined;`);
     const result = await runCode("await app.open('/');\nawait context.evaluate(() => { document.title = 'Run code title'; });\nreturn [await screen.title(), await screen.isActive(), await screen.isClosed(), typeof screen.locator].join(' ');");
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toMatch(/^Returned: "Run code title true false function"\n/);
+  });
+
+  it('keeps the alias for a screen member while another tab is in front, where screen. would reach the first tab', async () => {
+    const opened = await runCode("await app.open('/');\nconst tab = await context.newScreen();\nawait tab.activate();");
+    expect(opened.isError, opened.text).toBe(false);
+    const result = await runCode('await browser.reload();');
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain('await browser.reload();\n');
+    expect(result.text).not.toContain('await screen.reload();');
+    const closed = await runCode('const [, tab] = await context.screens();\nawait tab.close();');
+    expect(closed.isError, closed.text).toBe(false);
+  });
+
+  it('keeps the alias for a screen member after the code itself brings another tab to the front', async () => {
+    const result = await runCode("await app.open('/');\nconst tab = await context.newScreen();\nawait tab.activate();\nawait browser.reload();\nawait tab.close();");
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain('await browser.reload();\n');
+    expect(result.text).not.toContain('await screen.reload();');
+  });
+
+  it("bounds screen.navigate() by the call's timeout, and a line's own timeout over it", async () => {
+    // Timed inside the code, which then reopens the app, so the call's own read of the screen does not wait on the hung page.
+    const timed = (navigate: string): string => `const started = Date.now();
+let code;
+try {
+  ${navigate};
+} catch (error) {
+  code = error.code;
+}
+const elapsed = Date.now() - started;
+await app.open('/');
+return [code, elapsed];`;
+    const hung = await runCode(timed("await screen.navigate('/hang')"), 1_000);
+    expect(hung.isError, hung.text).toBe(false);
+    const [code, elapsed] = JSON.parse(/^Returned: (.*)$/m.exec(hung.text)![1]!) as [string, number];
+    expect(code).toBe('ACTION_FAILED');
+    expect(elapsed).toBeLessThan(4_000);
+    const own = await runCode(timed("await screen.navigate('/hang', { timeout: 1500 })"), 200);
+    expect(own.isError, own.text).toBe(false);
+    const [, ownElapsed] = JSON.parse(/^Returned: (.*)$/m.exec(own.text)![1]!) as [string, number];
+    expect(ownElapsed).toBeGreaterThanOrEqual(1_000);
+    expect(ownElapsed).toBeLessThan(4_500);
   });
 
   it('keeps the alias for a member only the alias has, where context. would name nothing', async () => {
@@ -408,7 +452,7 @@ return await context.evaluate('document.title');`, 1000);
   it('gives the call an error its handler left in the engine, ends at an error nothing caught, and stays up', async () => {
     // The engine calls a route handler from its own connection, outside the code's turn.
     const handled = await runCode(`await context.route('**/*', (route) => { setTimeout(() => { throw new Error('in a handler'); }, 0); return route.continue(); });
-await context.reload();
+await screen.reload();
 await new Promise((resolve) => setTimeout(resolve, 200));
 return 'done';`);
     expect(handled.isError, handled.text).toBe(true);
@@ -461,7 +505,7 @@ return { array: Array.isArray(items), texts: await Promise.all(items.map((item) 
     const routed = await runCode("await context.route('**/*', async (route) => { await context.title(); return route.continue(); });");
     expect(routed.isError, routed.text).toBe(false);
     const started = Date.now();
-    const reloaded = await runCode("await context.reload();\nawait context.unrouteAll();\nreturn 'reloaded';");
+    const reloaded = await runCode("await screen.reload();\nawait context.unrouteAll();\nreturn 'reloaded';");
     expect(reloaded.text, reloaded.text).toMatch(/^Returned: "reloaded"\n/);
     expect(Date.now() - started).toBeLessThan(10_000);
   });

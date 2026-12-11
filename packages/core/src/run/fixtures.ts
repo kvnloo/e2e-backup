@@ -8,7 +8,7 @@ import type { AgentContext, AgentSelection } from '../agent/invocation.ts';
 import type { ExecutorAttempt, StepExecutor } from '../agent/executor.ts';
 import type { AgentCacheContext } from '../cache/context.ts';
 import type { WorkerModels } from './worker-models.ts';
-import type { EngineContextAliases, EngineExtension } from '../engine/index.ts';
+import type { EngineContextAliases, EngineExtension, EngineStepFactory, EngineStepOptions } from '../engine/index.ts';
 import type { EngineCall, TargetSession } from '../engine/surface.ts';
 import type { DebugTrace } from '../internal/debug.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, TestError } from '../internal/errors.ts';
@@ -17,11 +17,12 @@ import { didYouMean } from '../internal/suggest.ts';
 import { createScreenshotContext, type ScreenshotContext, type WrittenScreenshots } from './screenshots.ts';
 import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from './app-screenshot.ts';
 import { sessionRecordings } from './recordings.ts';
-import { resolveSecretValue, sessionLedger } from './secrecy.ts';
+import { adoptSecrets, resolveSecretValue, sessionLedger } from './secrecy.ts';
+import { rememberStorage, restorableStorage } from './storage-blob.ts';
 import { baseUrlOf } from '../internal/urls.ts';
 import { engineStepFactory } from './engine-steps.ts';
-import { createContext, createSessionContext, ownScreen, type ContextMaker, type ContextParts, type OwnerlessContext, type OwnScreen, type ScreenMembers } from './context.ts';
-import { FIRST_SCREEN } from '../engine/contract.ts';
+import { lazily, pinnedEngine, type AppLifecycle } from './screen-lifecycle.ts';
+import { createContext, createLaunchedContext, createSessionContext, ownScreen, type ContextMaker, type ContextOwnerParts, type ContextParts, type LaunchedContext, type OwnerlessContext, type OwnScreen, type ScreenExtender } from './context.ts';
 import { DEPRECATED_CONTEXT_ALIASES } from '../internal/context-aliases.ts';
 import { createRequest } from './request.ts';
 import type { AttemptBudget } from './budget.ts';
@@ -30,7 +31,7 @@ import { createScreen, type ScreenContext, type SecretResolver } from '../locato
 import { resolveAgentTools, resolveTools } from '../config/agent.ts';
 import type { ResolvedAgentConfig, ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { launchesPinnedApp } from '../config/targets.ts';
-import type { AgentTool, App, AppScreenshotOptions, CommandConfig, Context, FixtureScope, RecordingOptions, SetupSession, TestFixtures } from '../types.ts';
+import type { AgentTool, App, AppScreenshotOptions, CommandConfig, Context, ContextOptions, FixtureScope, RecordingOptions, SetupSession, TestFixtures } from '../types.ts';
 import type { StepRecord, StepRecorder } from './steps.ts';
 
 export interface ArtifactSink {
@@ -123,21 +124,20 @@ export interface AttemptEnvironment {
  * What owns an attempt's `context`: its agent, its end, and the contexts
  * `context.create()` makes beside it.
  * - `test`: the test's own context. `contexts` makes its siblings
- *   (`made-contexts.ts`), and it closes with the test.
+ *   (`made-contexts.ts`), and it ends with the test.
  * - `made`: a context `context.create()` made, with the key its files are
- *   named after (`MadeContexts`) and what closes it.
+ *   named after (`MadeContexts`) and what disposes of it.
  * - `none`: a suite hook or an `e2e mcp` session. No test
  *   attempt could own a made context, so `create()` refuses.
- * - `session`: a session a `launch()` host opens. Its `context` is a
- *   `SessionContext`, without `agent`, `create`, and `close`: an agent there
- *   is `agent()` of `@e2e-dev/core/agent`, another context is another
- *   `host.newSession()`, and the session's own `close()` ends it.
+ * - `launched`: a context `launch()` returned or one its `create()` made.
+ *   Its `context` is a `LaunchedContext`, without the members only a test's
+ *   has, and its agent, siblings, and end are `launch()`'s.
  */
 export type ContextOwner =
   | { readonly kind: 'test'; readonly contexts: ContextMaker }
-  | { readonly kind: 'made'; readonly contexts: ContextMaker; readonly name: string; readonly key: string; close(): Promise<void> }
+  | { readonly kind: 'made'; readonly contexts: ContextMaker; readonly name: string; readonly key: string; dispose(): Promise<void> }
   | { readonly kind: 'none' }
-  | { readonly kind: 'session' };
+  | ({ readonly kind: 'launched' } & ContextOwnerParts);
 
 /** Builds the lazy fixture graph for one attempt. */
 export interface AttemptFixtures {
@@ -214,10 +214,6 @@ export function pinnedScreenContext(context: ScreenContext): ScreenContext {
   return context.engine.session.windows.addressable ? { ...context, engine: pinnedEngine(context.engine) } : context;
 }
 
-/** `engine` with every operation naming the first screen, where the engine addresses screens; else `engine` itself. */
-export function pinnedEngine(engine: LocatorEngine): LocatorEngine {
-  return engine.session.windows.addressable ? engine.onScreen(FIRST_SCREEN) : engine;
-}
 
 export function createFixtures(environment: AttemptEnvironment): AttemptFixtures {
   const ledger = sessionLedger(environment.session, environment.config.allSecrets);
@@ -335,10 +331,12 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
   // A test's `screen` and `app` stay on the first screen; the agent and the engine's context members go to the focused one.
   const pinned = pinnedScreenContext(screenContext);
   const fixtures = {} as AttemptFixtures['fixtures'];
-  const screenMembers = engineScreenMembers(environment, extension);
+  const screenExtension = engineScreenExtender(extension, (over) => engineStepFactory(environment, over), environment.target);
+  const lifecycleOf = (over: LocatorEngine): AppLifecycle => appLifecycle(environment, over);
   const context: CoreFixtureContext = {
-    environment, engine, screenContext, pinned, agentRuntime, fixtures, extension, screenMembers,
-    builtInScreen: lazily(() => ownScreen(pinned, screenMembers)),
+    environment, engine, screenContext, pinned, agentRuntime, fixtures, extension, screenExtension,
+    builtInScreen: lazily(() => ownScreen(pinned, screenExtension, lifecycleOf)),
+    lifecycleOf,
   };
   const factories: Record<string, () => unknown> = {};
   for (const [name, fixture] of Object.entries(CORE_FIXTURES)) {
@@ -373,28 +371,55 @@ interface CoreFixtureContext {
   readonly fixtures: CoreFixtureValues;
   /** What the engine adds over the session (`Engine.extend`), built on first read. */
   readonly extension: () => EngineExtension | undefined;
-  /** What the engine adds to each window screen (`EngineExtension.screen`). */
-  readonly screenMembers: ScreenMembers;
+  /** What the engine gives each screen (`EngineExtension`'s `keyboard`, `navigate`, and `screen`). */
+  readonly screenExtension: ScreenExtender;
+  /** The app lifecycle over the screen an engine names. */
+  readonly lifecycleOf: (engine: LocatorEngine) => AppLifecycle;
 }
 
-/** The attempt's fixtures as they are built: `context` is the trimmed one on a `launch()` session (`ContextOwner`), which reads its fixtures by name and types them itself. */
-type CoreFixtureValues = Omit<AttemptFixtures['fixtures'], 'context'> & { readonly context: Context | OwnerlessContext };
+/** The attempt's fixtures as they are built: `context` is the trimmed one of a `launch()` context (`ContextOwner`), which types it itself. */
+type CoreFixtureValues = Omit<AttemptFixtures['fixtures'], 'context'> & { readonly context: Context | LaunchedContext };
 
 /**
- * What the engine adds to each window screen (`EngineExtension.screen`),
- * with the screen's steps naming it. A plain object, as `addMembers` copies
- * own properties only.
+ * What the engine gives each screen (`EngineExtension`'s `keyboard`,
+ * `navigate`, and `screen`), each hook built with the step factory `stepOf`
+ * makes over the screen's engine, so the screen's steps name it.
  */
-function engineScreenMembers(environment: Pick<AttemptEnvironment, 'steps' | 'budget' | 'target'>, extension: () => EngineExtension | undefined): ScreenMembers {
-  return (screen, own, info) => {
-    const declared = extension()?.screen;
-    if (declared === undefined) return {};
-    const members: unknown = declared(screen, info, engineStepFactory(environment, own.engine));
-    if (typeof members !== 'object' || members === null) {
-      throw new ConfigurationError('INVALID_CONFIG', `engine ${environment.target.engine.name}: extend().screen must return an object of members`);
-    }
-    return members;
+export function engineScreenExtender(extension: () => EngineExtension | undefined, stepOf: (engine: LocatorEngine) => EngineStepFactory, target: ResolvedTarget): ScreenExtender {
+  const engineName = target.engine.name;
+  const checked = <T>(value: T, hook: string, kind: 'object' | 'function', what: string): T => {
+    if (typeof value !== kind || value === null) throw new ConfigurationError('INVALID_CONFIG', `engine ${engineName}: extend().${hook} must return ${what}`);
+    return value;
   };
+  return (own, info) => {
+    const declared = extension();
+    if (declared === undefined) return {};
+    const step = stepOf(own.engine);
+    const { keyboard, navigate, screen } = declared;
+    return {
+      keyboard: keyboard === undefined ? undefined : (core) => checked(keyboard(core, info, step), 'keyboard', 'object', 'an object of keys'),
+      navigate: navigate === undefined ? undefined : checked(navigate(info, classifiedOpen(step, target)), 'navigate', 'function', 'a function'),
+      // A plain object, as `addMembers` copies own properties only.
+      members: screen === undefined ? undefined : (built) => checked(screen(built, info, step), 'screen', 'object', 'an object of members'),
+    };
+  };
+}
+
+/**
+ * `step` with a refused connection in what a step body throws reported as
+ * the app being down (`failedOpen`), for the engine's own `navigate`: the
+ * step records and redacts the error the caller gets.
+ */
+function classifiedOpen(step: EngineStepFactory, target: ResolvedTarget): EngineStepFactory {
+  return <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (call: EngineCall, ...args: Args) => Promise<Result>) =>
+    step(options, async (call, ...args: Args) => {
+      try {
+        return await run(call, ...args);
+      } catch (cause) {
+        const [url] = args;
+        throw typeof url === 'string' ? failedOpen(target, url, cause) : cause;
+      }
+    });
 }
 
 /**
@@ -439,13 +464,11 @@ type WorkerFixtureContext = {
 type CoreFixture<Value> = {
   readonly scope: CoreFixtureScope;
   /**
-   * Whether a session a `launch()` host opens holds it. Not what belongs to
-   * a test, or to what only `e2e run`, `e2e explore`, and `e2e mcp` start;
-   * `context` is test-scoped and held all the same, since
-   * `screen` stays on the first screen and the others are reached through
-   * it, without its `agent`, `create`, and `close`.
+   * Whether reading it needs the engine: a test whose code reads none of
+   * these launches no app (`e2e run` starts no worker and opens no handle
+   * for it).
    */
-  readonly launched: boolean;
+  readonly engine: boolean;
 } & (
   | { create(context: CoreFixtureContext): Value }
   | { ofWorker(worker: WorkerFixtureContext): Value }
@@ -461,51 +484,52 @@ type CoreFixture<Value> = {
 export const CORE_FIXTURES: { readonly [Name in keyof CoreFixtureValues]: CoreFixture<CoreFixtureValues[Name]> } = {
   agent: {
     scope: 'test',
-    launched: false,
+    engine: true,
     create({ agentRuntime }) {
       // The attempt's own agent is checked as the fixture is acquired.
       agentRuntime.select(undefined);
       return createAgentFixture(agentRuntime);
     },
   },
-  app: { scope: 'test', launched: true, create: ({ environment, pinned }) => createApp(environment, pinned.engine) },
-  screen: { scope: 'test', launched: true, create: ({ builtInScreen }) => builtInScreen().screen },
+  app: { scope: 'test', engine: true, create: ({ environment, pinned }) => createApp(environment, pinned.engine) },
+  screen: { scope: 'test', engine: true, create: ({ builtInScreen }) => builtInScreen().screen },
   context: {
     scope: 'test',
-    launched: true,
-    create({ environment, screenContext, fixtures, builtInScreen, extension, screenMembers }) {
+    engine: true,
+    create({ environment, screenContext, fixtures, builtInScreen, extension, screenExtension, lifecycleOf }) {
       const owner = environment.contextOwner;
       const parts: ContextParts = {
         name: owner.kind === 'made' ? owner.name : DEFAULT_CONTEXT,
         target: environment.target.name,
         platform: environment.target.platform,
-        app: fixtures.app,
         screen: builtInScreen(),
         base: screenContext,
+        lifecycle: lifecycleOf,
         members: () => extension()?.context ?? {},
         metadata: () => extension()?.metadata,
-        screenMembers,
+        screenExtension,
+        restartWith: () => extension()?.restart,
       };
-      if (owner.kind === 'session') return createSessionContext(parts);
+      if (owner.kind === 'launched') return createLaunchedContext(parts, owner);
       return createContext(parts, {
         create: (options) =>
           owner.kind === 'none'
-            ? Promise.reject(new ConfigurationError('UNSUPPORTED_CAPABILITY', 'context.create() makes a context of a test that `e2e run` runs, which closes it with the test: nothing here would own one'))
-            : owner.contexts.create(options),
-        close: () =>
+            ? Promise.reject(new ConfigurationError('UNSUPPORTED_CAPABILITY', 'context.create() makes a context of a test that `e2e run` runs, which disposes of it with the test: nothing here would own one'))
+            : owner.contexts.create(options as ContextOptions),
+        dispose: () =>
           owner.kind === 'made'
-            ? owner.close()
-            : Promise.reject(new TestError('INVALID_ARGUMENT', "context.close() closes a context that context.create() made: the test's own context closes with the test")),
+            ? owner.dispose()
+            : Promise.reject(new TestError('INVALID_ARGUMENT', `context.dispose() disposes of a context that context.create() made: the test's own context ends with the test`)),
         agent: () => fixtures.agent,
       });
     },
   },
-  platform: { scope: 'worker', launched: true, ofWorker: ({ target }) => target.platform },
-  request: { scope: 'test', launched: false, create: ({ environment, engine }) => createRequest({ environment, actionTimeout: () => engine.actionTimeout }) },
-  services: { scope: 'worker', launched: false, ofWorker: ({ services }) => services },
+  platform: { scope: 'worker', engine: false, ofWorker: ({ target }) => target.platform },
+  request: { scope: 'test', engine: false, create: ({ environment, engine }) => createRequest({ environment, actionTimeout: () => engine.actionTimeout }) },
+  services: { scope: 'worker', engine: false, ofWorker: ({ services }) => services },
   session: {
     scope: 'test',
-    launched: false,
+    engine: true,
     create: ({ environment }) => ({
       save: async (name: string) => {
         const saveSession = environment.saveSession;
@@ -540,6 +564,11 @@ function builtInScope(name: string): FixtureScope | undefined {
   return coreFixture(name)?.scope ?? ((DEPRECATED_CONTEXT_ALIASES as readonly string[]).includes(name) ? 'test' : undefined);
 }
 
+/** Whether reading the built-in `name` needs the engine: the core fixtures that say so, and every deprecated alias, a part of `context`. */
+function needsEngine(name: string): boolean {
+  return coreFixture(name)?.engine ?? (DEPRECATED_CONTEXT_ALIASES as readonly string[]).includes(name);
+}
+
 /** Returns true when reading `name` requires an attempt, which is every fixture except core fixtures derived from the target or worker. */
 function needsAttempt(name: string): boolean {
   const fixture = coreFixture(name);
@@ -560,6 +589,8 @@ export interface BuiltInFixtures {
   scope(name: string): FixtureScope | undefined;
   /** Returns true when reading `name` requires an engine attempt, which is every built-in except those derived from the target or worker. */
   needsAttempt(name: string): boolean;
+  /** Whether reading the built-in `name` needs the engine, so a test whose code reads it launches the app. */
+  needsEngine(name: string): boolean;
   /** The value of a built-in that needs no attempt. */
   attemptless(name: string): unknown;
   /** Why the target has no fixture `name`, beside the fixtures `available` to the code that asked. */
@@ -573,6 +604,7 @@ export function builtInFixtures(target: BuiltInTarget, services: Readonly<Record
     names: BUILT_IN_NAMES,
     scope: builtInScope,
     needsAttempt,
+    needsEngine,
     attemptless(name) {
       const fixture = coreFixture(name);
       return fixture !== undefined && 'ofWorker' in fixture ? fixture.ofWorker({ target, services }) : undefined;
@@ -590,6 +622,7 @@ export const DECLARED_BUILT_INS: Omit<BuiltInFixtures, 'attemptless'> = {
   names: BUILT_IN_NAMES,
   scope: builtInScope,
   needsAttempt,
+  needsEngine,
   missing: (name) => `no fixture is called "${name}"`,
 };
 
@@ -631,10 +664,9 @@ export interface EngineMembers {
  * aliases it keeps, its calls recorded in `environment.steps` under
  * `environment.budget`. `e2e mcp` gives it to the code of a session
  * attached to a held test, whose calls are not the test's steps. What a
- * member changes lives in the session, so the held test sees it. `app` is
- * the session's, on the first screen as a test's is.
+ * member changes lives in the session, so the held test sees it.
  */
-export function createEngineMembers(environment: EngineMemberEnvironment, app: App): EngineMembers {
+export function createEngineMembers(environment: EngineMemberEnvironment): EngineMembers {
   const { config, target } = environment;
   const ledger = sessionLedger(environment.session, config.allSecrets);
   const screenContext = createScreenContext({
@@ -650,17 +682,19 @@ export function createEngineMembers(environment: EngineMemberEnvironment, app: A
     appOrigin: target.app.base?.origin,
   });
   const extension = environment.session.extend(engineStepFactory(environment, screenContext.engine), createScreen(screenContext));
-  const screenMembers = engineScreenMembers(environment, () => extension);
+  const screenExtension = engineScreenExtender(() => extension, (engine) => engineStepFactory(environment, engine), target);
+  const lifecycle = (engine: LocatorEngine): AppLifecycle => appLifecycle(environment, engine);
   const context = createSessionContext({
     name: DEFAULT_CONTEXT,
     target: target.name,
     platform: target.platform,
-    app,
-    screen: ownScreen(pinnedScreenContext(screenContext), screenMembers),
+    screen: ownScreen(pinnedScreenContext(screenContext), screenExtension, lifecycle),
     base: screenContext,
+    lifecycle,
     members: () => extension?.context ?? {},
     metadata: () => extension?.metadata,
-    screenMembers,
+    screenExtension,
+    restartWith: () => extension?.restart,
   });
   return { context, aliases: extension?.aliases ?? {} };
 }
@@ -729,6 +763,13 @@ function unreachableApp(cause: unknown, url: string, command: CommandConfig | un
   );
 }
 
+/** What an open of `url` on `target` that failed with `cause` throws: a refused connection as the app being down, at the URL resolved against the app's for display; else `cause`. */
+function failedOpen(target: ResolvedTarget, url: string, cause: unknown): unknown {
+  const { base } = target.app;
+  const shown = base !== undefined && URL.canParse(url, base.href) ? new URL(url, base.href).href : url;
+  return unreachableApp(cause, shown, target.app.command) ?? cause;
+}
+
 /** Each app fixture `createApp` built, with whether its `app.open()` opens anything (`opensApp`). */
 const appsOpening = new WeakMap<App, () => boolean>();
 
@@ -741,11 +782,11 @@ export function opensApp(app: App): boolean {
   return appsOpening.get(app)?.() ?? false;
 }
 
-/** Builds the portable app fixture with the session's shared screenshot policy. */
-export function createApp(
-  environment: Pick<AttemptEnvironment, 'config' | 'steps' | 'target' | 'session' | 'artifacts'>,
-  engine: LocatorEngine,
-): App {
+/** What the app lifecycle of a session is built from. */
+export type LifecycleEnvironment = Pick<AttemptEnvironment, 'config' | 'steps' | 'target' | 'session' | 'artifacts'>;
+
+/** Builds the app lifecycle of `environment`'s session over the screen `engine` names. */
+export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorEngine): AppLifecycle {
   const { config, steps, target } = environment;
   const recordings = sessionRecordings(environment.session, target.name);
   /** What bounds an open, a restart, or a link open: the default a program set, else the test's timeout. */
@@ -760,9 +801,7 @@ export function createApp(
     try {
       await engine.session.app.open(url, engine.operation(timeoutMs));
     } catch (cause) {
-      const { base } = target.app;
-      const shown = base !== undefined && URL.canParse(url, base.href) ? new URL(url, base.href).href : url;
-      throw unreachableApp(cause, shown, target.app.command) ?? cause;
+      throw failedOpen(target, url, cause);
     }
   };
 
@@ -783,94 +822,124 @@ export function createApp(
     });
 
   /**
-   * `app.open(path)`, or `app.open()` on a target with an app URL: the path,
-   * else the base URL, goes to the engine's `navigate` as written. The
-   * engine resolves it against what it drives (`app.url` on a browser,
-   * `app.linkBase` on a device) and refuses what it cannot open. An engine
-   * that navigates nowhere launches its app and takes no path.
+   * Opens `url` as written: the engine resolves it against what it drives
+   * (`app.url` on a browser, `app.linkBase` on a device) and refuses what it
+   * cannot open. An engine that navigates nowhere (desktop, Electron)
+   * launches its app and takes no URL, whatever the target declares.
    */
-  const openUrl = (label: string, url: string): Promise<void> =>
-    steps.run('app', 'app.open', label, async () => {
-      if (target.app.base === undefined && !engine.session.verbs.has('navigate')) {
+  const openUrl = (api: string, label: string, url: string, timeout: number | undefined): Promise<void> =>
+    steps.run('app', api, label, async () => {
+      if (!engine.session.verbs.has('navigate')) {
         throw new ConfigurationError(
-          'APP_URL_REQUIRED',
-          `app.open("${url}") needs an app URL and target "${target.name}" has none: without one, app.open() launches the pinned app and takes no path`,
+          'UNSUPPORTED_CAPABILITY',
+          `${api}("${url}") cannot run on target "${target.name}": engine ${target.engine.name} opens no URL or link, it launches the app and takes no path`,
         );
       }
-      await openAt(url, lifecycleMs());
+      await openAt(url, timeout ?? lifecycleMs());
     });
 
   /**
    * `app.open()` on a target with no URL, a device: it launches the pinned
-   * app fresh, the way Maestro's `launchApp` does, and is what a test calls
-   * before it looks at the screen. An engine without `restart` is refused
-   * here; one with it reports its own reason it cannot launch, such as a
-   * build not installed yet.
+   * app fresh, the way Maestro's `launchApp` does. An engine without
+   * `restart` is refused here; one with it reports its own reason it cannot
+   * launch, such as a build not installed yet.
    */
-  const launchPinnedApp = (): Promise<void> =>
-    steps.run('app', 'app.open', '', async () => {
+  const launchPinnedApp = (api: string): Promise<void> =>
+    steps.run('app', api, '', async () => {
       const restart = engine.session.app.restart;
       if (restart === undefined) {
         throw new ConfigurationError(
           'UNSUPPORTED_CAPABILITY',
-          `app.open() has nothing to open on target "${target.name}": it has no app URL, and engine ${target.engine.name} does not relaunch a pinned app`,
+          `${api}() has nothing to open on target "${target.name}": it has no app URL, and engine ${target.engine.name} does not relaunch a pinned app`,
         );
       }
       // An engine that navigates opens a URL; only a pinned app (a bundle id or app path) gives it something to launch instead.
       if (!launchesPinnedApp(target, engine.session)) {
         throw new ConfigurationError(
           'APP_URL_REQUIRED',
-          `app.open() needs an app URL and target "${target.name}" has none: engine ${target.engine.name} navigates, and the target pins no app to launch`,
+          `${api}() needs an app URL and target "${target.name}" has none: engine ${target.engine.name} navigates, and the target pins no app to launch`,
         );
       }
       await restart(engine.operation(lifecycleMs()));
     });
 
-  const app: App = {
+  /** The engine's storage capability, or `UNSUPPORTED_CAPABILITY` naming `api`. */
+  const storage = (api: string) => {
+    const { captureState, restoreState } = engine.session;
+    if (captureState === undefined || restoreState === undefined) {
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api}() cannot run on target "${target.name}": engine ${target.engine.name} has no storage capability`);
+    }
+    return { capture: captureState, restore: restoreState };
+  };
+
+  return {
     baseUrl: target.app.base === undefined ? undefined : baseUrlOf(target.app.base),
-    open: (openPath?: string) =>
-      openPath !== undefined ? openUrl(openPath, openPath) : target.app.base === undefined ? launchPinnedApp() : openUrl('/', target.app.base.href),
-    restart: () =>
-      steer('app.restart', (operation) => {
+    opens: () => target.app.base !== undefined || launchesPinnedApp(target, engine.session),
+    open: (api, openPath) =>
+      openPath !== undefined ? openUrl(api, openPath, openPath, undefined) : target.app.base === undefined ? launchPinnedApp(api) : openUrl(api, '/', target.app.base.href, undefined),
+    navigate: (api, url, timeout) => openUrl(api, url, url, timeout),
+    restart: (api) =>
+      steer(api, (operation) => {
         const restart = engine.session.app.restart;
         if (restart === undefined) {
-          throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `app.restart() cannot run on target "${target.name}": engine ${target.engine.name} does not relaunch its app`);
+          throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api}() cannot run on target "${target.name}": engine ${target.engine.name} does not relaunch its app`);
         }
         return restart(operation);
       }),
-    clearState: () => steer('app.clearState', (operation) => engine.session.app.reset(operation)),
-    async back(): Promise<void> {
-      await steps.run('app', 'app.back', '', async () => {
-        await engine.session.app.back(engine.operation());
-      });
-    },
-    async screenshot(labelOrOptions?: string | AppScreenshotOptions, options?: AppScreenshotOptions): Promise<string> {
-      const call = parseAppScreenshotCall(labelOrOptions, options);
-      return steps.run('app', 'app.screenshot', describeAppScreenshot(call), async () => {
+    clear: (api) => steer(api, (operation) => engine.session.app.reset(operation)),
+    back: (api, timeout) => steps.run('app', api, '', () => engine.session.app.back(engine.operation(timeout ?? lifecycleMs()))),
+    screenshot: async (api, labelOrOptions, options) => {
+      const call = parseAppScreenshotCall(labelOrOptions, options, api);
+      return steps.run('app', api, describeAppScreenshot(call), async () => {
         const relative = await captureAppScreenshot(engine, environment.artifacts.dir, call);
         environment.steps.attachArtifact(environment.artifacts.register('screenshot', relative));
         return path.join(environment.artifacts.dir, relative);
       });
     },
-    async startRecording(options?: RecordingOptions): Promise<void> {
+    startRecording: (api, options) => {
       const name = options?.name;
-      await steps.run('app', 'app.startRecording', typeof name === 'string' ? name : '', async () => {
+      return steps.run('app', api, typeof name === 'string' ? name : '', async () => {
         await recordings.startSpan(name, engine.operation());
       });
     },
-    stopRecording: () =>
-      steps.run('app', 'app.stopRecording', '', async () => {
+    stopRecording: (api) =>
+      steps.run('app', api, '', async () => {
         const { ids, videos } = await recordings.stopSpan(engine.operation(), environment.artifacts);
         for (const id of ids) environment.steps.attachArtifact(id);
         return videos;
       }),
+    readStorage: (api) =>
+      steps.run('app', api, '', async () => {
+        const { capture } = storage(api);
+        const { data, expiresAt } = await capture(engine.operation(lifecycleMs()));
+        rememberStorage(data, sessionLedger(environment.session, config.allSecrets), target, expiresAt);
+        return data;
+      }),
+    writeStorage: (api, data) =>
+      steps.run('app', api, '', async () => {
+        if (!(data instanceof Blob)) throw new TestError('INVALID_ARGUMENT', `${api}() takes the Blob storage.get() returned`);
+        const secrets = restorableStorage(`${api}()`, data, target);
+        const { restore } = storage(api);
+        // Before the engine has it: the restored app can echo a value this context never configured.
+        adoptSecrets(sessionLedger(environment.session, config.allSecrets), secrets);
+        await restore({ data }, engine.operation(lifecycleMs()));
+      }),
   };
-  appsOpening.set(app, () => target.app.base !== undefined || launchesPinnedApp(target, engine.session));
-  return app;
 }
 
-/** Builds a value on first read and keeps it. */
-export function lazily<T>(build: () => T): () => T {
-  let built: { value: T } | undefined;
-  return () => (built ??= { value: build() }).value;
+/** The deprecated `app` fixture over `lifecycle`, each call a step named `app.<member>`. */
+export function createApp(environment: LifecycleEnvironment, engine: LocatorEngine): App {
+  const lifecycle = appLifecycle(environment, engine);
+  const app: App = {
+    baseUrl: lifecycle.baseUrl,
+    open: (openPath?: string) => lifecycle.open('app.open', openPath),
+    restart: () => lifecycle.restart('app.restart'),
+    clearState: () => lifecycle.clear('app.clearState'),
+    back: () => lifecycle.back('app.back', undefined),
+    screenshot: (labelOrOptions?: string | AppScreenshotOptions, options?: AppScreenshotOptions) => lifecycle.screenshot('app.screenshot', labelOrOptions, options),
+    startRecording: (options?: RecordingOptions) => lifecycle.startRecording('app.startRecording', options),
+    stopRecording: () => lifecycle.stopRecording('app.stopRecording'),
+  };
+  appsOpening.set(app, lifecycle.opens);
+  return app;
 }

@@ -91,10 +91,10 @@ test.describe('device fixture', () => {
   // closeApp ends agent-device's session, so what follows reaches this
   // worker's device only by naming it. CI boots two iOS simulators, where a
   // command that named none failed with "2 devices match this request equally".
-  test('closeApp leaves the next commands on the same device', async ({ app, context, platform, screen }) => {
+  test('closeApp leaves the next commands on the same device', async ({ context, platform, screen }) => {
     await context.closeApp();
     if (platform === 'ios') await context.clearKeychain();
-    await app.clearState();
+    await context.storage.clear();
     expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('Login Form')).toBeVisible();
   });

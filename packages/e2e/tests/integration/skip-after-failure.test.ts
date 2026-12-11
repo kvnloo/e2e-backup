@@ -150,7 +150,7 @@ describe('a runtime skip after a failure', () => {
 
   it('exits 3 when a skipped test cleanup fails, keeping the test skipped', () => {
     const { report, output, exitCode } = runSkipped(
-      `test('clean skip', () => { test.skip('not applicable'); });`,
+      `test('clean skip', ({ app }) => { void app; test.skip('not applicable'); });`,
       'failOnSkippedFailure: true,',
       0,
       `async () => { throw new Error('cleanup failed'); }`,

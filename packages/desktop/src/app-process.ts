@@ -272,12 +272,14 @@ export class AppProcess {
    * `quit` for a caller that asked for the app to end: a copy the session
    * attached to is never quit, so it throws `refusal()`. Decided in the
    * queue, so an attach still running when the call came cannot turn the
-   * quit into a quiet detach.
+   * quit into a quiet detach. `onQuit` runs in the queue once the app is
+   * gone, before the next launch or quit starts.
    */
-  quitLaunched(signal: AbortSignal, timeoutMs: number, refusal: () => Error): Promise<void> {
+  quitLaunched(signal: AbortSignal, timeoutMs: number, refusal: () => Error, onQuit: () => void): Promise<void> {
     return this.serially(async () => {
       if (this.attached) throw refusal();
       await this.quitNow(signal, timeoutMs);
+      onQuit();
     });
   }
 

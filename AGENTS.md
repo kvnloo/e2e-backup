@@ -14,7 +14,7 @@ There is no separate spec. The code is the contract, pinned in three places:
   assertions (`@ts-expect-error` lines) for the parts that are easy to loosen
   by accident; it runs under the package `typecheck`, never under vitest.
 - Wire formats live in `packages/e2e/schema/*.schema.json` (report-1,
-  session-1, agent-judgment-2, `SessionState`'s session-state-2, `e2e doctor`'s doctor-1, the scheduler's advisory timings-1, `--since-last-run`'s advisory since-last-run-1, and the superseded agent-judgment-1) with a valid and an invalid fixture
+  session-1, agent-judgment-2, `e2e doctor`'s doctor-1, the scheduler's advisory timings-1, `--since-last-run`'s advisory since-last-run-1, and the superseded agent-judgment-1) with a valid and an invalid fixture
   each. Integration tests validate every generated report and session envelope
   against them; `tests/unit/schema-fixtures.test.ts` checks the fixtures. A
   wire change edits the schema, both fixtures, and the producer in one review.
@@ -55,13 +55,13 @@ the way a user would.
   worker an `@e2e-dev/core` host, a made context, or MCP keeps alive, with a
   `WorkerPolicy` per kind), and `run/standalone-attempt.ts` (one attempt:
   launch, fixtures, optional session
-  deadline, close). `src/core/` is its own surface: `launch` opens a
-  `core` attempt (no attempt published to `globalThis`, no trace, no session
-  deadline), `SessionState` the `session-state-2` export, and `createAgent`
-  (`@e2e-dev/core/agent`) the agent with a per-`cacheKey` replay cache settled
-  at session close. A host shares its static secrets with every session in
+  deadline, close). `src/core/` is its own surface: `launch` opens a worker
+  and a `core` attempt per context on it (no attempt published to
+  `globalThis`, no trace, no session deadline), and `createAgent`
+  (`@e2e-dev/core/agent`) another agent over a context, its replay cache
+  settled when the context is disposed of. A worker shares its static secrets with every context in
   the process while it is open (`run/secrecy.ts`), and inside a test the
-  running attempt takes charge of the host and its sessions, records their
+  running attempt takes charge of the worker and its contexts, records their
   steps, and keeps their screenshots and video (`run/guest-steps.ts`), both through
   `globalThis`, so they hold between two installed copies of the package.
   Those copies are one version: `internal/realm-slot.ts` throws as a copy of
@@ -196,7 +196,8 @@ the way a user would.
   one of the calls. The packages are optional dependencies here, and the
   desktop engine's JavaScript is never loaded. `DesktopDriver` there names the calls it makes, and
   `tests/types/desktop-driver.ts` checks the generated
-  `packages/desktop/src/native.ts` against it. `app.open()` launches the project's `electron`
+  `packages/desktop/src/native.ts` against it. The first screen operation (`autoLaunch`) or `context.restart()`
+  launches the project's `electron`
   package on `app.appPath` (or `executablePath`) with a private
   `--user-data-dir` per attempt; `prepare` downloads the Electron binary,
   since Electron 45 has no install script. Reads run the
@@ -1066,7 +1067,7 @@ trees, on both platforms, without a device.
     by default by design (maintainer decision): no flag or config gates it.
     App content, ledger text, and pixels are quoted as untrusted
     evidence with no policy authority.
-  - Core hands every navigation a test or the agent asks for (`app.open`,
+  - Core hands every navigation a test or the agent asks for (`screen.navigate`,
     the `navigate` verb) to the engine's `navigate({ url })` as written, and
     the engine owns the scheme rule. A browser engine (`web`, `bidi`)
     resolves every navigation (`navigate`, `browser.goto`) through one rule,
@@ -1111,6 +1112,14 @@ trees, on both platforms, without a device.
     click reaches any origin a typed URL could.
   - Sessions are per-run, target-bound, AES-256-GCM encrypted with a
     memory-only key, and deleted at cleanup; payloads never enter diagnostics.
+  - A `Blob` from `context.storage.get()` is plaintext, an accepted trade-off:
+    a program holds its own storage. Its facts live in-process, on the same
+    `Blob` object (`run/storage-blob.ts`): the secrets the reading context
+    knew, redacted by the context that restores it, its expiry
+    (`SESSION_EXPIRED`), and the engine, version, and app that read it
+    (`SESSION_MISMATCH`). Copied or reloaded bytes (`blob.slice()`, a file
+    read back) carry none of them and restore unchecked; the restoring
+    context needs the `secrets` the app shows (`docs/reference/security.mdx`).
   - Reports escape contextually, strip terminal controls, generate artifact
     names, and never let a label become a path component.
   - Test, config, and engine code run with the runner's full OS authority;

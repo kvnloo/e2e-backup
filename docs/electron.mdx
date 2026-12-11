@@ -75,18 +75,19 @@ reference lists every [option](/reference/electron#options), the
 
 ## Write a test
 
-Import `test` from `@e2e-dev/electron`. `app.open()` launches the app and
-waits for a window to load. Every test starts with an empty user-data
-directory and quits the app when it ends. Call `app.restart()` to relaunch on
-the same data, or `app.clearState()` to relaunch on empty data.
+Import `test` from `@e2e-dev/electron`. The app launches before the first
+`screen`, `agent`, or `context.evaluate()` step and waits for a window to load (available from
+`e2e` 0.27.0 with `@e2e-dev/electron` 0.2.0; earlier releases call
+`app.open()` first). Every test starts with an empty user-data
+directory and quits the app when it ends. Call `context.restart()` to relaunch on
+the same data, or `context.storage.clear()` to relaunch on empty data.
 
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 
-test('signs in and opens settings', async ({ app, screen, context }) => {
+test('signs in and opens settings', async ({ screen, context }) => {
   const ada = credentials.user('ada');
-  await app.open();
   await screen.getByRole('textbox', 'Username').fill(ada.username);
   await screen.getByRole('textbox', 'Password').fill(ada.password);
   await screen.getByRole('button', 'Sign in').tap();
@@ -103,17 +104,18 @@ test('signs in and opens settings', async ({ app, screen, context }) => {
 ## Control the app
 
 `context` on an Electron target controls the app itself: its launch,
-windows, main process, keys, menu bar, dialogs, and downloads. The sections below show
+windows, main process, menu bar, dialogs, and downloads. The sections below show
 each one. The [Electron engine reference](/reference/electron#context-members)
 lists every member with its parameters, defaults, and errors.
 
 ## Launch with per-test arguments
 
-`context.launch()` launches the app as `app.open()` does, and adds arguments
-and environment variables for this test to the target's. `cwd` sets the
-directory the process starts in. `app.open()`, `app.restart()`, and
-`app.clearState()` keep them until the test ends. Another `launch()` replaces
-them.
+`context.restart(options)` launches the app fresh, and adds arguments and
+environment variables for this test to the target's. `cwd` sets the
+directory the process starts in. A later `restart()` and
+`context.storage.clear()` keep them until the test ends. Another
+`restart(options)` replaces them. Available from `e2e` 0.27.0 with
+`@e2e-dev/electron` 0.2.0; earlier releases call `electron.launch(options)`.
 
 `context.userDataDir` exists before the app is launched, so a test can put
 data in it first:
@@ -124,7 +126,7 @@ import path from 'node:path';
 
 test('opens on saved settings', async ({ screen, context }) => {
   writeFileSync(path.join(context.userDataDir, 'settings.json'), '{"theme":"dark"}');
-  await context.launch({
+  await context.restart({
     launchArguments: ['--skip-onboarding'],
     env: { APP_DATA_PATH: context.userDataDir },
   });
@@ -132,7 +134,7 @@ test('opens on saved settings', async ({ screen, context }) => {
 });
 ```
 
-To launch this way in every test, call `context.launch()` from a
+To launch this way in every test, call `context.restart()` from a
 [fixture](/fixtures).
 
 ## Work with several windows
@@ -231,15 +233,17 @@ For any other condition of the page, such as a computed style, poll
 
 ## Keyboard and mouse
 
-`context.keyboard` and `context.mouse` send input to the active window,
-wherever its focus and pointer are. Prefer `locator.press()` and
-`locator.fill()` when there is an element to name.
+`screen.keyboard` and `screen.mouse` send input to the window of `screen`,
+or of another screen, wherever its focus and pointer are. Available from
+`e2e` 0.27.0 with `@e2e-dev/electron` 0.2.0; earlier releases use
+`electron.keyboard` and `electron.mouse` on the active window. Prefer
+`locator.press()` and `locator.fill()` when there is an element to name.
 
 ```ts
-await context.keyboard.press('Escape');
-await context.keyboard.press('ControlOrMeta+P');
-await context.keyboard.type('hello', { delay: 20 });
-await context.mouse.move(0, 0);
+await screen.keyboard.press('Escape');
+await screen.keyboard.press('ControlOrMeta+P');
+await screen.keyboard.type('hello', { delay: 20 });
+await screen.mouse.move(0, 0);
 ```
 
 - `keyboard` has `press`, `down`, `up`, `type`, and `insertText`. `mouse` has
@@ -266,11 +270,11 @@ expect(save).toMatchObject({ enabled: true, shortcut: 'Meta+S' });
 ```
 
 To test the accelerator itself, press it with `{ native: true }`. The key
-goes through macOS to the active window, the way a real keyboard sends it,
+goes through macOS to the screen's window, the way a real keyboard sends it,
 so the menu and `before-input-event` receive it:
 
 ```ts
-await context.keyboard.press('ControlOrMeta+S', { native: true });
+await screen.keyboard.press('ControlOrMeta+S', { native: true });
 ```
 
 <Note>
@@ -338,7 +342,7 @@ for the file. It is copied into the test's artifacts:
 ```ts
 const file = await context.waitForDownload(() => screen.getByRole('link', 'Export').tap());
 expect(file.suggestedFilename).toBe('report.csv');
-// file.absolutePath is the saved file
+// file.path is the saved file's absolute path
 ```
 
 Downloads go inside the test's user-data directory, not your own Downloads
@@ -349,9 +353,9 @@ first window loads. A name already taken there gets a number, as
 ## Record video
 
 Run with `--video on`, or set `video` in the config, to record every test.
-The video follows the window `screen` reads, through `app.restart()` too, and
+The video follows the window `screen` reads, through `context.restart()` too, and
 is saved as one `.webm` with the test's results. To record part of a test,
-call `app.startRecording()` and `app.stopRecording()`.
+call `screen.startRecording()` and `screen.stopRecording()`.
 
 Encoding needs ffmpeg: the engine finds one, or downloads it on the first
 recording. Set `E2E_FFMPEG_PATH` to use your own.

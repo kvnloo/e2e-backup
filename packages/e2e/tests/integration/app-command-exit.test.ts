@@ -266,7 +266,7 @@ test.describe('dependent group', { serial: true }, () => {
     const project = createProject({
       'server.cjs': SERVER,
       'tests/pass.e2e.ts': `import { test } from 'e2e';
-test('passes before disposal', async () => {});`,
+test('passes before disposal', async ({ app }) => void app);`,
     });
     const fake = createFakeEngine({
       async onDispose() {

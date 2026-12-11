@@ -58,7 +58,7 @@ export { isRefusedLinkScheme, resolveNavigationUrl, sameSite, siteOf, urlMatches
 export { obj, type WithoutUndefined } from '../internal/objects.ts';
 export { customLocator, expectable, scopeScreen, type CustomLocatorOptions } from './extend.ts';
 import type { NormalizedBaseUrl } from '../internal/urls.ts';
-import type { AgentTool, App, Screen, Secret } from '../types.ts';
+import type { AgentTool, App, Keyboard, Screen, ScreenScope, Secret } from '../types.ts';
 import type { DeprecatedContextAlias } from '../types/fixtures.ts';
 
 export type { DeprecatedContextAlias } from '../types/fixtures.ts';
@@ -95,8 +95,9 @@ export {
   isTimeoutReason,
   parseKey,
 } from './contract.ts';
-export type { AgentTool, AppPermissionState, Expectable, JsonValue, LaunchArgumentValue, LaunchArgumentValues, LaunchArguments, Locator, ResolvedLaunchArguments, Screen, Secret, WebResponse } from '../types.ts';
+export type { AgentTool, AppPermissionState, Expectable, JsonValue, LaunchArgumentValue, LaunchArgumentValues, LaunchArguments, Locator, ResolvedLaunchArguments, Screen, ScreenScope, Secret, WebResponse } from '../types.ts';
 export { isSecret } from '../secrets.ts';
+export { keyLabel } from '../internal/keys.ts';
 
 // =====================================================================
 // The engine
@@ -250,6 +251,15 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
   /** Clears persisted storage and recreates the app's execution, as `restart` does. */
   reset?(call: EngineCall): Promise<void>;
   /**
+   * Launches the pinned app unless this handle already launched, relaunched,
+   * or closed it, so a test that never calls `app.open()` still drives its
+   * app. The harness calls it once per handle, before the first operation
+   * that reads or acts on the screen, with the target's launch budget; what
+   * the test set up before that (permissions, an install, a location) is in
+   * place by then. Resolve at once when there is nothing to launch.
+   */
+  autoLaunch?(call: EngineCall): Promise<void>;
+  /**
    * Waits for in-flight background handlers (a route or dialog callback)
    * before the harness captures failure evidence and fixes the verdict.
    * Failures go to `onEvent` as `error` events, never out of this call.
@@ -280,7 +290,7 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
    * is when a call runs, as the context's members act on: build a locator
    * over it with `customLocator`.
    */
-  extend?(step: EngineStepFactory, screen: Screen): Extension;
+  extend?(step: EngineStepFactory, screen: ScreenScope): Extension;
 }
 
 // =====================================================================
@@ -730,9 +740,9 @@ export interface EngineScreens {
 export interface EngineStorageData {
   /**
    * Opaque bytes the harness encrypts. The run's session store binds them to
-   * the engine, its version, the platform, and the app; an exported
-   * `SessionState` binds them to the engine name, the platform, and the app
-   * alone, so a newer engine version restores it.
+   * the engine, its version, the platform, and the app. `context.storage.get()`
+   * hands them to a program as they are, and `storage.set()` and
+   * `launch({ storage })` give them back to the engine.
    */
   readonly data: Blob;
   /** ISO-8601 time from which the storage is known to be invalid; the session store refuses it after. */
@@ -841,7 +851,9 @@ export type EngineWindowing = boolean | 'opens';
  * and `Aliases` the deprecated top-level fixtures it keeps. The rest are
  * types only, for `launch` and `test.extend`: `ScreenMembers` is what
  * each screen has beyond `Screen`, as `screen` adds it, `Windowed` the screens the handle holds
- * (`EngineWindowing`), and `AppType` the `app` its tests read.
+ * (`EngineWindowing`), `AppType` the `app` its tests read, and
+ * `RestartOptions` what `context.restart(options)` takes (`restart`), or
+ * `never` for a `context.restart()` that takes none.
  */
 export interface EngineExtension<
   Context extends object = Record<string, unknown>,
@@ -850,6 +862,7 @@ export interface EngineExtension<
   ScreenMembers extends object = {},
   Windowed extends EngineWindowing = EngineWindowing,
   AppType extends App = App,
+  RestartOptions = never,
 > {
   /**
    * Members copied onto the test's `context`, flat: `context.cookies()`,
@@ -866,10 +879,26 @@ export interface EngineExtension<
   readonly metadata?: Metadata;
   /**
    * Members copied onto each screen of the handle, built once per screen.
-   * `step` there is bound to that screen's `screenId`. Requires `screens`.
-   * The context's own screen gets `info.id` `FIRST_SCREEN`, with `first` set.
+   * `step` there is bound to that screen's `screenId`. The context's own
+   * screen gets `info.id` `FIRST_SCREEN`, with `first` set. A member may
+   * not shadow a core one (`INVALID_CONFIG`), `keyboard` and `navigate`
+   * included: those have hooks of their own.
    */
   readonly screen?: (screen: Screen, info: EngineScreen, step: EngineStepFactory) => Record<string, unknown>;
+  /**
+   * Each screen's `keyboard`, built once per screen from core's (`core`),
+   * as `screen` is: core's with keys of the engine's own beside it, or a
+   * keyboard of the engine's own, as a browser's takes every key name.
+   * Left out, a screen has core's.
+   */
+  readonly keyboard?: (core: Keyboard, info: EngineScreen, step: EngineStepFactory) => Keyboard;
+  /**
+   * Each screen's `navigate`, built once per screen as `screen` is, for
+   * options of the engine's own, as a browser's `waitUntil`. Left out,
+   * `screen.navigate()` takes only `timeout`. Build it with `step`, so the
+   * navigation is recorded.
+   */
+  readonly navigate?: (info: EngineScreen, step: EngineStepFactory) => (url: string, options?: unknown) => Promise<void>;
   /**
    * Platform-specific tools offered to the agent beside the built-in grammar,
    * by the name the model calls each one: `defineTool` values, as an agent's
@@ -883,8 +912,15 @@ export interface EngineExtension<
    * in `DeprecatedContextAlias`; a new engine declares none.
    */
   readonly aliases?: Aliases;
+  /**
+   * Restarts the context with options of the engine's own, as
+   * `context.restart(options)` passes them: Electron's launch options. Left
+   * out, `context.restart()` takes no options. Build it with `step`, so the
+   * restart is recorded.
+   */
+  readonly restart?: (options: unknown) => Promise<void>;
   /** Type only: no extension carries a value under it. */
-  readonly [engineSurfaceTypes]?: { readonly screen: ScreenMembers; readonly windowed: Windowed; readonly app: AppType };
+  readonly [engineSurfaceTypes]?: { readonly screen: ScreenMembers; readonly windowed: Windowed; readonly app: AppType; readonly restartOptions: (options: RestartOptions) => void };
 }
 
 /**
@@ -897,8 +933,13 @@ export type EngineStepFactory = <Args extends unknown[], Result>(
   run: (call: EngineCall, ...args: Args) => Promise<Result>,
 ) => (...args: Args) => Promise<Result>;
 
-/** A step's budget: the harness's action, assertion, or test timeout, milliseconds, or `false` when the step owns its deadline. */
-export type EngineStepBudget = 'action' | 'assertion' | 'test' | number | false;
+/**
+ * A step's budget: the harness's action, assertion, or test timeout, the
+ * lifecycle timeout of a navigation or a restart (what `launch({ timeout })`
+ * sets, else the config's `timeout`, bounded by the test's), milliseconds,
+ * or `false` when the step owns its deadline.
+ */
+export type EngineStepBudget = 'action' | 'assertion' | 'lifecycle' | 'test' | number | false;
 
 /** How one step `EngineStepFactory` builds is recorded and budgeted. */
 export interface EngineStepOptions<Args extends unknown[]> {
@@ -912,13 +953,27 @@ export interface EngineStepOptions<Args extends unknown[]> {
    * The step's budget: one of the harness's (`action` by default), a number
    * of milliseconds, `false` when the step owns its deadline, or a function
    * of the arguments returning one of those (undefined: the action timeout),
-   * such as `(url, options) => options?.timeout ?? 'test'`. A step whose
+   * such as `(url, options) => options?.timeout ?? 'lifecycle'`. A step whose
    * arguments ask for time on top of the action (a paced `keyboard.type`)
    * returns `'test'` for them.
    */
   readonly timeout?: EngineStepBudget | ((...args: Args) => EngineStepBudget | undefined);
   /** The step verifies something; assertions do by default. */
   readonly verifies?: boolean;
+  /**
+   * The step reads or acts on the running app: the harness runs the
+   * handle's `autoLaunch` first, once per handle as a screen operation
+   * does, so it never launches an app the test closed. Leave it out for
+   * setup a test runs before the app starts, such as a permission or an
+   * install.
+   */
+  readonly launches?: boolean;
+  /**
+   * Refuses arguments the step can never run with, such as a secret or a
+   * coordinate that is no number, by throwing. Runs inside the step, before
+   * `launches` launches the app, so a mistake in the call fails at once.
+   */
+  readonly check?: (...args: Args) => void;
 }
 
 export type { CustomLocatorExpression };

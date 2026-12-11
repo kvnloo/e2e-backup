@@ -4,8 +4,8 @@ import { expect, type WindowScreen } from 'e2e';
 /** `test` with the Controls window open and active in every test, and `controls`, that window as a screen. */
 const test = base.extend<{ controls: WindowScreen }>({
   controls: [
-    async ({ app, screen, context, desktop }, use) => {
-      await app.open();
+    async ({ screen, context, desktop }, use) => {
+      await context.restart();
       // Through the deprecated `desktop.waitForWindow`, which makes the window active: the real pointer and keyboard go to the active window.
       await desktop.waitForWindow(() => screen.getByRole('button', 'Controls…').tap());
       const [controls] = await context.screens({ title: 'Controls' });

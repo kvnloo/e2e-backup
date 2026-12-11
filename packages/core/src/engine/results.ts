@@ -35,10 +35,13 @@ export function checkExtension(value: unknown, engineName: string): EngineExtens
     throw new EngineError('ENGINE_FAILURE', `engine ${engineName}: extend() ${what}`, { retryable: false });
   };
   if (typeof value !== 'object' || value === null) return invalid('must return an object of { context, metadata, screen, agentTools, aliases }');
-  const { context, metadata, screen, agentTools, aliases } = value as Partial<Record<keyof EngineExtension, unknown>>;
+  const { context, metadata, screen, keyboard, navigate, restart, agentTools, aliases } = value as Partial<Record<keyof EngineExtension, unknown>>;
   if (context !== undefined && !isPlainObject(context)) invalid('context must be a plain object of members');
   if (metadata !== undefined && !isPlainObject(metadata)) invalid('metadata must be a plain object of facts');
   if (screen !== undefined && typeof screen !== 'function') invalid('screen must be a function that returns the members of one screen');
+  if (keyboard !== undefined && typeof keyboard !== 'function') invalid("keyboard must be a function that returns one screen's keyboard");
+  if (navigate !== undefined && typeof navigate !== 'function') invalid("navigate must be a function that returns one screen's navigate");
+  if (restart !== undefined && typeof restart !== 'function') invalid('restart must be a function that restarts the app with the options context.restart() passes');
   if (agentTools !== undefined && !isPlainObject(agentTools)) invalid('agentTools must be an object of defineTool values by name');
   if (aliases !== undefined) {
     if (!isPlainObject(aliases)) invalid('aliases must be a plain object of deprecated fixtures by name');

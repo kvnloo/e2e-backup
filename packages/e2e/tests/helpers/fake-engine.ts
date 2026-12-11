@@ -188,6 +188,8 @@ export interface FakeEngineBehavior {
   navigation?: boolean;
   /** The platform the engine declares it drives; default `fake`. */
   platform?: string;
+  /** The engine's version. Default: `1.0.0`. */
+  version?: string;
   /**
    * A device with a pinned app: no `navigate`, and `restart` relaunches the
    * app, opening the scene at the fake's location. Its `validate` pins the
@@ -201,6 +203,8 @@ export interface FakeEngineBehavior {
   restartLog?: string;
   /** Declares the storage capability. */
   storage?: boolean;
+  /** The `expiresAt` the storage capability's reads give. */
+  storageExpiresAt?: string;
   /** Declares the artifacts capability (screenshot only). */
   artifacts?: boolean;
   /**
@@ -221,6 +225,8 @@ export interface FakeEngineBehavior {
   info?: Readonly<Record<string, string>>;
   /** Adds a `gadget` member to `context` and a `frame()` member to each screen, exercising the `extend` facilities. */
   gadget?: boolean;
+  /** Declares `autoLaunch`, which runs this before the handle's first screen operation; every call is a `session` record. */
+  autoLaunch?(index: number): void | Promise<void>;
   /** How many handles may be open at once; one more is `UNSUPPORTED_CAPABILITY`. Unbounded without it. */
   maxHandles?: number;
 }
@@ -523,7 +529,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
               async get(call: EngineCall) {
                 record('storage.get', handle, call);
                 await behavior.onCapture?.();
-                const state: EngineStorageData = { data: new Blob([FAKE_STORAGE]) };
+                const state: EngineStorageData = { data: new Blob([FAKE_STORAGE]), ...(behavior.storageExpiresAt === undefined ? {} : { expiresAt: behavior.storageExpiresAt }) };
                 capturedStates.push(state);
                 return state;
               },
@@ -598,6 +604,14 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
               };
             },
           }),
+      ...(behavior.autoLaunch === undefined
+        ? {}
+        : {
+            async autoLaunch(call: EngineCall) {
+              record('autoLaunch', { index }, call);
+              await behavior.autoLaunch?.(index);
+            },
+          }),
       async dispose() {
         openHandles -= 1;
         closes += 1;
@@ -621,7 +635,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
 
   const engine = defineEngine<FakeWorkerData>({
     name: 'fake',
-    version: '1.0.0',
+    version: behavior.version ?? '1.0.0',
     platform: behavior.platform ?? 'fake',
     ...(behavior.device === true
       ? {

@@ -35,12 +35,12 @@ o que essa engine adiciona.
 | Membro | Retorna |
 | --- | --- |
 | [`name`, `target`](#name-target) | `string` |
-| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`app`, `screen`, `agent`](#screen-agent) | `App`, `Screen`, `Agent` |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
 | [`newScreen`](#newscreen) | `Promise<WebScreen>`, no bidi `Promise<BidiScreen>` |
 | [`create`](#create) | `Promise<this>` |
-| [`close`](#close) | `Promise<void>` |
+| [`close`](#dispose) | `Promise<void>` |
 
 `screens`, `waitForScreen` e `newScreen` existem só onde
 [a engine os tem](#what-each-engine-has).
@@ -176,7 +176,7 @@ test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
   próprias.
 - Um nome usado de novo depois que o contexto dele fechou mantém os arquivos
   separados, em `<name>~2`, depois `<name>~3`.
-- Fecha com o teste, ou antes com [`close`](#close).
+- Fecha com o teste, ou antes com [`close`](#dispose).
 
 | Lança | Quando |
 | --- | --- |
@@ -213,7 +213,7 @@ janelas, também estes membros, cada um nas engines
 | [`activate`](#screen-activate) | `Promise<void>` |
 | [`close`](#screen-close) | `Promise<void>` |
 | [`url`](#screen-url) | `Promise<string>` |
-| [`goto`](#screen-goto) | `Promise<void>` |
+| [`goto`](/reference/screen#screen-navigate) | `Promise<void>` |
 | [`locator`](#screen-locator) | `Locator` |
 | [`evaluate`](#screen-evaluate) | `Promise<T>` |
 | [`reload`](#screen-reload) | `Promise<void>` |

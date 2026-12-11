@@ -24,8 +24,8 @@ import { expect } from 'e2e';
 import { PREFIX } from './helpers.ts';
 
 test.describe('frame hierarchy', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should handle nested frames', async ({ screen, context }) => {
-    await context.goto('/frames/nested-frames.html');
+  test('should handle nested frames', async ({ screen }) => {
+    await screen.navigate('/frames/nested-frames.html');
     await expect(screen.frameLocator('[name=aframe]').locator('div')).toHaveText(`Hi, I'm frame`);
     await expect(screen.frameLocator('[name="2frames"]').frameLocator('[name=dos]').locator('div')).toHaveText(`Hi, I'm frame`);
     await expect(screen.frameLocator('[name="2frames"]').frameLocator('[name=uno]').locator('div')).toHaveText(`Hi, I'm frame`);
@@ -33,14 +33,14 @@ test.describe('frame hierarchy', { platforms: ['web'], tags: ['playwright'] }, (
     await expect(screen.locator('iframe')).toHaveCount(2);
   });
 
-  test('should send "framenavigated" when navigating on anchor URLs', async ({ context }) => {
-    await context.goto('/empty.html');
-    await context.goto('/empty.html#foo');
+  test('should send "framenavigated" when navigating on anchor URLs', async ({ context, screen }) => {
+    await screen.navigate('/empty.html');
+    await screen.navigate('/empty.html#foo');
     expect(await context.url()).toBe(`${PREFIX}/empty.html#foo`);
   });
 
   test('should report frame from-inside shadow DOM', async ({ screen, context }) => {
-    await context.goto('/shadow.html');
+    await screen.navigate('/shadow.html');
     await context.evaluate(`async (url) => {
       const frame = document.createElement('iframe');
       frame.src = url;

@@ -40,13 +40,13 @@ const giveItAChanceToClick = '() => new Promise((resolve) => requestAnimationFra
 
 test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => {
   test('should click the button', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await screen.locator('button').tap();
     expect(await context.evaluate('result')).toBe('Clicked');
   });
 
   test('should click svg', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <svg height="100" width="100">
         <circle onclick="window.__CLICKED=42" cx="50" cy="50" r="40" stroke="black" stroke-width="3" fill="red" />
       </svg>
@@ -56,14 +56,14 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click the button if window.Node is removed', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate('() => { delete window.Node; }');
     await screen.locator('button').tap();
     expect(await context.evaluate('result')).toBe('Clicked');
   });
 
   test('should click on a span with an inline element inside', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>span::before { content: 'q'; }</style>
       <span onclick='window.CLICKED=42'></span>
     `));
@@ -80,30 +80,30 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
     ['unaligned v4', 'margin-left: 20.15px; margin-top: 11.24px;'],
   ] as const) {
     test(`should click the ${name} 1x1 div`, async ({ screen, context }) => {
-      await context.goto(content(`<div style="${style} width: 1px; height: 1px;" onclick="window.__clicked = true"></div>`));
+      await screen.navigate(content(`<div style="${style} width: 1px; height: 1px;" onclick="window.__clicked = true"></div>`));
       await screen.locator('div').tap();
       expect(await context.evaluate('window.__clicked')).toBe(true);
     });
   }
 
   test('should click the button after navigation', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await screen.locator('button').tap();
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await screen.locator('button').tap();
     expect(await context.evaluate('result')).toBe('Clicked');
   });
 
   test('should click the button after a cross origin navigation', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await screen.locator('button').tap();
-    await context.goto(`${CROSS}/input/button.html`);
+    await screen.navigate(`${CROSS}/input/button.html`);
     await screen.locator('button').tap();
     expect(await context.evaluate('result')).toBe('Clicked');
   });
 
   test('should click when one of inline box children is outside of viewport', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>i { position: absolute; top: -1000px; }</style>
       <span onclick='window.CLICKED = 42;'><i>woof</i><b>doggo</b></span>
     `));
@@ -112,7 +112,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click offscreen buttons', async ({ screen, context }) => {
-    await context.goto('/offscreenbuttons.html');
+    await screen.navigate('/offscreenbuttons.html');
     await context.evaluate('() => { window.messages = []; console.log = (text) => window.messages.push(text); }');
     for (let index = 0; index < 11; ++index) {
       await context.evaluate('() => window.scrollTo(0, 0)');
@@ -122,7 +122,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should waitFor display:none to be gone', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate("() => { document.querySelector('button').style.display = 'none'; }");
     let done = false;
     const clicked = screen.locator('button').tap({ timeout: 0 }).then(() => (done = true));
@@ -136,7 +136,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should waitFor visibility:hidden to be gone', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate("() => { document.querySelector('button').style.visibility = 'hidden'; }");
     let done = false;
     const clicked = screen.locator('button').tap({ timeout: 0 }).then(() => (done = true));
@@ -150,7 +150,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should waitFor visible when parent is hidden', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate("() => { document.querySelector('button').parentElement.style.display = 'none'; }");
     let done = false;
     const clicked = screen.locator('button').tap({ timeout: 0 }).then(() => (done = true));
@@ -163,19 +163,19 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should waitFor visible when already visible', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await screen.locator('button').tap();
     expect(await context.evaluate('result')).toBe('Clicked');
   });
 
   test('should click wrapped links', async ({ screen, context }) => {
-    await context.goto('/wrappedlink.html');
+    await screen.navigate('/wrappedlink.html');
     await screen.locator('a').tap();
     expect(await context.evaluate('__clicked')).toBe(true);
   });
 
   test('should click on checkbox input and toggle', async ({ screen, context }) => {
-    await context.goto('/input/checkbox.html');
+    await screen.navigate('/input/checkbox.html');
     expect(await context.evaluate('() => window.result.check')).toBe(null);
     await screen.locator('input#agree').tap();
     expect(await context.evaluate('() => window.result.check')).toBe(true);
@@ -185,7 +185,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click on checkbox label and toggle', async ({ screen, context }) => {
-    await context.goto('/input/checkbox.html');
+    await screen.navigate('/input/checkbox.html');
     expect(await context.evaluate('() => window.result.check')).toBe(null);
     await screen.locator('label[for="agree"]').tap();
     expect(await context.evaluate('() => window.result.check')).toBe(true);
@@ -195,7 +195,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should scroll and click the button', async ({ screen, context }) => {
-    await context.goto('/input/scrollable.html');
+    await screen.navigate('/input/scrollable.html');
     await screen.locator('#button-5').tap();
     expect(await context.evaluate("() => document.querySelector('#button-5').textContent")).toBe('clicked');
     await screen.locator('#button-80').tap();
@@ -203,7 +203,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should scroll and click the button with smooth scroll behavior', async ({ screen, context }) => {
-    await context.goto('/input/scrollable.html');
+    await screen.navigate('/input/scrollable.html');
     await context.evaluate("() => { const style = document.createElement('style'); style.textContent = 'html { scroll-behavior: smooth; }'; document.head.append(style); }");
     for (let index = 0; index < 5; index++) {
       await screen.locator('#button-80').tap();
@@ -214,7 +214,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should double click the button', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate("() => { window.double = false; document.querySelector('button').addEventListener('dblclick', () => { window.double = true; }); }");
     await screen.locator('button').doubleTap();
     expect(await context.evaluate('double')).toBe(true);
@@ -222,7 +222,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should select the text by triple clicking', async ({ screen, context }) => {
-    await context.goto('/input/textarea.html');
+    await screen.navigate('/input/textarea.html');
     const text = "This is the text that we are going to try to select. Let's see how it goes.";
     await screen.locator('textarea').fill(text);
     await screen.locator('textarea').tap({ count: 3 });
@@ -234,20 +234,20 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click a partially obscured button', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate("() => { const button = document.querySelector('button'); button.textContent = 'Some really long text that will go offscreen'; button.style.position = 'absolute'; button.style.left = '368px'; }");
     await screen.locator('button').tap();
     expect(await context.evaluate('result')).toBe('Clicked');
   });
 
   test('should click a rotated button', async ({ screen, context }) => {
-    await context.goto('/input/rotatedButton.html');
+    await screen.navigate('/input/rotatedButton.html');
     await screen.locator('button').tap();
     expect(await context.evaluate('result')).toBe('Clicked');
   });
 
   test('should click the button with px border with offset', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate("() => { document.querySelector('button').style.borderWidth = '8px'; }");
     await screen.locator('button').tap({ position: { x: 20, y: 10 } });
     expect(await context.evaluate('result')).toBe('Clicked');
@@ -256,7 +256,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click the button with em border with offset', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate("() => { const button = document.querySelector('button'); button.style.borderWidth = '2em'; button.style.fontSize = '12px'; }");
     await screen.locator('button').tap({ position: { x: 20, y: 10 } });
     expect(await context.evaluate('result')).toBe('Clicked');
@@ -265,19 +265,19 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should fire contextmenu event on right click', async ({ screen, context }) => {
-    await context.goto('/input/scrollable.html');
+    await screen.navigate('/input/scrollable.html');
     await screen.locator('#button-8').secondaryTap();
     expect(await context.evaluate("() => document.querySelector('#button-8').textContent")).toBe('context menu');
   });
 
   test('should click links which cause navigation', async ({ screen, context }) => {
-    await context.goto(content('<a href="/empty.html">empty.html</a>'));
+    await screen.navigate(content('<a href="/empty.html">empty.html</a>'));
     await screen.locator('a').tap();
     await context.waitForURL('/empty.html');
   });
 
   test('should click the button inside an iframe', async ({ screen, context }) => {
-    await context.goto(content('<div style="width:100px;height:100px">spacer</div><iframe name="button-test" src="/input/button.html"></iframe>'));
+    await screen.navigate(content('<div style="width:100px;height:100px">spacer</div><iframe name="button-test" src="/input/button.html"></iframe>'));
     const frame = screen.frameLocator('iframe');
     await frame.locator('button').tap();
     expect(await context.evaluate("() => document.querySelector('iframe').contentWindow.result")).toBe('Clicked');
@@ -285,7 +285,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
 
   test('should click the button behind sticky header', async ({ screen, context }) => {
     await context.setViewport({ width: 500, height: 240 });
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>
         * { padding: 0; margin: 0; }
         li { height: 80px; border: 1px solid black; }
@@ -306,7 +306,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
 
   test('should click the button behind position:absolute header', async ({ screen, context }) => {
     await context.setViewport({ width: 500, height: 240 });
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>
         * { padding: 0; margin: 0; }
         li { height: 80px; border: 1px solid black; }
@@ -327,7 +327,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should wait for stable position', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate(`() => {
       const button = document.querySelector('button');
       button.style.transition = 'margin 500ms linear 0s';
@@ -346,7 +346,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should wait for becoming hit target', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate(`() => {
       const button = document.querySelector('button');
       button.style.borderWidth = '0';
@@ -381,7 +381,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
     ['input', '<input onclick="window.__CLICKED=true;" disabled>', "document.querySelector('input').removeAttribute('disabled')"],
   ] as const) {
     test(`should wait for ${name} to be enabled`, async ({ context, screen }) => {
-      await context.goto(content(html));
+      await screen.navigate(content(html));
       let done = false;
       const tap = (name === 'button' ? screen.getByText('Click target') : screen.locator(name)).tap({ timeout: 10_000 }).then(() => (done = true));
       await context.evaluate(giveItAChanceToClick);
@@ -394,7 +394,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   }
 
   test('should wait for select to be enabled', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <select disabled><option selected>Hello</option></select>
       <script>
         document.querySelector('select').addEventListener('mousedown', event => { window.__CLICKED = true; event.preventDefault(); });
@@ -411,13 +411,13 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click disabled div', async ({ context, screen }) => {
-    await context.goto(content('<div onclick="window.__CLICKED=true" disabled>Click target</div>'));
+    await screen.navigate(content('<div onclick="window.__CLICKED=true" disabled>Click target</div>'));
     await screen.getByText('Click target').tap();
     expect(await context.evaluate('__CLICKED')).toBe(true);
   });
 
   test('should wait for BUTTON to be clickable when it has pointer-events:none', async ({ context, screen }) => {
-    await context.goto(content('<button onclick="window.__CLICKED=true" style="pointer-events:none"><span>Click target</span></button>'));
+    await screen.navigate(content('<button onclick="window.__CLICKED=true" style="pointer-events:none"><span>Click target</span></button>'));
     let done = false;
     const tap = screen.getByText('Click target').tap({ timeout: 10_000 }).then(() => (done = true));
     await context.evaluate(giveItAChanceToClick);
@@ -429,7 +429,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should wait for LABEL to be clickable when it has pointer-events:none', async ({ context, screen }) => {
-    await context.goto(content('<label onclick="window.__CLICKED=true" style="pointer-events:none"><span>Click target</span></label>'));
+    await screen.navigate(content('<label onclick="window.__CLICKED=true" style="pointer-events:none"><span>Click target</span></label>'));
     const tap = screen.getByText('Click target').tap({ timeout: 10_000 });
     for (let index = 0; index < 5; ++index) expect(await context.evaluate('() => window.__CLICKED')).toBeUndefined();
     await context.evaluate("() => { document.querySelector('label').style.removeProperty('pointer-events'); }");
@@ -438,22 +438,22 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should update modifiers correctly', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     const button = screen.locator('button');
     await button.tap({ modifiers: ['Shift'] });
     expect(await context.evaluate('shiftKey')).toBe(true);
     await button.tap();
     expect(await context.evaluate('shiftKey')).toBe(false);
-    await context.keyboard.down('Shift');
+    await screen.keyboard.down('Shift');
     await button.tap();
     expect(await context.evaluate('shiftKey')).toBe(true);
-    await context.keyboard.up('Shift');
+    await screen.keyboard.up('Shift');
     await button.tap();
     expect(await context.evaluate('shiftKey')).toBe(false);
   });
 
   test('should retry when element detaches after animation', async ({ screen, context }) => {
-    await context.goto('/input/animating-button.html');
+    await screen.navigate('/input/animating-button.html');
     await context.evaluate('addButton()');
     let clicked = false;
     const tap = screen.locator('button').tap({ timeout: 10_000 }).then(() => (clicked = true));
@@ -474,7 +474,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should retry when element is animating from outside the viewport', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>
         @keyframes move { from { left: -300px; } to { left: 0; } }
         button { position: absolute; left: -300px; top: 0; bottom: 0; width: 200px; }
@@ -491,7 +491,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should dispatch microtasks in order', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <button id=button>Click me</button>
       <script>
         let mutationCount = 0;
@@ -513,7 +513,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click an offscreen element when scroll-behavior is smooth', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <div style="border: 1px solid black; height: 500px; overflow: auto; width: 500px; scroll-behavior: smooth">
         <button style="margin-top: 2000px" onClick="window.clicked = true">hi</button>
       </div>
@@ -523,14 +523,14 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click the button when window.innerWidth is corrupted', async ({ screen, context }) => {
-    await context.goto('/input/button.html');
+    await screen.navigate('/input/button.html');
     await context.evaluate("() => { Object.defineProperty(window, 'innerWidth', { value: 0 }); }");
     await screen.locator('button').tap();
     expect(await context.evaluate('result')).toBe('Clicked');
   });
 
   test('should click zero-sized input by label', async ({ context, screen }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <label>
         Click me
         <input onclick="window.__clicked=true" style="width:0;height:0;padding:0;margin:0;border:0;">
@@ -541,31 +541,31 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should climb dom for inner label with pointer-events:none', async ({ context, screen }) => {
-    await context.goto(content('<button onclick="window.__CLICKED=true;"><label style="pointer-events:none">Click target</label></button>'));
+    await screen.navigate(content('<button onclick="window.__CLICKED=true;"><label style="pointer-events:none">Click target</label></button>'));
     await screen.getByText('Click target').tap();
     expect(await context.evaluate('__CLICKED')).toBe(true);
   });
 
   test('should climb up to [role=button]', async ({ context, screen }) => {
-    await context.goto(content('<div role=button onclick="window.__CLICKED=true;"><div style="pointer-events:none"><span><div>Click target</div></span></div>'));
+    await screen.navigate(content('<div role=button onclick="window.__CLICKED=true;"><div style="pointer-events:none"><span><div>Click target</div></span></div>'));
     await screen.getByText('Click target').tap();
     expect(await context.evaluate('__CLICKED')).toBe(true);
   });
 
   test('should climb up to a anchor', async ({ screen, context }) => {
-    await context.goto(content('<a href="#" onclick="window.__CLICKED=true" id="outer"><div id="intermediate"><div id="inner" style="pointer-events: none">Inner</div></div></a>'));
+    await screen.navigate(content('<a href="#" onclick="window.__CLICKED=true" id="outer"><div id="intermediate"><div id="inner" style="pointer-events: none">Inner</div></div></a>'));
     await screen.locator('#inner').tap();
     expect(await context.evaluate('__CLICKED')).toBe(true);
   });
 
   test('should climb up to a [role=link]', async ({ screen, context }) => {
-    await context.goto(content('<div role=link onclick="window.__CLICKED=true" id="outer"><div id="inner" style="pointer-events: none">Inner</div></div>'));
+    await screen.navigate(content('<div role=link onclick="window.__CLICKED=true" id="outer"><div id="inner" style="pointer-events: none">Inner</div></div>'));
     await screen.locator('#inner').tap();
     expect(await context.evaluate('__CLICKED')).toBe(true);
   });
 
   test('should click in an iframe with border', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>
         body, html, iframe { margin: 0; padding: 0; border: none; box-sizing: border-box; }
         iframe { border: 4px solid black; background: gray; margin-left: 33px; margin-top: 24px; width: 400px; height: 400px; }
@@ -586,7 +586,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click in an iframe with border 2', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>
         body, html, iframe { margin: 0; padding: 0; border: none; }
         iframe { border: 4px solid black; background: gray; margin-left: 33px; margin-top: 24px; width: 400px; height: 400px; }
@@ -607,7 +607,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click in a transformed iframe', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>
         body, html, iframe { margin: 0; padding: 0; border: none; }
         iframe {
@@ -631,7 +631,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click in a nested transformed iframe', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>
         body, html, iframe { margin: 0; padding: 0; box-sizing: border-box; }
         iframe { border: 1px solid black; background: gray; margin-left: 33px; margin-top: 24px; width: 400px; height: 400px; transform: scale(0.8); }
@@ -654,7 +654,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click if opened select covers the button', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <div>
         <select>
           <option>very long text #1</option><option>very long text #2</option><option>very long text #3</option>
@@ -669,14 +669,14 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should fire contextmenu event on right click in correct order', async ({ context, screen }) => {
-    await context.goto(content('<button id="target">Click me</button>'));
+    await screen.navigate(content('<button id="target">Click me</button>'));
     await context.evaluate("() => { window.entries = []; const log = (event) => window.entries.push(event.type); for (const type of ['mousedown', 'mouseup', 'contextmenu']) document.addEventListener(type, log); }");
     await screen.getByRole('button', 'Click me').secondaryTap();
     await expect.poll(() => context.evaluate('entries')).toEqual(['mousedown', 'contextmenu', 'mouseup']);
   });
 
-  test('should click after a right click', async ({ context, screen }) => {
-    await context.goto(content(`
+  test('should click after a right click', async ({ screen }) => {
+    await screen.navigate(content(`
       <button>Click me</button>
       <script>
         const button = document.querySelector('button');
@@ -689,7 +689,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click into shadow root with slotted div', async ({ context, screen }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <my-button>
         <template shadowrootmode="open"><button onclick="window.__clicked = true"><slot></slot></button></template>
         <div>Foo</div>
@@ -700,7 +700,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should click shadow root button', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <my-button>
         <template shadowrootmode="open"><button onclick="window.__clicked = true"><slot></slot></button></template>
         <div>Foo</div>
@@ -712,7 +712,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
 
   test('should click a button that is overlaid by a permission popup', async ({ context, screen }) => {
     await context.setViewport({ width: 500, height: 500 });
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>body, html { padding: 0; margin: 0; }</style>
       <script>
         window.addEventListener('DOMContentLoaded', () => {
@@ -731,7 +731,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should set PointerEvent.pressure on pointerdown', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <button id="target">Click me</button>
       <script>
         window.pressures = [];
@@ -747,7 +747,7 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
   });
 
   test('should set PointerEvent.pressure on pointermove', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <body style="margin: 0; padding: 0;">
         <div id="target" style="width: 500px; height: 500px; background-color: red;"></div>
         <script>
@@ -757,11 +757,11 @@ test.describe('page click', { platforms: ['web'], tags: ['playwright'] }, () => 
       </body>
     `));
     await screen.locator('div#target').tap();
-    await context.mouse.move(10, 10);
-    await context.mouse.down();
-    await context.mouse.move(250, 250);
-    await context.mouse.up();
-    await context.mouse.move(50, 50);
+    await screen.mouse.move(10, 10);
+    await screen.mouse.down();
+    await screen.mouse.move(250, 250);
+    await screen.mouse.up();
+    await screen.mouse.move(50, 50);
     expect(await context.evaluate('() => window.pressures')).toEqual(expect.arrayContaining([
       [0, 250, 250],
       [0, 10, 10],

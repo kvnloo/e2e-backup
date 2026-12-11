@@ -91,6 +91,13 @@ const THREE_TESTS = {
   'tests/gamma.e2e.ts': testFile('gamma'),
 } as const;
 
+/** The same three tests, each reading the screen: a run prepares an engine only for tests that launch it. */
+const THREE_SCREEN_TESTS = {
+  'tests/alpha.e2e.ts': "import { test } from 'e2e';\ntest('alpha', async ({ screen }) => void screen);\n",
+  'tests/beta.e2e.ts': "import { test } from 'e2e';\ntest('beta', async ({ screen }) => void screen);\n",
+  'tests/gamma.e2e.ts': "import { test } from 'e2e';\ntest('gamma', async ({ screen }) => void screen);\n",
+} as const;
+
 /** A test file declaring one test, `gamma`, that throws. */
 const FAILING_GAMMA = "import { test } from 'e2e';\ntest('gamma', async () => { throw new Error('gamma broke'); });\n";
 
@@ -331,7 +338,7 @@ describe('test filters on a run', () => {
   });
 
   it('records what the filters left out when the run stops before its tests, so the events and the page count it', async () => {
-    const project = fixture(THREE_TESTS);
+    const project = fixture(THREE_SCREEN_TESTS);
     const fake = createFakeEngine().engine;
     const target: Target = {
       name: 'fake',
@@ -362,7 +369,7 @@ describe('test filters on a run', () => {
   });
 
   it('passes an empty selection under passWithNoTests, with or without filters, calling none and preparing and starting nothing', async () => {
-    const project = fixture({ ...THREE_TESTS, ...STARTUP_SCRIPTS });
+    const project = fixture({ ...THREE_SCREEN_TESTS, ...STARTUP_SCRIPTS });
     const prepared = path.join(project.dir, 'prepared');
     const startupLog = path.join(project.dir, 'startup.log');
     const unfiltered = await runExisting(project, {

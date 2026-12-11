@@ -81,14 +81,7 @@ export class WindowConditions {
 
   private url(call: PollCall, expected: string | RegExp, options: { readonly ignoreCase?: boolean; readonly timeout?: number } | undefined, engineCall: EngineCall): Promise<void> {
     const ignoreCase = options?.ignoreCase;
-    if (ignoreCase !== undefined && typeof ignoreCase !== 'boolean') throw new TestError('INVALID_ARGUMENT', `${call.name} option ignoreCase must be a boolean`);
-    const pattern = toTextPattern(expected);
-    // An Electron target has no base URL, and the window's own moves with the wait: a relative string has nothing to resolve against.
-    if (pattern.kind !== 'regexp' && !URL.canParse(pattern.value)) {
-      throw new TestError('INVALID_ARGUMENT', `${call.name} takes an absolute URL or a RegExp, not ${JSON.stringify(pattern.value)}: an Electron app has no base URL to resolve it against`);
-    }
-    // Parsed once, on its own: `https:page` would resolve against a base of the same scheme, and the window's moves.
-    const wanted = pattern.kind === 'regexp' ? expected : new URL(pattern.value).href;
+    const wanted = wantedUrl(call.name, expected, options);
     return this.poll(call, `URL ${String(wanted)}${ignoreCase === true ? ' (ignoring case)' : ''}`, () => {
       const url = this.surface.shownWindow().page.url();
       return Promise.resolve({ matches: urlMatches(url, wanted, String(wanted), ignoreCase), observed: `URL ${url}` });
@@ -97,7 +90,7 @@ export class WindowConditions {
 
   /** `context.waitForURL()`: the poll `expect(context).toHaveURL` runs. */
   waitForURL(expected: string | RegExp, options: { readonly timeout?: number } | undefined, engineCall: EngineCall): Promise<void> {
-    rejectUnknownOptions('context.waitForURL', options, ['timeout']);
+    checkWaitForURL(expected, options);
     return this.url({ api: 'context.waitForURL', name: 'context.waitForURL', negated: false }, expected, options, engineCall);
   }
 
@@ -109,7 +102,7 @@ export class WindowConditions {
     const prefix = `expect.${negated ? 'not.' : ''}`;
     const call = (api: string): PollCall => ({ api, name: `${prefix}${api}`, negated });
     const assertion = <Args extends unknown[]>(api: string, label: (...args: Args) => string, run: (engineCall: EngineCall, ...args: Args) => Promise<void>): ((...args: Args) => Promise<void>) =>
-      step<Args, void>({ name: `${prefix}${api}`, kind: 'assertion', label, timeout: (...args) => timeoutOption(args.at(-1)) ?? 'assertion' }, run);
+      step<Args, void>({ name: `${prefix}${api}`, kind: 'assertion', launches: true, label, timeout: (...args) => timeoutOption(args.at(-1)) ?? 'assertion' }, run);
     const timeoutOnly = (api: string, options: object | undefined): void => rejectUnknownOptions(`${prefix}${api}`, options, ['timeout']);
     let negation: ElectronExpectation | undefined;
     const negate = (): ElectronExpectation => (negation ??= this.expectation(step, !negated));
@@ -187,4 +180,23 @@ function whenInactive(surface: ElectronSurface, window: AppWindow): { readonly c
 async function readClass(target: Locator): Promise<string | null | undefined> {
   if ((await target.count()) === 0) return undefined;
   return target.getAttribute('class');
+}
+
+/** Refuses what `context.waitForURL()` cannot wait for, before anything launches the app. */
+export function checkWaitForURL(expected: string | RegExp, options?: { readonly timeout?: number }): void {
+  rejectUnknownOptions('context.waitForURL', options, ['timeout']);
+  wantedUrl('context.waitForURL', expected, undefined);
+}
+
+/** The URL a URL condition named `name` waits for: a RegExp as given, or a string parsed as an absolute URL. */
+function wantedUrl(name: string, expected: string | RegExp, options: { readonly ignoreCase?: unknown } | undefined): string | RegExp {
+  const ignoreCase = options?.ignoreCase;
+  if (ignoreCase !== undefined && typeof ignoreCase !== 'boolean') throw new TestError('INVALID_ARGUMENT', `${name} option ignoreCase must be a boolean`);
+  const pattern = toTextPattern(expected);
+  // An Electron target has no base URL, and the window's own moves with the wait: a relative string has nothing to resolve against.
+  if (pattern.kind !== 'regexp' && !URL.canParse(pattern.value)) {
+    throw new TestError('INVALID_ARGUMENT', `${name} takes an absolute URL or a RegExp, not ${JSON.stringify(pattern.value)}: an Electron app has no base URL to resolve it against`);
+  }
+  // Parsed once, on its own: `https:page` would resolve against a base of the same scheme, and the window's moves.
+  return pattern.kind === 'regexp' ? expected : new URL(pattern.value).href;
 }

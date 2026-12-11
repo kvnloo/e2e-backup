@@ -4,7 +4,7 @@
  * bounded by the action timeout.
  */
 
-import { ConfigurationError, Deadline, EngineError, pollCondition, TestError, type EngineCall, type EngineStepFactory, type RevocableHandle } from '@e2e-dev/core/engine';
+import { ConfigurationError, Deadline, EngineError, isSecret, keyLabel, pollCondition, TestError, type EngineCall, type EngineStepFactory, type RevocableHandle } from '@e2e-dev/core/engine';
 import type { DesktopPlatform } from './options.ts';
 import type { DesktopSurface, OpenWindow } from './surface.ts';
 
@@ -58,7 +58,7 @@ export interface Desktop {
    * Runs a trigger and waits for the window it opens, then resolves with that
    * window once it is the active one. Rejects with `ACTION_FAILED` when no
    * window opens within `timeout` milliseconds, or else the action timeout.
-   * @deprecated Use `context.waitForScreen()`, and `activate()` on the screen it gives when the agent or `context.keyboard` must act on it. Removed no earlier than June 7, 2027.
+   * @deprecated Use `context.waitForScreen()`, and `activate()` on the screen it gives when the agent or `screen.keyboard` must act on it. Removed no earlier than June 7, 2027.
    */
   waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
   /**
@@ -68,7 +68,10 @@ export interface Desktop {
    * @deprecated Use `context.waitForScreen({ title })`. Removed no earlier than June 7, 2027.
    */
   window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
-  /** The keyboard, for whatever has focus in the active window. */
+  /**
+   * The keyboard, for whatever has focus in the active window.
+   * @deprecated Use `screen.keyboard`.
+   */
   readonly keyboard: {
     /**
      * Presses one key, or a combo such as `ControlOrMeta+2`: for an app with
@@ -90,10 +93,11 @@ export interface Desktop {
 
 /**
  * What a desktop target adds to `context`, flat: every `Desktop` member but
- * `platform`, which is `context.platform`, and the window calls
- * `context.screens()` and `context.waitForScreen()` replace.
+ * `platform`, which is `context.platform`, the window calls
+ * `context.screens()` and `context.waitForScreen()` replace, and the
+ * keyboard, which is `screen.keyboard`.
  */
-export type DesktopMembers = Omit<Desktop, 'platform' | 'windows' | 'window' | 'waitForWindow'>;
+export type DesktopMembers = Omit<Desktop, 'platform' | 'windows' | 'window' | 'waitForWindow' | 'keyboard'>;
 
 /** What `context.metadata` reads on a desktop target. */
 export interface DesktopMetadata {
@@ -114,7 +118,7 @@ export function createDesktop(held: Pick<RevocableHandle<DesktopSurface>, 'value
       return held.value.driverVersion;
     },
   };
-  const { windows: _windows, window: _window, waitForWindow: _waitForWindow, ...members } = all;
+  const { windows: _windows, window: _window, waitForWindow: _waitForWindow, keyboard: _keyboard, ...members } = all;
   return { members, metadata, desktop: { platform: held.value.platform, ...all } };
 }
 
@@ -174,11 +178,16 @@ function createMembers(held: Pick<RevocableHandle<DesktopSurface>, 'value'>, ste
     return found;
   };
   return {
-    windows: step({ name: 'desktop.windows' }, async (call) => (await held.value.windows(call)).map(windowOf)),
+    windows: step({ name: 'desktop.windows', launches: true }, async (call) => (await held.value.windows(call)).map(windowOf)),
     waitForWindow: step(
-      { name: 'desktop.waitForWindow', timeout: (_trigger: () => Promise<void>, options?: { readonly timeout?: number }) => options?.timeout },
+      {
+        name: 'desktop.waitForWindow', launches: true, timeout: (_trigger: () => Promise<void>, options?: { readonly timeout?: number }) => options?.timeout,
+        // Checked before the step launches the app.
+        check: (trigger: () => Promise<void>) => {
+          if (typeof trigger !== 'function') throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.waitForWindow() takes the function that opens the window');
+        },
+      },
       async (call, trigger: () => Promise<void>, _options?: { readonly timeout?: number }) => {
-        if (typeof trigger !== 'function') throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.waitForWindow() takes the function that opens the window');
         const waitMs = call.timeoutMs;
         const before = new Set((await held.value.windows(call)).map((window) => window.id));
         const started = Date.now();
@@ -199,13 +208,16 @@ function createMembers(held: Pick<RevocableHandle<DesktopSurface>, 'value'>, ste
     window: step(
       {
         name: 'desktop.window',
+        launches: true,
         timeout: (_which: WindowMatcher, options?: { readonly timeout?: number }) => options?.timeout,
         label: (which: WindowMatcher) => String((which as WindowMatcher | undefined)?.title),
+        check: (which: WindowMatcher) => {
+          if (typeof which !== 'object' || which === null || (typeof which.title !== 'string' && !(which.title instanceof RegExp))) {
+            throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.window() takes { title }, a string or a RegExp; desktop.windows() lists every window');
+          }
+        },
       },
       async (call, which: WindowMatcher, _options?: { readonly timeout?: number }) => {
-        if (typeof which !== 'object' || which === null || (typeof which.title !== 'string' && !(which.title instanceof RegExp))) {
-          throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.window() takes { title }, a string or a RegExp; desktop.windows() lists every window');
-        }
         const { title } = which;
         // Without the flags that make a RegExp remember where its last match ended.
         const pattern = typeof title === 'string' ? undefined : new RegExp(title.source, title.flags.replace(/[gy]/g, ''));
@@ -221,11 +233,22 @@ function createMembers(held: Pick<RevocableHandle<DesktopSurface>, 'value'>, ste
       },
     ),
     keyboard: {
-      press: step({ name: 'context.keyboard.press', label: (key: string) => key }, async (call, key: string) => {
+      press: step({
+        name: 'desktop.keyboard.press', launches: true, label: keyLabel,
+        check: (key: string) => {
+          if (isSecret(key)) throw new ConfigurationError('POLICY_DENIED', 'desktop.keyboard.press cannot take a secret: fill it into a field with locator.fill, which never types it as keystrokes');
+        },
+      }, async (call, key: string) => {
         await held.value.pressKey(key, call);
       }),
-      type: step({ name: 'context.keyboard.type', label: (text: string) => (typeof text === 'string' ? `${text.length} chars` : '') }, async (call, text: string) => {
-        if (typeof text !== 'string') throw new ConfigurationError('INVALID_ARGUMENT', 'context.keyboard.type() takes the text to type');
+      type: step({
+        name: 'desktop.keyboard.type', launches: true, label: (text: string) => (typeof text === 'string' ? `${text.length} chars` : ''),
+        check: (text: string) => {
+          // As `screen.keyboard.type` refuses one: keystrokes would put the value where nothing redacts it.
+          if (isSecret(text)) throw new ConfigurationError('POLICY_DENIED', 'desktop.keyboard.type cannot take a secret: fill it into a field with locator.fill, which never types it as keystrokes');
+          if (typeof text !== 'string') throw new ConfigurationError('INVALID_ARGUMENT', 'desktop.keyboard.type() takes the text to type');
+        },
+      }, async (call, text: string) => {
         await held.value.typeText(text, { replace: false }, call);
       }),
     },

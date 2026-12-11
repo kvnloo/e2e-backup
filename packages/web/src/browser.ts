@@ -51,7 +51,7 @@ import type { AttemptTab } from './attempt-session.ts';
 import type { DialogHandler } from './dialogs.ts';
 import { onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
 import { isTestErrorCode, message as causeMessage, sanitizeFilename, translatePwError } from './support.ts';
-import { callTimedOut, pageMembers, timeoutOption, waitDeadline, type GotoOptions } from './page-members.ts';
+import { callTimedOut, historyStep, navigation as navigationStep, pageMembers, timeoutOption, waitDeadline, type GotoOptions } from './page-members.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type WebMedia } from './media.ts';
 import { lowercaseNames } from './protected-app.ts';
@@ -318,8 +318,8 @@ export interface BrowserTab {
 
 /**
  * The deprecated `browser` fixture: the browser a context drives, showing
- * one active tab. Its members are on `context` itself (`context.goto()`,
- * `context.cookies()`), and `name` and `version` are in `context.metadata`
+ * one active tab. Its members are on `context` itself (`context.cookies()`)
+ * and on `screen` (`screen.navigate()`), and `name` and `version` are in `context.metadata`
  * (`browser`, `version`).
  * Navigation, reads, `evaluate`, the keyboard and mouse, and
  * `expect(context)` act on the active tab, while `screen` stays on the first
@@ -458,12 +458,12 @@ export interface Browser extends Expectable<BrowserExpectation> {
   waitForDownload(
     trigger: () => Promise<void>,
     options?: { timeout?: number },
-  ): Promise<{ path: string; absolutePath: string; suggestedFilename: string }>;
+  ): Promise<DownloadedFile>;
   /** Runs one trigger and waits for the requested number of completed downloads, in whichever tabs they start. */
   waitForDownloads(
     trigger: () => Promise<void>,
     options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; absolutePath: string; suggestedFilename: string }[]>;
+  ): Promise<readonly DownloadedFile[]>;
   /** Viewport-level keyboard, for whatever has focus. */
   readonly keyboard: {
     /** Sends one key. */
@@ -517,8 +517,11 @@ interface StoredRoute {
   readonly predicate: (url: URL) => boolean;
 }
 
-/** A saved download as `waitForDownload` and `waitForDownloads` return it. */
-type DownloadedFile = { path: string; absolutePath: string; suggestedFilename: string };
+/** A saved download as `waitForDownload` and `waitForDownloads` return it: the absolute path of the file, and the name the app suggested. */
+export interface DownloadedFile {
+  readonly path: string;
+  readonly suggestedFilename: string;
+}
 
 type Options = { timeout?: number } | undefined;
 
@@ -606,16 +609,16 @@ async function collectDownloads(
         if (remote === undefined) await saveLocally(download, file, surface.unservedDownloads());
         else await saveFromBrowser(download, remote, file, currentOperation.signal);
         if (currentOperation.signal.aborted) throw timedOut();
-        files.push({ path: file, absolutePath: file, suggestedFilename });
+        files.push({ path: file, suggestedFilename });
       }
       // Every file is opened before any is reported, and none is once the wait gave up: a late one reports nothing into a later step.
       // The report reads a copy of its own, so a test that moves or deletes its file right away loses nothing.
       const copies = await mkdtemp(path.join(surface.dir, 'download-report-'));
       const opened: Blob[] = [];
-      for (const [index, { absolutePath }] of files.entries()) {
+      for (const [index, { path: saved }] of files.entries()) {
         requireOpen();
-        const copy = path.join(copies, path.basename(absolutePath) || String(index + 1));
-        await copyFile(absolutePath, copy);
+        const copy = path.join(copies, path.basename(saved) || String(index + 1));
+        await copyFile(saved, copy);
         opened.push(await openAsBlob(copy));
       }
       requireOpen();
@@ -725,12 +728,16 @@ async function poll(call: EngineCall, what: PollCall, label: string, read: (call
 /** The `Browser` members that are deprecated on arrival, kept on the deprecated `browser` only: screens replace them on `context`. */
 type DeprecatedBrowserMember = 'tabs' | 'newTab' | 'waitForPopup';
 
+/** What `screen` holds on a web target instead of `context`: the active tab's navigation, keyboard, and mouse. */
+type ScreenBrowserMember = 'goto' | 'reload' | 'back' | 'forward' | 'keyboard' | 'mouse';
+
 /**
  * What a web context adds to `context`, flat: every `Browser` member but
- * `name` and `version`, which `context.metadata` holds, and the tab calls
- * `context.screens()`, `context.newScreen()`, and `context.waitForScreen()` replace.
+ * `name` and `version`, which `context.metadata` holds, the tab calls
+ * `context.screens()`, `context.newScreen()`, and `context.waitForScreen()`
+ * replace, and what `screen` holds.
  */
-export type BrowserMembers = Omit<Browser, 'name' | 'version' | DeprecatedBrowserMember>;
+export type BrowserMembers = Omit<Browser, 'name' | 'version' | DeprecatedBrowserMember | ScreenBrowserMember>;
 
 /** What `context.metadata` reads on a web target. */
 export interface WebMetadata {
@@ -805,10 +812,8 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
   const currentUrl = (call: EngineCall): Promise<string> => surface.guard(call, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url()));
   const currentTitle = (call: EngineCall): Promise<string> => surface.guard(call, 'title', () => surface.requirePage().title());
 
-  /** A navigation step of the shown tab: the test's budget unless its options name one. */
-  const navigation = (name: 'reload' | 'back' | 'forward', run: (page: Page, call: EngineCall) => Promise<unknown>) =>
-    step<[options?: ActionOptions], void>({ name: `context.${name}`, timeout: (options) => timeoutOption(options) ?? 'test' }, (call) =>
-      surface.guard(call, 'navigation', (operation) => surface.navigating(operation, (page) => run(page, operation))));
+  /** A navigation step of the shown tab: the lifecycle budget unless its options name one. */
+  const navigation = (name: 'reload' | 'back' | 'forward', run: (page: Page, call: EngineCall) => Promise<unknown>) => historyStep(surface, step, `context.${name}`, run);
 
   /**
    * What Playwright's waiter calls with each candidate of `waitForResponse`
@@ -1057,7 +1062,8 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
   };
 
   const members: Omit<Browser, 'name' | 'version' | keyof Expectable<BrowserExpectation>> = {
-    ...pageMembers(surface, step, resolveUrl, 'context'),
+    ...pageMembers(surface, step, 'context'),
+    goto: navigationStep(surface, step, 'context.goto'),
     reload: navigation('reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),
     back: navigation('back', (page, call) => page.goBack({ waitUntil: 'load', timeout: call.timeoutMs })),
     forward: navigation('forward', (page, call) => page.goForward({ waitUntil: 'load', timeout: call.timeoutMs })),
@@ -1287,7 +1293,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     },
     () => expectation(false),
   );
-  const { tabs: _tabs, newTab: _newTab, waitForPopup: _waitForPopup, ...contextMembers } = members;
+  const { tabs: _tabs, newTab: _newTab, waitForPopup: _waitForPopup, goto: _goto, reload: _reload, back: _back, forward: _forward, keyboard: _keyboard, mouse: _mouse, ...contextMembers } = members;
   return { members: expectable(contextMembers, () => expectation(false)), metadata, browser };
 }
 

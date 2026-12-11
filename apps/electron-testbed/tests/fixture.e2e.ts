@@ -15,10 +15,22 @@ function failure(promise: Promise<unknown>): Promise<unknown> {
 }
 
 test.describe('electron.launch', () => {
+  test('launches the app once for the first calls that read it, made together', async ({ screen, context }) => {
+    const [title, mainPid, url] = await Promise.all([
+      screen.evaluate(() => (globalThis as unknown as PageGlobals).document.title),
+      context.evaluate(() => process.pid),
+      screen.url(),
+    ]);
+    expect(title).toBe('Sign In');
+    expect(url).toMatch(/index\.html$/);
+    expect(await context.evaluate(() => process.pid)).toBe(mainPid);
+    expect(await context.screens()).toHaveLength(1);
+  });
+
   test('gives the test its data directory before the app runs, and launches on what it put there', async ({ context }) => {
     expect(existsSync(context.userDataDir)).toBe(true);
     writeFileSync(path.join(context.userDataDir, 'seeded'), 'by the test');
-    await context.launch();
+    // The first call that reads the app launches it, on what the test put there.
     const read = await context.evaluate(({ app }) => {
       const fs = process.getBuiltinModule('node:fs');
       const file = process.getBuiltinModule('node:path').join(app.getPath('userData'), 'seeded');
@@ -27,40 +39,39 @@ test.describe('electron.launch', () => {
     expect(read).toBe('by the test');
   });
 
-  test('adds arguments and variables of the test\'s own, and keeps them through a restart', async ({ app, screen, context }) => {
+  test('adds arguments and variables of the test\'s own, and keeps them through a restart', async ({ screen, context }) => {
     const launched = (): Promise<{ readonly args: readonly string[]; readonly mode: string | undefined }> =>
       context.evaluate(() => ({ args: process.argv.filter((argument) => argument.startsWith('--greeting=') || argument === '--per-test'), mode: process.env['TESTBED_MODE'] }));
-    await context.launch({ launchArguments: ['--per-test'], env: { TESTBED_MODE: 'per-test' } });
+    await context.restart({ launchArguments: ['--per-test'], env: { TESTBED_MODE: 'per-test' } });
     await expect(screen.getByRole('heading', 'Hello from e2e')).toBeVisible();
     // After the target's own arguments, and over the engine's `env`, which is still there.
     expect(await launched()).toEqual({ args: ['--greeting=Hello from e2e', '--per-test'], mode: 'per-test' });
     expect(await context.evaluate(() => process.env['E2E_ELECTRON_HIDDEN'])).toBeDefined();
-    await app.restart();
+    await context.restart();
     expect(await launched()).toEqual({ args: ['--greeting=Hello from e2e', '--per-test'], mode: 'per-test' });
   });
 
   test('starts the app\'s process in the directory the test names', async ({ context }) => {
-    await context.launch({ cwd: 'app' });
+    await context.restart({ cwd: 'app' });
     expect(await context.evaluate(() => process.cwd())).toMatch(/electron-testbed[\\/]app$/);
   });
 
-  test('starts the next test without them', async ({ app, screen, context }) => {
-    await app.open();
+  test('starts the next test without them', async ({ screen, context }) => {
     await expect(screen.getByRole('heading', 'Hello from e2e')).toBeVisible();
     expect(await context.evaluate(() => process.env['TESTBED_MODE'] ?? null)).toBeNull();
   });
 
   test('refuses an argument the engine owns, a variable it never sets, and an option it does not know', async ({ context }) => {
-    expect(await failure(context.launch({ launchArguments: ['--user-data-dir=/tmp/elsewhere'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('context.launch({ launchArguments })') });
-    expect(await failure(context.launch({ launchArguments: ['-user-data-dir=/tmp/elsewhere'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--user-data-dir') });
-    expect(await failure(context.launch({ launchArguments: ['--inspect-port=9229'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--inspect-port') });
-    expect(await failure(context.launch({ launchArguments: ['--inspect-brk-node'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--inspect-brk-node') });
-    expect(await failure(context.launch({ env: { TOKEN: credentials.user('ada').password as never } }))).toMatchObject({ code: 'POLICY_DENIED' });
-    expect(await failure(context.launch({ env: { NODE_OPTIONS: '--inspect' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await failure(context.launch({ env: { 'NODE_OPTIONS=--inspect': '1' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await failure(context.launch({ env: { '': '1' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await failure(context.launch({ cwd: 'no-such-directory' }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('not a directory') });
-    expect(await failure(context.launch({ headless: true } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.restart({ launchArguments: ['--user-data-dir=/tmp/elsewhere'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('context.restart({ launchArguments })') });
+    expect(await failure(context.restart({ launchArguments: ['-user-data-dir=/tmp/elsewhere'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--user-data-dir') });
+    expect(await failure(context.restart({ launchArguments: ['--inspect-port=9229'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--inspect-port') });
+    expect(await failure(context.restart({ launchArguments: ['--inspect-brk-node'] }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('--inspect-brk-node') });
+    expect(await failure(context.restart({ env: { TOKEN: credentials.user('ada').password as never } }))).toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await failure(context.restart({ env: { NODE_OPTIONS: '--inspect' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.restart({ env: { 'NODE_OPTIONS=--inspect': '1' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.restart({ env: { '': '1' } }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(context.restart({ cwd: 'no-such-directory' }))).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringContaining('not a directory') });
+    expect(await failure(context.restart({ headless: true } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 });
 
@@ -77,36 +88,37 @@ test.describe('the app not running', () => {
 });
 
 test.describe('electron.keyboard and a window\'s page', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open();
+  test.beforeEach(async ({ context }) => {
+    await context.restart();
   });
 
-  test('types and presses into whatever holds focus, with a held modifier', async ({ screen, context }) => {
+  test('types and presses into whatever holds focus, with a held modifier', async ({ screen }) => {
     const username = screen.getByRole('textbox', 'Username');
     await username.focus();
-    await context.keyboard.type('ada', { delay: 5 });
+    await screen.keyboard.type('ada');
     await expect(username).toHaveValue('ada');
-    await context.keyboard.down('Shift');
-    await context.keyboard.press('ArrowLeft');
-    await context.keyboard.up('Shift');
-    await context.keyboard.press('Backspace');
+    await screen.keyboard.down('Shift');
+    await screen.keyboard.press('ArrowLeft');
+    await screen.keyboard.up('Shift');
+    await screen.keyboard.press('Backspace');
     await expect(username).toHaveValue('ad');
-    await context.keyboard.press('ControlOrMeta+A');
-    await context.keyboard.insertText('grace');
+    await screen.keyboard.press('ControlOrMeta+A');
+    await screen.keyboard.insertText('grace');
     await expect(username).toHaveValue('grace');
     // A chord with a modifier the test holds leaves it held: the next arrow still selects.
     await username.fill('ada');
-    await context.keyboard.down('Shift');
-    await context.keyboard.press('Shift+ArrowLeft');
-    await context.keyboard.press('ArrowLeft');
-    await context.keyboard.up('Shift');
-    await context.keyboard.press('Backspace');
+    await screen.keyboard.down('Shift');
+    await screen.keyboard.press('Shift+ArrowLeft');
+    await screen.keyboard.press('ArrowLeft');
+    await screen.keyboard.up('Shift');
+    await screen.keyboard.press('Backspace');
     await expect(username).toHaveValue('a');
-    expect(await failure(context.keyboard.down('NoSuchKey'))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    expect(await failure(context.keyboard.type(credentials.user('ada').password as never))).toMatchObject({ code: 'POLICY_DENIED' });
+    expect(await failure(screen.keyboard.down('NoSuchKey'))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(await failure(screen.keyboard.type(credentials.user('ada').password as never))).toMatchObject({ code: 'POLICY_DENIED' });
   });
 
-  test('carries held keys and mouse buttons across windows, and releases them on up or window close', async ({ screen, context, electron }) => {
+  test('carries held keys and mouse buttons across windows, and releases them on up or window close', async ({ screen, electron }) => {
+    // The deprecated `electron.keyboard` and `electron.mouse` send to the active window, which is what this test moves between.
     const first = electron.activeWindow();
     const settings = await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
     const watchPointer = (window: typeof first): Promise<void> =>
@@ -127,65 +139,65 @@ test.describe('electron.keyboard and a window\'s page', () => {
     await watchPointer(settings);
 
     await first.activate();
-    await context.mouse.move(400, 20);
-    await context.mouse.down();
+    await electron.mouse.move(400, 20);
+    await electron.mouse.down();
     const username = screen.getByRole('textbox', 'Username');
     await username.focus();
-    await context.keyboard.type('abc');
-    await context.keyboard.down('Shift');
+    await electron.keyboard.type('abc');
+    await electron.keyboard.down('Shift');
 
     await settings.activate();
-    await context.mouse.move(40, 20);
-    await context.mouse.wheel(0, 30);
+    await electron.mouse.move(40, 20);
+    await electron.mouse.wheel(0, 30);
     await expect.poll(() => settings.evaluate(() => [(globalThis as { lastMove?: [number, boolean] }).lastMove, (globalThis as { lastWheel?: [number, boolean] }).lastWheel])).toEqual([
       [1, true],
       [1, true],
     ]);
-    await context.keyboard.up('Shift');
-    await context.mouse.up();
+    await electron.keyboard.up('Shift');
+    await electron.mouse.up();
 
     await first.activate();
-    await context.keyboard.press('ArrowLeft');
-    await context.keyboard.press('Backspace');
-    await context.mouse.move(420, 20);
+    await electron.keyboard.press('ArrowLeft');
+    await electron.keyboard.press('Backspace');
+    await electron.mouse.move(420, 20);
     await expect(username).toHaveValue('ac');
     expect(await first.evaluate(() => (globalThis as { lastMove?: [number, boolean] }).lastMove)).toEqual([0, false]);
 
     await settings.activate();
-    await context.keyboard.down('Shift');
-    await context.mouse.down();
+    await electron.keyboard.down('Shift');
+    await electron.mouse.down();
     await settings.close();
-    await context.mouse.move(430, 20);
+    await electron.mouse.move(430, 20);
     expect(await first.evaluate(() => (globalThis as { lastMove?: [number, boolean] }).lastMove)).toEqual([0, false]);
 
     // Presses queued behind delayed typing on a window that closes before they run reject without leaving input held.
     const reopened = await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
-    const slowTyping = failure(context.keyboard.type('abcdefghij', { delay: 120 }));
-    const queuedShift = failure(context.keyboard.down('Shift'));
-    const queuedMouse = failure(context.mouse.down());
+    const slowTyping = failure(electron.keyboard.type('abcdefghij', { delay: 120 }));
+    const queuedShift = failure(electron.keyboard.down('Shift'));
+    const queuedMouse = failure(electron.mouse.down());
     await new Promise((resolve) => setTimeout(resolve, 40));
     await reopened.close();
     expect(await slowTyping).toBeDefined();
     expect(await queuedShift).toBeDefined();
     expect(await queuedMouse).toBeDefined();
-    await context.mouse.move(440, 20);
+    await electron.mouse.move(440, 20);
     expect(await first.evaluate(() => (globalThis as { lastMove?: [number, boolean] }).lastMove)).toEqual([0, false]);
 
     // Releases queued on a closing window reject and still release, as one keyboard and mouse would.
     const closingForUp = await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
     await first.activate();
-    await context.keyboard.down('Shift');
-    await context.mouse.down();
+    await electron.keyboard.down('Shift');
+    await electron.mouse.down();
     await closingForUp.activate();
-    const slowTypingForUp = failure(context.keyboard.type('abcdefghij', { delay: 120 }));
-    const rejectedShiftUp = failure(context.keyboard.up('Shift'));
-    const rejectedMouseUp = failure(context.mouse.up());
+    const slowTypingForUp = failure(electron.keyboard.type('abcdefghij', { delay: 120 }));
+    const rejectedShiftUp = failure(electron.keyboard.up('Shift'));
+    const rejectedMouseUp = failure(electron.mouse.up());
     await new Promise((resolve) => setTimeout(resolve, 40));
     await closingForUp.close();
     expect(await slowTypingForUp).toBeDefined();
     expect(await rejectedShiftUp).toBeDefined();
     expect(await rejectedMouseUp).toBeDefined();
-    await context.mouse.move(450, 20);
+    await electron.mouse.move(450, 20);
     expect(await first.evaluate(() => (globalThis as { lastMove?: [number, boolean] }).lastMove)).toEqual([0, false]);
 
     // If the window that held input also closes before a pending release on another window rejects, nothing revives.
@@ -193,18 +205,18 @@ test.describe('electron.keyboard and a window\'s page', () => {
     await first.activate();
     const releaser = await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
     await holder.activate();
-    await context.keyboard.down('Shift');
-    await context.mouse.down();
+    await electron.keyboard.down('Shift');
+    await electron.mouse.down();
     await releaser.activate();
-    const slowReleaser = failure(context.keyboard.type('abcdefghij', { delay: 120 }));
-    const doomedShiftUp = failure(context.keyboard.up('Shift'));
-    const doomedMouseUp = failure(context.mouse.up());
+    const slowReleaser = failure(electron.keyboard.type('abcdefghij', { delay: 120 }));
+    const doomedShiftUp = failure(electron.keyboard.up('Shift'));
+    const doomedMouseUp = failure(electron.mouse.up());
     await new Promise((resolve) => setTimeout(resolve, 40));
     await holder.close();
     await releaser.close();
     await Promise.all([slowReleaser, doomedShiftUp, doomedMouseUp]);
     await first.activate();
-    await context.mouse.move(460, 20);
+    await electron.mouse.move(460, 20);
     expect(await first.evaluate(() => (globalThis as { lastMove?: [number, boolean] }).lastMove)).toEqual([0, false]);
   });
 
@@ -229,29 +241,29 @@ test.describe('electron.keyboard and a window\'s page', () => {
     expect(await window.evaluate(() => (globalThis as unknown as { document: { readyState: string } }).document.readyState)).toBe('complete');
   });
 
-  test('moves, presses, and scrolls with the mouse where the test points it', async ({ screen, context, electron }) => {
+  test('moves, presses, and scrolls with the mouse where the test points it', async ({ screen, electron }) => {
     const box = await screen.getByRole('button', 'Add one').boundingBox();
     if (box === null) throw new Error('the button has no box');
-    await context.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await context.mouse.down();
-    await context.mouse.up();
+    await screen.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await screen.mouse.down();
+    await screen.mouse.up();
     await expect(screen.getByTestId('count')).toHaveText('1');
     // A right press is no click.
-    await context.mouse.down({ button: 'right' });
-    await context.mouse.up({ button: 'right' });
+    await screen.mouse.down({ button: 'right' });
+    await screen.mouse.up({ button: 'right' });
     await expect(screen.getByTestId('count')).toHaveText('1');
     const scrolled = (): Promise<number> => electron.activeWindow().evaluate(() => (globalThis as unknown as { scrollY: number }).scrollY);
     const before = await scrolled();
-    await context.mouse.wheel(0, 200);
+    await screen.mouse.wheel(0, 200);
     await expect.poll(scrolled).toBeGreaterThan(before);
-    expect(await failure(context.mouse.move(Number.NaN, 0))).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await failure(context.mouse.down({ button: 'side' as never }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(screen.mouse.move(Number.NaN, 0))).toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(await failure(screen.mouse.down({ button: 'side' as never }))).toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 });
 
 test.describe('expect(context) and the fixture\'s waits', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open();
+  test.beforeEach(async ({ context }) => {
+    await context.restart();
   });
 
   test('waits for the active window\'s URL and title, and says what it saw when they never come', async ({ context, electron }) => {

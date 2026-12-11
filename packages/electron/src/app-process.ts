@@ -52,7 +52,7 @@ export interface LaunchSetup {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly userDataDir: string;
   readonly events: AppEvents;
-  /** What `context.launch()` added for this handle, over the target's arguments and the engine's `env`. */
+  /** What `context.restart(options)` added for this handle, over the target's arguments and the engine's `env`. */
   readonly extra?: LaunchExtra;
 }
 

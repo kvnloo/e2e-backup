@@ -209,8 +209,10 @@ export default {
   workers: 4,
 } satisfies E2EConfig;
 `;
+      // Each test reads the screen: a run whose tests launch no engine prepares none.
       const body = `test.describe.configure({ parallel: true });
 test.beforeAll(async () => { await mark('beforeAll'); });
+test.beforeEach(async ({ screen }) => void screen);
 ${FOUR_TESTS}`;
       const one = await runFile(body, { workers: 4, configSource: prepared(1) });
       expect(one.outcome.exitCode).toBe(0);

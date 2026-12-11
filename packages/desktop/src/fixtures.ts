@@ -5,7 +5,7 @@ import type { EngineExtension } from '@e2e-dev/core/engine';
 import type { Desktop, DesktopMembers, DesktopMetadata } from './desktop.ts';
 import type { DesktopPlatform } from './options.ts';
 
-/** What the engine's `extend` adds to a test's `context`, flat: the desktop itself rather than a control on screen, its windows, its keyboard, and quitting the app. */
+/** What the engine's `extend` adds to a test's `context`, flat: quitting the app. Its windows are screens, and the keyboard is `screen.keyboard`. */
 export type DesktopContextMembers = DesktopMembers;
 
 /** What a desktop handle's `extend` returns, as the `desktop()` engine's type carries it. */
@@ -22,8 +22,8 @@ export type DesktopExtension = EngineExtension<
 
 /**
  * A desktop test's `context`: the app, with every window it has open as a
- * screen, and what the desktop does, flat on it: `context.closeApp()`,
- * `context.keyboard.press()`. Without `create()`: a desktop worker serves
+ * screen, and what the desktop does, flat on it: `context.closeApp()`.
+ * Without `create()`: a desktop worker serves
  * one context at a time.
  */
 export interface DesktopContext<Platform extends DesktopPlatform = DesktopPlatform> extends Omit<WindowContext<WindowScreen, Platform, DesktopMetadata>, 'create'>, DesktopContextMembers {

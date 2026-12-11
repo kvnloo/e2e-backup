@@ -223,7 +223,7 @@ export class MadeContexts implements ContextMaker {
             agentContext: environment.agentContext,
             models: environment.models,
             ...(cache === undefined ? {} : { cache }),
-            contextOwner: { kind: 'made', contexts: this, name, key, close },
+            contextOwner: { kind: 'made', contexts: this, name, key, dispose: close },
           };
         },
       }, {

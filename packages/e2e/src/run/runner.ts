@@ -60,6 +60,7 @@ import { processSecrets, redactProviderKeys, registerProviderKeys, registerStati
 import { warnOfNodeDebug } from './node-debug.ts';
 import { nextRerunDir, pruneArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { failedSkipIds, recordSinceLastRun, type SinceLastRun } from './since-last-run.ts';
+import { targetLaunches } from './attempt-launches.ts';
 import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReruns, reportArtifactPaths, retainCollectedHistory, type RerunCollection } from './last-run.ts';
 import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
@@ -1109,6 +1110,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
         plans = await debug.time('engine.prepare', () =>
           prepareEngines(
             plans,
+            (plan) => targetLaunches(plan, collection, options.hold?.steps === true),
             runWorkers,
             engines,
             { runId, projectRoot: config.projectRoot, signal: interrupted, headed: options.headed ?? false, notice },
@@ -1406,7 +1408,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
 }
 
 /**
- * Runs each target's `prepare` hook in turn, before `collected` is emitted and the
+ * Runs the `prepare` hook of each target a test launches (`launches`) in turn, before `collected` is emitted and the
  * run's clock starts, each as one `setup` step with the hook's progress lines
  * streaming as `notice` events under it. Sequential on purpose: two engines
  * provisioning the same toolchain would race, and the notices of one download
@@ -1414,6 +1416,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
  */
 async function prepareEngines(
   plans: readonly TargetWorkPlan[],
+  launches: (plan: TargetWorkPlan) => boolean,
   runWorkers: number,
   engines: PreparedEngines,
   scope: PrepareScope,
@@ -1423,7 +1426,7 @@ async function prepareEngines(
   for (const plan of plans) {
     const { target } = plan;
     const engine = target.engine;
-    if (engine.prepare === undefined || scope.signal.aborted) {
+    if (engine.prepare === undefined || scope.signal.aborted || !launches(plan)) {
       prepared.push(plan);
       continue;
     }

@@ -156,7 +156,7 @@ export class LocatorEngine {
 
   /**
    * Replaces the default timeouts of the operations that start from now on,
-   * for an `@e2e-dev/core` session's `setDefaultTimeout`. A running operation keeps
+   * for `launch({ timeout })` of `@e2e-dev/core`. A running operation keeps
    * the deadline it started with.
    */
   setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle: number }): void {
@@ -206,6 +206,24 @@ export class LocatorEngine {
     // A phase that ended under the listing cut the wait: it ends cancelled, not on the miss.
     if (this.signal.aborted) throw abortError(this.signal, () => cancelledError());
     return hint;
+  }
+
+  /** `deadline(timeoutMs)`, started after `ensureLaunched`: a cold launch spends none of an action's or an assertion's timeout. */
+  async deadlineAfterLaunch(timeoutMs?: number): Promise<StepDeadline> {
+    await this.ensureLaunched();
+    return this.deadline(timeoutMs);
+  }
+
+  /** The app's first launch (`autoLaunch`) on the running phase's budget, before a step's clock; none without an open handle. */
+  async ensureLaunched(): Promise<void> {
+    if (this.session.app.handleOpen === false) return;
+    const translate = (cause: unknown) => (asEngineError(cause) === undefined ? cause : translateEngineError(cause, ' launching the app'));
+    await this.session.app.ensureLaunched(this.operationWithin(this.options.budget.deadline)).catch((cause: unknown) => Promise.reject(translate(cause)));
+  }
+
+  /** The reads of one immediate read on the action timeout, started after the app's first launch. */
+  private async readsAfterLaunch(): Promise<ReadWindow> {
+    return new ReadWindow(await this.deadlineAfterLaunch(this.options.actionTimeout));
   }
 
   /** The reads of one wait on `deadline`: the last may run past it, up to the running phase's deadline. */
@@ -423,11 +441,8 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
    * every resolve does: that repairs a race with a navigation, it does not
    * wait for a match.
    */
-  async resolveNow(
-    expression: LocatorExpression,
-    reads: ReadWindow = new ReadWindow(this.deadline(this.options.actionTimeout)),
-  ): Promise<readonly NodeRef[]> {
-    return this.resolveOnce(expression, reads, 'empty');
+  async resolveNow(expression: LocatorExpression, reads?: ReadWindow): Promise<readonly NodeRef[]> {
+    return this.resolveOnce(expression, reads ?? await this.readsAfterLaunch(), 'empty');
   }
 
   /**
@@ -438,7 +453,7 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
    * re-resolves while the deadline remains instead of failing the test.
    */
   async read(expression: LocatorExpression): Promise<SemanticNode> {
-    const reads = this.reads(this.deadline(this.options.actionTimeout));
+    const reads = this.reads(await this.deadlineAfterLaunch(this.options.actionTimeout));
     for (;;) {
       const { ref } = await this.resolveCounted(expression, reads);
       try {
@@ -460,10 +475,8 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
    * member says nothing about the others; a stale set at the deadline is
    * `LOCATOR_NOT_FOUND`.
    */
-  async readAllNow(
-    expression: LocatorExpression,
-    reads: ReadWindow = new ReadWindow(this.deadline(this.options.actionTimeout)),
-  ): Promise<readonly SemanticNode[]> {
+  async readAllNow(expression: LocatorExpression, given?: ReadWindow): Promise<readonly SemanticNode[]> {
+    const reads = given ?? await this.readsAfterLaunch();
     for (;;) {
       const refs = await this.resolveOnce(expression, reads, 'empty');
       try {
@@ -534,7 +547,7 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
    * matches are `LOCATOR_AMBIGUOUS`.
    */
   async readNow(expression: LocatorExpression): Promise<SemanticNode | null> {
-    const { node } = await this.readOne(expression, new ReadWindow(this.deadline(this.options.actionTimeout)), 'empty');
+    const { node } = await this.readOne(expression, await this.readsAfterLaunch(), 'empty');
     return node;
   }
 
@@ -572,7 +585,7 @@ const ref = await this.singleOf(await this.resolveOnce(expression, reads, missin
     action: LocatorAction | ActionBuilder,
     timeoutMs?: number,
   ): Promise<void> {
-    await this.performUntil(expression, action, this.deadline(timeoutMs));
+    await this.performUntil(expression, action, await this.deadlineAfterLaunch(timeoutMs));
   }
 
   /** Reports whether the target engine declares this locator action. */
@@ -592,6 +605,7 @@ const ref = await this.singleOf(await this.resolveOnce(expression, reads, missin
     timeoutMs?: number,
   ): Promise<void> {
     this.checkAction({ kind: 'fill', value: '', sensitive: true });
+    const fillDeadline = await this.deadlineAfterLaunch(timeoutMs);
     await this.performUntil(
       expression,
       async (deadline, ref) => {
@@ -603,7 +617,7 @@ const ref = await this.singleOf(await this.resolveOnce(expression, reads, missin
         }
         return { kind: 'fill', value: await authorize(node), sensitive: true };
       },
-      this.deadline(timeoutMs),
+      fillDeadline,
     );
   }
 
@@ -621,7 +635,7 @@ const ref = await this.singleOf(await this.resolveOnce(expression, reads, missin
   async scrollTo(expression: LocatorExpression | undefined, edge: ScrollEdge, timeoutMs?: number): Promise<void> {
     const action = { kind: 'scrollTo', edge } as const;
     this.checkAction(action);
-    const deadline = this.deadline(timeoutMs);
+    const deadline = await this.deadlineAfterLaunch(timeoutMs);
     const target = expression === undefined ? '' : `: ${describeExpression(expression)}`;
     const notReached = (cause: unknown): TestError | undefined => {
       const engineError = asEngineError(cause);
@@ -680,7 +694,7 @@ const ref = await this.singleOf(await this.resolveOnce(expression, reads, missin
   /** Performs one pointer action at a viewport point, with no node behind it. */
   async performAt(point: ScreenPoint, action: ScreenPointerAction, timeoutMs?: number): Promise<void> {
     this.checkPointerAction(action);
-    const deadline = this.deadline(timeoutMs);
+    const deadline = await this.deadlineAfterLaunch(timeoutMs);
 
     if (!('target' in action)) {
       const [at] = await this.inPixels([point], deadline);
@@ -718,7 +732,7 @@ const ref = await this.singleOf(await this.resolveOnce(expression, reads, missin
     timeoutMs?: number,
   ): Promise<void> {
     this.checkPointerAction(action);
-    const deadline = this.deadline(timeoutMs);
+    const deadline = await this.deadlineAfterLaunch(timeoutMs);
     if (this.session.actions.has('scrollIntoView')) {
       await this.performUntil(expression, { kind: 'scrollIntoView' }, deadline);
     }
@@ -785,19 +799,19 @@ const ref = await this.singleOf(await this.resolveOnce(expression, reads, missin
   /** Types `text` into whatever holds focus on this engine's screen, for `screen.keyboard.type`. */
   async typeText(text: string, timeoutMs?: number): Promise<void> {
     this.requireKeyboard('keyboard.type');
-    await this.session.keyboard.type(text, { replace: false }, this.operationWithin(this.deadline(timeoutMs)));
+    await this.session.keyboard.type(text, { replace: false }, this.operationWithin(await this.deadlineAfterLaunch(timeoutMs)));
   }
 
   /** Sends one key to whatever holds focus on this engine's screen, for `screen.keyboard.press`. */
   async pressKey(key: string, timeoutMs?: number): Promise<void> {
     this.requireKeyboard('keyboard.press');
     requireKey(key);
-    await this.session.keyboard.press(key, this.operationWithin(this.deadline(timeoutMs)));
+    await this.session.keyboard.press(key, this.operationWithin(await this.deadlineAfterLaunch(timeoutMs)));
   }
 
   /** Hides the on-screen keyboard, for `screen.keyboard.dismiss` on an engine that has one. */
   async dismissKeyboard(timeoutMs?: number): Promise<void> {
-    await this.session.keyboard.dismiss(this.operationWithin(this.deadline(timeoutMs)));
+    await this.session.keyboard.dismiss(this.operationWithin(await this.deadlineAfterLaunch(timeoutMs)));
   }
 
   private requireKeyboard(api: string): void {
@@ -829,7 +843,7 @@ const ref = await this.singleOf(await this.resolveOnce(expression, reads, missin
         'pressSequentially is not available on this target: its engine declares no keyboard',
       );
     }
-    const deadline = this.deadline(timeoutMs);
+    const deadline = await this.deadlineAfterLaunch(timeoutMs);
     await this.performUntil(expression, { kind: 'focus' }, deadline);
     const timedOut = (typed: number): TestError =>
       new TestError(

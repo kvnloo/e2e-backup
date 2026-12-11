@@ -2,8 +2,8 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('new tab flow', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/new-tab-flow');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/new-tab-flow');
   });
 
   test('reads the code in the tab the app opens and enters it back in the original tab', async ({ screen, context }) => {

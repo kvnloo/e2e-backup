@@ -1,8 +1,7 @@
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('signs in', async ({ app, screen }) => {
-  await app.open();
+test('signs in', async ({ screen }) => {
   await screen.getByTestId('email').fill('ada@example.test');
   await screen.getByTestId('password').fill('hunter2');
   await screen.getByRole('button', 'Sign in').tap();

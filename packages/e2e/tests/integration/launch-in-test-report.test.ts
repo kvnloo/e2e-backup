@@ -1,5 +1,5 @@
 /**
- * A test that opens a second session with `launch()` from `@e2e-dev/core`:
+ * A test that opens a second context with `launch()` from `@e2e-dev/core`:
  * the session's steps are in the test's record, each under the session's
  * name and in the order they began, its video is among the test's
  * artifacts, and the attempt owns its end: a session the test left open, or
@@ -25,21 +25,19 @@ import { createFakeEngine, FAKE_APP } from '../../../helpers/fake-engine.ts';
 
 const scene = () => [{ id: 'confirm', role: 'button', name: 'Confirm' }];
 const second = (extra = {}) => createFakeEngine({ video: true, scene, ...extra }).engine;
-const open = (extra, options = {}) => launch(second(extra), { app: FAKE_APP, handleSignals: false, timeout: 5_000, ...options });
+const open = (extra, options = {}) => launch(second(extra), { app: FAKE_APP, timeout: 5_000, ...options });
 
-// Opened while no test runs; each test opens its own session on it.
+// Launched while no test runs; each test makes its own context beside it.
 const shared = await open();
-// A session opened while no test runs: it visits the tests that use it, and is nobody's to close but the file's.
-const visitingHost = await open();
-const visiting = await visitingHost.newSession();
+// A context launched while no test runs: it visits the tests that use it, and is nobody's to dispose of but the file's.
+const visiting = await open();
 
 test('drives a second session between its own steps', async ({ app, screen }) => {
   await app.open();
-  const host = await open();
-  const session = await host.newSession();
-  await session.app.open('/');
-  await session.screen.getByRole('button', 'Confirm').tap();
-  await host.close();
+  const context = await open();
+  await context.screen.navigate('/');
+  await context.screen.getByRole('button', 'Confirm').tap();
+  await context.dispose();
   await screen.getByRole('button', 'Send').tap();
 });
 
@@ -47,78 +45,72 @@ test('opens two more sessions', async ({ app }) => {
   await app.open();
   const first = await open();
   const other = await open();
-  const a = await first.newSession();
-  const b = await other.newSession();
-  await b.app.open('/b');
-  await a.app.open('/a');
-  await first.close();
-  await other.close();
+  await other.screen.navigate('/b');
+  await first.screen.navigate('/a');
+  await first.dispose();
+  await other.dispose();
 });
 
 test('uses the host opened at the top of the file', async ({ app }) => {
   await app.open();
-  const session = await shared.newSession();
-  await session.app.open('/shared');
-  await session.close();
+  const context = await shared.create();
+  await context.screen.navigate('/shared');
+  await context.dispose();
 });
 
 test('uses it again', async ({ app }) => {
   await app.open();
-  const session = await shared.newSession();
-  await session.app.open('/shared-again');
-  await session.close();
-  await shared.close();
+  const context = await shared.create();
+  await context.screen.navigate('/shared-again');
+  await context.dispose();
+  await shared.dispose();
 });
 
 test('uses the session opened at the top of the file', async ({ app }) => {
   await app.open();
-  await visiting.app.open('/visit');
-  await visiting.app.screenshot('visiting');
+  await visiting.screen.navigate('/visit');
+  await visiting.screen.screenshot('visiting');
 });
 
 test('uses that session again', async ({ app }) => {
   await app.open();
-  await visiting.app.open('/visit-again');
-  await visitingHost.close();
+  await visiting.screen.navigate('/visit-again');
+  await visiting.dispose();
 });
 
 test('passes while keeping videos of failures only', { video: 'retain-on-failure' }, async ({ app }) => {
   await app.open();
-  const host = await open();
-  const session = await host.newSession();
-  await session.app.open('/');
-  await host.close();
+  const context = await open();
+  await context.screen.navigate('/');
+  await context.dispose();
 });
 
 test('never closes the host and session it opened', async ({ app }) => {
   await app.open();
   const left = createFakeEngine({ video: true, scene });
   globalThis.launchReportLeftOpen = left;
-  const host = await launch(left.engine, { app: FAKE_APP, handleSignals: false });
-  const session = await host.newSession();
-  await session.app.open('/left-open');
+  const context = await launch(left.engine, { app: FAKE_APP });
+  await context.screen.navigate('/left-open');
 });
 
 test('keeps the link of a session a hosted service recorded', async ({ app }) => {
   await app.open();
-  const host = await open({ videoLinks: ['https://videos.example.test/session-2'] });
-  const session = await host.newSession();
-  await session.app.open('/');
-  await host.close();
+  const context = await open({ videoLinks: ['https://videos.example.test/session-2'] });
+  await context.screen.navigate('/');
+  await context.dispose();
 });
 
 test('leaves a step of the second session running', async ({ app }) => {
   await app.open();
-  const host = await open();
-  const session = await host.newSession();
-  await session.app.open('/');
-  session.screen.getByRole('button', 'Never there').waitFor();
+  const context = await open();
+  await context.screen.navigate('/');
+  context.screen.getByRole('button', 'Never there').waitFor();
 });
 
 test('never awaits the session it opens', async ({ app }) => {
   await app.open();
-  const host = await open({ onOpen: () => new Promise((resolve) => setTimeout(resolve, 300)) });
-  host.newSession();
+  const context = await open({ onOpen: (_options, index) => (index === 1 ? new Promise((resolve) => setTimeout(resolve, 300)) : undefined) });
+  context.create();
 });
 
 test('never awaits the host it launches', async ({ app }) => {
@@ -138,7 +130,7 @@ const refusal = async (opening) => {
 
 test('catches a launch refused for its options', async ({ app }) => {
   await app.open();
-  globalThis.launchReportRefused = { options: await refusal(launch(second(), { app: FAKE_APP, handleSignals: false, bogus: true })) };
+  globalThis.launchReportRefused = { options: await refusal(launch(second(), { app: FAKE_APP, bogus: true })) };
 });
 
 test('catches a launch whose engine fails to start', async ({ app }) => {
@@ -168,7 +160,7 @@ const launchUnder = (root, launching) => {
 test('catches a launch whose options throw when read', async ({ app }) => {
   await app.open();
   // Handed to launch as is: spreading the options would call the getter before launch runs.
-  const options = { app: FAKE_APP, handleSignals: false, get artifactsDir() { throw Object.assign(new Error('the artifact mount is missing'), { code: 'NO_MOUNT' }); } };
+  const options = { app: FAKE_APP, get artifactsDir() { throw Object.assign(new Error('the artifact mount is missing'), { code: 'NO_MOUNT' }); } };
   globalThis.launchReportRefused.getter = await refusal(launch(second(), options));
 });
 
@@ -201,60 +193,84 @@ test('catches a launch that fails to start and then to remove its output directo
 
 test('catches a session refused for its state', async ({ app }) => {
   await app.open();
-  const host = await open();
-  globalThis.launchReportRefused.state = await refusal(host.newSession({ state: 'not a state' }));
-  await host.close();
+  const context = await open();
+  globalThis.launchReportRefused.state = await refusal(context.create({ storage: 'not a state' }));
+  await context.dispose();
 });
 
 test('catches a session whose engine fails to start it', async ({ app }) => {
   await app.open();
-  const host = await open({ onOpen: () => { throw new Error('the app crashed on launch'); } });
-  globalThis.launchReportRefused.open = await refusal(host.newSession());
-  await host.close();
+  globalThis.launchReportRefused.open = await refusal(open({ onOpen: () => { throw new Error('the app crashed on launch'); } }));
+});
+
+test('catches a session whose options throw when read', async ({ app }) => {
+  await app.open();
+  const context = await open();
+  // A getter that throws rejects the call: it neither throws at once nor leaves a seat the test must answer for.
+  let opening;
+  try {
+    opening = context.create({ get signal() { throw Object.assign(new Error('the signal is gone'), { code: 'NO_SIGNAL' }); } });
+  } catch {
+    opening = Promise.resolve('thrown at once');
+  }
+  globalThis.launchReportRefused.createGetter = await refusal(opening);
+  await context.dispose();
 });
 
 test('fails a locator on the second session', async ({ app }) => {
   await app.open();
-  const host = await launch(second(), { app: FAKE_APP, handleSignals: false, timeout: 200 });
-  const session = await host.newSession();
-  await session.app.open('/');
-  await session.screen.getByRole('button', 'Send').tap();
+  const context = await launch(second(), { app: FAKE_APP, timeout: 200 });
+  await context.screen.navigate('/');
+  await context.screen.getByRole('button', 'Send').tap();
 });
 
-// A worker fixture is set up inside the first test that names it and outlives it: what it launches is no test's to close.
+// A worker fixture is set up inside the first test that names it and outlives it: what it launches is no test's to dispose of.
 const withPhone = test.extend({
   phone: [async ({}, use) => {
     const engine = createFakeEngine({ video: true, scene });
     globalThis.launchReportWorkerFixture = engine;
-    const host = await launch(engine.engine, { app: FAKE_APP, handleSignals: false });
-    await use(await host.newSession());
-    await host.close();
+    const context = await launch(engine.engine, { app: FAKE_APP });
+    await use(context);
+    await context.dispose();
   }, { scope: 'worker' }],
 });
 
 withPhone('uses the session a worker fixture opened', async ({ app, phone }) => {
   await app.open();
-  await phone.app.open('/worker-first');
+  await phone.screen.navigate('/worker-first');
 });
 
 withPhone('uses that fixture again', async ({ app, phone }) => {
   await app.open();
-  await phone.app.open('/worker-second');
+  await phone.screen.navigate('/worker-second');
 });
 
 describe('a timeout under the second session', () => {
   // By teardown the session's step is cut and the session closed: nothing of it goes on driving the app.
   test.afterEach(async () => {
-    globalThis.launchReportInTeardown = await globalThis.launchReportTimedOut.app.open('/in-teardown').then(() => 'still open', (cause) => cause.code);
+    globalThis.launchReportInTeardown = await globalThis.launchReportTimedOut.screen.navigate('/in-teardown').then(() => 'still open', (cause) => cause.code);
   });
 
   test('times out while a step of the second session waits', { timeout: 2_000, video: 'retain-on-failure' }, async ({ app }) => {
     await app.open();
-    const host = await open();
-    const session = await host.newSession();
-    globalThis.launchReportTimedOut = session;
-    await session.app.open('/');
-    await session.screen.getByRole('button', 'Never there').waitFor();
+    const context = await open();
+    globalThis.launchReportTimedOut = context;
+    await context.screen.navigate('/');
+    await context.screen.getByRole('button', 'Never there').waitFor();
+  });
+});
+
+describe('a host a hook started launching and never awaited', () => {
+  test.beforeEach(() => {
+    const left = createFakeEngine({ video: true, scene, onStart: () => new Promise((resolve) => setTimeout(resolve, 200)) });
+    globalThis.launchReportUnawaited = left;
+    globalThis.launchReportUnawaitedOpening = launch(left.engine, { app: FAKE_APP });
+  });
+
+  test('awaits the context its hook started launching, and leaves it open', async ({ app }) => {
+    await app.open();
+    const context = await globalThis.launchReportUnawaitedOpening;
+    await context.screen.navigate('/awaited-late');
   });
 });
 
@@ -262,13 +278,12 @@ describe('a host launched in a hook', () => {
   test.beforeEach(async () => {
     const left = createFakeEngine({ video: true, scene });
     globalThis.launchReportFromHook = left;
-    const host = await launch(left.engine, { app: FAKE_APP, handleSignals: false });
-    globalThis.launchReportHookSession = await host.newSession();
+    globalThis.launchReportHookSession = await launch(left.engine, { app: FAKE_APP });
   });
 
   test('uses the session its hook opened', async ({ app }) => {
     await app.open();
-    await globalThis.launchReportHookSession.app.open('/from-the-hook');
+    await globalThis.launchReportHookSession.screen.navigate('/from-the-hook');
   });
 });
 
@@ -276,51 +291,46 @@ describe('a host launched in a hook', () => {
 test('passes on its retry', { retries: 1 }, async ({ app }) => {
   await app.open();
   const tries = (globalThis.launchReportTries = (globalThis.launchReportTries ?? 0) + 1);
-  const host = await open();
-  const session = await host.newSession();
-  await session.app.open('/try-' + tries);
-  await host.close();
+  const context = await open();
+  await context.screen.navigate('/try-' + tries);
+  await context.dispose();
   if (tries === 1) throw new Error('the first try fails');
 });
 
 test('screenshots from a second session are attached without artifactsDir', { video: 'off' }, async ({ app }) => {
   await app.open('/');
   await app.screenshot('main');
-  const host = await open();
-  const second = await host.newSession();
-  await second.app.open('/');
-  await second.app.screenshot('second');
-  await second.app.screenshot('third');
-  await host.close();
+  const context = await open();
+  await context.screen.navigate('/');
+  await context.screen.screenshot('second');
+  await context.screen.screenshot('third');
+  await context.dispose();
 });
 
 test('screenshots from a second session are attached when artifactsDir is set', async ({ app }) => {
   await app.open('/');
   const customDir = mkdtempSync(path.join(os.tmpdir(), 'e2e-guest-artifacts-'));
   globalThis.launchReportCustomArtifactsDir = customDir;
-  const host = await open({}, { artifactsDir: customDir });
-  const second = await host.newSession();
-  await second.app.open('/');
-  globalThis.launchReportCustomScreenshot = await second.app.screenshot('second');
-  await host.close();
+  const context = await open({}, { artifactsDir: customDir });
+  await context.screen.navigate('/');
+  globalThis.launchReportCustomScreenshot = await context.screen.screenshot('second');
+  await context.dispose();
 });
 
 test('screenshots from an unclosed second session are attached', async ({ app }) => {
   await app.open('/');
-  const host = await open();
-  const second = await host.newSession();
-  await second.app.open('/');
-  await second.app.screenshot('left-open-shot');
+  const context = await open();
+  await context.screen.navigate('/');
+  await context.screen.screenshot('left-open-shot');
 });
 
 describe('two members of a serial group', { serial: true }, () => {
   for (const member of ['first', 'second']) {
     test('the ' + member + ' opens a session', async () => {
-      const host = await open();
-      const session = await host.newSession();
-      await session.app.open('/' + member);
-      await session.app.screenshot(member);
-      await host.close();
+      const context = await open();
+      await context.screen.navigate('/' + member);
+      await context.screen.screenshot(member);
+      await context.dispose();
     });
   }
 });
@@ -358,7 +368,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
     expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
     expect(attempt.steps.map((step) => [step.actor, step.api, step.status])).toEqual([
       [undefined, 'app.open', 'passed'],
-      ['launch-1', 'app.open', 'passed'],
+      ['launch-1', 'screen.navigate', 'passed'],
       ['launch-1', 'locator.tap', 'passed'],
       [undefined, 'locator.tap', 'passed'],
     ]);
@@ -464,13 +474,13 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
 
   it('fails the test for an opening the body left in flight, and cancels it without a stray rejection', () => {
     const attempt = attemptOf('never awaits the session it opens');
-    expect(attempt.error).toMatchObject({ code: 'STEP_NOT_AWAITED', message: expect.stringContaining('host.newSession()') });
+    expect(attempt.error).toMatchObject({ code: 'STEP_NOT_AWAITED', message: expect.stringContaining('context.create()') });
     expect(attempt.secondaryErrors).toEqual([]);
     expect(outcome.report.run.errors).toEqual([]);
     expect(outcome.report.run.results.flatMap((result) => result.attempts).filter((each) => each.error?.code === 'UNHANDLED_REJECTION')).toEqual([]);
   });
 
-  it('passes a test that awaited a launch or newSession and caught its rejection', () => {
+  it('passes a test that awaited a launch or create and caught its rejection', () => {
     const titles = [
       'catches a launch refused for its options',
       'catches a launch whose engine fails to start',
@@ -480,12 +490,13 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
       'catches a launch that fails to start and then to remove its output directory',
       'catches a session refused for its state',
       'catches a session whose engine fails to start it',
+      'catches a session whose options throw when read',
     ];
     expect(Object.fromEntries(titles.map((title) => [title, attemptOf(title).error?.code ?? attemptOf(title).status]))).toEqual(Object.fromEntries(titles.map((title) => [title, 'passed'])));
     expect(titles.flatMap((title) => attemptOf(title).secondaryErrors)).toEqual([]);
     // Each opening did fail, and the test caught what it failed with.
     const refused = (globalThis as { launchReportRefused?: Record<string, string> }).launchReportRefused;
-    expect(refused).toEqual({ options: 'INVALID_ARGUMENT', start: expect.any(String), cwd: 'ERR_INVALID_ARG_TYPE', getter: 'NO_MOUNT', mkdtemp: 'ENOENT', cleanup: expect.any(String), state: 'INVALID_ARGUMENT', open: expect.any(String) });
+    expect(refused).toEqual({ options: 'INVALID_ARGUMENT', start: expect.any(String), cwd: 'ERR_INVALID_ARG_TYPE', getter: 'NO_MOUNT', mkdtemp: 'ENOENT', cleanup: expect.any(String), state: 'INVALID_ARGUMENT', open: expect.any(String), createGetter: 'NO_SIGNAL' });
     // The engine's failure, not the cleanup's that came after it.
     expect(refused!.cleanup).toBe(refused!.start);
     expect(Object.values(refused!)).not.toContain('opened');
@@ -541,6 +552,14 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
     expect((globalThis as { launchReportFromHook?: FakeEngineHandle }).launchReportFromHook!.stats()).toMatchObject({ closes: 1, disposes: 1 });
   });
 
+  it('owns the context a hook started launching once it opens after the hook, and closes it with the test', () => {
+    const attempt = attemptOf('awaits the context its hook started launching, and leaves it open');
+    expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
+    expect(attempt.secondaryErrors).toEqual([]);
+    expect(attempt.steps.map((step) => [step.actor, step.label])).toEqual([[undefined, '/'], ['launch-1', '/awaited-late']]);
+    expect((globalThis as { launchReportUnawaited?: FakeEngineHandle }).launchReportUnawaited!.stats()).toMatchObject({ opens: 1, closes: 1, disposes: 1 });
+  });
+
   it('records each attempt\'s own session when the test retries', () => {
     const attempts = attemptsOf('passes on its retry');
     expect(attempts.map((attempt) => attempt.status)).toEqual(['failed', 'passed']);
@@ -559,7 +578,7 @@ describe('a launch() session opened inside a test, in the test\'s report', { tim
       expect(shot.sha256).toMatch(/^[a-f0-9]{64}$/);
       expect(existsSync(path.join(results(), shot.path!))).toBe(true);
     }
-    const secondSteps = attempt.steps.filter((step) => step.actor === 'launch-1' && step.api === 'app.screenshot');
+    const secondSteps = attempt.steps.filter((step) => step.actor === 'launch-1' && step.api === 'screen.screenshot');
     expect(secondSteps).toHaveLength(2);
     expect(secondSteps[0]!.artifacts).toEqual([shots[1]!.id]);
     expect(secondSteps[1]!.artifacts).toEqual([shots[2]!.id]);

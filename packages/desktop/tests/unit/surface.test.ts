@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { secrets } from '@e2e-dev/core';
 import { FIRST_SCREEN, readPngSize, type EngineCall, type EngineStepFactory, type EngineStepOptions, type SemanticNode } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDesktop } from '../../src/desktop.ts';
@@ -69,9 +70,10 @@ const testId = (value: string) => ({ kind: 'query', query: { kind: 'testId', val
 /** A step builder that records nothing: each call runs on the budget its options name, else the test's own. */
 function steps(timeoutMs = 10_000): EngineStepFactory {
   return <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (call: EngineCall, ...args: Args) => Promise<Result>) =>
-    (...args: Args): Promise<Result> => {
+    async (...args: Args): Promise<Result> => {
       const declared = typeof options.timeout === 'function' ? options.timeout(...args) : options.timeout;
-      return run({ ...operation(), timeoutMs: typeof declared === 'number' ? declared : timeoutMs }, ...args);
+      options.check?.(...args);
+      return await run({ ...operation(), timeoutMs: typeof declared === 'number' ? declared : timeoutMs }, ...args);
     };
 }
 
@@ -2382,17 +2384,43 @@ describe('DesktopSurface: quitting', () => {
     await expect(surface.screenshot({}, operation())).rejects.toMatchObject(LOCKED);
   });
 
-  it("presses a key into the app's window through context.keyboard.press(), for an app with no control that takes focus", async () => {
+  it("presses a key into the app's window through the deprecated desktop.keyboard.press(), for an app with no control that takes focus", async () => {
     const { surface, fake } = await launched({});
-    await createDesktop({ value: surface }, steps()).members.keyboard.press('ControlOrMeta+2');
+    await createDesktop({ value: surface }, steps()).desktop.keyboard.press('ControlOrMeta+2');
     expect(last(fake, 'press')).toMatchObject({ windowId: 'w-mine', combo: 'cmd+2', physical: false });
   });
 
-  it('types into the focused field through context.keyboard.type(), without clearing it', async () => {
+  it('labels a desktop.keyboard.press() step as screen.keyboard.press() does: a named key or chord as written, a character by its length', async () => {
+    const { surface } = await launched({});
+    const labels: string[] = [];
+    const labeled: EngineStepFactory = <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (call: EngineCall, ...args: Args) => Promise<Result>) => {
+      const built = steps()(options, run);
+      return (...args: Args): Promise<Result> => {
+        labels.push(options.label?.(...args) ?? '');
+        return built(...args);
+      };
+    };
+    const { keyboard } = createDesktop({ value: surface }, labeled).desktop;
+    await keyboard.press('ControlOrMeta+2');
+    await keyboard.press('Enter');
+    await keyboard.press('h');
+    expect(labels).toEqual(['ControlOrMeta+2', 'Enter', '1 char']);
+  });
+
+  it('types into the focused field through the deprecated desktop.keyboard.type(), without clearing it', async () => {
     const { surface, fake } = await launched({});
-    await createDesktop({ value: surface }, steps()).members.keyboard.type('ada');
+    await createDesktop({ value: surface }, steps()).desktop.keyboard.type('ada');
     expect(last(fake, 'act')).toMatchObject({ action: 'type', value: 'ada', physical: false });
     expect(fake.of('press')).toHaveLength(0);
+  });
+
+  it('refuses a secret to the deprecated desktop.keyboard, as screen.keyboard does, before any input', async () => {
+    const { surface, fake } = await launched({});
+    const { keyboard } = createDesktop({ value: surface }, steps()).desktop;
+    const secret = secrets.get('PASSWORD') as unknown as string;
+    await expect(keyboard.type(secret)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await expect(keyboard.press(secret)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(inputs(fake)).toEqual([]);
   });
 
   it('kills nothing when the app already quit on its own', async () => {

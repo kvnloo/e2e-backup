@@ -4,7 +4,7 @@
  * the handle's context with one seeded from it.
  */
 
-import { EngineError, type EngineStorage } from '@e2e-dev/core/engine';
+import { ConfigurationError, type EngineStorage } from '@e2e-dev/core/engine';
 import type { StorageState } from './attempt-session.ts';
 import type { PlaywrightSurface } from './surface.ts';
 
@@ -16,27 +16,28 @@ export function storageOf(surface: PlaywrightSurface): EngineStorage {
       const state = await surface.requireContext().storageState({ indexedDB: true });
       return { data: new Blob([JSON.stringify({ format: STATE_FORMAT, version: 1, state })], { type: 'application/json' }) };
     }),
-    set: (storage, call) => surface.guard(call, 'storage write', async (currentOperation) => {
+    set: async (storage, call) => {
+      // Read before the guard, whose translation would make a malformed blob a closed app.
       const state = storageStateOf(await storage.data.text());
-      await surface.requireSession().replace(state, currentOperation);
-    }),
+      await surface.guard(call, 'storage write', (currentOperation) => surface.requireSession().replace(state, currentOperation));
+    },
   };
 }
 
-/** The storage state inside a `storage.get` envelope; anything else is `INVALID_STATE`. */
+/** The storage state inside a `storage.get` envelope; anything else is `SESSION_INVALID`. */
 function storageStateOf(data: string): StorageState {
   let envelope: unknown;
   try {
     envelope = JSON.parse(data);
   } catch {
-    throw new EngineError('INVALID_STATE', 'the stored browser storage is not JSON', { retryable: false });
+    throw new ConfigurationError('SESSION_INVALID', 'the stored browser storage is not JSON');
   }
   const { format, version, state } = (typeof envelope === 'object' && envelope !== null ? envelope : {}) as { format?: unknown; version?: unknown; state?: unknown };
   if (format !== STATE_FORMAT || version !== 1) {
-    throw new EngineError('INVALID_STATE', `unsupported storage format ${String(format)}@${String(version)}`, { retryable: false });
+    throw new ConfigurationError('SESSION_INVALID', `unsupported storage format ${String(format)}@${String(version)}`);
   }
   // A string here would be read by Playwright as a file path; stored storage must never point the browser at the filesystem.
-  if (!isStorageState(state)) throw new EngineError('INVALID_STATE', 'the stored storage is not a storage-state object', { retryable: false });
+  if (!isStorageState(state)) throw new ConfigurationError('SESSION_INVALID', 'the stored storage is not a storage-state object');
   return state;
 }
 

@@ -1,8 +1,7 @@
 import { test } from '@e2e-dev/desktop';
 import { credentials, expect } from 'e2e';
 
-test('the agent signs in on the Team plan', async ({ app, agent, screen }) => {
-  await app.open();
+test('the agent signs in on the Team plan', async ({ agent, screen }) => {
   await agent.act('sign in with the given credentials on the Team plan, with "Remember me" checked', {
     params: { username: 'ada', password: credentials.user('ada').password },
   });

@@ -18,7 +18,7 @@ export const migrationPrompt = `Migrate this project's Selenium tests to e2e, on
 7. Install dependencies.
 8. List the page objects and the flows that use them, and ask me which to move first. Suggest one page object and its flows.
 9. Rewrite those flows as \`.e2e.ts\` files under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default) with the guide's tables. Check "What e2e doesn't have yet" before you port a flow. If it lists a call the flow needs, use the "Use today" workaround, or leave the flow in Selenium and say why. Prefer role, label, and test id queries over CSS and XPath. Replace every wait and \`Thread.sleep\` with a locator assertion. Narrow queries that match several nodes. Turn the page object's setup code into a fixture.
-10. Keep navigation and the final assertions deterministic, with \`app.open()\` and locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
+10. Keep navigation and the final assertions deterministic, with \`screen.navigate()\` and locator assertions. Where a run of scripted interactions breaks often, propose an \`agent.act\` goal for it instead.
 11. Run the new files with \`npx e2e run <file>\` and fix them until they pass. Keep the Selenium tests until I confirm they can go.
 12. Summarize which flows moved, which stayed in Selenium, and why.`;
 
@@ -63,9 +63,9 @@ assertEquals("Welcome back, admin!",
 import { test } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 
-test('signs in', async ({ app, screen, context }) => {
+test('signs in', async ({ screen, context }) => {
   const admin = credentials.user('admin');
-  await app.open('/login');
+  await screen.navigate('/login');
   await screen.getByLabel('Username').fill(admin.username);
   await screen.getByLabel('Password').fill(admin.password);
   await screen.getByRole('button', 'Sign in').tap();
@@ -78,9 +78,9 @@ test('signs in', async ({ app, screen, context }) => {
 
 | Selenium | e2e |
 | --- | --- |
-| `driver.get(url)`, `navigate().back()`, `.forward()`, `.refresh()` | `app.open(path)`, `app.back()`, `context.forward()`, `context.reload()` |
-| `getCurrentUrl()`, `getTitle()`, `manage().addCookie`, `getScreenshotAs` | `context.url()`, `context.title()`, `context.setCookies`, `app.screenshot('label')` |
-| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`, `app.screenshot('label', { fullPage: true })`. `fullPage` is available from `e2e` 0.27.0 and needs `@e2e-dev/web` 0.18.0 |
+| `driver.get(url)`, `navigate().back()`, `.forward()`, `.refresh()` | `screen.navigate(path)`, `screen.back()`, `screen.forward()`, `screen.reload()`, from `e2e` 0.27.0 with `@e2e-dev/web` 0.18.0 (earlier releases call `app.open(path)`, `app.back()`, `context.forward()`, and `context.reload()`) |
+| `getCurrentUrl()`, `getTitle()`, `manage().addCookie`, `getScreenshotAs` | `context.url()`, `context.title()`, `context.setCookies`, `screen.screenshot('label')` |
+| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`, `screen.screenshot('label', { fullPage: true })`. `fullPage` is available from `e2e` 0.27.0 and needs `@e2e-dev/web` 0.18.0 |
 | `By.id('x')` | `screen.locator('#x')`, or `'[id="x"]'` when the id has `:`, `.`, `$`, or a leading digit |
 | `By.name`, `By.cssSelector`, `By.xpath` | `screen.locator('[name="x"]')`, `screen.locator('css or xpath')` |
 | `By.linkText`, `By.partialLinkText` | `screen.getByRole('link', { name })`, `name: /part/` |

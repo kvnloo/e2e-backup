@@ -112,7 +112,7 @@ export interface StepTimeouts {
 
 /**
  * A step builder as core's: each step resolves its budget the way core does
- * (`action` by default, `assertion`, `test`, a number, 0 for none, `false`
+ * (`action` by default, `assertion`, `test` or `lifecycle`, a number, 0 for none, `false`
  * for the test's), capped by the test's, aborts its call with a timeout
  * reason at that budget, and records itself in `steps`, with the budget it
  * declared.
@@ -130,7 +130,8 @@ export function testStep(steps: RecordedStep[] = [], timeouts: StepTimeouts = {}
       budget =
         declared === undefined || declared === 'action' ? action
         : declared === 'assertion' ? assertion
-        : declared === 'test' || declared === false ? test
+        // No launch timeout here, so a navigation's budget is the test's, as core gives it.
+        : declared === 'test' || declared === 'lifecycle' || declared === false ? test
         : stepTimeout(declared, options.name) ?? action;
     } catch (cause) {
       return Promise.reject(cause);
@@ -142,7 +143,10 @@ export function testStep(steps: RecordedStep[] = [], timeouts: StepTimeouts = {}
     const timer = setTimeout(() => controller.abort(new EngineError('OPERATION_TIMEOUT', `the step exceeded its ${String(timeoutMs)}ms budget`, { retryable: false })), timeoutMs);
     const stepCall: EngineCall = { signal: controller.signal, timeoutMs, origin: 'test', ...(screenId === undefined ? {} : { screenId }) };
     return Promise.resolve()
-      .then(() => run(stepCall, ...args))
+      .then(() => {
+        options.check?.(...args);
+        return run(stepCall, ...args);
+      })
       .finally(() => clearTimeout(timer));
   };
 }

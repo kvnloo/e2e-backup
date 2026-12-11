@@ -1,9 +1,8 @@
 import { test } from '@e2e-dev/electron';
 import { credentials, expect } from 'e2e';
 
-test('signs in and opens settings', async ({ app, screen, context }) => {
+test('signs in and opens settings', async ({ screen, context }) => {
   const ada = credentials.user('ada');
-  await app.open();
   await screen.getByRole('textbox', 'Username').fill(ada.username);
   await screen.getByRole('textbox', 'Password').fill(ada.password);
   await screen.getByRole('button', 'Sign in').tap();

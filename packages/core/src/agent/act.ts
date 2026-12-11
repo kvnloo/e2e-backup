@@ -191,6 +191,8 @@ export async function dispatchAgentStep(
   // resolved since the agent was selected is covered too.
   const context = agent.agentContext === undefined ? undefined : runtime.redact(agent.agentContext);
   return runtime.steps.run('agent', spec.api, spec.instruction, async () => {
+    // A cold launch spends none of the step's timeout, which starts with the dispatch.
+    await runtime.engine.ensureLaunched();
     const dispatch = new ActDispatch(runtime, spec, { ...agent, agentContext: context });
     try {
       let verdict: StepVerdict;

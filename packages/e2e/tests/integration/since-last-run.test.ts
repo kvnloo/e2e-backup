@@ -473,7 +473,10 @@ export default {
   cache: 'off',
 } satisfies E2EConfig;
 `;
-    const project = fixture({ ...THREE_TESTS, 'e2e.config.ts': config });
+    // Each test reads the screen: a run whose tests launch no engine prepares none.
+    const screenTest = (title: string) => `import { test } from 'e2e';\ntest(${JSON.stringify(title)}, async ({ screen }) => void screen);\n`;
+    const tests = { 'tests/alpha.e2e.ts': screenTest('alpha'), 'tests/beta.e2e.ts': screenTest('beta'), 'tests/gamma.e2e.ts': screenTest('gamma') };
+    const project = fixture({ ...tests, 'e2e.config.ts': config });
     expect(cli(project, ['run', '--since-last-run', '--reporter', 'list']).output).toContain('3 passed');
     const report = readFileSync(path.join(project.dir, '.e2e', 'report.json'), 'utf8');
 

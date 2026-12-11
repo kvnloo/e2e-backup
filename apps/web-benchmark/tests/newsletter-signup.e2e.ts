@@ -23,8 +23,8 @@ async function captureConsoleErrors(context: WebContext): Promise<() => Promise<
   return () => context.evaluate(() => (window as ConsoleErrorStore).e2eConsoleErrors ?? []);
 }
 
-test('subscribe renders no feedback and logs a TypeError (planted bug)', async ({ app, screen, context }) => {
-  await app.open('/e/newsletter-signup');
+test('subscribe renders no feedback and logs a TypeError (planted bug)', async ({ screen, context }) => {
+  await screen.navigate('/e/newsletter-signup');
   const consoleErrors = await captureConsoleErrors(context);
   const email = screen.getByPlaceholder('you@example.com');
   await email.fill('maria.novak@example.com');

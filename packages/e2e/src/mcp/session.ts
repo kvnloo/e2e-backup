@@ -688,9 +688,10 @@ export class SessionHost {
         if (base === undefined && classifyError(refusal).category === 'configuration') throw refusal;
         return `Opening ${url} failed: ${errorMessage(cause)}\nUse navigate once the app is reachable.`;
       }
-      live.catalog.lines.opened(path);
+      // The base URL takes a line too: a test's browser opens on a blank page, not at the app.
+      live.catalog.lines.opened(url);
     } else if (launchesPinnedApp(live.target, live.attempt.session)) {
-      live.catalog.lines.opened();
+      live.catalog.lines.launchedPinned(live.attempt.session.app.autoLaunches === true);
     }
     const observation = await live.step.run(() => live.catalog.context.observe());
     return firstScreenLine(live.screen, observation);

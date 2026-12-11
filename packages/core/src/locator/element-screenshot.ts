@@ -30,7 +30,7 @@ export async function captureMatch(
   expression: LocatorExpression,
   label: string | undefined,
 ): Promise<string> {
-  const deadline = engine.deadline();
+  const deadline = await engine.deadlineAfterLaunch();
   const scrolls = engine.session.actions.has('scrollIntoView');
   if (scrolls) await engine.performUntil(expression, { kind: 'scrollIntoView' }, deadline);
   const shown = describeExpression(expression);

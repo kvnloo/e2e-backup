@@ -94,8 +94,8 @@ export default {
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('app opens', async ({ app, screen }) => {
-  await app.open('/');
+test('app opens', async ({ screen }) => {
+  await screen.navigate('/');
   await expect(screen.locator('body')).toBeVisible();
 });
 ```
@@ -125,8 +125,7 @@ export default {
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('Settings opens', async ({ app, screen }) => {
-  await app.open();
+test('Settings opens', async ({ screen }) => {
   await expect(screen.getByRole('button', 'General')).toBeVisible();
 });
 ```
@@ -210,8 +209,8 @@ check the result. Adapt the example to a flow in your app:
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
-  await app.open('/');
+test('a visitor signs up for a trial', async ({ agent, screen }) => {
+  await screen.navigate('/');
 
   await agent.act('sign up for a free trial as {name} with email {email}', {
     params: { name: 'Ada Lovelace', email: 'ada@example.test' },
@@ -227,17 +226,17 @@ test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
 import { test } from '@e2e-dev/mobile';
 import { expect } from 'e2e';
 
-test('the agent opens General', async ({ agent, app, context }) => {
-  await app.open();
+test('the agent opens General', async ({ agent, screen }) => {
   await agent.act('open {section} settings', { params: { section: 'General' } });
 
   await agent.assert('the General settings screen is showing');
-  await expect(context.locator('role=navigation-bar id=General')).toBeVisible();
+  await expect(screen.locator('role=navigation-bar id=General')).toBeVisible();
 });
 ```
 
-  `app.open()` launches the app fresh so each test starts cleanly instead of
-  picking up where the previous one left off. `context.locator` accepts
+  Each test launches the app fresh before its first step, so it starts
+  cleanly instead of picking up where the previous one left off.
+  `screen.locator` accepts
   [agent-device selectors](/mobile#control-the-device).
   </Tab>
 </Tabs>

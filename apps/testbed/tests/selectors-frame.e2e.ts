@@ -56,8 +56,8 @@ function delay(ms: number): Promise<void> {
 }
 
 test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work for iframe', async ({ screen, context }) => {
-    await context.goto(routed);
+  test('should work for iframe', async ({ screen }) => {
+    await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button');
     await button.waitFor();
     expect(await button.textContent()).toBe('Hello iframe');
@@ -65,8 +65,8 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
     await button.tap();
   });
 
-  test('should work for nested iframe', async ({ screen, context }) => {
-    await context.goto(routed);
+  test('should work for nested iframe', async ({ screen }) => {
+    await screen.navigate(routed);
     const button = screen.frameLocator('iframe').frameLocator('iframe').locator('button');
     await button.waitFor();
     expect(await button.textContent()).toBe('Hello nested iframe');
@@ -74,8 +74,8 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
     await button.tap();
   });
 
-  test('should work for $ and $$', async ({ screen, context }) => {
-    await context.goto(routed);
+  test('should work for $ and $$', async ({ screen }) => {
+    await screen.navigate(routed);
     const element = screen.frameLocator('iframe').locator('button');
     await element.waitFor({ state: 'attached' });
     expect(await element.textContent()).toBe('Hello iframe');
@@ -83,36 +83,36 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
     expect(await screen.frameLocator('iframe').locator('span').count()).toBe(2);
   });
 
-  test('$ should not wait for frame', async ({ screen, context }) => {
-    await context.goto('/empty.html');
+  test('$ should not wait for frame', async ({ screen }) => {
+    await screen.navigate('/empty.html');
     expect(await screen.frameLocator('iframe').locator('canvas').count()).toBe(0);
   });
 
-  test('$$ should not wait for frame', async ({ screen, context }) => {
-    await context.goto('/empty.html');
+  test('$$ should not wait for frame', async ({ screen }) => {
+    await screen.navigate('/empty.html');
     expect(await screen.frameLocator('iframe').locator('canvas').all()).toHaveLength(0);
   });
 
-  test('$$eval should not throw for missing frame', async ({ screen, context }) => {
-    await context.goto('/empty.html');
+  test('$$eval should not throw for missing frame', async ({ screen }) => {
+    await screen.navigate('/empty.html');
     expect(await screen.frameLocator('iframe').locator('canvas').allTextContents()).toHaveLength(0);
   });
 
-  test('should work for $eval', async ({ screen, context }) => {
-    await context.goto(routed);
+  test('should work for $eval', async ({ screen }) => {
+    await screen.navigate(routed);
     await expect(screen.frameLocator('iframe').getByRole('button')).toHaveCount(1);
     await expect(screen.frameLocator('iframe').locator('button')).toHaveCount(1);
   });
 
-  test('should work for $$eval', async ({ screen, context }) => {
-    await context.goto(routed);
+  test('should work for $$eval', async ({ screen }) => {
+    await screen.navigate(routed);
     await expect(screen.frameLocator('iframe').locator('span')).toHaveCount(2);
     expect(await screen.frameLocator('iframe').locator('span').allTextContents()).toEqual(['1', '2']);
   });
 
   test('should click in lazy iframe', async ({ screen, context }) => {
     const lazy = content('<html><button>Hello iframe</button></html>');
-    await context.goto('/empty.html');
+    await screen.navigate('/empty.html');
     const attached = delay(500)
       .then(() => context.evaluate("() => { document.body.appendChild(document.createElement('iframe')); }"))
       .then(() => delay(500))
@@ -128,7 +128,7 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
   });
 
   test('waitFor should survive frame reattach', async ({ screen, context }) => {
-    await context.goto(routed);
+    await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.waitFor();
     await context.evaluate("() => { document.querySelector('iframe').remove(); }");
@@ -137,7 +137,7 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
   });
 
   test('click should survive frame reattach', async ({ screen, context }) => {
-    await context.goto(routed);
+    await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.tap();
     await context.evaluate("() => { document.querySelector('iframe').remove(); }");
@@ -146,7 +146,7 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
   });
 
   test('click should survive iframe navigation', async ({ screen, context }) => {
-    await context.goto(routed);
+    await screen.navigate(routed);
     const button = screen.frameLocator('iframe').locator('button').filter({ hasText: 'Hello nested iframe' });
     const promise = button.tap();
     const navigated = context.evaluate("(src) => { document.querySelector('iframe').src = src; }", iframe2);
@@ -154,11 +154,11 @@ test.describe('selectors frame', { platforms: ['web'], tags: ['playwright'] }, (
     await navigated;
   });
 
-  test('click should survive navigation', async ({ screen, context }) => {
-    await context.goto(iframe);
+  test('click should survive navigation', async ({ screen }) => {
+    await screen.navigate(iframe);
     const promise = screen.locator('button').filter({ hasText: 'Hello nested iframe' }).tap();
     await delay(100);
-    await context.goto(iframe2);
+    await screen.navigate(iframe2);
     await promise;
   });
 });

@@ -25,9 +25,10 @@ import { asEngineError, classifyError, codedMessage, isE2EError, TestError } fro
 import { cancelledError, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { createScreen, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { contextMembers } from './engine-context.ts';
-import { ownScreen, type ScreenMembers } from '@e2e-dev/core/lib/run/context';
+import { ownScreen } from '@e2e-dev/core/lib/run/context';
 import { engineStepFactory } from '@e2e-dev/core/lib/run/engine-steps';
-import { createScreenContext, pinnedScreenContext } from '@e2e-dev/core/lib/run/fixtures';
+import { appLifecycle, createScreenContext, engineScreenExtender, pinnedScreenContext, type LifecycleEnvironment } from '@e2e-dev/core/lib/run/fixtures';
+import { lazily } from '@e2e-dev/core/lib/run/screen-lifecycle';
 import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
 import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
 import type { Credentials, Screen } from '@e2e-dev/core/lib/types';
@@ -51,6 +52,8 @@ type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'sessi
     /** The session's context, as a test body's: `platform`, `metadata`, `app`, `screen`, and what the engine adds (`EngineSessionHandle.extend`). */
     readonly context?: object;
   };
+  /** What the screen's `navigate`, `back`, and recording are built over, as a test's are. */
+  readonly fixtureBase: LifecycleEnvironment;
 };
 
 /** What the session hands `run_code`. */
@@ -106,16 +109,16 @@ function contextLine(session: RunCodeSession): string {
     // Members that cannot be built now fail where the code first calls one, with their own error.
   }
   const windows = ['screens', 'waitForScreen', 'newScreen'].filter((name) => context !== undefined && name in context).map((name) => `${name}()`);
-  const core = ['platform', 'metadata', 'app', 'screen', ...windows].join(', ');
+  const core = ['platform', 'metadata', 'baseUrl', 'screen', 'storage', 'restart()', ...windows].join(', ');
   return `context: a test body's context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`;
 }
 
 const RUN_CODE_API: readonly string[] = [
   'These are the objects an e2e test body gets; there is no page.',
-  "screen: getByRole(role, name?), getByLabel(text), getByText(text), getByPlaceholder(text), getByTestId(id), getByDisplayValue(value), each returning a locator; scrollUntilVisible(locator), scrollTo('bottom'), swipe({ direction: 'down' }), tapAt({ x, y }), tree().",
+  "screen: getByRole(role, name?), getByLabel(text), getByText(text), getByPlaceholder(text), getByTestId(id), getByDisplayValue(value), each returning a locator; scrollUntilVisible(locator), scrollTo('bottom'), swipe({ direction: 'down' }), tapAt({ x, y }), tree(), keyboard.type(text), keyboard.press(key), navigate(url), back(), screenshot(label?).",
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(context): the matchers its engine attaches, such as toHaveURL and toHaveTitle on a browser. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
-  'app: open(path?), restart(), clearState(), back().',
+  'context: restart(), storage.clear(), baseUrl.',
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
   "Secrets: fill(credentials.user('name').password) and fill(secrets.get('name')) fill a configured value; credentials.user('name').username is the username. The names are the ones open_session lists.",
 ];
@@ -137,7 +140,7 @@ export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
       "const rows = screen.getByRole('listitem'); const prices = (await rows.allTextContents()).map((text) => Number(text.match(/\\$([\\d.]+)/)[1])); return { prices, sorted: prices.every((price, i) => i === 0 || prices[i - 1] <= price) };",
       'return a JSON value to get it back; console.log lines come back too. The result lists each test line the code ran, then what changed on screen.',
       ...runCodeApi(options),
-      `Actions and matchers wait like a test: on screen each waits timeout ms by default, and a timeout in a line's own options replaces it, so a loop rarely needs a sleep. Without timeout each waits ${String(RUN_CODE_TIMEOUT_MS)} ms, or the config's timeout when that is shorter.`,
+      `Actions, matchers, and navigations wait like a test: on screen each waits timeout ms by default, and a timeout in a line's own options replaces it, so a loop rarely needs a sleep. Without timeout each waits ${String(RUN_CODE_TIMEOUT_MS)} ms, or the config's timeout when that is shorter.`,
       'A line that fails throws the error a test gets, whose code is the runner code (LOCATOR_NOT_FOUND, ASSERTION_FAILED, ...); uncaught, it stops the code and the app stays where it is. Await each line: a failure nothing awaited fails the call.',
       "Lines that pass, except reads, join test_lines' draft in the order they ran.",
       'The result shows <secret:name> where a configured secret value is.',
@@ -150,7 +153,7 @@ export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
         .min(1)
         .max(MAX_TIMEOUT_MS)
         .optional()
-        .describe(`How long each action or matcher on screen waits by default, in milliseconds; ${String(RUN_CODE_TIMEOUT_MS)}, or the config's timeout when shorter, without it`),
+        .describe(`How long each action, matcher, or navigation on screen waits by default, in milliseconds; ${String(RUN_CODE_TIMEOUT_MS)}, or the config's timeout when shorter, without it`),
     }).strict(),
     execute: (args: RunCodeArgs, call: ToolExecutionOptions<unknown>) => runCode(options, args, call.abortSignal, nextHandle),
     toModelOutput: ({ output }: { readonly output: RunCodeResult }) => ({ type: output.failed ? ('error-text' as const) : ('text' as const), value: output.text }),
@@ -255,6 +258,8 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
     redaction: { redact: runtime.redact, redactCut: runtime.redactCut },
     appOrigin: runtime.app.base?.origin,
   });
+  // A navigation waits as long as an action does: `screen.navigate()` and `screen.back()` take the call's timeout too.
+  screenContext.engine.setDefaultTimeouts({ action: wait(config.actionTimeout), assertion: wait(config.assertionTimeout), lifecycle: wait(config.timeout) });
   // On the first screen, as a test's `screen` is, so a line the agent ran and the same line in the test it writes reach one window.
   const pinned = pinnedScreenContext(screenContext);
   const screen = codeScreen(pinned, attempt);
@@ -292,17 +297,28 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
  * Each deprecated fixture the engine keeps (`EngineExtension.aliases`, such
  * as `browser`) under its own name, as a test body still gets it, for code
  * written that way. A member the context has too is spelled
- * `context.<method>()`, the way a test should write it now; one only the
- * alias has (`browser.newTab()`) keeps the alias, the one name it runs under.
+ * `context.<method>()`, the way a test should write it now. One the screen
+ * has is spelled `screen.<method>()` only where the engine has one screen:
+ * elsewhere the alias goes to the shown tab and `screen` to the first, and
+ * the code may switch tabs between any two lines, so the line keeps the
+ * alias, as does every member only the alias has (`browser.newTab()`).
  */
 function memberAliases(scope: Readonly<Record<string, unknown>>, attempt: RunCodeAttempt, recorder: Recorder): Record<string, unknown> {
   const aliases: Record<string, unknown> = {};
   const scoped = scope['context'];
   // An engine that keeps only aliases adds nothing to `context`, which the code then does not get: each alias is spelled as itself.
   const context = typeof scoped === 'object' && scoped !== null ? scoped : undefined;
+  const shown = scope['screen'];
+  const screen = typeof shown === 'object' && shown !== null ? shown : undefined;
+  const oneScreen = !attempt.session.windows.addressable;
+  const owner = (key: string, name: string): string => {
+    if (context !== undefined && key in context) return 'context';
+    if (oneScreen && context !== undefined && screen !== undefined && key in screen) return 'screen';
+    return name;
+  };
   for (const [name, alias] of Object.entries(attempt.engineAliases())) {
     if (alias === undefined || Object.hasOwn(scope, name)) continue;
-    aliases[name] = recorder.wrap(alias, context === undefined ? name : 'context', false, (key) => (context !== undefined && key in context ? 'context' : name));
+    aliases[name] = recorder.wrap(alias, context === undefined ? name : 'context', false, (key) => owner(key, name));
   }
   return aliases;
 }
@@ -314,13 +330,11 @@ function memberAliases(scope: Readonly<Record<string, unknown>>, attempt: RunCod
  * such as the web engine's `locator` and `frameLocator`. The engine's members
  * run their steps in this call's budget.
  */
-function codeScreen(pinned: ScreenContext, attempt: Pick<RunCodeAttempt, 'session' | 'budget' | 'agentRuntime'>): Screen {
-  const { session } = attempt;
-  const members: ScreenMembers = (screen, own, info) => {
-    const step = engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget }, own.engine);
-    return session.extend(step, createScreen(own))?.screen?.(screen, info, step) ?? {};
-  };
-  return ownScreen(pinned, members).screen;
+function codeScreen(pinned: ScreenContext, attempt: Pick<RunCodeAttempt, 'session' | 'budget' | 'agentRuntime' | 'fixtureBase'>): Screen {
+  const stepOf = (engine: ScreenContext['engine']) => engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget, config: attempt.fixtureBase.config }, engine);
+  const extension = lazily(() => attempt.session.extend(stepOf(pinned.engine), createScreen(pinned)));
+  const extender = engineScreenExtender(extension, stepOf, attempt.fixtureBase.target);
+  return ownScreen(pinned, extender, (engine) => appLifecycle(attempt.fixtureBase, engine)).screen;
 }
 
 /**

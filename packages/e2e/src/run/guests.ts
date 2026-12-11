@@ -95,10 +95,10 @@ export class AttemptGuestSessions {
         this.hosts.push({ opened: host, label: 'the host the test opened with launch()' });
         return true as const;
       }),
-      session: (made) => {
+      session: (made, call = 'context.create()') => {
         const name = made === undefined ? this.nextLaunch() : { actor: made.name, key: made.key };
-        return this.seat(made === undefined ? 'host.newSession()' : 'context.create()', (session: GuestSession) => {
-          this.sessions.push({ opened: session, label: made === undefined ? 'the session the test opened with host.newSession()' : `the context "${made.name}" the test made with context.create()` });
+        return this.seat(made === undefined ? call : 'context.create()', (session: GuestSession) => {
+          this.sessions.push({ opened: session, label: made === undefined ? `the context the test opened with ${call}` : `the context "${made.name}" the test made with context.create()` });
           return this.mirror(name, session.root);
         });
       },

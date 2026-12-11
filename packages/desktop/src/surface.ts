@@ -90,6 +90,8 @@ const QUIT_CEILING_MS = 30_000;
 interface OpenHandle {
   readonly traced: boolean;
   readonly onEvent?: (event: EngineEvent) => void;
+  /** The handle launched, attached to, or closed the app: `autoLaunch` leaves it as it is. */
+  appSettled: boolean;
 }
 
 /** What `start` takes: the worker's options, and the run's environment, which the app is given only a few variables of. */
@@ -273,7 +275,7 @@ export class DesktopSurface {
     if (this.handle !== undefined) {
       throw unsupported('a desktop worker drives one app on one screen, so it serves one context at a time; close the open one first');
     }
-    this.handle = { traced: options.traced === true, ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }) };
+    this.handle = { traced: options.traced === true, ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }), appSettled: false };
     this.forget();
   }
 
@@ -379,11 +381,27 @@ export class DesktopSurface {
    * or ever quit.
    */
   async restart(context: EngineCall): Promise<void> {
+    await this.launchSerially(context, () => true);
+  }
+
+  /** `app.open()` before the first screen operation of a handle that has not launched, attached to, or closed the app yet. */
+  async autoLaunch(context: EngineCall): Promise<void> {
+    if (this.handle === undefined || this.handle.appSettled || this.launchTarget === undefined) return;
+    // A launch or quit ahead in the queue may have settled the app already.
+    await this.launchSerially(context, () => this.handle !== undefined && !this.handle.appSettled);
+  }
+
+  /** `launchFresh` in the queue of launches and quits, when `wanted` still holds once its turn comes; the app is settled after. */
+  private async launchSerially(context: EngineCall, wanted: () => boolean): Promise<void> {
     // The budget counts from the call, so time spent waiting for another launch or quit is part of it.
     // A launch is the whole app's: it waits for whichever window the app shows, not the one the call names.
     const { screenId: _named, ...appWide } = context;
     const operation = withDeadline(appWide);
-    await this.appProcess.serially(() => this.launchFresh(operation));
+    await this.appProcess.serially(async () => {
+      if (!wanted()) return;
+      await this.launchFresh(operation);
+      if (this.handle !== undefined) this.handle.appSettled = true;
+    });
   }
 
   /** `restart` once no other launch or quit of this surface is running. */
@@ -576,8 +594,14 @@ export class DesktopSurface {
 
   /** `context.closeApp()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
-    await this.appProcess.quitLaunched(signal, timeoutMs, () =>
-      unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
+    await this.appProcess.quitLaunched(
+      signal,
+      timeoutMs,
+      () => unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
+      // In the queue, so an `autoLaunch` queued behind the quit sees the app settled and launches nothing.
+      () => {
+        if (this.handle !== undefined) this.handle.appSettled = true;
+      },
     );
   }
 

@@ -10,10 +10,6 @@ function causeCode(error: unknown): string | undefined {
 }
 
 test.describe('sign-in window', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open();
-  });
-
   test('signs in through the preload bridge with every control set', async ({ screen, context }) => {
     const ada = credentials.user('ada');
     await expect(screen.getByRole('status').first()).toHaveText('Not signed in');
@@ -339,11 +335,7 @@ test.describe('an app that quits on its own', () => {
 });
 
 test.describe('screenshots', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open();
-  });
-
-  test('paints the password field over and keeps the field beside it', async ({ app, screen, context }) => {
+  test('paints the password field over and keeps the field beside it', async ({ screen, context }) => {
     const password = screen.getByTestId('password');
     await screen.getByTestId('username').fill('ada');
     await password.fill(credentials.user('ada').password);
@@ -351,7 +343,7 @@ test.describe('screenshots', () => {
     const beside = await screen.getByTestId('username').boundingBox();
     expect(field).not.toBeNull();
     expect(beside).not.toBeNull();
-    const image = decode(new Uint8Array(readFileSync(await app.screenshot('filled'))));
+    const image = decode(new Uint8Array(readFileSync(await screen.screenshot('filled'))));
     // The capture's width over the content's is its scale: the window's own width counts its frame on Windows.
     const { width } = await context.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentBounds());
     const scale = image.width / width;
@@ -359,16 +351,16 @@ test.describe('screenshots', () => {
     expect(blackShare(image, beside!, scale)).toBeLessThan(0.5);
   });
 
-  test('paints over a password field in a modal dialog, which sits above the rest of the page', async ({ app, screen, context }) => {
+  test('paints over a password field in a modal dialog, which sits above the rest of the page', async ({ screen, context }) => {
     await screen.getByRole('button', 'Open vault dialog').tap();
     await screen.getByTestId('vault-pin').fill('4321');
     const field = await screen.getByTestId('vault-pin').boundingBox();
-    const image = decode(new Uint8Array(readFileSync(await app.screenshot('vault-dialog'))));
+    const image = decode(new Uint8Array(readFileSync(await screen.screenshot('vault-dialog'))));
     const { width } = await context.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentBounds());
     expect(blackShare(image, field!, image.width / width)).toBe(1);
   });
 
-  test('captures the whole page with the password field below the window painted over', async ({ app, screen, context }) => {
+  test('captures the whole page with the password field below the window painted over', async ({ screen, context }) => {
     const password = screen.getByTestId('password');
     await password.fill(credentials.user('ada').password);
     // A window shorter than the form leaves the password field below its bottom edge.
@@ -379,7 +371,7 @@ test.describe('screenshots', () => {
     });
     await expect.poll(async () => (await password.boundingBox())!.y).toBeGreaterThan(60);
     const field = await password.boundingBox();
-    const image = decode(new Uint8Array(readFileSync(await app.screenshot('whole', { fullPage: true }))));
+    const image = decode(new Uint8Array(readFileSync(await screen.screenshot('whole', { fullPage: true }))));
     const height = image.pixels.length / image.channels / image.width;
     expect(height / scale).toBeGreaterThan(field!.y + field!.height);
     expect(blackShare(image, field!, scale)).toBe(1);
@@ -397,8 +389,7 @@ test.describe('screenshots', () => {
 });
 
 test.describe('windows', () => {
-  test('drives a second window the app opens', async ({ app, screen, context, electron }) => {
-    await app.open();
+  test('drives a second window the app opens', async ({ screen, context, electron }) => {
     const settings = await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
     expect(await settings.title()).toBe('Settings');
     expect(settings.isActive()).toBe(true);
@@ -446,8 +437,7 @@ test.describe('windows', () => {
     expect(main!.isActive()).toBe(true);
   });
 
-  test('gives a window with no document title the OS window\'s, which is a title it is found by', async ({ app, context, electron }) => {
-    await app.open();
+  test('gives a window with no document title the OS window\'s, which is a title it is found by', async ({ context, electron }) => {
     await context.evaluate(({ BrowserWindow }) => {
       const untitled = new BrowserWindow({ show: false, title: 'Inspector' });
       untitled.on('page-title-updated', (event) => event.preventDefault());
@@ -458,8 +448,7 @@ test.describe('windows', () => {
     expect(await electron.windows()[0]?.title()).toBe('Sign In');
   });
 
-  test('closes a window from its handle, and the one active before it is active again', async ({ app, screen, electron }) => {
-    await app.open();
+  test('closes a window from its handle, and the one active before it is active again', async ({ screen, electron }) => {
     const settings = await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
     await settings.close();
     expect(settings.isClosed()).toBe(true);
@@ -474,8 +463,7 @@ test.describe('windows', () => {
     expect(await unreturned.title()).toBe('Settings');
   });
 
-  test('types into a field inside a closed shadow root', async ({ app, screen, context }) => {
-    await app.open();
+  test('types into a field inside a closed shadow root', async ({ screen, context }) => {
     const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
     const note = settings.getByRole('textbox', 'Vault note');
     await note.pressSequentially('kept');

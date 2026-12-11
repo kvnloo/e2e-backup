@@ -1283,7 +1283,8 @@ test.describe('flow', { serial: true }, () => {
     async () => {
       const project = createProject({
         'tests/sleeps.e2e.ts': `import { test } from 'e2e';
-test('sleeps until interrupted', async () => {
+test('sleeps until interrupted', async ({ app }) => {
+  void app;
   await new Promise((resolve) => setTimeout(resolve, 60_000));
 });
 `,

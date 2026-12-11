@@ -62,7 +62,7 @@ const extended = test.extend<{}, {}, typeof config>();
 extended('types the fixtures', async ({ context, services }) => {
   const url: string | undefined = services.email?.url;
   void url;
-  void context.goto;
+  void context.url;
 });
 
 const agentsConfig = defineConfig({
@@ -70,7 +70,7 @@ const agentsConfig = defineConfig({
   targets: [{ engine: web() }],
 });
 void run({ config: agentsConfig });
-test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ context }) => void context.goto);
+test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ context }) => void context.url);
 
 defineConfig({
   // @ts-expect-error a secret is a string or a provider

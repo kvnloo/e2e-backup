@@ -62,7 +62,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('should set from memory', async ({ screen, context }) => {
-    await context.goto(content('<input type=file>'));
+    await screen.navigate(content('<input type=file>'));
     await screen.locator('input').setInputFiles({
       name: 'test.txt', mimeType: 'text/plain', buffer: Buffer.from('this is a test'),
     });
@@ -71,7 +71,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('input event.composed should be true and cross shadow dom boundary', async ({ screen, context }) => {
-    await context.goto(content(`<body><script>
+    await screen.navigate(content(`<body><script>
       const div = document.createElement('div');
       const shadowRoot = div.attachShadow({ mode: 'open' });
       shadowRoot.innerHTML = '<input type=file>';
@@ -91,7 +91,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('rejects an oversized payload without closing the engine connection', async ({ screen, context }) => {
-    await context.goto(content('<input type=file>'));
+    await screen.navigate(content('<input type=file>'));
     const error = await failure(() => screen.locator('input').setInputFiles({
       name: 'large.bin', mimeType: 'application/octet-stream', buffer: Buffer.alloc(50 * 1024 * 1024),
     }));
@@ -102,7 +102,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('uploads an in-memory file through the public locator API', async ({ screen, context }) => {
-    await context.goto('/input/fileupload.html');
+    await screen.navigate('/input/fileupload.html');
     await screen.locator('input[type=file]').setInputFiles({
       name: 'résumé.txt', mimeType: 'text/plain', buffer: Buffer.from('In-memory résumé'),
     });
@@ -112,7 +112,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('blurs a focused field, then uploads and clears an in-memory file', async ({ screen, context }) => {
-    await context.goto(content('<input id="field"><input type="file">'));
+    await screen.navigate(content('<input id="field"><input type="file">'));
     const field = screen.locator('#field');
     await field.focus();
     await expect(field).toBeFocused();
@@ -127,7 +127,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('uploads in-memory binary files and clears them', async ({ screen, context }) => {
-    await context.goto('/input/fileupload-multi.html');
+    await screen.navigate('/input/fileupload-multi.html');
     await screen.locator('input[type=file]').setInputFiles([
       { name: 'binary.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 128, 255]) },
       { name: 'empty.txt', mimeType: 'text/plain', buffer: Buffer.alloc(0) },
@@ -143,20 +143,20 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('uploads an in-memory file through a chooser button', async ({ screen, context }) => {
-    await context.goto(content(`<button onclick="document.querySelector('input').click()">Choose file</button><input type="file" hidden>`));
+    await screen.navigate(content(`<button onclick="document.querySelector('input').click()">Choose file</button><input type="file" hidden>`));
     await screen.locator('button').setInputFiles({ name: 'receipt.txt', mimeType: 'text/plain', buffer: Buffer.from('receipt') });
     expect(await context.evaluate(readFirstFile('input'))).toBe('receipt');
   });
 
   test('should upload the file', async ({ screen, context }) => {
-    await context.goto('/input/fileupload.html');
+    await screen.navigate('/input/fileupload.html');
     await screen.locator('input[type=file]').setInputFiles(asset('file-to-upload.txt'));
     expect(await context.evaluate("() => document.querySelector('input').files[0].name")).toBe('file-to-upload.txt');
     expect(await context.evaluate(readFirstFile('input'))).toBe('contents of the file');
   });
 
   test('should upload a folder', async ({ screen, context }) => {
-    await context.goto('/input/folderupload.html');
+    await screen.navigate('/input/folderupload.html');
     const dir = path.join(outputDir(), 'file-upload-test');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'file1.txt'), 'file1 content');
@@ -181,8 +181,8 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
     }
   });
 
-  test('should upload a folder and throw for multiple directories', async ({ screen, context }) => {
-    await context.goto('/input/folderupload.html');
+  test('should upload a folder and throw for multiple directories', async ({ screen }) => {
+    await screen.navigate('/input/folderupload.html');
     const dir = path.join(outputDir(), 'file-upload-test');
     fs.mkdirSync(path.join(dir, 'folder1'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'folder1', 'file1.txt'), 'file1 content');
@@ -192,8 +192,8 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
     expect((error as Error).message).toContain('Multiple directories are not supported');
   });
 
-  test('should throw if a directory and files are passed', async ({ screen, context }) => {
-    await context.goto('/input/folderupload.html');
+  test('should throw if a directory and files are passed', async ({ screen }) => {
+    await screen.navigate('/input/folderupload.html');
     const dir = path.join(outputDir(), 'file-upload-test');
     fs.mkdirSync(path.join(dir, 'folder1'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'folder1', 'file1.txt'), 'file1 content');
@@ -201,8 +201,8 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
     expect((error as Error).message).toContain('File paths must be all files or a single directory');
   });
 
-  test('should throw when uploading a folder in a normal file upload input', async ({ screen, context }) => {
-    await context.goto('/input/fileupload.html');
+  test('should throw when uploading a folder in a normal file upload input', async ({ screen }) => {
+    await screen.navigate('/input/fileupload.html');
     const dir = path.join(outputDir(), 'file-upload-test');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'file1.txt'), 'file1 content');
@@ -210,14 +210,14 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
     expect((error as Error).message).toContain('File input does not support directories, pass individual files instead');
   });
 
-  test('should throw when uploading a file in a directory upload input', async ({ screen, context }) => {
-    await context.goto('/input/folderupload.html');
+  test('should throw when uploading a file in a directory upload input', async ({ screen }) => {
+    await screen.navigate('/input/folderupload.html');
     const error = await screen.locator('input[type=file]').setInputFiles(asset('file to upload.txt')).catch((caught: Error) => caught);
     expect((error as Error).message).toContain('[webkitdirectory] input requires passing a path to a directory');
   });
 
   test('should upload a file after popup', async ({ screen, context }) => {
-    await context.goto('/input/fileupload.html');
+    await screen.navigate('/input/fileupload.html');
     await context.evaluate("() => { window['__popup'] = window.open('about:blank'); }");
     await context.evaluate("() => { window['__popup'].close(); }");
     await screen.locator('input[type=file]').setInputFiles(asset('file-to-upload.txt'));
@@ -225,7 +225,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('should upload large file', async ({ screen, context }) => {
-    await context.goto('/input/fileupload.html');
+    await screen.navigate('/input/fileupload.html');
     const uploadFile = path.join(outputDir(), '200MB.zip');
     await writeLargeFile(uploadFile);
     await context.evaluate(recordEvents('input[type="file"]'));
@@ -242,15 +242,15 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
     fs.unlinkSync(uploadFile);
   });
 
-  test('should throw an error if the file does not exist', async ({ screen, context }) => {
-    await context.goto('/input/fileupload.html');
+  test('should throw an error if the file does not exist', async ({ screen }) => {
+    await screen.navigate('/input/fileupload.html');
     const error = await screen.locator('input[type=file]').setInputFiles('i actually do not exist.txt').catch((caught: Error) => caught);
     expect((error as Error).message).toContain('ENOENT: no such file or directory');
     expect((error as Error).message).toContain('i actually do not exist.txt');
   });
 
   test('should upload large file with relative path', async ({ screen, context }) => {
-    await context.goto('/input/fileupload.html');
+    await screen.navigate('/input/fileupload.html');
     const uploadFile = path.join(outputDir(), '200MB.zip');
     await writeLargeFile(uploadFile);
     await context.evaluate(recordEvents('input[type="file"]'));
@@ -270,29 +270,29 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('should upload the file with spaces in name', async ({ screen, context }) => {
-    await context.goto('/input/fileupload.html');
+    await screen.navigate('/input/fileupload.html');
     await screen.locator('input[type=file]').setInputFiles(asset('file to upload.txt'));
     expect(await context.evaluate("() => document.querySelector('input').files[0].name")).toBe('file to upload.txt');
     expect(await context.evaluate(readFirstFile('input'))).toBe('contents of the file');
   });
 
   test('should work @smoke', async ({ screen, context }) => {
-    await context.goto(content('<input type=file>'));
+    await screen.navigate(content('<input type=file>'));
     await screen.locator('input[type=file]').setInputFiles(asset('file-to-upload.txt'));
     expect(await context.evaluate("() => document.querySelector('input').files.length")).toBe(1);
     expect(await context.evaluate("() => document.querySelector('input').files[0].name")).toBe('file-to-upload.txt');
   });
 
   test('should work with CSP', async ({ screen, context }) => {
-    await context.goto(`/respond?headers=${encodeURIComponent(JSON.stringify({ 'content-type': 'text/html', 'content-security-policy': 'default-src "none"' }))}&body=${encodeURIComponent('<input type=file>')}`);
+    await screen.navigate(`/respond?headers=${encodeURIComponent(JSON.stringify({ 'content-type': 'text/html', 'content-security-policy': 'default-src "none"' }))}&body=${encodeURIComponent('<input type=file>')}`);
     await screen.locator('input[type=file]').setInputFiles(asset('file-to-upload.txt'));
     expect(await context.evaluate("() => document.querySelector('input').files.length")).toBe(1);
     expect(await context.evaluate("() => document.querySelector('input').files[0].name")).toBe('file-to-upload.txt');
   });
 
   test('should detect mime type', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.goto(content(`
+    await screen.navigate(EMPTY_PAGE);
+    await screen.navigate(content(`
       <form action="/upload" method="post" enctype="multipart/form-data" >
         <input type="file" name="file1">
         <input type="file" name="file2">
@@ -313,8 +313,8 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
     expect(Buffer.from(file2!.base64!, 'base64').toString()).toBe(fs.readFileSync(asset('pptr.png')).toString());
   });
 
-  test('should not trim big uploaded files', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should not trim big uploaded files', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     const DATA_SIZE = Math.pow(2, 20);
     const files = await context.evaluate<UploadedFile[], number>(`async (size) => {
       const body = new FormData();
@@ -325,7 +325,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('should emit input and change events', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
     <input id=input type=file></input>
     <script>
       window.events = [];
@@ -340,7 +340,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('input should trigger events when files changed second time', async ({ screen, context }) => {
-    await context.goto(content('<input type=file multiple=true/>'));
+    await screen.navigate(content('<input type=file multiple=true/>'));
     await context.evaluate(recordEvents('input'));
 
     await screen.locator('input[type=file]').setInputFiles(asset('file-to-upload.txt'));
@@ -355,7 +355,7 @@ test.describe('page set input files', { platforms: ['web'], tags: ['playwright']
   });
 
   test('should preserve lastModified timestamp', async ({ screen, context }) => {
-    await context.goto(content('<input type=file multiple=true/>'));
+    await screen.navigate(content('<input type=file multiple=true/>'));
     const files = ['file-to-upload.txt', 'file-to-upload-2.txt'];
     await screen.locator('input[type=file]').setInputFiles(files.map(asset));
     expect(await context.evaluate("() => [...document.querySelector('input').files].map((f) => f.name)")).toEqual(files);

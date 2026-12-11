@@ -1,6 +1,6 @@
 /**
  * A key of the `press` grammar spelled as the desktop driver's key combo,
- * for `context.keyboard.press(key, { native: true })`. The driver's names
+ * for `screen.keyboard.press(key, { native: true })`. The driver's names
  * are a Mac's: its `delete` deletes backwards, so the forward Delete is
  * `forwarddelete`, and Insert has no key there.
  */

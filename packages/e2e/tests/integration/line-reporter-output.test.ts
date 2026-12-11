@@ -134,7 +134,7 @@ export default { targets: [{ name: 'fake', engine }] };
 `,
         'tests/prepare.e2e.ts': `import { test } from 'e2e';
 test.skip('registered skip', () => {});
-test('scheduled', () => {});
+test('scheduled', ({ screen }) => void screen);
 `,
       },
       ['run', '--reporter', 'line,json'],

@@ -106,14 +106,21 @@ export interface MadeGuest {
   readonly key: string;
 }
 
+/** The call that opens a guest session: `launch()`, or `create()` on a context it returned or a test made. */
+export type GuestOpeningCall = 'launch()' | 'context.create()';
+
 /** What an attempt offers the hosts and sessions a test opens beside its own with `launch()`. */
 export interface AttemptGuests {
   /** Whether the attempt keeps a video of each session opened in it, so one opened now records. */
   readonly video: boolean;
   /** Reserves a seat for a host the test is launching. */
   host(): GuestSeat<GuestHost, true>;
-  /** Reserves a seat for a session the test is opening: `made`, the context `context.create()` makes, else the next `launch()` session by name. */
-  session(made?: MadeGuest): GuestSeat<GuestSession, GuestSteps>;
+  /**
+   * Reserves a seat for a session the test is opening: `made`, the context
+   * `context.create()` makes, else the next `launch()` session by name;
+   * `call` is what opens it, as a failure to await it names it.
+   */
+  session(made?: MadeGuest, call?: GuestOpeningCall): GuestSeat<GuestSession, GuestSteps>;
   /**
    * Says an opening failed because the attempt gave up its seat: the error is
    * the attempt's doing and already told, so a caller that never awaited the

@@ -11,9 +11,10 @@ afterEach(cleanUp);
 /** A step factory that notes each step it runs as `<label> <name>` in `into`. */
 const recorded = (label: string, into: string[]): EngineStepFactory =>
   <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (call: EngineCall, ...args: Args) => Promise<Result>) =>
-    (...args: Args): Promise<Result> => {
+    async (...args: Args): Promise<Result> => {
       into.push(`${label} ${options.name}`);
-      return run(operation(), ...args);
+      options.check?.(...args);
+      return await run(operation(), ...args);
     };
 
 const listing = (fake: FakeDriver): Answer => ({

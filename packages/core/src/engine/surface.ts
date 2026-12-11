@@ -26,7 +26,7 @@ import type {
 } from './contract.ts';
 import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { ComputedStyleProperty, ComputedStyleValues } from './computed-style.ts';
-import type { Screen } from '../types.ts';
+import type { ScreenScope } from '../types.ts';
 
 export type * from './contract.ts';
 export { EngineError } from './contract.ts';
@@ -161,6 +161,16 @@ export interface SessionApp {
   readonly restart?: ((operation: EngineCall) => Promise<void>) | undefined;
   /** Clears persisted client state and recreates the context; shows nothing until `open`. */
   reset(operation: EngineCall): Promise<void>;
+  /**
+   * Launches the pinned app as the first screen operation would
+   * (`EngineSessionHandle.autoLaunch`): once per handle, shared with every
+   * screen operation. Resolves at once on a handle without `autoLaunch`.
+   */
+  ensureLaunched(operation: EngineCall): Promise<void>;
+  /** Whether the session holds an open handle, so `ensureLaunched` has one to launch; an operation without one fails on its own. */
+  readonly handleOpen?: boolean;
+  /** Whether the open handle launches the pinned app itself before its first screen operation (`autoLaunch`). */
+  readonly autoLaunches?: boolean;
 }
 
 /**
@@ -174,10 +184,19 @@ export interface SessionWindows {
   /** Whether the engine opens a blank screen on request (`EngineScreens.open`). */
   readonly opens: boolean;
   /** The open screens, the first one (`EngineScreen.first`) at the front, the rest in the engine's order. */
-  list(operation: EngineCall): Promise<readonly EngineScreen[]>;
+  list(operation: EngineCall, options?: RunnerReadOptions): Promise<readonly EngineScreen[]>;
   focus(id: string, operation: EngineCall): Promise<void>;
   close(id: string, operation: EngineCall): Promise<void>;
   open(operation: EngineCall): Promise<EngineScreen>;
+}
+
+/**
+ * A read the runner makes on its own (failure evidence, a held step's
+ * screen) passes `launch: false`: it reads the screen as it is and never
+ * starts the app's first launch, which a test's own read would.
+ */
+export interface RunnerReadOptions {
+  readonly launch?: false;
 }
 
 export interface SessionArtifacts {
@@ -186,7 +205,7 @@ export interface SessionArtifacts {
    * directory, and returns its artifact-relative path. Present only while the
    * open handle declares `artifacts`.
    */
-  readonly screenshot?: ((label: string | undefined, operation: EngineCall, options?: EngineScreenshotOptions) => Promise<string>) | undefined;
+  readonly screenshot?: ((label: string | undefined, operation: EngineCall, options?: EngineScreenshotOptions & RunnerReadOptions) => Promise<string>) | undefined;
   /** Starts video recording. */
   readonly startVideo?: ((operation: EngineCall) => Promise<void>) | undefined;
   /**
@@ -277,7 +296,7 @@ export interface TargetSession {
   /** Whether the engine implements `measureViewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
   readonly measuresViewport: boolean;
   /** Captures one atomic agent observation; the harness redacts it downstream. */
-  observe(operation: EngineCall, options?: EngineObserveOptions): Promise<Observation>;
+  observe(operation: EngineCall, options?: EngineObserveOptions & RunnerReadOptions): Promise<Observation>;
   /** Resolves immediately; the runner owns query polling and strictness. */
   locate(expression: LocatorExpression, operation: EngineCall): Promise<readonly NodeRef[]>;
   /** Reads one node from the resolution that minted its ref. */
@@ -337,5 +356,5 @@ export interface TargetSession {
    * `screen` the focused screen of the caller's. Undefined when the engine
    * adds nothing.
    */
-  extend(step: EngineStepFactory, screen: Screen): EngineExtension | undefined;
+  extend(step: EngineStepFactory, screen: ScreenScope): EngineExtension | undefined;
 }

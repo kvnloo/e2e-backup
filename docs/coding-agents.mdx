@@ -147,10 +147,10 @@ goal, then check the outcome at the end.
 ```ts title="tests/shop.e2e.ts"
 import { test, expect } from 'e2e';
 
-test('filters the shop to items under $20', { session: 'customer' }, async ({ app, agent, screen }) => {
+test('filters the shop to items under $20', { session: 'customer' }, async ({ agent, screen }) => {
   const results = screen.getByRole('status', 'Results');
   const products = screen.getByRole('list', 'Products').getByRole('listitem');
-  await app.open('/shop');
+  await screen.navigate('/shop');
   await results.waitFor();
   await products.filter({ hasText: 'Leather Backpack, $90' }).waitFor();
 
@@ -171,7 +171,7 @@ test('filters the shop to items under $20', { session: 'customer' }, async ({ ap
 - **A separate session for each user, and no secrets in the test.** A
   [setup test](/authentication) signs in with `credentials.user(name)` and
   saves that user's session. A flow like chat
-  [opens a second session](/core#open-a-host-inside-a-test), which gets its
+  [launches a second context](/core#launch-inside-a-test), which gets its
   secrets through `launch({ secrets })`.
 
 While iterating, the agent runs only the test it's editing, by line number,

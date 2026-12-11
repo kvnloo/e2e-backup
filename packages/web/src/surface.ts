@@ -56,7 +56,7 @@ import { pressCharacter, pressCharacterOn, requireCharacterPress } from './press
 import { AttemptSession, type AttemptTab } from './attempt-session.ts';
 import { createBrowser } from './browser.ts';
 import type { WebExtension } from './fixtures.ts';
-import { screenMembers, urlResolver } from './page-members.ts';
+import { screenHooks, urlResolver, type NavigationEvent } from './page-members.ts';
 import { screensOf } from './screens.ts';
 import { storageOf } from './storage-state.ts';
 import type { BrowserLease, LeaseDownloads } from './provider.ts';
@@ -336,7 +336,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       context: members,
       metadata,
       aliases: { browser },
-      screen: (screen, _info, screenStep) => ({ ...screenMembers(this, screen, screenStep, resolveUrl) }),
+      ...screenHooks(this),
     };
   }
 
@@ -548,12 +548,13 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   /**
    * Opens `url` resolved against the app's (`resolveNavigationUrl`), so
    * every caller (`app.open`, the agent's `navigate`) meets the scheme rule
-   * `goto` does; the handle's page is created on first use.
+   * `goto` does; the handle's page is created on first use. Waits for
+   * `load` unless `waitUntil` names another event (`screen.navigate`).
    */
-  async navigate({ url }: EngineNavigateOptions, operation: EngineCall): Promise<void> {
+  async navigate({ url }: EngineNavigateOptions, operation: EngineCall, waitUntil: NavigationEvent = 'load'): Promise<void> {
     const resolved = urlResolver(this.worker.app)(url);
     await this.acted(operation, this.guard(operation, 'navigation', (currentOperation) =>
-      this.navigating(currentOperation, (page) => page.goto(resolved, { waitUntil: 'load', timeout: currentOperation.timeoutMs }), { openPage: true }),
+      this.navigating(currentOperation, (page) => page.goto(resolved, { waitUntil, timeout: currentOperation.timeoutMs }), { openPage: true }),
     ));
   }
 
@@ -703,7 +704,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   /** Resolves with what an action resolved with once the trace has the screen it left (`TraceFeed.screenAfterAction`); an action that failed leaves none. */
-  private async acted<T>(operation: EngineCall, work: Promise<T>): Promise<T> {
+  async acted<T>(operation: EngineCall, work: Promise<T>): Promise<T> {
     const result = await work;
     await this.trace?.screenAfterAction(operation);
     return result;

@@ -52,7 +52,7 @@ const readPicked = `() => {
 test.describe('page filechooser', { platforms: ['web'], tags: ['playwright'] }, () => {
   test('should upload multiple large files', async ({ screen, context }) => {
     const filesCount = 10;
-    await context.goto('/input/fileupload-multi.html');
+    await screen.navigate('/input/fileupload-multi.html');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-chooser-'));
     try {
       const uploadFile = path.join(dir, '50MB_1.zip');
@@ -78,7 +78,7 @@ test.describe('page filechooser', { platforms: ['web'], tags: ['playwright'] }, 
   });
 
   test('should work when file input is not attached to DOM', async ({ screen, context }) => {
-    await context.goto(content(`<button onclick="window.picked = (async () => {
+    await screen.navigate(content(`<button onclick="window.picked = (async () => {
       const el = document.createElement('input');
       el.type = 'file';
       el.click();
@@ -93,21 +93,21 @@ test.describe('page filechooser', { platforms: ['web'], tags: ['playwright'] }, 
   });
 
   test('should accept single file', async ({ screen, context }) => {
-    await context.goto(content("<input type=file oninput='javascript:console.timeStamp()'><button onclick=\"document.querySelector('input').click()\">pick</button>"));
+    await screen.navigate(content("<input type=file oninput='javascript:console.timeStamp()'><button onclick=\"document.querySelector('input').click()\">pick</button>"));
     await screen.locator('button').setInputFiles(asset('file-to-upload.txt'));
     expect(await context.evaluate("() => document.querySelector('input').files.length")).toBe(1);
     expect(await context.evaluate("() => document.querySelector('input').files[0].name")).toBe('file-to-upload.txt');
   });
 
   test('should be able to read selected file', async ({ screen, context }) => {
-    await context.goto(content(PICKER));
+    await screen.navigate(content(PICKER));
     await context.evaluate(readPicked);
     await screen.locator('button').setInputFiles(asset('file-to-upload.txt'));
     expect(await context.evaluate('() => window.picked')).toBe('contents of the file');
   });
 
   test('should be able to reset selected files with empty file list', async ({ screen, context }) => {
-    await context.goto(content(PICKER));
+    await screen.navigate(content(PICKER));
     const watchLength = "() => { const picker = document.querySelector('input'); window.picked = new Promise((x) => { picker.oninput = x; }).then(() => picker.files.length); }";
     await context.evaluate(watchLength);
     await screen.locator('button').setInputFiles(asset('file-to-upload.txt'));
@@ -118,12 +118,12 @@ test.describe('page filechooser', { platforms: ['web'], tags: ['playwright'] }, 
   });
 
   test('should emit event after navigation', async ({ screen, context }) => {
-    await context.goto(`${PREFIX}/empty.html`);
-    await context.goto(content(PICKER));
+    await screen.navigate(`${PREFIX}/empty.html`);
+    await screen.navigate(content(PICKER));
     await screen.locator('button').setInputFiles(asset('file-to-upload.txt'));
     expect(await context.evaluate("() => document.querySelector('input').files.length")).toBe(1);
-    await context.goto(`${CROSS}/empty.html`);
-    await context.goto(`${CROSS}${content(PICKER)}`);
+    await screen.navigate(`${CROSS}/empty.html`);
+    await screen.navigate(`${CROSS}${content(PICKER)}`);
     await screen.locator('button').setInputFiles(asset('file-to-upload.txt'));
     expect(await context.evaluate("() => document.querySelector('input').files.length")).toBe(1);
   });

@@ -202,10 +202,10 @@ test('routes are attempt-scoped: registered before the first page, kept across r
   await app.open('/flags');
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta on');
   await app.restart();
-  await context.goto('/flags');
+  await screen.navigate('/flags');
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta on');
   await app.clearState();
-  await context.goto('/flags');
+  await screen.navigate('/flags');
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta on');
 });
 
@@ -377,19 +377,19 @@ for (const url of ['view-source:' + marker, 'VIEW-SOURCE:' + marker, '  view-sou
     await leakCheck(context);
   });
 }
-test('app.open and browser.goto admit about:blank', async ({ app, context }) => {
+test('app.open and browser.goto admit about:blank', async ({ app, browser, context }) => {
   await app.open();
   await app.open('about:blank');
-  await context.goto('about:blank');
+  await browser.goto('about:blank');
   if ((await context.url()) !== 'about:blank') throw new Error('not blank: ' + (await context.url()));
 });
 test('setCookies refuses about:blank', async ({ app, context }) => {
   await app.open();
   await context.setCookies([{ name: 'flavor', value: 'oatmeal', url: 'about:blank' }]);
 });
-test('browser.goto refuses view-source', async ({ app, context }) => {
+test('browser.goto refuses view-source', async ({ app, browser, context }) => {
   await app.open();
-  await context.goto('view-source:' + marker);
+  await browser.goto('view-source:' + marker);
   await leakCheck(context);
 });
 `;
@@ -480,30 +480,30 @@ import { expect } from 'e2e';
 const toOther: any = (url: URL) => url.pathname === '/other';
 const flag = (name, value) => JSON.parse(JSON.stringify({ [name]: value, timeout: 300 }));
 
-test('waitForResponse and waitForRequest with a predicate', async ({ app, context }) => {
+test('waitForResponse and waitForRequest with a predicate', async ({ app, context, screen }) => {
   await app.open();
   const [response, request] = await Promise.all([
     context.waitForResponse(async (candidate) => candidate.url.endsWith('/api/flags') && (await candidate.json()).betaBoard === false),
     context.waitForRequest((candidate) => candidate.url.endsWith('/api/flags') && candidate.method === 'GET'),
-    context.goto('/flags'),
+    screen.navigate('/flags'),
   ]);
   expect(response.status).toBe(200);
   expect(response.request.url).toBe(request.url);
 });
 
-test('a predicate that throws fails with its own error', async ({ app, context }) => {
+test('a predicate that throws fails with its own error', async ({ app, context, screen }) => {
   await app.open();
   await Promise.all([
     context.waitForResponse(() => { throw new TypeError('predicate bug'); }),
-    context.goto('/flags'),
+    screen.navigate('/flags'),
   ]);
 });
 
-test('an expect in a predicate fails as an assertion', async ({ app, context }) => {
+test('an expect in a predicate fails as an assertion', async ({ app, context, screen }) => {
   await app.open();
   await Promise.all([
     context.waitForRequest((candidate) => { expect(candidate.method).toBe('POST'); return true; }),
-    context.goto('/flags'),
+    screen.navigate('/flags'),
   ]);
 });
 
@@ -527,12 +527,12 @@ test('string and RegExp URL patterns match what they name', async ({ app, contex
   await context.waitForURL(/\\/about$/);
   await context.route(/\\/other$/, (route) => route.abort());
   await context.route(/\\/api\\/flags$/, (route) => route.fulfill({ json: { betaBoard: true } }));
-  const [response] = await Promise.all([context.waitForResponse(/\\/api\\/flags$/), context.goto('/flags')]);
+  const [response] = await Promise.all([context.waitForResponse(/\\/api\\/flags$/), screen.navigate('/flags')]);
   expect(response.url).toMatch(/\\/api\\/flags$/);
   expect(await response.json()).toEqual({ betaBoard: true });
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta on');
   await context.unroute(/\\/api\\/flags$/);
-  const [real] = await Promise.all([context.waitForResponse('**/api/flags'), context.reload()]);
+  const [real] = await Promise.all([context.waitForResponse('**/api/flags'), screen.reload()]);
   expect(await real.json()).toEqual({ betaBoard: false });
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta off');
 });

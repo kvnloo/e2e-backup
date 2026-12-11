@@ -29,15 +29,15 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('locator convenience', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('getAttribute should work', async ({ screen, context }) => {
-    await context.goto('/dom.html');
+  test('getAttribute should work', async ({ screen }) => {
+    await screen.navigate('/dom.html');
     const locator = screen.locator('#outer');
     expect(await locator.getAttribute('name')).toBe('value');
     expect(await locator.getAttribute('foo')).toBe(null);
   });
 
-  test('inputValue should work', async ({ screen, context }) => {
-    await context.goto('/dom.html');
+  test('inputValue should work', async ({ screen }) => {
+    await screen.navigate('/dom.html');
 
     await screen.locator('#select').selectOption({ value: 'foo' });
     expect(await screen.locator('#select').inputValue()).toBe('foo');
@@ -52,8 +52,8 @@ test.describe('locator convenience', { platforms: ['web'], tags: ['playwright'] 
     expect(error).toEqual(expect.any(Error));
   });
 
-  test('isEnabled and isDisabled should work', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('isEnabled and isDisabled should work', async ({ screen }) => {
+    await screen.navigate(content(`
       <button disabled>button1</button>
       <button>button2</button>
       <div>div</div>
@@ -70,7 +70,7 @@ test.describe('locator convenience', { platforms: ['web'], tags: ['playwright'] 
   });
 
   test('isChecked should work', async ({ screen, context }) => {
-    await context.goto(content(`<input type='checkbox' checked><div>Not a checkbox</div>`));
+    await screen.navigate(content(`<input type='checkbox' checked><div>Not a checkbox</div>`));
     const element = screen.locator('input');
     expect(await element.isChecked()).toBe(true);
     await context.evaluate("() => { document.querySelector('input').checked = false; }");
@@ -80,7 +80,7 @@ test.describe('locator convenience', { platforms: ['web'], tags: ['playwright'] 
   });
 
   test('isChecked should work for indeterminate input', async ({ screen, context }) => {
-    await context.goto(content(`<input type="checkbox" checked>`));
+    await screen.navigate(content(`<input type="checkbox" checked>`));
     await context.evaluate("() => { document.querySelector('input').indeterminate = true; }");
 
     expect(await screen.locator('input').isChecked()).toBe(true);
@@ -92,8 +92,8 @@ test.describe('locator convenience', { platforms: ['web'], tags: ['playwright'] 
     await expect(screen.locator('input')).not.toBeChecked();
   });
 
-  test('allTextContents should work', async ({ screen, context }) => {
-    await context.goto(content(`<div>A</div><div>B</div><div>C</div>`));
+  test('allTextContents should work', async ({ screen }) => {
+    await screen.navigate(content(`<div>A</div><div>B</div><div>C</div>`));
     expect(await screen.locator('div').allTextContents()).toEqual(['A', 'B', 'C']);
   });
 });

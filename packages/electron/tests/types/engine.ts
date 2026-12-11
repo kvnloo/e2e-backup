@@ -1,4 +1,5 @@
 /** Compile-time assertions for the handle `electron()` returns. */
+import { launch } from '@e2e-dev/core';
 import { expect, test as baseTest } from 'e2e';
 import { electron, test, type Electron, type ElectronContextMembers, type ElectronScreen } from '../../src/index.ts';
 
@@ -21,7 +22,13 @@ test('what the app does is flat on context', async ({ context }) => {
   // @ts-expect-error a CSS locator queries one window: `screen.locator()`
   void context.locator('#id');
   void (context.userDataDir satisfies string);
-  void (context.launch({ launchArguments: ['--lang=de'] }) satisfies Promise<void>);
+  void (context.restart({ launchArguments: ['--lang=de'] }) satisfies Promise<void>);
+  // @ts-expect-error restart takes Electron's launch options
+  void context.restart({ bogus: true });
+  // @ts-expect-error `context.restart(options)` replaces it
+  void context.launch();
+  // @ts-expect-error input goes to one window: `screen.keyboard` and `screen.mouse`
+  void context.keyboard;
   void (context.platform satisfies 'electron');
   void (context.metadata.version satisfies string | undefined);
   await expect(context).toHaveTitle('Home');
@@ -29,9 +36,14 @@ test('what the app does is flat on context', async ({ context }) => {
   void context.electron;
 });
 
-test('the electron fixture keeps the same members, deprecated', async ({ electron: alias, context }) => {
+test('the electron fixture keeps the same members, deprecated', async ({ electron: alias, context, screen }) => {
   void (alias satisfies Electron);
-  void (alias.launch === context.launch);
+  void (alias.evaluate === context.evaluate);
+  await alias.launch({ launchArguments: ['--lang=de'] });
+  await alias.keyboard.type('a', { delay: 10 });
+  await screen.keyboard.down('Shift');
+  await screen.keyboard.insertText('ą');
+  await screen.mouse.move(1, 2);
   await expect(alias).toHaveURL(/index/);
 });
 
@@ -43,3 +55,12 @@ const electronConfigTest = baseTest.extend<{}, {}, typeof electronConfig>();
 electronConfigTest('reads the electron context', async ({ context }) => { await context.screens(); });
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 electronConfigTest.beforeAll(({ context }) => void context);
+
+// A context `launch()` opens restarts with Electron's launch options too, and only those.
+export async function launchedRestart(): Promise<void> {
+  const context = await launch(electron());
+  await context.restart();
+  await context.restart({ launchArguments: ['--lang=de'] });
+  // @ts-expect-error restart takes Electron's launch options
+  await context.restart({ bogus: true });
+}

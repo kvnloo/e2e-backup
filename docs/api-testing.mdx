@@ -42,7 +42,7 @@ A path such as `/api/users` resolves against the target's `app.url`, with
 the port the run picked when the URL declares port `0`. So one file runs
 against the `app.command` the config starts and against a deployed preview.
 A leading `/` starts at the origin: when `app.url` has a path, such as
-`/shop`, write ``request.get(`${app.baseUrl}/api/users`)``.
+`/shop`, write ``request.get(`${context.baseUrl}/api/users`)``.
 
 When the API writes state after it answers, use
 [`expect.poll`](/reference/expect#polling-a-value) to read again until a
@@ -58,8 +58,8 @@ header. `context.cookies()` needs a web target:
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/web';
 
-test('lists my orders', async ({ app, context, request }) => {
-  await app.open('/sign-in');
+test('lists my orders', async ({ context, request, screen }) => {
+  await screen.navigate('/sign-in');
   // ...sign in through the UI...
   const cookies = await context.cookies('/api/orders');
   const headers = { cookie: cookies.map((c) => `${c.name}=${c.value}`).join('; ') };
@@ -74,8 +74,12 @@ of the browser.
 
 ## Without a browser
 
-On a web target, an API test still opens a browser context. To run API
-tests without a browser, use a target with an engine that drives nothing:
+From `e2e` 0.27.0, a test, its hooks, and its fixtures that destructure
+none of `screen`, `agent`, `context`, `app`, and `session`, nor a deprecated
+engine alias (`browser`, `device`, `electron`, `desktop`), open no browser, even on a web target, and its report has no
+browser or device facts. Before that, an API test
+on a web target opens a browser context. To run API tests without a browser
+there, use a target with an engine that drives nothing:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';

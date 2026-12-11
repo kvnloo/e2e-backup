@@ -20,6 +20,7 @@ import { consumedSessions, pairRecordings, type TestTargetPair } from '../collec
 import type { ArtifactStore } from '@e2e-dev/core/lib/types';
 import { attemptSegments, createAttemptArtifacts, resultSegment } from '@e2e-dev/core/lib/run/artifacts';
 import { AttemptBudget, AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
+import { attemptLaunches } from './attempt-launches.ts';
 import { planAttemptFixtures, WorkerFixturePool } from './fixture-pool.ts';
 import { captureFailureEvidence } from './failure-evidence.ts';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
@@ -45,9 +46,10 @@ import { ContextRecordings } from './context-recordings.ts';
 import { AttemptGuestSessions } from './guests.ts';
 import { runSerialUnit, type SerialAttemptStart, type SerialHost, type SharedSerialSession } from './serial.ts';
 import { interruptedInPhase, interruptedSkip, pairKey, unitResult, unstartedResult } from './units.ts';
-import { carriedSecrets, processSecrets, redactForSession, sessionLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
+import { carriedSecrets, processSecrets, redactForSession, releaseSessionLedger, sessionLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { SessionStaging } from '@e2e-dev/core/lib/run/sessions';
 import { isOwnStep, StepRecorder, type StepHoldRequest, type StepProgress } from '@e2e-dev/core/lib/run/steps';
+import { unlaunchedSession } from './unlaunched-session.ts';
 import { holdAttemptSteps, readHeldScreen, type AttemptHolds, type HoldReads, type StepHold } from './step-hold.ts';
 import { HeldTestTools } from './worker/held-test-tools.ts';
 import { WorkerModels } from '@e2e-dev/core/lib/run/worker-models';
@@ -508,6 +510,8 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
     const shared = context.kind === 'serial' ? context.shared : undefined;
     const onProgress = this.options.events?.onProgress;
     let openSession: TargetSession | null = null;
+    /** The stand-in session of an attempt that launched nothing; its ledger is shared like a real one's until the attempt ends. */
+    let unlaunched: TargetSession | undefined;
     // Secret values the session has seen never enter an error record or a
     // step label; the ledger is live, so a value resolved mid-attempt is
     // covered too. Before a session opens, the static values still are.
@@ -708,33 +712,38 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
         beforeEach: this.realms.hooksFor(realm, registered, 'beforeEach'),
         afterEach: this.realms.hooksFor(realm, registered, 'afterEach'),
       });
+      // Code that destructures no fixture needing the engine starts no worker and opens no handle: it records no video either.
+      const launches = attemptLaunches({ fixtures: fixturePlan.launches, serial: shared !== undefined, stepping: hold?.steps === true, restoresSession: pair.options.session !== undefined, setup: context.kind === 'setup' });
       const session =
         shared?.session ??
-        (await this.launchSession({ session: pair.options.session, recordings }, artifacts.dir, attemptAbort.signal));
-      openSession = session;
-      // A serial group's session serves one member at a time; what the app
-      // logs from here is this attempt's.
-      session.appLog.route((event, at) => {
-        if (heldTools?.runningCall !== true) {
-          steps.recordAppEvent(event, at);
-        }
-      });
-      // A download is the attempt's whoever triggered it: a held test's tool call included.
-      routeDownloads(session, artifacts.sink, () => steps.captureAttachment(), () => sessionLedger(session, this.config.allSecrets));
-      session.screens.route((observation) => {
-        if (heldTools?.runningCall === true) {
-          return;
-        }
+        (launches ? await this.launchSession({ session: pair.options.session, recordings }, artifacts.dir, attemptAbort.signal) : unlaunchedSession(this.target.name));
+      if (!launches && shared === undefined) unlaunched = session;
+      if (launches) {
+        openSession = session;
+        // A serial group's session serves one member at a time; what the app
+        // logs from here is this attempt's.
+        session.appLog.route((event, at) => {
+          if (heldTools?.runningCall !== true) {
+            steps.recordAppEvent(event, at);
+          }
+        });
+        // A download is the attempt's whoever triggered it: a held test's tool call included.
+        routeDownloads(session, artifacts.sink, () => steps.captureAttachment(), () => sessionLedger(session, this.config.allSecrets));
+        session.screens.route((observation) => {
+          if (heldTools?.runningCall === true) {
+            return;
+          }
 
-        steps.recordScreen(() =>
-          traceScreen(observation, {
-            ledger: sessionLedger(session, this.config.allSecrets),
-            maxBytes: this.config.limits.maxObservationBytes,
-            appOrigin: this.target.app.base?.origin,
-            appBase: this.target.app.base,
-          }),
-        );
-      });
+          steps.recordScreen(() =>
+            traceScreen(observation, {
+              ledger: sessionLedger(session, this.config.allSecrets),
+              maxBytes: this.config.limits.maxObservationBytes,
+              appOrigin: this.target.app.base?.origin,
+              appBase: this.target.app.base,
+            }),
+          );
+        });
+      }
 
       // The runner's watchdog keeps the test deadline too: it hears each move and what is left.
       const announce = (remainingMs?: number): void =>
@@ -833,7 +842,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
             },
             tools,
           ),
-          readScreen: (signal: AbortSignal) => readHeldScreen(session, this.op(this.config.actionTimeout, signal), screens),
+          readScreen: (signal: AbortSignal) => (launches ? readHeldScreen(session, this.op(this.config.actionTimeout, signal), screens) : Promise.resolve(undefined)),
         });
       }
       // `expect.poll` and `expect.soft` take no fixture, so the attempt they
@@ -999,7 +1008,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       // next attempt's surprise. Evidence is taken now, before a teardown
       // navigates away from the page the callback saw.
       try {
-        await this.settleAttempt(session);
+        if (launches) await this.settleAttempt(session);
       } catch (cause) {
         recordFailure(cause, 'body');
         await captureEvidence();
@@ -1021,7 +1030,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
           recordFailure(cause, 'afterEach');
         }
       }
-      await this.settleAttempt(session).catch((cause: unknown) => recordFailure(cause, 'afterEach'));
+      if (launches) await this.settleAttempt(session).catch((cause: unknown) => recordFailure(cause, 'afterEach'));
     } catch (cause) {
       recordFailure(cause, phase);
     } finally {
@@ -1076,6 +1085,8 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       openSession?.appLog.route(undefined);
       openSession?.downloads.route(undefined);
       openSession?.screens.route(undefined);
+      // A launched session's secrets are withdrawn as its handle is disposed of; one that launched nothing has no handle to dispose of.
+      if (unlaunched !== undefined) releaseSessionLedger(unlaunched);
     }
 
     // Size and digest land asynchronously; the record is read right after.

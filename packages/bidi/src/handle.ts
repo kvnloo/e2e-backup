@@ -5,9 +5,9 @@
  */
 
 import { LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, type EngineSessionHandle } from '@e2e-dev/core/engine';
-import { createBrowser } from './browser.ts';
+import { contextMembers } from './browser.ts';
 import type { BidiExtension } from './fixtures.ts';
-import { screenMembers, urlResolver } from './page-members.ts';
+import { navigation, screenKeyboard, screenMembers, urlResolver } from './page-members.ts';
 import type { BidiSurface } from './surface.ts';
 
 export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExtension> {
@@ -22,7 +22,7 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     readStyle: (ref, properties, call) => surface.readStyle(ref, properties, call),
     measureViewportIntersection: (ref, call) => surface.measureViewportIntersection(ref, call),
     info: async () => surface.info(),
-    // Resolved here, so every caller (`app.open`, the agent's `navigate`) meets the scheme rule `goto` does.
+    // Resolved here, so every caller (`app.open`, the agent's `navigate`) meets the scheme rule `screen.navigate` does.
     navigate: async ({ url }, call) => surface.navigate(resolveUrl(url), 'complete', call, 'navigation'),
     back: (call) => surface.back(call),
     resize: (size, call) => surface.resize(size, call),
@@ -48,12 +48,13 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
       screenshot: (options, call) => surface.screenshot(options, call),
     },
     extend(step) {
-      const { members, metadata, browser } = createBrowser(surface, step, resolveUrl);
+      const { members, metadata } = contextMembers(surface, step, resolveUrl);
       return {
         context: members,
         metadata,
-        aliases: { browser },
-        screen: (screen, _info, screenStep) => ({ ...screenMembers(surface, screen, screenStep, resolveUrl) }),
+        screen: (screen, _info, screenStep) => ({ ...screenMembers(surface, screen, screenStep) }),
+        keyboard: (_core, _info, screenStep) => screenKeyboard(surface, screenStep),
+        navigate: (_info, screenStep) => navigation(surface, screenStep, resolveUrl, 'screen.navigate'),
       };
     },
     dispose: (options) => surface.dispose(options),

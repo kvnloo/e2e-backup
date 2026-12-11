@@ -32,9 +32,9 @@ for (const target of ['../secret.html', '/etc/hosts', 'file:///etc/hosts', '..%2
   });
 }
 
-test('browser.goto refuses a file outside the directory', async ({ app, context }) => {
+test('browser.goto refuses a file outside the directory', async ({ app, browser }) => {
   await app.open();
-  await context.goto('../secret.html');
+  await browser.goto('../secret.html');
 });
 
 test('a failure after the page left the directory', async ({ app, context, screen }) => {

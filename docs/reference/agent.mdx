@@ -75,6 +75,7 @@ const { summary, cache } = await agent.act('Sign in', {
 | [`tools`](/tools#pass-a-tool-to-one-call) | tools from `defineTool`, by name | none |
 | `onAction` | [`ActionHook`](#types) | none |
 | `onBeforeAction` | [`BeforeActionHook`](#types) | none |
+| `cacheKey` | `string` | none; `@e2e-dev/core` contexts only, refused in an `e2e` test |
 
 `params` values come from your code, never from the model. They are
 JSON-safe, at most 64 KiB and 32 levels deep. Wrap a value that
@@ -100,7 +101,7 @@ A check inside it never confirms the step's recording.
 ```ts
 await agent.act('open settings and turn on dark mode', {
   onAction: async ({ index, action }) => {
-    await app.screenshot(`${index} ${action}`);
+    await screen.screenshot(`${index} ${action}`);
   },
 });
 ```
@@ -130,9 +131,19 @@ fail after it, with no `onAction` call.
 ```ts
 await agent.act('open settings and turn on dark mode', {
   onBeforeAction: async ({ index }) => {
-    await app.screenshot(`before ${index}`);
+    await screen.screenshot(`before ${index}`);
   },
 });
+```
+
+`cacheKey`, available from `e2e` 0.27.0, keeps a call's replay recording
+apart from another call of the same instruction and params. Only an agent of
+a context [`launch()`](/core) opened, or one `createAgent` made, takes it.
+A test's recordings are keyed by the test already, so its `act` refuses it
+with `INVALID_ARGUMENT`.
+
+```ts
+await context.agent.act('add the item to the cart', { cacheKey: 'cart' });
 ```
 
 A failed verdict is `ACTION_FAILED` unless the executor names a more specific
@@ -161,7 +172,7 @@ The runner's own stops, and the checks on the call itself:
 | `MODEL_OUTPUT_INVALID` | A verdict outside the grammar. |
 | `REPLAY_STALE` | Under a strict cache, the step's recording no longer replays. |
 | `REPLAY_MISSING` | Under a strict cache, the step has no recording that replays whole. Available from `e2e` 0.27.0. |
-| `INVALID_ARGUMENT` | A malformed instruction, oversized `params`, an unknown option, an `onAction` or `onBeforeAction` that is not a function, a `tools` entry not from `defineTool` or under a reserved name, or a budget above the configured limit. An unknown `agent` name fails before the step opens. |
+| `INVALID_ARGUMENT` | A malformed instruction, oversized `params`, an unknown option, an `onAction` or `onBeforeAction` that is not a function, a `tools` entry not from `defineTool` or under a reserved name, a budget above the configured limit, or a `cacheKey` in a test or one that is empty. An unknown `agent` name fails before the step opens. |
 | `UNSUPPORTED_CAPABILITY` | `schema` or `vision`, which `act` does not take, or `tools` with an executor that does not declare `tools: true`. |
 
 ### agent.assert
@@ -540,6 +551,8 @@ export interface ActOptions extends AgentOption {
   maxModelCalls?: number;
   onAction?: ActionHook;
   onBeforeAction?: BeforeActionHook;
+  // Standalone @e2e-dev/core only; a test's act refuses it.
+  cacheKey?: string;
 }
 
 export type BeforeActionHook = (event: BeforeActionEvent) => void | Promise<void>;

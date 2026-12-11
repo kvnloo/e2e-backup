@@ -463,7 +463,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(opened.text).toMatch(/\n\nScreen: revision b\d+, path \/echo, \d+ nodes, not listed\..*$/);
     expect((await call('observe')).text).toContain('textbox "Token"');
     const drafted = await call('test_lines');
-    expect(drafted.text.split('\n').filter((line) => line.startsWith('await '))).toEqual(['await app.open("/echo");']);
+    expect(drafted.text.split('\n').filter((line) => line.startsWith('await '))).toEqual(['await screen.navigate("/echo");']);
     const closed = await invoke('close_session');
     expect(closed.isError, closed.text).toBe(false);
   });

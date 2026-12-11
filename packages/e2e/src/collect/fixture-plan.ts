@@ -53,6 +53,12 @@ export interface FixturePlan {
   readonly order: readonly PlannedFixture[];
   /** What each function of the code receives, by the test or hook it was registered as. */
   readonly inputs: ReadonlyMap<FixtureUser, FixtureInputs>;
+  /**
+   * Whether the code destructures a built-in that needs the engine
+   * (`screen`, `context`, `agent`, `app`, `session`, an alias), itself or
+   * through a fixture it sets up. Without one, the attempt launches no app.
+   */
+  readonly launches: boolean;
 }
 
 /** Whether `name` is one of the fixtures the test's own context holds. */
@@ -251,7 +257,13 @@ function planFixtures(request: PlanRequest): FixturePlan {
     return planned;
   };
   for (const definition of chain) if (planner.inputs.has(definition)) place(definition);
-  return { order, inputs };
+  /** Whether code that names `names` takes a built-in that needs the engine. */
+  const takesEngine = (names: readonly string[], received: FixtureInputs): boolean =>
+    names.some((name) => received.has(name) && received.get(name) === undefined && builtIns.needsEngine(name));
+  const launches =
+    users.some((user) => takesEngine(user.names, inputs.get(user)!)) ||
+    order.some(({ definition, inputs: received }) => takesEngine(definition.names, received));
+  return { order, inputs, launches };
 }
 
 /**

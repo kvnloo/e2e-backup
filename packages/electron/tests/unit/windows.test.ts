@@ -361,7 +361,7 @@ describe('context.keyboard.type', () => {
         return Promise.resolve();
       },
     } as unknown as ElectronSurface;
-    const electron = electronExtension(surface, testSteps(5_000, { testMs: 60_000 }), {} as Screen).context!;
+    const electron = electronExtension(surface, testSteps(5_000, { testMs: 60_000 }), {} as Screen).aliases!.electron;
     await electron.keyboard.type('héllo', { delay: 100 });
     await electron.keyboard.type('héllo');
     await electron.keyboard.type('héllo', { delay: 0 });

@@ -22,8 +22,8 @@ import { content, CROSS, PREFIX } from './helpers.ts';
 const EMPTY_PAGE = `${PREFIX}/empty.html`;
 
 test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should work', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     await Promise.all([
       context.waitForURL('/grid.html'),
       context.evaluate('(url) => { window.location.href = url; }', `${PREFIX}/grid.html`),
@@ -31,20 +31,20 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     expect(await context.url()).toContain('grid.html');
   });
 
-  test('should respect timeout', async ({ context }) => {
+  test('should respect timeout', async ({ context, screen }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
-    await context.goto('/one-style.html');
+    await screen.navigate('/one-style.html');
     const promise = context.waitForURL('/frame.html', { timeout: 5000 });
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
     const error = await promise.catch((caught: Error) => caught);
     expect((error as Error).message).toContain('/frame.html');
     expect((error as Error).message).toContain(EMPTY_PAGE);
   });
 
   test('should work with clicking on anchor links', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
     const page = content("<a href='#foobar'>foobar</a>");
-    await context.goto(page);
+    await screen.navigate(page);
     await Promise.all([
       context.waitForURL(`${page}#foobar`),
       screen.locator('a').tap(),
@@ -53,8 +53,8 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
   });
 
   test('should work with history.pushState()', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.goto(content(`
+    await screen.navigate(EMPTY_PAGE);
+    await screen.navigate(content(`
       <a onclick='javascript:pushState()'>SPA</a>
       <script>
         function pushState() { history.pushState({}, '', 'wow.html') }
@@ -68,8 +68,8 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
   });
 
   test('should work with history.replaceState()', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.goto(content(`
+    await screen.navigate(EMPTY_PAGE);
+    await screen.navigate(content(`
       <a onclick='javascript:replaceState()'>SPA</a>
       <script>
         function replaceState() { history.replaceState({}, '', '/replaced.html') }
@@ -83,8 +83,8 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
   });
 
   test('should work with DOM history.back()/history.forward()', async ({ screen, context }) => {
-    await context.goto(EMPTY_PAGE);
-    await context.goto(content(`
+    await screen.navigate(EMPTY_PAGE);
+    await screen.navigate(content(`
       <a id=back onclick='javascript:goBack()'>back</a>
       <a id=forward onclick='javascript:goForward()'>forward</a>
       <script>
@@ -107,9 +107,9 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     expect(await context.url()).toBe(`${PREFIX}/second.html`);
   });
 
-  test('should work with url match', async ({ context }) => {
+  test('should work with url match', async ({ context, screen }) => {
     // e2e opens no page before the first goto, where Playwright starts on about:blank.
-    await context.goto(content('<p>blank</p>'));
+    await screen.navigate(content('<p>blank</p>'));
     let response1 = false;
     const response1Promise = context.waitForURL(/one-style\.html/).then(() => (response1 = true));
     let response2 = false;
@@ -119,30 +119,30 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     expect(response1).toBe(false);
     expect(response2).toBe(false);
     expect(response3).toBe(false);
-    await context.goto(EMPTY_PAGE);
+    await screen.navigate(EMPTY_PAGE);
     expect(response1).toBe(false);
     expect(response2).toBe(false);
     expect(response3).toBe(false);
-    await context.goto('/frame.html');
+    await screen.navigate('/frame.html');
     expect(response1).toBe(false);
     await response2Promise;
     expect(response2).toBe(true);
     expect(response3).toBe(false);
-    await context.goto('/one-style.html');
+    await screen.navigate('/one-style.html');
     await response1Promise;
     expect(response1).toBe(true);
     expect(response2).toBe(true);
     expect(response3).toBe(false);
-    await context.goto('/frame.html?foo=bar');
+    await screen.navigate('/frame.html?foo=bar');
     await response3Promise;
     expect(response1).toBe(true);
     expect(response2).toBe(true);
     expect(response3).toBe(true);
-    await context.goto('/empty.html');
+    await screen.navigate('/empty.html');
   });
 
-  test('should work with url match for same document navigations', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work with url match for same document navigations', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     let resolved = false;
     const waitPromise = context.waitForURL(/third\.html/).then(() => (resolved = true));
     expect(resolved).toBe(false);
@@ -155,11 +155,11 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     expect(resolved).toBe(true);
   });
 
-  test('should work for cross-process navigations', async ({ context }) => {
-    await context.goto(EMPTY_PAGE);
+  test('should work for cross-process navigations', async ({ context, screen }) => {
+    await screen.navigate(EMPTY_PAGE);
     const url = `${CROSS}/empty.html`;
     const waitPromise = context.waitForURL(url);
-    const gotoPromise = context.goto(url, { waitUntil: 'domcontentloaded' });
+    const gotoPromise = screen.navigate(url, { waitUntil: 'domcontentloaded' });
     await waitPromise;
     expect(await context.url()).toBe(url);
     expect(await context.evaluate('document.location.href')).toBe(url);

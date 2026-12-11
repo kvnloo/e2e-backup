@@ -18,8 +18,8 @@ import { expect } from 'e2e';
 import { content, CROSS } from './helpers.ts';
 
 test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] }, () => {
-  test('should not hit scroll bar', async ({ screen, context }) => {
-    await context.goto(content(`
+  test('should not hit scroll bar', async ({ screen }) => {
+    await screen.navigate(content(`
       <style>
         .categories { width: 180px; display: flex; overflow-x: scroll; }
         button { flex: none; height: 28px; }
@@ -38,7 +38,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
   });
 
   test('should scroll into view display:contents', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <div style="background:red;height:2000px">filler</div>
       <div>
         Example text, and button here:
@@ -50,7 +50,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
   });
 
   test('should scroll into view display:contents with a child', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <div style="background:red;height:2000px">filler</div>
       Example text, and button here:
       <button style="display: contents" onclick="window._clicked=true;"><div>click me</div></button>
@@ -60,7 +60,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
   });
 
   test('should scroll into view span element', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <div id=big style="height: 10000px;"></div>
       <span id=small>foo</span>
     `));
@@ -68,9 +68,9 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     expect(await context.evaluate<number>('() => window.scrollY')).toBeGreaterThan(9000);
   });
 
-  test('should scroll into view element in iframe', async ({ screen, context }) => {
-    await context.goto('/empty.html');
-    await context.goto(content(`
+  test('should scroll into view element in iframe', async ({ screen }) => {
+    await screen.navigate('/empty.html');
+    await screen.navigate(content(`
       <div id=big style="height: 10000px;"></div>
       <iframe src='${CROSS}/input/button.html'></iframe>
     `));
@@ -78,7 +78,7 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
   });
 
   test('should scroll instantly on retry when scroll-behavior is smooth', async ({ screen, context }) => {
-    await context.goto(content(`
+    await screen.navigate(content(`
       <style>
         html { scroll-behavior: smooth; }
         body { margin: 0; }

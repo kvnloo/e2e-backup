@@ -10,7 +10,7 @@ keywords: [iOS, Android]
 connected phones, driven through
 [agent-device](https://github.com/callstack/agent-device). It adds device
 methods to `context`, such as `context.setLocale()` and
-`context.installApp()`. `agent`, `app`, `screen`, and `expect` work as they do
+`context.installApp()`. `agent`, `screen`, and `expect` work as they do
 everywhere; this page covers what is specific to a device target.
 
 ```ts title="e2e.config.ts"
@@ -28,9 +28,8 @@ export default {
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/mobile';
 
-test('General opens in dark mode', async ({ app, screen, context }) => {
+test('General opens in dark mode', async ({ screen, context }) => {
   await context.setAppearance('dark');
-  await app.open();
   await screen.getByText('General').tap();
   await expect(screen.getByText('About')).toBeVisible();
 });
@@ -231,7 +230,7 @@ moved. Raise it for slower transitions.
 If the control changes during the wait, the action finds it again within its timeout before acting.
 
 `back`, `home`, `pressRemote`, `pressButton`, `shake`, `lock`, `unlock`, `alert`,
-`dismissKeyboard`, `keyboard.type`, `keyboard.press`, `setOrientation`, and `fold` on [`device`](#device) change the screen, so they count as actions for this
+`setOrientation`, and `fold` on [`context`](#device), and `screen.keyboard`'s `type`, `press`, and `dismiss`, change the screen, so they count as actions for this
 budget the way a tap does. A control that arrives with the screen they reveal
 waits out the budget before the next action lands on it.
 
@@ -273,31 +272,34 @@ export default {
 ```
 
 - A device target needs `app.bundleId` or `app.appPath`.
-- `app.open()` launches the target's app fresh. An attempt launches nothing
-  on its own, so a test starts where the previous one left the app.
-- `app.open(path)` opens the path as a link in the app when the target
-  declares [`app.linkBase`](/reference/config#linkbase), and takes a web URL
-  or a link on the link base's own scheme as given. Without it, `app.open`
+- The app launches fresh before the test's first screen operation. A test
+  that never touches `screen` or `agent` launches nothing.
+- [`screen.navigate(path)`](/reference/screen#screen-navigate) opens the
+  path as a link in the app when the target declares
+  [`app.linkBase`](/reference/config#linkbase), and takes a web URL or a link
+  on the link base's own scheme as given. Without it, `screen.navigate`
   takes a web URL alone, and any other link goes through
-  [`context.openLink`](#openlink).
+  [`context.openLink`](#openlink). It launches the app first when it isn't
+  running.
 - `app.appPath` is the build the suite runs against. The engine installs
   nothing on its own: [`context.installApp()`](#installapp) installs it where
   the suite says so. A device provider installs it on the device it leases.
 - Without `bundleId`, the installed bundle id or package becomes the app
-  `app.open()` launches.
+  the test launches.
 - Declare an `identity` when the build path changes per run (a version in
   it), so recordings survive the rename.
 
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | At config load: no `app.bundleId` and no `app.appPath`; an `app.url` (not supported yet); a link in `bundleId` (a test opens one with `context.openLink`); an unknown permission name; an Apple launch argument such as `AppleLocale`, or a list item `am start` cannot carry, in an object on an Android target. |
-| `UNSUPPORTED_CAPABILITY` | `app.open()`, `app.restart()`, or `app.clearState()` on a target with no `app.bundleId` before its build is installed. |
+| `UNSUPPORTED_CAPABILITY` | Launching the app (the first screen operation, `screen.navigate()`, `context.restart()`, or `context.storage.clear()`) on a target with no `app.bundleId` before its build is installed. |
 
 #### Launch arguments and permissions
 
 `app.launchArguments` and `app.permissions` ride every fresh launch of the
-pinned app: `app.open()`, `app.restart()`, and `app.clearState()`, which
-resets the permissions with the data.
+pinned app: the launch before the first screen operation,
+`context.restart()`, and `context.storage.clear()`, which resets the
+permissions with the data.
 
 ```ts title="e2e.config.ts"
 export default {
@@ -372,11 +374,11 @@ so a cold boot on CI is never charged against `launchTimeout`.
 
 - On iOS, `prepare` starts the automation runner on every device.
 - From `@e2e-dev/mobile` 0.14.0, `prepare` doesn't open the app and the
-  first `app.open()` launches it; earlier releases open the pinned app once
-  per device. Before that first `app.open()`, a screen read fails with
+  first `screen.navigate()` launches it; earlier releases open the pinned app once
+  per device. Before that first `screen.navigate()`, a screen read fails with
   `APP_NOT_OPEN` on iOS and reads whatever is on screen on Android.
 - On a reused device, automatic video can show the previous foreground app
-  until `app.open()` runs.
+  until `screen.navigate()` runs.
 - A device that cannot boot, or a runner that is busy, wedged, or past its
   watchdog, ends the run in `prepare`.
 - A runner that does not start for another reason is logged and left to the
@@ -406,12 +408,161 @@ timeout; the next attempt waits for them to finish.
 | `perform` | `tap`, `doubleTap`, `multiTap`, `longPress`, `fill`, `clear`, `hover`, `check`, `uncheck`, `press` (`Enter`, `Space`, `Backspace`, or one character), `swipe`, `scrollTo`, `dragTo`, and `focus` on editable fields. `scrollTo` drags the node, or the screen on the root, until the content stops changing. A tap on a `switch` or `checkbox` lands on its innermost control. `check` and `uncheck` need a `checked` state. Switches report one on both platforms, and so does a native Android `CheckBox`; a React Native checkbox or radio reports one only when the app sets `accessibilityState.checked`. A control with no state is `UNSUPPORTED_CAPABILITY`, so tap it instead. `doubleTap` is two presses, 284 to 285 ms apart on iOS. A detector with a window of 300 ms or less can read the pair as two single taps. `multiTap` is `count` presses at the same cadence as `doubleTap`, so the same short-window caveat applies; a `count` above 200 is `UNSUPPORTED_CAPABILITY` before any press. At about 285 ms a press on iOS, 200 presses take about a minute, past the default action timeout of 30 s, so pass a longer `timeout` for a large `count`. `longPress` holds for one second unless the test passes `duration`. `blur`, `selectOption`, `setInputFiles`, `scrollIntoView`, and `secondaryTap` are not declared, and nor `actions.modifiers`, so `tap`, `doubleTap`, or `multiTap` with `modifiers` is `UNSUPPORTED_CAPABILITY`. |
 | `performAt` | `tap`, `doubleTap`, `longPress`, and `swipeTo` at a bare screen point, so `screen.tapAt`, `screen.doubleTapAt`, `tap({ position })`, `screen.swipe({ from, to })`, and the agent's `tap_at` reach a control the tree does not list, and the agent's `swipe_at` runs between two bare points. On iOS, while the soft keyboard is open, a `screen.swipe({ from, to })` with no `duration` has to stay above it, and fails with `ACTION_FAILED` before anything is sent when it doesn't. With `duration` the path goes out as given, across the keyboard, as a test of interactive keyboard dismissal needs. No `hover`, `secondaryTap`, or `dragTo` at a point, so `hover_at` needs a listed control. |
 | `keyboard` | `type` and `press` into the focused field, the agent's `type` and `press` without a target and the fallback of `type_at` and `press_at`, and `dismiss`, the agent's `dismiss_keyboard`. |
-| `locate` | Every `screen` query. Text and label queries answer with the innermost match. On Android a test id query, a string or a RegExp, also matches a resource id without its `<package>:id/` prefix, for any package but the framework's `android`, when nothing on the screen matches the full id. `context.locator('id=…')` is agent-device's selector and takes the full id. |
+| `locate` | Every `screen` query. Text and label queries answer with the innermost match. On Android a test id query, a string or a RegExp, also matches a resource id without its `<package>:id/` prefix, for any package but the framework's `android`, when nothing on the screen matches the full id. `screen.locator('id=…')` is agent-device's selector and takes the full id. |
 | `validate` | Requires `app.bundleId` or `app.appPath` and refuses `app.url` for now, with a note on reaching this machine from the platform's device. |
-| `navigate`, `back`, `restart`, `reset` | `navigate` opens a link in the pinned app, behind `app.open(path)` and the agent's `navigate` tool: a path joined on `app.linkBase`, or a link on `http:`, `https:`, or the link base's own scheme. `app.open()` with no path is served with `restart`, the fresh launch of the pinned app, and `context.openLink(url)` opens any deep link or web link. |
+| `navigate`, `back`, `restart`, `reset` | `navigate` opens a link in the pinned app, behind `screen.navigate(path)` and the agent's `navigate` tool: a path joined on `app.linkBase`, or a link on `http:`, `https:`, or the link base's own scheme. `restart` is the fresh launch of the pinned app, and `context.openLink(url)` opens any deep link or web link. |
 | `artifacts` | Redacted screenshots under `screenshots/NNN-<label>.png`; a screenshot that cannot be redacted fails instead of being written. Video, when the attempt's [video mode](/reference/config#video) records, as `video/video.mp4`, or a device provider's own recording. |
 | `location` | `<bundle id> / <screen title>`, the replay cache's anchor. The title is the navigation bar's on iOS and the toolbar's on Android. |
 | `storage` | Not declared. `test.setup` and `session:` are unavailable. |
+
+### Screen
+
+A device target's `screen` adds agent-device selectors and the soft
+keyboard. Available from `@e2e-dev/mobile` 0.14.0: earlier releases have
+them on the `device` fixture as `device.locator()`,
+`device.dismissKeyboard()`, and `device.isKeyboardShown()`.
+
+| Member | Returns |
+| --- | --- |
+| [`locator`](#locator) | `Locator` |
+| [`keyboard`](#keyboard) | `MobileKeyboard` |
+| [`keyboard.dismiss`](#keyboard-dismiss) | `Promise<void>` |
+| [`keyboard.isShown`](#keyboard-isshown) | `Promise<boolean>` |
+
+The methods are bounded by `config.actionTimeout` and fail as the
+[device methods](#device) do.
+
+#### `locator`
+
+```ts
+locator(selector: string): Locator;
+```
+
+```ts
+await expect(screen.locator('role=navigation-bar id=About')).toBeVisible();
+await expect(screen.locator('role=text label="iOS Version"')).toHaveText('iOS Version');
+await screen.locator('id=SW_VERSION_SPECIFIER role=button').tap();
+```
+
+Use it for a node the `screen` queries cannot name. It polls and is strict
+like any locator.
+
+Selector terms and their rules are agent-device's, the ones `agent-device
+find ... list` applies:
+
+- Terms: `id`, `role`, `text`, `label`, `value`, `appname`, `windowtitle`,
+  and the flags `visible`, `hidden`, `editable`, `selected`, `focused`,
+  `enabled`, `hittable`.
+- `role` takes agent-device's kind, the role `agent-device snapshot` prints:
+  `button`, `text`, `text-field`, `navigation-bar`, `scroll-area`, `switch`,
+  `image`. It is not the `getByRole` role (`textbox`).
+- Text terms compare case-insensitively after collapsing whitespace.
+- `visible` means the node is hittable or has a non-empty frame; `hidden` is
+  its opposite.
+- `text` reads the first non-empty label, value, or identifier.
+
+<Note>
+An action on a selector that matches several nodes fails, where an
+agent-device action skips an ambiguous `||` alternative.
+</Note>
+
+#### `keyboard`
+
+Input to whatever field holds focus, with no locator.
+
+```ts
+/**
+ * Input to whatever field holds focus, with no locator, as a person types
+ * on the soft keyboard once a field has it. Prefer `fill` and `press` on
+ * the field's locator when the tree lists it; these are for a field it
+ * leaves out, or for input after the app moved focus on its own.
+ */
+readonly keyboard: {
+  /** Types plain text into the focused field through the device's text input, never a `Secret`. */
+  type(text: string): Promise<void>;
+  /**
+   * Presses one key on the focused field: `Enter` presses the soft
+   * keyboard's return key, `Backspace` deletes the character before the cursor, and
+   * `Space` or one character is typed. Any other named key and any
+   * modifier is `UNSUPPORTED_CAPABILITY`, since agent-device sends no other
+   * key event; a string outside the key grammar is `INVALID_ARGUMENT`.
+   */
+  press(key: string): Promise<void>;
+};
+```
+
+```ts
+await screen.getByTestId('email-input').tap();
+await screen.keyboard.type('jane@example.co');
+await screen.keyboard.press('Backspace');
+await screen.keyboard.press('Enter');
+```
+
+`locator.press` takes the same keys on a listed field. It taps the field
+first when the field has no focus, for any field `fill` types into except a
+picker `combobox`. A tap gives such a field no focus when it is disabled, so `press` with a
+character, `Space`, or `Enter` on one that has none fails with
+`ACTION_FAILED` and sends nothing: the key would land in whichever field
+kept focus. For the same reason it refuses `Backspace` on a control that is
+not an enabled, editable `textbox`, `searchbox`, or `combobox`. That
+includes an unclassified iOS element (role `other`, as Compose Multiplatform
+and Flutter fields read), which may be a container of text, not a field: use
+`fill` or `clear` on it.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | `type` gets anything but a string, or `press` gets a string outside the [key grammar](/reference/engine#keys). |
+| `ACTION_FAILED` | `locator.press` with a character, `Space`, or `Enter` targets a disabled field it would tap first (any field `fill` types into except a picker `combobox`) that has no focus. Nothing is tapped or sent. `Backspace` there stays `UNSUPPORTED_CAPABILITY`. |
+| `UNSUPPORTED_CAPABILITY` | `press` gets a modifier or a named key other than `Enter`, `Space`, and `Backspace`, such as `Tab`, `Escape`, or an arrow. Or `press` gets `Backspace` on an Android device a cloud provider leases through agent-device (BrowserStack, TestMu AI, Revyl), where agent-device sends no delete key. Nothing is sent. Or `locator.press` gets `Backspace` on a control that is not an enabled, editable field; nothing is tapped or sent. On a Revyl iOS device, `type`, and `press` with a character, `Space`, or `Backspace`, fail too, because Revyl enters text only at a point; `locator.press` has then already tapped the field to focus it. |
+
+<a id="dismisskeyboard" />
+#### `keyboard.dismiss`
+
+```ts
+dismiss(options?: ActionOptions): Promise<void>;
+```
+
+```ts
+await screen.keyboard.dismiss();
+```
+
+- Android hides the keyboard directly. iOS has no such call, so there it goes
+  the way a user sends it away: a short drag that a scroll view turns into a
+  dismissal, horizontal first and vertical second.
+- Each drag starts at a point no control in the accessibility tree covers. A
+  control the tree leaves out, such as pressable text, can still be hit.
+- When it fails, the message names the alternatives: the app's own Done or
+  close control, or pressing Enter on the field.
+- It does nothing when no keyboard is shown.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | Every point above the keyboard (in a scroll view, when the screen has one) is on a control, agent-device reports the keyboard up with no frame and no keyboard element on screen, or the keyboard outlives both drags. |
+
+<a id="iskeyboardshown" />
+#### `keyboard.isShown`
+
+```ts
+isShown(): Promise<boolean>;
+```
+
+```ts
+await screen.getByTestId('email-input').fill('jane@example.com');
+await screen.keyboard.dismiss();
+await expect.poll(() => screen.keyboard.isShown()).toBe(false);
+```
+
+- It reads the screen as it is now, so right after an action that opens or
+  closes the keyboard, poll it with `expect.poll`.
+- A poll reads again after any error. An `ENGINE_FAILURE` clears once the
+  keyboard settles; an `UNSUPPORTED_CAPABILITY` that lasts, as with a
+  provider that cannot read the keyboard at all, makes the poll wait out its
+  whole timeout before it fails.
+
+| Throws | When |
+| --- | --- |
+| `ENGINE_FAILURE` | The capture cannot answer yet, as while the keyboard slides in or out or the tree is still incomplete. Read it again; `expect.poll` does. |
+| `UNSUPPORTED_CAPABILITY` | The tree shows no keyboard or key drawn on screen (the suggestion strip alone is not one), and agent-device did not prove the keyboard absent: for example an Android capture without the input method's window, a WebDriver provider with no keyboard probe, or no keyboard reading at all. The message names the reason. |
 
 ### Device
 
@@ -424,8 +575,7 @@ a simulator UDID or Android serial, its name, and its agent-device session.
 The platform is `context.platform`.
 
 ```ts
-test('offline banner', { platforms: ['android'] }, async ({ app, screen, context }) => {
-  await app.open();
+test('offline banner', { platforms: ['android'] }, async ({ screen, context }) => {
   await context.setNetwork('offline');
   await expect(screen.getByText('You are offline')).toBeVisible();
   await context.setNetwork('online');
@@ -435,7 +585,6 @@ test('offline banner', { platforms: ['android'] }, async ({ app, screen, context
 | Member | Returns |
 | --- | --- |
 | [`unstable_raw`](#unstable_raw) | `DeviceSession` |
-| [`locator`](#locator) | `Locator` |
 | [`setNetwork`](#setnetwork) | `Promise<void>` |
 | [`setAirplaneMode`](#setairplanemode) | `Promise<void>` |
 | [`setPermission`](#setpermission) | `Promise<void>` |
@@ -464,9 +613,6 @@ test('offline banner', { platforms: ['android'] }, async ({ app, screen, context
 | [`lock`](#lock) | `Promise<void>` |
 | [`unlock`](#unlock) | `Promise<void>` |
 | [`alert`](#alert) | `Promise<void>` |
-| [`dismissKeyboard`](#dismisskeyboard) | `Promise<void>` |
-| [`isKeyboardShown`](#iskeyboardshown) | `Promise<boolean>` |
-| [`keyboard`](#keyboard) | `{ type, press }` |
 | [`clipboard`](#clipboard) | `Promise<string>` |
 | [`setClipboard`](#setclipboard) | `Promise<void>` |
 
@@ -503,40 +649,6 @@ throws `INVALID_STATE`.
   arguments reach the driver unredacted, and nothing waits for the screen to
   settle after one.
 - It is unstable: it may change or go away in any release.
-
-#### `locator`
-
-```ts
-locator(selector: string): Locator;
-```
-
-```ts
-await expect(context.locator('role=navigation-bar id=About')).toBeVisible();
-await expect(context.locator('role=text label="iOS Version"')).toHaveText('iOS Version');
-await context.locator('id=SW_VERSION_SPECIFIER role=button').tap();
-```
-
-Use it for a node the `screen` queries cannot name. It polls and is strict
-like any locator.
-
-Selector terms and their rules are agent-device's, the ones `agent-device
-find ... list` applies:
-
-- Terms: `id`, `role`, `text`, `label`, `value`, `appname`, `windowtitle`,
-  and the flags `visible`, `hidden`, `editable`, `selected`, `focused`,
-  `enabled`, `hittable`.
-- `role` takes agent-device's kind, the role `agent-device snapshot` prints:
-  `button`, `text`, `text-field`, `navigation-bar`, `scroll-area`, `switch`,
-  `image`. It is not the `getByRole` role (`textbox`).
-- Text terms compare case-insensitively after collapsing whitespace.
-- `visible` means the node is hittable or has a non-empty frame; `hidden` is
-  its opposite.
-- `text` reads the first non-empty label, value, or identifier.
-
-<Note>
-An action on a selector that matches several nodes fails, where an
-agent-device action skips an ambiguous `||` alternative.
-</Note>
 
 #### `setNetwork`
 
@@ -584,12 +696,12 @@ setPermission(permission: DevicePermission, state: PermissionState): Promise<voi
 
 ```ts
 await context.setPermission('location', 'deny');
-await app.open();
+await screen.getByText('Find stores').tap(); // the app launches here
 ```
 
 - It sets one permission for the pinned app, which need not be running.
 - A change terminates a running app on iOS, and a revoke one on Android, so
-  call it before the `app.open()` a test starts with.
+  call it before the test's first screen operation, which launches the app.
 
 | Throws | When |
 | --- | --- |
@@ -643,7 +755,7 @@ setLocale(locale: string): Promise<void>;
 
 ```ts
 await context.setLocale('fr-FR');
-await app.open();
+await screen.getByText('Réglages').waitFor(); // the app launches here
 ```
 
 - It sets the language and region of the whole device, so every app on it
@@ -653,7 +765,7 @@ await app.open();
   optional region: `'fr-FR'`, `'ja'`, `'zh-Hans-CN'`. e2e writes it in
   canonical case, so `'fr-fr'` is `'fr-FR'`.
 - An iOS app reads the locale when it launches, so call `setLocale` before
-  `app.open()`, or open the app again with `relaunch: true`. Android
+  the test's first screen operation, or call `context.restart()`. Android
   applies it to running apps at once.
 - When the test ends, e2e puts back the locale the device had before the
   test's first `setLocale`, or resets it when there was none. The members
@@ -793,13 +905,13 @@ await context.installApp(); // a fresh install, for a first-launch flow
 - It resolves to whether the app was installed, so removing an app that is
   not there passes.
 - Without `app.bundleId` on the target, removing the build `installApp`
-  pinned unpins it: `app.open()` then needs another install.
+  pinned unpins it: launching the app then needs another install.
 - Removing the app on screen leaves the device on its home screen, and
   locators resolved before point at nothing. Install it again with
   `context.installApp()`, then `context.openApp(app)`, to keep testing it.
 - The device keeps the removal for the tests that run on it later. Reinstall
   the app before the test ends, in a `finally` block, or any later test on
-  that device that opens it fails at `app.open()`.
+  that device that opens it fails to launch it.
 
 | Throws | When |
 | --- | --- |
@@ -900,11 +1012,11 @@ clearKeychain(): Promise<void>;
 
 ```ts
 await context.clearKeychain();
-await app.open(); // see it signed out
+await context.restart(); // see it signed out
 ```
 
 It resets the keychain of an iOS simulator, every app's: what
-`app.clearState()` leaves behind, such as a session token or a Firebase
+`context.storage.clear()` leaves behind, such as a session token or a Firebase
 sign-in.
 
 | Throws | When |
@@ -1102,103 +1214,6 @@ alert(action: 'accept' | 'dismiss'): Promise<void>;
 ```ts
 await context.alert('accept');
 ```
-
-#### `dismissKeyboard`
-
-```ts
-dismissKeyboard(): Promise<void>;
-```
-
-```ts
-await context.dismissKeyboard();
-```
-
-- Android hides the keyboard directly. iOS has no such call, so there it goes
-  the way a user sends it away: a short drag that a scroll view turns into a
-  dismissal, horizontal first and vertical second.
-- Each drag starts at a point no control in the accessibility tree covers. A
-  control the tree leaves out, such as pressable text, can still be hit.
-- When it fails, the message names the alternatives: the app's own Done or
-  close control, or pressing Enter on the field.
-- [`screen.keyboard.dismiss()`](/reference/screen#screen-keyboard-dismiss)
-  does the same.
-
-| Throws | When |
-| --- | --- |
-| `UNSUPPORTED_CAPABILITY` | Every point above the keyboard (in a scroll view, when the screen has one) is on a control, agent-device reports the keyboard up with no frame and no keyboard element on screen, or the keyboard outlives both drags. |
-
-#### `isKeyboardShown`
-
-```ts
-isKeyboardShown(): Promise<boolean>;
-```
-
-```ts
-await screen.getByTestId('email-input').fill('jane@example.com');
-await context.dismissKeyboard();
-await expect.poll(() => context.isKeyboardShown()).toBe(false);
-```
-
-- It reads the screen as it is now, so right after an action that opens or
-  closes the keyboard, poll it with `expect.poll`.
-- A poll reads again after any error. An `ENGINE_FAILURE` clears once the
-  keyboard settles; an `UNSUPPORTED_CAPABILITY` that lasts, as with a
-  provider that cannot read the keyboard at all, makes the poll wait out its
-  whole timeout before it fails.
-
-| Throws | When |
-| --- | --- |
-| `ENGINE_FAILURE` | The capture cannot answer yet, as while the keyboard slides in or out or the tree is still incomplete. Read it again; `expect.poll` does. |
-| `UNSUPPORTED_CAPABILITY` | The tree shows no keyboard or key drawn on screen (the suggestion strip alone is not one), and agent-device did not prove the keyboard absent: for example an Android capture without the input method's window, a WebDriver provider with no keyboard probe, or no keyboard reading at all. The message names the reason. |
-
-#### `keyboard`
-
-Input to whatever field holds focus, with no locator.
-
-```ts
-/**
- * Input to whatever field holds focus, with no locator, as a person types
- * on the soft keyboard once a field has it. Prefer `fill` and `press` on
- * the field's locator when the tree lists it; these are for a field it
- * leaves out, or for input after the app moved focus on its own.
- */
-readonly keyboard: {
-  /** Types plain text into the focused field through the device's text input, never a `Secret`. */
-  type(text: string): Promise<void>;
-  /**
-   * Presses one key on the focused field: `Enter` presses the soft
-   * keyboard's return key, `Backspace` deletes the character before the cursor, and
-   * `Space` or one character is typed. Any other named key and any
-   * modifier is `UNSUPPORTED_CAPABILITY`, since agent-device sends no other
-   * key event; a string outside the key grammar is `INVALID_ARGUMENT`.
-   */
-  press(key: string): Promise<void>;
-};
-```
-
-```ts
-await screen.getByTestId('email-input').tap();
-await context.keyboard.type('jane@example.co');
-await context.keyboard.press('Backspace');
-await context.keyboard.press('Enter');
-```
-
-`locator.press` takes the same keys on a listed field. It taps the field
-first when the field has no focus, for any field `fill` types into except a
-picker `combobox`. A tap gives such a field no focus when it is disabled, so `press` with a
-character, `Space`, or `Enter` on one that has none fails with
-`ACTION_FAILED` and sends nothing: the key would land in whichever field
-kept focus. For the same reason it refuses `Backspace` on a control that is
-not an enabled, editable `textbox`, `searchbox`, or `combobox`. That
-includes an unclassified iOS element (role `other`, as Compose Multiplatform
-and Flutter fields read), which may be a container of text, not a field: use
-`fill` or `clear` on it.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | `type` gets anything but a string, or `press` gets a string outside the [key grammar](/reference/engine#keys). |
-| `ACTION_FAILED` | `locator.press` with a character, `Space`, or `Enter` targets a disabled field it would tap first (any field `fill` types into except a picker `combobox`) that has no focus. Nothing is tapped or sent. `Backspace` there stays `UNSUPPORTED_CAPABILITY`. |
-| `UNSUPPORTED_CAPABILITY` | `press` gets a modifier or a named key other than `Enter`, `Space`, and `Backspace`, such as `Tab`, `Escape`, or an arrow. Or `press` gets `Backspace` on an Android device a cloud provider leases through agent-device (BrowserStack, TestMu AI, Revyl), where agent-device sends no delete key. Nothing is sent. Or `locator.press` gets `Backspace` on a control that is not an enabled, editable field; nothing is tapped or sent. On a Revyl iOS device, `type`, and `press` with a character, `Space`, or `Backspace`, fail too, because Revyl enters text only at a point; `locator.press` has then already tapped the field to focus it. |
 
 #### `clipboard`
 
@@ -1464,14 +1479,13 @@ The replay cache anchors on the [`location`](#capabilities) a device reports,
 again.
 
 ```ts
-await app.open();
 await screen.getByText('General').tap();
 await agent.act('Open About and read the iOS version');
 ```
 
 - A mutating project-tool call such as `open_app` ends a replay.
-- Declare `app.bundleId` and call `app.open()` first, so steps start on the
-  same screen.
+- Declare `app.bundleId`, so each test launches the app fresh and steps
+  start on the same screen.
 - Switch apps through `context.openApp()` between steps rather than inside
   one.
 - A step recorded after [`context.openLink`](#openlink) replays when the link
@@ -1584,7 +1598,7 @@ export interface DeviceSelection {
 | --- | --- |
 | `DeviceSession.session` | `e2e-h<host>-p<pid>-<run id>-t<target>-<worker slot>`, or `<session>-h<host>-p<pid>-<run id>-t<target>-<worker slot>` with the [`session`](#session) option. |
 | `DeviceSession.deviceId` | A simulator UDID or an Android serial. |
-| `DeviceSession.selection` | Spread it into a call that can run before `app.open()`. |
+| `DeviceSession.selection` | Spread it into a call that can run before the app launches. |
 | `DeviceSelection` | The platform, then one of `device` (a name), `udid` (a simulator UDID), or `serial` (an Android serial). |
 
 ### Exported types
@@ -1604,4 +1618,4 @@ come from `@e2e-dev/mobile/tools`.
 ## Related
 
 The [Mobile](/mobile) guide covers setup, hosted devices, and troubleshooting.
-The portable lifecycle methods are on [`app`](/reference/app).
+The portable lifecycle methods are on [`screen`](/reference/screen#screen-lifecycle) and [`context`](/reference/context).

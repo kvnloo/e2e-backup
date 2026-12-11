@@ -28,6 +28,22 @@ describe('context apps and settings', () => {
     expect(() => device.locator('id=ABOUT')).toThrow(expect.objectContaining({ code: 'INVALID_LOCATOR', message: 'customLocator requires a screen or locator e2e made' }));
   });
 
+  it('puts the locator and keyboard on screen, not on context', async () => {
+    const h = harness();
+    await openHandle(h);
+    const extension = h.handle.extend!(stepFactory(), UNREAD_SCREEN);
+    for (const moved of ['locator', 'keyboard', 'dismissKeyboard', 'isKeyboardShown']) expect(extension.context).not.toHaveProperty(moved);
+    const info = { id: 'first', title: '', first: true, focused: true };
+    const screen = extension.screen!(UNREAD_SCREEN, info, stepFactory()) as { locator(selector: string): unknown };
+    expect(Object.keys(screen)).toEqual(['locator']);
+    expect(() => screen.locator('id=ABOUT')).toThrow(expect.objectContaining({ code: 'INVALID_LOCATOR' }));
+    // The keyboard keeps core's keys and adds isShown beside them.
+    const core = { type: async () => undefined, press: async () => undefined };
+    const keyboard = extension.keyboard!(core, info, stepFactory());
+    expect(Object.keys(keyboard)).toEqual(['type', 'press', 'isShown']);
+    expect(keyboard.type).toBe(core.type);
+  });
+
   it('installs a build from a test, replacing by default and removing first on reinstall', async () => {
     const h = harness();
     await openHandle(h);

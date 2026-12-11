@@ -57,8 +57,7 @@ every launch.
 import { test } from '@e2e-dev/desktop';
 import { credentials, expect } from 'e2e';
 
-test('signs in', async ({ app, screen }) => {
-  await app.open();
+test('signs in', async ({ screen }) => {
   const ada = credentials.user('ada');
   await screen.getByRole('textbox', 'Username').fill(ada.username);
   await screen.getByRole('textbox', 'Password').fill(ada.password);
@@ -69,11 +68,11 @@ test('signs in', async ({ app, screen }) => {
 
 ## How it works
 
-- `app.open()` launches the app fresh, in the background (in the foreground
+- The first screen operation launches the app fresh, in the background (in the foreground
   with `e2e run --headed` or `desktop({ physicalInput: true })`), after quitting the
   copy the engine launched before. A copy you opened yourself is never read,
   driven, or quit; an app that runs one copy at a time hands the launch to
-  it, so `app.open()` fails and names that copy. Every test ends with the app
+  it, so the launch fails and names that copy. Every test ends with the app
   quit.
 - The app gets only a few variables of the run's environment (on macOS
   `HOME`, `USER`, `LOGNAME`, `SHELL`, `PATH`, `TMPDIR`, `LANG`, `LC_*`, and

@@ -16,7 +16,6 @@ import type { AttemptTimeout } from '@e2e-dev/core/lib/run/budget';
 import type { CollectedFile, CollectedTest } from '../collect/collect.ts';
 import {
   groupTitles,
-  hooksFor,
   scopeChain,
   type ModuleRegistration,
   type RegisteredHook,
@@ -26,6 +25,7 @@ import {
   type TestHook,
 } from '../collect/registry.ts';
 import type { TestTargetPair } from '../collect/select.ts';
+import { testHooksFor } from './attempt-launches.ts';
 import type { RunError } from '@e2e-dev/core/lib/run/records';
 
 /** The test module a realm imports: the project-relative path its results carry, and where it is on disk. */
@@ -148,16 +148,9 @@ export class RealmManager {
     this.reusable.set(realm.file, realm.registration);
   }
 
-  /**
-   * A test's hooks of one kind in execution order.
-   * `beforeEach` runs outer scope to inner, each scope's hooks in declaration
-   * order, wherever in the file a scope's hooks were declared relative to the
-   * test or to nested groups. `afterEach` mirrors it: inner scope to outer,
-   * each scope's hooks in reverse declaration order.
-   */
+  /** A test's hooks of one kind in execution order (`testHooksFor`). */
   hooksFor(realm: Realm, test: RegisteredTest, kind: TestHook['kind']): TestHook[] {
-    const ordered = hooksFor(realm.registration, test).filter((hook): hook is TestHook => hook.kind === kind);
-    return kind === 'beforeEach' ? ordered : ordered.toReversed();
+    return testHooksFor(realm.registration, test, kind);
   }
 
   /** Enters suite scopes for a test, running pending beforeAll hooks. */

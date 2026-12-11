@@ -12,8 +12,8 @@ import { expect } from 'e2e';
 const TAGS = { tags: ['control-inventory'] };
 
 test.describe('control inventory', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/control-inventory');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/control-inventory');
   });
 
   test('check sets the checkbox and the radio', TAGS, async ({ agent, screen }) => {

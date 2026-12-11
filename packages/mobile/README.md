@@ -58,10 +58,10 @@ device target needs `bundleId` or `appPath`:
 
 | Key | Meaning |
 | --- | --- |
-| `bundleId` | Bundle id, package, or display name `app.open()`, `app.restart()`, and `app.clearState()` launch fresh; an attempt launches nothing on its own. |
-| `appPath` | An iOS `.app` bundle or Android `.apk`, resolved against the project root. The engine does not install it: the suite calls `context.installApp()` (with no path, this build) once per device, unless a device provider already installed it. Without `bundleId`, the installed bundle id or package is the app `app.open()` launches. |
-| `launchArguments` | Arguments every fresh launch of the pinned app carries (`app.open()`, `app.restart()`, `app.clearState()`): the process arguments on iOS, `am start` arguments on Android. |
-| `permissions` | Permissions the pinned app holds on every fresh launch, `{ camera: 'grant', location: 'deny', notifications: 'reset' }`, set before the app starts and put back after `app.clearState()` reset them. |
+| `bundleId` | Bundle id, package, or display name a test launches fresh before its first screen operation, and `context.restart()` and `context.storage.clear()` launch fresh again, even in a test that never touches `screen` or `agent`; a test that calls none of them launches nothing. |
+| `appPath` | An iOS `.app` bundle or Android `.apk`, resolved against the project root. The engine does not install it: the suite calls `context.installApp()` (with no path, this build) once per device, unless a device provider already installed it. Without `bundleId`, the installed bundle id or package is the app a test launches. |
+| `launchArguments` | Arguments every fresh launch of the pinned app carries (the first screen operation, `context.restart()`, `context.storage.clear()`): the process arguments on iOS, `am start` arguments on Android. The warm-up passes none. |
+| `permissions` | Permissions the pinned app holds on every fresh launch, `{ camera: 'grant', location: 'deny', notifications: 'reset' }`, set before the app starts and put back after `context.storage.clear()` reset them. |
 
 `app.url` is not supported on a device target yet, and `mobile({ app })` and
 the other old app options are `INVALID_CONFIG` naming their key under `app`.
@@ -100,8 +100,8 @@ spread.
   `modifiers` on `tap` or `doubleTap`, focus on a control, and other keys fail with
   `UNSUPPORTED_CAPABILITY`.
 - **Location**: every `screen` query, plus agent-device selectors through
-  `context.locator('role=navigation-bar id=General')`.
-- **Viewport swipe**, `app.back()`, `app.restart()`, `app.clearState()`, and
+  `screen.locator('role=navigation-bar id=General')`.
+- **Viewport swipe**, `screen.back()`, `context.restart()`, `context.storage.clear()`, and
   redacted screenshots under the attempt artifact directory: the bounds of
   every secure field are painted black before the file is kept, and a
   screenshot that cannot be redacted is not written. No `state` capability: a
@@ -116,7 +116,7 @@ toolbar on Android. The app identity is part of the location, so two apps with
 a "General" screen never share an anchor. A step recorded on
 `com.apple.Preferences / General` replays only when that app is on that
 screen again, and a flow that stays within tap, type, and scroll replays with
-zero model calls. Declare `app.bundleId` and call `app.open()` first, so steps start on
+zero model calls. Declare `app.bundleId`, so every test launches the app fresh and steps start on
 the same screen, and
 prefer the grammar over the `open_app` tool inside a step: a tool call is a
 replay gap.
@@ -139,7 +139,7 @@ test('shows the version in dark mode', async ({ agent, context, screen }) => {
   await context.setAppearance('dark');
   await agent.act('go to General, then About');
   await expect(screen.getByRole('button', /^iOS Version/)).toBeVisible();
-  await expect(context.locator('role=navigation-bar id=About')).toBeVisible();
+  await expect(screen.locator('role=navigation-bar id=About')).toBeVisible();
 });
 ```
 
@@ -148,9 +148,10 @@ Methods: `setNetwork`, `setAirplaneMode`, `setPermission`, `setLocation`,
 `enrollBiometrics`, `installApp`, `uninstallApp`, `isAppInstalled`,
 `openApp`, `openLink`, `closeApp`, `clearKeychain`, `foregroundApp`, `home`,
 `back`, `pressRemote`, `pressButton`, `shake`, `lock`, `unlock`, `alert`,
-`dismissKeyboard`, `isKeyboardShown`, `clipboard`, `setClipboard`,
-`keyboard.type` and `keyboard.press` for the focused field, and the
-`locator` accessor.
+`clipboard`, and `setClipboard`. The keyboard and agent-device selectors
+are on `screen`: `screen.keyboard.type()` and `screen.keyboard.press()` for
+the focused field, `screen.keyboard.dismiss()`, `screen.keyboard.isShown()`,
+and `screen.locator(selector)`.
 
 `context.unstable_raw` is the raw driver session, for what the methods do not
 cover. Its `client` calls are not steps: the report and trace leave them out,

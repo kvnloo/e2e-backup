@@ -19,8 +19,11 @@ afterEach(async () => {
 const call = (extra: Partial<EngineCall> = {}): EngineCall => ({ signal, timeoutMs: 10_000, origin: 'test', ...extra });
 
 /** A step builder that records nothing and runs each call on the test's own budget. */
-const steps: EngineStepFactory = <Args extends unknown[], Result>(_options: EngineStepOptions<Args>, run: (step: EngineCall, ...args: Args) => Promise<Result>) =>
-  (...args: Args): Promise<Result> => run(call(), ...args);
+const steps: EngineStepFactory = <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (step: EngineCall, ...args: Args) => Promise<Result>) =>
+  async (...args: Args): Promise<Result> => {
+    options.check?.(...args);
+    return await run(call(), ...args);
+  };
 
 /** A desktop engine on the scripted driver, its one worker started for the sign-in form. */
 async function started(fake: FakeDriver = fakeDriver({ snapshot: [snapshotAnswer('macos/sign-in-form')] }), options: Parameters<typeof resolveOptions>[0] = {}) {
@@ -191,7 +194,7 @@ describe('desktop(): worker and handles', () => {
   it('opens a handle whose own keys are contract members only', async () => {
     const { worker } = await started(undefined, { physicalInput: true });
     const handle = await worker.open({ signal });
-    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'perform', 'performAt', 'pointerActions', 'restart', 'screens']);
+    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'autoLaunch', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'perform', 'performAt', 'pointerActions', 'restart', 'screens']);
     await handle.dispose({ signal });
   });
 
@@ -253,11 +256,13 @@ describe('desktop(): worker and handles', () => {
     expect(context).not.toHaveProperty('platform');
     // Deprecated on arrival: screens replace them on `context`, so only the alias keeps them.
     for (const deprecated of ['windows', 'window', 'waitForWindow']) expect(context).not.toHaveProperty(deprecated);
+    // The keyboard is `screen.keyboard`: only the alias keeps its own.
+    expect(context).not.toHaveProperty('keyboard');
     expect(extension?.aliases?.desktop.windows).toBeTypeOf('function');
     expect({ ...extension?.metadata }).toEqual({ driverVersion: expect.any(String) });
     expect(extension?.aliases?.desktop.platform).toBe('macos');
     expect(extension?.aliases?.desktop.closeApp).toBe(context?.closeApp);
-    await context?.keyboard.press('Enter');
+    await extension?.aliases?.desktop.keyboard.press('Enter');
     expect(fake.of('press').at(-1)?.args[0]).toMatchObject({ combo: 'return' });
     await handle.dispose({ signal });
     await expect(extension?.aliases?.desktop.windows()).rejects.toMatchObject({ code: 'INVALID_STATE' });

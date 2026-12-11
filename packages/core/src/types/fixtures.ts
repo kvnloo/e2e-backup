@@ -249,7 +249,17 @@ interface DefaultSurface {
   readonly screen: {};
   readonly windowed: false;
   readonly app: App;
+  readonly restartOptions: (options: never) => void;
 }
+
+/**
+ * `context.restart` as an engine types it: with the options its
+ * `EngineExtension.restart` takes, or none. Carried as a parameter, so a
+ * handle with options is still an engine with none.
+ */
+type EngineRestartOf<Engine, Options = SurfaceOf<Engine>['restartOptions'] extends (options: infer Each) => void ? Each : never> = [Options] extends [never]
+  ? { restart(): Promise<void> }
+  : { restart(options?: Options): Promise<void> };
 
 /** Whether an engine's handle holds more than one screen, from its handle's type: an engine that leaves it unset holds one. */
 type WindowedOf<Engine, Windowed = SurfaceOf<Engine>['windowed']> = EngineWindowing extends Windowed ? false : [Windowed] extends [false] ? false : true;
@@ -271,7 +281,7 @@ export type EngineAppOf<Engine> = SurfaceOf<Engine>['app'];
  */
 type EngineScreensOf<Engine, S = EngineScreenOf<Engine>> = WindowedOf<Engine> extends true
   ? S extends WindowScreen
-    ? Pick<WindowContext<S>, 'screen' | 'screens' | 'waitForScreen'> & ('opens' extends SurfaceOf<Engine>['windowed'] ? { newScreen(): Promise<S> } : {})
+    ? Pick<WindowContext<S>, 'screen' | 'screens' | 'waitForScreen'> & ('opens' extends SurfaceOf<Engine>['windowed'] ? { newScreen(url?: string): Promise<S> } : {})
     : never
   : { readonly screen: S };
 
@@ -280,11 +290,14 @@ type EngineScreensOf<Engine, S = EngineScreenOf<Engine>> = WindowedOf<Engine> ex
  * (`EngineExtension.context`), `metadata`, `platform` as the target's
  * label, so a union of targets narrows on it, its `app`, and its screens.
  */
-export type EngineContextOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = {
+export type EngineContextOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = EngineContextBaseOf<Engine, Platform> & { readonly app: EngineAppOf<Engine> };
+
+/** `EngineContextOf` without the deprecated `app`: what a context `launch()` opens reads off its engine. */
+export type EngineContextBaseOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = {
   readonly platform: Platform;
   readonly metadata: ExtensionMember<Engine, 'metadata', Readonly<Record<string, unknown>>>;
-  readonly app: EngineAppOf<Engine>;
-} & EngineScreensOf<Engine> & ExtensionMember<Engine, 'context', {}>;
+  readonly baseUrl: EngineAppOf<Engine>['baseUrl'];
+} & EngineScreensOf<Engine> & EngineRestartOf<Engine> & ExtensionMember<Engine, 'context', {}>;
 
 /**
  * The top-level fixtures kept so tests written before an engine's members

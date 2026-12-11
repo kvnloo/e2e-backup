@@ -38,8 +38,8 @@ export const unnamedSetupCount = (): number => unnamedSetups;
  */
 export const todosTest = test.extend<{ todosPage: void; unnamed: string }>({
   todosPage: [
-    async ({ app }, use) => {
-      await app.open('/todos');
+    async ({ screen }, use) => {
+      await screen.navigate('/todos');
       await use();
     },
     { auto: true },

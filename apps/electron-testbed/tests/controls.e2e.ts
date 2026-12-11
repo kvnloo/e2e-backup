@@ -10,8 +10,7 @@ function failure(promise: Promise<unknown>): Promise<unknown> {
 }
 
 test.describe('controls page', () => {
-  test.beforeEach(async ({ app, context, screen }) => {
-    await app.open();
+  test.beforeEach(async ({ context, screen }) => {
     await context.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
     await expect(screen.getByRole('heading', 'Controls')).toBeVisible();
   });
@@ -144,7 +143,7 @@ test.describe('controls page', () => {
     await expect(screen.getByTestId('tip')).toHaveText('Tip shown');
   });
 
-  test('saves a download in the attempt\'s own directory, never the user\'s', async ({ app, screen, context }) => {
+  test('saves a download in the attempt\'s own directory, never the user\'s', async ({ screen, context }) => {
     const downloads = await context.evaluate(({ app: main }) => main.getPath('downloads'));
     const userData = await context.evaluate(({ app: main }) => main.getPath('userData'));
     expect(realpathSync(path.dirname(downloads))).toBe(realpathSync(userData));
@@ -158,7 +157,7 @@ test.describe('controls page', () => {
     await context.waitForDownload(() => screen.getByRole('link', 'Download shouting note').tap());
     expect(readdirSync(downloads)).toContain('NOTE (2).txt');
     // A relaunch in the same attempt keeps what the last launch saved, and numbers past it.
-    await app.restart();
+    await context.restart();
     await context.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
     await screen.getByRole('link', 'Download note').tap();
     await expect.poll(() => readdirSync(downloads)).toContain('note (3).txt');
@@ -197,14 +196,14 @@ test.describe('controls page', () => {
     expect(refused).toMatchObject({ cause: { message: expect.stringMatching(/opened no file chooser/) } });
   });
 
-  test('withholds a window that left the app for a local file from screenshots and observations', async ({ app, screen, context }) => {
+  test('withholds a window that left the app for a local file from screenshots and observations', async ({ screen, context }) => {
     const outside = path.join(tmpdir(), `e2e-electron-outside-${process.pid}.txt`);
     writeFileSync(outside, 'outside the app');
     try {
       await context.evaluate(({ BrowserWindow }, file) => BrowserWindow.getAllWindows()[0]?.loadFile(file), outside);
       // A test's own locator still reads what its app shows.
       await expect(screen.getByText('outside the app')).toBeVisible();
-      const refused = await failure(app.screenshot('outside'));
+      const refused = await failure(screen.screenshot('outside'));
       expect(refused).toMatchObject({ code: 'POLICY_DENIED' });
       expect(String(refused)).toMatch(/left the app's directory/);
     } finally {
@@ -272,19 +271,18 @@ test.describe('controls page', () => {
     await expect(screen.getByRole('heading', 'Controls')).toBeVisible({ timeout: 5000 });
   });
 
-  test('restarts promptly through a beforeunload guard, and the app runs its quit handlers', async ({ app, screen, context }) => {
+  test('restarts promptly through a beforeunload guard, and the app runs its quit handlers', async ({ screen, context }) => {
     const userData = await context.evaluate(({ app: main }) => main.getPath('userData'));
     await screen.getByRole('button', 'Guard unload').tap();
     const started = Date.now();
-    await app.restart();
+    await context.restart();
     expect(Date.now() - started).toBeLessThan(4000);
     expect(existsSync(path.join(userData, 'quit-handled'))).toBe(true);
   });
 });
 
 test.describe('a shown window that closes', () => {
-  test('reads the window shown before it at once, though its close event comes later', async ({ app, screen, context, electron }) => {
-    await app.open();
+  test('reads the window shown before it at once, though its close event comes later', async ({ screen, context, electron }) => {
     await electron.waitForWindow(() => screen.getByRole('button', 'Open settings').tap());
     // The deprecated `electron.locator` reads the active window, which is what falls back; `screen` stays on the first window throughout.
     await expect(electron.locator('#dark')).toBeVisible();
@@ -296,8 +294,7 @@ test.describe('a shown window that closes', () => {
 });
 
 test.describe('an app that quits on its own', () => {
-  test('says so, rather than that it was never opened', async ({ app, screen, context, electron }) => {
-    await app.open();
+  test('says so, rather than that it was never opened', async ({ screen, context, electron }) => {
     await context.evaluate(({ app: main }) => setTimeout(() => main.quit(), 50));
     await expect.poll(() => electron.windows().length).toBe(0);
     expect(await failure(screen.getByRole('button', 'Sign in').tap({ timeout: 1000 }))).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('quit on its own') });
@@ -305,7 +302,10 @@ test.describe('an app that quits on its own', () => {
 });
 
 test.describe('the app not running', () => {
-  test('a locator says the app is not open rather than waiting out its timeout', async ({ screen }) => {
+  test('a locator says the app is not open rather than waiting out its timeout', async ({ screen, context }) => {
+    // The first call that reads the app launches it; once the app has quit, it is not open.
+    await context.evaluate(({ app: main }) => setTimeout(() => main.quit(), 50));
+    await expect.poll(async () => (await context.screens()).length).toBe(0);
     const started = Date.now();
     expect(await failure(screen.getByRole('button', 'Sign in').tap({ timeout: 5000 }))).toMatchObject({ code: 'APP_NOT_OPEN' });
     expect(Date.now() - started).toBeLessThan(2000);

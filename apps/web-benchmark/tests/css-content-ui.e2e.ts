@@ -17,8 +17,8 @@ async function pseudoText(context: WebContext, selector: string): Promise<string
 }
 
 test.describe('css content ui', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/css-content-ui');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/css-content-ui');
   });
 
   test('the tile labelled Ship it advances and confirming ships', async ({ screen, context }) => {

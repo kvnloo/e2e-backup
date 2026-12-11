@@ -85,8 +85,8 @@ function write(platform: Platform, name: string, snap: Snapshot): void {
 
 for (const platform of ['ios', 'android'] as const) {
   test.describe(platform, () => {
-    test('home list', { platforms: [platform] }, async ({ app }) => {
-      await app.open();
+    test('home list', { platforms: [platform] }, async ({ context }) => {
+      await context.restart();
       write(platform, 'home', await settledSnapshot(platform));
     });
     for (const scenario of scenarios()) {

@@ -43,6 +43,49 @@ describe('lifecycle', () => {
     expect(h.sessions).toEqual([`e2e-${OWNER}-run_1-${IOS_TARGET}-0`, 'e2e-second']);
   });
 
+  it('auto-launches the pinned app once per handle, and never after the handle launched or closed it', async () => {
+    const h = harness();
+    await h.start();
+    const first = await h.open();
+    await first.autoLaunch!(operation());
+    await first.autoLaunch!(operation());
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(1);
+    expect(h.fake.lastArgs('apps.open')).toEqual({ app: 'Settings', platform: 'ios', relaunch: true });
+    await first.dispose(cleanup());
+
+    // A handle that launched the app itself, or closed it, is left as it is.
+    const second = await h.open();
+    await second.restart!(operation());
+    await second.autoLaunch!(operation());
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
+    await second.dispose(cleanup());
+    const third = await h.open();
+    await h.surface.closeApp(operation().signal);
+    await third.autoLaunch!(operation());
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
+    await third.dispose(cleanup());
+    // Nor after it removed the app: what shows next is the home screen.
+    h.fake.respond('apps.uninstall', (args) => ({ app: (args as { app: string }).app, wasInstalled: true }));
+    const fourth = await h.open();
+    await h.surface.uninstallApp(undefined, operation().signal);
+    await fourth.autoLaunch!(operation());
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(2);
+    await fourth.dispose(cleanup());
+    // Removing another app leaves the pinned one to launch.
+    const fifth = await h.open();
+    await h.surface.uninstallApp('dev.other', operation().signal);
+    await fifth.autoLaunch!(operation());
+    expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(3);
+    await fifth.dispose(cleanup());
+
+    // Nothing pinned, nothing to launch.
+    const unpinned = harness({}, false);
+    await unpinned.start();
+    const handle = await unpinned.open();
+    await handle.autoLaunch!(operation());
+    expect(unpinned.fake.methods()).not.toContain('apps.open');
+  });
+
   it('never lets a stale handle disposed again close the handle that replaced it on the worker\'s device', async () => {
     const h = harness();
     const first = await openHandle(h);

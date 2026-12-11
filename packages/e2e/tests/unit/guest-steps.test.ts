@@ -217,7 +217,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
     const launching = guests.offer.host();
     const errors = await guests.abandonRunning();
     expect(errors.map((error) => [error.code, error.message])).toEqual([
-      ['STEP_NOT_AWAITED', expect.stringContaining('host.newSession()')],
+      ['STEP_NOT_AWAITED', expect.stringContaining('context.create()')],
       ['STEP_NOT_AWAITED', expect.stringContaining('launch()')],
     ]);
     expect([opening.signal.aborted, launching.signal.aborted]).toEqual([true, true]);
@@ -279,7 +279,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
     guests.offer.host().take({ close: stuck, release: () => undefined });
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
       ['CLEANUP_TIMEOUT', 'the context "guest" the test made with context.create() did not close'],
-      ['CLEANUP_TIMEOUT', 'the session the test opened with host.newSession() did not close'],
+      ['CLEANUP_TIMEOUT', 'the context the test opened with context.create() did not close'],
       ['CLEANUP_TIMEOUT', 'the host the test opened with launch() did not close'],
     ]);
   });
@@ -392,7 +392,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
       vi.resetModules();
       const copy = { internals: await import('@e2e-dev/core/lib/core/internals'), steps: await import('@e2e-dev/core/lib/run/steps') };
       expect(copy.steps.StepRecorder).not.toBe(StepRecorder);
-      const guest = copy.internals.sessionGuest();
+      const guest = copy.internals.sessionGuest('launch()');
       const theirs = new copy.steps.StepRecorder('other-copy', { mirror: guest.mirror });
       expect(guest.attach(session().session)).toBe(true);
       await theirs.run('app', 'app.open', '/from-the-other-copy', async () => undefined);

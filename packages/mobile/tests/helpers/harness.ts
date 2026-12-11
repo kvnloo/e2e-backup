@@ -206,12 +206,16 @@ export function harness(options: HarnessOptions = {}, pinned = true): Harness {
 
 /** The step factory core hands `extend`: each step runs under one call of its own, with the signal and budget given. */
 export function stepFactory(signal = new AbortController().signal, timeoutMs = 30_000): EngineStepFactory {
-  return (_options, run) => (...args) => run({ signal, timeoutMs, origin: 'test' }, ...args);
+  // The step's check runs first, as the harness runs it before a launching step launches the app.
+  return (options, run) => async (...args) => {
+    options.check?.(...args);
+    return await run({ signal, timeoutMs, origin: 'test' }, ...args);
+  };
 }
 
-/** What a handle adds to `context`, flat, as a test reads it: the device's members. */
+/** The deprecated `device` alias a handle adds, as a test reads it: the context's members with the screen's keyboard and locator. */
 export function deviceOn(handle: MobileHandle, step: EngineStepFactory = stepFactory(), screen: Screen = UNREAD_SCREEN): Device {
-  return handle.extend!(step, screen).context!;
+  return handle.extend!(step, screen).aliases!.device;
 }
 
 /** The screen `extend` gets in a test that builds no locator: never read, so no core screen is needed. */
@@ -241,7 +245,10 @@ export function recordedDevices(): RecordedDevices {
     deviceFor: (h, callFor = () => testCall(undefined, 5_000)) =>
       deviceOf(h, (options, run) => {
         steps.set(options.name, options as unknown as EngineStepOptions<never[]>);
-        return (...args) => run(callFor(), ...args);
+        return async (...args) => {
+          options.check?.(...args);
+          return await run(callFor(), ...args);
+        };
       }),
   };
 }

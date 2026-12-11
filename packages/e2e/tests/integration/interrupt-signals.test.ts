@@ -111,7 +111,8 @@ import { test } from 'e2e';
 
 ${LOG_HELPER}
 
-test('sleeps until interrupted', async () => {
+test('sleeps until interrupted', async ({ app }) => {
+  void app;
   log('test.start');
   await new Promise((resolve) => setTimeout(resolve, 600_000));
 });
@@ -132,7 +133,8 @@ test.afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 600_000));
 });
 
-test('sleeps until interrupted', async () => {
+test('sleeps until interrupted', async ({ app }) => {
+  void app;
   log('test.start');
   await new Promise((resolve) => setTimeout(resolve, 600_000));
 });
@@ -314,7 +316,8 @@ test.afterEach(async () => {
   log('afterEach.end');
 });
 
-test('sleeps until interrupted', async () => {
+test('sleeps until interrupted', async ({ app }) => {
+  void app;
   log('test.start');
   await new Promise((resolve) => setTimeout(resolve, 600_000));
 });
@@ -465,7 +468,7 @@ setInterval(() => {
         'tests/a.e2e.ts': `import { appendFileSync } from 'node:fs';
 import { test } from 'e2e';
 ${LOG_HELPER}
-test('fails before replacement', () => { log('test.start'); throw new Error('replace worker'); });`,
+test('fails before replacement', ({ app }) => { void app; log('test.start'); throw new Error('replace worker'); });`,
         'tests/b.e2e.ts': "import { test } from 'e2e'; test('queued', () => {});",
       },
       until: 'dispose.reusable',

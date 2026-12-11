@@ -169,8 +169,8 @@ Full reference: docs/agent-steps.mdx, docs/reference/agent.mdx.
   budgets within the test timeout. Verify the complete path together.
 
 ```ts
-test('places an order with a saved card', async ({ app, agent, screen }) => {
-  await app.open('/checkout');
+test('places an order with a saved card', async ({ agent, screen }) => {
+  await screen.navigate('/checkout');
 
   // The saved card can load after the Payment heading appears.
   await agent.act('Fill the Shipping address with {address}, then choose Continue to payment.', {

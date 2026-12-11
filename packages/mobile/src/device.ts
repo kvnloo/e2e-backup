@@ -6,7 +6,7 @@
  */
 
 import type { AgentDeviceClient as DeviceSessionClient } from 'agent-device';
-import { customLocator, parseKey, TestError, type EngineCall, type EngineStepFactory, type Locator, type RevocableHandle, type Screen, type ViewportSize } from '@e2e-dev/core/engine';
+import { customLocator, parseKey, TestError, type EngineCall, type EngineStepFactory, type Locator, type RevocableHandle, type ScreenScope, type ViewportSize } from '@e2e-dev/core/engine';
 import { appLabel, linkLabel, linkTarget } from './links.ts';
 import { pressRemote, requireRemoteKey, type RemoteKey } from './remote.ts';
 import { pressButton, requireHardwareButton, type HardwareButton } from './buttons.ts';
@@ -25,6 +25,9 @@ import type { AgentDeviceSurface, FoldPose, InstallAppOptions, InstalledApp, Ope
  */
 const IOS_OFFLINE =
   "on iOS agent-device can only repaint a simulator's status bar, since the simulator shares the Mac's network, and cannot switch an iPhone's radios, so the app would stay online";
+
+/** The `Device` members `screen` holds on `context`: its selector queries and its keyboard. */
+export type DeviceScreenMember = 'locator' | 'keyboard' | 'dismissKeyboard' | 'isKeyboardShown';
 
 /** Orientations `setOrientation` accepts. */
 export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
@@ -68,6 +71,7 @@ export interface Device {
    * A locator from an agent-device selector (`'id=SW_VERSION_SPECIFIER'`,
    * `'role=text label="26.2"'`), for nodes the closed `screen` query
    * vocabulary cannot name. Same polling and strictness as any locator.
+   * @deprecated Use `screen.locator()`.
    */
   locator(selector: string): Locator;
   /**
@@ -293,25 +297,12 @@ export interface Device {
    * to be above it), or a keyboard that outlives both drags, fails with
    * `UNSUPPORTED_CAPABILITY`; the message names the alternatives (the app's
    * own Done or close control, or pressing Enter on the field).
+   * @deprecated Use `screen.keyboard.dismiss()`.
    */
   dismissKeyboard(): Promise<void>;
   /**
-   * Whether the soft keyboard is on screen, from a capture (taken again,
-   * within the action timeout, while the keyboard is still moving): what
-   * agent-device reported for it (a visibility probe, a measured or derived
-   * keyboard frame, or proof that there is none), else the keyboard or a key
-   * drawn on screen in the accessibility tree (the suggestion strip alone,
-   * as with a hardware keyboard, is not one). Only agent-device's proof
-   * answers `false`. Fails when the capture cannot answer: `ENGINE_FAILURE`
-   * while the keyboard is moving or the tree is still incomplete,
-   * `UNSUPPORTED_CAPABILITY` when agent-device did not prove the keyboard
-   * absent and the tree lists none. It reads the screen as it is now, so
-   * right after an action that opens or closes the keyboard, poll it with
-   * `expect.poll`. A poll reads again after any error: an `ENGINE_FAILURE`
-   * clears once the keyboard settles, while an `UNSUPPORTED_CAPABILITY`
-   * that lasts (a provider that cannot read the keyboard at all) makes the
-   * poll wait out its whole timeout before it fails.
-   * Changes nothing on the device.
+   * Whether the soft keyboard is on screen.
+   * @deprecated Use `screen.keyboard.isShown()`.
    */
   isKeyboardShown(): Promise<boolean>;
   /**
@@ -319,6 +310,7 @@ export interface Device {
    * on the soft keyboard once a field has it. Prefer `fill` and `press` on
    * the field's locator when the tree lists it; these are for a field it
    * leaves out, or for input after the app moved focus on its own.
+   * @deprecated Use `screen.keyboard`.
    */
   readonly keyboard: {
     /** Types plain text into the focused field through the device's text input, never a `Secret`. */
@@ -404,12 +396,21 @@ export function deviceMetadata(held: RevocableHandle<AgentDeviceSurface>): Mobil
  * Each call reads the handle's surface, so a `device` kept past its handle's
  * dispose fails with `INVALID_STATE` rather than driving the next handle.
  */
-export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: EngineStepFactory, screen: Screen): Device {
+export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: EngineStepFactory, screen: ScreenScope): Device {
   const resource = <Args extends unknown[], Result>(
     name: string,
     run: (call: EngineCall, ...args: Args) => Promise<Result>,
     label?: (...args: Args) => string,
-  ): ((...args: Args) => Promise<Result>) => step<Args, Result>({ name: `context.${name}`, ...(label === undefined ? {} : { label }) }, run);
+    launches = false,
+    check?: (...args: Args) => void,
+  ): ((...args: Args) => Promise<Result>) =>
+    step<Args, Result>({ name: `context.${name}`, ...(label === undefined ? {} : { label }), ...(launches ? { launches } : {}), ...(check === undefined ? {} : { check }) }, run);
+  /**
+   * A step on the app's screen, such as a key: it launches the pinned app first when the test has not, where a device
+   * setting does not. `check` refuses its arguments before that launch.
+   */
+  const onApp = <Args extends unknown[], Result>(name: string, run: (call: EngineCall, ...args: Args) => Promise<Result>, label?: (...args: Args) => string, check?: (...args: Args) => void) =>
+    resource(name, run, label, true, check);
   const setting = (call: EngineCall, label: string, update: (client: DeviceSessionClient) => Promise<unknown>): Promise<unknown> =>
     held.value.command(label, update, call.signal);
   return {
@@ -522,22 +523,24 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     alert: resource('alert', async (call, action: 'accept' | 'dismiss') => {
       await held.value.screenCommand('context.alert', (client) => client.command.alert({ ...held.value.selection(), action }), call.signal);
     }, (action) => action),
-    dismissKeyboard: resource('dismissKeyboard', (call) => held.value.dismissKeyboard(call.signal, held.value.inputBudget('context.dismissKeyboard', call))),
-    isKeyboardShown: resource('isKeyboardShown', (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('context.isKeyboardShown', call))),
+    dismissKeyboard: onApp('dismissKeyboard', (call) => held.value.dismissKeyboard(call.signal, held.value.inputBudget('context.dismissKeyboard', call))),
+    isKeyboardShown: onApp('isKeyboardShown', (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('context.isKeyboardShown', call))),
     keyboard: {
-      type: resource('keyboard.type', async (call, text: string) => {
-        if (typeof text !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.keyboard.type(text): text must be a string; fill a Secret into its field with locator.fill');
+      type: onApp('keyboard.type', async (call, text: string) => {
         await held.value.typeText(text, { replace: false }, call, held.value.inputBudget('context.keyboard.type', call));
-      }, (text) => (typeof text === 'string' ? `${text.length} chars` : typeof text)),
-      press: resource('keyboard.press', async (call, key: string) => {
+      }, (text) => (typeof text === 'string' ? `${text.length} chars` : typeof text), (text) => {
+        if (typeof text !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.keyboard.type(text): text must be a string; fill a Secret into its field with locator.fill');
+      }),
+      press: onApp('keyboard.press', async (call, key: string) => {
+        await held.value.pressFocusedKey(key, call, held.value.inputBudget('context.keyboard.press', call));
+      }, pressLabel, (key) => {
         if (typeof key !== 'string' || parseKey(key) === undefined) {
           throw new TestError(
             'INVALID_ARGUMENT',
             `context.keyboard.press(${typeof key === 'string' ? `a string of ${key.length} chars` : typeof key}): not a key; press Enter, Space, Backspace, or one character`,
           );
         }
-        await held.value.pressFocusedKey(key, call, held.value.inputBudget('context.keyboard.press', call));
-      }, pressLabel),
+      }),
     },
     clipboard: resource('clipboard', async (call) => {
       const result = await held.value.command('context.clipboard', (client) => client.command.clipboard({ ...held.value.selection(), action: 'read' }), call.signal);

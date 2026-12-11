@@ -110,11 +110,13 @@ export class ElectronSurface {
   private scratchDir: string | undefined;
   /** Downloads copied into the scratch directory, which names each copy. */
   private downloads = 0;
-  /** What `context.launch()` added to this handle's launches. */
+  /** What `context.restart(options)` added to this handle's launches. */
   private launchExtra: LaunchExtra = NO_EXTRA;
   private recorder: Recorder | undefined;
   /** Recordings started on this handle, for their file names. */
   private recordings = 0;
+  /** Whether a launch of this handle's app went through, which leaves `autoLaunch` nothing to do. */
+  private launched = false;
   /** The versions the last launch reported, for `info`. */
   private versions: Readonly<Record<string, string>> | undefined;
   private disposed: Promise<void> | undefined;
@@ -198,7 +200,7 @@ export class ElectronSurface {
 
   // --- the app ---
 
-  /** `app.open()` and `app.restart()`: quits the app if it runs and launches it again on the handle's app data. */
+  /** `app.open()` and `context.restart()`: quits the app if it runs and launches it again on the handle's app data. */
   async restart(operation: EngineCall): Promise<void> {
     this.failOnDialog();
     // Started now: the quit, and a launch or quit ahead in the queue, spend the operation's time too.
@@ -207,6 +209,19 @@ export class ElectronSurface {
       // A call cancelled, or out of time, while it waited for its turn does nothing to the app.
       budget.check();
       await this.app.quit(operation, RESTART_CLOSE_MS);
+      await this.launch(operation, budget);
+    });
+  }
+
+  /** Launches the app before the first screen operation of a handle that has not launched it yet. */
+  async autoLaunch(operation: EngineCall): Promise<void> {
+    if (this.launched) return;
+    this.failOnDialog();
+    const budget = new Budget(operation, 'launching the app');
+    return await this.app.serialized(async () => {
+      // A launch ahead in the queue may have been the first.
+      if (this.launched) return;
+      budget.check();
       await this.launch(operation, budget);
     });
   }
@@ -234,14 +249,14 @@ export class ElectronSurface {
     return this.userDataDir;
   }
 
-  /** `context.launch()`: a fresh launch as `app.open()` does, with `extra` added to this and every later launch of the handle. */
-  async launchWith(extra: LaunchExtra, operation: EngineCall): Promise<void> {
+  /** `context.restart(options)`: a fresh launch as `app.open()` does, with `extra` added to this and every later launch of the handle. */
+  async launchWith(extra: LaunchExtra | undefined, operation: EngineCall): Promise<void> {
     this.failOnDialog();
-    const budget = new Budget(operation, 'context.launch');
+    const budget = new Budget(operation, 'context.restart');
     return await this.app.serialized(async () => {
       budget.check();
-      // Set in turn with the launches: one already under way starts with what it was asked for.
-      this.launchExtra = extra;
+      // Set in turn with the launches: one already under way starts with what it was asked for. None keeps what was added before.
+      if (extra !== undefined) this.launchExtra = extra;
       await this.app.quit(operation, RESTART_CLOSE_MS);
       await this.launch(operation, budget);
     });
@@ -260,6 +275,7 @@ export class ElectronSurface {
     this.checkOpen();
     const { executable, projectRoot, app, env } = this.setup;
     await this.app.launch({ executable, projectRoot, app, env, userDataDir: this.userDataDir, events: this.events, extra: this.launchExtra }, operation, budget);
+    this.launched = true;
     await this.recorder?.snap();
   }
 
@@ -465,8 +481,8 @@ export class ElectronSurface {
   }
 
   /**
-   * `context.keyboard.press(key, { native: true })`: the key goes through
-   * the operating system to the active window's OS window, as a keyboard's
+   * `screen.keyboard.press(key, { native: true })`: the key goes through
+   * the operating system to the screen's OS window, as a keyboard's
    * would, so the app's menu takes its accelerators and `before-input-event`
    * sees it. macOS only; the window must be shown and be the app's key window.
    */
@@ -510,11 +526,11 @@ export class ElectronSurface {
     await this.traceScreen(operation.screenId);
   }
 
-  // --- the fixture's keyboard and mouse ---
+  // --- the keyboard and mouse of screens ---
 
   /**
-   * `context.keyboard.*` and `context.mouse.*`: input to the window the
-   * operation goes to, the shown one for the fixture, wherever its focus and pointer are, taking its turn after the gestures
+   * `screen.keyboard.*` and `screen.mouse.*`: input to the window the
+   * operation goes to, the shown one for the deprecated alias, wherever its focus and pointer are, taking its turn after the gestures
    * before it as every action does.
    */
   async input(label: string, send: (window: AppWindow, budget: Budget) => Promise<void>, operation: EngineCall): Promise<void> {

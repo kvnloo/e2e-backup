@@ -16,7 +16,7 @@ describe('manifest', () => {
     await h.start();
     const handle = await h.open();
     expect(Object.keys(handle).toSorted()).toEqual([
-      'actions', 'artifacts', 'back', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'measureViewportIntersection',
+      'actions', 'artifacts', 'autoLaunch', 'back', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'measureViewportIntersection',
       'navigate', 'observe', 'perform', 'performAt', 'pointerActions', 'reset', 'restart',
     ]);
     expect(Object.keys(handle.keyboard!).toSorted()).toEqual(['dismiss', 'press', 'type']);

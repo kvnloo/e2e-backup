@@ -526,14 +526,14 @@ describe('SessionHost', { timeout: 60_000 }, () => {
   it('opens a session on an engine instance a launch() host in the process drives, each on a worker scope of its own', async () => {
     const fake = createFakeEngine();
     const { launch } = await import('@e2e-dev/core');
-    const owner = await launch(fake.engine, { app: FAKE_APP, cwd: dir, env: {}, handleSignals: false });
+    const owner = await launch(fake.engine, { app: FAKE_APP, cwd: dir });
     const shared = host(() => fake);
     try {
       expect(await shared.open({})).toContain('\n\nScreen: revision ');
       expect(fake.stats()).toMatchObject({ starts: 2 });
       await shared.close('done');
     } finally {
-      await owner.close();
+      await owner.dispose();
     }
     expect(fake.stats()).toMatchObject({ starts: 2, disposes: 2 });
   });
@@ -652,7 +652,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const coded = host(() => fake);
     const opened = await coded.open({});
     const line = /^ {2}context: a test body's context: (.*); what the engine adds: (.*)\.$/m.exec(opened);
-    expect(line?.[1]).toBe('platform, metadata, app, screen, screens(), waitForScreen(), newScreen()');
+    expect(line?.[1]).toBe('platform, metadata, baseUrl, screen, storage, restart(), screens(), waitForScreen(), newScreen()');
     expect(line?.[2]?.split(', ').toSorted()).toEqual(['default', 'gadget', 'my-api']);
     const id = sessionId(opened);
     const ran = await coded.call(id, 'run_code', { code: "return [typeof newScreen, typeof gadget, device.name, context.default, context['my-api'], context.platform].join(' ');" }, { signal: new AbortController().signal });

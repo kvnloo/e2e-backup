@@ -55,7 +55,7 @@ test('home', async ({ app, screen }) => {
 
   it('returns failed assertions and completes engine cleanup without exiting the caller', async () => {
     const fake = createFakeEngine({ platform: 'test' });
-    const fixture = project({ 'tests/failure.e2e.ts': `import { test, expect } from 'e2e'; test('fails', async () => { expect(1).toBe(2); });` });
+    const fixture = project({ 'tests/failure.e2e.ts': `import { test, expect } from 'e2e'; test('fails', async ({ app }) => { void app; expect(1).toBe(2); });` });
     const outcome = await run({ cwd: fixture.dir, config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }] } });
     expect(outcome.exitCode).toBe(1);
     expect(outcome.status).toBe('failed');
@@ -132,7 +132,7 @@ test('waits', async ({ app, screen }) => {
   it('executes the targets selected by the runtime config', async () => {
     const first = createFakeEngine();
     const second = createFakeEngine();
-    const fixture = project({ 'tests/target.e2e.ts': `import { test } from 'e2e'; test('target', async () => {});` });
+    const fixture = project({ 'tests/target.e2e.ts': `import { test } from 'e2e'; test('target', async ({ app }) => void app);` });
     const outcome = await run({
       cwd: fixture.dir,
       config: { targets: [first, second].map((fake, index) => ({ name: `target-${index}`, engine: fake.engine, app: FAKE_APP })) },

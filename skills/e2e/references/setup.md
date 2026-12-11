@@ -223,7 +223,7 @@ app: {
   itself, not a wrapper script.
 - `url: 'http://127.0.0.1:0'` (never `localhost:0`) takes a free port; the
   command receives it as `{port}` in `args`, `env`, and `readyUrl`. Tests
-  read the URL from `app.baseUrl`.
+  read the URL from `context.baseUrl`.
 
 For an app started elsewhere, point `app.url` at it, literally or via
 `process.env.APP_URL ?? 'http://localhost:3000'`; the runner reads no
@@ -288,7 +288,7 @@ it needs Xcode with a simulator runtime or the Android SDK with an emulator.
 Run `npx e2e doctor` to check. Name a phone in `device` by the name or the id
 `npx agent-device devices` lists: its UDID on iOS, its adb serial on Android.
 Use the id to tell two phones of the same model apart. On an iPhone,
-device settings (permissions, `clearState`, network, location, appearance,
+device settings (permissions, `context.storage.clear()`, network, location, appearance,
 biometrics, keychain) and the clipboard are simulator-only.
 
 ```ts
@@ -311,7 +311,8 @@ export default {
 } satisfies E2EConfig;
 ```
 
-- `app.bundleId` is what `app.open()` launches fresh. `app.appPath` is the
+- `app.bundleId` is the app a test launches fresh before its first screen
+  operation, and `context.restart()` relaunches. `app.appPath` is the
   `.app` or `.apk` under test, but the engine installs nothing: a fixture
   with `auto: true` calls `context.installApp()` once per device,
   keyed by `context.metadata.deviceId`.
@@ -337,8 +338,8 @@ export default {
   and `setAirplaneMode(true)` are Android only.
 - `press` on a device takes `Enter`, `Space`, `Backspace`, or one character;
   `Tab`, other named keys, and modifiers are `UNSUPPORTED_CAPABILITY`. With
-  no locator for the field, `context.keyboard.type(text)` and
-  `context.keyboard.press(key)` go to whatever field holds focus. A tap cannot
+  no locator for the field, `screen.keyboard.type(text)` and
+  `screen.keyboard.press(key)` go to whatever field holds focus. A tap cannot
   focus a disabled text field, so `locator.press` with a character, `Space`,
   or `Enter` on one without focus is `ACTION_FAILED`. `Backspace` is
   `UNSUPPORTED_CAPABILITY` on a control that is not an enabled, editable text

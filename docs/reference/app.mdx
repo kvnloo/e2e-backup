@@ -1,235 +1,76 @@
 ---
 title: app
-description: "API reference for the app fixture, on every platform, which opens, restarts, and resets the app under test and takes screenshots and recordings."
+description: "API reference for the deprecated app fixture, whose members forward to screen and context."
 "og:image": "https://e2e.com/docs/images/og/reference/app.png?v=0b63e99aab"
 "twitter:image": "https://e2e.com/docs/images/og/reference/app.png?v=0b63e99aab"
 ---
 
-The `app` fixture opens, restarts, and resets the app under test, and takes
-screenshots and recordings. It is on every target. A method the engine can't perform fails
-with `UNSUPPORTED_CAPABILITY`.
-
-On an engine with tabs or windows, `open`, `back`, and `screenshot` act on
-the [first screen](/reference/context#which-screen-a-call-goes-to), the one
-`screen` reads, whichever tab or window is active.
+The `app` fixture is deprecated from `e2e` 0.27.0. Each member forwards to
+[`screen`](/reference/screen#screen-lifecycle) or
+[`context`](/reference/context) and behaves as that member does, recorded as
+`app.<member>`. New code uses `screen` and `context`.
 
 ```ts title="tests/billing.e2e.ts"
 import { expect, test } from 'e2e';
 
-test('billing page', async ({ app, screen }) => {
-  await app.open('/settings/billing');
+test('billing page', async ({ screen }) => {
+  await screen.navigate('/settings/billing'); // was app.open('/settings/billing')
   await expect(screen.getByRole('heading', { name: 'Billing' })).toBeVisible();
-  await app.screenshot('billing');
+  await screen.screenshot('billing'); // was app.screenshot('billing')
 });
 ```
+
+The app now launches before the first screen operation, so a test no longer
+needs `app.open()` to start.
 
 ## Reference
 
-| Member | Returns |
+| Member | Use |
 | --- | --- |
-| [`baseUrl`](#baseurl) | `string \| undefined` |
-| [`open`](#open) | `Promise<void>` |
-| [`restart`](#restart) | `Promise<void>` |
-| [`clearState`](#clearstate) | `Promise<void>` |
-| [`back`](#back) | `Promise<void>` |
-| [`screenshot`](#screenshot) | `Promise<string>` |
-| [`startRecording`](#startrecording) | `Promise<void>` |
-| [`stopRecording`](#stoprecording) | `Promise<[RecordedVideo, ...RecordedVideo[]]>` |
-
-`open`, `restart`, and `clearState` are bounded by `timeout`. The others
-are bounded by `actionTimeout`. Both come from the
-[config](/reference/config): `timeout` defaults to 120000 ms and
-`actionTimeout` to 30000 ms. The remaining test timeout caps both. `app`
-methods take no per-call timeout option.
+| [`baseUrl`](#baseurl) | `context.baseUrl` |
+| [`open`](#open) | `screen.navigate(url)` |
+| [`restart`](#restart) | `context.restart()` |
+| [`clearState`](#clearstate) | `context.storage.clear()` |
+| [`back`](#back) | `screen.back()` |
+| [`screenshot`](#screenshot) | `screen.screenshot()` |
+| [`startRecording`](#startrecording) | `screen.startRecording()` |
+| [`stopRecording`](#stoprecording) | `screen.stopRecording()` |
 
 ### `baseUrl`
 
-The resolved base URL of the target's app.
-
-```ts
-const health = await fetch(`${app.baseUrl}/api/health`);
-```
-
-- It has no trailing slash, so `${app.baseUrl}/path` joins with one slash.
-- When `app.url` declares port `0`, `baseUrl` carries the port the run
-  allocated.
-- On a target that declares no `app.url`, it is `undefined`. With `test`
-  from `@e2e-dev/web` it is typed `string`: a `web()` target always declares
-  `app.url`.
+Use [`context.baseUrl`](/reference/context#baseurl).
 
 ### `open`
 
-Opens the app: the declared URL, a path relative to it, or any absolute
-`http(s)` URL.
-
-```ts
-await app.open(); // the target's app.url
-await app.open('/settings/billing'); // a path relative to app.url
-await app.open('https://example.com/login'); // any http(s) URL
-```
-
-On a device target, which has no URL, `open()` launches the pinned app fresh.
-A path opens as a link in the app when the target declares
-[`app.linkBase`](/reference/config#linkbase), and is `APP_URL_REQUIRED`
-without it. An absolute link opens as given on `http:`, `https:`, or the
-link base's own scheme; open any other link with
-[`context.openLink`](/reference/mobile#openlink).
-
-| Throws | When |
-| --- | --- |
-| `APP_URL_REQUIRED` | A path, on a target that declares no `app.url` (or, on a device, no `app.linkBase`). |
-| `POLICY_DENIED` | A URL whose scheme is not `http:` or `https:`. `about:blank` is allowed. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. On a device, a link on any scheme but `http:`, `https:`, and the scheme of `app.linkBase`. |
-| `APP_UNREACHABLE` | The app URL could not be reached. |
-| `ACTION_FAILED` | The operation failed or timed out. |
-| `UNSUPPORTED_CAPABILITY` | No `session.open` on a target with a URL, or no `session.restart` on one without. On a device with no `app.bundleId`, also the target's build not installed yet ([mobile](/reference/mobile#the-app-under-test)). |
+Use [`screen.navigate(url)`](/reference/screen#screen-navigate). `open()`
+with no path opens the target's `app.url`, as `screen.navigate('/')` does,
+and on a device or a desktop app launches the pinned app fresh, as
+[`context.restart()`](/reference/context#restart) does.
 
 ### `restart`
 
-Recreates the execution context and keeps persisted state. Then it reopens
-the app at its base URL when the target declares one.
-
-```ts
-await app.restart();
-```
-
-| Throws | When |
-| --- | --- |
-| `ACTION_FAILED`, `ENGINE_FAILURE` | The operation or the engine failed. |
-| `UNSUPPORTED_CAPABILITY` | No `session.restart`, or on a device with no `app.bundleId`, the build not installed yet. |
+Use [`context.restart()`](/reference/context#restart).
 
 ### `clearState`
 
-Clears persisted client state and recreates the execution context. Then it
-reopens the app at its base URL when the target declares one.
-
-```ts
-test.beforeEach(async ({ app }) => {
-  await app.clearState();
-});
-```
-
-| Throws | When |
-| --- | --- |
-| `ACTION_FAILED`, `ENGINE_FAILURE` | The operation or the engine failed. |
-| `UNSUPPORTED_CAPABILITY` | No `session.reset`, or on a device with no `app.bundleId`, the build not installed yet. |
-
-<Warning>
-`clearState` inside a serial group destroys the shared state the group
-depends on. Use it in `beforeEach` of an ordinary group instead.
-</Warning>
+Use [`context.storage.clear()`](/reference/context#storage).
 
 ### `back`
 
-Navigates back once.
-
-```ts
-await app.back();
-```
-
-| Throws | When |
-| --- | --- |
-| `APP_NOT_OPEN` | `app.open()` has not run, or the engine reported invalid state. |
-| `ACTION_FAILED` | The operation failed or timed out. |
-| `UNSUPPORTED_CAPABILITY` | No `session.back`. |
+Use [`screen.back()`](/reference/screen#screen-back).
 
 ### `screenshot`
 
-Captures a redacted evidence screenshot and returns its path: the viewport,
-the whole page, or a part of either.
-
-```ts
-const shot = await app.screenshot('after-checkout');
-const page = await app.screenshot('receipt', { fullPage: true });
-const header = await app.screenshot({ clip: { x: 0, y: 0, width: 1280, height: 80 } });
-```
-
-| Option | Type | Default |
-| --- | --- | --- |
-| `fullPage` | `boolean` | `false` |
-| `clip` | `{ x, y, width, height }` | - |
-
-- `fullPage` and `clip` are available from `e2e` 0.27.0. `fullPage` also needs
-  `@e2e-dev/web` 0.18.0 or `@e2e-dev/electron` 0.2.0.
-- `fullPage` captures the whole scrollable page. It needs an engine that
-  can capture beyond the viewport: the web and Electron engines can, the
-  mobile and desktop engines can't.
-- `clip` keeps one rectangle in CSS pixels, measured from the viewport's
-  top-left corner, or from the page's with `fullPage`. The part outside the
-  screenshot is left out. A clip of the viewport needs no flag: e2e cuts it
-  from the engine's screenshot at the screenshot's own density, on any engine
-  that observes and writes PNG screenshots.
-
-- The file is an attempt artifact under `screenshots/`. The returned path is
-  absolute. The report records the path relative to the artifact root.
-- The `list` reporter's summary names up to 10 files in a `Screenshots` row,
-  then counts the rest. The row holds
-  [`locator.screenshot`](/reference/screen#screenshot) files too.
-- `label` names the step and joins the file name.
-- A screenshot taken while the page navigates captures the document showing.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | An unknown option, a `clip` that is not a rectangle with a positive size, or a `clip` with nothing inside the viewport or page. |
-| `UNSUPPORTED_CAPABILITY` | The engine takes no screenshots, `fullPage` on an engine that can't capture beyond the viewport, `clip` on an engine without `observe` or whose screenshot is not a PNG, or on Electron a full page more than 16384 image pixels on a side (clip it). |
-| `POLICY_DENIED` | On iOS and Android, a secure field on screen has no bounds to mask. |
-| `ENGINE_FAILURE` | The capture failed. |
-
-<Note>
-The screenshot masks secure fields only, after a `Secret` fill too. A secret
-the app shows anywhere else is in the image. See
-[screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill).
-</Note>
+Use [`screen.screenshot()`](/reference/screen#screen-screenshot). It takes
+the same label and options.
 
 ### `startRecording`
 
-Starts recording the screen, until `stopRecording`.
-
-```ts
-test('the dialog slides in', { video: 'off' }, async ({ app, screen }) => {
-  await app.open();
-  await app.startRecording({ name: 'dialog' });
-  await screen.getByRole('button', 'Open').tap();
-  await expect(screen.getByRole('dialog')).toBeVisible();
-  const [video] = await app.stopRecording();
-});
-```
-
-- One recording at a time. Set `video: 'off'` on the test: a start fails while the test's
-  [video](/reference/config#video) records. That includes `--video`,
-  `retain-on-failure`, and the retries `on-first-retry` records.
-- `name` is the file name stem, `recording` by default.
-- A recording still running when the test ends is stopped and kept.
-- Like the test's video, a recording masks nothing.
-
-| Throws | When |
-| --- | --- |
-| `UNSUPPORTED_CAPABILITY` | The test's video records, or the engine records no video. |
-| `INVALID_ARGUMENT` | Another recording is running. |
+Use [`screen.startRecording()`](/reference/screen#screen-startrecording).
 
 ### `stopRecording`
 
-Stops the recording and returns its videos, in play order.
-
-```ts
-const [video] = await app.stopRecording();
-if ('path' in video) console.log(video.path);
-```
-
-- A video is a file (`path`, absolute) under the attempt's `recordings/`,
-  named `001-<name>.<ext>`, or a `url` when a hosted browser or device
-  keeps the recording.
-- There is one video. The web screencast instead writes one per page it
-  showed: a new one starts when the active tab changes or the page is
-  replaced (`app.restart()`, `app.clearState()`).
-- Each video has `startedAt`, an ISO timestamp of when it started
-  recording. A `url` video is an `http(s)` URL with a `mediaType`:
-  `video/mp4`, or `text/html` for a player page.
-- The step links each video in the trace.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | No recording is running. |
-| `ENGINE_FAILURE` | The engine wrote no video. |
+Use [`screen.stopRecording()`](/reference/screen#screen-stoprecording).
 
 ## Types
 
@@ -245,38 +86,7 @@ export interface App {
   startRecording(options?: RecordingOptions): Promise<void>;
   stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
 }
-
-export interface ScreenshotClip {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export interface AppScreenshotOptions {
-  fullPage?: boolean;
-  clip?: ScreenshotClip;
-}
-
-export interface RecordingOptions {
-  readonly name?: string;
-}
-
-export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
-
-export interface RecordedVideoFile {
-  readonly path: string;
-  readonly startedAt: string;
-}
-
-export interface RecordedVideoLink {
-  readonly url: string;
-  readonly mediaType: string;
-  readonly startedAt: string;
-}
 ```
 
-## Related
-
-Browser-only operations live on the [`browser`](/reference/web) fixture, and
-device operations on [`device`](/reference/mobile).
+`AppScreenshotOptions`, `RecordingOptions`, and `RecordedVideo` are under
+[`screen`'s types](/reference/screen#types).

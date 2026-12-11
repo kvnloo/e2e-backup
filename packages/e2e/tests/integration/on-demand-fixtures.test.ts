@@ -193,9 +193,10 @@ test.describe('drives the device', () => {
           'afterAll:db',
           'teardown:database',
         ]);
-        // A handle per test; the hooks that read `platform` or the database,
-        // and the database's teardown, open none.
-        expect(fake.events).toEqual(['start', 'open:0', 'close:0', 'open:1', 'close:1', 'dispose']);
+        // A handle for the test that reads `context`; the one that reads no
+        // fixture, the hooks that read `platform` or the database, and the
+        // database's teardown open none.
+        expect(fake.events).toEqual(['start', 'open:0', 'close:0', 'dispose']);
       } finally {
         project.cleanup();
       }

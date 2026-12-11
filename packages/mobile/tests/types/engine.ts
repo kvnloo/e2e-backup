@@ -1,7 +1,8 @@
 /** Compile-time assertions for the handle `mobile()` returns: named by this package, accepted wherever an engine handle is. */
 import type { EngineHandle, EngineSessionHandle, ViewportSize as CoreViewportSize } from '@e2e-dev/core/engine';
 import { test as baseTest } from 'e2e';
-import { mobile, test, type Device, type MobileEngine, type MobileFixtures, type ViewportSize } from '../../src/index.ts';
+import type { Locator } from '@e2e-dev/core';
+import { mobile, test, type Device, type MobileContextMembers, type MobileEngine, type MobileFixtures, type ViewportSize } from '../../src/index.ts';
 import type {
   Device as EntryDevice,
   MobileExtension,
@@ -81,15 +82,25 @@ void (fixtures.context.screen satisfies MobileFixtures['screen']);
 // A second context drives another free device of the target's pool.
 void (fixtures.context.create({ name: 'second' }) satisfies Promise<MobileFixtures['context']>);
 test('a mobile context drives its device through its own members', async ({ context, screen, device: deprecated }) => {
-  void (context satisfies Device);
+  void (context satisfies MobileContextMembers);
   void (deprecated satisfies Device);
   void (screen satisfies MobileFixtures['screen']);
+  void (screen.locator('id=ABOUT') satisfies Locator);
+  void (screen.keyboard.isShown() satisfies Promise<boolean>);
+  await screen.keyboard.dismiss();
+  // @ts-expect-error the keyboard and agent-device selectors moved onto screen
+  void context.keyboard;
+  // @ts-expect-error screen.keyboard.isShown() replaces it
+  void context.isKeyboardShown();
+  // @ts-expect-error screen.locator() replaces it
+  void context.locator('id=ABOUT');
+  void deprecated.locator('id=ABOUT');
   await context.setLocale('pl-PL');
   const second = await context.create({ name: 'second' });
-  void (second satisfies Device);
+  void (second satisfies MobileContextMembers);
   void (second.platform satisfies 'ios' | 'android');
   await second.installApp();
-  await second.close();
+  await second.dispose();
 });
 
 // Inferred from a config, `context` stays a test fixture: the device outlives a test, the context does not.

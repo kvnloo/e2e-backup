@@ -5,7 +5,7 @@
  * and carries the next one, so a stale handle must never reach it again.
  */
 
-import type { EngineCall, EngineSessionHandle, RevocableHandle } from '@e2e-dev/core/engine';
+import { customLocator, type EngineCall, type EngineSessionHandle, type RevocableHandle } from '@e2e-dev/core/engine';
 import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
 import { createDevice, deviceMetadata } from './device.ts';
 import type { MobileExtension } from './engine.ts';
@@ -64,6 +64,7 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
     restart: (call) => operate(held, 'restart', call, (surface) => surface.restart(call), true),
     reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
+    autoLaunch: (call) => operate(held, 'launch', call, (surface) => surface.autoLaunch(call), true),
     keyboard: {
       type: ({ text, replace }, call) => operate(held, 'type', call, (surface, budget) => surface.typeText(text, { replace: replace === true }, call, budget)),
       press: ({ key, modifiers }, call) =>
@@ -77,7 +78,19 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     },
     extend: (step, screen) => {
       const device = createDevice(held, step, screen);
-      return { context: device, metadata: deviceMetadata(held), aliases: { device } };
+      const { locator: _locator, keyboard: _keyboard, dismissKeyboard: _dismissKeyboard, isKeyboardShown: _isKeyboardShown, ...context } = device;
+      return {
+        context,
+        metadata: deviceMetadata(held),
+        aliases: { device },
+        screen: (own) => ({
+          locator: (selector: string) => customLocator(own, { kind: 'custom', type: 'selector', value: selector }),
+        }),
+        keyboard: (core, _info, screenStep) => ({
+          ...core,
+          isShown: screenStep({ name: 'screen.keyboard.isShown', launches: true }, (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('screen.keyboard.isShown', call))),
+        }),
+      };
     },
     dispose: (options) => held.dispose(options),
   };

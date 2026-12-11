@@ -41,6 +41,7 @@ describe('electron()', () => {
     expect(Object.keys(handle).toSorted()).toEqual([
       'actions',
       'artifacts',
+      'autoLaunch',
       'back',
       'dispose',
       'extend',
@@ -131,8 +132,13 @@ describe('electron()', () => {
     const worker = await startWorker();
     const handle = await worker.open({ signal });
     const extension = handle.extend!(testSteps(1_000), {} as Screen);
-    expect(typeof extension.context?.launch).toBe('function');
-    // The deprecated alias keeps the window members and locator; context leaves them out.
+    expect(typeof extension.context?.evaluate).toBe('function');
+    expect(typeof extension.restart).toBe('function');
+    // The deprecated alias keeps the window members, locator, input, and launch; context leaves them out.
+    for (const aliasOnly of ['launch', 'keyboard', 'mouse']) {
+      expect(extension.aliases?.electron).toHaveProperty(aliasOnly);
+      expect(extension.context).not.toHaveProperty(aliasOnly);
+    }
     expect(typeof extension.aliases?.electron.windows).toBe('function');
     expect(typeof extension.aliases?.electron.locator).toBe('function');
     expect(extension.context && 'windows' in extension.context).toBe(false);
@@ -216,7 +222,7 @@ describe('checkLaunchOptions', () => {
     refused({ headless: true }, /headless/);
     refused({ args: ['--flag'] }, /args/);
     refused({ launchArguments: '--flag' }, /launchArguments \}\) must be a list of strings/);
-    refused({ launchArguments: ['--user-data-dir=/tmp/x'] }, /context\.launch\(\{ launchArguments \}\) must not set --user-data-dir/);
+    refused({ launchArguments: ['--user-data-dir=/tmp/x'] }, /context\.restart\(\{ launchArguments \}\) must not set --user-data-dir/);
     refused({ launchArguments: ['--inspect=9229'] }, /--inspect/);
     refused({ env: { A: 1 } }, /string value/);
     refused({ env: { node_options: '--inspect' } }, /node_options: the engine starts the app with its own Node\.js switches/);

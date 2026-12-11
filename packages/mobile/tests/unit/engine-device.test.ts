@@ -18,7 +18,10 @@ describe('context device members', () => {
     await openHandle(h);
     const extension = h.handle.extend!(stepFactory(), UNREAD_SCREEN);
     expect(typeof extension.context?.setLocale).toBe('function');
-    expect(extension.aliases?.device).toBe(extension.context);
+    // The alias keeps every member; context leaves out what moved to screen.
+    expect(extension.aliases?.device?.setLocale).toBe(extension.context?.setLocale);
+    expect(typeof extension.aliases?.device?.locator).toBe('function');
+    expect(Object.hasOwn(extension.context!, 'locator')).toBe(false);
     const raw = extension.context!.unstable_raw;
     expect({ ...extension.metadata }).toEqual({ deviceId: raw.deviceId, deviceName: raw.deviceName, session: raw.session });
   });
@@ -69,6 +72,17 @@ describe('context device members', () => {
     // The recorder labels a step before the call validates its argument.
     expect(labelOf('context.keyboard.type', null as never)).toBe('object');
     expect(labelOf('context.keyboard.press', 8 as never)).toBe('number');
+  });
+
+  it('context.keyboard declares launching steps whose check refuses a bad argument and passes a good one', async () => {
+    const h = harness();
+    await openHandle(h);
+    deviceFor(h);
+    const check = (name: string, ...args: unknown[]): void => (steps.get(name)?.check as ((...values: unknown[]) => void) | undefined)?.(...args);
+    expect(steps.get('context.keyboard.type')?.launches).toBe(true);
+    expect(() => check('context.keyboard.type', 42)).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+    expect(() => check('context.keyboard.press', 'Backspace2')).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+    expect(() => check('context.keyboard.press', 'Enter')).not.toThrow();
   });
 
   it.each([

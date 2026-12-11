@@ -7,8 +7,8 @@ import { expect } from 'e2e';
  * system dialog window to the app, which must never become the screen.
  */
 test.describe('TaskBoard (SwiftUI)', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open();
+  test.beforeEach(async ({ context }) => {
+    await context.restart();
   });
 
   test('navigates the sidebar and reads per-project lists', async ({ screen }) => {
@@ -184,10 +184,10 @@ test.describe('TaskBoard (SwiftUI)', () => {
     const [keypadScreen] = await context.screens({ title: 'Keypad' });
     const display = keypadScreen!.getByTestId('keypad-display');
     await expect(display).toHaveText('Empty');
-    await context.keyboard.press('4');
-    await context.keyboard.press('2');
+    await keypadScreen!.keyboard.press('4');
+    await keypadScreen!.keyboard.press('2');
     await expect(display).toHaveText('42');
-    await context.keyboard.press('Backspace');
+    await keypadScreen!.keyboard.press('Backspace');
     await expect(display).toHaveText('4');
   });
 

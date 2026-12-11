@@ -50,7 +50,7 @@ is the same account signed in without a fill, so screenshots stay.
 
 Every run writes `.e2e/report.json`. `--trace on` writes
 `.e2e/results/<test>/trace.md` for passing tests too; `--video` records
-each attempt under the test's `attempt-<n>/`; `app.screenshot('<name>')`
+each attempt under the test's `attempt-<n>/`; `screen.screenshot('<name>')`
 saves a named frame. The next run clears `.e2e/results/`, Doctor
 included, so a proof that must outlive it runs with `--output
 .e2e/proof/<name>`. A proof drives the page the way a user does, the nav

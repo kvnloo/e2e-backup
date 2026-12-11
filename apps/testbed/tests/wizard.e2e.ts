@@ -3,8 +3,8 @@ import { test, expect } from 'e2e';
 test.describe('workspace wizard', { serial: true, tags: ['wizard'] }, () => {
   let chosenPlan = '';
 
-  test('step 1: name the workspace', async ({ app, screen }) => {
-    await app.open('/wizard');
+  test('step 1: name the workspace', async ({ screen }) => {
+    await screen.navigate('/wizard');
     await screen.getByLabel('Workspace name').fill('Rocketry');
     await screen.getByRole('button', 'Next').tap();
     await expect(screen.getByRole('heading', 'Step 2: Plan')).toBeVisible();

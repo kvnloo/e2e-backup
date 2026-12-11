@@ -3,8 +3,8 @@ import { expect } from 'e2e';
 import { failure } from './helpers.ts';
 
 test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/controls');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/controls');
   });
 
   test('a secondary tap opens the context menu', async ({ screen }) => {

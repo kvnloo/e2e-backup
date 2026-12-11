@@ -2,6 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import { FIRST_SCREEN, type EngineExtension, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
 import type { Locator, WindowContext, WindowScreen } from '@e2e-dev/core/lib/types';
+import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { locatorInternals } from '@e2e-dev/core/lib/locator/screen';
 import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
 import { parseScreenshotCall } from '../../src/expect/screenshot-call.ts';
@@ -44,11 +45,10 @@ const screensNamed = (fake: FakeEngineHandle, method: string): (string | undefin
 const apis = (steps: { all(): readonly { api: string; status: string }[] }): string[] => steps.all().map((step) => `${step.api}:${step.status}`);
 
 describe('the context fixture', () => {
-  it('is named default, on the target, holding the same app and screen as the fixtures', async () => {
+  it('is named default, on the target, holding the same screen as the fixtures', async () => {
     const { fixtures, context } = await windowed();
     expect(context.name).toBe('default');
     expect(context.target).toBe(ATTEMPT_TARGET);
-    expect(context.app).toBe(fixtures.app);
     expect(context.screen).toBe(fixtures.screen);
     expect(fixtures.context).toBe(context);
   });
@@ -480,6 +480,18 @@ describe('context.newScreen', () => {
     await opened.getByRole('button').tap();
     expect(screensNamed(fake, 'perform')).toEqual([windows.list()[1]!.id]);
   });
+  it('closes the screen it opened when navigating it to the URL fails, and rethrows', async () => {
+    const extend = () => (_handle: FakeHandle, _step: EngineStepFactory): EngineExtension => ({
+      navigate: (_info, screenStep) =>
+        screenStep({ name: 'screen.navigate' }, async () => {
+          throw new TestError('APP_UNREACHABLE', 'connection refused');
+        }),
+    });
+    const { context, windows } = await windowed({ screens: { open: true }, extend });
+    const opening = (context as WindowContext & { newScreen(url: string): Promise<WindowScreen> }).newScreen('/down');
+    await expect(opening).rejects.toMatchObject({ code: 'APP_UNREACHABLE' });
+    expect(windows.list()).toHaveLength(1);
+  });
 });
 
 /** Members that say which screen they were made for, recording each call into `calls`. */
@@ -528,10 +540,62 @@ describe('engine members', () => {
     ['context', 'screens', 'the engine\'s context member "screens" would replace the core one'],
     ['screen', 'getByRole', 'the engine\'s screen member "getByRole" would replace the core one'],
     ['screen', 'title', 'the engine\'s screen member "title" would replace the core one'],
+    ['screen', 'keyboard', 'the engine\'s screen member "keyboard" would replace the core one'],
+    ['screen', 'navigate', 'the engine\'s screen member "navigate" would replace the core one'],
   ] as const)('refuses a %s member named %s, which a core member already is', async (where, name, message) => {
     const member = { [name]: async () => 'engine' };
     const colliding = () => (): EngineExtension => (where === 'context' ? { context: member } : { screen: () => member });
     const { fixtures } = await windowed({ extend: colliding });
     expect(await failure(() => fixtures.context)).toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining(message) });
+  });
+
+  it('gives each screen the keyboard the engine builds from core\'s, over that screen\'s id', async () => {
+    const extend = (calls: string[]) => (_handle: FakeHandle, _step: EngineStepFactory): EngineExtension => ({
+      keyboard: (core, info, screenStep) => ({
+        ...core,
+        down: screenStep({ name: 'screen.keyboard.down' }, async (call, key: string) => {
+          calls.push(`down:${key}:${call.screenId}:${info.first}`);
+        }),
+      }),
+    });
+    const { fake, context, windows, steps } = await windowed({ extend, keyboard: true });
+    const id = windows.add('Popup');
+    const [first, popup] = (await context.screens()) as unknown as readonly (WindowScreen & { keyboard: { down(key: string): Promise<void> } })[];
+    await first!.keyboard.down('Shift');
+    await popup!.keyboard.down('Alt');
+    // Core's keys are still there, and still core's steps.
+    await popup!.keyboard.press('Enter');
+    expect(first!.keyboard).toBe(first!.keyboard);
+    expect(fake.extensionCalls).toEqual([`down:Shift:${FIRST_SCREEN}:true`, `down:Alt:${id}:false`]);
+    expect(apis(steps)).toEqual(['screen.keyboard.down:passed', 'screen.keyboard.down:passed', 'keyboard.press:passed']);
+  });
+
+  it('runs the engine\'s navigate in place of core\'s, with options of its own, over each screen\'s id', async () => {
+    const extend = (calls: string[]) => (_handle: FakeHandle, _step: EngineStepFactory): EngineExtension => ({
+      navigate: (_info, screenStep) =>
+        screenStep({ name: 'screen.navigate' }, async (call, url: string, options?: unknown) => {
+          calls.push(`navigate:${url}:${JSON.stringify(options)}:${call.screenId}`);
+        }),
+    });
+    const { fake, context, windows, fixtures } = await windowed({ extend });
+    const id = windows.add('Popup');
+    const [, popup] = await context.screens();
+    await (fixtures.screen.navigate as (url: string, options?: unknown) => Promise<void>)('/a', { waitUntil: 'commit' });
+    await popup!.navigate('/b');
+    expect(fake.extensionCalls).toEqual([`navigate:/a:{"waitUntil":"commit"}:${FIRST_SCREEN}`, `navigate:/b:undefined:${id}`]);
+    expect(screensNamed(fake, 'navigate')).toEqual([]);
+  });
+
+  it.each([
+    ['keyboard', { keyboard: () => undefined }, 'extend().keyboard must return an object of keys'],
+    ['navigate', { navigate: () => undefined }, 'extend().navigate must return a function'],
+  ] as const)('refuses a %s hook that returns nothing', async (_hook, extension, message) => {
+    const { fixtures } = await windowed({ extend: () => () => extension as unknown as EngineExtension });
+    expect(await failure(() => fixtures.screen)).toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining(message) });
+  });
+
+  it('refuses a restart hook that is not a function', async () => {
+    const { fixtures } = await windowed({ extend: () => () => ({ restart: true }) as unknown as EngineExtension });
+    expect(await failure(() => fixtures.context)).toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('extend() restart must be a function') });
   });
 });
