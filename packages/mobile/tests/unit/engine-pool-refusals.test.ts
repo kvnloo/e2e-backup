@@ -210,6 +210,20 @@ describe('a device another agent-device session holds', () => {
     }
   });
 
+  it('reports an abandoned session close failure alongside the boot refusal', async () => {
+    const h = harness({ device: undefined });
+    h.fake.respond('devices.list', () => [device('A')]);
+    h.fake.respond('devices.boot', refuse(claimed, ['A']));
+    h.fake.respond('sessions.close', () => { throw new Error('close refused'); });
+    const notices: string[] = [];
+    await expect(h.prepare({ onEvent: (event) => notices.push(event.message) })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: expect.stringMatching(/boot failed: ios device A is owned by session[\s\S]*a warmed session did not close: close refused/),
+    });
+    expect(notices.filter((line) => line.includes('close refused'))).toEqual(['a warmed session did not close: close refused']);
+    expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(1);
+  });
+
   it('opens a second context on the next device another session does not hold', async () => {
     const h = harness({ device: ['A', 'B', 'C'] });
     h.fake.respond('devices.list', () => free);

@@ -313,7 +313,14 @@ export class LeasedDevices implements DeviceSource {
     if (leases.length === 0) return;
     const context = { runId: info.runId, targetName: info.targetName, env: info.env, signal: info.signal, timeoutMs: info.timeoutMs, log: (line: string) => info.log(`${provider.name}: ${line}`) };
     await allOrFirstFailure(
-      leases.map((lease) => () => provider.release(lease, context)),
+      leases.map((lease) => async () => {
+        try {
+          await provider.release(lease, context);
+        } catch (cause) {
+          info.onReleaseFailure?.(`could not release device ${lease.id}: ${message(cause)}`);
+          throw cause;
+        }
+      }),
       `device provider "${provider.name}" could not release a device`,
     );
     info.log(`${provider.name}: released ${leases.length} device(s)`);

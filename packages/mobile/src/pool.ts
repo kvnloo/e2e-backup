@@ -277,6 +277,8 @@ class PreparedRun implements PreparedRunLedger {
   private readonly finishes: ((info: PoolFinishInfo) => Promise<void>)[] = [];
   /** The closes of abandoned slots still running, which the dispose waits for too. */
   private readonly abandoning = new Set<Promise<void>>();
+  /** Rollback also needs failures from closes that settled before it started. */
+  private readonly closeFailures: string[] = [];
 
   constructor(private readonly info: PoolFinishInfo) {}
 
@@ -309,23 +311,26 @@ class PreparedRun implements PreparedRunLedger {
     return closing;
   }
 
-  private async closeWarmed(client: AgentDeviceClient, onFailure = this.info.log): Promise<void> {
+  private async closeWarmed(client: AgentDeviceClient): Promise<void> {
     try {
       await client.sessions.close();
     } catch (cause) {
-      if (!isNoSession(cause)) onFailure(`a warmed session did not close: ${message(cause)}`);
+      if (isNoSession(cause)) return;
+      const detail = `a warmed session did not close: ${message(cause)}`;
+      this.closeFailures.push(detail);
+      this.info.log(detail);
     }
   }
 
-  private closeSessions(onFailure = this.info.log): Promise<void[]> {
+  private closeSessions(): Promise<void[]> {
     const sessions = [...this.warmed];
     this.warmed.clear();
-    return Promise.all([...sessions.map(([, client]) => this.closeWarmed(client, onFailure)), ...this.abandoning]);
+    return Promise.all([...sessions.map(([, client]) => this.closeWarmed(client)), ...this.abandoning]);
   }
 
-  private release(signal: AbortSignal, timeoutMs: number | undefined): Promise<void[]> {
+  private release(signal: AbortSignal, timeoutMs: number | undefined, onReleaseFailure?: (detail: string) => void): Promise<void[]> {
     return Promise.all(this.finishes.splice(0).map((finish) =>
-      raceAbort(finish({ ...this.info, signal, timeoutMs }), signal, 'releasing prepared devices'),
+      raceAbort(finish({ ...this.info, signal, timeoutMs, onReleaseFailure }), signal, 'releasing prepared devices'),
     ));
   }
 
@@ -340,20 +345,23 @@ class PreparedRun implements PreparedRunLedger {
     // Keep the runner alive to report the failure even if the provider has no active handles.
     const timer = setTimeout(() => deadline.abort(), FAILED_PREPARE_RELEASE_MS);
     const failures: string[] = [];
+    const releaseFailures: string[] = [];
     try {
-      const closed = this.closeSessions((detail) => failures.push(detail));
       await Promise.all([
-        raceAbort(closed, deadline.signal, 'closing warmed sessions').catch(() => {
+        raceAbort(this.closeSessions(), deadline.signal, 'closing warmed sessions').catch(() => {
           failures.push(`warmed session close timed out after ${FAILED_PREPARE_RELEASE_MS}ms`);
         }),
-        this.release(deadline.signal, FAILED_PREPARE_RELEASE_MS).catch((cause: unknown) => {
-          failures.push(deadline.signal.aborted ? `lease cleanup timed out after ${FAILED_PREPARE_RELEASE_MS}ms` : `lease cleanup failed: ${message(cause)}`);
+        this.release(deadline.signal, FAILED_PREPARE_RELEASE_MS, (detail) => releaseFailures.push(detail)).catch((cause: unknown) => {
+          if (deadline.signal.aborted) failures.push(`lease cleanup timed out after ${FAILED_PREPARE_RELEASE_MS}ms`, ...releaseFailures);
+          else failures.push(`lease cleanup failed: ${message(cause)}`);
         }),
       ]);
     } finally {
       clearTimeout(timer);
     }
-    if (failures.length > 0) throw new Error(failures.join('\n'));
+    if (failures.length > 0) this.info.log(failures.join('\n'));
+    const details = [...this.closeFailures, ...failures];
+    if (details.length > 0) throw new Error(details.join('\n'));
   }
 }
 
@@ -508,7 +516,6 @@ export class DevicePool {
         await run.rollback();
       } catch (cleanup) {
         const detail = message(cleanup);
-        info.log(detail);
         const text = `${typeof cause === 'string' ? cause : message(cause)}\n${detail}`;
         if (cause instanceof Error && Reflect.set(cause, 'message', text)) throw cause;
         throw Object.assign(new AggregateError([cause, cleanup], text), typeof cause === 'object' ? cause : undefined, { cause, message: text });

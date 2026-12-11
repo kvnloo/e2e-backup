@@ -96,6 +96,8 @@ export interface PoolFinishInfo {
   /** The cleanup budget left when the release starts, in milliseconds, when the dispose was given one. */
   readonly timeoutMs?: number | undefined;
   readonly log: (line: string) => void;
+  /** Reports each rejected lease release while rollback is still waiting for the others. */
+  readonly onReleaseFailure?: ((detail: string) => void) | undefined;
 }
 
 /**

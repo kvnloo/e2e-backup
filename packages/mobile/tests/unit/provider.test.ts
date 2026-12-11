@@ -518,6 +518,28 @@ describe('device provider', () => {
     }
   });
 
+  it('reports a rejected lease release alongside a sibling release timeout', async () => {
+    const cloud = provider({ failSlot: 2, failRelease: true });
+    const log = vi.fn();
+    const device: DeviceProvider = {
+      ...cloud.impl,
+      release: (lease, context) => lease.id === 'lease-1' ? new Promise(() => undefined) : cloud.impl.release(lease, context),
+    };
+    const notice = 'lease cleanup timed out after 30000ms\ncould not release device lease-0: stop failed';
+    vi.useFakeTimers();
+    try {
+      const failure = expect(prepare(harness({ device }), 3, log)).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringContaining(`no capacity for slot 2\n${notice}`),
+      });
+      await vi.advanceTimersByTimeAsync(30_000);
+      await failure;
+      expect(log).toHaveBeenCalledWith(notice);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('stops waiting when a prepared device release outlasts the dispose signal', async () => {
     const cloud = provider();
     const h = harness({ device: { ...cloud.impl, release: () => new Promise(() => undefined) } });

@@ -413,7 +413,7 @@ describe('prepare', () => {
     expect(h.fake.methods().filter((method) => method === 'sessions.close')).toHaveLength(1);
   });
 
-  it('closes the session of a boot that lands after its prepare was cancelled, so the device is not left claimed', async () => {
+  it('closes the session again when a cancelled boot lands and reports a failure from that close', async () => {
     const h = harness({ device: undefined });
     h.fake.respond('devices.list', () => [booted('A')]);
     const boot = deferred<object>();
@@ -425,6 +425,7 @@ describe('prepare', () => {
     const closedAfterBoot: boolean[] = [];
     h.fake.respond('sessions.close', () => {
       closedAfterBoot.push(landed);
+      if (landed) throw new Error('late close refused');
       return {};
     });
     const cancel = new AbortController();
@@ -433,7 +434,10 @@ describe('prepare', () => {
     cancel.abort(new Error('cancelled'));
     await vi.waitFor(() => expect(closedAfterBoot).toEqual([false]));
     boot.resolve({});
-    await expect(preparing).rejects.toThrow();
+    await expect(preparing).rejects.toMatchObject({
+      code: 'CANCELLED',
+      message: expect.stringContaining('a warmed session did not close: late close refused'),
+    });
     expect(closedAfterBoot).toEqual([false, true]);
   });
 

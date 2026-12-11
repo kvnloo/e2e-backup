@@ -145,8 +145,11 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
   If preparation fails, the engine attempts to release every lease it acquired.
   From `@e2e-dev/mobile` 0.14.0, it waits up to 30 seconds to close warmed
   sessions and release the leases. The engine reports a failed or timed-out
-  close or release in a notice and in the preparation error. A provider that ignores
-  cancellation may retain a lease after the deadline.
+  close or release in a notice and in the preparation error. This includes
+  closes that failed on abandoned devices or after a cancelled boot completed.
+  If one release times out, the error also names each lease whose release
+  already failed. A provider that ignores cancellation may retain a lease after
+  the deadline.
 - `context.closeApp()` ends the agent-device session, so another session can
   take the device.
 - Two workers never drive the same device, as long as each `device` entry
