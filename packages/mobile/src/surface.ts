@@ -325,6 +325,8 @@ interface ScreenRecording {
   startedAt: string;
   /** The file the stop wrote, once it settled; set even when every caller gave up on it. */
   written?: string;
+  /** Whether the start made a session of its own, which the stop ends: a stop after an Android reboot does not say so. */
+  recordOnlySession?: boolean;
   /** Shared finalization survives a caller's cancelled wait, including its successful result. */
   stopping?: Promise<void> | undefined;
 }
@@ -874,7 +876,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const recording: ScreenRecording = { kind: 'screen', absolute, startedAt: new Date().toISOString() };
     this.recording = recording;
     handle.recordings.push(recording);
-    await this.command(
+    const started = await this.command(
       'start video recording',
       // The whole screen: an app scope refuses to start while no app is open, before `app.open()` and after `closeApp()`.
       (client) =>
@@ -890,6 +892,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     );
     // The device confirmed: it is recording from about now.
     recording.startedAt = new Date().toISOString();
+    recording.recordOnlySession = 'recordOnlySession' in started && started.recordOnlySession === true;
   }
 
   /**
@@ -924,7 +927,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         const exported = 'outPath' in result ? result : undefined;
         video.written = exported?.outPath ?? video.absolute;
         if (this.recording === video) this.recording = undefined;
-        if (exported?.recordOnlySession === true) this.screenReplaced();
+        if (video.recordOnlySession === true || exported?.recordOnlySession === true) this.screenReplaced();
       }, (cause: unknown) => {
         video.stopping = undefined;
         throw cause;
