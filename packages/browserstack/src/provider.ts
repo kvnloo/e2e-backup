@@ -1,8 +1,8 @@
 /**
  * BrowserStack App Automate's real Android and iOS devices as a
  * `DeviceProvider` for the mobile engine, through agent-device's
- * `@agent-device/browserstack` plugin: each lease comes from its own agent-device daemon,
- * which runs the session over BrowserStack's Appium hub.
+ * `@agent-device/browserstack` plugin: each lease comes from its own
+ * agent-device daemon, which runs the session over BrowserStack's Appium hub.
  */
 
 import { isAbsolute, resolve } from 'node:path';
