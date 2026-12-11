@@ -484,6 +484,25 @@ export class AppProcess {
     return (await main.evaluate(osWindowTitle, page.targetId)) ?? '';
   }
 
+  /** The id of the running app's main process, which owns its menu bar and its OS windows. */
+  pid(): number {
+    const pid = this.app?.process.pid;
+    if (pid === undefined) throw this.notRunning();
+    return pid;
+  }
+
+  /**
+   * The OS window id of the `BrowserWindow` that shows a page, as the native
+   * driver names windows (the window server's id on macOS), read in the main
+   * process; undefined for a page in no window of its own.
+   */
+  async osWindowId(page: PageTarget): Promise<string | undefined> {
+    const app = this.app;
+    if (app === undefined) throw this.notRunning();
+    const source = await (await this.main(app)).evaluate(mediaSourceId, page.targetId);
+    return source === undefined ? undefined : /^window:(\d+):/.exec(source)?.[1];
+  }
+
   /** Closes one window, past any `beforeunload` guard, and resolves once it is gone. */
   async closeWindow(page: PageTarget): Promise<void> {
     const app = this.app;
@@ -632,6 +651,19 @@ function describeExit({ code, signal }: ProcessExit): string {
 function osWindowTitle({ BrowserWindow, webContents }: ElectronMainModule, targetId: string): string | undefined {
   const contents = webContents.fromDevToolsTargetId(targetId);
   return contents === undefined ? undefined : BrowserWindow.fromWebContents(contents)?.getTitle();
+}
+
+/**
+ * Runs in the main process: the media source id of the `BrowserWindow` whose
+ * own page a DevTools target is (`window:<id>:0`), undefined for a view.
+ * `fromWebContents` also answers the window a `WebContentsView` sits in,
+ * where an OS key goes to whichever page has focus, not to the view.
+ */
+function mediaSourceId({ BrowserWindow, webContents }: ElectronMainModule, targetId: string): string | undefined {
+  const contents = webContents.fromDevToolsTargetId(targetId);
+  if (contents === undefined) return undefined;
+  const window = BrowserWindow.fromWebContents(contents);
+  return window?.webContents.id === contents.id ? window.getMediaSourceId() : undefined;
 }
 
 async function readVersions(app: RunningApp, main: MainProcess | undefined): Promise<{ electron: string; chromium: string }> {

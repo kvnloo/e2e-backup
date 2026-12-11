@@ -74,9 +74,15 @@ export function terminalRows(): number {
   return process.stdout.rows || process.stderr.rows || 40;
 }
 
-/** vitest's duration format: whole milliseconds under a second, two decimals above. */
+/**
+ * vitest's duration format: whole milliseconds under a second, two decimals
+ * from a second up. Rounds before choosing the unit, so 999.6 ms is `1.00s`
+ * and never `1000ms`.
+ */
 export function formatTime(ms: number): string {
-  return ms > 1_000 ? `${(ms / 1_000).toFixed(2)}s` : `${Math.round(ms)}ms`;
+  const rounded = Math.round(ms);
+  if (rounded < 1_000) return `${rounded}ms`;
+  return `${(ms / 1_000).toFixed(2)}s`;
 }
 
 /** A span as `11m 23s`. Rounds to whole seconds first, so 119.5 s is `2m 0s` and never `1m 60s`. */

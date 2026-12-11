@@ -55,6 +55,25 @@ export interface DriverError {
 /** What a call resolves with. */
 export type Envelope<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: DriverError };
 
+/** One item of an app's menu bar, as `menuBar` answers. The desktop engine reads none; `@e2e-dev/electron` does. */
+export interface RawMenuItem {
+  readonly title: string;
+  readonly enabled: boolean;
+  /** The item shows a mark: a check, a dot, or a dash. */
+  readonly checked: boolean;
+  /** Its key equivalent in the `press` grammar (`Shift+Meta+D`), when the driver can name it. */
+  readonly shortcut?: string;
+  /** The items of its submenu; absent for an item that runs something. */
+  readonly submenu?: readonly RawMenuItem[];
+}
+
+/** One item of one menu, as `menuLevel` answers: what a path is matched against, with no shortcut and no submenu read. */
+export interface RawMenuLevelItem {
+  readonly title: string;
+  readonly enabled: boolean;
+  readonly hasSubmenu: boolean;
+}
+
 /** One window of a process, as `listWindows` answers. */
 export interface RawWindow {
   readonly id: string;

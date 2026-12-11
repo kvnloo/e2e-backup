@@ -481,7 +481,7 @@ fn click(entry: &Entry, guard: &Guard) -> Outcome<()> {
         guard.go("click")?;
         return pressed(
             element,
-            window_list::handle(entry.window),
+            window_list::handle(entry.home.window()),
             guard,
             |element| unsafe { element.raw().GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(UIA_LegacyIAccessiblePatternId) },
             |legacy| unsafe { legacy.DoDefaultAction() },
@@ -491,7 +491,7 @@ fn click(entry: &Entry, guard: &Guard) -> Outcome<()> {
         guard.go("click")?;
         return pressed(
             element,
-            window_list::handle(entry.window),
+            window_list::handle(entry.home.window()),
             guard,
             |element| unsafe { element.raw().GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) },
             |invoke| unsafe { invoke.Invoke() },
@@ -804,7 +804,7 @@ fn holds_focus(element: &Element) -> bool {
 fn type_into(entry: &Entry, text: &str, physical: bool, guard: &Guard) -> Outcome<()> {
     let element = &entry.element;
     require_enabled(element, "type")?;
-    let window = window_list::find(entry.pid, entry.window)?;
+    let window = window_list::find(entry.pid, entry.home.window())?;
     guard.go("type")?;
     if physical {
         bring_forward(window, guard)?;

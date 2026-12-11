@@ -116,6 +116,7 @@ const NATIVE_FUNCTIONS = [
   'status',
   'screenLocked',
   'processStarted',
+  'inDock',
   'processesCarrying',
   'forgetProcess',
   'launch',
@@ -123,6 +124,7 @@ const NATIVE_FUNCTIONS = [
   'reopen',
   'listWindows',
   'snapshot',
+  'statusItems',
   'act',
   'inputId',
   'cancelInput',
@@ -132,6 +134,9 @@ const NATIVE_FUNCTIONS = [
   'focusWindow',
   'closeWindow',
   'pointer',
+  'menuBar',
+  'menuLevel',
+  'menuClick',
   'screenshot',
 ] as const satisfies readonly Exclude<keyof DesktopDriver, 'version'>[];
 type Missing = Exclude<Exclude<keyof DesktopDriver, 'version'>, (typeof NATIVE_FUNCTIONS)[number]>;

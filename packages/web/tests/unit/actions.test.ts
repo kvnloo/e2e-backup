@@ -127,6 +127,38 @@ describe('classifyActionError', () => {
     );
   });
 
+  it('rounds a fractional Playwright timeout up to whole milliseconds', () => {
+    const scroll = new Error(
+      // Playwright dims each call-log line when the terminal takes color.
+      'locator.scrollIntoViewIfNeeded: Timeout 1622.4099999999999ms exceeded.\nCall log:\n'
+        + '\u001b[2m  - attempting scroll into view action\u001b[22m\n'
+        + '\u001b[2m    - waiting for element to be stable\u001b[22m\n'
+        + '\u001b[2m      - element is not stable\u001b[22m\n',
+    );
+    scroll.name = 'TimeoutError';
+    expect(classifyActionError(scroll, { kind: 'scrollIntoView' }).message).toBe(
+      'scrollIntoView did not become actionable in time: locator.scrollIntoViewIfNeeded: Timeout 1623ms exceeded. element is not stable',
+    );
+  });
+
+  it('redacts a sensitive fill value that reads like a timeout headline, whatever the rounding matches', () => {
+    const secret = 'cart.total: Timeout 1.5ms exceeded';
+    const raw = new Error(`locator.fill: Timeout 800ms exceeded.\nCall log:\n  - fill("${secret}")\n`);
+    raw.name = 'TimeoutError';
+    const error = classifyActionError(raw, { kind: 'fill', value: secret, sensitive: true });
+    expect(error.message).toContain('fill("[redacted]")');
+    expect(error.message).not.toContain('1.5ms');
+  });
+
+  it('leaves a fractional timeout in the call log, or in an error that only reads like a timeout, as written', () => {
+    const quoted = pwTimeout(["waiting for getByText('cart.total: Timeout 1.5ms exceeded')"]);
+    expect(classifyActionError(quoted, TAP).message).toBe(`tap did not become actionable in time: ${quoted.message}`);
+    const thrown = new Error('elementHandle.evaluate: Timeout 1.5ms exceeded');
+    expect(classifyActionError(thrown, { kind: 'blur' }).message).toBe(
+      'blur did not become actionable in time: elementHandle.evaluate: Timeout 1.5ms exceeded',
+    );
+  });
+
   it('keeps a not-actionable timeout whole when its log names no blocker', () => {
     for (const log of [["waiting for getByRole('button')"], ["waiting for getByText('element is not visible')"]]) {
       const waiting = pwTimeout(log);

@@ -83,7 +83,7 @@ impl Walk {
     /// Reads the children left for the end, list by list, in the order the walk met them, while the node budget and
     /// the deadline allow. A child the budget, the deadline, or a stall cuts short is taken back whole and the rest
     /// stay out: they are out of view, so the read is still whole for what the window shows.
-    pub(super) fn fill(&mut self, tree: &mut RawNode) {
+    pub(crate) fn fill(&mut self, tree: &mut RawNode) {
         let mut next = 0;
         while next < self.deferred.len() {
             let id = next;

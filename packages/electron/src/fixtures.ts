@@ -69,10 +69,22 @@ export interface ElectronLaunchOptions {
   readonly timeout?: number | undefined;
 }
 
+/** Options for `context.keyboard.press`. */
+export interface ElectronPressOptions {
+  /**
+   * Sends the key through the operating system to the active window, as a
+   * keyboard does, so the app's menu takes its accelerators and
+   * `before-input-event` sees the key. macOS only, with Accessibility
+   * permission. The window must be shown and be the app's key window. With
+   * the app in the background, only the menu takes the key.
+   */
+  readonly native?: boolean;
+}
+
 /** Keyboard input to the active window, for whatever holds focus there. */
 export interface ElectronKeyboard {
   /** Presses one key, with its modifiers: `'Escape'`, `'ControlOrMeta+A'`, `'Shift+Tab'`. */
-  press(key: string): Promise<void>;
+  press(key: string, options?: ElectronPressOptions): Promise<void>;
   /** Holds one key until `up`; a held modifier applies to the keys and mouse events after it. */
   down(key: string): Promise<void>;
   /** Releases a held key. */
@@ -81,6 +93,55 @@ export interface ElectronKeyboard {
   type(text: string, options?: { readonly delay?: number }): Promise<void>;
   /** Inserts text as an input method's commit would: input events and no key events. */
   insertText(text: string): Promise<void>;
+}
+
+/** One item of the app's menu bar, as `context.menu.items()` reads it. */
+export interface ElectronMenuItem {
+  /** The label the menu shows. */
+  readonly label: string;
+  readonly enabled: boolean;
+  /**
+   * The item shows a mark: a checkbox or radio item that is checked, or, in
+   * the Window menu macOS adds, its own mark on a window. Electron updates
+   * the mark up to a second after a click changed it: poll for it with
+   * `expect.poll`.
+   */
+  readonly checked: boolean;
+  /**
+   * Its accelerator in the `press` grammar (`'Shift+Meta+D'`), which
+   * `context.keyboard.press(shortcut, { native: true })` presses. Absent
+   * for an item with none, and for a key a native press cannot press: `+`,
+   * shifted punctuation such as `?`, a character this Mac's keyboard layout
+   * has no unshifted key for, a shortcut that needs the Fn key, and one that
+   * quits, logs out, or force-quits, such as `Meta+Q`.
+   */
+  readonly shortcut?: string;
+  /** The items of its submenu; absent for an item that runs something. */
+  readonly submenu?: readonly ElectronMenuItem[];
+}
+
+/**
+ * The app's menu bar, read and pressed through macOS accessibility with the
+ * menus closed, so nothing opens on screen and the app may stay in the
+ * background. macOS only, with Accessibility permission.
+ */
+export interface ElectronMenu {
+  /**
+   * Every item of the menu bar, with their submenus, from the menu named for
+   * the app on. Items macOS adds (in Edit and Window) are listed too.
+   * Hidden items, the system's Apple menu, and an item with no label (a
+   * separator, or one showing only an icon) are not.
+   */
+  items(): Promise<readonly ElectronMenuItem[]>;
+  /**
+   * Presses the item a path of labels names, one per level from the menu bar
+   * down: a string matches a label exactly, a `RegExp` is tested against it.
+   * Waits up to `timeout` milliseconds, or else the action timeout, for the
+   * item to be there and enabled, then runs it as choosing it from the open
+   * menu does. Rejects with `ACTION_FAILED` when it never is, and with
+   * `INVALID_ARGUMENT` when a level matches more than one item.
+   */
+  click(path: readonly (string | RegExp)[], options?: { readonly timeout?: number }): Promise<void>;
 }
 
 /** Pointer input to the active window, in viewport CSS pixels. */
@@ -138,6 +199,8 @@ export interface Electron extends Expectable<ElectronExpectation> {
   readonly keyboard: ElectronKeyboard;
   /** Pointer input to the active window. */
   readonly mouse: ElectronMouse;
+  /** The app's menu bar, on macOS. */
+  readonly menu: ElectronMenu;
   /**
    * Runs `fn` in the app's main process and returns what it returns, which
    * must be serializable. `fn` is sent as source text: it cannot close over

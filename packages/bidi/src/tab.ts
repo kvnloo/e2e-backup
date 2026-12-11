@@ -51,9 +51,10 @@ export class Tab {
   constructor(
     readonly connection: BidiConnection,
     readonly context: string,
+    onPointerMove?: (atOrigin: boolean) => void,
   ) {
     this.keyboard = new Keyboard(connection, () => this.context);
-    this.mouse = new Mouse(connection, () => this.context);
+    this.mouse = new Mouse(connection, () => this.context, onPointerMove);
   }
 
   /** Runs `work` after every earlier piece of work on this tab: one gesture at a time. */

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolveExpression, type SemanticNode } from '@e2e-dev/core/engine';
 import { describe, expect, it } from 'vitest';
-import { projectSnapshot, type RawSnapshot } from '../../src/nodes.ts';
+import { projectSnapshot, withStatusItems, type RawSnapshot } from '../../src/nodes.ts';
 
 function load(name: string): RawSnapshot {
   return JSON.parse(readFileSync(new URL(`../fixtures/snapshots/${name}.json`, import.meta.url), 'utf8')) as RawSnapshot;
@@ -167,6 +167,29 @@ describe('projectSnapshot', () => {
     expect(ids(after, 'Done')).toEqual(ids(before, 'Done'));
   });
 
+  it('gives a row read without its content no identity, so it never takes the id of another row that scrolled out', () => {
+    const mint = minter();
+    const row = (name: string, unread: boolean) => ({ role: 'row', ref_id: `@s:${name}`, states: unread ? ['offscreen', 'unread'] : [], ...(unread ? {} : { name, children: [{ role: 'statictext', value: name }] }) });
+    const list = (a: boolean, b: boolean): RawSnapshot => ({ snapshot_id: 's', tree: { role: 'window', name: 'List', children: [{ role: 'table', name: 'Items', children: [row('A', a), row('B', b)] }] } });
+    const rows = (screen: ReturnType<typeof projectSnapshot>) => screen.root.children?.[0]?.children ?? [];
+    const [shownA, unreadB] = rows(projectSnapshot(list(false, true), mint));
+    const [unreadA, shownB] = rows(projectSnapshot(list(true, false), mint));
+    expect(unreadA?.ref.id).not.toBe(unreadB?.ref.id);
+    expect(unreadA?.states?.hidden).toBe(true);
+    // Back on screen, a row takes the id its content gave it before.
+    expect(rows(projectSnapshot(list(false, false), mint)).map((node) => node.ref.id)).toEqual([shownA?.ref.id, shownB?.ref.id]);
+  });
+
+  it('keeps a row read without its content among its look-alikes, so a sibling never takes over their shared id', () => {
+    const mint = minter();
+    const row = (ref: string, unread: boolean) => ({ role: 'row', ref_id: `@s:${ref}`, native_id: { kind: 'ax_identifier', value: 'item' }, states: unread ? ['offscreen', 'unread'] : [] });
+    const list = (...rows: ReturnType<typeof row>[]): RawSnapshot => ({ snapshot_id: 's', tree: { role: 'window', name: 'List', children: [{ role: 'table', name: 'Items', children: rows }] } });
+    const ids = (screen: ReturnType<typeof projectSnapshot>) => (screen.root.children?.[0]?.children ?? []).map((node) => node.ref.id);
+    const [alone] = ids(projectSnapshot(list(row('a', false)), mint));
+    const [, shown] = ids(projectSnapshot(list(row('a', true), row('b', false)), mint));
+    expect(shown).not.toBe(alone);
+  });
+
   it('keeps an unnamed field its id while it is typed into', () => {
     const mint = minter();
     const field = (value: string): RawSnapshot => ({ snapshot_id: 's', tree: { role: 'window', name: 'Form', children: [{ role: 'textfield', ref_id: '@s:e1', value }] } });
@@ -264,6 +287,18 @@ describe('projectSnapshot', () => {
     expect(all(root).every((node) => node.states?.hidden === true)).toBe(true);
   });
 
+  it("reads an app's status items with no window: under the menubar role, each box where it is on the screen", () => {
+    const item = { ref_id: '@s:e1', role: 'menuitem', name: 'Focus', states: ['expanded'], bounds: { x: 1409, y: 3, width: 59, height: 24 } };
+    const screen = projectSnapshot({ snapshot_id: 's', tree: { role: 'application', children: [{ role: 'menubar', children: [item] }] } }, minter());
+    expect(screen.windowId).toBeUndefined();
+    expect(screen.viewport).toEqual({ width: 0, height: 0 });
+    expect(screen.root).toMatchObject({
+      role: 'application',
+      children: [{ role: 'menubar', children: [{ role: 'menuitem', name: 'Focus', states: { expanded: true }, rect: { x: 1409, y: 3, width: 59, height: 24 } }] }],
+    });
+    expect([...screen.bindings.values()].every((binding) => binding.windowId === undefined)).toBe(true);
+  });
+
   it("takes the window's title from its accessibility root, not the window list's app name", () => {
     const screen = projectSnapshot({ snapshot_id: 's', window: { id: 'w-1', title: 'SignInForm' }, tree: { role: 'window', name: 'Sign In', children: [] } }, minter());
     expect(screen.title).toBe('Sign In');
@@ -308,6 +343,44 @@ describe('projectSnapshot', () => {
     );
     const [carousel, list] = screen.root.children ?? [];
     expect(screen.scrollTargets).toEqual({ vertical: list?.ref.id, horizontal: carousel?.ref.id });
+  });
+
+  it("swipes a status item's popover on an axis the window has nothing to scroll on, and the window's node on the other", () => {
+    // One minter for both reads, as the surface hands out ids: the window's and the status items' nodes never share one.
+    const mint = minter();
+    const window = projectSnapshot(
+      {
+        snapshot_id: 's',
+        window: { id: 'w-1', title: 'Store' },
+        tree: { role: 'window', name: 'Store', children: [{ role: 'scrollarea', name: 'Carousel', ref_id: '@s:e1', available_actions: ['Scroll'], scroll_axes: ['horizontal'] }] },
+      },
+      mint,
+    );
+    const popover = { role: 'scrollarea', name: 'Timers', ref_id: '@t:e2', available_actions: ['Scroll'], scroll_axes: ['vertical', 'horizontal'] };
+    const items = projectSnapshot(
+      { snapshot_id: 't', tree: { role: 'application', children: [{ role: 'menubar', children: [{ ref_id: '@t:e1', role: 'menuitem', name: 'Focus', states: ['expanded'], children: [popover] }] }] } },
+      mint,
+    );
+    const merged = withStatusItems(window, items);
+    expect(merged.scrollTargets).toEqual({ vertical: items.scrollTargets?.vertical, horizontal: window.scrollTargets?.horizontal });
+    expect(merged.scrollTargets?.vertical).not.toBe(merged.scrollTargets?.horizontal);
+    expect(merged.bindings.get(merged.scrollTargets!.vertical!)).toMatchObject({ ref: '@t:e2', name: 'Timers' });
+    expect(merged.bindings.get(merged.scrollTargets!.vertical!)?.windowId).toBeUndefined();
+    expect(merged.bindings.get(merged.scrollTargets!.horizontal!)).toMatchObject({ ref: '@s:e1', name: 'Carousel', windowId: 'w-1' });
+  });
+
+  it("keeps a status popover's list with items left out of view as a screen that left some out, beside a window that left none out", () => {
+    const mint = minter();
+    const window = projectSnapshot({ snapshot_id: 's', window: { id: 'w-1', title: 'Store' }, tree: { role: 'window', name: 'Store', children: [] } }, mint);
+    const list = { role: 'table', name: 'Timers', ref_id: '@t:e2', elided: 80, children: [{ role: 'row', name: 'Timer 1', ref_id: '@t:e3' }] };
+    const items = projectSnapshot(
+      { snapshot_id: 't', tree: { role: 'application', children: [{ role: 'menubar', children: [{ ref_id: '@t:e1', role: 'menuitem', name: 'Focus', states: ['expanded'], children: [list] }] }] } },
+      mint,
+    );
+    expect(window.elided).toBe(false);
+    expect(items.elided).toBe(true);
+    expect(withStatusItems(window, items).elided).toBe(true);
+    expect(withStatusItems(window, { ...items, elided: false }).elided).toBe(false);
   });
 
   it('counts a node with children it did not list as a cut-short tree', () => {

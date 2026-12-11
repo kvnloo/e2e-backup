@@ -29,12 +29,17 @@ import {
 } from '@e2e-dev/dom';
 
 /**
- * Registers the scripts every page of `userContext` runs before its own. The
- * engine opens each attempt's user context through this, and so does anything
- * that reads a page as the engine does, so a script added here reaches both.
+ * Registers the scripts every page runs before its own, for one `userContext`
+ * or for every user context of the browser session when `userContext` is
+ * omitted. The worker opens each browser session through this, and standalone
+ * readers can still scope it to one user context.
  */
-export async function installPreloadScripts(connection: BidiConnection, userContext: string): Promise<void> {
-  for (const script of READER_INIT_SCRIPTS) await connection.send('script.addPreloadScript', { functionDeclaration: `() => { ${script} }`, userContexts: [userContext] });
+export async function installPreloadScripts(connection: BidiConnection, userContext?: string): Promise<void> {
+  await Promise.all(
+    READER_INIT_SCRIPTS.map((script) =>
+      connection.send('script.addPreloadScript', { functionDeclaration: `() => { ${script} }`, ...(userContext === undefined ? {} : { userContexts: [userContext] }) }),
+    ),
+  );
 }
 
 /** The library's entries, by name, with the arguments each takes and what it answers. */

@@ -53,6 +53,7 @@ export interface RawSnapshot {
   readonly root_unread?: boolean;
   readonly truncated?: boolean;
   readonly tree: RawNode;
+  /** The window read; absent from a read of the app's status items. */
   readonly window?: { readonly id: string; readonly title?: string };
 }
 
@@ -111,6 +112,8 @@ export interface ProjectedScreen {
   readonly elided: boolean;
   /** The read was cut short by its deadline, a stall, or the node budget (`complete: false`, `truncated`), which the next read may not be; a tree cut only at its depth limit is cut the same way every time. */
   readonly cutShort: boolean;
+  /** The window as it was read, before the app's status items joined it: a screenshot is of the window alone, so only its own read says whether it can be masked. */
+  readonly windowRead?: ProjectedScreen;
   /** The deadline stopped the read: the caller's time ran out before the window was read whole. */
   readonly timedOut: boolean;
   /** The app did not answer for the window itself (`root_unread`). */
@@ -159,6 +162,7 @@ const ROLE_MAP: Readonly<Record<string, string>> = {
   marquee: 'marquee',
   math: 'math',
   menu: 'menu',
+  menubar: 'menubar',
   menubutton: 'button',
   menuitem: 'menuitem',
   navigation: 'navigation',
@@ -281,6 +285,16 @@ function identityOf(node: RawNode, named = false): string {
   return JSON.stringify(named ? ['id+name', node.role, id, name] : ['id', node.role, id]);
 }
 
+/** What `projectSnapshot` takes beside the snapshot and the ids. */
+export interface ProjectOptions {
+  readonly minimized?: boolean;
+  readonly interactive?: boolean;
+  readonly offscreenItems?: boolean;
+  readonly origin?: Rect;
+  readonly onLookAlike?: (identity: string) => void;
+  readonly priorIdOf?: (identity: string) => string | undefined;
+}
+
 /**
  * Projects one snapshot. `idFor` turns a node's identity (its parent's id,
  * and its own role and developer id or name) into the id the harness sees:
@@ -300,7 +314,9 @@ function identityOf(node: RawNode, named = false): string {
  * out. `onLookAlike` hears each identity a
  * look-alike sibling made shared, for a caller that must retire it, keyed by
  * the id the parent held before (`priorIdOf` looks it up without handing one
- * out), since a read cut short gives that parent a fresh one.
+ * out), since a read cut short gives that parent a fresh one. `origin` is
+ * the point every rect is measured from, where it is not the tree's own
+ * root: the window a read of the status items is shown beside.
  */
 export function projectSnapshot(
   raw: RawSnapshot,
@@ -309,11 +325,12 @@ export function projectSnapshot(
     minimized = false,
     interactive = false,
     offscreenItems = false,
+    origin,
     onLookAlike,
     priorIdOf,
-  }: { readonly minimized?: boolean; readonly interactive?: boolean; readonly offscreenItems?: boolean; readonly onLookAlike?: (identity: string) => void; readonly priorIdOf?: (identity: string) => string | undefined } = {},
+  }: ProjectOptions = {},
 ): ProjectedScreen {
-  const window = raw.tree.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
+  const window = origin ?? raw.tree.bounds ?? { x: 0, y: 0, width: 0, height: 0 };
   const bindings = new Map<string, NodeBinding>();
   const secureRects: Rect[] = [];
   let unmaskable = false;
@@ -335,6 +352,8 @@ export function projectSnapshot(
     // A mixed checkbox is neither checked nor unchecked: no state, so check() and uncheck() always reach the control.
     if (CHECKABLE_ROLES.has(node.role) && !rawStates.has('indeterminate')) states.checked = rawStates.has('checked') || node.value === '1';
     else if (rawStates.has('checked')) states.checked = true;
+    // A status item with a menu says so while the menu is closed too.
+    if (rawStates.has('collapsed')) states.expanded = false;
     if (node.role === 'combobox' || node.role === 'disclosure' || node.role === 'menubutton' || node.role === 'treeitem') {
       if (node.available_actions?.includes('Expand') === true || node.available_actions?.includes('Collapse') === true) states.expanded = rawStates.has('expanded');
     }
@@ -405,6 +424,10 @@ export function projectSnapshot(
       }
     };
     for (const child of node.children ?? []) collect(child, false);
+    // A row read without its content (`unread`) has lost the name its content gives it, so it could take the identity
+    // another row held while that one was the scrolled-out row: it gets none. It still counts toward its siblings'
+    // look-alikes, so a sibling it shares an identity with does not take that identity over while it is unread.
+    const unread = (child: RawNode): boolean => child.states?.includes('unread') === true;
     const tally = (named: boolean): Map<string, number> => {
       const counts = new Map<string, number>();
       for (const child of kept) counts.set(identityOf(child, named), (counts.get(identityOf(child, named)) ?? 0) + 1);
@@ -419,7 +442,7 @@ export function projectSnapshot(
     // A node whose children the read cut off lists only some of them: one that looks unique may have a twin the read did not reach, so none takes an id.
     const cut = childrenCut(node) || wrapperCut;
     const children = kept.map((child) => {
-      const seen = plain.get(identityOf(child)) === 1 ? identityOf(child) : named.get(identityOf(child, true)) === 1 ? identityOf(child, true) : undefined;
+      const seen = unread(child) ? undefined : plain.get(identityOf(child)) === 1 ? identityOf(child) : named.get(identityOf(child, true)) === 1 ? identityOf(child, true) : undefined;
       const identity = cut ? undefined : seen;
       // An identity two siblings share may pass on to neither, even where their names tell them apart now.
       if (prior !== undefined && (plain.get(identityOf(child)) ?? 0) > 1) onLookAlike?.(`${prior}/${identityOf(child)}`);
@@ -464,6 +487,33 @@ export function projectSnapshot(
     // The window's accessibility root carries its title; the window server's is the app's name without Screen Recording permission.
     ...(title === undefined ? {} : { title }),
     ...(scrollTargets.vertical === undefined && scrollTargets.horizontal === undefined ? {} : { scrollTargets }),
+  };
+}
+
+/**
+ * A window's screen with the app's status items beside it: their `menubar`
+ * is the last child of the window, and their nodes keep bindings with no
+ * window. A read of either cut short cuts the screen short, and a list
+ * either left out items of makes the screen one that did.
+ */
+export function withStatusItems(screen: ProjectedScreen, items: ProjectedScreen): ProjectedScreen {
+  const bindings = new Map(screen.bindings);
+  for (const [id, binding] of items.bindings) if (id !== ROOT_ID) bindings.set(id, binding);
+  // An open popover can scroll on an axis the window has nothing for: a swipe on the screen then scrolls it.
+  const vertical = screen.scrollTargets?.vertical ?? items.scrollTargets?.vertical;
+  const horizontal = screen.scrollTargets?.horizontal ?? items.scrollTargets?.horizontal;
+  return {
+    ...screen,
+    ...(vertical === undefined && horizontal === undefined
+      ? {}
+      : { scrollTargets: { ...(vertical === undefined ? {} : { vertical }), ...(horizontal === undefined ? {} : { horizontal }) } }),
+    windowRead: screen,
+    root: { ...screen.root, children: [...(screen.root.children ?? []), ...(items.root.children ?? [])] },
+    bindings,
+    truncated: screen.truncated || items.truncated,
+    elided: screen.elided || items.elided,
+    cutShort: screen.cutShort || items.cutShort,
+    timedOut: screen.timedOut || items.timedOut,
   };
 }
 

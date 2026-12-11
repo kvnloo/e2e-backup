@@ -9,7 +9,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
-import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawWindow, Reopened, RunningCopy } from '../../src/driver.ts';
+import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from '../../src/driver.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 
 /** One scripted answer: an envelope, with what the fake does before it answers. */
@@ -29,7 +29,7 @@ export interface Answer {
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
 /** The async methods a scenario scripts. */
-type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'act' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
+type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -127,6 +127,13 @@ export class FakeDriver implements DesktopDriver {
   }
 
 
+  /** What `inDock` answers: false for an app that runs as an accessory, such as a menu bar app. */
+  dock: boolean | null = true;
+
+  inDock(_pid: number): boolean | null {
+    return this.dock;
+  }
+
   processStarted(pid: number): number | null {
     if (this.startsUnreadable || !alive(pid)) return null;
     return this.startTimes.get(pid) ?? 1_000_000 + pid;
@@ -162,6 +169,11 @@ export class FakeDriver implements DesktopDriver {
 
   snapshot(options: Parameters<DesktopDriver['snapshot']>[0]): Promise<Envelope<RawSnapshot>> {
     return this.answer('snapshot', [options], snapshotAnswer('macos/appkit-form'));
+  }
+
+  /** An app with no status items, unless the scenario scripts some. */
+  statusItems(options: Parameters<DesktopDriver['statusItems']>[0]): Promise<Envelope<RawSnapshot | null>> {
+    return this.answer('statusItems', [options], ok(null));
   }
 
   act(options: Parameters<DesktopDriver['act']>[0]): Promise<Envelope<unknown>> {
@@ -212,6 +224,19 @@ export class FakeDriver implements DesktopDriver {
   pointer(x: number, y: number, kind: string, inputId?: number | null, timeoutMs?: number | null, target?: PointerTarget | null): Promise<Envelope<unknown>> {
     this.pointerOptions.push({ inputId: inputId ?? undefined, timeoutMs: timeoutMs ?? undefined, target: target ?? undefined });
     return this.answer('pointer', [x, y, kind], ok({}));
+  }
+
+  /** The desktop engine never reads the menu bar (`@e2e-dev/electron` does): a call fails the test. */
+  menuBar(): Promise<Envelope<readonly RawMenuItem[]>> {
+    return Promise.reject(new Error('the desktop engine read the menu bar'));
+  }
+
+  menuLevel(): Promise<Envelope<readonly RawMenuLevelItem[]>> {
+    return Promise.reject(new Error('the desktop engine read a menu'));
+  }
+
+  menuClick(): Promise<Envelope<unknown>> {
+    return Promise.reject(new Error('the desktop engine pressed a menu item'));
   }
 
   screenshot(options: Parameters<DesktopDriver['screenshot']>[0]): Promise<Envelope<{ readonly scale_factor: number }>> {

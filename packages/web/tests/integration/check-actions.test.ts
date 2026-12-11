@@ -454,6 +454,19 @@ describe('a checkbox or radio an observation lists over no box', () => {
   });
 });
 
+describe('a scroll into view of a locator that never stops moving', () => {
+  it('names its timeout in whole milliseconds', async () => {
+    await page.setContent(
+      '<style>@keyframes s{from{margin-left:0}to{margin-left:200px}}</style>'
+        + '<div style="height:3000px"></div><button style="animation: s 0.1s infinite alternate">Move</button>',
+    );
+    const error = await perform({ kind: 'locator', locator: page.locator('button') }, { kind: 'scrollIntoView' }, 1500);
+    expect(error?.message).toMatch(
+      /^scrollIntoView did not become actionable in time: locator\.scrollIntoViewIfNeeded: Timeout \d+ms exceeded\. element is not stable/,
+    );
+  });
+});
+
 describe('a tap on a locator that never appears', () => {
   it('fails NOT_ACTIONABLE within one deadline, as a plain click does', async () => {
     await page.setContent('<p>Nothing to tap</p>');

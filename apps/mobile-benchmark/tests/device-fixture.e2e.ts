@@ -1,8 +1,9 @@
 /**
  * The device methods on `context` no scenario flow needs, each with something the app
  * shows or the fixture reads back: the Control Inventory screen prints the
- * color scheme and the orientation, the home list is where a relaunch lands,
- * and `foregroundApp` says which app is in front.
+ * color scheme, the orientation, and the user defaults it launched with, the
+ * home list is where a relaunch lands, and `foregroundApp` says which app is
+ * in front.
  */
 
 import { BUILDS, expect, openScenario, test } from './fixtures.ts';
@@ -126,6 +127,32 @@ test.describe('device fixture', () => {
       .toBe(true);
     expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('inventory-header')).toBeHidden();
+  });
+
+  // A normal launch passes no arguments, so the line stays off the screen
+  // on both platforms (Android has no user defaults for the app to read).
+  test('Control Inventory shows no launch arguments on a normal launch', async ({ screen }) => {
+    await expect(screen.getByTestId('inventory-header')).toBeVisible();
+    await expect(screen.getByTestId('launch-arguments')).toBeHidden();
+  });
+
+  // Named launch arguments reach an iOS app as `-name value` user defaults,
+  // in the encoding the mobile reference's table documents: a string the
+  // plist parser would misread (one that reads as an array, such as
+  // `(draft)`, or a leading `-` that reads as the next flag) gets quotes,
+  // `true` becomes YES, and a list becomes a plist array, with quotes on an
+  // item that holds a space. Control Inventory prints the user defaults it
+  // reads.
+  test('openApp hands named launch arguments to the app as user defaults', { platforms: ['ios'] }, async ({ context }) => {
+    await openScenario(context, 'Control Inventory', () =>
+      context.openApp(APP_ID, {
+        relaunch: true,
+        launchArguments: { e2eQuoted: '(draft)', e2eFlag: true, e2eCount: -1, e2eList: ['fr', 'a b'] },
+      }),
+    );
+    await expect(context.screen.getByTestId('launch-arguments')).toHaveText(
+      'e2eQuoted="(draft)" e2eFlag="YES" e2eCount="-1" e2eList=["fr","a b"]',
+    );
   });
 
   test('isAppInstalled finds the app under test and no app that is absent', async ({ context }) => {

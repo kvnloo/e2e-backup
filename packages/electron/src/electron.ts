@@ -23,7 +23,7 @@ import type { DialogHandler } from './dialogs.ts';
 import { unsupported } from './errors.ts';
 import { WindowConditions } from './expectation.ts';
 import { holdsSecret, selectorLocator, timeoutOption } from './fixture-arguments.ts';
-import type { Electron, ElectronContextMembers, ElectronExpectation, ElectronExtension, ElectronLaunchOptions, ElectronMainModule, ElectronMetadata, ElectronWindow, WindowMatcher } from './fixtures.ts';
+import type { Electron, ElectronContextMembers, ElectronExpectation, ElectronExtension, ElectronLaunchOptions, ElectronMainModule, ElectronMetadata, ElectronPressOptions, ElectronWindow, WindowMatcher } from './fixtures.ts';
 import { checkLaunchOptions } from './options.ts';
 import { createScreenMembers } from './screen-members.ts';
 import type { ElectronSurface } from './surface.ts';
@@ -126,6 +126,7 @@ function createElectron(surface: ElectronSurface, step: EngineStepFactory, focus
     return value;
   };
   const keyLabel = (key: unknown): string => String(key);
+  const pressLabel = (key: unknown, options?: ElectronPressOptions): string => `${String(key)}${typeof options === 'object' && options !== null && options.native === true ? ' (native)' : ''}`;
   const charsLabel = (value: unknown): string => `${typeof value === 'string' ? [...value].length : 0} chars`;
   /** Typing with a delay between keys, which asks for time on top of the action. */
   const paced = (options?: { readonly delay?: number }): boolean => {
@@ -159,7 +160,12 @@ function createElectron(surface: ElectronSurface, step: EngineStepFactory, focus
     }),
     activeWindow: () => handle(surface.shownWindow()),
     keyboard: {
-      press: step({ name: 'context.keyboard.press', label: keyLabel }, async (call, key: string) => surface.pressKey(plainText(key, 'press'), call)),
+      press: step({ name: 'context.keyboard.press', label: pressLabel }, async (call, key: string, options?: ElectronPressOptions) => {
+        const native = options?.native === undefined ? false : options.native;
+        if (typeof native !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'context.keyboard.press({ native }) takes a boolean');
+        const pressed = plainText(key, 'press');
+        await (native ? surface.pressNativeKey(pressed, call) : surface.pressKey(pressed, call));
+      }),
       down: holdKey('down'),
       up: holdKey('up'),
       type: step(
@@ -194,6 +200,19 @@ function createElectron(surface: ElectronSurface, step: EngineStepFactory, focus
         numbers('wheel(deltaX, deltaY)', deltaX, deltaY);
         await surface.input('mouse.wheel', (window, budget) => sendWheel(budget, window, deltaX, deltaY), call);
       }),
+    },
+    menu: {
+      items: step({ name: 'context.menu.items' }, (call) => surface.menuItems(call)),
+      click: step(
+        { name: 'context.menu.click', label: (path: readonly (string | RegExp)[]) => (Array.isArray(path) ? path.map(String).join(' > ') : ''), timeout: (_path, options?: { readonly timeout?: number }) => timeoutOption(options) },
+        async (call, path: readonly (string | RegExp)[], _options?: { readonly timeout?: number }) => {
+          // `Array.from` reads a hole as undefined, which `every` would skip.
+          if (!Array.isArray(path) || path.length === 0 || !Array.from(path).every(isPattern)) {
+            throw new TestError('INVALID_ARGUMENT', "context.menu.click() takes the item's path from the menu bar down, a string or a RegExp per level: ['File', 'Save']");
+          }
+          await surface.clickMenu(path, call);
+        },
+      ),
     },
     evaluate: <R, A>(fn: (electron: ElectronMainModule, arg: A) => R | Promise<R>, arg?: A): Promise<R> => evaluate(fn as (electron: ElectronMainModule, arg: unknown) => unknown, arg) as Promise<R>,
     windows: () => surface.openWindows().map(handle),

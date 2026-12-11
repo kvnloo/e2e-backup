@@ -69,7 +69,7 @@ describe('page library', () => {
     let receive: (message: string) => void = () => undefined;
     const transport: BidiTransport = {
       send: (message) => {
-        const parsed = JSON.parse(message) as { id: number; method: string; params: { functionDeclaration: string; userContexts: string[] } };
+        const parsed = JSON.parse(message) as { id: number; method: string; params: { functionDeclaration: string; userContexts?: string[] } };
         expect(parsed.method).toBe('script.addPreloadScript');
         expect(parsed.params.userContexts).toEqual(['user']);
         declarations.push(parsed.params.functionDeclaration);
@@ -97,6 +97,27 @@ describe('page library', () => {
     const record = (key: string): unknown => vm.runInContext(`globalThis[Symbol.for(${JSON.stringify(key)})]`, page);
     expect(record(CLOSED_SHADOW_ROOTS_KEY)).toBeInstanceOf(vm.runInContext('WeakMap', page) as WeakMapConstructor);
     expect(record('e2e.modalDialogOrder')).toBeInstanceOf(vm.runInContext('WeakMap', page) as WeakMapConstructor);
+  });
+
+  it('omits userContexts when registering preload scripts for the whole session', async () => {
+    const seen: Record<string, unknown>[] = [];
+    let receive: (message: string) => void = () => undefined;
+    const transport: BidiTransport = {
+      send: (message) => {
+        const parsed = JSON.parse(message) as { id: number; method: string; params: Record<string, unknown> };
+        expect(parsed.method).toBe('script.addPreloadScript');
+        seen.push(parsed.params);
+        queueMicrotask(() => receive(JSON.stringify({ type: 'success', id: parsed.id, result: { script: `preload-${parsed.id}` } })));
+      },
+      onMessage: (handler) => {
+        receive = handler;
+      },
+      onClose: () => undefined,
+      close: () => undefined,
+    };
+    await installPreloadScripts(new BidiConnection(transport));
+    expect(seen).toHaveLength(READER_INIT_SCRIPTS.length);
+    for (const params of seen) expect(params).not.toHaveProperty('userContexts');
   });
 });
 

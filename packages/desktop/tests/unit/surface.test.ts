@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { readPngSize, type EngineCall, type EngineStepFactory, type EngineStepOptions, type SemanticNode } from '@e2e-dev/core/engine';
+import { FIRST_SCREEN, readPngSize, type EngineCall, type EngineStepFactory, type EngineStepOptions, type SemanticNode } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createDesktop } from '../../src/desktop.ts';
+import type { RawSnapshot } from '../../src/nodes.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { DesktopSurface } from '../../src/surface.ts';
 import { alive, failure, fakeDriver, runningCopy, slowly, snapshotAnswer, spawnApp, standIn, type Answer, type FakeDriver, type Scenario, type Scripted } from '../helpers/fake-driver.ts';
@@ -46,6 +47,21 @@ function renamed(name: string, from: string, to: string): Answer {
 /** A snapshot answer of one window with the nodes given. */
 function screen(windowId: string, tree: Record<string, unknown>, extra: Record<string, unknown> = {}): Answer {
   return ok({ snapshot_id: 's', window: { id: windowId }, tree: { role: 'window', ...tree }, ...extra });
+}
+
+/** The status items of an app as the driver answers them: one item, its menu open or closed. */
+function statusItems(open: boolean): RawSnapshot {
+  const menu = { role: 'menu', children: [{ ref_id: '@s:e2', role: 'menuitem', name: 'Start focus', native_id: { kind: 'ax_identifier', value: 'start' }, bounds: { x: 1405, y: 60, width: 162, height: 24 } }] };
+  const item = { ref_id: '@s:e1', role: 'menuitem', name: 'Focus', native_id: { kind: 'ax_identifier', value: 'focus' }, states: [open ? 'expanded' : 'collapsed'], bounds: { x: 1409, y: 3, width: 59, height: 24 }, children: open ? [menu] : [] };
+  return { snapshot_id: 's', tree: { role: 'application', children: [{ role: 'menubar', children: [item] }] } };
+}
+
+/** A menu bar app: no Dock icon, no window, and the status items above, their menu open once `menu.open` is set. */
+function menuBarApp(scenario: Scenario = {}): { fake: FakeDriver; menu: { open: boolean } } {
+  const menu = { open: false };
+  const fake = fakeDriver({ listWindows: [ok([])], statusItems: [() => ok(statusItems(menu.open))], ...scenario });
+  fake.dock = false;
+  return { fake, menu };
 }
 
 const testId = (value: string) => ({ kind: 'query', query: { kind: 'testId', value: { kind: 'string', value, exact: true } } }) as const;
@@ -469,7 +485,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
     });
   }, 30_000);
 
-  it('opens an attached copy that opens no window on the reopen event on an empty screen, without waiting for one', async () => {
+  it('opens an attached copy that opens no window on the reopen event with no window, without waiting for one', async () => {
     const { surface, fake, logs } = await startedSurface({ runningCopies: [runningCopy()], reopen: [ok({ sent: true, window: false })], listWindows: [ok([])] }, attach);
     const started = Date.now();
     await surface.restart(operation());
@@ -479,7 +495,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
     // The copy's start time goes along, so the driver refuses a later process given the same id.
     expect(copyStarted).toBe(fake.processStarted(fake.pid));
     expect(typeof inputId).toBe('number');
-    expect(logs.at(-1)).toBe('SpikeForm showed no window and opened none on the reopen event a click on its Dock icon sends; the session opens on an empty screen');
+    expect(logs.at(-1)).toBe('SpikeForm showed no window and opened none on the reopen event a click on its Dock icon sends; the session opens with no window');
     expect((await surface.observe(operation(), undefined)).root.children ?? []).toEqual([]);
   });
 
@@ -491,12 +507,12 @@ describe('DesktopSurface: attaching to a running copy', () => {
     expect((await surface.observe(operation(), undefined)).root.children ?? []).not.toEqual([]);
   });
 
-  it('opens on an empty screen and says why when the reopen event could not be sent', async () => {
+  it('opens with no window and says why when the reopen event could not be sent', async () => {
     const refused = failure('ACTION_NOT_SUPPORTED', 'not_delivered', '2 copies of dev.e2e.spike.form run, and the reopen event names the app by its bundle id, so it could reach another copy');
     const { surface, logs } = await startedSurface({ runningCopies: [runningCopy()], reopen: [refused], listWindows: [ok([])] }, attach);
     await surface.restart(operation());
     expect(logs.at(-1)).toBe(
-      'SpikeForm shows no window, and the session could not send it the reopen event that opens one (2 copies of dev.e2e.spike.form run, and the reopen event names the app by its bundle id, so it could reach another copy); it opens on an empty screen',
+      'SpikeForm shows no window, and the session could not send it the reopen event that opens one (2 copies of dev.e2e.spike.form run, and the reopen event names the app by its bundle id, so it could reach another copy); it opens with no window',
     );
     expect((await surface.observe(operation(), undefined)).root.children ?? []).toEqual([]);
   });
@@ -737,6 +753,123 @@ describe('DesktopSurface: reading', () => {
   it('reads an app with no window as an empty screen', async () => {
     const { surface } = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), ok([])] }, { observe: false });
     expect(await surface.locate(testId('username'), operation())).toEqual([]);
+  });
+
+  it('opens an app with no Dock icon and no window on its status items, and taps one by its ref', async () => {
+    const { fake, menu } = menuBarApp();
+    const { surface } = await launched(fake, { observe: false });
+    const observed = await surface.observe(operation(), undefined);
+    expect(observed.root).toMatchObject({ role: 'application', children: [{ role: 'menubar', children: [{ role: 'menuitem', name: 'Focus', states: { expanded: false } }] }] });
+    expect(observed.location).toBe('SpikeForm');
+    // With no window, its box is where it is on the screen.
+    const [focus] = await surface.locate(testId('focus'), operation());
+    expect(focus).toMatchObject({ rect: { x: 1409, y: 3, width: 59, height: 24 } });
+    expect(await surface.locate(testId('start'), operation())).toEqual([]);
+    await surface.perform(focus!.ref, { kind: 'tap' }, operation());
+    expect(last(fake, 'act')).toMatchObject({ ref: '@s:e1', action: 'click' });
+    menu.open = true;
+    const [again] = await surface.locate(testId('focus'), operation());
+    expect(again?.ref.id).toBe(focus!.ref.id);
+    expect(again?.states?.expanded).toBe(true);
+    expect(await surface.locate(testId('start'), operation())).toHaveLength(1);
+  });
+
+  it('reads the status items beside the window, as its last child, in no window of their own', async () => {
+    const minimized = windows(() => [{ id: 'w-mine', visible: false, minimized: true }]);
+    const { surface, fake } = await launched({ statusItems: [ok(statusItems(false))], listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel' }]), windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel' }]), minimized] }, { observe: false });
+    const observed = await surface.observe(operation(), undefined);
+    expect(observed.root.role).toBe('window');
+    expect(observed.root.children?.at(-1)).toMatchObject({ role: 'menubar', children: [{ role: 'menuitem', name: 'Focus' }] });
+    // The window's minimized state is the window's: the menu bar still shows the item, with the id it had.
+    const [focus] = await surface.locate(testId('focus'), operation());
+    expect(focus?.states?.hidden).toBeUndefined();
+    expect((await surface.locate(testId('username'), operation()))[0]?.states?.hidden).toBe(true);
+    expect(focus?.ref.id).toBe(observed.root.children?.at(-1)?.children?.[0]?.ref.id);
+    // A key goes through a window, and the item is in none.
+    await expect(surface.perform(focus!.ref, { kind: 'press', key: 'Enter' }, operation())).rejects.toThrow(/belongs to a status item, in no window, and a key goes through a window/);
+    expect(fake.of('press')).toEqual([]);
+  });
+
+  it("taps a status item through the test's screen, which names the first window, with no window open and with one", async () => {
+    const first = { ...operation(), screen: FIRST_SCREEN };
+    const { fake } = menuBarApp();
+    const { surface } = await launched(fake, { observe: false });
+    const [focus] = await surface.locate(testId('focus'), first);
+    await surface.perform(focus!.ref, { kind: 'tap' }, first);
+    expect(last(fake, 'act')).toMatchObject({ ref: '@s:e1', action: 'click' });
+    // The snapshot fixture is of window w-8032: the listing names it so, which makes it the first window.
+    const windowed = await launched({ statusItems: [ok(statusItems(false))], listWindows: [windows(() => [{ id: 'w-8032', is_focused: true }])] }, { observe: false });
+    const [item] = await windowed.surface.locate(testId('focus'), first);
+    await windowed.surface.perform(item!.ref, { kind: 'tap' }, first);
+    expect(last(windowed.fake, 'act')).toMatchObject({ ref: '@s:e1', action: 'click' });
+  });
+
+  it('gives a status item a new id once the app showed none in between', async () => {
+    const { surface } = await launched({ statusItems: [ok(statusItems(false)), ok(statusItems(false)), ok(null), ok(statusItems(false))] }, { observe: false });
+    const [first] = await surface.locate(testId('focus'), operation());
+    expect(await surface.locate(testId('focus'), operation())).toEqual([]);
+    const [again] = await surface.locate(testId('focus'), operation());
+    expect(again?.ref.id).not.toBe(first?.ref.id);
+  });
+
+  it('acts on a status item while a test holds another window active', async () => {
+    const { surface, fake } = await launched({ statusItems: [ok(statusItems(false))], listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel' }])] }, { observe: false });
+    await surface.activateWindow('w-panel', { signal, timeoutMs: 5_000 });
+    const [focus] = await surface.locate(testId('focus'), operation());
+    await surface.perform(focus!.ref, { kind: 'tap' }, operation());
+    expect(last(fake, 'act')).toMatchObject({ ref: '@s:e1', action: 'click' });
+  });
+
+  it('never takes a read of the status items the app did not answer for an app that shows none', async () => {
+    const busy = failure('APP_UNRESPONSIVE', 'not_delivered', 'the app did not answer in time', { retryable: true });
+    let stalled = false;
+    const { fake } = menuBarApp({ statusItems: [() => (stalled ? busy : ok(statusItems(false)))] });
+    const { surface } = await launched(fake, { observe: false });
+    stalled = true;
+    await expect(surface.locate(testId('focus'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+    // Beside a window too: the window alone is not the whole screen.
+    let stalls = false;
+    const windowed = await launched({ statusItems: [() => (stalls ? busy : ok(null))] }, { observe: false });
+    stalls = true;
+    await expect(windowed.surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+  });
+
+  it('reads a status items read cut short as a screen read only in part', async () => {
+    const { surface } = await launched({ statusItems: [ok({ ...statusItems(false), complete: false })] }, { observe: false });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/read only in part/) });
+  });
+
+  it("reads a status popover's long list whole for a locator, and leaves its rows out of view out for an observation, as a window's", async () => {
+    const row = (index: number) => ({ ref_id: `@s:e${index + 2}`, role: 'row', name: `Timer ${index}`, native_id: { kind: 'ax_identifier', value: `timer-${index}` } });
+    const popover = (whole: boolean): RawSnapshot => {
+      const list = { ref_id: '@s:e2', role: 'table', name: 'Timers', children: whole ? [row(1), row(90)] : [row(1)], ...(whole ? {} : { elided: 120 }) };
+      return { snapshot_id: 's', tree: { role: 'application', children: [{ role: 'menubar', children: [{ ref_id: '@s:e1', role: 'menuitem', name: 'Focus', states: ['expanded'], children: [list] }] }] } };
+    };
+    const { surface, fake } = await launched({ statusItems: [(_fake, args) => ok(popover((args[0] as { offscreenItems?: boolean }).offscreenItems === true))] }, { observe: false });
+    await expect(surface.locate(testId('timer-90'), operation())).resolves.toHaveLength(1);
+    const observed = await surface.observe(operation(), undefined);
+    const find = (node: SemanticNode): SemanticNode | undefined => (node.role === 'table' ? node : (node.children ?? []).map(find).find((found) => found !== undefined));
+    const table = find(observed.root);
+    expect(table).toMatchObject({ name: 'Timers', childrenOutOfView: 120 });
+    expect(table?.children?.map((child) => child.testId)).toEqual(['timer-1']);
+    expect(fake.of('statusItems').map((call) => (call.args[0] as { offscreenItems?: boolean }).offscreenItems).slice(-2)).toEqual([true, false]);
+  });
+
+  it('reads the status items of an app with no Dock icon under a system dialog, and never those of one with a Dock icon as its screen', async () => {
+    const dialog = windows(() => [{ id: 'w-siri', is_focused: true, system: true }]);
+    const { fake } = menuBarApp({ listWindows: [ok([]), dialog] });
+    const { surface } = await launched(fake, { observe: false });
+    expect(await surface.locate(testId('focus'), operation())).toHaveLength(1);
+    const docked = await launched({ statusItems: [ok(statusItems(false))], listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), dialog] }, { observe: false });
+    await expect(docked.surface.locate(testId('focus'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', message: expect.stringMatching(/only a system dialog/) });
+  });
+
+  it('refuses a screenshot and a key for an app that shows only status items, saying why', async () => {
+    const { fake } = menuBarApp();
+    const { surface } = await launched(fake, { observe: false });
+    surface.open({});
+    await expect(surface.screenshot({}, operation())).rejects.toThrow('SpikeForm has no window to capture: a screenshot is of a window, and its status items are in none');
+    await expect(surface.pressKey('Escape', operation())).rejects.toThrow('SpikeForm runs but has no window, so no key can reach it; nothing was sent');
   });
 
   it('fails, never with an empty screen or a closed window, once the screen locks after the open', async () => {
@@ -1985,6 +2118,13 @@ describe('DesktopSurface: pixels', () => {
   const form = () => renamed('macos/sign-in-form', 'w-8321', 'w-mine') as Form;
   const plain = () => JSON.parse(JSON.stringify(form()).replaceAll('"secure"', '"required"')) as Form;
   const capture = (answer: Form): Answer => ({ ok: true, writePng: { width: answer.data.tree.bounds.width, height: answer.data.tree.bounds.height }, data: { scale_factor: 1 } });
+
+  it('captures a window read whole, though the read of the status items beside it was cut short', async () => {
+    const shot = plain();
+    const { surface } = await launched({ snapshot: [shot], screenshot: [capture(shot)], statusItems: [ok({ ...statusItems(false), complete: false })] });
+    surface.open({});
+    await expect(surface.screenshot({}, operation())).resolves.toBeInstanceOf(Uint8Array);
+  });
 
   it('captures the window as PNG bytes with every secure field painted over', async () => {
     const shot = form();

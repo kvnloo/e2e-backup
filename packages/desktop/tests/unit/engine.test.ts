@@ -1,5 +1,7 @@
 import { EngineError, readPngSize, type EngineCall, type EngineEvent, type EngineStepFactory, type EngineStepOptions, type EngineWorker, type Screen } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppProcess } from '../../src/app-process.ts';
+import * as driver from '../../src/driver.ts';
 import { defineDesktop, desktop } from '../../src/engine.ts';
 import type { DesktopExtension } from '../../src/fixtures.ts';
 import { resolveOptions } from '../../src/options.ts';
@@ -141,6 +143,21 @@ describe('desktop()', () => {
 });
 
 describe('desktop(): worker and handles', () => {
+  it('gives clipboard restoration half the handle disposal budget and app quit the full budget', async () => {
+    const { worker } = await started();
+    const handle = await worker.open({ signal });
+    const driverCall = vi.spyOn(driver, 'call');
+    const quit = vi.spyOn(AppProcess.prototype, 'quit');
+    try {
+      await handle.dispose({ signal, timeoutMs: 1_000 });
+      expect.soft(driverCall).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ label: 'restore the clipboard', signal, timeoutMs: 500 }));
+      expect(quit).toHaveBeenCalledWith(signal, 1_000);
+    } finally {
+      driverCall.mockRestore();
+      quit.mockRestore();
+    }
+  });
+
   it('starts a worker, says which driver it runs, and opens one handle at a time', async () => {
     const { worker, notices } = await started();
     expect(notices).toEqual(['desktop driver 0.0.0-test on macOS']);

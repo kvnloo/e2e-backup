@@ -22,11 +22,15 @@ mod input;
 mod launch;
 #[cfg(target_os = "macos")]
 mod layout;
+#[cfg(target_os = "macos")]
+mod menu;
 mod refs;
 mod roles;
 mod runs;
 #[cfg(target_os = "macos")]
 mod snapshot;
+#[cfg(target_os = "macos")]
+mod status_items;
 #[cfg(target_os = "macos")]
 mod system;
 #[cfg(target_os = "macos")]
@@ -129,6 +133,17 @@ pub async fn processes_carrying(token: String) -> Option<Vec<i32>> {
     spawn_blocking(move || process::carrying(&token)).await.ok().flatten()
 }
 
+/// Whether the app shows in the Dock; `null` when no app runs as `pid`. An app that does not, such as a menu bar app,
+/// may run with no window at all.
+#[napi]
+pub fn in_dock(pid: i32) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    return objc2::rc::autoreleasepool(|_| launch::in_dock(pid));
+    // Windows has no Dock, and no app there is read by anything but its windows.
+    #[cfg(windows)]
+    return process::started(pid).map(|_| true);
+}
+
 /// Drops the refs of a process that quit.
 #[napi]
 pub fn forget_process(pid: i32) {
@@ -222,23 +237,58 @@ fn window_id(id: &str) -> Outcome<u32> {
     id.parse::<u32>().map_err(|_| Failure::refused(codes::WINDOW_NOT_FOUND, format!("\"{id}\" is not a window id")))
 }
 
+#[cfg(target_os = "macos")]
+fn request(pid: i32, max_depth: u32, interactive: bool, offscreen_items: bool, deadline: Instant) -> snapshot::Request {
+    snapshot::Request { pid, max_depth: max_depth as usize, interactive, offscreen_items, deadline }
+}
+
 /// One window's accessibility tree.
 #[napi(ts_return_type = "Promise<Envelope<RawSnapshot>>")]
 pub async fn snapshot(options: SnapshotOptions) -> Value {
     let deadline = deadline(options.timeout_ms);
     blocking(move || {
-        let request = snapshot::Request {
+        let window = window_id(&options.window_id)?;
+        #[cfg(target_os = "macos")]
+        let read = snapshot::snapshot(request(options.pid, options.max_depth, options.interactive, options.offscreen_items, deadline), window);
+        #[cfg(windows)]
+        let read = snapshot::snapshot(snapshot::Request {
             pid: options.pid,
-            window: window_id(&options.window_id)?,
+            window,
             max_depth: options.max_depth as usize,
             interactive: options.interactive,
-            #[cfg(target_os = "macos")]
-            offscreen_items: options.offscreen_items,
             deadline,
-        };
-        data(snapshot::snapshot(request)?)
+        });
+        data(read?)
     })
     .await
+}
+
+#[napi(object)]
+pub struct StatusItemsOptions {
+    pub pid: i32,
+    pub max_depth: u32,
+    pub interactive: bool,
+    /// Read the items of a long list in an open menu or popover that are out of view too, as `SnapshotOptions` does
+    /// for a window; without it they are left out and counted (`elided`).
+    pub offscreen_items: bool,
+    pub timeout_ms: f64,
+}
+
+/// The app's status items in the menu bar, as a snapshot of their own: an `application` holding a `menubar` of one
+/// node per item, with its open menu or the popover it shows. `null` when the app shows none, as every app on Windows
+/// does: its notification area icons are not read.
+#[napi(ts_return_type = "Promise<Envelope<RawSnapshot | null>>")]
+pub async fn status_items(options: StatusItemsOptions) -> Value {
+    #[cfg(target_os = "macos")]
+    {
+        let deadline = deadline(options.timeout_ms);
+        blocking(move || data(status_items::snapshot(request(options.pid, options.max_depth, options.interactive, options.offscreen_items, deadline))?)).await
+    }
+    #[cfg(windows)]
+    {
+        let _ = options;
+        envelope(Ok(Value::Null))
+    }
 }
 
 #[napi(object)]
@@ -426,6 +476,67 @@ pub async fn pointer(x: f64, y: f64, kind: String, input_id: Option<u32>, timeou
         Ok(serde_json::json!({}))
     })
     .await
+}
+
+/// Every item of an app's menu bar, with their submenus, read with the menus closed.
+#[napi(ts_return_type = "Promise<Envelope<readonly RawMenuItem[]>>")]
+pub async fn menu_bar(pid: i32, timeout_ms: f64) -> Value {
+    let deadline = deadline(timeout_ms);
+    #[cfg(target_os = "macos")]
+    return blocking(move || data(menu::read(pid, deadline)?)).await;
+    #[cfg(windows)]
+    return no_menu_bar(pid, deadline);
+}
+
+#[napi(object)]
+pub struct MenuLevelOptions {
+    pub pid: i32,
+    /// One title per level from the menu bar down, each matched exactly; empty for the menu bar's own items.
+    pub path: Vec<String>,
+    pub timeout_ms: f64,
+}
+
+/// The items of one menu of an app's menu bar, the one a path of titles opens, read with the menus closed and without
+/// reading any other menu.
+#[napi(ts_return_type = "Promise<Envelope<readonly RawMenuLevelItem[]>>")]
+pub async fn menu_level(options: MenuLevelOptions) -> Value {
+    let deadline = deadline(options.timeout_ms);
+    #[cfg(target_os = "macos")]
+    return blocking(move || data(menu::level(options.pid, &options.path, deadline)?)).await;
+    #[cfg(windows)]
+    return no_menu_bar(options.pid, deadline);
+}
+
+#[napi(object)]
+pub struct MenuClickOptions {
+    pub pid: i32,
+    /// One title per level from the menu bar down, each matched exactly: `["File", "Save"]`.
+    pub path: Vec<String>,
+    /// Per level of `path`, the titles of every item the caller read there; a level that reads otherwise now is refused.
+    pub titles: Vec<Vec<String>>,
+    /// Names this press, so `cancelInput` can stop it before the item is pressed.
+    pub input_id: Option<u32>,
+    pub timeout_ms: f64,
+}
+
+/// Presses the menu item a path of titles names, as choosing it from the open menu does, with the menus closed.
+#[napi(ts_return_type = "Promise<Envelope<unknown>>")]
+pub async fn menu_click(options: MenuClickOptions) -> Value {
+    let deadline = deadline(options.timeout_ms);
+    #[cfg(target_os = "macos")]
+    return blocking(move || {
+        menu::click(options.pid, &options.path, &options.titles, options.input_id, deadline)?;
+        Ok(serde_json::json!({}))
+    })
+    .await;
+    #[cfg(windows)]
+    return no_menu_bar(options.pid, deadline);
+}
+
+/// A Windows app has no menu bar of the system's: each window draws its own menu, if any.
+#[cfg(windows)]
+fn no_menu_bar(_pid: i32, _deadline: Instant) -> Value {
+    envelope(Err(Failure::refused(codes::ACTION_NOT_SUPPORTED, "the menu bar is read and clicked on macOS only")))
 }
 
 #[napi(object)]

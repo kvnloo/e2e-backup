@@ -48,7 +48,6 @@ import { DialogRouter, type DialogHandler, type OpenedDialog } from './dialogs.t
 import type { LocalValue } from './evaluation.ts';
 import { closedTab, invalidState, isGone, notActionable, stale, superseded, unreachable } from './errors.ts';
 import { traverseHistory } from './history.ts';
-import { installPreloadScripts } from './page-lib.ts';
 import type { BidiConnection } from './protocol/connection.ts';
 import { locateInTab, observeTab, type ReadContext } from './read.ts';
 import { captureState, readState, restoreState } from './state.ts';
@@ -70,6 +69,10 @@ interface CreatedTab {
 
 export class BidiSurface implements EngineDisposable {
   private userContext: string | undefined;
+  /** Created user context whose initial `setViewport` is still in flight; tracked for teardown without exposing an unsized context to `requireUserContext()`. */
+  private pendingUserContext: string | undefined;
+  /** User-context replacement currently in flight (`clearState` / `setStorage`), so `resize` waits for the new context instead of failing mid-swap. */
+  private replacing: Promise<void> | undefined;
   private readonly tabs = new TabSet();
   /**
    * How many tabs the engine is creating itself. The created event can come
@@ -120,8 +123,9 @@ export class BidiSurface implements EngineDisposable {
     if (this.closed) return;
     this.closed = true;
     this.generation += 1;
-    const userContext = this.userContext;
+    const userContext = this.userContext ?? this.pendingUserContext;
     this.userContext = undefined;
+    this.pendingUserContext = undefined;
     this.tabs.endAttempt();
     this.ownContexts.clear();
     this.dialogs.close();
@@ -234,9 +238,8 @@ export class BidiSurface implements EngineDisposable {
   private adoptPopup(info: CreatedTab): void {
     if (info.userContext !== this.userContext || this.ownContexts.has(info.context)) return;
     if (this.tabs.open.some((tab) => tab.context === info.context)) return;
-    const tab = new Tab(this.connection(), info.context);
+    const tab = new Tab(this.connection(), info.context, (atOrigin) => this.worker.foreground.notePointer(atOrigin));
     this.tabs.add(tab, 'app');
-    void this.sizeTab(tab).catch(() => undefined);
     this.emit({ type: 'navigation', line: `the app opened a new tab${info.url === '' || info.url === 'about:blank' ? '' : ` at ${info.url}`}` });
   }
 
@@ -261,9 +264,9 @@ export class BidiSurface implements EngineDisposable {
   }
 
   /**
-   * Makes the handle's user context, with the preload script, and its first
-   * tab, for `generation`: once a newer one took over (the handle closed, or
-   * its state was cleared again), it removes what it made and changes nothing.
+   * Makes the handle's user context and its first tab, for `generation`: once
+   * a newer one took over (the handle closed, or its state was cleared again),
+   * it removes what it made and changes nothing.
    */
   private async openUserContext(generation: number): Promise<void> {
     if (generation !== this.generation || this.closed) throw superseded();
@@ -272,9 +275,21 @@ export class BidiSurface implements EngineDisposable {
       await this.worker.removeUserContext(userContext).catch(() => undefined);
       throw superseded();
     }
-    // From here the context is the surface's: whoever takes over removes it.
+    // Tracked for teardown while sizing is in flight, without exposing an unsized context to `requireUserContext()`.
+    this.pendingUserContext = userContext;
+    try {
+      await this.sizeUserContext(userContext, this.viewport);
+      if (generation !== this.generation || this.closed) throw superseded();
+    } catch (cause) {
+      if (this.pendingUserContext === userContext) {
+        this.pendingUserContext = undefined;
+        await this.worker.removeUserContext(userContext).catch(() => undefined);
+      }
+      throw cause;
+    }
+    this.pendingUserContext = undefined;
+    // From here the context is sized and owned by the surface: whoever takes over removes it.
     this.userContext = userContext;
-    await installPreloadScripts(this.connection(), userContext);
     const tab = await this.newTab(generation);
     if (generation !== this.generation) throw superseded();
     this.tabs.startOver(tab);
@@ -311,12 +326,11 @@ export class BidiSurface implements EngineDisposable {
     if (generation !== this.generation) throw superseded();
     const context = await this.createContext(background);
     if (generation !== this.generation) throw superseded();
-    const tab = new Tab(this.connection(), context);
+    const tab = new Tab(this.connection(), context, (atOrigin) => this.worker.foreground.notePointer(atOrigin));
     this.tabs.add(tab, background ? 'blank' : 'attempt');
     try {
-      await this.sizeTab(tab);
-      // Firefox starts a new tab's pointer where the previous user of the window left it, so the first page it loads sees a hover there; a move puts it at the corner, where `Mouse` says it is. A tab behind the others gets it when it comes to the front (`Foreground`): until then Firefox would move the pointer of the tab in front.
-      if (!background) await tab.mouse.move(0, 0);
+      // Firefox shares one window pointer across tabs, so a tab opened after a pointer move sees a hover where the previous tab left it. Chromium isolates each tab's pointer, and Firefox needs no reset while the pointer is still at `(0, 0)`.
+      if (!background && this.worker.foreground.needsPointerReset()) await tab.mouse.move(0, 0);
     } catch (cause) {
       // A tab that could not be set up is no tab of the handle: left open it would be listed, and could be the first, with nothing shown.
       this.tabs.drop(tab);
@@ -328,8 +342,8 @@ export class BidiSurface implements EngineDisposable {
     return tab;
   }
 
-  private async sizeTab(tab: Tab): Promise<void> {
-    await this.connection().send('browsingContext.setViewport', { context: tab.context, viewport: { width: this.viewport.width, height: this.viewport.height } });
+  private async sizeUserContext(userContext: string, viewport: ViewportSize): Promise<void> {
+    await this.connection().send('browsingContext.setViewport', { userContexts: [userContext], viewport: { width: viewport.width, height: viewport.height } });
   }
 
   /** Closes a tab, which stays one of the handle's when the browser refused: a close that did not happen is not reported as one. */
@@ -343,17 +357,27 @@ export class BidiSurface implements EngineDisposable {
   }
 
   /** Removes the handle's user context with its tabs and opens a fresh one in its place. */
-  private async replaceUserContext(): Promise<void> {
+  private replaceUserContext(): Promise<void> {
     // A handle that closed opens nothing again, however long the caller waited before it asked (`setStorage` reads its Blob first).
-    if (this.closed) throw invalidState('the browser context has closed');
+    if (this.closed) return Promise.reject(invalidState('the browser context has closed'));
     const generation = (this.generation += 1);
-    const old = this.userContext;
+    const old = this.userContext ?? this.pendingUserContext;
     this.tabs.dropAll();
     this.ownContexts.clear();
     this.userContext = undefined;
-    // A removal that fails stays in the worker's list, which the next teardown asks again.
-    if (old !== undefined) await this.worker.removeUserContext(old).catch(() => undefined);
-    await this.openUserContext(generation);
+    this.pendingUserContext = undefined;
+    const work = (async () => {
+      // A removal that fails stays in the worker's list, which the next teardown asks again.
+      if (old !== undefined) await this.worker.removeUserContext(old).catch(() => undefined);
+      await this.openUserContext(generation);
+    })();
+    this.replacing = work;
+    void work
+      .finally(() => {
+        if (this.replacing === work) this.replacing = undefined;
+      })
+      .catch(() => undefined);
+    return work;
   }
 
   private requireUserContext(): string {
@@ -400,9 +424,15 @@ export class BidiSurface implements EngineDisposable {
 
   /** `resize`: the viewport of every open tab, and of each one that opens after it. */
   async resize(size: ViewportSize, call: EngineCall): Promise<void> {
-    this.viewport = size;
+    if (this.closed) throw invalidState('the browser context has closed');
     await withBudget(call, 'resize', async (budget) => {
-      for (const tab of this.tabs.open) await budget.send(() => this.sizeTab(tab));
+      while (this.replacing !== undefined) {
+        await this.replacing.catch(() => undefined);
+        budget.check();
+      }
+      const userContext = this.requireUserContext();
+      await budget.send(() => this.sizeUserContext(userContext, size));
+      this.viewport = size;
     });
   }
 

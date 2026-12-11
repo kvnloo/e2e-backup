@@ -1941,8 +1941,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       throw unsupported(`agent-device can only press Backspace on an enabled, editable field; node ${entry.id} is ${describeField(entry.node)}${instead}`);
     }
     // A key reaches the field through the soft keyboard, which is up only
-    // while the field holds focus.
+    // while the field holds focus. A tap does not focus a disabled field, so
+    // its key would go to the field that kept focus. An enabled read-only
+    // field is still tapped: on Android the tap may focus it.
     if (field && entry.node.states?.focused !== true) {
+      if (entry.node.states?.disabled === true) {
+        throw notActionable(`node ${entry.id} is ${describeField(entry.node)}, which a tap does not focus, so the key would not reach it; nothing was sent. Wait until it is enabled (expect(locator).toBeEnabled()) before pressing`);
+      }
       await input.press(client, { ...this.actionTarget(entry), ...settle });
     }
     return input.send(() => sendSoftKey(client, sent));
