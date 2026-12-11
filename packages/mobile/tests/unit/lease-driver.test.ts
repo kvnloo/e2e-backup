@@ -6,7 +6,7 @@ vi.mock('agent-device', () => ({
   ensureDaemon: mocks.ensure,
   createAgentDeviceClient: (config: unknown) => { mocks.create(config); return { leases: { allocate: mocks.allocate } }; },
 }));
-afterEach(() => { vi.restoreAllMocks(); vi.resetModules(); });
+afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); vi.resetModules(); });
 
 async function answer(request: DriverRequest): Promise<unknown> {
   const once = vi.spyOn(process, 'once');
