@@ -133,6 +133,13 @@ See [Authentication](/authentication).
   scheme), and hosted browser providers
 - An HTML drag starts in the page: the drag events it fires aren't trusted,
   so an app that checks `event.isTrusted` on them ignores the drop
+- An action inside an iframe that a CSS transform rotates, skews, or tilts
+  in 3D waits for the transform to settle, as an animation does, and fails
+  with `ACTION_FAILED` if it doesn't. Its elements have no box, so a
+  `tap({ position })` or `locator.screenshot()` there fails with
+  `LOCATOR_NOT_FOUND`, and `boundingBox()` returns `null`. A frame that a
+  transform scales or mirrors works. There, a `tap({ position })` offset
+  counts drawn pixels from the element's drawn top-left corner.
 
 ### On Firefox
 

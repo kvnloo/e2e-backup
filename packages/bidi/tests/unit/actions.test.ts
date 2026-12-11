@@ -272,7 +272,7 @@ describe('dragTo', () => {
           value = { ok: true, point: { x: 100, y: 50 }, ownBox: { x: 0, y: 0, width: 200, height: 420 } };
         } else if (opName === 'frameBox') {
           frameChecks.push(args);
-          value = { x: 10, y: 20, hit: true };
+          value = { x: 10, y: 20, scaleX: 1, scaleY: 1, exact: true, hit: true };
         }
         reply({ type: 'success', result: { type: 'string', value: JSON.stringify(value) }, realm: 'r' });
       },

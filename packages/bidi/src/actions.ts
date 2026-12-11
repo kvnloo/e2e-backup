@@ -29,7 +29,7 @@ import { closingWindow, WaitEnded, withInputWindow } from './input-window.ts';
 import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
 import { parseChord, type MouseButton } from './input.ts';
 import type { NodeOps, Readiness } from './in-page/node-ops.ts';
-import type { NodeHome, Tab } from './tab.ts';
+import { toTab, type NodeHome, type Tab } from './tab.ts';
 
 /** How long a long press holds by default. */
 const LONG_PRESS_MS = 800;
@@ -272,13 +272,15 @@ async function actionableTarget(target: WaitTarget, enabled: boolean): Promise<{
       return checked.reason;
     }
     if (topLevel) return { point: checked.point, ownBox: checked.ownBox };
-    const offset = await target.home.tab.offsetOf(target.home.context, checked.point);
-    if (offset === undefined) throw stale('the frame the element is in went away');
-    if (!offset.hit) {
+    const map = await target.home.tab.frameMap(target.home.context, checked.point);
+    if (map === undefined) throw stale('the frame the element is in went away');
+    // A transform can settle: the frame is read again until the deadline, as an element that moves is.
+    if (!map.exact) return 'a transform rotates, skews, or tilts the frame it is in, so no point of the frame maps to one point of the screen';
+    if (!map.hit) {
       covered = true;
       return 'the frame it is in is hidden, or something covers the frame there';
     }
-    return { point: whole({ x: checked.point.x + offset.x, y: checked.point.y + offset.y }), ownBox: checked.ownBox };
+    return { point: whole(toTab(map, checked.point)), ownBox: checked.ownBox };
   };
   await pollCondition({
     deadline: target.deadline,

@@ -23,7 +23,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { frameGone, stale, unsupported } from './errors.ts';
 import { assembleTree, SECURE_FIELD_SELECTOR, type AllCandidateFilter, type FrameChild } from '@e2e-dev/dom';
-import { pageRead, type ReadAnswer, type ReadOptions } from './page-lib.ts';
+import { pageCall, pageRead, type DrawnFrame, type FarBorders, type ReadAnswer, type ReadOptions } from './page-lib.ts';
 import { MAX_FRAME_DEPTH, ROOT_ID, type Tab } from './tab.ts';
 import { BidiClosedError, BidiError } from './protocol/connection.ts';
 
@@ -83,6 +83,60 @@ interface Walk {
   /** Per-depth selectors and filters for a pure `frame` chain (`frameLocator(...).getBy...`). */
   readonly steps?: readonly WalkStep[];
   readonly deadline: number;
+}
+
+/**
+ * A child document's tree as the frame draws it when a transform scales or
+ * mirrors the frame: every box scaled about the frame's content box, and the
+ * content box's inset inside `border` (the frame's drawn box) where the
+ * transform puts it, so the projection's shift and clip place each node
+ * where it shows. An offset into a node still counts drawn pixels from its
+ * drawn top-left corner, inside the border drawn there: on a mirrored axis
+ * the right or bottom one, from `far` where it differs from the left or top. In a frame a transform rotates, skews, or tilts,
+ * no box says where a node shows, so its nodes keep none: an offset into
+ * one has no point to land on.
+ */
+function drawnChild(child: FrameChild, border: NonNullable<SemanticNode['rect']>, drawn: DrawnFrame, far: Readonly<Record<string, FarBorders>>): FrameChild {
+  const { scaleX, scaleY } = drawn;
+  if (!drawn.exact) {
+    const boxless = ({ rect: _rect, origin: _origin, children, ...rest }: SemanticNode): SemanticNode => ({ ...rest, ...(children === undefined ? {} : { children: children.map(boxless) }) });
+    return { ...child, tree: boxless(child.tree) };
+  }
+  if (scaleX === 1 && scaleY === 1) return child;
+  const { width, height } = child.inset;
+  // Where a point of the frame's viewport lands, from the drawn content box's top-left corner.
+  const alongX = (x: number): number => (scaleX < 0 ? (x - width) * scaleX : x * scaleX);
+  const alongY = (y: number): number => (scaleY < 0 ? (y - height) * scaleY : y * scaleY);
+  const place = (node: SemanticNode): SemanticNode => {
+    const { rect, origin, children, ...rest } = node;
+    const placed = rect === undefined ? undefined : {
+      x: Math.min(alongX(rect.x), alongX(rect.x + rect.width)),
+      y: Math.min(alongY(rect.y), alongY(rect.y + rect.height)),
+      width: rect.width * Math.abs(scaleX),
+      height: rect.height * Math.abs(scaleY),
+    };
+    // A mirrored axis draws the padding box's far edge where its corner was, inside the border on that side: the right
+    // or bottom one, which `far` holds where it differs from the left or top one that `origin` gives.
+    // FIXME: `far` holds only this frame's own nodes. A node of a frame inside it keeps the corner that frame placed,
+    // so on a mirrored axis the border drawn first is taken to be as wide as the one at that corner.
+    const borders = far[node.ref.id];
+    const corner =
+      (origin === undefined && borders === undefined) || placed === undefined || rect === undefined
+        ? undefined
+        : {
+            x: scaleX < 0 ? placed.x + (borders?.right ?? ((origin?.x ?? rect.x) - rect.x)) * -scaleX : alongX(origin?.x ?? rect.x),
+            y: scaleY < 0 ? placed.y + (borders?.bottom ?? ((origin?.y ?? rect.y) - rect.y)) * -scaleY : alongY(origin?.y ?? rect.y),
+          };
+    return {
+      ...rest,
+      ...(placed === undefined ? {} : { rect: placed }),
+      ...(corner === undefined ? {} : { origin: corner }),
+      ...(children === undefined ? {} : { children: children.map(place) }),
+    };
+  };
+  const left = scaleX < 0 ? drawn.x + width * scaleX : drawn.x;
+  const top = scaleY < 0 ? drawn.y + height * scaleY : drawn.y;
+  return { tree: place(child.tree), inset: { x: left - border.x, y: top - border.y, width: width * Math.abs(scaleX), height: height * Math.abs(scaleY) } };
 }
 
 /** Reads the tab's document and the frames the walk enters. */
@@ -151,9 +205,16 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
       truncated = true;
       continue;
     }
+    const rect = nodes[index]?.rect ?? null;
+    const drawn = rect === null ? null : (answer.drawnFrames[index] ?? null);
     let read: Captured;
+    let far: Readonly<Record<string, FarBorders>> = {};
     try {
       read = await capture(walk, child, [...framePath, selector], budget - nodeCount);
+      if (drawn !== null && drawn.exact && (drawn.scaleX < 0 || drawn.scaleY < 0)) {
+        const boxed = (node: SemanticNode): string[] => [...(node.rect === undefined ? [] : [node.ref.id]), ...(node.children ?? []).flatMap(boxed)];
+        far = await pageCall(walk.tab.connection, child, 'farBorders', boxed(read.tree));
+      }
     } catch (cause) {
       // Only a frame that navigated or closed under the read leaves the tree incomplete, not wrong; a lost connection or any other failure fails the read at any depth.
       if (cause instanceof BidiClosedError || !frameGone(cause)) throw cause;
@@ -162,7 +223,7 @@ async function capture(walk: Walk, browsingContext: string, framePath: readonly 
     }
     // The frame can navigate between the URL check and the read, and a read answers for the document it found: an off-site one stays a boundary.
     if (walk.mode === 'tree' && !isOnSiteFrame(read.answer.href, walk.context.site)) continue;
-    children.set(index, { tree: read.tree, inset });
+    children.set(index, rect === null || drawn === null ? { tree: read.tree, inset } : drawnChild({ tree: read.tree, inset }, rect, drawn, far));
     frameContexts.set(ids[index]!, child);
     for (const [id, document] of read.documentOf) documentOf.set(id, document);
     for (const [id, document] of read.frameContexts) frameContexts.set(id, document);

@@ -400,6 +400,7 @@ describe('compact read payload', () => {
     const page = vm.createContext({
       Symbol,
       Reflect,
+      Element: EventTarget,
       document: { documentElement: {}, title: 'Home', baseURI: 'http://app/' },
       location: { href: 'http://app/' },
       innerWidth: 1280,
@@ -490,6 +491,7 @@ describe('compact read payload', () => {
     const page = vm.createContext({
       Symbol,
       Reflect,
+      Element: EventTarget,
       document: { documentElement: {}, title: 'Home', baseURI: 'http://app/' },
       location: { href: 'http://app/' },
       innerWidth: 1280,
