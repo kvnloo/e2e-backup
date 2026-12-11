@@ -4,7 +4,7 @@
 
 **Breaking:** Remove `'managed'` from `DeviceClientConfig.daemonLifecycle` (`'attach'` only) and refuse non-loopback plain-http `daemon.baseUrl` leases after upgrading `agent-device` to 0.22.0.
 
-Custom `DeviceProvider` implementations whose lease targets a local daemon (`client.stateDir`, or no `daemon` address) must now start that daemon before `acquire` returns; `agentDeviceLeases()` from `@e2e-dev/mobile/lease` already does, and the engine starts the default local daemon automatically for local device pools.
+Custom `DeviceProvider` implementations whose lease targets a local daemon (`client.stateDir`, or no `daemon` address) must now install `agent-device` (matching the engine's `0.22.0`) and start that daemon before `acquire` returns; `agentDeviceLeases()` from `@e2e-dev/mobile/lease` already does, and the engine starts the default local daemon automatically for local device pools.
 
 #### Migration
 

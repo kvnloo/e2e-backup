@@ -709,9 +709,10 @@ lease scope that `leases.allocate` returned: `tenant`, `runId`, `leaseId`,
 `leaseBackend`, and `leaseProvider`. A command without a scope falls back
 to the local devices. A lease without `daemon` attaches to a local daemon
 (at `client.stateDir`, or agent-device's default state directory when
-`stateDir` is omitted). The worker never starts a provider's daemon: call
-agent-device's `ensureDaemon(stateDir ? { stateDir } : undefined)` before
-`acquire` returns, as `agentDeviceLeases()` does. Available from
+`stateDir` is omitted). The worker never starts a provider's daemon: add
+`agent-device` at the engine's version as a dependency and call
+`ensureDaemon(stateDir ? { stateDir } : undefined)` before `acquire`
+returns, as `agentDeviceLeases()` does. Available from
 `@e2e-dev/mobile` 0.14.0.
 
 **`daemon.baseUrl`** must be https, or http on a loopback address. A worker
