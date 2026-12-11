@@ -202,18 +202,18 @@ test('routes are attempt-scoped: registered before the first page, kept across r
   await app.open('/flags');
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta on');
   await app.restart();
-  await context.goto('/flags');
+  await screen.navigate('/flags');
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta on');
   await app.clearState();
-  await context.goto('/flags');
+  await screen.navigate('/flags');
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta on');
 });
 
-test('evaluate keeps a nested named binding the loader compiled', async ({ app, context }) => {
+test('evaluate keeps a nested named binding the loader compiled', async ({ app, context, screen }) => {
   await app.open();
   // A nested named binding survives serialization whatever the loader
   // compiled it to (esbuild keepNames once wrapped it in a \`__name\` helper).
-  const total = await context.evaluate((input: { a: number; b: number }) => {
+  const total = await screen.evaluate((input: { a: number; b: number }) => {
     const pick = (key: 'a' | 'b') => input[key];
     return pick('a') + pick('b');
   }, { a: 2, b: 40 });
@@ -259,7 +259,7 @@ test('downloads are captured as artifacts', async ({ app, context, screen }) => 
 
 test('clicks hold the modifiers they name', async ({ app, screen, context }) => {
   await app.open();
-  await context.evaluate(() => {
+  await screen.evaluate(() => {
     document.body.innerHTML = '<button>Pick</button><p role="status"></p>';
     const button = document.querySelector('button')!;
     const status = document.querySelector('p')!;
@@ -289,19 +289,19 @@ test('a trigger that starts no download times out saying so', async ({ app, cont
   await context.waitForDownload(() => new Promise((resolve) => setTimeout(resolve, 200)), { timeout: 500 });
 });
 
-test('a viewport set before the first navigation holds through app.open', async ({ app, context }) => {
+test('a viewport set before the first navigation holds through app.open', async ({ app, context, screen }) => {
   const size = { width: 390, height: 600 };
   await context.setViewport(size);
   size.width = 1000;
   await app.open();
-  const width = await context.evaluate(() => window.innerWidth);
+  const width = await screen.evaluate(() => window.innerWidth);
   if (width !== 390) throw new Error('innerWidth ' + width);
   await app.restart();
-  const restarted = await context.evaluate(() => window.innerWidth);
+  const restarted = await screen.evaluate(() => window.innerWidth);
   if (restarted !== 390) throw new Error('innerWidth after restart ' + restarted);
   await app.clearState();
   await app.open();
-  const cleared = await context.evaluate(() => window.innerWidth);
+  const cleared = await screen.evaluate(() => window.innerWidth);
   if (cleared !== 390) throw new Error('innerWidth after clearState ' + cleared);
 });
 
@@ -359,7 +359,7 @@ test.afterEach(async ({ app }) => {
   await app.open('/');
 });
 
-test('a route handler assertion that no step follows, then a teardown that navigates', async ({ app, context }) => {
+test('a route handler assertion that no step follows, then a teardown that navigates', async ({ app, context, screen }) => {
   await context.route('**/api/flags.js', async (route) => {
     await route.fulfill({ body: '', contentType: 'text/javascript' });
     expect(route.request.method).toBe('POST');
@@ -373,7 +373,7 @@ test('a route handler assertion that no step follows, then a teardown that navig
 const WRAPPED_SCHEMES = `import { test } from '@e2e-dev/web';
 const marker = new URL('../marker.txt', import.meta.url).href;
 const leakCheck = async (context) => {
-  const text = String(await context.evaluate(() => document.body?.innerText ?? ''));
+  const text = String(await screen.evaluate(() => document.body?.innerText ?? ''));
   if (text.includes('marker-local-file')) throw new Error('LEAKED');
 };
 for (const url of ['view-source:' + marker, 'VIEW-SOURCE:' + marker, '  view-source:' + marker, 'blob:http://127.0.0.1/x', 'about:srcdoc']) {
@@ -383,19 +383,19 @@ for (const url of ['view-source:' + marker, 'VIEW-SOURCE:' + marker, '  view-sou
     await leakCheck(context);
   });
 }
-test('app.open and browser.goto admit about:blank', async ({ app, context }) => {
+test('app.open and browser.goto admit about:blank', async ({ app, browser, context, screen }) => {
   await app.open();
   await app.open('about:blank');
-  await context.goto('about:blank');
-  if ((await context.url()) !== 'about:blank') throw new Error('not blank: ' + (await context.url()));
+  await browser.goto('about:blank');
+  if ((await screen.url()) !== 'about:blank') throw new Error('not blank: ' + (await screen.url()));
 });
 test('setCookies refuses about:blank', async ({ app, context }) => {
   await app.open();
   await context.setCookies([{ name: 'flavor', value: 'oatmeal', url: 'about:blank' }]);
 });
-test('browser.goto refuses view-source', async ({ app, context }) => {
+test('browser.goto refuses view-source', async ({ app, browser, context }) => {
   await app.open();
-  await context.goto('view-source:' + marker);
+  await browser.goto('view-source:' + marker);
   await leakCheck(context);
 });
 `;
@@ -459,20 +459,20 @@ test('a relative toHaveURL prints the expected URL resolved', async ({ app, cont
   await expect(context).toHaveURL('/about', { timeout: 300 });
 });
 
-test('waitForURL reads URL globs, and toHaveURL compares exactly, as in Playwright', async ({ app, context }) => {
+test('waitForURL reads URL globs, and toHaveURL compares exactly, as in Playwright', async ({ app, context, screen }) => {
   await app.open('/classes?tab=a');
-  await context.waitForURL('**/classes?tab=a');
-  await context.waitForURL('/class*?tab=*');
-  await context.waitForURL('**/{about,classes}?tab=a');
+  await screen.waitForURL('**/classes?tab=a');
+  await screen.waitForURL('/class*?tab=*');
+  await screen.waitForURL('**/{about,classes}?tab=a');
   // toHaveURL reads \`*\` and \`{\` as themselves, so a URL with braces in its query compares exactly.
   await expect(context).not.toHaveURL('**/classes?tab=a', { timeout: 300 });
   await app.open('/classes?filter={"a":1}');
   await expect(context).toHaveURL('/classes?filter={"a":1}');
 });
 
-test('a URL glob prints as written', async ({ app, context }) => {
+test('a URL glob prints as written', async ({ app, context, screen }) => {
   await app.open('/classes');
-  await context.waitForURL('**/checkout', { timeout: 300 });
+  await screen.waitForURL('**/checkout', { timeout: 300 });
 });
 `;
 
@@ -486,30 +486,30 @@ import { expect } from 'e2e';
 const toOther: any = (url: URL) => url.pathname === '/other';
 const flag = (name, value) => JSON.parse(JSON.stringify({ [name]: value, timeout: 300 }));
 
-test('waitForResponse and waitForRequest with a predicate', async ({ app, context }) => {
+test('waitForResponse and waitForRequest with a predicate', async ({ app, context, screen }) => {
   await app.open();
   const [response, request] = await Promise.all([
     context.waitForResponse(async (candidate) => candidate.url.endsWith('/api/flags') && (await candidate.json()).betaBoard === false),
     context.waitForRequest((candidate) => candidate.url.endsWith('/api/flags') && candidate.method === 'GET'),
-    context.goto('/flags'),
+    screen.navigate('/flags'),
   ]);
   expect(response.status).toBe(200);
   expect(response.request.url).toBe(request.url);
 });
 
-test('a predicate that throws fails with its own error', async ({ app, context }) => {
+test('a predicate that throws fails with its own error', async ({ app, context, screen }) => {
   await app.open();
   await Promise.all([
     context.waitForResponse(() => { throw new TypeError('predicate bug'); }),
-    context.goto('/flags'),
+    screen.navigate('/flags'),
   ]);
 });
 
-test('an expect in a predicate fails as an assertion', async ({ app, context }) => {
+test('an expect in a predicate fails as an assertion', async ({ app, context, screen }) => {
   await app.open();
   await Promise.all([
     context.waitForRequest((candidate) => { expect(candidate.method).toBe('POST'); return true; }),
-    context.goto('/flags'),
+    screen.navigate('/flags'),
   ]);
 });
 
@@ -530,15 +530,15 @@ test('string and RegExp URL patterns match what they name', async ({ app, contex
   await expect(context).toHaveURL(/\\/about$/);
   await expect(context).not.toHaveURL('/other', { timeout: 200 });
   await expect(context).not.toHaveURL(/\\/other$/, { timeout: 200 });
-  await context.waitForURL(/\\/about$/);
+  await screen.waitForURL(/\\/about$/);
   await context.route(/\\/other$/, (route) => route.abort());
   await context.route(/\\/api\\/flags$/, (route) => route.fulfill({ json: { betaBoard: true } }));
-  const [response] = await Promise.all([context.waitForResponse(/\\/api\\/flags$/), context.goto('/flags')]);
+  const [response] = await Promise.all([context.waitForResponse(/\\/api\\/flags$/), screen.navigate('/flags')]);
   expect(response.url).toMatch(/\\/api\\/flags$/);
   expect(await response.json()).toEqual({ betaBoard: true });
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta on');
   await context.unroute(/\\/api\\/flags$/);
-  const [real] = await Promise.all([context.waitForResponse('**/api/flags'), context.reload()]);
+  const [real] = await Promise.all([context.waitForResponse('**/api/flags'), screen.reload()]);
   expect(await real.json()).toEqual({ betaBoard: false });
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta off');
 });
@@ -548,9 +548,9 @@ test('an option toHaveTitle does not take is refused', async ({ app, context }) 
   await expect(context).toHaveTitle('', flag('ignoreCase', true));
 });
 
-test('an option waitForURL does not take is refused', async ({ app, context }) => {
+test('an option waitForURL does not take is refused', async ({ app, context, screen }) => {
   await app.open();
-  await context.waitForURL('/', flag('waitUntil', 'load'));
+  await screen.waitForURL('/', flag('waitUntil', 'load'));
 });
 
 test('an option waitForResponse does not take is refused', async ({ app, context }) => {
@@ -666,13 +666,13 @@ describe('web platform integration', () => {
       'tests/resize.e2e.ts': `import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('resize', async ({ app, context }) => {
+test('resize', async ({ app, context, screen }) => {
   await app.open();
   const size = { width: 640, height: 480 };
   const resize = context.setViewport(size);
   size.width = 800;
   await resize;
-  expect(await context.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])).toEqual([640, 480, 2]);
+  expect(await screen.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])).toEqual([640, 480, 2]);
   await expect(context.setViewport(null as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 });`,
     }, {
@@ -925,7 +925,7 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
     expect(result.status).toBe('failed');
     expect(result.attempts[0]!.error?.code).toBe('ASSERTION_FAILED');
     expect(result.attempts[0]!.error?.message).toContain(
-      `context.waitForURL failed\nexpected: URL **/checkout\nobserved: URL ${new URL('/classes', app.url).href}`,
+      `screen.waitForURL failed\nexpected: URL **/checkout\nobserved: URL ${new URL('/classes', app.url).href}`,
     );
   });
 
@@ -972,7 +972,7 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
 
   it.each([
     ['an option toHaveTitle does not take is refused', 'expect.toHaveTitle options has no key "ignoreCase"'],
-    ['an option waitForURL does not take is refused', 'context.waitForURL options has no key "waitUntil"'],
+    ['an option waitForURL does not take is refused', 'screen.waitForURL options has no key "waitUntil"'],
     ['an option waitForResponse does not take is refused', 'context.waitForResponse options has no key "signal"'],
     ['an option waitForRequest does not take is refused', 'context.waitForRequest options has no key "signal"'],
   ])('%s', (title, message) => {

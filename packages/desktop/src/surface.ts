@@ -47,7 +47,7 @@ import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type Proje
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
 import { describeCapture, windowPng } from './png.ts';
 import { AppProcess, NOT_SENT, type LaunchTarget } from './app-process.ts';
-import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, isReadable, lockedScreen, pointIn, sameSheet, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
+import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, lockedScreen, pointIn, sameSheet, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
 
 /** How far a swipe scrolls, in screens of the scrolled area, by its momentum: the web engine's strides, so a momentum means the same on every engine. */
 const SWIPE_PAGES = { slow: 0.75, none: 0.5, fast: 1.5 } as const;
@@ -72,17 +72,6 @@ const STATUS_ITEMS = 'status-items';
 /** Codes a read fails with while the app has no window to read: not launched yet, still opening, or just closed. */
 const NO_WINDOW_CODES = new Set(['APP_NOT_FOUND', 'WINDOW_NOT_FOUND']);
 
-/** One open window of the app under test, as the window handles on `context` read it. */
-export interface OpenWindow {
-  /** The window server's id of the window, valid while the window stays open. */
-  readonly id: string;
-  readonly title: string;
-  /** Whether it is the active window, the one a call that names no screen reads. */
-  readonly active: boolean;
-  /** Whether it is a window of the app's own that accessibility reads: not a dialog macOS put over the app, nor one only the window server lists. */
-  readonly readable: boolean;
-}
-
 /** Bounds a quit at the end of a handle or a worker; the dispose signal, which core aborts on its cleanup timeout, usually ends it first. */
 const QUIT_CEILING_MS = 30_000;
 
@@ -90,6 +79,8 @@ const QUIT_CEILING_MS = 30_000;
 interface OpenHandle {
   readonly traced: boolean;
   readonly onEvent?: (event: EngineEvent) => void;
+  /** The handle launched or attached to the app and has not quit it since: `app.open()` leaves it as it is. */
+  launched: boolean;
 }
 
 /** What `start` takes: the worker's options, and the run's environment, which the app is given only a few variables of. */
@@ -189,7 +180,7 @@ export class DesktopSurface {
    * and keeps off the system clipboard; a Paste into an app in the background inserts it. Never logged or reported.
    */
   private copied: string | undefined;
-  /** The window a test made active with `window.activate()`, which every read and command then uses until it closes or the app quits. */
+  /** The window a test made active with `screen.activate()`, which every read and command then uses until it closes or the app quits. */
   private chosenWindow: string | undefined;
   /** Where a point is measured, for calls that name no screen and for each window a call named. */
   private readonly points = new PointWindows();
@@ -278,7 +269,7 @@ export class DesktopSurface {
     if (this.handle !== undefined) {
       throw unsupported('a desktop worker drives one app on one screen, so it serves one context at a time; close the open one first');
     }
-    this.handle = { traced: options.traced === true, ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }) };
+    this.handle = { traced: options.traced === true, ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }), launched: false };
     this.copied = undefined;
     this.forget();
   }
@@ -375,7 +366,7 @@ export class DesktopSurface {
   // --- the app ---
 
   /**
-   * `app.open()`: the copy of the app the engine launched is quit, and the
+   * `app.open({ restart: true })`: the engine quits its previous copy and the
    * app launched fresh, in the background unless `physicalInput` or the run's
    * `--headed`, with the target's launch arguments. A copy the engine did
    * not launch (the developer's own) is left alone, and never read or
@@ -387,11 +378,26 @@ export class DesktopSurface {
    * or ever quit.
    */
   async restart(context: EngineCall): Promise<void> {
+    await this.launchSerially(context, () => true);
+  }
+
+  /** `app.open()`: `restart` unless the handle launched or attached to the app and has not quit it since. */
+  async launch(context: EngineCall): Promise<void> {
+    // A launch or quit ahead in the queue may have launched the app already.
+    await this.launchSerially(context, () => this.handle?.launched !== true);
+  }
+
+  /** `launchFresh` in the queue of launches and quits, when `wanted` still holds once its turn comes. */
+  private async launchSerially(context: EngineCall, wanted: () => boolean): Promise<void> {
     // The budget counts from the call, so time spent waiting for another launch or quit is part of it.
     // A launch is the whole app's: it waits for whichever window the app shows, not the one the call names.
     const { screenId: _named, ...appWide } = context;
     const operation = withDeadline(appWide);
-    await this.appProcess.serially(() => this.launchFresh(operation));
+    await this.appProcess.serially(async () => {
+      if (!wanted()) return;
+      await this.launchFresh(operation);
+      if (this.handle !== undefined) this.handle.launched = true;
+    });
   }
 
   /** `restart` once no other launch or quit of this surface is running. */
@@ -484,27 +490,20 @@ export class DesktopSurface {
     if (shown !== undefined) this.openWindows.launched(shown);
   }
 
-  /** The windows of the app the engine launched, for the members on `context`; none while it is not running. */
-  async windows(operation: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<readonly OpenWindow[]> {
-    const windows = await this.ownWindows(operation);
-    const active = this.activeWindow(windows)?.id;
-    return windows.map((window) => ({ id: window.id, title: window.title ?? '', active: window.id === active, readable: isReadable(window) }));
-  }
-
   /**
-   * `window.activate()`: reads and acts in the window `id` names from now
+   * `screen.activate()`: reads and acts in the window `id` names from now
    * on, rather than the focused one, until it closes or the app quits.
    */
   async activateWindow(id: string, operation: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<void> {
     const windows = await this.ownWindows(operation);
-    if (!windows.some((window) => window.id === id)) throw notActionable('the window has closed; desktop.windows() lists the open ones');
+    if (!windows.some((window) => window.id === id)) throw notActionable('the window has closed; context.screens() lists the open ones');
     this.chosenWindow = id;
     // A point taken in the window read before is not in this one's coordinates: the next point action measures from the window now in use.
     this.points.forgetActive();
   }
 
   /**
-   * `window.close()`: closes the window `id` names as its close button does.
+   * `screen.close()`: closes the window `id` names as its close button does.
    * One that already closed is left alone.
    */
   async closeWindow(id: string, operation: EngineCall): Promise<void> {
@@ -582,10 +581,16 @@ export class DesktopSurface {
     return chosen === undefined ? byPreference(windows)[0] : windows.find((window) => window.id === chosen);
   }
 
-  /** `context.closeApp()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
+  /** `context.close()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
-    await this.appProcess.quitLaunched(signal, timeoutMs, () =>
-      unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
+    await this.appProcess.quitLaunched(
+      signal,
+      timeoutMs,
+      () => unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
+      // In the queue, so a launch queued behind the quit starts the app again.
+      () => {
+        if (this.handle !== undefined) this.handle.launched = false;
+      },
     );
   }
 
@@ -677,7 +682,7 @@ export class DesktopSurface {
     if (screen !== undefined) return screen;
     // Only a dialog macOS put over the app is open: no screen of the app's own, and no empty one either.
     if (candidates === 0 && windows.some((window) => window.system === true)) {
-      throw new EngineError('NODE_STALE', `only a system dialog is over ${this.appProcess.appName ?? 'the app'}; reading again (activate() on its window from desktop.windows() reads the dialog itself)`, { retryable: true, cause: UNREADABLE });
+      throw new EngineError('NODE_STALE', `only a system dialog is over ${this.appProcess.appName ?? 'the app'}; reading again`, { retryable: true, cause: UNREADABLE });
     }
     if (candidates === 0) return undefined;
     // A locked screen still lists the app's windows, none of them readable: say so rather than that each closed.

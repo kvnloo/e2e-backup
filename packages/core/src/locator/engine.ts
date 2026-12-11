@@ -158,7 +158,7 @@ export class LocatorEngine {
 
   /**
    * Replaces the default timeouts of the operations that start from now on,
-   * for an `@e2e-dev/core` session's `setDefaultTimeout`. A running operation keeps
+   * for `launch({ timeout })` of `@e2e-dev/core`. A running operation keeps
    * the deadline it started with.
    */
   setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle: number }): void {

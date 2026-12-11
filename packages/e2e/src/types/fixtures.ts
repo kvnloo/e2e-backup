@@ -6,7 +6,7 @@
 
 import type { EngineHandle } from '@e2e-dev/core/lib/engine/index';
 import type { targetAnnotation } from '@e2e-dev/core/lib/internal/brands';
-import type { FixtureScope } from '@e2e-dev/core/lib/types';
+import type { DeprecatedAppMembers, FixtureScope } from '@e2e-dev/core/lib/types';
 import type { EngineAliasesOf, EngineAppOf, EnginePlatformOf, EngineScreenOf, EngineTestContextOf } from '@e2e-dev/core/lib/types/fixtures';
 import type { ServiceValues } from './services.ts';
 
@@ -74,7 +74,7 @@ export type WorkerFixtureDefinition<Worker, Value> = readonly [
  * a worker fixture is declared with `scope: 'worker'` here, since the
  * fixtures this call returns keep it a worker fixture:
  *
- *   base.extend({ app: async ({ app }, use) => { await app.open('/'); await use(app); } })
+ *   base.extend({ app: async ({ app }, use) => { await app.open(); await use(app); } })
  */
 export type FixtureDefinitions<Base, Extra, Worker = {}, ExtraWorker = {}> = {
   readonly [K in keyof Extra]: K extends keyof Base
@@ -154,7 +154,7 @@ export type ConfigFixtures<Config, Half extends FixtureScope, Engine = ConfigEng
     ? { readonly platform: EnginePlatformOf<Engine> }
       & (Half extends 'worker' ? { readonly services: ConfigServices<Config> } : {})
       & (Half extends 'test'
-        ? { readonly app: EngineAppOf<Engine>; readonly screen: EngineScreenOf<Engine> }
+        ? { readonly app: EngineAppOf<Engine> & DeprecatedAppMembers; readonly screen: EngineScreenOf<Engine> }
           & { readonly context: EngineTestContextOf<Engine> }
           & EngineAliasesOf<Engine>
           // Another target's aliases, as undefined here, so a test can destructure every alias of the config.

@@ -12,9 +12,7 @@
  */
 
 import {
-  Deadline,
   FIRST_SCREEN,
-  pollCondition,
   sleep,
   TestError,
   type EngineApp,
@@ -406,6 +404,14 @@ export class BidiSurface implements EngineDisposable {
     });
   }
 
+  /** `closeApp`: closes every tab of the handle and keeps its user context, cookies and storage with it; the next navigation opens a fresh first tab. */
+  async closeApp(call: EngineCall): Promise<void> {
+    this.failOnDialog();
+    await withBudget(call, 'context.close', async (budget) => {
+      for (const each of this.tabs.open.slice()) await budget.send(() => this.closeContext(each));
+    });
+  }
+
   /** `reset`: a fresh user context, with nothing of the handle's cookies, storage, or tabs. */
   async reset(call: EngineCall): Promise<void> {
     await withBudget(call, 'app.clearState', () => this.replaceUserContext());
@@ -694,27 +700,6 @@ export class BidiSurface implements EngineDisposable {
   async closeOne(tab: Tab, call: EngineCall): Promise<void> {
     if (tab.closed) return;
     await withBudget(call, 'close tab', () => this.closeContext(tab));
-  }
-
-  /** Runs `trigger` and waits for a tab the app opens, then shows it. */
-  async waitForPopup(trigger: () => Promise<void>, call: EngineCall): Promise<Tab> {
-    const before = new Set(this.tabs.open);
-    const deadline = new Deadline(call.timeoutMs);
-    await trigger();
-    let opened: Tab | undefined;
-    await pollCondition({
-      deadline,
-      signal: call.signal,
-      negated: false,
-      evaluate: () => {
-        opened = this.tabs.open.find((tab) => !before.has(tab));
-        return Promise.resolve(opened !== undefined);
-      },
-      onTimeout: () => new TestError('ACTION_FAILED', `no tab opened within ${call.timeoutMs}ms`),
-    });
-    if (opened === undefined) throw invalidState('the tab was lost');
-    this.tabs.show(opened);
-    return opened;
   }
 
   /** `screens.list`: the open tabs as screens, in the order they opened. A tab that closes while it is read is left out. */

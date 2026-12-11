@@ -1,5 +1,5 @@
 /**
- * `context.back()`, `context.forward()`, and `app.back()` in a real browser:
+ * `browser.back()`, `browser.forward()`, and the handle's `back` in a real browser:
  * a move to an entry the tab has lands there, whatever kind of entry it is,
  * and a move with no entry to go to fails with the direction and leaves the
  * tab where it was, on Chromium also while the page navigates itself.

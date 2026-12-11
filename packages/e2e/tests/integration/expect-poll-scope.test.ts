@@ -37,7 +37,8 @@ test('an awaited passing poll passes', async () => {
   await expect.poll(() => ++reads, { intervals: [10] }).toBeGreaterThan(3);
 });
 
-test('the poll deadline cuts a running step', async ({ screen }) => {
+test('the poll deadline cuts a running step', async ({ app, screen }) => {
+  await app.open();
   await expect.poll(async () => {
     await expect(screen.getByRole('button', 'Submit')).toHaveCount(2, { timeout: 0 });
     return true;
@@ -153,7 +154,8 @@ test('an unawaited toPass fails the body that started it', async () => {
   expect(() => new Promise(() => {})).toPass();
 });
 
-test('the toPass deadline cuts a running step', async ({ screen }) => {
+test('the toPass deadline cuts a running step', async ({ app, screen }) => {
+  await app.open();
   await expect(async () => {
     await expect(screen.getByRole('button', 'Submit')).toHaveCount(2, { timeout: 0 });
   }).toPass({ timeout: 200 });
@@ -165,7 +167,8 @@ test('soft toPass failures allow the body to finish', async ({ app }) => {
   await app.open();
 });
 
-test('skips from toPass', async ({ screen }) => {
+test('skips from toPass', async ({ app, screen }) => {
+  await app.open();
   await expect(() => {
     expect(screen.getByRole('button', 'Submit')).toHaveCount(2, { timeout: 0 });
     test.skip('skipped from toPass');
@@ -224,7 +227,8 @@ test('the test deadline keeps the last failed poll read', { timeout: 300 }, asyn
   await expect.poll(() => 'running', { timeout: 500 }).toBe('done');
 });
 
-test('a later try passes after a failed try cancels its pending assertion', async ({ screen }) => {
+test('a later try passes after a failed try cancels its pending assertion', async ({ app, screen }) => {
+  await app.open();
   let tries = 0;
   const submit = screen.getByRole('button', 'Submit');
   await expect(async () => {
@@ -237,6 +241,7 @@ test('a later try passes after a failed try cancels its pending assertion', asyn
 });
 
 test('a cut try can leave unawaited steps without failing the body', async ({ screen, app }) => {
+  await app.open();
   const result = await expect(async () => {
     expect(screen.getByRole('button', 'Submit')).toHaveCount(2, { timeout: 0 });
     await new Promise((resolve) => setTimeout(resolve, 125));
@@ -249,7 +254,8 @@ test('runs while the cut try makes its unawaited call', async () => {
   await new Promise((resolve) => setTimeout(resolve, 200));
 });
 
-test('a passing try still needs to await its steps', async ({ screen }) => {
+test('a passing try still needs to await its steps', async ({ app, screen }) => {
+  await app.open();
   await expect(() => {
     expect(screen.getByRole('button', 'Submit')).toHaveCount(2, { timeout: 0 });
   }).toPass({ timeout: 50 });
@@ -477,7 +483,7 @@ describe('expect.poll not awaited, in a run', () => {
   ])('reports one assertion failure when the %s deadline cuts a pending step', (kind, message) => {
     const attempt = resultByTitle(outcome, `the ${kind} deadline cuts a running step`).attempts[0];
     expect(attempt?.error).toMatchObject({ code: 'ASSERTION_FAILED', message });
-    expect(attempt?.steps).toMatchObject([{ status: 'cancelled' }]);
+    expect(attempt?.steps).toMatchObject([{ api: 'app.open', status: 'passed' }, { status: 'cancelled' }]);
     expect(attempt?.secondaryErrors).toEqual([]);
   });
 
@@ -517,7 +523,7 @@ describe('expect.poll not awaited, in a run', () => {
     expect(result.status).toBe('skipped');
     expect(result.skip).toEqual({ cause, reason });
     if (title === 'skips from toPass') {
-      expect(result.attempts[0]?.steps).toMatchObject([{ status: 'cancelled' }]);
+      expect(result.attempts[0]?.steps).toMatchObject([{ api: 'app.open', status: 'passed' }, { status: 'cancelled' }]);
     }
   });
 
@@ -547,7 +553,7 @@ describe('expect.poll not awaited, in a run', () => {
   it('passes after a failed try cancels its pending assertion', () => {
     const result = resultByTitle(outcome, 'a later try passes after a failed try cancels its pending assertion');
     expect(result.status).toBe('passed');
-    expect(result.attempts[0]?.steps.map((step) => step.status)).toEqual(['failed', 'cancelled', 'passed', 'passed']);
+    expect(result.attempts[0]?.steps.map((step) => step.status)).toEqual(['passed', 'failed', 'cancelled', 'passed', 'passed']);
     expect(result.attempts[0]?.secondaryErrors).toEqual([]);
   });
 

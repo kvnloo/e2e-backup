@@ -43,7 +43,7 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
   it('redacts the secrets a storage Blob carries in a context restored with it through launch({ storage })', async () => {
     const storage = await savedStorage();
     const restored = await host(createFakeEngine({ scene: echoing, storage: true }).engine, { app: FAKE_APP, storage });
-    await restored.app.open('/');
+    await restored.screen.navigate('/');
     const tree = await restored.screen.tree();
     expect(tree).toContain('signed in as <secret:TOKEN>');
     expect(tree).not.toContain(TOKEN);
@@ -52,18 +52,18 @@ describe('@e2e-dev/core context opening', { timeout: 30_000 }, () => {
   it('redacts them after storage.set() and in a sibling create({ storage }) opened', async () => {
     const storage = await savedStorage();
     const plain = await host(createFakeEngine({ scene: echoing, storage: true }).engine, { app: FAKE_APP });
-    await plain.app.open('/');
+    await plain.screen.navigate('/');
     // Nothing configured or shared names the value yet.
     expect(await plain.screen.tree()).toContain(TOKEN);
 
     const sibling = await plain.create({ storage });
-    await sibling.app.open('/');
+    await sibling.screen.navigate('/');
     expect(await sibling.screen.tree()).not.toContain(TOKEN);
     await sibling.close();
 
     const other = await host(createFakeEngine({ scene: echoing, storage: true }).engine, { app: FAKE_APP });
     await other.storage.set(storage);
-    await other.app.open('/');
+    await other.screen.navigate('/');
     expect(await other.screen.tree()).toContain('signed in as <secret:TOKEN>');
   });
 

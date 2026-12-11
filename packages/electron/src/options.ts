@@ -74,7 +74,7 @@ export function ownedArgument(argument: string, platform: NodeJS.Platform = proc
 }
 
 /** The fields of a target's `app` an Electron target reads. */
-export interface ElectronApp {
+export interface ElectronAppDeclaration {
   /** The app the Electron binary runs: its directory or main script, relative to the project root. */
   readonly appPath?: string;
   /** Arguments after the app path: the app's own switches and Chromium's. */
@@ -82,7 +82,7 @@ export interface ElectronApp {
 }
 
 /** The Electron fields of a declaration `validate` accepted. */
-export function electronApp(declared: EngineAppDeclaration): ElectronApp {
+export function electronApp(declared: EngineAppDeclaration): ElectronAppDeclaration {
   const { appPath, launchArguments } = declared;
   return {
     ...(typeof appPath === 'string' ? { appPath } : {}),
@@ -169,18 +169,21 @@ export function checkCwd(label: string, projectRoot: string, cwd: string | undef
 
 const LAUNCH_KEYS = ['launchArguments', 'env', 'cwd', 'timeout'];
 
-/** What `context.launch()` was given, checked: the arguments, variables, and directory one test adds to its launches. */
-export function checkLaunchOptions(options: unknown, projectRoot: string): { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string } {
-  const label = 'context.launch()';
+/** What `app.open()` was given, checked: the arguments, variables, and directory one test adds to its launches. */
+export function checkLaunchOptions(
+  options: unknown,
+  projectRoot: string,
+): { readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string } {
+  const label = 'app.open()';
   if (options === undefined) return { args: [], env: {} };
   if (typeof options !== 'object' || options === null || Array.isArray(options)) throw refusal('INVALID_ARGUMENT', `${label} takes an object of options`);
   rejectUnknownKeys(`${label} options`, options, LAUNCH_KEYS, 'INVALID_ARGUMENT');
   const { launchArguments: args = [], env, cwd } = options as { readonly launchArguments?: unknown; readonly env?: unknown; readonly cwd?: unknown };
-  if (!Array.isArray(args) || args.some((argument) => typeof argument !== 'string')) throw refusal('INVALID_ARGUMENT', 'context.launch({ launchArguments }) must be a list of strings');
+  if (!Array.isArray(args) || args.some((argument) => typeof argument !== 'string')) throw refusal('INVALID_ARGUMENT', 'app.open({ launchArguments }) must be a list of strings');
   const owned = (args as string[]).map((argument) => ownedArgument(argument)).find((reason) => reason !== undefined);
-  if (owned !== undefined) throw refusal('INVALID_ARGUMENT', `context.launch({ launchArguments }) ${owned}`);
-  checkEnv('context.launch({ env })', env, 'INVALID_ARGUMENT');
-  checkCwdShape('context.launch({ cwd })', cwd, 'INVALID_ARGUMENT');
-  checkCwd('context.launch({ cwd })', projectRoot, cwd, 'INVALID_ARGUMENT');
+  if (owned !== undefined) throw refusal('INVALID_ARGUMENT', `app.open({ launchArguments }) ${owned}`);
+  checkEnv('app.open({ env })', env, 'INVALID_ARGUMENT');
+  checkCwdShape('app.open({ cwd })', cwd, 'INVALID_ARGUMENT');
+  checkCwd('app.open({ cwd })', projectRoot, cwd, 'INVALID_ARGUMENT');
   return { args: [...(args as string[])], env: { ...env }, ...(cwd === undefined ? {} : { cwd }) };
 }

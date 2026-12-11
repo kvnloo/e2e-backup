@@ -1,4 +1,4 @@
-/** `app.screenshot()`: the engine's screenshot of the viewport or the whole page, cut to a clip when the call gives one. */
+/** `screen.screenshot()`: the engine's screenshot of the viewport or the whole page, cut to a clip when the call gives one. */
 
 import { rmSync } from 'node:fs';
 import { describeValue } from '../config/validate.ts';
@@ -9,17 +9,23 @@ import { clipOutsideViewport, cutScreenshotFile, describeClip, parseScreenshotRe
 import type { LocatorEngine } from '../locator/engine.ts';
 import { artifactFile, requireScreenshot } from './artifacts.ts';
 
-/** One checked `app.screenshot()` call. */
+/** One checked `screen.screenshot()` call. */
 export interface AppScreenshotCall {
+  /** The call as its errors name it: `screen.screenshot()`, or the deprecated `app.screenshot()`. */
+  readonly api: string;
   readonly label: string | undefined;
   readonly region: ScreenshotRegion;
 }
 
-const API = 'app.screenshot()';
 const OPTION_KEYS = ['fullPage', 'clip'] as const;
 
-/** Checks the arguments of `app.screenshot(label?, options?)` or `app.screenshot(options)`; `INVALID_ARGUMENT` before anything is captured. */
-export function parseAppScreenshotCall(labelOrOptions: unknown, maybeOptions: unknown): AppScreenshotCall {
+/**
+ * Checks the arguments of `screen.screenshot(label?, options?)` or
+ * `screen.screenshot(options)`, called as `api`; `INVALID_ARGUMENT` before
+ * anything is captured.
+ */
+export function parseAppScreenshotCall(labelOrOptions: unknown, maybeOptions: unknown, api = 'screen.screenshot'): AppScreenshotCall {
+  const API = `${api}()`;
   const label = typeof labelOrOptions === 'string' ? labelOrOptions : undefined;
   if (label === undefined && labelOrOptions !== undefined && maybeOptions !== undefined) {
     throw new TestError('INVALID_ARGUMENT', `${API} takes its options once: as the first argument, or after a label`);
@@ -31,11 +37,11 @@ export function parseAppScreenshotCall(labelOrOptions: unknown, maybeOptions: un
     options = given;
   }
   rejectUnknownOptions(API, options, OPTION_KEYS);
-  return { label, region: parseScreenshotRegion(API, options) };
+  return { api: API, label, region: parseScreenshotRegion(API, options) };
 }
 
 /** The step label of a call: its label, then what part of the screen it keeps when that is not the viewport. */
-export function describeAppScreenshot({ label, region }: AppScreenshotCall): string {
+export function describeAppScreenshot({ label, region }: Pick<AppScreenshotCall, 'label' | 'region'>): string {
   const parts = [
     ...(label === undefined ? [] : [label]),
     ...(region.fullPage ? ['full page'] : []),
@@ -45,13 +51,13 @@ export function describeAppScreenshot({ label, region }: AppScreenshotCall): str
 }
 
 /**
- * Captures one `app.screenshot()` call and returns the file's path relative
+ * Captures one `screen.screenshot()` call and returns the file's path relative
  * to `artifactsDir`, as the engine named it. A full page, clipped or not, is
  * the engine's to capture. A clip of the viewport is cut here from the
  * engine's screenshot, at the screenshot's own pixel density, so it works on
  * every engine; the file never outlives a call that failed to cut it.
  */
-export async function captureAppScreenshot(engine: LocatorEngine, artifactsDir: string, { label, region }: AppScreenshotCall): Promise<string> {
+export async function captureAppScreenshot(engine: LocatorEngine, artifactsDir: string, { api: API, label, region }: AppScreenshotCall): Promise<string> {
   const { fullPage, clip } = region;
   const screenshot = requireScreenshot(engine.session.artifacts, API);
   if (fullPage) return screenshot(label, engine.operation(), { fullPage: true, ...(clip === undefined ? {} : { clip }) });

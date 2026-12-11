@@ -136,7 +136,8 @@ these:
 | `observe(options, call)` | Agent observations and the replay cache |
 | `perform(ref, action, call)` + `actions` | Node actions of the declared kinds, including viewport scrolling through `swipe` |
 | `locate(expression, call)` | `screen`, `Locator`, and `expect(locator)` |
-| `navigate`, `back`, `resize`, `restart`, `reset` | `app.open()`, `app.back()`, `app.restart()`, `app.clearState()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs |
+| `navigate`, `back`, `resize`, `restart`, `reset` | `app.open()`, `context.storage.clear()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs |
+| `closeApp(call)` | `app.close()`: closing the app while the handle stays open |
 | `info(call)` | Facts about the device or browser on the trace page, such as `{ device: 'iPhone 16' }` |
 
 `validate(app, options)` sits on the engine, not the handle: a config-load
@@ -155,9 +156,14 @@ one node can't do a declared action, throw `UNSUPPORTED_CAPABILITY`.
 
 `navigate` receives `{ url }` as written by the test or agent; the engine
 resolves relative paths against `app.base` (or its own link base) and
-enforces its platform's URL scheme rules. After `restart` or `reset`, the runner
-opens the configured address again through `navigate`. If your engine has
-no `navigate`, relaunch the app in those hooks.
+enforces its platform's URL scheme rules. If your engine has no
+`navigate`, relaunch the app in `restart`.
+
+Nothing launches the app on its own: a test calls `app.open()`, which opens
+`app.url` through `navigate` on an engine with it and reaches `restart` on
+one without. Until then every screen operation fails with `APP_NOT_OPEN`
+before it reaches your handle. Implement `closeApp`, available from `e2e`
+0.27.0, so `app.close()` can close the app and keep the handle.
 
 ## Lifecycle
 
@@ -169,11 +175,11 @@ and a `dispose`, each optional.
 | Hook | When | Use it to |
 | --- | --- | --- |
 | `prepare(options)` | Once per target, in the runner process, on a run with tests to run | Install runtimes, build a device pool, lease cloud resources. Return one `WorkerData` entry per worker, at most `maxWorkers` |
-| `start(options)` | Once per worker process, `launch()` host, and MCP session | Boot the device or the browser process. Return `{ open, dispose }` |
+| `start(options)` | Once per worker process, `launch()` call, and MCP session | Boot the device or the browser process. Return `{ open, dispose }` |
 | `worker.open(options)` | Once per attempt, and again for each `context.create()` | Create an isolated handle with its own storage, a browser context or an app instance, and the operations on it |
 | `handle.flush(call)` | Before the runner captures failure evidence and fixes the verdict | Wait for in-flight background handlers, such as a dialog callback |
 | `handle.dispose(options)` | When its context ends | Close what `open` made. Make it idempotent |
-| `worker.dispose(options)` | When the worker or host ends | Close what `start` launched. While `reuseSignal` is not aborted, keep the lease for the replacement worker |
+| `worker.dispose(options)` | When the worker, or the context `launch()` returned, ends | Close what `start` launched. While `reuseSignal` is not aborted, keep the lease for the replacement worker |
 | `dispose(options)` on the `prepare` result | After the last worker ends, on every exit path | Release what `prepare` acquired |
 
 Each worker's `start` receives only its own `WorkerData` entry as `worker`,
@@ -272,7 +278,8 @@ as a `Blob`: cookies, tokens, an app container. The runner encrypts it per run,
 binds it to the engine, its version, the platform, and the app, and deletes
 it after the run. Don't persist, cache, or log it, or put it in errors.
 `storage.set` must replace the app's whole persisted state, not merge into
-it.
+it. The same bytes back [`context.storage.get()`](/reference/context) and
+`set()`, and `launch({ storage })` in [@e2e-dev/core](/core).
 
 ## Errors
 
@@ -308,7 +315,9 @@ extend(step) {
 ```
 
 `context` members sit on the test's `context` beside the core ones, so a
-test calls `context.home()`. `metadata` is a plain value tests read as
+test calls `context.home()`. `screen` in `extend(step, screen)` is a
+`ScreenScope`: the focused screen's queries and input, without `navigate`,
+`back`, `screenshot`, and recording. `metadata` is a plain value tests read as
 `context.metadata`, such as the device name. Tests narrow on
 `context.platform` to reach the members of one engine when a project has
 several.
@@ -329,10 +338,19 @@ export const test = base.extend<{}, {}, typeof config>();
 | --- | --- |
 | `expectable(target, matchers)` | Make `expect(member)` return matchers you build with `step({ kind: 'assertion' })` |
 | `customLocator(screen, expression)` | Return a `Locator` for your own query, a `{ kind: 'custom', type, value }` expression that reaches `locate` untouched |
-| `scopeScreen(screen, wrap)` | Return a `Screen` whose every query runs inside something, such as a WebView, by wrapping it in a custom expression |
+| `scopeScreen(screen, wrap)` | Return a `ScreenScope` whose every query runs inside something, such as a WebView, by wrapping it in a custom expression |
 
-A member may not shadow a core one, and `agentTools` is a record of
-`defineTool` values by the name the model calls. See
+A member may not shadow a core one, `keyboard` included, and `agentTools`
+is a record of `defineTool` values by the name the model calls. An engine
+with keys of its own returns a `keyboard(core, info, step)` hook that
+builds each screen's `screen.keyboard`, such as core's with `isShown`
+beside it, or a browser's that takes every key name. An engine that
+navigates adds `navigate` and `back` through `screen`, with `navigate`
+built with `step` and `opens: true`. Members of the app, such as a device's
+`install`, go in `app`. An engine whose app opens with options of its own,
+as Electron's takes launch arguments, returns an `appOpen(options)` member,
+built with `step` and `opens: true`, that `app.open(options)` calls, and
+types it through the `AppType` parameter of its `EngineExtension`. See
 [`extend` in `e2e/engine`](/reference/engine#extensions).
 
 ## Tabs, windows, and a second user

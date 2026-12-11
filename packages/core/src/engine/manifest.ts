@@ -30,6 +30,7 @@ const HANDLE_MEMBERS: readonly string[] = [
   'resize',
   'restart',
   'reset',
+  'closeApp',
   'flush',
   'keyboard',
   'screens',

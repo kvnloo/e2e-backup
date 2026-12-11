@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { cleanup, harness, openHandle, operation, recordedDevices, stepFactory, testCall, UNREAD_SCREEN, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
+import { cleanup, deviceOn, harness, openHandle, operation, recordedDevices, stepFactory, testCall, UNREAD_SCREEN, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, remoteTool, screenRootOf, sleep } from '../helpers/engine.ts';
 
 afterEach(() => {
@@ -18,7 +18,10 @@ describe('context device members', () => {
     await openHandle(h);
     const extension = h.handle.extend!(stepFactory(), UNREAD_SCREEN);
     expect(typeof extension.context?.setLocale).toBe('function');
-    expect(extension.aliases?.device).toBe(extension.context);
+    // The alias keeps every member; context leaves out what moved to screen.
+    expect(extension.aliases?.device?.setLocale).toBe(extension.context?.setLocale);
+    expect(typeof extension.aliases?.device?.locator).toBe('function');
+    expect(Object.hasOwn(extension.context!, 'locator')).toBe(false);
     const raw = extension.context!.unstable_raw;
     expect({ ...extension.metadata }).toEqual({ deviceId: raw.deviceId, deviceName: raw.deviceName, session: raw.session });
   });
@@ -55,6 +58,15 @@ describe('context device members', () => {
     // The recorder labels a step before the call validates its argument.
     expect(labelOf('context.keyboard.type', null as never)).toBe('object');
     expect(labelOf('context.keyboard.press', 8 as never)).toBe('number');
+  });
+
+  it('context.keyboard refuses a bad argument before it reaches the device', async () => {
+    const h = harness();
+    await openHandle(h);
+    const device = deviceOn(h.handle);
+    await expect(device.keyboard.type(42 as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(device.keyboard.press('Backspace2')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(h.fake.methods()).not.toContain('type');
   });
 
   it.each([

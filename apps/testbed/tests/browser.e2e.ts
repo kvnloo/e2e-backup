@@ -3,40 +3,40 @@ import { expect } from 'e2e';
 import { content } from './helpers.ts';
 
 test.describe('browser members on context', { platforms: ['web'], tags: ['browser'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/browser');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/browser');
   });
 
-  test('navigation verbs and the URL and title matchers', async ({ context }) => {
+  test('navigation verbs and the URL and title matchers', async ({ context, screen }) => {
     await expect(context).toHaveTitle('Browser');
 
-    await context.goto('/about');
+    await screen.navigate('/about');
     await expect(context).toHaveURL('/about');
     await expect(context).toHaveTitle('About page');
-    expect(await context.url()).toMatch(/\/about$/);
-    expect(await context.title()).toBe('About page');
+    expect(await screen.url()).toMatch(/\/about$/);
+    expect(await screen.title()).toBe('About page');
 
-    await context.back();
+    await screen.back();
     await expect(context).toHaveURL('/browser');
-    await context.forward();
+    await screen.forward();
     await expect(context).toHaveURL(/about$/);
   });
 
-  test('back and forward with no page to go to fail with ACTION_FAILED and keep the URL', async ({ context }) => {
+  test('back and forward with no page to go to fail with ACTION_FAILED and keep the URL', async ({ context, screen }) => {
     // A tab the app opens on its destination has no entry either way, on every browser.
     const popup = await context.waitForScreen(async () => {
-      await context.evaluate(() => {
+      await screen.evaluate(() => {
         window.open('/about');
         return null;
       });
     });
     await popup.activate();
-    await expect(context).toHaveURL('/about');
+    await expect(popup).toHaveURL('/about');
 
-    await expect(context.back()).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the tab has no page to go back to') });
-    await expect(context).toHaveURL('/about');
-    await expect(context.forward()).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the tab has no page to go forward to') });
-    await expect(context).toHaveURL('/about');
+    await expect(popup.back()).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the tab has no page to go back to') });
+    await expect(popup).toHaveURL('/about');
+    await expect(popup.forward()).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('the tab has no page to go forward to') });
+    await expect(popup).toHaveURL('/about');
   });
 
   test('the deprecated browser fixture drives the same context', async ({ browser, context }) => {
@@ -49,7 +49,7 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
 
   test('a negated matcher passes on the first read that sees the negation', async ({ screen, context }) => {
     // Each save hides the banner and renames the page for 900 ms, then puts both back.
-    await context.goto(
+    await screen.navigate(
       content(`<title>Idle</title>
 <button onclick="setTimeout(() => { banner.hidden = true; document.title = 'Saving'; }, 200); setTimeout(() => { banner.hidden = false; document.title = 'Idle'; }, 1100)">Save</button>
 <p id="banner" role="status">All changes saved</p>`),
@@ -64,16 +64,16 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     await expect(context).toHaveTitle('Idle');
   });
 
-  test('reload runs the page again', async ({ screen, context }) => {
+  test('reload runs the page again', async ({ screen }) => {
     await expect(screen.getByLabel('Loads')).toHaveText('loads: 1');
-    await context.reload();
+    await screen.reload();
     await expect(screen.getByLabel('Loads')).toHaveText('loads: 2');
   });
 
   test('an init script runs before the page reads it, from the next load on', async ({ screen, context }) => {
     await expect(screen.getByLabel('Random')).toHaveText('random: unseeded');
     await context.addInitScript((value) => { Math.random = () => value; }, 0.5);
-    await context.reload();
+    await screen.reload();
     await expect(screen.getByLabel('Random')).toHaveText('random: seeded');
   });
 
@@ -87,17 +87,17 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
   test('cookies set from the test reach the page and read back', async ({ screen, context }) => {
     await expect(screen.getByLabel('Cookies')).toHaveText('no cookies');
 
-    await context.setCookies([{ name: 'theme', value: 'dark', url: await context.url() }]);
-    await context.reload();
+    await context.setCookies([{ name: 'theme', value: 'dark', url: await screen.url() }]);
+    await screen.reload();
     await expect(screen.getByLabel('Cookies')).toContainText('theme=dark');
     const theme = (await context.cookies()).find((cookie) => cookie.name === 'theme');
     expect(theme?.value).toBe('dark');
   });
 
-  test('cookies(url) returns only the cookies a request to the URL carries', async ({ app, context }) => {
-    const { hostname } = new URL(app.baseUrl);
+  test('cookies(url) returns only the cookies a request to the URL carries', async ({ context }) => {
+    const { hostname } = new URL(context.app.baseUrl);
     await context.setCookies([
-      { name: 'everywhere', value: '1', url: app.baseUrl },
+      { name: 'everywhere', value: '1', url: context.app.baseUrl },
       { name: 'scoped', value: '1', domain: hostname, path: '/browser' },
       { name: 'elsewhere', value: '1', domain: 'other.example', path: '/' },
       { name: 'encrypted', value: '1', domain: 'shop.example', path: '/', secure: true },
@@ -105,7 +105,7 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     ]);
     const names = async (urls?: string | string[]) => (await context.cookies(urls)).map((cookie) => cookie.name).toSorted();
 
-    expect(await names(app.baseUrl)).toEqual(['everywhere']);
+    expect(await names(context.app.baseUrl)).toEqual(['everywhere']);
     expect(await names('/browser')).toEqual(['everywhere', 'scoped']);
     expect(await names('/browsers')).toEqual(['everywhere']);
     expect(await names('http://shop.example/')).toEqual(['shared']);
@@ -140,30 +140,31 @@ test.describe('browser identity in a serial group', { serial: true, platforms: [
   });
 });
 
-test('offline fails the page\'s requests and navigations until the test goes back online', { platforms: ['web'], tags: ['browser'] }, async ({ app, screen, context }) => {
-  await app.open('/browser');
+test('offline fails the page\'s requests and navigations until the test goes back online', { platforms: ['web'], tags: ['browser'] }, async ({ screen, context }) => {
+  await screen.navigate('/browser');
   await expect(screen.getByLabel('Network')).toHaveText('online');
   await context.setNetwork('offline');
   await expect(screen.getByLabel('Network')).toHaveText('offline');
   await screen.getByRole('button', 'Ping').tap();
   await expect(screen.getByLabel('Ping')).toHaveText('no answer');
-  const failure = await context.reload().then(() => undefined, (error: unknown) => error);
+  const failure = await screen.reload().then(() => undefined, (error: unknown) => error);
   expect(failure).toMatchObject({ code: 'ACTION_FAILED' });
   await context.setNetwork('online');
-  await app.open('/browser');
+  await screen.navigate('/browser');
   await expect(screen.getByLabel('Network')).toHaveText('online');
   await screen.getByRole('button', 'Ping').tap();
   await expect(screen.getByLabel('Ping')).toHaveText('answered');
 });
 
-test('emulated media reaches the page\'s own @media rules, from the first paint on', { platforms: ['web'], tags: ['browser'] }, async ({ app, screen, context }) => {
+test('emulated media reaches the page\'s own @media rules, from the first paint on', { platforms: ['web'], tags: ['browser'] }, async ({ screen, context }) => {
   await context.emulateMedia({ colorScheme: 'dark' });
-  await app.open('/browser');
+  await screen.navigate('/browser');
   await expect(screen.getByLabel('Media')).toHaveText('dark, full motion');
   await context.emulateMedia({ reducedMotion: 'reduce' });
   await expect(screen.getByLabel('Media')).toHaveText('dark, reduced motion');
-  await app.restart();
-  await app.open('/browser');
+  await context.app.close();
+  await context.app.open();
+  await screen.navigate('/browser');
   await expect(screen.getByLabel('Media')).toHaveText('dark, reduced motion');
   await context.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   await expect(screen.getByLabel('Media')).toHaveText('light, full motion');

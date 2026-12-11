@@ -796,6 +796,12 @@ export class AttemptSession {
 
   /** Restarts the document while retaining this context's storage. */
   async restart(): Promise<void> {
+    await this.closeTabs();
+    await this.ensurePage();
+  }
+
+  /** Closes every tab while retaining this context's storage; the next page the attempt opens is the first. */
+  async closeTabs(): Promise<void> {
     const binding = this.current();
     this.invalidate();
     const token = this.token();
@@ -804,7 +810,6 @@ export class AttemptSession {
     for (const page of binding.context.pages()) await page.close();
     this.check(token);
     this.state = { kind: 'ready', binding: { ...binding, page: null } };
-    await this.ensurePage();
   }
 
   /** Replaces an ordinary context; persistent recovery never advertises this capability. */

@@ -29,16 +29,28 @@ export function checkStorage(value: EngineStorageData, engineName: string): Engi
 /** An ISO-8601 date and time with a zone, as `Date.prototype.toISOString` and most engines write it. */
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
+const EXTENSION_KEYS = ['context', 'metadata', 'app', 'appOpen', 'screen', 'keyboard', 'agentTools', 'aliases'] as const satisfies readonly (keyof EngineExtension)[];
+
 /** An `extend` result held to its shape, so a wrong one fails where the engine built it, not as a missing member later. */
 export function checkExtension(value: unknown, engineName: string): EngineExtension {
   const invalid = (what: string): never => {
     throw new EngineError('ENGINE_FAILURE', `engine ${engineName}: extend() ${what}`, { retryable: false });
   };
-  if (typeof value !== 'object' || value === null) return invalid('must return an object of { context, metadata, screen, agentTools, aliases }');
-  const { context, metadata, screen, agentTools, aliases } = value as Partial<Record<keyof EngineExtension, unknown>>;
+  if (typeof value !== 'object' || value === null) return invalid('must return an object of { context, metadata, app, appOpen, screen, keyboard, agentTools, aliases }');
+  for (const key of Object.keys(value)) {
+    if ((EXTENSION_KEYS as readonly string[]).includes(key)) continue;
+    // The hooks app.open() and screen.navigate() replaced: an engine built for them would otherwise lose them without a word.
+    if (key === 'navigate') invalid('navigate is no hook: add navigate to each screen with extend().screen, as a step with { opens: true }');
+    if (key === 'launch') invalid('launch is no hook: open the app with extend().appOpen');
+    invalid(`${key} is no hook; extend() returns ${EXTENSION_KEYS.join(', ')}`);
+  }
+  const { context, metadata, app, appOpen, screen, keyboard, agentTools, aliases } = value as Partial<Record<keyof EngineExtension, unknown>>;
   if (context !== undefined && !isPlainObject(context)) invalid('context must be a plain object of members');
   if (metadata !== undefined && !isPlainObject(metadata)) invalid('metadata must be a plain object of facts');
+  if (app !== undefined && !isPlainObject(app)) invalid('app must be a plain object of members');
+  if (appOpen !== undefined && typeof appOpen !== 'function') invalid('appOpen must be a function that opens the app with the options app.open() passes');
   if (screen !== undefined && typeof screen !== 'function') invalid('screen must be a function that returns the members of one screen');
+  if (keyboard !== undefined && typeof keyboard !== 'function') invalid("keyboard must be a function that returns one screen's keyboard");
   if (agentTools !== undefined && !isPlainObject(agentTools)) invalid('agentTools must be an object of defineTool values by name');
   if (aliases !== undefined) {
     if (!isPlainObject(aliases)) invalid('aliases must be a plain object of deprecated fixtures by name');

@@ -52,7 +52,7 @@ export function processArguments(args: readonly string[], platform: NodeJS.Platf
 /** The switches the engine starts every app with, before the caller's own. */
 function engineArguments(args: readonly string[], platform: NodeJS.Platform): string[] {
   return [
-    // The main process's inspector, on a port of its own choosing, for electron.evaluate.
+    // The main process's inspector, on a port of its own choosing, for app.evaluate.
     '--inspect=0',
     // The windows' DevTools protocol on a pipe: no port, so no other process can connect.
     '--remote-debugging-pipe',

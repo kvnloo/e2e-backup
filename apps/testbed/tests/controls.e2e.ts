@@ -3,8 +3,8 @@ import { expect } from 'e2e';
 import { failure } from './helpers.ts';
 
 test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/controls');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/controls');
   });
 
   test('a secondary tap opens the context menu', async ({ screen }) => {
@@ -141,10 +141,10 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(first).not.toBeFocused();
   });
 
-  test('blur works on an input matched by its current value', async ({ context, screen }) => {
+  test('blur works on an input matched by its current value', async ({ screen }) => {
     const first = screen.getByLabel('First');
     await first.fill('Find by value');
-    await context.evaluate("() => { document.querySelector('#first').blur = () => {}; }");
+    await screen.evaluate("() => { document.querySelector('#first').blur = () => {}; }");
     await first.focus();
     await expect(first).toBeFocused();
 
@@ -152,8 +152,8 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(first).not.toBeFocused();
   });
 
-  test('blur removes focus from MathML matched by label', async ({ context, screen }) => {
-    await context.evaluate(`() => {
+  test('blur removes focus from MathML matched by label', async ({ screen }) => {
+    await screen.evaluate(`() => {
       document.body.insertAdjacentHTML('beforeend', '<math><mi tabindex="0" aria-label="Formula" id="term">x</mi></math>');
       document.querySelector('#term').focus();
     }`);

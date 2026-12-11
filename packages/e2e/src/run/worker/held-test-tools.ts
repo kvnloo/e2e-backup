@@ -15,7 +15,7 @@ import { abortError, cancelledError, Deadline, withAbort, withTimeout } from '@e
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { createAttemptArtifacts, writeScreenshot, type AttemptArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
-import { createApp, createEngineMembers, pinnedEngine } from '@e2e-dev/core/lib/run/fixtures';
+import { createEngineMembers } from '@e2e-dev/core/lib/run/fixtures';
 import { outputLayout } from '@e2e-dev/core/lib/run/output';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
@@ -422,9 +422,8 @@ export class HeldTestTools {
       const target = this.options.target;
       const runId = this.options.runId;
       const attemptId = this.attemptId;
-      // On the first screen, as `run_code`'s `screen` is, so `app.open()` and `screen` never act on two windows.
-      const app = createApp({ config, steps, target, session, artifacts }, pinnedEngine(locator));
-      const members = createEngineMembers({ config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts }, app);
+      // Its `app` is on the first screen, as `run_code`'s `screen` is, so `app.open()` and `screen` never act on two windows.
+      const members = createEngineMembers({ config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts });
       return {
         agentRuntime: { ...runtime, engine: locator, steps },
         budget: statementBudget,
@@ -432,7 +431,8 @@ export class HeldTestTools {
         runId,
         attemptId,
         engineAliases: () => members.aliases,
-        fixtures: { app, services: this.options.services, context: members.context },
+        fixtures: { app: members.app, services: this.options.services, context: members.context },
+        fixtureBase: { config, steps, target, session, artifacts },
       };
     };
     let codeAttempt: ReturnType<typeof buildCodeAttempt> | undefined;

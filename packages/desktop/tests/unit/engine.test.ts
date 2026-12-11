@@ -18,8 +18,10 @@ afterEach(async () => {
 const call = (extra: Partial<EngineCall> = {}): EngineCall => ({ signal, timeoutMs: 10_000, origin: 'test', ...extra });
 
 /** A step builder that records nothing and runs each call on the test's own budget. */
-const steps: EngineStepFactory = <Args extends unknown[], Result>(_options: EngineStepOptions<Args>, run: (step: EngineCall, ...args: Args) => Promise<Result>) =>
-  (...args: Args): Promise<Result> => run(call(), ...args);
+const steps: EngineStepFactory = <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (step: EngineCall, ...args: Args) => Promise<Result>) =>
+  async (...args: Args): Promise<Result> => {
+    return await run(call(), ...args);
+  };
 
 /** A desktop engine on the scripted driver, its one worker started for the sign-in form. */
 async function started(fake: FakeDriver = fakeDriver({ snapshot: [snapshotAnswer('macos/sign-in-form')] }), options: Parameters<typeof resolveOptions>[0] = {}) {
@@ -166,7 +168,7 @@ describe('desktop(): worker and handles', () => {
   it('opens a handle whose own keys are contract members only', async () => {
     const { worker } = await started(undefined, { physicalInput: true });
     const handle = await worker.open({ signal });
-    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'perform', 'performAt', 'pointerActions', 'restart', 'screens']);
+    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'perform', 'performAt', 'pointerActions', 'restart', 'screens']);
     await handle.dispose({ signal });
   });
 
@@ -218,24 +220,18 @@ describe('desktop(): worker and handles', () => {
     await expect(handle.restart?.(call({ signal: spent }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
 
-  it('adds the desktop members to context flat, whose calls run on the open handle, and keeps desktop as the deprecated alias', async () => {
+  it('adds only app.open and driver metadata, both revoked when the handle closes', async () => {
     const { worker, fake } = await started();
     const handle = await worker.open({ signal });
-    await handle.restart?.(call());
-    // Desktop builds no locator over the focused screen, so it never reads the one `extend` gets.
-    const extension = handle.extend?.(steps, {} as Screen);
-    const context = extension?.context;
-    expect(context).not.toHaveProperty('platform');
-    // Deprecated on arrival: screens replace them on `context`, so only the alias keeps them.
-    for (const deprecated of ['windows', 'window', 'waitForWindow']) expect(context).not.toHaveProperty(deprecated);
-    expect(extension?.aliases?.desktop.windows).toBeTypeOf('function');
-    expect({ ...extension?.metadata }).toEqual({ driverVersion: expect.any(String) });
-    expect(extension?.aliases?.desktop.platform).toBe('macos');
-    expect(extension?.aliases?.desktop.closeApp).toBe(context?.closeApp);
-    await context?.keyboard.press('Enter');
+    const extension = handle.extend!(steps, {} as Screen);
+    expect(Object.keys(extension).toSorted()).toEqual(['appOpen', 'metadata']);
+    expect(extension.metadata?.driverVersion).toBeTypeOf('string');
+    await extension.appOpen!();
+    await handle.keyboard?.press({ key: 'Enter' }, call());
     expect(fake.of('press').at(-1)?.args[0]).toMatchObject({ combo: 'return' });
     await handle.dispose({ signal });
-    await expect(extension?.aliases?.desktop.windows()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(extension.appOpen!()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(() => extension.metadata?.driverVersion).toThrow(/closed|disposed/);
   });
 });
 

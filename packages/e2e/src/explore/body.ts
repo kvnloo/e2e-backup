@@ -17,7 +17,7 @@ import { credentials } from '@e2e-dev/core/lib/secrets';
 import type { ReportExplore, ReportExploreStep } from '../report/build.ts';
 import type { Agent, AgentErrorCode, AgentParams, App } from '@e2e-dev/core/lib/types';
 import type { TestFn } from '../types/test.ts';
-import { opensApp } from '@e2e-dev/core/lib/run/fixtures';
+import { opensApp } from '@e2e-dev/core/lib/run/app';
 import { planNext, type PlanAccount, type PlanDecision } from './plan.ts';
 import type { ExploreState } from './state.ts';
 

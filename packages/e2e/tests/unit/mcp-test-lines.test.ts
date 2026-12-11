@@ -166,11 +166,11 @@ describe('navigationLine', () => {
   const base = { href: 'http://127.0.0.1:4100/', origin: 'http://127.0.0.1:4100' };
 
   it("writes a URL on the app's origin as its path, so the line holds on the next run's port", () => {
-    expect(navigationLine('/forms', base)).toBe('await app.open("/forms");');
-    expect(navigationLine('http://127.0.0.1:4100/forms?tab=2#top', base)).toBe('await app.open("/forms?tab=2#top");');
-    expect(navigationLine('http://127.0.0.1:4100/', base)).toBe('await app.open();');
-    expect(navigationLine('https://example.com/login', base)).toBe('await app.open("https://example.com/login");');
-    expect(navigationLine('/forms', undefined)).toBe('await app.open("/forms");');
+    expect(navigationLine('/forms', base)).toBe('await screen.navigate("/forms");');
+    expect(navigationLine('http://127.0.0.1:4100/forms?tab=2#top', base)).toBe('await screen.navigate("/forms?tab=2#top");');
+    expect(navigationLine('http://127.0.0.1:4100/', base)).toBe('await screen.navigate("/");');
+    expect(navigationLine('https://example.com/login', base)).toBe('await screen.navigate("https://example.com/login");');
+    expect(navigationLine('/forms', undefined)).toBe('await screen.navigate("/forms");');
   });
 });
 
@@ -405,8 +405,8 @@ describe('SessionTestLines', () => {
       'await screen.getByRole("button", "Attach").setInputFiles("fixtures/a.png");': ['upload', { target: 'n55', files: ['fixtures/a.png'] }],
       'await screen.getByRole("button", "Attach").setInputFiles(["a.png","b.png"]);': ['upload', { target: 'n55', files: ['a.png', 'b.png'] }],
       'await screen.getByRole("button", "Save").scrollIntoView();': ['scroll_to', { target: 'n2' }],
-      'await app.open("/settings");': ['navigate', { url: 'http://127.0.0.1:4100/settings' }],
-      'await app.back();': ['back', {}],
+      'await screen.navigate("/settings");': ['navigate', { url: 'http://127.0.0.1:4100/settings' }],
+      'await screen.back();': ['back', {}],
     };
     for (const [line, [tool, args]] of Object.entries(lines)) {
       expect(noteOf(await session.run(tool, args)), tool).toBe(`Test line: ${line}`);
@@ -560,14 +560,14 @@ describe('SessionTestLines', () => {
     });
   });
 
-  it('records the opening of the app as app.open() and drafts the lines in order', async () => {
+  it('records the opening of the app at a path as screen.navigate() and drafts the lines in order', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, hasAgent: true });
-    session.lines.opened();
+    session.lines.opened('/settings');
     await session.run('tap', { target: 'n2' });
     await session.run('scroll', { direction: 'down' });
     const lines = session.lines.draft().split('\n');
     expect(lines.slice(2, 4)).toEqual([
-      'await app.open();',
+      'await screen.navigate("/settings");',
       'await screen.getByRole("button", "Save").tap();',
     ]);
     expect(lines[4]).toMatch(/^\/\/ scroll: no test line:/);
@@ -576,9 +576,23 @@ describe('SessionTestLines', () => {
     expect(session.tools.test_lines?.description).not.toContain('pause point');
   });
 
+  it('records the opening at the app\'s base URL as screen.navigate("/")', async () => {
+    const browser = await harness({ screen: [save], matches: {} });
+    browser.lines.opened('http://127.0.0.1:4100/');
+    expect(browser.lines.draft()).toContain('\nawait screen.navigate("/");\n');
+  });
+
+  it('records a launch with no path as app.open(), so the test\'s first screen call finds the app open', async () => {
+    const desktop = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });
+    desktop.lines.launched();
+    await desktop.run('tap', { target: 'n2' });
+    const draft = desktop.lines.draft();
+    expect(draft.split('\n').slice(2, 4)).toEqual(['await app.open();', 'await screen.getByRole("button", "Save").tap();']);
+    expect(draft).toContain('async ({ screen, app }) =>');
+  });
+
   it('omits agent.act advice from the draft when no model or executor is configured', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] }, hasAgent: false });
-    session.lines.opened();
     await session.run('tap', { target: 'n2' });
     const draft = session.lines.draft();
     expect(draft).toContain('Split these lines into tests, one behavior each');
@@ -591,16 +605,20 @@ describe('SessionTestLines', () => {
     expect(session.lines.draft()).toContain("// resize_viewport: no test line: set 390x844 with the engine fixture's viewport call");
   });
 
+  it('asks for a fixture the drafted lines call only inside a callback', async () => {
+    const session = await harness({ screen: [save], matches: {} });
+    session.lines.ran(["const download1 = await context.waitForDownload(async () => app.open('/download'));", "await expect(download1).toBeDefined();"]);
+    expect(session.lines.draft()).toContain('async ({ screen, context, app }) =>');
+  });
+
   it('drafts the lines run_code passed among the action lines', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });
-    session.lines.opened();
     session.lines.ran(["await screen.getByLabel('Email').fill(credentials.user('admin').password);", "await expect(screen.getByRole('status')).toHaveText('Saved');"]);
     await session.run('tap', { target: 'n2' });
     const draft = session.lines.draft();
-    expect(draft.split('\n').slice(0, 6)).toEqual([
-      "Draft test body from this session's actions, in order (4 lines):",
+    expect(draft.split("\n").slice(0, 5)).toEqual([
+      "Draft test body from this session's actions, in order (3 lines):",
       '',
-      'await app.open();',
       "await screen.getByLabel('Email').fill(credentials.user('admin').password);",
       "await expect(screen.getByRole('status')).toHaveText('Saved');",
       'await screen.getByRole("button", "Save").tap();',
@@ -614,11 +632,13 @@ describe('SessionTestLines', () => {
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
-    expect(drafted('await expect(context).toHaveURL(/done/);')).toBe('app, screen, context');
-    expect(drafted('await screen.getByRole("row").dragTo(context.locator("#bin"));')).toBe('app, screen, context');
+    expect(drafted('await expect(context).toHaveURL(/done/);')).toBe('screen, context');
+    expect(drafted('await screen.getByRole("row").dragTo(context.locator("#bin"));')).toBe('screen, context');
     // The word in a string, or as another object's member, is not the fixture.
-    expect(drafted("await screen.getByText('context, then').tap();")).toBe('app, screen');
-    expect(drafted('await app.context.open();')).toBe('app, screen');
+    expect(drafted("await screen.getByText('context, then').tap();")).toBe('screen');
+    expect(drafted('await screen.getByText("Ask the agent.").tap();')).toBe('screen');
+    expect(drafted('await screen.getByText("The context, then the app.").tap();')).toBe('screen');
+    expect(drafted('await app.context.open();')).toBe('screen, app');
   });
 
   it("asks the draft's test body for services, whether a line starts from them or only passes them along", () => {
@@ -627,8 +647,8 @@ describe('SessionTestLines', () => {
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
-    expect(drafted('await services["my-mail"].createInbox();')).toBe('app, screen, services');
-    expect(drafted('await context.setViewport(services.layout.size);')).toBe('app, screen, context, services');
+    expect(drafted('await services["my-mail"].createInbox();')).toBe('screen, services');
+    expect(drafted('await context.setViewport(services.layout.size);')).toBe('screen, context, services');
   });
 
   it('hands the caller the observation it asked for, tree or not, and keeps the context live', async () => {

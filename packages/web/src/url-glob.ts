@@ -1,5 +1,5 @@
 /**
- * The web engine's one URL pattern grammar, Playwright's. `context.waitForURL`,
+ * The web engine's one URL pattern grammar, Playwright's. `screen.waitForURL`,
  * `route`, `unroute`, `waitForResponse`, and `waitForRequest` read every string as a URL glob,
  * so one with no wildcard matches that URL exactly, and a RegExp against the
  * full URL. `expect(context).toHaveURL` compares a string exactly

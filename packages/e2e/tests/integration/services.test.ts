@@ -203,7 +203,8 @@ test('passes', async () => {});
 
 /** A test that has its agent record through the `alpha` service. */
 const AGENT_TEST = `import { test } from 'e2e';
-test('records through the agent', async ({ agent }) => {
+test('records through the agent', async ({ agent, app }) => {
+  await app.open();
   await agent.act('record from the agent');
 });
 `;
@@ -1740,7 +1741,8 @@ test('reads each type', async ({ services }) => {
 
       return defineTool({ inputSchema: z.object({}), execute: async () => `build ${String(build)}` }, { mutates: false });
     };
-    const test = (title: string): string => `test('${title}', async ({ agent }) => {
+    const test = (title: string): string => `test('${title}', async ({ agent, app }) => {
+  await app.open();
   await agent.act('read the build');
 });
 `;
@@ -2422,7 +2424,7 @@ test('reads a service', async ({ services }) => {
           .replace("url: 'http://127.0.0.1:0',", `url: 'http://127.0.0.1:${port}',${ready ? '' : " readyUrl: 'http://127.0.0.1:1/',"}`)
           .replace("PORT: '{port}'", `PORT: '${port}'`)
           .replace('shutdownTimeout: 2000', 'startupTimeout: 60_000, shutdownTimeout: 15_000')
-          .replace('  ],', "    { name: 'independent', engine: createFakeEngine().engine },\n  ],"),
+          .replace('  ],', "    { name: 'independent', engine: createFakeEngine().engine, app: { url: 'http://127.0.0.1:4599' } },\n  ],"),
       });
       projects.push(project);
       return project;

@@ -7,7 +7,8 @@ import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine
 import { runProject } from '../helpers/run-project.ts';
 
 const SUITE = `import { test } from 'e2e';
-test('observes after an unchanged scroll', async ({ agent }) => {
+test('observes after an unchanged scroll', async ({ app, agent }) => {
+  await app.open();
   await agent.act('scroll once and inspect the result');
 });`;
 

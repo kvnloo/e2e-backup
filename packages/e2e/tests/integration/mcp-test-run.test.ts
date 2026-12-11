@@ -391,7 +391,7 @@ describe('open_session {test}', { timeout: 120_000 }, () => {
       const opened = await invoke('open_session', { test: 'tests/hooks.e2e.ts' });
       expect(opened.text).toMatch(/^Test "needs the database" \(tests\/hooks\.e2e\.ts:\d+\) failed after \S+; 0 steps ran\.\nHOOK_FAILED in beforeAll: beforeAll failed: database is down\n/);
       // The test never opened the app, and the session still opens.
-      expect(opened.text).toMatch(/\n\nNo screen to show: no app page is open/);
+      expect(opened.text).toMatch(/\n\nNo screen to show: the app is not open: call app\.open\(\) or screen\.navigate\(\) first$/);
       const closed = await invoke('close_session');
       expect(closed.text).not.toContain('HOOK_FAILED');
     });

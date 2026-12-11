@@ -75,6 +75,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     });
     const context = await host(fake.engine, { app: FAKE_APP });
     opened.context = context;
+    await context.app.open();
     const running = context.screen.getByRole('button', 'Send').tap().catch((cause: unknown) => cause);
     await vi.waitFor(() => expect(locating).toBe(true));
     const closing = context.close();
@@ -111,7 +112,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
 
   it('keeps a caught model failure to its call: the close succeeds and another agent still runs', async () => {
     const cacheless = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: {}, working: { executor: scripted() } } });
-    await cacheless.app.open('/');
+    await cacheless.screen.navigate('/');
     await expect(cacheless.agent.act('checkout')).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
     await expect(cacheless.agent.act('checkout', { agent: 'working' })).resolves.toBeDefined();
     await expect(cacheless.close()).resolves.toBeUndefined();
@@ -140,7 +141,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     const fake = createFakeEngine({ scene: () => fields });
     // An entry left undefined still reads its E2E_SECRET_<NAME>, beside ones given in code.
     const context = await host(fake.engine, { app: FAKE_APP, secrets: { TOKEN: 'given-in-code', KEY: () => 'from-a-provider', PIN: undefined } });
-    await context.app.open('/');
+    await context.screen.navigate('/');
     await context.screen.getByLabel('Token').fill(secrets.get('TOKEN'));
     await context.screen.getByLabel('Key').fill(secrets.get('KEY'));
     await context.screen.getByLabel('Pin').fill(secrets.get('PIN'));
@@ -169,7 +170,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
 
   describe('context.agent cache', () => {
     const checkout = async (session: Context, agent = 'default') => {
-      await session.app.open('/');
+      await session.app.open();
       const result = await session.agent.act('checkout with the coupon', { agent });
       await session.screen.getByRole('status', 'Paid').waitFor();
       return result.cache?.mode;

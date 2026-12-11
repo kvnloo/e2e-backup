@@ -21,6 +21,7 @@ function aliasOnlyAttempt(aliases: Readonly<Record<string, object>>): ReturnType
       app: { base: undefined },
     },
     fixtures: { app: {}, services: {} },
+    fixtureBase: { target: { engine: { name: 'fake' } } },
     engineAliases: () => aliases,
   };
   return attempt as unknown as ReturnType<RunCodeSession['attempt']>;

@@ -1,5 +1,5 @@
 /**
- * `app.screenshot()` checks its label and options before it captures, cuts a
+ * `screen.screenshot()` checks its label and options before it captures, cuts a
  * clip of the viewport from the engine's screenshot at its own pixel density
  * on any engine, and hands a full page, clipped or not, to the engine, which
  * refuses one it cannot take.
@@ -72,11 +72,11 @@ async function engineWith(image: RgbaImage, fullPage = false) {
 
 describe('parseAppScreenshotCall', () => {
   it('takes a label, options, or both', () => {
-    expect(parseAppScreenshotCall(undefined, undefined)).toEqual({ label: undefined, region: { fullPage: false, clip: undefined } });
-    expect(parseAppScreenshotCall('home', undefined)).toEqual({ label: 'home', region: { fullPage: false, clip: undefined } });
-    expect(parseAppScreenshotCall({ fullPage: true }, undefined)).toEqual({ label: undefined, region: { fullPage: true, clip: undefined } });
-    expect(parseAppScreenshotCall(undefined, { fullPage: true })).toEqual({ label: undefined, region: { fullPage: true, clip: undefined } });
-    expect(parseAppScreenshotCall('home', { clip: { x: 1, y: 2, width: 3, height: 4 } })).toEqual({ label: 'home', region: { fullPage: false, clip: { x: 1, y: 2, width: 3, height: 4 } } });
+    expect(parseAppScreenshotCall(undefined, undefined)).toEqual({ api: 'screen.screenshot()', label: undefined, region: { fullPage: false, clip: undefined } });
+    expect(parseAppScreenshotCall('home', undefined)).toEqual({ api: 'screen.screenshot()', label: 'home', region: { fullPage: false, clip: undefined } });
+    expect(parseAppScreenshotCall({ fullPage: true }, undefined)).toEqual({ api: 'screen.screenshot()', label: undefined, region: { fullPage: true, clip: undefined } });
+    expect(parseAppScreenshotCall(undefined, { fullPage: true })).toEqual({ api: 'screen.screenshot()', label: undefined, region: { fullPage: true, clip: undefined } });
+    expect(parseAppScreenshotCall('home', { clip: { x: 1, y: 2, width: 3, height: 4 } })).toEqual({ api: 'screen.screenshot()', label: 'home', region: { fullPage: false, clip: { x: 1, y: 2, width: 3, height: 4 } } });
   });
 
   it.each([
@@ -99,13 +99,19 @@ describe('parseAppScreenshotCall', () => {
     }
     expect(thrown).toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(message) });
   });
+
+  it('names the call as it was made, the deprecated app.screenshot() included', () => {
+    expect(() => parseAppScreenshotCall({ path: 'a.png' }, undefined)).toThrow(/^screen\.screenshot\(\)/);
+    expect(() => parseAppScreenshotCall({ path: 'a.png' }, undefined, 'app.screenshot')).toThrow(/^app\.screenshot\(\)/);
+  });
+
 });
 
 describe('captureAppScreenshot', () => {
   it('cuts a clip of the viewport at the screenshot\'s own pixel density', async () => {
     const box = { x: 10, y: 20, width: 30, height: 15 };
     const { engine, asked } = await engineWith(screenImage(2, box));
-    const relative = await captureAppScreenshot(engine, artifactsDir, { label: 'card', region: { fullPage: false, clip: box } });
+    const relative = await captureAppScreenshot(engine, artifactsDir, { api: 'screen.screenshot()', label: 'card', region: { fullPage: false, clip: box } });
     expect(relative).toBe(path.join('screenshots', '001-card.png'));
     expect(asked).toEqual([{}]);
     const image = await decodePng(readFileSync(path.join(artifactsDir, relative)));
@@ -116,14 +122,14 @@ describe('captureAppScreenshot', () => {
 
   it('keeps the part of a clip inside the viewport', async () => {
     const { engine } = await engineWith(screenImage(1, { x: 0, y: 0, width: 0, height: 0 }));
-    const relative = await captureAppScreenshot(engine, artifactsDir, { label: undefined, region: { fullPage: false, clip: { x: 90, y: -10, width: 50, height: 20 } } });
+    const relative = await captureAppScreenshot(engine, artifactsDir, { api: 'screen.screenshot()', label: undefined, region: { fullPage: false, clip: { x: 90, y: -10, width: 50, height: 20 } } });
     const image = await decodePng(readFileSync(path.join(artifactsDir, relative)));
     expect({ width: image.width, height: image.height }).toEqual({ width: 10, height: 10 });
   });
 
   it('refuses a clip outside the viewport before it captures', async () => {
     const { engine, asked } = await engineWith(screenImage(1, { x: 0, y: 0, width: 0, height: 0 }));
-    await expect(captureAppScreenshot(engine, artifactsDir, { label: 'far', region: { fullPage: false, clip: { x: 0, y: 400, width: 10, height: 10 } } })).rejects.toMatchObject({
+    await expect(captureAppScreenshot(engine, artifactsDir, { api: 'screen.screenshot()', label: 'far', region: { fullPage: false, clip: { x: 0, y: 400, width: 10, height: 10 } } })).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: expect.stringMatching(/clip \{ x: 0, y: 400, width: 10, height: 10 \} is outside the 100x50 viewport; .*pass fullPage/),
     });
@@ -134,7 +140,7 @@ describe('captureAppScreenshot', () => {
   it('keeps no file when the cut finds nothing of the clip in the screenshot', async () => {
     // Inside the viewport, and less than one pixel of the screenshot once rounded.
     const { engine, asked } = await engineWith(screenImage(1, { x: 0, y: 0, width: 0, height: 0 }));
-    await expect(captureAppScreenshot(engine, artifactsDir, { label: 'edge', region: { fullPage: false, clip: { x: 10, y: 10, width: 0.2, height: 0.2 } } })).rejects.toMatchObject({
+    await expect(captureAppScreenshot(engine, artifactsDir, { api: 'screen.screenshot()', label: 'edge', region: { fullPage: false, clip: { x: 10, y: 10, width: 0.2, height: 0.2 } } })).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: expect.stringContaining('covers less than one pixel of the screenshot'),
     });
@@ -146,16 +152,16 @@ describe('captureAppScreenshot', () => {
     const image = screenImage(1, { x: 0, y: 0, width: 5, height: 5 });
     const { engine, asked } = await engineWith(image, true);
     const clip = { x: 0, y: 300, width: 100, height: 40 };
-    const relative = await captureAppScreenshot(engine, artifactsDir, { label: undefined, region: { fullPage: true, clip } });
+    const relative = await captureAppScreenshot(engine, artifactsDir, { api: 'screen.screenshot()', label: undefined, region: { fullPage: true, clip } });
     expect(asked).toEqual([{ fullPage: true, clip }]);
     expect(await decodePng(readFileSync(path.join(artifactsDir, relative)))).toEqual(image);
-    await captureAppScreenshot(engine, artifactsDir, { label: undefined, region: { fullPage: true, clip: undefined } });
+    await captureAppScreenshot(engine, artifactsDir, { api: 'screen.screenshot()', label: undefined, region: { fullPage: true, clip: undefined } });
     expect(asked[1]).toEqual({ fullPage: true });
   });
 
   it('fails a full page the engine refuses with its UNSUPPORTED_CAPABILITY, and keeps no file', async () => {
     const { engine, asked } = await engineWith(screenImage(1, { x: 0, y: 0, width: 5, height: 5 }));
-    await expect(captureAppScreenshot(engine, artifactsDir, { label: undefined, region: { fullPage: true, clip: undefined } })).rejects.toMatchObject({
+    await expect(captureAppScreenshot(engine, artifactsDir, { api: 'screen.screenshot()', label: undefined, region: { fullPage: true, clip: undefined } })).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: expect.stringContaining('engine fake cannot capture the whole page'),
     });

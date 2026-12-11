@@ -12,8 +12,8 @@ const CHECKOUT = content(`<title>Checkout</title>
 <p id="status" role="status">Unpaid</p>`);
 
 test.describe('context screens', { platforms: ['web'] }, () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open(CHECKOUT);
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate(CHECKOUT);
   });
 
   test('fails as ACTION_FAILED when the trigger opens no screen', async ({ screen, context }) => {
@@ -73,8 +73,8 @@ const FIRST_TAB = content(`<title>Main</title>
 <section data-testid="box"><span>Main</span><button onclick="this.textContent = 'Tapped'">Act</button></section>`);
 
 test.describe('a locator built on a screen\'s locator', { platforms: ['web'] }, () => {
-  test('reads and acts on the screen its part came from, while another tab is active', async ({ app, screen, context }) => {
-    await app.open(FIRST_TAB);
+  test('reads and acts on the screen its part came from, while another tab is active', async ({ screen, context }) => {
+    await screen.navigate(FIRST_TAB);
     const other = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap());
     await other.activate();
     await expect(context).toHaveTitle('Other');

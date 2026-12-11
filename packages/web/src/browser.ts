@@ -19,16 +19,11 @@ import path from 'node:path';
 import type { Download, Page, Request, Response, Route } from 'playwright-core';
 import type { ActionOptions, JsonValue, Locator, TextMatch } from '@e2e-dev/core';
 import {
-  describePattern,
-  EngineError,
   expectable,
-  matchesText,
-  pollCondition,
   raceAbort,
   rejectUnknownOptions,
   TestError,
   toTextPattern,
-  urlMatches,
   withTimeout,
   type EngineCall,
   type Expectable,
@@ -53,8 +48,9 @@ import { cookieUrlsLabel, resolveCookieUrl, resolveCookieUrls, validateCookies }
 import type { AttemptTab } from './attempt-session.ts';
 import type { DialogHandler } from './dialogs.ts';
 import { onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
-import { isTestErrorCode, message as causeMessage, sanitizeFilename, translatePwError, traverseHistory } from './support.ts';
-import { callTimedOut, pageMembers, timeoutOption, waitDeadline, type GotoOptions } from './page-members.ts';
+import { message as causeMessage, sanitizeFilename, translatePwError, traverseHistory } from './support.ts';
+import { callTimedOut, timeoutOption, waitDeadline } from './operation-budget.ts';
+import { historyStep, navigation as navigationStep, pageMembers, type GotoOptions } from './page-members.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type WebMedia } from './media.ts';
 import { lowercaseNames } from './protected-app.ts';
@@ -67,7 +63,8 @@ import {
   toWaitPattern,
   type NormalizedRoutePattern,
 } from './route-pattern.ts';
-import { describeExpectedUrl, urlPattern } from './url-glob.ts';
+import { urlPattern } from './url-glob.ts';
+import { pageExpectation, poll } from './expectation.ts';
 import type { BrowserName } from './browser-connection.ts';
 import type { PlaywrightSurface } from './surface.ts';
 import { createWebMcp, type WebMcp } from './webmcp.ts';
@@ -321,8 +318,8 @@ export interface BrowserTab {
 
 /**
  * The deprecated `browser` fixture: the browser a context drives, showing
- * one active tab. Its members are on `context` itself (`context.goto()`,
- * `context.cookies()`), and `name` and `version` are in `context.metadata`
+ * one active tab. Its members are on `context` itself (`context.cookies()`)
+ * and on `screen` (`screen.navigate()`), and `name` and `version` are in `context.metadata`
  * (`browser`, `version`).
  * Navigation, reads, `evaluate`, the keyboard and mouse, and
  * `expect(context)` act on the active tab, while `screen` stays on the first
@@ -461,12 +458,12 @@ export interface Browser extends Expectable<BrowserExpectation> {
   waitForDownload(
     trigger: () => Promise<void>,
     options?: { timeout?: number },
-  ): Promise<{ path: string; absolutePath: string; suggestedFilename: string }>;
+  ): Promise<DownloadedFile>;
   /** Runs one trigger and waits for the requested number of completed downloads, in whichever tabs they start. */
   waitForDownloads(
     trigger: () => Promise<void>,
     options: { count: number; timeout?: number },
-  ): Promise<readonly { path: string; absolutePath: string; suggestedFilename: string }[]>;
+  ): Promise<readonly DownloadedFile[]>;
   /** Viewport-level keyboard, for whatever has focus. */
   readonly keyboard: {
     /** Sends one key. */
@@ -520,8 +517,11 @@ interface StoredRoute {
   readonly predicate: (url: URL) => boolean;
 }
 
-/** A saved download as `waitForDownload` and `waitForDownloads` return it. */
-type DownloadedFile = { path: string; absolutePath: string; suggestedFilename: string };
+/** A saved download as `waitForDownload` and `waitForDownloads` return it: the absolute path of the file, and the name the app suggested. */
+export interface DownloadedFile {
+  readonly path: string;
+  readonly suggestedFilename: string;
+}
 
 type Options = { timeout?: number } | undefined;
 
@@ -609,16 +609,16 @@ async function collectDownloads(
         if (remote === undefined) await saveLocally(download, file, surface.unservedDownloads());
         else await saveFromBrowser(download, remote, file, currentOperation.signal);
         if (currentOperation.signal.aborted) throw timedOut();
-        files.push({ path: file, absolutePath: file, suggestedFilename });
+        files.push({ path: file, suggestedFilename });
       }
       // Every file is opened before any is reported, and none is once the wait gave up: a late one reports nothing into a later step.
       // The report reads a copy of its own, so a test that moves or deletes its file right away loses nothing.
       const copies = await mkdtemp(path.join(surface.dir, 'download-report-'));
       const opened: Blob[] = [];
-      for (const [index, { absolutePath }] of files.entries()) {
+      for (const [index, { path: saved }] of files.entries()) {
         requireOpen();
-        const copy = path.join(copies, path.basename(absolutePath) || String(index + 1));
-        await copyFile(absolutePath, copy);
+        const copy = path.join(copies, path.basename(saved) || String(index + 1));
+        await copyFile(saved, copy);
         opened.push(await openAsBlob(copy));
       }
       requireOpen();
@@ -686,54 +686,19 @@ async function waitForTab(surface: PlaywrightSurface, call: EngineCall, trigger:
   }
 }
 
-/** One read of a matcher poll: whether the condition holds (undefined: not evaluable yet), and what was seen. */
-interface BrowserSample {
-  readonly matches: boolean | undefined;
-  readonly observed: string;
-}
-
-/** What names one poll: the heading of its failure, and whether it is negated. */
-interface PollCall {
-  readonly name: string;
-  readonly negated: boolean;
-}
-
-/**
- * Polls one browser condition until it holds, and fails with the last read a
- * little before the call's own timeout: the loop behind `expect(context)`
- * and `context.waitForURL`. Every read is bounded by what is left of the
- * poll, so a page that stops answering ends it at its own timeout.
- */
-async function poll(call: EngineCall, what: PollCall, label: string, read: (call: EngineCall) => Promise<BrowserSample>): Promise<void> {
-  const deadline = waitDeadline(call.timeoutMs);
-  // pollCondition calls onTimeout only after a read completed, so a sample is always there.
-  let last: BrowserSample | undefined;
-  await pollCondition({
-    deadline,
-    signal: call.signal,
-    negated: what.negated,
-    evaluate: async () => {
-      last = await read({ ...call, timeoutMs: Math.max(1, deadline.remaining()) });
-      return last.matches;
-    },
-    onTimeout: (cause) =>
-      new TestError(
-        'ASSERTION_FAILED',
-        `${what.name} failed\nexpected: ${what.negated ? 'not ' : ''}${label}\nobserved: ${last?.observed ?? 'nothing'}`,
-        cause === undefined ? undefined : { cause },
-      ),
-  });
-}
-
 /** The `Browser` members that are deprecated on arrival, kept on the deprecated `browser` only: screens replace them on `context`. */
 type DeprecatedBrowserMember = 'tabs' | 'newTab' | 'waitForPopup';
 
+/** What `screen` holds on a web target instead of `context`: the tab's navigation, reads, keyboard, and mouse. */
+type ScreenBrowserMember = 'goto' | 'reload' | 'back' | 'forward' | 'url' | 'title' | 'waitForURL' | 'evaluate' | 'keyboard' | 'mouse';
+
 /**
  * What a web context adds to `context`, flat: every `Browser` member but
- * `name` and `version`, which `context.metadata` holds, and the tab calls
- * `context.screens()`, `context.newScreen()`, and `context.waitForScreen()` replace.
+ * `name` and `version`, which `context.metadata` holds, the tab calls
+ * `context.screens()`, `context.newScreen()`, and `context.waitForScreen()`
+ * replace, and what `screen` holds.
  */
-export type BrowserMembers = Omit<Browser, 'name' | 'version' | DeprecatedBrowserMember>;
+export type BrowserMembers = Omit<Browser, 'name' | 'version' | DeprecatedBrowserMember | ScreenBrowserMember>;
 
 /** What `context.metadata` reads on a web target. */
 export interface WebMetadata {
@@ -748,6 +713,22 @@ export interface WebBrowserParts {
   readonly members: BrowserMembers;
   readonly metadata: WebMetadata;
   readonly browser: Browser;
+}
+
+/** A wait for the URL of the tab a call names to match, recorded as `name`: `screen.waitForURL`, and the deprecated `browser.waitForURL`. */
+export function waitForUrlStep(surface: PlaywrightSurface, step: EngineStepFactory, name: string, resolveUrl: (url: string) => string): Browser['waitForURL'] {
+  return step<[url: string | RegExp, options?: Options], void>(
+    { name, label: (pattern) => patternLabel(pattern), verifies: true, timeout: (_url, options) => timeoutOption(options) ?? 'test' },
+    async (call, url, options) => {
+      rejectUnknownOptions(name, options, ['timeout']);
+      // A string is a URL glob (`url-glob.ts`), printed resolved against the base URL when the wait fails.
+      const { matches, label } = urlPattern(toTextPattern(url), () => resolveUrl(''));
+      await poll(call, { name, negated: false }, `URL ${label}`, async (read) => {
+        const current = await surface.guard(read, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url()));
+        return { matches: matches(current), observed: `URL ${current}` };
+      });
+    },
+  );
 }
 
 /** Builds what a web handle adds over a context: the members `context` and the deprecated `browser` share. */
@@ -808,10 +789,8 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
   const currentUrl = (call: EngineCall): Promise<string> => surface.guard(call, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url()));
   const currentTitle = (call: EngineCall): Promise<string> => surface.guard(call, 'title', () => surface.requirePage().title());
 
-  /** A navigation step of the shown tab: the test's budget unless its options name one. */
-  const navigation = (name: 'reload' | 'back' | 'forward', run: (page: Page, call: EngineCall) => Promise<unknown>) =>
-    step<[options?: ActionOptions], void>({ name: `context.${name}`, timeout: (options) => timeoutOption(options) ?? 'test' }, (call) =>
-      surface.guard(call, 'navigation', (operation) => surface.navigating(operation, (page) => run(page, operation))));
+  /** A navigation step of the shown tab: the lifecycle budget unless its options name one. */
+  const navigation = (name: 'reload' | 'back' | 'forward', run: (page: Page, call: EngineCall) => Promise<unknown>) => historyStep(surface, step, `context.${name}`, run);
 
   /**
    * What Playwright's waiter calls with each candidate of `waitForResponse`
@@ -882,62 +861,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     };
   };
 
-  const expectation = (negated: boolean): BrowserExpectation => {
-    const prefix = `expect.${negated ? 'not.' : ''}`;
-    const what = (api: string): PollCall => ({ name: `${prefix}${api}`, negated });
-    const validate = (api: string, options: object | undefined, keys: readonly string[] = ['timeout']): void => rejectUnknownOptions(`${prefix}${api}`, options, keys);
-    return {
-      get not() {
-        return expectation(!negated);
-      },
-      toHaveURL: step<[expected: string | RegExp, options?: { ignoreCase?: boolean; timeout?: number }], void>(
-        { name: `${prefix}toHaveURL`, kind: 'assertion', label: (expected) => String(expected), timeout: (_expected, options) => timeoutOption(options) ?? 'assertion' },
-        async (call, expected, options) => {
-          validate('toHaveURL', options, ['ignoreCase', 'timeout']);
-          const ignoreCase = options?.ignoreCase;
-          if (ignoreCase !== undefined && typeof ignoreCase !== 'boolean') {
-            throw new TestError('INVALID_ARGUMENT', `${prefix}toHaveURL option ignoreCase must be a boolean`);
-          }
-          const target = baseHref();
-          await poll(call, what('toHaveURL'), `URL ${describeExpectedUrl(expected, target)}${ignoreCase === true ? ' (ignoring case)' : ''}`, async (read) => {
-            const url = await currentUrl(read);
-            return { matches: urlMatches(url, expected, target, ignoreCase), observed: `URL ${url}` };
-          });
-        },
-      ),
-      toHaveTitle: step<[expected: TextMatch, options?: Options], void>(
-        { name: `${prefix}toHaveTitle`, kind: 'assertion', label: (expected) => String(expected), timeout: (_expected, options) => timeoutOption(options) ?? 'assertion' },
-        async (call, expected, options) => {
-          validate('toHaveTitle', options);
-          const pattern = toTextPattern(expected, { exact: true });
-          await poll(call, what('toHaveTitle'), `title ${describePattern(pattern)}`, async (read) => {
-            const title = await currentTitle(read);
-            return { matches: matchesText(title, pattern), observed: `title ${JSON.stringify(title)}` };
-          });
-        },
-      ),
-      toHaveClass: step<[target: Locator, expected: TextMatch, options?: Options], void>(
-        { name: `${prefix}toHaveClass`, kind: 'assertion', label: (_target, expected) => String(expected), timeout: (_target, _expected, options) => timeoutOption(options) ?? 'assertion' },
-        async (call, target, expected, options) => {
-          validate('toHaveClass', options);
-          const pattern = toTextPattern(expected, { exact: true });
-          await poll(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (read) => {
-            let value: string | null | undefined;
-            try {
-              // A locator read takes the action timeout; the poll's deadline and verifier abort signal are the tighter bounds.
-              value = await withTimeout(raceAbort(() => readClass(target), call.signal, 'class read'), read.timeoutMs, () => new EngineError('OPERATION_TIMEOUT', 'class read timed out', { retryable: false }));
-            } catch (error) {
-              if (isTestErrorCode(error, 'LOCATOR_NOT_FOUND')) return { matches: undefined, observed: 'no node' };
-              throw error;
-            }
-            if (value === undefined) return { matches: undefined, observed: 'no node' };
-            if (value === null) return { matches: false, observed: 'no class attribute' };
-            return { matches: matchesText(value.trim().split(/\s+/).join(' '), pattern), observed: `class ${JSON.stringify(value)}` };
-          });
-        },
-      ),
-    };
-  };
+  const expectation = pageExpectation(step, { url: currentUrl, title: currentTitle, baseHref });
 
   /** One input step on the page shown, classified as input. */
   const input = <Args extends unknown[]>(name: string, label: ((...args: Args) => string) | undefined, send: (page: Page, ...args: Args) => Promise<void>) =>
@@ -1065,23 +989,13 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
   );
 
   const members: Omit<Browser, 'name' | 'version' | keyof Expectable<BrowserExpectation>> = {
-    ...pageMembers(surface, step, resolveUrl, 'context'),
+    ...pageMembers(surface, step, 'browser'),
+    goto: navigationStep(surface, step, 'context.goto'),
     reload: navigation('reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),
     back: navigation('back', (page, call) => traverseHistory(page, 'back', surface.browserName, call)),
     forward: navigation('forward', (page, call) => traverseHistory(page, 'forward', surface.browserName, call)),
-    title: step({ name: 'context.title' }, (call) => currentTitle(call)),
-    waitForURL: step<[url: string | RegExp, options?: Options], void>(
-      { name: 'context.waitForURL', label: (pattern) => patternLabel(pattern), verifies: true, timeout: (_url, options) => timeoutOption(options) ?? 'test' },
-      async (call, url, options) => {
-        rejectUnknownOptions('context.waitForURL', options, ['timeout']);
-        // A string is a URL glob (`url-glob.ts`), printed resolved against the base URL when the wait fails.
-        const { matches, label } = urlPattern(toTextPattern(url), baseHref);
-        await poll(call, { name: 'context.waitForURL', negated: false }, `URL ${label}`, async (read) => {
-          const current = await currentUrl(read);
-          return { matches: matches(current), observed: `URL ${current}` };
-        });
-      },
-    ),
+    title: step({ name: 'browser.title' }, (call) => currentTitle(call)),
+    waitForURL: waitForUrlStep(surface, step, 'browser.waitForURL', resolveUrl),
     addInitScript: step({ name: 'context.addInitScript', label: (script) => initScriptLabel(script) }, async (call, script: unknown, ...rest: unknown[]) => {
       const source = await testInitScriptSource(script, rest.length === 0 ? undefined : { arg: rest[0] }, (file) => surface.projectPath(file));
       await surface.guard(call, 'addInitScript', () => surface.addInitScript(source));
@@ -1294,16 +1208,6 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     },
     () => expectation(false),
   );
-  const { tabs: _tabs, newTab: _newTab, waitForPopup: _waitForPopup, ...contextMembers } = members;
+  const { tabs: _tabs, newTab: _newTab, waitForPopup: _waitForPopup, goto: _goto, reload: _reload, back: _back, forward: _forward, keyboard: _keyboard, mouse: _mouse, url: _url, title: _title, waitForURL: _waitForURL, evaluate: _evaluate, ...contextMembers } = members;
   return { members: expectable(contextMembers, () => expectation(false)), metadata, browser };
-}
-
-/**
- * The class attribute of one match, `undefined` while nothing matches. A
- * read waits for its match until the action timeout, so the poll samples
- * absence first: a node that never arrives stays an assertion failure.
- */
-async function readClass(target: Locator): Promise<string | null | undefined> {
-  if ((await target.count()) === 0) return undefined;
-  return target.getAttribute('class');
 }

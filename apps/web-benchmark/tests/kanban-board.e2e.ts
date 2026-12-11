@@ -3,8 +3,8 @@ import { expect } from 'e2e';
 import { centerOf } from './support.ts';
 
 test.describe('kanban board', () => {
-  test.beforeEach(async ({ app }) => {
-    await app.open('/e/kanban-board');
+  test.beforeEach(async ({ screen }) => {
+    await screen.navigate('/e/kanban-board');
   });
 
   test('pointer drags move both cards into the goal layout', async ({ screen }) => {

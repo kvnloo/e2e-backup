@@ -1,6 +1,6 @@
 /**
  * The test line each grammar action of an `e2e mcp` session answers with:
- * the `screen.*` or `app.*` call that repeats the action in a test, so a
+ * the `screen.*` call that repeats the action in a test, so a
  * coding agent can write the test while it walks the flow instead of calling
  * `locate` for every control afterwards. The locator comes from the target as
  * the newest observation listed it, read before the action runs, since the
@@ -35,6 +35,7 @@ import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import { filterExpression, indexExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import { relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
+import { DECLARED_BUILT_INS } from '@e2e-dev/core/lib/run/fixtures';
 import type { Role } from '@e2e-dev/core/lib/types';
 
 /** Matches read per locator while looking for the target among them. */
@@ -218,9 +219,14 @@ export class SessionTestLines {
     });
   }
 
-  /** Records the session's opening of the app, which a test does with `app.open()`. */
-  opened(path?: string): void {
-    this.entries.push({ tool: 'open_session', line: path === undefined ? 'await app.open();' : navigationLine(path, this.options.appBase) });
+  /** Records the session's opening of `path`, as a `screen.navigate` line. */
+  opened(path: string): void {
+    this.entries.push({ tool: 'open_session', line: navigationLine(path, this.options.appBase) });
+  }
+
+  /** Records the session's opening of the app, at its URL or its pinned app, as a test opens it. */
+  launched(): void {
+    this.entries.push({ tool: 'open_session', line: 'await app.open();' });
   }
 
   /** Records the lines `run_code` ran and passed, as its recorder wrote them. */
@@ -245,7 +251,7 @@ export class SessionTestLines {
           : 'Split the draft into tests, one behavior each. Arrange the starting state, act, then check the outcome at the end. A check of a screen the flow later leaves belongs to its own test. Name a locator a test repeats.';
     return {
       description:
-        "The test lines this session's actions printed so far, in order, as a draft test body. They are the screen.* and app.* calls that repeat each action, with a comment where an action has none, and the lines run_code passed. " +
+        "The test lines this session's actions printed so far, in order, as a draft test body. They are the screen.* calls that repeat each action, with a comment where an action has none, and the lines run_code passed. " +
         guidance +
         ' See topic writing-tests, Structure.',
       inputSchema: z.object({}).strict(),
@@ -431,7 +437,7 @@ export class SessionTestLines {
       case 'navigate':
         return { line: navigationLine(stringField(input, 'url') ?? '', this.options.appBase) };
       case 'back':
-        return { line: 'await app.back();' };
+        return { line: 'await screen.back();' };
       case 'resize_viewport':
         return { reason: `set ${String(input['width'])}x${String(input['height'])} with the engine fixture's viewport call` };
       case 'switch_tab':
@@ -698,17 +704,16 @@ export function nodeQueries(node: ExecutorNode): readonly LineQuery[] {
 }
 
 /**
- * The `app.open` line for a navigation: a URL on the app's origin as its
- * path, so the line holds on the port the next run gets, the base URL itself
- * as `app.open()`, anything else as given.
+ * The `screen.navigate` line for a navigation: a URL on the app's origin as
+ * its path, so the line holds on the port the next run gets, anything else
+ * as given.
  */
 export function navigationLine(url: string, base: { readonly href: string; readonly origin: string } | undefined): string {
   if (base !== undefined && URL.canParse(url, base.href)) {
     const resolved = new URL(url, base.href);
-    if (resolved.href === base.href) return 'await app.open();';
-    if (resolved.origin === base.origin) return `await app.open(${JSON.stringify(`${resolved.pathname}${resolved.search}${resolved.hash}`)});`;
+    if (resolved.origin === base.origin) return `await screen.navigate(${JSON.stringify(`${resolved.pathname}${resolved.search}${resolved.hash}`)});`;
   }
-  return `await app.open(${JSON.stringify(url)});`;
+  return `await screen.navigate(${JSON.stringify(url)});`;
 }
 
 /**
@@ -881,12 +886,19 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
 
 const IMPORTED: ReadonlySet<string> = new Set(['expect', 'credentials', 'secrets']);
 
-/** The fixtures a draft's lines start from, `app` and `screen` first, so the test body asks for each one. */
+/** The fixtures a draft's lines start from, `screen` first, so the test body asks for each one. */
 function fixturesIn(body: readonly string[], engine: readonly string[]): readonly string[] {
   const declared = new Set(body.flatMap((line) => /^const ([A-Za-z_$][\w$]*) = /.exec(line)?.[1] ?? []));
   const named = body.flatMap((line) => /^(?:const [A-Za-z_$][\w$]* = )?await (?:expect\()?([A-Za-z_$][\w$]*)[.([]/.exec(line)?.[1] ?? []);
   // `expect` and the secret handles are imports, not fixtures.
   // What `run_code` binds for the engine, or `services`, may be an argument, as in `expect(context)`, where no line starts from it.
-  const passed = [...engine, 'services'].filter((name) => body.some((line) => new RegExp(`(?<![.\\w$'"\`])${name.replaceAll('$', '\\$')}(?=[.(),\\s])`).test(line)));
-  return [...new Set(['app', 'screen', ...[...named, ...passed].filter((name) => !declared.has(name) && !IMPORTED.has(name))])];
+  const code = body.map((line) => line.replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/gu, ''));
+  const passed = [...engine, 'services'].filter((name) => code.some((line) => new RegExp(`(?<![.\\w$'"\`])${escaped(name)}(?=[.(),\\s])`).test(line)));
+  // A fixture a callback calls, as `context.waitForDownload(() => app.open('/download'))` does, is the test's to ask for too.
+  const called = DECLARED_BUILT_INS.names.filter((name) => code.some((line) => new RegExp(`(?<![.\\w$'"\`])${escaped(name)}\\.`).test(line)));
+  return [...new Set(['screen', ...[...named, ...passed, ...called].filter((name) => !declared.has(name) && !IMPORTED.has(name))])];
+}
+
+function escaped(name: string): string {
+  return name.replaceAll('$', '\\$');
 }

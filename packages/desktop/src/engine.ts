@@ -132,9 +132,8 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     actions: { kinds: physical ? PHYSICAL_ACTIONS : ACTIONS },
     ...(physical ? { performAt: async (point, action, call) => held.value.performAt(point, action, call), pointerActions: { kinds: PHYSICAL_POINTER_ACTIONS } } : {}),
     info: async () => held.value.info(),
-    // No `navigate`: a desktop app has no URL, so the runner serves `app.open()`
-    // with `restart`, a fresh launch of the target's app.
     restart: async (call) => held.value.restart(call),
+    closeApp: async (call) => held.value.closeApp(call.signal, call.timeoutMs),
     // Keystrokes into whatever has focus: into the app's event queue, or with `physicalInput` through the real keyboard.
     keyboard: {
       type: async ({ text, replace }, call) => held.value.typeText(text, { replace: replace === true }, call),
@@ -149,10 +148,7 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
       focus: async ({ id }, call) => held.value.activateScreen(id, call),
       close: async ({ id }, call) => held.value.closeScreen(id, call),
     },
-    extend: (step) => {
-      const made = createDesktop(held, step);
-      return { context: made.members, metadata: made.metadata, aliases: { desktop: made.desktop } };
-    },
+    extend: (step) => createDesktop(held, step),
     dispose: (options) => held.dispose(options),
   };
 }

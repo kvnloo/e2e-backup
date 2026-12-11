@@ -421,24 +421,7 @@ describe('dialogs', () => {
   });
 });
 
-describe('electron.waitForWindow', () => {
-  it('shows no window for a wait cancelled while its trigger ran', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
-    await launch();
-    const surface = surfaceOver();
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const first = windows.require();
-    const cancel = new AbortController();
-    const operation = { signal: cancel.signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
-    const failure = await surface.waitForWindow(async () => {
-      await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
-      await expect.poll(() => windows.open().length).toBe(2);
-      cancel.abort();
-    }, operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
-    expect(windows.current()).toBe(first);
-  });
-
+describe('screen.activate', () => {
   it('shows no window for a wait cancelled while the window is brought to the front', async () => {
     const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
@@ -447,51 +430,17 @@ describe('electron.waitForWindow', () => {
     const first = windows.require();
     const cancel = new AbortController();
     const operation = { signal: cancel.signal, timeoutMs: 5000, origin: 'test' } satisfies EngineCall;
-    const failure = await surface.waitForWindow(async () => {
-      await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
-      await expect.poll(() => windows.open().length).toBe(2);
-      const second = windows.open()[1]!;
-      // The step is cancelled while the engine raises the new window.
-      Object.assign(second.page, {
-        bringToFront: () => {
-          cancel.abort();
-          return Promise.resolve();
-        },
-      });
-    }, operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
+    await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
+    await expect.poll(() => windows.open().length).toBe(2);
+    const second = windows.open()[1]!;
+    Object.assign(second.page, {
+      bringToFront: () => {
+        cancel.abort();
+        return Promise.resolve();
+      },
+    });
+    await expect(surface.activateWindow(second, operation)).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(windows.current()).toBe(first);
-  });
-
-  it('ends as cancelled, then, when its step is cancelled while its trigger still runs', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
-    await launch();
-    const surface = surfaceOver();
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const cancel = new AbortController();
-    setTimeout(() => cancel.abort(), 50);
-    const operation = { signal: cancel.signal, timeoutMs: 2000, origin: 'test' } satisfies EngineCall;
-    const started = Date.now();
-    const failure = await surface.waitForWindow(() => new Promise<void>(() => undefined), operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
-    expect(Date.now() - started).toBeLessThan(1000);
-  });
-
-  it('runs no trigger for a step cancelled before it starts', async () => {
-    const { app, windows, dialogs, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
-    await launch();
-    const surface = surfaceOver();
-    Object.assign(surface, { app, windowList: windows, dialogs });
-    const cancel = new AbortController();
-    cancel.abort();
-    const operation = { signal: cancel.signal, timeoutMs: 2000, origin: 'test' } satisfies EngineCall;
-    let triggered = false;
-    const failure = await surface.waitForWindow(() => {
-      triggered = true;
-      return Promise.resolve();
-    }, operation).then(() => undefined, (error: unknown) => error);
-    expect(failure).toMatchObject({ code: 'CANCELLED' });
-    expect(triggered).toBe(false);
   });
 });
 
@@ -777,7 +726,7 @@ describe('app.back()', () => {
   });
 });
 
-describe('context.evaluate', () => {
+describe('app.evaluate', () => {
   it('returns a number JSON has no word for, and refuses an argument that is not JSON as the test\'s own mistake', async () => {
     const { app, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();
@@ -794,7 +743,7 @@ describe('context.evaluate', () => {
     expect(await app.evaluate(() => 1, { fn: () => 42 }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await app.evaluate(() => 1, { id: 1, extra: undefined }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(await app.evaluate(() => 1, { at: new Date(0) }).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'INVALID_ARGUMENT' });
-    expect(await app.evaluate(() => { throw new Error('mine'); }, undefined).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'EVALUATE_FAILED', message: 'context.evaluate: Error: mine' });
+    expect(await app.evaluate(() => { throw new Error('mine'); }, undefined).then(() => undefined, (error: unknown) => error)).toMatchObject({ code: 'EVALUATE_FAILED', message: 'app.evaluate: Error: mine' });
   });
 });
 

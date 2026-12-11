@@ -57,7 +57,7 @@ export interface ReadContext {
   readonly testIdAttribute: string;
 }
 
-/** The `custom` locator node of a CSS selector, what `electron.locator()` and `screen.locator()` make. */
+/** The `custom` locator node of a CSS selector, what `screen.locator()` makes. */
 const SELECTOR_TYPE = 'selector';
 
 /** A CSS selector as a locator expression node. */

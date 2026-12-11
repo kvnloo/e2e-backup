@@ -2,7 +2,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EngineStepFactory } from '@e2e-dev/core/engine';
-import { createBrowser } from '../../src/browser.ts';
+import { contextMembers } from '../../src/browser.ts';
 import { bidi } from '../../src/engine.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
 import type { BidiSurface } from '../../src/surface.ts';
@@ -182,21 +182,15 @@ describe('BidiSurface handles', () => {
     await handle.dispose(cleanup);
   });
 
-  it('adds the browser members to context flat, names the browser in metadata, and keeps browser as the deprecated alias', async () => {
+  it('adds the browser members to context flat, and names the browser in metadata', async () => {
     const surface = await started(fakeBrowser());
     const steps: EngineStepFactory = (_options, run) => (...args) => run(operation(), ...args);
-    const { members, metadata, browser } = createBrowser(surface, steps, (url) => url);
-    expect(Object.keys(members)).not.toContain('name');
-    expect(Object.keys(members)).not.toContain('version');
-    // Deprecated on arrival: screens replace them on `context`, so only the alias keeps them.
-    for (const deprecated of ['tabs', 'newTab', 'waitForPopup']) expect(Object.keys(members)).not.toContain(deprecated);
-    expect(browser.newTab).toBeTypeOf('function');
-    expect(members.cookies).toBe(browser.cookies);
-    expect({ ...metadata }).toEqual({ browser: browser.name, version: browser.version });
-    expect(metadata.browser).toBe(surface.identity().name);
-    // `expect(context)` and `expect(browser)` reach the same matchers.
+    const { members, metadata } = contextMembers(surface, steps, (url: string) => url);
+    expect(Object.keys(members).toSorted()).toEqual(['clearCookies', 'cookies', 'onDialog', 'setCookies', 'setViewport']);
+    expect({ ...metadata }).toEqual({ browser: surface.identity().name, version: surface.identity().version });
+    // `expect(context)` reaches the matchers.
     const brand = Symbol.for('e2e.expectation.v1');
-    expect(Object.keys(Reflect.get(members, brand) as object).toSorted()).toEqual(Object.keys(Reflect.get(browser, brand) as object).toSorted());
+    expect(Object.keys(Reflect.get(members, brand) as object).toSorted()).toEqual(['not', 'toHaveClass', 'toHaveTitle', 'toHaveURL']);
     await surface.dispose(cleanup);
   });
 

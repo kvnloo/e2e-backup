@@ -1,3 +1,4 @@
+import { launch, secrets } from '@e2e-dev/core';
 import { FIRST_SCREEN, type EngineCall } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defineDesktop } from '../../src/engine.ts';
@@ -72,7 +73,7 @@ function inputs(fake: FakeDriver): string[] {
   });
 }
 
-const active = async (surface: DesktopSurface): Promise<string | undefined> => (await surface.windows(operation())).find((window) => window.active)?.id;
+const active = async (surface: DesktopSurface): Promise<string | undefined> => (await surface.screens(operation())).find((window) => window.focused)?.id;
 
 describe('DesktopSurface: the screen a call names', () => {
   it('keeps reading the first window as FIRST_SCREEN after a test made another one active', async () => {
@@ -396,6 +397,22 @@ describe('DesktopSurface: screens', () => {
     expect(await surface.screens(operation())).toEqual([]);
   });
 
+  it('launches the app once per handle, and again after the handle closed it', async () => {
+    const { scenario } = scriptedApp([MAIN]);
+    const fake = fakeDriver(scenario);
+    const surface = new DesktopSurface(resolveOptions({ settle: false }), 'macos', () => fake);
+    surfaces.push(surface);
+    await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.form' } }, env: {}, headed: false, signal, onEvent: () => undefined });
+    surface.open({});
+    await surface.launch(operation());
+    await surface.launch(operation());
+    expect(fake.of('launch')).toHaveLength(1);
+    await surface.closeApp(signal, 2_000);
+    await surface.launch(operation());
+    expect(fake.of('launch')).toHaveLength(2);
+    await surface.close(signal, 2_000);
+  });
+
   it('declares screens with no open, since only the app opens a window', async () => {
     const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => fakeDriver());
     const worker = await engine.start({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });
@@ -406,5 +423,38 @@ describe('DesktopSurface: screens', () => {
     } finally {
       await worker.dispose({ signal });
     }
+  });
+});
+
+describe('desktop screens', () => {
+  it('returns the same screen by trigger, list and title without switching the active window', async () => {
+    const { app, scenario } = scriptedApp([MAIN]);
+    const driver = fakeDriver(scenario);
+    const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => driver);
+    await using context = await launch(engine, { app: { bundleId: 'dev.e2e.spike.form' } });
+    await context.app.open();
+    const panel = await context.waitForScreen(async () => { app.open = [MAIN, PANEL]; });
+    expect((await context.screens())[1]).toBe(panel);
+    expect(await context.waitForScreen({ title: /^pan/i })).toBe(panel);
+    expect(await panel.isActive()).toBe(false);
+    await panel.activate();
+    expect(await panel.isActive()).toBe(true);
+    expect(await context.screen.title()).toBe('Main');
+    app.open = [MAIN];
+    expect(await panel.isClosed()).toBe(true);
+    await expect(panel.title()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(panel.activate()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+  });
+
+  it('refuses secrets before sending keyboard input to the driver', async () => {
+    const driver = fakeDriver(scriptedApp([MAIN]).scenario);
+    const engine = defineDesktop(resolveOptions({ settle: false }), 'macos', () => driver);
+    await using context = await launch(engine, { app: { bundleId: 'dev.e2e.spike.form' } });
+    await context.app.open();
+    const secret = secrets.get('PASSWORD') as unknown as string;
+    await expect(context.screen.keyboard.type(secret)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await expect(context.screen.keyboard.press(secret)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(driver.of('act')).toHaveLength(0);
+    expect(driver.of('press')).toHaveLength(0);
   });
 });

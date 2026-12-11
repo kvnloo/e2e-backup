@@ -9,7 +9,7 @@ import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { bidi } from '../../src/engine.ts';
 import { sessionHandle } from '../../src/handle.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
-import { screenMembers } from '../../src/page-members.ts';
+import { navigation, screenMembers } from '../../src/page-members.ts';
 import type { BidiSurface } from '../../src/surface.ts';
 import { cleanup, deferred, fakeBrowser, listening, operation, started, startedWorker, type Answer } from './support/fake-browser.ts';
 
@@ -692,7 +692,10 @@ describe('the screen members', () => {
 
   async function screens() {
     const { fake, surface, second, first, other } = await withTwoTabs();
-    const members = (screen: string) => screenMembers(surface, noScreen, stepsOn(screen), (url) => new URL(url, 'http://app/').href);
+    const members = (screen: string) => ({
+      ...screenMembers(surface, noScreen, stepsOn(screen)),
+      navigate: navigation(surface, stepsOn(screen), (url) => new URL(url, 'http://app/').href, 'screen.navigate'),
+    });
     return { fake, surface, second, first, other, pinned: members(FIRST_SCREEN), behind: members(second.id) };
   }
 
@@ -703,17 +706,17 @@ describe('the screen members', () => {
     expect(await pinned.url()).toBe(`http://app/${first}`);
   });
 
-  it('navigate their own tab, with the options of browser.goto', async () => {
+  it('navigate their own tab, with waitUntil and timeout', async () => {
     const { fake, surface, first, other, behind } = await screens();
-    await behind.goto('/next');
-    await behind.goto('/later', { waitUntil: 'domcontentloaded', timeout: 1_000 });
+    await behind.navigate('/next');
+    await behind.navigate('/later', { waitUntil: 'domcontentloaded', timeout: 1_000 });
     expect(fake.calls('browsingContext.navigate').map((each) => each.params)).toEqual([
       { context: other, url: 'http://app/next', wait: 'complete' },
       { context: other, url: 'http://app/later', wait: 'interactive' },
     ]);
     expect(surface.shownTab()!.context).toBe(first);
-    await expect(behind.goto('/next', { waitUntil: 'networkidle' as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/^screen\.goto/) });
-    await expect(behind.goto('/next', { referer: 'x' } as never)).rejects.toThrow(/screen\.goto/);
+    await expect(behind.navigate('/next', { waitUntil: 'networkidle' as never })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/^screen\.navigate/) });
+    await expect(behind.navigate('/next', { referer: 'x' } as never)).rejects.toThrow(/screen\.navigate/);
   });
 
   it('evaluate in their own tab, and name themselves in a failure', async () => {
@@ -735,7 +738,7 @@ describe('the screen members', () => {
     const { surface, pinned } = await screens();
     await surface.closeScreen(FIRST_SCREEN, operation());
     await expect(pinned.url()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-    await expect(pinned.goto('/next')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(pinned.navigate('/next')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(pinned.evaluate('1')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
   });
 });
@@ -778,6 +781,8 @@ describe('BidiSurface tabs on core\'s observations', () => {
       },
       dispose: async () => undefined,
     }, { signal: new AbortController().signal });
+    // As a test's app.open() would: core reads no screen of an app that is not open.
+    session.app.opened();
     return {
       fake,
       session,

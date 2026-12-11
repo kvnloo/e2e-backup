@@ -22,6 +22,7 @@ import { createValueExpectation } from './values.ts';
 const expectationSlot = realmSlot<object>(expectationBrand);
 
 function dispatch(actual: Locator, message?: string): AsyncExpectation;
+function dispatch<E extends object>(actual: Screen & Expectable<E>, message?: string): ScreenExpectation & E;
 function dispatch(actual: Screen, message?: string): ScreenExpectation;
 function dispatch<E extends object>(actual: Expectable<E>): E;
 function dispatch<F extends () => unknown>(actual: F, message?: string): PassExpectation<F>;
@@ -30,13 +31,33 @@ function dispatch(actual: unknown, message?: string): AsyncExpectation | ScreenE
   const internals = locatorInternals(actual);
   if (internals !== undefined) return createAsyncExpectation(internals, message);
   const attached = expectationSlot.get(actual);
-  if (attached !== undefined) return attached;
   const screen = screenInternals(actual);
-  if (screen !== undefined) return createScreenExpectation(screen.context, screen.scoped, message);
+  if (screen !== undefined) {
+    const own = createScreenExpectation(screen.context, screen.scoped, message);
+    // A screen an engine attached matchers to, as a browser tab's `toHaveURL`, has both.
+    return attached === undefined ? own : joined(own, attached);
+  }
+  if (attached !== undefined) return attached;
   return createValueExpectation(actual, message);
 }
 
+/** The matchers of `first` and of `second` on one object, `not` of both included; a name both have is `first`'s. */
+function joined(first: object, second: object): object {
+  const from = (key: PropertyKey): object | undefined => (Reflect.has(first, key) ? first : Reflect.has(second, key) ? second : undefined);
+  return new Proxy(first, {
+    get(_target, key) {
+      if (key === 'not') return joined(Reflect.get(first, 'not') as object, Reflect.get(second, 'not') as object);
+      const source = from(key);
+      if (source === undefined) return undefined;
+      const value: unknown = Reflect.get(source, key, source);
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(source) : value;
+    },
+    has: (_target, key) => from(key) !== undefined,
+  });
+}
+
 function soft(actual: Locator, message?: string): AsyncExpectation;
+function soft<E extends object>(actual: Screen & Expectable<E>, message?: string): ScreenExpectation & E;
 function soft(actual: Screen, message?: string): ScreenExpectation;
 function soft<E extends object>(actual: Expectable<E>): E;
 function soft<F extends () => unknown>(actual: F, message?: string): PassExpectation<F, SoftValueExpectation<F>>;

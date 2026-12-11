@@ -46,15 +46,15 @@ import {
   type ViewportPoint,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
-import { matchesText } from '@e2e-dev/core/engine';
+import { baseUrlOf, matchesText } from '@e2e-dev/core/engine';
 import { classifyActionError, classifyInputError, dispatchLocatorAction, dispatchPointerAction } from './actions.ts';
 import { isBrowserName, type BrowserName } from './browser-connection.ts';
 import { grantedPermissions, grantPermissions } from './permissions.ts';
 import { pressCharacter, pressCharacterOn, requireCharacterPress } from './press-character.ts';
 import { AttemptSession, type AttemptTab } from './attempt-session.ts';
-import { createBrowser } from './browser.ts';
+import { createBrowser, waitForUrlStep } from './browser.ts';
 import type { WebExtension } from './fixtures.ts';
-import { screenMembers, urlResolver } from './page-members.ts';
+import { screenHooks, urlResolver, type NavigationEvent } from './page-members.ts';
 import { screensOf } from './screens.ts';
 import { storageOf } from './storage-state.ts';
 import type { BrowserLease, LeaseDownloads } from './provider.ts';
@@ -326,15 +326,17 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     return environmentFacts(identity, this.openPage(), call.signal);
   }
 
-  /** What the browser does, flat on `context`, its metadata, the deprecated `browser`, and `locator` and `frameLocator` on each screen, all over this handle. */
+  /** What the browser does, flat on `context`, its metadata, `app.baseUrl`, the deprecated `browser`, and each screen's navigation, page calls, and selector queries, all over this handle. */
   extend(step: EngineStepFactory): WebExtension {
     const resolveUrl = urlResolver(this.worker.app);
     const { members, metadata, browser } = createBrowser(this, step, resolveUrl);
+    const base = this.worker.app.base;
     return {
       context: members,
       metadata,
+      app: { baseUrl: base === undefined ? undefined : baseUrlOf(base) },
       aliases: { browser },
-      screen: (screen, _info, screenStep) => ({ ...screenMembers(this, screen, screenStep, resolveUrl) }),
+      ...screenHooks(this, (screenStep) => waitForUrlStep(this, screenStep, 'screen.waitForURL', resolveUrl), resolveUrl),
     };
   }
 
@@ -533,12 +535,13 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   /**
    * Opens `url` resolved against the app's (`resolveNavigationUrl`), so
    * every caller (`app.open`, the agent's `navigate`) meets the scheme rule
-   * `goto` does; the handle's page is created on first use.
+   * `goto` does; the handle's page is created on first use. Waits for
+   * `load` unless `waitUntil` names another event (`screen.navigate`).
    */
-  async navigate({ url }: EngineNavigateOptions, operation: EngineCall): Promise<void> {
+  async navigate({ url }: EngineNavigateOptions, operation: EngineCall, waitUntil: NavigationEvent = 'load'): Promise<void> {
     const resolved = urlResolver(this.worker.app)(url);
     await this.acted(operation, this.guard(operation, 'navigation', (currentOperation) =>
-      this.navigating(currentOperation, (page) => page.goto(resolved, { waitUntil: 'load', timeout: currentOperation.timeoutMs }), { openPage: true }),
+      this.navigating(currentOperation, (page) => page.goto(resolved, { waitUntil, timeout: currentOperation.timeoutMs }), { openPage: true }),
     ));
   }
 
@@ -687,7 +690,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   /** Resolves with what an action resolved with once the trace has the screen it left (`TraceFeed.screenAfterAction`); an action that failed leaves none. */
-  private async acted<T>(operation: EngineCall, work: Promise<T>): Promise<T> {
+  async acted<T>(operation: EngineCall, work: Promise<T>): Promise<T> {
     const result = await work;
     await this.trace?.screenAfterAction(operation);
     return result;
@@ -698,14 +701,15 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     return this.guard(operation, 'restart', () => this.requireSession().restart());
   }
 
-  /** Replaces the context with a clean one and opens its blank page; a persistent context cannot be replaced. */
+  /** Closes every tab and keeps the context, its storage, routes, and scripts with it: the next navigation opens a fresh first tab. */
+  closeApp(operation: EngineCall): Promise<void> {
+    return this.guard(operation, 'close', () => this.requireSession().closeTabs());
+  }
+
+  /** Replaces the context with a clean one with no tab open, as `closeApp` leaves it; a persistent context cannot be replaced. */
   reset(operation: EngineCall): Promise<void> {
     if (isPersistent(this.worker.settings)) return Promise.reject(persistentContextLimit(this.worker.settings));
-    return this.guard(operation, 'state reset', async (currentOperation) => {
-      const session = this.requireSession();
-      await session.replace(undefined, currentOperation);
-      await session.ensurePage();
-    });
+    return this.guard(operation, 'state reset', (currentOperation) => this.requireSession().replace(undefined, currentOperation));
   }
 
   /**

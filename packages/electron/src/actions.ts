@@ -556,7 +556,7 @@ export async function withModifiers(budget: Budget, window: AppWindow, modifiers
   const pinned: string[] = [];
   try {
     for (const modifier of modifiers) {
-      // One the test already holds (`context.keyboard.down('Shift')`) stays the test's to release, and is pinned here in case another window closes.
+      // One the test already holds (`screen.keyboard.down('Shift')`) stays the test's to release, and is pinned here in case another window closes.
       if (keyboard.holds(modifier)) {
         keyboard.pinModifier(modifier);
         pinned.push(modifier);

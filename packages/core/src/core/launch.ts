@@ -34,7 +34,7 @@ import type { Context, LaunchEngine } from '../types/context.ts';
 import { FailureWatch } from './internals.ts';
 
 export interface LaunchOptions {
-  /** The app: `url` on a browser; `bundleId` or `appPath` on a device, and `linkBase` for `app.open(path)` there. */
+  /** The app: `url` on a browser; `bundleId` or `appPath` on a device, and `linkBase` for `screen.navigate(path)` there. */
   readonly app?: AppConfig | undefined;
   /**
    * Secret values by name, at least 6 characters each. Read one with
@@ -61,9 +61,9 @@ export interface LaunchOptions {
   readonly headed?: boolean | undefined;
   /**
    * Default timeout of one operation in milliseconds: an action, a wait, a
-   * read, `app.open()` or `app.restart()`, and the engine's start. Without
-   * it an action, a wait, or a read gets 30000, an app open or restart
-   * 120000, and the engine's start 60000. An agent step has its own, `act`'s
+   * read, `screen.navigate()` or `app.open()`, and the engine's start.
+   * Without it an action, a wait, or a read gets 30000, a navigation or an
+   * open 120000, and the engine's start 60000. An agent step has its own, `act`'s
    * `timeout`.
    */
   readonly timeout?: number | undefined;

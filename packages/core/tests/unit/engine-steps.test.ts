@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import type { EngineCall } from '../../src/engine/index.ts';
+import { Deadline } from '../../src/internal/time.ts';
+import type { LocatorEngine } from '../../src/locator/engine.ts';
+import { AttemptBudget } from '../../src/run/budget.ts';
+import { engineStepFactory, type StepEnvironment } from '../../src/run/engine-steps.ts';
+
+/** The budget a `'lifecycle'` step's code is handed, on an engine with `lifecycleTimeout` in a session whose deadline is `deadlineMs`. */
+async function lifecycleBudget(lifecycleTimeout: number | undefined, deadlineMs: number, timeout = 120_000): Promise<number> {
+  const signal = new AbortController().signal;
+  const engine = {
+    lifecycleTimeout,
+    actionTimeout: 30_000,
+    assertionTimeout: 5_000,
+    operation: (timeoutMs: number | undefined): EngineCall => ({ signal, timeoutMs: timeoutMs ?? 30_000, origin: 'test' }),
+    session: { app: { opening: () => () => undefined, requireOpen: () => undefined } },
+  } as unknown as LocatorEngine;
+  const environment = {
+    steps: { run: (_kind: string, _name: string, _label: string, body: () => Promise<unknown>) => body() },
+    budget: new AttemptBudget(signal, new Deadline(deadlineMs)),
+    config: { timeout },
+  } as unknown as StepEnvironment;
+  const navigate = engineStepFactory(environment, engine)({ name: 'screen.navigate', timeout: 'lifecycle' }, async (call) => call.timeoutMs);
+  return await navigate();
+}
+
+describe('a lifecycle step', () => {
+  it('gets the config timeout, 120000 by default, in a session with no deadline', async () => {
+    expect(await lifecycleBudget(undefined, Number.POSITIVE_INFINITY)).toBe(120_000);
+  });
+
+  it('gets the timeout launch({ timeout }) set', async () => {
+    expect(await lifecycleBudget(150, Number.POSITIVE_INFINITY)).toBe(150);
+  });
+
+  it('is capped by what is left of the test', async () => {
+    const budget = await lifecycleBudget(undefined, 1_000);
+    expect(budget).toBeGreaterThan(0);
+    expect(budget).toBeLessThanOrEqual(1_000);
+  });
+});

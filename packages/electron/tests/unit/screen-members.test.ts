@@ -30,6 +30,23 @@ describe('a screen of an app that is not running', () => {
   });
 });
 
+describe('a screen\'s waitForURL while the app quits', () => {
+  it.each([FIRST_SCREEN, '2'])('waits for the app to exit after all windows close on screen %s', async (screen) => {
+    const surface = testSurface();
+    let running = true;
+    // The app closes its windows before its process exits: a moment where it runs with none open.
+    Object.defineProperty((surface as unknown as { app: object }).app, 'running', { get: () => running });
+    let settled = false;
+    const waiting = members(surface, screen).waitForURL(/never\.html$/, { timeout: 5_000 }).finally(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(settled).toBe(false);
+    running = false;
+    await expect(waiting).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/the app is not running/) });
+  });
+});
+
 describe('screens.list', () => {
   it('lists a window that left the app\'s directory with no title', async () => {
     const surface = testSurface();

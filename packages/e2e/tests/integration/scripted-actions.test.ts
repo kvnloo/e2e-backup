@@ -162,8 +162,8 @@ describe('scripted engine: actions and app hooks', () => {
       session('reset'),
       session('navigate', `${FAKE_APP_URL}/`),
     ]);
-    expect(attempt.steps.map((entry) => entry.api).slice(0, 5)).toEqual([
-      'app.open', 'app.open', 'app.back', 'app.restart', 'app.clearState',
+    expect(attempt.steps.map((entry) => [entry.api, entry.label]).slice(0, 6)).toEqual([
+      ['app.open', '/'], ['app.open', '/settings'], ['app.back', ''], ['app.open', '{ restart: true }'], ['app.clearState', ''], ['app.open', ''],
     ]);
   });
 });

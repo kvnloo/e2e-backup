@@ -24,7 +24,7 @@ import type {
   ViewportSize,
 } from './contract.ts';
 import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
-import type { Screen } from '../types.ts';
+import type { ScreenScope } from '../types.ts';
 
 export type * from './contract.ts';
 export { EngineError } from './contract.ts';
@@ -194,6 +194,16 @@ export interface SessionApp {
   readonly restart?: ((operation: EngineCall) => Promise<void>) | undefined;
   /** Clears persisted client state and recreates the context; shows nothing until `open`. */
   reset(operation: EngineCall): Promise<void>;
+  /** Closes the app and keeps the handle (`EngineSessionHandle.closeApp`); present only while the open handle declares it. */
+  readonly close?: ((operation: EngineCall) => Promise<void>) | undefined;
+  /** Whether the app is open in this handle: since an open, navigation, or launch, and no close, reset, or storage restore after it. */
+  readonly isOpen: boolean;
+  /** Records an open the engine did through its own members (`appOpen`, a step with `opens`). */
+  opened(): void;
+  /** Marks the app open while an open the engine runs through its own members is under way, so a read alongside it reaches the app. Call what it returns with whether the open succeeded: a failed one puts back what it found, unless something changed it since. */
+  opening(): (succeeded: boolean) => void;
+  /** Throws `INVALID_STATE` (`APP_NOT_OPEN`) unless the app is open. */
+  requireOpen(): void;
 }
 
 /**
@@ -374,5 +384,5 @@ export interface TargetSession {
    * `screen` the focused screen of the caller's. Undefined when the engine
    * adds nothing.
    */
-  extend(step: EngineStepFactory, screen: Screen): EngineExtension | undefined;
+  extend(step: EngineStepFactory, screen: ScreenScope): EngineExtension | undefined;
 }

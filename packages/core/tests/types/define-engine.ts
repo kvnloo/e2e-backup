@@ -89,7 +89,12 @@ export async function launched(): Promise<void> {
   // @ts-expect-error: a launched context has no test-only name
   void aliased.name;
   await aliased.app.open();
+  // @ts-expect-error: a launched context's app keeps none of the members kept for 0.26
+  await aliased.app.restart();
+  // @ts-expect-error: navigation is an engine's member of `screen`; this engine adds none
+  await aliased.screen.navigate('/');
   await aliased.storage.clear();
+  await aliased.app.close();
   await aliased.close();
 }
 

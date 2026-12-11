@@ -13,7 +13,7 @@ import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
 await using context = await launch(web(), { app: { url: 'https://shop.example.com' } });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 console.log(await context.screen.getByTestId('sale-price').textContent());
 ```
 
@@ -117,16 +117,16 @@ await using context = await launch(web(), {
 
 ##### `app`
 
-What `app.open()` opens on a browser, or what launches on a device or
+What `screen.navigate()` opens on a browser, or what launches on a device or
 a Mac.
 
 | Field | For | Meaning |
 | --- | --- | --- |
-| `url` | `web()` | The app's URL. `app.open(path)` resolves against it. |
+| `url` | `web()` | The app's URL. `screen.navigate(path)` resolves against it. |
 | `basicAuth` | `web()` | HTTP Basic credentials for the origin of `url`. See [config](/reference/config#basicauth). |
 | `bundleId` | `mobile()`, `desktop()` | The installed app to launch. |
 | `appPath` | `mobile()`, `desktop()` | The app build the program runs against, a `.app` or an `.apk` (`desktop()` takes a `.app` only). See [config](/reference/config#apppath). |
-| `linkBase` | `mobile()` | What `app.open(path)` joins the path to and opens as a link. See [config](/reference/config#linkbase). |
+| `linkBase` | `mobile()` | What `screen.navigate(path)` joins the path to and opens as a link. See [config](/reference/config#linkbase). |
 | `identity` | all | The app's name for recordings. Default: for an HTTP(S) `url`, its origin and base path; for a `file:` `url`, the file's URL; with no `url`, `bundleId`, else `appPath`. See [config](/reference/config#identity). |
 | `launchArguments` | `mobile()`, `desktop()` | Arguments the app launches with, a list or an object. See [config](/reference/config#launcharguments). |
 | `permissions` | `web()`, `mobile()` | Permissions to grant or deny, or `'all'` to grant every one the engine can. See [config](/reference/config#permissions). |
@@ -141,7 +141,7 @@ The default timeout of one operation, in milliseconds. Without it:
 | Operation | Default |
 | --- | --- |
 | An action, a wait, or a read | 30000 |
-| `app.open()`, `app.restart()`, `context.storage.*` | 120000 |
+| `app.open()`, `screen.navigate()`, `context.storage.*` | 120000 |
 | The app's launch | 60000 |
 | An agent step | 120000, or the call's own `timeout` |
 
@@ -210,8 +210,7 @@ from `@e2e-dev/core` for a helper that works with every engine, or use
 `Context<WebEngine>` for one that needs browser methods.
 
 The [test fixture](/reference/context#types) uses `Context` from `e2e`.
-It has `name` and `target`, and its `create()` takes a required name and an
-optional saved session. Only launched contexts expose `storage`.
+It has `name` and `target`, and its `create()` also accepts a saved session.
 
 | Member | Returns |
 | --- | --- |
@@ -246,7 +245,7 @@ await using root = await launch(web(), {
   cache: 'read-write',
 });
 await using cart = await root.create({ name: 'add-to-cart' });
-await cart.app.open('/products/A-1001');
+await cart.screen.navigate('/products/A-1001');
 await cart.agent.act('Add the item to the cart', { agent: 'shopper' });
 await cart.screen.getByText('View cart').waitFor();
 ```
@@ -272,8 +271,9 @@ a browser.
 | `set(storage)` | `Promise<void>` |
 | `clear()` | `Promise<void>` |
 
-`set` replaces the whole storage with what `get()` returned, and `clear`
-empties it. Open the app again with `app.open()` after either. The blob holds credentials in the clear: keep it out of logs
+`set` closes the app if it runs and replaces the whole storage with what
+`get()` returned, and `clear` closes it and empties it. The app stays
+closed: open it again with `app.open()`. The blob holds credentials in the clear: keep it out of logs
 and version control. Restored in the same process, the same `Blob` object
 `get()` returned has the secret values of the context that read it redacted,
 and is refused with `SESSION_MISMATCH` by a context of another engine, engine

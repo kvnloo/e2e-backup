@@ -688,9 +688,13 @@ export class SessionHost {
         if (base === undefined && classifyError(refusal).category === 'configuration') throw refusal;
         return `Opening ${url} failed: ${errorMessage(cause)}\nUse navigate once the app is reachable.`;
       }
-      live.catalog.lines.opened(path);
+      // The base URL takes a line too: a test's browser opens on a blank page, not at the app.
+      if (path === undefined) live.catalog.lines.launched();
+      else live.catalog.lines.opened(path);
     } else if (launchesPinnedApp(live.target, live.attempt.session)) {
-      live.catalog.lines.opened();
+      live.catalog.lines.launched();
+    } else {
+      return `No screen to show: target "${live.target.name}" has no app.url and its engine launches no pinned app, so nothing is open yet.`;
     }
     const observation = await live.step.run(() => live.catalog.context.observe());
     return firstScreenLine(live.screen, observation);

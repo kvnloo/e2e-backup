@@ -178,7 +178,8 @@ test('times out in setup', { timeout: 500 }, async ({ slow, later }) => {
     process.once('e2e-late-hook-finished', finishHook);
     const file = `import { test } from 'e2e';
 
-test.beforeEach(async () => {
+test.beforeEach(async ({ app }) => {
+  await app.open();
   process.emit('e2e-late-hook-progress', 'started');
   await new Promise<void>((resolve) => process.once('e2e-late-hook-release', resolve));
   process.emit('e2e-late-hook-progress', 'finished');

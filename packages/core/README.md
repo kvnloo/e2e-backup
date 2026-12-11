@@ -34,7 +34,7 @@ import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
 await using context = await launch(web(), { app: { url: 'https://shop.example.com' } });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 console.log(await context.screen.getByTestId('sale-price').textContent());
 ```
 
@@ -66,11 +66,11 @@ import { mobile } from '@e2e-dev/mobile/engine';
 await using context = await launch(mobile({ platform: 'ios' }), {
   app: { bundleId: 'com.example.shop', linkBase: 'https://shop.example.com' },
 });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 ```
 
-`app.open(path)` opens the app at a path under `linkBase`;
-`app.open()` launches it on its first screen.
+`screen.navigate` opens the app at a path under `linkBase` or a deep link;
+`context.app.open()` opens it on its first screen.
 
 ## Secrets and saved state
 
@@ -81,7 +81,7 @@ await using context = await launch(web(), {
   app: { url: 'https://shop.example.com' },
   secrets: { SHOP_PASSWORD: process.env.SHOP_PASSWORD ?? '' },
 });
-await context.app.open('/login');
+await context.screen.navigate('/login');
 await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
 // A Blob: restore it with launch's `storage` or create({ storage }). The same Blob object, in this
 // process, carries the secrets to redact, the engine and app that read it, and its expiry; bytes
@@ -100,7 +100,7 @@ await using root = await launch(web(), {
   cache: { dir: '.shop-bot/cache' },
 });
 await using context = await root.create({ name: 'add-to-cart' });
-await context.app.open('/products/A-1001');
+await context.screen.navigate('/products/A-1001');
 await context.agent.act('Add the item to the cart');
 await context.screen.getByText('View cart').waitFor();
 ```
@@ -124,7 +124,7 @@ and may change in any release.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `app` | - | `url` for `web()`; `bundleId` or `appPath` for `mobile()`, and `linkBase` for `app.open(path)` |
+| `app` | - | `url` for `web()`; `bundleId` or `appPath` for `mobile()`, and `linkBase` for `screen.navigate(path)` |
 | `secrets` | - | Values by name, read with `secrets.get(name)` and redacted from errors and the agent |
 | `storage` | - | A `Blob` from `context.storage.get()`, restored into the first context. The same `Blob` object carries its secrets, engine and app, and expiry in-process; bytes reloaded from disk carry none |
 | `agents` | - | The agents `context.agent` runs: `{ default: { model } }` |

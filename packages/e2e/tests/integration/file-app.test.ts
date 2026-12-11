@@ -22,7 +22,7 @@ test('opens the file and a page beside it', async ({ app, context, screen }) => 
   await expect(screen.getByRole('heading', 'About')).toBeVisible();
   await screen.getByRole('link', 'Home').tap();
   await expect(screen.getByRole('heading', 'Home')).toBeVisible();
-  expect(await context.url()).toMatch(/^file:.*\\/site\\/index\\.html$/);
+  expect(await screen.url()).toMatch(/^file:.*\\/site\\/index\\.html$/);
 });
 
 for (const target of ['../secret.html', '/etc/hosts', 'file:///etc/hosts', '..%2fsecret.html', 'pages']) {
@@ -32,15 +32,15 @@ for (const target of ['../secret.html', '/etc/hosts', 'file:///etc/hosts', '..%2
   });
 }
 
-test('browser.goto refuses a file outside the directory', async ({ app, context }) => {
+test('browser.goto refuses a file outside the directory', async ({ app, browser }) => {
   await app.open();
-  await context.goto('../secret.html');
+  await browser.goto('../secret.html');
 });
 
 test('a failure after the page left the directory', async ({ app, context, screen }) => {
   await app.open();
   await screen.getByRole('link', 'Notes').tap();
-  await context.waitForURL(/secret\\.html$/);
+  await screen.waitForURL(/secret\\.html$/);
   throw new Error('failed on the page outside');
 });
 `;
@@ -76,7 +76,7 @@ const EXECUTOR_SUITE = `import { test } from '@e2e-dev/web';
 test('an executor judgment after the page left the directory', async ({ app, agent, context, screen }) => {
   await app.open();
   await screen.getByRole('link', 'Notes').tap();
-  await context.waitForURL(/secret\\.html$/);
+  await screen.waitForURL(/secret\\.html$/);
   await agent.assert('the notes are shown');
 });
 

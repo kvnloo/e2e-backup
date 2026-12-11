@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import { ANDROID_APP_PACKAGE, SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { cleanup, harness, openHandle, operation, recordedDevices } from '../helpers/harness.ts';
+import { screenLinkLabel } from '../../src/links.ts';
+import { cleanup, harness, navigatorFor, openHandle, operation, recordedDevices, stepFactory, UNREAD_SCREEN } from '../helpers/harness.ts';
 import { remoteTool } from '../helpers/engine.ts';
 
 // The harness's project root, `/project`, is not on disk: a build under it
@@ -19,6 +20,23 @@ afterEach(() => {
 
 describe('context apps and settings', () => {
   const { steps, labelOf, deviceFor } = recordedDevices();
+
+  it('puts the locator, keyboard, navigate, and back on screen and the builds on app, not on context', async () => {
+    const h = harness();
+    await openHandle(h);
+    const extension = h.handle.extend!(stepFactory(), UNREAD_SCREEN);
+    for (const moved of ['locator', 'keyboard', 'dismissKeyboard', 'isKeyboardShown', 'back', 'openLink', 'closeApp', 'installApp', 'uninstallApp', 'isAppInstalled']) expect(extension.context).not.toHaveProperty(moved);
+    expect(Object.keys(extension.app ?? {})).toEqual(['install', 'uninstall', 'isInstalled']);
+    const info = { id: 'first', title: '', first: true, focused: true };
+    const screen = extension.screen!(UNREAD_SCREEN, info, stepFactory()) as { locator(selector: string): unknown };
+    expect(Object.keys(screen)).toEqual(['navigate', 'back', 'locator']);
+    expect(() => screen.locator('id=ABOUT')).toThrow(expect.objectContaining({ code: 'INVALID_LOCATOR' }));
+    // The keyboard keeps core's keys and adds isShown beside them.
+    const core = { type: async () => undefined, press: async () => undefined };
+    const keyboard = extension.keyboard!(core, info, stepFactory());
+    expect(Object.keys(keyboard)).toEqual(['type', 'press', 'isShown']);
+    expect(keyboard.type).toBe(core.type);
+  });
 
   it('installs a build from a test, replacing by default and removing first on reinstall', async () => {
     const h = harness();
@@ -50,7 +68,7 @@ describe('context apps and settings', () => {
     for (const missing of ['../missing/App.app', '/missing/App.app']) {
       await expect(device.installApp(missing)).rejects.toMatchObject({
         code: 'INVALID_ARGUMENT',
-        message: `context.installApp(${JSON.stringify(missing)}): no build at /missing/App.app; the path resolves against the project root`,
+        message: `app.install(${JSON.stringify(missing)}): no build at /missing/App.app; the path resolves against the project root`,
       });
       await expect(device.installApp(missing, { reinstall: true })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
@@ -189,8 +207,8 @@ describe('context apps and settings', () => {
       ['settings.update', { ...selection, setting: 'reset-keychain', state: 'clear' }],
       ['settings.update', { ...selection, setting: 'appearance', state: 'dark' }],
       ['recording.record', expect.objectContaining({ ...selection, action: 'start' })],
+      // A state clear leaves the app closed.
       ['settings.update', { ...selection, setting: 'clear-app-state', state: 'clear', app: 'Settings' }],
-      ['apps.open', { snapshot: false, ...selection, app: 'Settings', relaunch: true }],
       ['command.appState', {}],
       ['capture.snapshot', { interactiveOnly: false }],
       ['sessions.close', undefined],
@@ -251,15 +269,15 @@ describe('context apps and settings', () => {
     expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'android', setting: 'location', state: 'set', latitude: -90, longitude: 180 });
   });
 
-  it('opens a link into the pinned app or a named one, and the location follows the app it landed in', async () => {
+  it('screen.navigate opens a link into the pinned app or a named one, and the location follows the app it landed in', async () => {
     const h = harness();
     await openHandle(h);
     h.fake.respond('apps.open', () => ({ session: 's', appName: 'Benchmark', appBundleId: 'dev.e2e.benchmark', identifiers: {} }));
     h.fake.respond('capture.snapshot', () => ({ nodes: SETTINGS_NODES }));
-    const device = deviceFor(h);
     const before = h.fake.calls.length;
-    await device.openLink('e2e-benchmark://orders/42?token=abc');
-    await device.openLink('https://example.com/verify', { app: 'com.apple.mobilesafari' });
+    const navigate = navigatorFor(h);
+    await navigate('e2e-benchmark://orders/42?token=abc');
+    await navigate('https://example.com/verify', { app: 'com.apple.mobilesafari' });
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['apps.open', { snapshot: false, platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/42?token=abc' }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.apple.mobilesafari', url: 'https://example.com/verify' }],
@@ -267,7 +285,7 @@ describe('context apps and settings', () => {
     expect((await h.handle.observe!({}, operation())).location).toBe('dev.e2e.benchmark / General');
   });
 
-  it('navigate joins a path on app.linkBase and opens the link in the pinned app, through session.openLink', async () => {
+  it('navigate joins a path on app.linkBase and opens the link in the pinned app, through the surface link open', async () => {
     const h = harness({ linkBase: 'e2e-benchmark://' });
     await openHandle(h);
     h.fake.respond('apps.open', () => ({ session: 's', appName: 'Benchmark', appBundleId: 'dev.e2e.benchmark', identifiers: {} }));
@@ -302,32 +320,34 @@ describe('context apps and settings', () => {
     await openHandle(android);
     android.fake.respond('capture.snapshot', () => ({ nodes: SETTINGS_NODES }));
     android.fake.respond('apps.open', () => ({ session: 's', appName: 'myapp://orders/42', identifiers: {} }));
-    await deviceFor(android).openLink('myapp://orders/42');
+    await navigatorFor(android)('myapp://orders/42');
     expect(android.fake.lastArgs('apps.open')).toEqual({ snapshot: false, platform: 'android', app: 'myapp://orders/42' });
     expect((await android.handle.observe!({}, operation())).location).toBe('General');
     android.fake.respond('apps.open', () => ({ session: 's', appName: 'https://example.com', appBundleId: 'com.android.chrome', identifiers: {} }));
-    await deviceFor(android).openLink('https://example.com');
+    await navigatorFor(android)('https://example.com');
     expect((await android.handle.observe!({}, operation())).location).toBe('com.android.chrome / General');
 
     const ios = harness({}, false);
     await openHandle(ios);
     for (const url of ['https://example.com/verify', 'myapp://orders/42']) {
-      await expect(deviceFor(ios).openLink(url)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(navigatorFor(ios)(url)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
     expect(ios.fake.methods()).toEqual(['devices.boot']);
   });
 
-  it('refuses forbidden schemes, anything but an absolute URL to openLink, and any link to openApp before any device command; openApp still opens an app by id', async () => {
+  it('refuses forbidden schemes and malformed links to screen.navigate, and any link to openApp, before any device command; openApp still opens an app by id', async () => {
     const h = harness();
     await openHandle(h);
     const device = deviceFor(h);
+    const navigate = navigatorFor(h);
     const before = h.fake.calls.length;
-    for (const denied of ['file:///etc/passwd', 'data:text/html,hi', 'javascript:alert(1)', 'view-source:file:///etc/passwd']) {
-      await expect(device.openLink(denied)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    for (const denied of ['file:///etc/passwd', 'data:text/html,hi', 'javascript:alert(1)', 'view-source:file:///etc/passwd', 'intent://scan#Intent;end', 'content://media/1']) {
+      await expect(navigate(denied)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
       await expect(device.openApp(denied)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     }
-    for (const malformed of ['orders/42', '', 'https://']) {
-      await expect(device.openLink(malformed)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(navigate('https://')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    for (const path of ['orders/42', '']) {
+      await expect(navigate(path)).rejects.toMatchObject({ code: 'APP_URL_REQUIRED' });
     }
     for (const link of ['https://example.com/verify', 'myapp://orders/42']) {
       await expect(device.openApp(link, { relaunch: true })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
@@ -432,11 +452,8 @@ describe('context apps and settings', () => {
       permission('camera', 'grant'),
       permission('location', 'deny'),
       fresh,
-      // A state clear resets the permissions with the data; they are put back before the relaunch.
+      // A state clear leaves the app closed: the next fresh launch puts the permissions back.
       ['settings.update', { platform: 'ios', setting: 'clear-app-state', state: 'clear', app: 'com.example.app' }],
-      permission('camera', 'grant'),
-      permission('location', 'deny'),
-      fresh,
       // A foreground-only open, and another app, take none of the engine's options.
       open({ app: 'com.example.app' }),
       open({ app: 'com.other', relaunch: true }),
@@ -465,8 +482,6 @@ describe('context apps and settings', () => {
         ...all('com.example.app'),
         fresh,
         ['settings.update', { platform, setting: 'clear-app-state', state: 'clear', app: 'com.example.app' }],
-        ...all('com.example.app'),
-        fresh,
         ...all('com.other'),
         ['apps.open', { snapshot: false, platform, app: 'com.other', relaunch: true }],
       ]);
@@ -735,15 +750,15 @@ describe('context apps and settings', () => {
     ]);
   });
 
-  it('labels openApp and openLink steps without the link query and setClipboard by length, so a token never enters the report', async () => {
+  it('labels openApp and screen.navigate steps without the link query and setClipboard by length, so a token never enters the report', async () => {
     const h = harness();
     await openHandle(h);
     deviceFor(h);
     expect(labelOf('context.openApp', 'https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('<link>');
     expect(labelOf('context.openApp', 'com.apple.Preferences')).toBe('com.apple.Preferences');
-    expect(labelOf('context.openLink', 'myapp://orders/42?ref=mail')).toBe('myapp://orders/42');
-    expect(labelOf('context.openLink', 'https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('https://app.example.com/magic');
-    expect(labelOf('context.openLink', 'verify?token=s3cret')).toBe('<link>');
+    expect(screenLinkLabel('myapp://orders/42?ref=mail')).toBe('myapp://orders/42');
+    expect(screenLinkLabel('https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('https://app.example.com/magic');
+    expect(screenLinkLabel('/verify?token=s3cret#frag')).toBe('/verify');
     // Clipboard text is often a code or token the test copied, never a configured secret the ledger would redact.
     expect(labelOf('context.setClipboard', '482913')).toBe('6 chars');
   });

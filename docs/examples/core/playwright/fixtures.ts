@@ -19,7 +19,7 @@ export const test = base.extend<{ shop: Shop }, { root: Shop }>({
     await using shop = await root.create({ name: testInfo.testId });
     await use(shop);
     if (testInfo.status !== testInfo.expectedStatus) {
-      const shot = await shop.app.screenshot('failure');
+      const shot = await shop.screen.screenshot('failure');
       await testInfo.attach('e2e screenshot', { path: shot, contentType: 'image/png' });
     }
   },

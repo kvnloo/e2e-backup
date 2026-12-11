@@ -121,8 +121,10 @@ describe('what a handle adds to context', () => {
     await withBrowser({}, async (browser, { opened }) => {
       const extension = opened.handle.extend(testStep());
       const members: Record<string, unknown> = { ...extension.context };
-      expect(typeof members['goto']).toBe('function');
       expect(typeof members['cookies']).toBe('function');
+      // Navigation and input are the screen's now; the deprecated alias keeps them.
+      for (const member of ['goto', 'reload', 'back', 'forward', 'keyboard', 'mouse']) expect(members).not.toHaveProperty(member);
+      expect(typeof extension.aliases?.browser.goto).toBe('function');
       expect(members).not.toHaveProperty('name');
       expect(members).not.toHaveProperty('version');
       expect({ ...extension.metadata }).toEqual({ browser: browser.name, version: browser.version });

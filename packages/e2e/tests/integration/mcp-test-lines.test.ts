@@ -102,7 +102,7 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     expect(opened.isError).not.toBe(true);
 
     const navigated = await call('navigate', { url: `${app.url}/test-lines` });
-    expect(navigated.text.split('\n').slice(0, 2)).toEqual([`Navigated to ${app.url}/test-lines.`, 'Test line: await app.open("/test-lines");']);
+    expect(navigated.text.split('\n').slice(0, 2)).toEqual([`Navigated to ${app.url}/test-lines.`, 'Test line: await screen.navigate("/test-lines");']);
     const screen = (await call('observe')).text;
 
     const steps: [string, Record<string, unknown>, string][] = [
@@ -131,7 +131,8 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
       ['tap', { target: nodeId(screen, /button testid="star"/) }, 'await screen.getByTestId("star").tap();'],
       ['tap', { target: nodeId(screen, /button "Sign in"/) }, 'await screen.getByRole("button", "Sign in").tap();'],
     ];
-    const lines = ['await app.open();', 'await app.open("/test-lines");'];
+    // open_session opened the app at its base URL, as a test's app.open() does.
+    const lines = ['await app.open();', 'await screen.navigate("/test-lines");'];
     for (const [tool, args, line] of steps) {
       if (tool === 'tap_at') {
         lines.push(...(await tapAtPoint(String(args['name']))));

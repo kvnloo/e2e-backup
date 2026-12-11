@@ -16,6 +16,8 @@ export interface ContextBase<Platform extends string = string, Metadata = object
   readonly metadata: Metadata;
   /** App lifecycle of this context. */
   readonly app: App;
+  /** Persisted storage shared by the screens of this context. */
+  readonly storage: ContextStorage;
   /** Agent steps on this context. */
   readonly agent: Agent;
   /** The first screen of this context, for its lifetime. */
@@ -34,9 +36,9 @@ export interface ContextBase<Platform extends string = string, Metadata = object
 export interface ContextStorage {
   /** Reads the storage: cookies and local storage on a browser. The Blob holds credentials in plaintext: keep it out of logs and version control. */
   get(): Promise<Blob>;
-  /** Replaces the whole storage with a Blob `get()` returned. Open the app again with `app.open()` to load it. */
+  /** Replaces the storage with a Blob from `get()` and leaves the app closed. Call `app.open()` to load it. */
   set(storage: Blob): Promise<void>;
-  /** Clears the storage. Open the app again with `app.open()`. */
+  /** Clears the storage and leaves the app closed. Call `app.open()` to start again. */
   clear(): Promise<void>;
 }
 
@@ -62,8 +64,6 @@ export type LaunchEngine = EngineHandle<unknown, string, AnyEngineExtension>;
  * platform, metadata, app, screens, and engine-specific methods on siblings.
  */
 export type Context<Engine extends LaunchEngine = LaunchEngine> = ContextBase & EngineContextOf<Engine> & {
-  /** The context's persisted storage: cookies and local storage on a browser, app data on a device. */
-  readonly storage: ContextStorage;
   /** Opens another context on the same worker, with storage of its own: a second user. Any number may be open at once. */
   create(options?: ContextOptions): Promise<Context<Engine>>;
 };
