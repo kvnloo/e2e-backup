@@ -691,6 +691,38 @@ test('held', async ({ app, screen }) => {
   );
 
   it(
+    'paints maskRegions on a whole screen at one image pixel per CSS pixel, with no clip or locator mask',
+    async () => {
+      let screen = screenPng(WHITE, BLUE);
+      const { fake } = screenEngine(() => screen);
+      const test = `import { test, expect } from 'e2e';
+
+test('plain', async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen).toHaveScreenshot('plain', { maskRegions: [${JSON.stringify(BUTTON)}], maskColor: '#00ff00' });
+});
+`;
+      const options = { appUrl: FAKE_APP_URL, config: fakeConfig(fake) };
+      const { outcome, project } = await runProject({ 'tests/plain.e2e.ts': test }, options);
+      try {
+        expect(attemptOf(outcome, 'plain').error?.message).toContain('no stored screenshot');
+        const plain = readPng(path.join(project.dir, 'tests', 'plain.e2e.ts-snapshots', `plain${SUFFIX}.png`));
+        expect([plain.width, plain.height]).toEqual([WIDTH, HEIGHT]);
+        expect(rgbAt(plain, BUTTON.x, BUTTON.y)).toEqual([0, 255, 0]);
+        expect(rgbAt(plain, BUTTON.x - 1, BUTTON.y)).toEqual([...WHITE]);
+        expect(countColor(plain, [0, 255, 0])).toBe(BUTTON.width * BUTTON.height);
+
+        // The button turns red under its region, and nothing else changes.
+        screen = screenPng(WHITE, RED);
+        expect(attemptOf(await runExisting(project, options), 'plain').error).toBeUndefined();
+      } finally {
+        project.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it(
     'measures maskRegions from the page on a full page, as a clip is, not moved by the scroll',
     async () => {
       const { fake } = screenEngine(() => pagePng(HEIGHT * 3, 600), { fullPage: true });
