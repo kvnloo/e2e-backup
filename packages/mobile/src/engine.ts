@@ -9,7 +9,7 @@
 
 import { createRequire } from 'node:module';
 import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
-import { ConfigurationError, defineEngine, obj, type EngineExtension, type EngineHandle } from '@e2e-dev/core/engine';
+import { ConfigurationError, defineEngine, obj, raceAbort, type EngineExtension, type EngineHandle } from '@e2e-dev/core/engine';
 import { mobileApp, validateApp } from './app.ts';
 import type { MobileWorkerData } from './bindings.ts';
 import type { Device, MobileMetadata } from './device.ts';
@@ -54,7 +54,7 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
     validate: (app, options) => validateApp(app, options.fileApp === true, platform),
     // Under the `session` option or a session of its own: the checks bind no worker's device.
     doctor: async (options) => {
-      if (runtime.pool.drivesLocalDevices) await runtime.ensureDaemon();
+      if (runtime.pool.drivesLocalDevices) await runtime.ensureDaemon(options.signal);
       return mobileDoctor(runtime.options, runtime.createClient, runtime.options.session ?? 'e2e-doctor', {
         app: mobileApp(options.app.declared),
         projectRoot: options.projectRoot,
@@ -63,7 +63,8 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
       });
     },
     prepare: async (options) => {
-      if (runtime.pool.drivesLocalDevices) await runtime.ensureDaemon();
+      // A target with no runnable unit gets no workers, and needs no daemon.
+      if (options.maxWorkers > 0 && runtime.pool.drivesLocalDevices) await runtime.ensureDaemon(options.signal);
       return runtime.pool.prepare({
         runId: options.runId,
         targetName: options.targetName,
@@ -112,7 +113,14 @@ async function ensureLocalDaemon(): Promise<void> {
 /** The runtime one engine's workers share; `INVALID_CONFIG` for options `mobile()` does not take. */
 export function mobileRuntime<Platform extends MobilePlatform>(options: MobileOptions<Platform>, createClient: ClientFactory, startDaemon: () => Promise<void> = async () => {}): MobileRuntime<Platform> {
   const settings = surfaceSettings(options);
-  return { options, createClient, pool: new DevicePool(options, createClient), settings, open: new Set(), ensureDaemon: startDaemon };
+  return {
+    options,
+    createClient,
+    pool: new DevicePool(options, createClient),
+    settings,
+    open: new Set(),
+    ensureDaemon: (signal) => raceAbort(startDaemon, signal, 'starting the agent-device daemon'),
+  };
 }
 
 /** The runtime behind a handle this package created; undefined for any other engine. */
