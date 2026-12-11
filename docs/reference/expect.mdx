@@ -39,8 +39,10 @@ test('checkout summary', async ({ screen }) => {
 
 `expect` tells the argument apart by what it is:
 
-- `context` gets the matchers its engine attaches, such as
-  `expect(context).toHaveURL()` on a browser, through
+- `context` and engine objects such as a web
+  [`RequestTracker`](/reference/web#trackrequests) get the matchers their
+  engine attaches, such as `expect(context).toHaveURL()` and
+  `expect(tracker).toHaveCount()`, through
   [`expectable`](/reference/engine#expectations). The deprecated `browser`
   and `electron` fixtures get the same ones.
 - Every other argument gets the value matchers, a promise included. Await a
