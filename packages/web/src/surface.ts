@@ -54,8 +54,10 @@ import {
 import type { AppOpenOptions } from '@e2e-dev/core';
 import { unreachableReason } from '@e2e-dev/dom';
 import { classifyActionError, classifyInputError, dispatchLocatorAction, dispatchPointerAction } from './actions.ts';
+import { performTouchViewportSwipe } from './touch.ts';
 import { BrowserConnection, isBrowserName, type BrowserName } from './browser-connection.ts';
 import { grantedPermissions, grantPermissions } from './permissions.ts';
+import { noteChordDown, noteKeyPress } from './held-keys.ts';
 import { pressCharacter, pressCharacterOn, requireCharacterPress } from './press-character.ts';
 import { AttemptSession, type AttemptTab, type StorageState } from './attempt-session.ts';
 import { createBrowser } from './browser.ts';
@@ -265,6 +267,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
         ...(settings.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: settings.deviceScaleFactor }),
         acceptDownloads: true,
         ...(credentials === undefined ? {} : { httpCredentials: credentials }),
+        ...(settings.touchscreen ? { hasTouch: true } : {}),
         ...(settings.userAgent === undefined ? {} : { userAgent: settings.userAgent }),
         ...(settings.locale === undefined ? {} : { locale: settings.locale }),
         ...(settings.timezoneId === undefined ? {} : { timezoneId: settings.timezoneId }),
@@ -904,7 +907,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       action.kind,
       (currentOperation) => this.onTab(currentOperation, async (tab) => {
         const { refs, page } = tab;
-        if (action.kind === 'swipe' && ref.id === ROOT_NODE_ID) {
+        if (action.kind === 'swipe' && ref.id === ROOT_NODE_ID && !this.worker.settings.touchscreen) {
           tab.requireObservation();
           return performViewportSwipe(page, action.direction, action.momentum ?? 'none');
         }
@@ -912,12 +915,18 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
           tab.requireObservation();
           return scrollToEdge(page, undefined, action.edge, currentOperation);
         }
-        const character = action.kind === 'press' ? requireCharacterPress(action.key, this.browserName) : undefined;
-        const target = await refs.lookup(ref);
-        currentOperation.signal.throwIfAborted();
         try {
-          if (character === undefined) await dispatchLocatorAction(target, action, currentOperation, (other) => refs.lookup(other));
+          if (action.kind === 'swipe' && ref.id === ROOT_NODE_ID) {
+            tab.requireObservation();
+            await performTouchViewportSwipe(page, action.direction, action.momentum ?? 'none', currentOperation);
+            return;
+          }
+          const character = action.kind === 'press' ? requireCharacterPress(action.key, this.browserName) : undefined;
+          const target = await refs.lookup(ref);
+          currentOperation.signal.throwIfAborted();
+          if (character === undefined) await dispatchLocatorAction(target, action, currentOperation, (other) => refs.lookup(other), this.worker.settings.touchscreen ? page : undefined);
           else await pressCharacterOn(target, page, character, currentOperation, tab.checkpoint(currentOperation.signal, action.kind));
+          if (action.kind === 'press') noteKeyPress(page, action.key);
         } catch (cause) {
           // The input went out and its own tab closed: closing was what it did.
           if (dispatchedInput(cause) && tab.closed()) return;
@@ -932,7 +941,13 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall): Promise<void> {
     return this.acted(operation, this.guard(operation, `${action.kind} at point`, (currentOperation) => this.onTab(currentOperation, async (tab) => {
       tab.requireObservation();
-      return dispatchPointerAction(tab.page, point, action, currentOperation.signal);
+      try {
+        await dispatchPointerAction(tab.page, point, action, currentOperation, this.worker.settings.touchscreen);
+      } catch (cause) {
+        // The input went out and its own tab closed: closing was what it did.
+        if (dispatchedInput(cause) && tab.closed()) return;
+        throw cause;
+      }
     }), classifyInputError));
   }
 
@@ -952,6 +967,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       checkpoint();
       if (replace === true) {
         await page.keyboard.press('ControlOrMeta+A');
+        noteKeyPress(page, 'ControlOrMeta+A');
         checkpoint();
         await page.keyboard.press('Delete');
         checkpoint();
@@ -967,7 +983,10 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       tab.requireObservation();
       const character = requireCharacterPress(key, this.browserName);
       const { page } = tab;
-      return character === undefined ? page.keyboard.press(key) : pressCharacter(page, character, tab.checkpoint(currentOperation.signal, 'keyboard.press'));
+      noteChordDown(page, key);
+      if (character === undefined) await page.keyboard.press(key);
+      else await pressCharacter(page, character, tab.checkpoint(currentOperation.signal, 'keyboard.press'));
+      noteKeyPress(page, key);
     }), classifyInputError));
   }
 
