@@ -2028,18 +2028,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       return await input.send((signal) => client.interactions.type({ text: value, delayMs: KEYBOARD_FILL_DELAY_MS, signal }));
     } catch (cause) {
       this.markAction(before);
-      // A stale field is retryable, and a retry would clear and fill whatever
-      // the locator finds next, leaving this field emptied; a refused press
-      // reads as a fill that changed nothing. Once the clear has landed,
-      // either is reported as a step that may have changed the field.
+      // Once the clear has landed the field has changed, whatever fails next:
+      // a stale field would be retried, clearing whatever the locator finds
+      // next, and a refused press or typing would read as a fill that changed
+      // nothing. Only a cancel keeps its own code.
       const failure = staleOr(cause, 'fill', this.where);
-      if (failure instanceof EngineError && failure.code === 'NODE_STALE') {
-        throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `fill cleared the field, then could not find it again to type (${failure.message}); observe the screen before you retry`, { retryable: false, cause: failure });
-      }
-      if (failure instanceof EngineError && failure.code === 'NOT_ACTIONABLE') {
-        throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `fill cleared the field, then could not focus it to type (${failure.message}); observe the screen before you retry`, { retryable: false, cause: failure });
-      }
-      throw failure;
+      const code = failure instanceof EngineError ? failure.code : undefined;
+      if (code === 'CANCELLED' || code === 'ACTION_MAY_HAVE_COMMITTED') throw failure;
+      const step = code === 'NODE_STALE' ? 'could not find it again to type' : code === 'NOT_ACTIONABLE' ? 'could not focus it to type' : 'typing into it failed';
+      throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `fill cleared the field, then ${step} (${failure.message}); observe the screen before you retry`, { retryable: false, cause: failure });
     }
   }
 

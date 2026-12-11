@@ -304,11 +304,10 @@ next as each character lands, such as a verification code: under
   it is found by role and test id only: the one node with its test id, else
   the node exactly where it was, never another field that still shows the
   same text.
-- Once the clear has landed, the fill fails with `ACTION_MAY_HAVE_COMMITTED`,
-  which the runner never repeats, when the field is not found again or no
-  longer takes the fill, when the press that focuses it is refused, or when
-  the step runs out of time. A cancelled step can leave the field empty or
-  half typed.
+- Once the clear has landed, any failure is `ACTION_MAY_HAVE_COMMITTED`,
+  which the runner never repeats: a field not found again or no longer
+  taking the fill, a refused press, a rejected typing command, or a step out
+  of time. A cancelled step can leave the field empty or half typed.
 - The agent's [`settle`](#settle) wait follows the clear, not the typing:
   agent-device's `type` has no settle, as with `context.keyboard.type`.
 - On a hosted device the provider's backend types the text, and may not
