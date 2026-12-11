@@ -515,6 +515,8 @@ describe("fillMode: 'focused'", () => {
     ['is gone', SETTINGS_NODES.filter((node) => node.label !== 'Search')],
     // Its text changed with the clear and it moved, so nothing says it is the same field.
     ['moved and changed its text', SETTINGS_NODES.map((node) => (node.label === 'Search' ? { ...node, label: 'Find', rect: { x: 0, y: 400, width: 390, height: 44 } } : node))],
+    // A field of another name took its place: its name was never the value the clear took.
+    ['was replaced where it was by a field of another name', SETTINGS_NODES.map((node) => (node.label === 'Search' ? { ...node, label: 'Find' } : node))],
   ] as const)('types nothing, and is never repeated, when the field %s once the clear has landed', async (_name, nodes) => {
     const h = harness({ fillMode: 'focused' });
     h.fake.respond('capture.snapshot', () => (h.fake.methods().includes('interactions.fill') ? { ...SETTINGS_SNAPSHOT, nodes } : SETTINGS_SNAPSHOT));
@@ -534,6 +536,23 @@ describe("fillMode: 'focused'", () => {
     const field = { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'android.widget.EditText', identifier: 'code', rect: { x: 0, y: 220, width: 390, height: 44 } };
     const filled = { nodes: [{ ref: 'e1', index: 0, depth: 0, type: 'android.widget.FrameLayout' }, { ...field, label: '123456', value: '123456' }] };
     const cleared = { nodes: [{ ref: 'e1', index: 0, depth: 0, type: 'android.widget.FrameLayout' }, { ...field, focused: true }] };
+    h.fake.respond('capture.snapshot', () => (h.fake.methods().includes('interactions.fill') ? cleared : filled));
+    await openHandle(h);
+    const code = await observed(h, '123456');
+    const before = h.fake.calls.length;
+    await h.handle.perform!(code.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall());
+    expect(inputs(h, before)).toEqual([
+      ['interactions.fill', { ref: '@e2', text: '' }],
+      ['interactions.type', { text: '483920', delayMs: 80 }],
+    ]);
+  });
+
+  it('finds an Android field by its test id once the clear empties its text and the keyboard moves it', async () => {
+    const h = harness({ fillMode: 'focused', platform: 'android' });
+    const field = { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'android.widget.EditText', identifier: 'code' };
+    const root = { ref: 'e1', index: 0, depth: 0, type: 'android.widget.FrameLayout' };
+    const filled = { nodes: [root, { ...field, label: '123456', value: '123456', rect: { x: 0, y: 520, width: 390, height: 44 } }] };
+    const cleared = { nodes: [root, { ...field, focused: true, rect: { x: 0, y: 300, width: 390, height: 44 } }] };
     h.fake.respond('capture.snapshot', () => (h.fake.methods().includes('interactions.fill') ? cleared : filled));
     await openHandle(h);
     const code = await observed(h, '123456');
@@ -583,6 +602,39 @@ describe("fillMode: 'focused'", () => {
       ['interactions.fill', { ref: '@e2', text: '' }],
       ['interactions.type', { text: '483920', delayMs: 80 }],
     ]);
+  });
+
+  it('never presses or types into a control that replaced the text of an iOS element it cleared', async () => {
+    const h = harness({ fillMode: 'focused' });
+    const root = { ref: 'e1', index: 0, depth: 0, type: 'Application' };
+    const field = { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'Other', label: 'Code', rect: { x: 0, y: 220, width: 390, height: 44 } };
+    const digits = { ref: 'e3', index: 2, parentIndex: 1, depth: 2, type: 'StaticText', label: '123456', rect: { x: 0, y: 220, width: 100, height: 44 } };
+    const paste = { ...digits, type: 'Button', label: 'Paste' };
+    h.fake.respond('capture.snapshot', () => ({ nodes: [root, field, h.fake.methods().includes('interactions.fill') ? paste : digits] }));
+    await openHandle(h);
+    const code = await observed(h, 'Code');
+    const before = h.fake.calls.length;
+    await expect(h.handle.perform!(code.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall())).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+    });
+    expect(inputs(h, before)).toEqual([['interactions.fill', { ref: '@e2', text: '' }]]);
+  });
+
+  it('fails as possibly committed, typing nothing, when the press after the clear is refused', async () => {
+    const h = harness({ fillMode: 'focused' });
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    h.fake.respond('interactions.press', () => {
+      throw new AppError('COMMAND_FAILED', 'Target is covered', { reason: 'target_covered', dispatched: 'no' });
+    });
+    // NOT_ACTIONABLE would read as a fill that left the field as it was.
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall())).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+      message: expect.stringContaining('could not focus it'),
+    });
+    expect(h.fake.methods()).not.toContain('interactions.type');
   });
 
   it('fails as possibly committed, typing nothing, when the clear leaves too little time to type', async () => {

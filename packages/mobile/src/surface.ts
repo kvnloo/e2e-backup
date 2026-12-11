@@ -291,6 +291,11 @@ function inputFactsChanged(was: SemanticNode, now: SemanticNode): boolean {
     was.states?.hidden !== now.states?.hidden;
 }
 
+/** Whether a field a fill just cleared still takes text: as before an input, or an iOS `Other` the clear left with no value and no children. */
+function stillTakesText(node: SemanticNode): boolean {
+  return mayTakeText(node) || (node.role === 'other' && node.value === undefined && (node.children ?? []).length === 0);
+}
+
 const MAX_LOCATED_REFS = 2048;
 
 /** What one open handle on the surface carries: the events it reports and where its video lands. */
@@ -2006,40 +2011,52 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     } catch (cause) {
       this.markAction(before);
       // A stale field is retryable, and a retry would clear and fill whatever
-      // the locator finds next, leaving this field emptied: once the clear has
-      // landed, losing the field is never repeated.
+      // the locator finds next, leaving this field emptied; a refused press
+      // reads as a fill that changed nothing. Once the clear has landed,
+      // either is reported as a step that may have changed the field.
       const failure = staleOr(cause, 'fill', this.where);
       if (failure instanceof EngineError && failure.code === 'NODE_STALE') {
         throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `fill cleared the field, then could not find it again to type (${failure.message}); observe the screen before you retry`, { retryable: false, cause: failure });
+      }
+      if (failure instanceof EngineError && failure.code === 'NOT_ACTIONABLE') {
+        throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `fill cleared the field, then could not focus it to type (${failure.message}); observe the screen before you retry`, { retryable: false, cause: failure });
       }
       throw failure;
     }
   }
 
   /**
-   * The field a focused fill just cleared, in a fresh snapshot. A field named
-   * by the value it held (Android names a field by its text, iOS an unlabeled
-   * one) loses that name to the clear, so a node still carrying it is another
-   * field, such as the next box of a code that holds the same digit: that
-   * field is only the node of the same role and test id exactly where it was.
-   * Any other field is found by name and text as before an input, else by
-   * that place. The input facts `relocated` checks must still hold. It takes
-   * text because it did before the clear: an iOS `Other` that qualified by
-   * its value has none once cleared.
+   * The field a focused fill just cleared, in a fresh snapshot. A field is
+   * found by name and text as before an input, unless the clear took one of
+   * them: Android names a field by its text, iOS an unlabeled one by its
+   * value. Such a field keeps only the role, test id, and whichever of name
+   * and text it was not named by, so a node still showing the old value, such
+   * as the next box of a code that holds the same digit, is never taken for
+   * it; it is the one node with its test id, else the one exactly where it
+   * was. The input facts `relocated` checks must still hold, and it must
+   * still take text: an iOS `Other` that qualified by its value or text may
+   * be left with nothing, never with another control.
    */
   private async clearedField(entry: NodeBinding, operation: EngineCall, budget: InputBudget): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
-    const { name, text, value } = entry.node;
-    const namedByValue = value !== undefined && (name === value || text === value);
-    const found = (namedByValue ? undefined : this.refind(entry, projected.index)) ?? projected.index.find((candidate) =>
-      candidate.node.role === entry.node.role &&
-      candidate.node.testId === entry.node.testId &&
-      sameRect(candidate.node.rect, entry.node.rect));
-    if (isTruncated(raw) || found === undefined || inputFactsChanged(entry.node, found.node)) {
+    const { name, text, value, testId } = entry.node;
+    const held = (was: string | undefined): boolean => value !== undefined && was === value;
+    let found: ProjectedNode | undefined;
+    if (held(name) || held(text)) {
+      const same = projected.index.filter((candidate) =>
+        candidate.node.role === entry.node.role &&
+        candidate.node.testId === testId &&
+        (held(name) || candidate.node.name === name) &&
+        (held(text) || candidate.node.text === text));
+      found = testId !== undefined && same.length === 1 ? same[0] : same.find((candidate) => sameRect(candidate.node.rect, entry.node.rect));
+    } else {
+      found = this.refind(entry, projected.index);
+    }
+    if (isTruncated(raw) || found === undefined || inputFactsChanged(entry.node, found.node) || !stillTakesText(found.node)) {
       throw new EngineError('NODE_STALE', `input node ${entry.id} changed after the clear`, { retryable: true });
     }
-    return { ...this.bind(found, projected), takesText: entry.takesText };
+    return this.bind(found, projected);
   }
 
   /**
