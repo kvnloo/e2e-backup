@@ -47,7 +47,16 @@ const DETACHED_PATTERN = /element (is |was )?(detached|not attached)/i;
  * goes later, still in its old state, may have been replaced for any reason,
  * so it fails rather than passing on a click the app rejected. Whatever took
  * its place is not read: the next observation or assertion shows it, as it
- * does after a tap.
+ * does after a tap. A page that closes once the click went out, as a popup
+ * whose Done checkbox closes it does, cannot be read: the click counts as
+ * done only when the page reported the box changing to `checked` first
+ * (`reportChange`), which the surface takes as done when the tab closed as a
+ * tab does. A box that cancelled the click, closed its page on mousedown,
+ * or whose `change` handler set it back, those on the document and the
+ * window included, and a page that closes after a read found the control
+ * unchanged, fail the action. A box set back in a later task and then
+ * closed passes unless a read came between the two: the page has no way to
+ * report its state as it closes.
  * The reads and the click share one element, so the state before and after
  * the click is one control's.
  */
@@ -55,17 +64,21 @@ async function setChecked(target: ActionTarget, checked: boolean, operation: Con
   const deadline = new Deadline(operation.timeoutMs);
   // Playwright reads a timeout of 0 as no timeout at all.
   const remaining = (): number => Math.max(1, deadline.remaining());
-  const element =
+  const element: ElementHandle<Element> =
     target.kind === 'element' ? target.element : await target.locator.elementHandle({ timeout: operation.timeoutMs });
   const verb = checked ? 'check' : 'uncheck';
   try {
-    if ((await element.isChecked()) === checked) return;
+    const [state, page] = await Promise.all([element.isChecked(), targetPage(target)]);
+    if (state === checked) return;
     const radio = checked ? undefined : await radioKind(element);
     if (radio === 'native') {
       throw new EngineError('NOT_ACTIONABLE', 'uncheck cannot clear a radio button; select another radio in its group', {
         retryable: false,
       });
     }
+    // Not awaited: the listener is in place before the click, whose own reads
+    // reach the page after it, and the report settles when the box changes.
+    const report = element.evaluate(reportChange, remaining()).catch(() => null);
     await clickControl({ kind: 'element', element }, verb, { timeout: remaining(), signal: operation.signal });
     const hint = radio === 'aria' ? '; a radio usually clears only when another radio in its group is selected' : '';
     const unchanged = (detail = ''): EngineError =>
@@ -83,6 +96,14 @@ async function setChecked(target: ActionTarget, checked: boolean, operation: Con
         try {
           return (await element.isChecked()) === checked;
         } catch (cause) {
+          if (page.isClosed()) {
+            if (first && (await report) === checked) {
+              const done = new EngineError('ACTION_MAY_HAVE_COMMITTED', `${verb} changed the control, and its page closed before its state was read`, { retryable: false, cause });
+              changedThenClosed.add(done);
+              throw done;
+            }
+            throw unchanged(' before its page closed');
+          }
           if (!DETACHED_PATTERN.test(message(cause)) && !isNavigationRace(cause)) throw cause;
           if (first) return true;
           throw unchanged(' before the control was replaced');
@@ -93,6 +114,52 @@ async function setChecked(target: ActionTarget, checked: boolean, operation: Con
   } finally {
     if (target.kind === 'locator') void element.dispose().catch(() => undefined);
   }
+}
+
+/**
+ * The failures of a check or uncheck whose box reported the wanted state,
+ * after which its page closed before the state was read.
+ */
+const changedThenClosed = new WeakSet<Error>();
+
+/** Whether `cause` is a check or uncheck that did its work and closed its page: the surface takes it as done when its tab closed. */
+export function closedByChange(cause: unknown): boolean {
+  return cause instanceof Error && changedThenClosed.has(cause);
+}
+
+/**
+ * Runs in the page: resolves with a native box's checked state when it
+ * reports a change, or null after `ms`. The listener is on the window, or
+ * the shadow root a `change` event stops at, in the bubble phase, so it runs
+ * after the app's own change handlers and reads the state they left. A
+ * handler that closes the page still lets this run, since a window closes
+ * only after the event, and the answer reaches the engine before the page's
+ * target goes away. A box that cancels its click fires no change.
+ */
+function reportChange(node: Element, ms: number): Promise<boolean | null> {
+  return new Promise((resolve) => {
+    const root = node.getRootNode();
+    const scope = root instanceof ShadowRoot ? root : window;
+    // A window already closing as the click landed closed first, as on a box
+    // that closes it on mousedown: the click still lands and fires a change,
+    // since the window closes only after the event, but not because of it.
+    let landedOpen = false;
+    const clicked = (): void => {
+      landedOpen = !window.closed;
+    };
+    const done = (state: boolean | null): void => {
+      node.removeEventListener('click', clicked, true);
+      scope.removeEventListener('change', changed);
+      clearTimeout(timer);
+      resolve(state);
+    };
+    const changed = (event: Event): void => {
+      if (event.target === node && node instanceof HTMLInputElement) done(landedOpen ? node.checked : null);
+    };
+    node.addEventListener('click', clicked, true);
+    scope.addEventListener('change', changed);
+    const timer = setTimeout(() => done(null), ms);
+  });
 }
 
 /**

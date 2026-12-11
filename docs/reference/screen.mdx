@@ -1209,6 +1209,18 @@ On the web engine, a checkbox or radio hidden under its own label (as in
 Element Plus) is clicked through that label. Anything else on top of the
 point the click lands on still fails `ACTION_FAILED`.
 
+On the web engine, a `check()` or `uncheck()` whose change closes its own
+popup tab succeeds when the page reported the box's `change` event with the
+wanted state, read after the app's own `change` handlers ran, including those
+on the document and the window. It fails with `ACTION_FAILED` when the box
+cancels the click, closes the tab on mousedown, or is changed back in a
+`change` handler, when the app stops the `change` event's propagation, and
+when a poll already found the box unchanged before the tab closed. An app
+that changes the box back in a later task, as after a `setTimeout()`, and
+then closes the tab passes unless the engine read the box between the two.
+A custom checkbox (`role="checkbox"`) fires no `change` event, so one that
+closes its tab fails the same way.
+
 #### `uncheck`
 
 ```ts
