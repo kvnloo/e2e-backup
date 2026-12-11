@@ -37,3 +37,21 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
   });
   expect(process.env.AGENT_DEVICE_DAEMON_BASE_URL).toBe('http://127.0.0.1:1');
 });
+
+it('connects an externally managed session\'s client to a running daemon only, even when a lease asks for a managed one', async () => {
+  for (const client of [undefined, { daemonLifecycle: 'managed' as const }]) {
+    const engine = mobile({ platform: 'ios', session: 'qa-session', externallyManaged: true });
+    const binding: SlotBinding = client === undefined ? {} : { client };
+    const starting = engine.start({
+      app: { declared: obj({ bundleId: 'com.example.app' }) },
+      projectRoot: '/project',
+      worker: { binding: { ...binding, session: 'qa-session' }, session: 'qa-session', runId: 'run', targetName: 'ios' },
+      headed: false,
+      onEvent() {},
+      signal: new AbortController().signal,
+    });
+    // The scripted daemon lists no session, so the start fails after its client was made.
+    await expect(starting).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    expect(created).toHaveBeenLastCalledWith(expect.objectContaining({ session: 'qa-session', daemonLifecycle: 'attach' }));
+  }
+});

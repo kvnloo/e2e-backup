@@ -85,6 +85,7 @@ The app under test is the target's `app`, not an engine option; see
 | [`platform`](#platform) | `'ios' \| 'android'` | required |
 | [`device`](#device-option) | `string \| readonly string[] \| DeviceProvider` | every booted device |
 | [`session`](#session) | `string` | `'e2e'` |
+| [`externallyManaged`](#externallymanaged) | `boolean` | `false` |
 | [`snapshot`](#snapshot) | `'full' \| 'interactive'` | `'full'` |
 | [`settle`](#settle) | `number \| false` | `150` |
 | [`transition`](#transition) | `number` | `500` |
@@ -98,7 +99,8 @@ Every optional value also accepts `undefined`, so values read straight from
 | `INVALID_CONFIG` | An empty `device` list, a blank `device` name, or a blank or non-string list entry. |
 | `INVALID_CONFIG` | A `device` value that is neither a string, a list, nor a valid provider: a provider without a non-empty `name`, without `acquire()` or `release()`, or with a `record` that is not a function. |
 | `INVALID_CONFIG` | `platform` is missing or not `'ios'` or `'android'`; the match is case-sensitive. |
-| `INVALID_CONFIG` | A provided `snapshot` value is not `'full'` or `'interactive'`, or a provided `videoTouches` value is not a boolean. |
+| `INVALID_CONFIG` | A provided `snapshot` value is not `'full'` or `'interactive'`, or a provided `videoTouches` or `externallyManaged` value is not a boolean. |
+| `INVALID_CONFIG` | `externallyManaged` is `true` with no `session` or a blank one, or with a `device` list. |
 | `INVALID_CONFIG` | An option `mobile()` does not take, such as `mobile({ app })` and the other old app options. The message names the nearest known option for a likely typo, or lists every option. |
 | `INVALID_CONFIG` | `settle` or `transition` is not a non-negative integer of milliseconds (`settle` may also be `false`). |
 
@@ -174,10 +176,59 @@ mobile({ platform: 'ios', session: 'checkout' }); // default: e2e
   context beside it runs under the worker's session with `-ctx-<id>`
   added, owned by the worker's own pid.
 - Every run and every nested `launch()` host has a run id of its own, so
-  they never share a session even when `session` is set. If a process is
+  they never share a session even when `session` is set, unless
+  [`externallyManaged`](#externallymanaged) attaches to it. If a process is
   killed and leaves an open session behind, the next run on the same
   machine closes sessions of exactly that shape whose owner pid is gone. A
   session another machine named on a shared daemon is left alone.
+
+#### `externallyManaged`
+
+```ts
+readonly externallyManaged?: boolean | undefined;
+```
+
+```ts
+mobile({ platform: 'ios', session: 'checkout-sim', externallyManaged: true }); // default: false
+```
+
+Available from `@e2e-dev/mobile` 0.14.0.
+
+With `true`, the engine attaches to the agent-device session that
+[`session`](#session) names, exactly as written, instead of opening
+sessions of its own. Something outside the run opened that session and
+owns it.
+
+- `prepare` and each worker's start look the session up in agent-device's
+  session list by its address and bind the device it is on. They never
+  boot the device, start the iOS automation runner, or open the app: the
+  first `app.open()` does. A `device` name or id, or the one `E2E_DEVICE`
+  names, is checked against the session's device.
+- The client only connects to the daemon that holds the session. It never
+  starts, replaces, or stops one.
+- The engine never closes the session, at the end of a worker or the run or
+  after a failure. A recording the engine started and a handle left running
+  is stopped instead of being reset with the session; when that stop fails,
+  the next handle's open fails. A recording it did not start, such as the
+  owner's, is never stopped: while the owner records, an attempt that
+  records video fails to start its own.
+- With a [`DeviceProvider`](#device-option), one device is leased and the
+  session is driven through that lease's daemon. The session must already
+  be open there, and the provider's `release` must leave it open. The
+  providers built on `@e2e-dev/mobile/lease` start a fresh daemon per lease,
+  so they cannot attach.
+- The target runs one worker, whatever `workers` says.
+- The session decides the device: a provider's lease names the daemon,
+  and the device it reports is not checked against the session's.
+- The engine cannot tell the owner's session apart from one the owner
+  closed and reopened under the same name during the run. If the owner
+  closes it, the next app open makes a new session under that name, and
+  the engine leaves it open.
+
+| Throws | When |
+| --- | --- |
+| `ENGINE_FAILURE` | No session at that address is open on the daemon (the message lists the open ones), the session's device is on another platform, or it is not the configured device. Nothing is booted or closed. |
+| `UNSUPPORTED_CAPABILITY` | A second context ([`context.create()`](/reference/context#create)), [`context.closeApp()`](#closeapp), or a second target or `launch()` in the same process attaching to the session while another holds it. |
 
 #### `snapshot`
 
@@ -889,6 +940,8 @@ await context.openApp('com.example.app'); // launches fresh, on its first screen
 ```
 
 - It terminates the session's app and ends the session.
+- On an [`externallyManaged`](#externallymanaged) session it throws
+  `UNSUPPORTED_CAPABILITY`: that session is not the engine's to end.
 - Until the next `openApp`, the screen is unobservable: a screen query and
   [`foregroundApp`](#foregroundapp) fail with `APP_NOT_OPEN`.
 

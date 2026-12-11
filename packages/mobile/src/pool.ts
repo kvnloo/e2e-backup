@@ -16,11 +16,18 @@
  * `MobileWorkerData`. What `prepare` returns closes the sessions it warmed
  * and releases what the source acquired. A worker that opens a second handle
  * takes another free device with `acquire`.
+ *
+ * With `externallyManaged`, the target's one slot drives the session the
+ * `session` option names, which something outside the run opened: `prepare`
+ * checks it is open and binds the device it lists, but never boots that
+ * device, starts its runner, or closes the session; a provider's lease is
+ * still taken and released.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { hostname } from 'node:os';
-import type { DeviceBootOptions } from 'agent-device';
+import { homedir, hostname } from 'node:os';
+import path from 'node:path';
+import type { AgentDeviceSession, DeviceBootOptions } from 'agent-device';
 import { ConfigurationError, EngineError, obj, type EnginePrepareResult } from '@e2e-dev/core/engine';
 import {
   deviceKey,
@@ -138,6 +145,152 @@ function namedDevice(device: unknown): string {
     throw new ConfigurationError('INVALID_CONFIG', 'mobile: `device` names a simulator, emulator, or phone by name, UDID, or serial, and must not be blank; omit it to use every booted one');
   }
   return device;
+}
+
+/**
+ * The session `mobile()`'s `externallyManaged` attaches to: `session`,
+ * exactly as given. `undefined` when the engine opens sessions of its own.
+ * `INVALID_CONFIG` for a value that is not a boolean, an attach with no
+ * session named, or a device list: one session drives one device.
+ */
+function attachedSession(options: Pick<MobileOptions, 'externallyManaged' | 'session' | 'device'>): string | undefined {
+  const { externallyManaged, session, device } = options;
+  if (externallyManaged !== undefined && typeof externallyManaged !== 'boolean') {
+    throw new ConfigurationError('INVALID_CONFIG', `mobile: \`externallyManaged\` must be true or false, got ${JSON.stringify(externallyManaged)}`);
+  }
+  if (externallyManaged !== true) return undefined;
+  if (typeof session !== 'string' || session.trim() === '') {
+    throw new ConfigurationError('INVALID_CONFIG', 'mobile: `externallyManaged` attaches to the agent-device session `session` names, and `session` is missing or blank; name the open session');
+  }
+  if (isDeviceList(device)) {
+    throw new ConfigurationError('INVALID_CONFIG', 'mobile: an externally managed session drives one device, so `device` names that device or a provider, not a list');
+  }
+  return session;
+}
+
+/** The device agent-device lists a session on. */
+interface SessionDevice {
+  readonly id: string;
+  readonly name: string;
+}
+
+/**
+ * The device the externally managed `session` drives, from agent-device's
+ * session list (`client.sessions.list()`) on the binding's daemon, by the
+ * exact address a client names it by. `ENGINE_FAILURE` when no such session
+ * is open, or when it drives a device of another platform, or another
+ * device than the one configured: the engine never opens a session in its
+ * place. A device a provider's lease reports is not compared: it may name
+ * the device another way than agent-device does.
+ */
+export function attachedDevice(listed: unknown, session: string, platform: MobilePlatform, binding: Pick<SlotBinding, 'device' | 'deviceId' | 'leaseId'>): SessionDevice {
+  const sessions = (Array.isArray(listed) ? listed : []).filter((entry): entry is Partial<AgentDeviceSession> => typeof entry === 'object' && entry !== null);
+  const addressOf = (entry: Partial<AgentDeviceSession>): unknown => entry.address ?? entry.name;
+  const found = sessions.find((entry) => addressOf(entry) === session);
+  if (found === undefined) {
+    const open = sessions.map(addressOf).filter((address): address is string => typeof address === 'string');
+    const listing = open.length === 0 ? 'none is open' : `open: ${open.map((address) => JSON.stringify(address)).join(', ')}`;
+    throw new EngineError('ENGINE_FAILURE', `no agent-device session "${session}" is open to attach to (${listing}); open it before the run, or drop \`externallyManaged\` so the engine opens its own`, { retryable: false });
+  }
+  const { platform: on, id, name } = found.device ?? {};
+  if (on !== platform) {
+    throw new EngineError('ENGINE_FAILURE', `agent-device session "${session}" is on ${typeof on === 'string' ? on : 'no known platform'}, not ${platform}`, { retryable: false });
+  }
+  if (typeof id !== 'string' || id === '') {
+    throw new EngineError('ENGINE_FAILURE', `agent-device session "${session}" lists no device id to attach to`, { retryable: false });
+  }
+  const shown = typeof name === 'string' && name !== '' ? name : id;
+  const configured = binding.leaseId === undefined ? deviceKey(binding) : undefined;
+  if (configured !== undefined && ![id, shown].some((known) => sameDeviceName(configured, known))) {
+    throw new EngineError('ENGINE_FAILURE', `agent-device session "${session}" drives ${shown} (${id}), not the configured device ${deviceKey(binding)}`, { retryable: false });
+  }
+  return { id, name: shown };
+}
+
+/**
+ * Which daemon a binding's client reaches, as `mobile()`'s client factory
+ * routes it: a provider's local daemon by its state directory, else the
+ * lease's or the environment's daemon URL without a trailing slash, else the
+ * local daemon of the environment's state directory.
+ */
+function daemonIdentity(binding: Pick<SlotBinding, 'daemon' | 'client'>): string {
+  // agent-device takes a blank state directory as its default one, as the factory still routes the client locally.
+  const stateDir = binding.client?.stateDir;
+  if (typeof stateDir === 'string' && binding.daemon === undefined) return `state:${stateDirectory(stateDir.trim() === '' ? defaultStateDirectory() : stateDir)}`;
+  const url = binding.daemon?.baseUrl ?? process.env['AGENT_DEVICE_DAEMON_BASE_URL']?.trim();
+  if (url !== undefined && url !== '') {
+    try {
+      const parsed = new URL(url);
+      return `url:${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`;
+    } catch {
+      return `url:${url}`;
+    }
+  }
+  const ambient = process.env['AGENT_DEVICE_STATE_DIR']?.trim();
+  return `state:${stateDirectory(ambient === undefined || ambient === '' ? defaultStateDirectory() : ambient)}`;
+}
+
+/** agent-device's own default state directory: `.agent-device` under the home directory. */
+function defaultStateDirectory(): string {
+  return path.join(process.env['HOME'] || homedir(), '.agent-device');
+}
+
+/** A state directory as one path, `~` expanded and no trailing separator, so two spellings of one directory name one daemon. */
+function stateDirectory(dir: string): string {
+  const trimmed = dir.trim();
+  const expanded = trimmed === '~' || trimmed.startsWith('~/') ? path.join(process.env['HOME'] || homedir(), trimmed.slice(1)) : trimmed;
+  return path.resolve(expanded);
+}
+
+/** Whether two device names or ids are one, as agent-device matches them: case aside, `_` read as a space, runs of spaces as one. */
+function sameDeviceName(a: string, b: string): boolean {
+  const fold = (name: string): string => name.toLowerCase().replaceAll('_', ' ').replaceAll(/\s+/g, ' ').trim();
+  return fold(a) === fold(b);
+}
+
+/** The externally managed sessions this process drives, by daemon and session, and the run's target that holds each. */
+const attachments = new Map<string, { readonly holder: string; holds: number }>();
+
+/**
+ * Claims the externally managed `session` on `binding`'s daemon for one
+ * run's target (`holder`), so two targets, or a nested `launch()`, never
+ * drive it at once from this process; returns the release, which is safe to
+ * call twice. `UNSUPPORTED_CAPABILITY` while another holder has it.
+ */
+export function claimAttachment(session: string, binding: Pick<SlotBinding, 'daemon' | 'client'>, holder: string): () => void {
+  const key = `${daemonIdentity(binding)}\n${session}`;
+  const held = attachments.get(key);
+  if (held !== undefined && held.holder !== holder) {
+    throw new EngineError('UNSUPPORTED_CAPABILITY', `agent-device session "${session}" is externally managed and already driven by another target or launch in this process; it takes one at a time`, { retryable: false });
+  }
+  const claim = held ?? { holder, holds: 0 };
+  claim.holds++;
+  attachments.set(key, claim);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    claim.holds--;
+    if (claim.holds === 0 && attachments.get(key) === claim) attachments.delete(key);
+  };
+}
+
+/**
+ * The one device an externally managed session drives: the device `device`
+ * names, checked against the session when it is attached, else whichever
+ * the session is on.
+ */
+class AttachedSession implements DeviceSource {
+  readonly size = 1;
+  readonly binding: SlotBinding;
+
+  constructor(device: string | undefined) {
+    this.binding = device === undefined ? {} : { device };
+  }
+
+  async bind(): Promise<readonly SlotBinding[]> {
+    return [this.binding];
+  }
 }
 
 /** Whether a source is a local pool, which has other devices to move a slot to. */
@@ -275,6 +428,8 @@ class PreparedRun implements PreparedRunLedger {
   readonly warmed = new Map<string, AgentDeviceClient>();
   /** What the source registered to give back, in order. */
   private readonly finishes: ((info: PoolFinishInfo) => Promise<void>)[] = [];
+  /** What the run holds until the rest is given back: an externally managed session's claim. */
+  private readonly held: (() => void)[] = [];
   /** The closes of abandoned slots still running, which the dispose waits for too. */
   private readonly abandoning = new Set<Promise<void>>();
 
@@ -282,6 +437,11 @@ class PreparedRun implements PreparedRunLedger {
 
   onFinish(release: (info: PoolFinishInfo) => Promise<void>): void {
     this.finishes.push(release);
+  }
+
+  /** Runs `release` once everything else the dispose gives back is given back, a provider's lease included. */
+  holdUntilDisposed(release: () => void): void {
+    this.held.push(release);
   }
 
   /** Gives up a slot's device: closes the session `warm` opened on it, so its device is free for another session. */
@@ -327,7 +487,11 @@ class PreparedRun implements PreparedRunLedger {
     this.warmed.clear();
     const closed = Promise.all([...sessions.map(([, client]) => this.closeWarmed(client)), ...this.abandoning]);
     const finishes = this.finishes.splice(0);
-    await Promise.all([untilAborted(closed, signal), ...finishes.map((finish) => finish({ ...this.info, signal, timeoutMs }))]);
+    try {
+      await Promise.all([untilAborted(closed, signal), ...finishes.map((finish) => finish({ ...this.info, signal, timeoutMs }))]);
+    } finally {
+      for (const release of this.held.splice(0)) release();
+    }
   }
 }
 
@@ -348,6 +512,8 @@ export function untilAborted(promise: Promise<unknown>, signal: AbortSignal): Pr
 }
 
 export class DevicePool {
+  /** The session `externallyManaged` attaches to, which the engine never boots, prepares, or closes; `undefined` when it opens its own. */
+  readonly attached: string | undefined;
   private readonly source: DeviceSource;
   /** The platform's device inventory, shared by the configured and the discovered pool. */
   private readonly inventory: DeviceInventory;
@@ -360,12 +526,16 @@ export class DevicePool {
       const devices = await listDevices(this.createClient(this.options.session ?? 'e2e-inventory'), options.platform, signal);
       return this.reclaimDeadSessions(devices);
     };
+    this.attached = attachedSession(options);
     this.source = this.sourceFor(options.device);
   }
 
   /** The source the `device` option names: a configured pool, the booted devices, or a provider's leases. */
   private sourceFor(device: MobileOptions['device']): DeviceSource {
     const { platform } = this.options;
+    if (this.attached !== undefined && (device === undefined || typeof device === 'string')) {
+      return new AttachedSession(device === undefined ? undefined : namedDevice(device));
+    }
     if (device === undefined) return new BootedDevices(platform, this.inventory, (runId, slot, targetName) => this.sessionFor(runId, slot, targetName));
     if (typeof device === 'string') return new ConfiguredDevices([namedDevice(device)], platform, this.inventory);
     if (isDeviceList(device)) {
@@ -389,6 +559,9 @@ export class DevicePool {
   private runSource(): DeviceSource {
     const named = process.env[DEVICE_VARIABLE];
     if (named === undefined || named.trim() === '' || this.source instanceof LeasedDevices) return this.source;
+    // An attached session's device is the session's: the one named is checked against it.
+    if (this.source instanceof AttachedSession) return new AttachedSession(named);
+
     return new ConfiguredDevices([named], this.options.platform, this.inventory);
   }
 
@@ -409,9 +582,14 @@ export class DevicePool {
    * has a run id of its own (even with the `session` option set), two mobile
    * targets of one run differ by the hash of their names, and the owner
    * machine and pid let a later run on that machine close sessions a killed
-   * process left behind.
+   * process left behind. An externally managed session is `session` as
+   * given, for its one slot.
    */
   sessionFor(runId: string, slot: number, targetName: string): string {
+    if (this.attached !== undefined) {
+      if (slot !== 0) throw new EngineError('INVALID_STATE', `an externally managed session drives one worker, not slot ${slot}`, { retryable: false });
+      return this.attached;
+    }
     return `${this.prefix}-${OWNER}${ownedTail(runId, slot, targetName)}`;
   }
 
@@ -422,6 +600,9 @@ export class DevicePool {
    * leaves a session the next run reclaims.
    */
   contextSessionFor(session: string): string {
+    if (this.attached !== undefined) {
+      throw new EngineError('UNSUPPORTED_CAPABILITY', `another context needs another ${this.options.platform} device, and an externally managed session drives one`, { retryable: false });
+    }
     const owned = ownedSession(session, this.prefix);
     const context = `-ctx-${randomUUID().slice(0, 8)}`;
     return owned === undefined ? `${session}${context}` : `${this.prefix}-${OWNER}${owned.tail}${context}`;
@@ -471,8 +652,10 @@ export class DevicePool {
    */
   async prepare(info: PoolPrepareInfo): Promise<EnginePrepareResult<MobileWorkerData>> {
     const source = this.runSource();
-    const slots = Math.min(info.slots, source.size ?? info.slots);
+    // An attached session is one device's, whatever the source: a provider leases one device for it.
+    const slots = Math.min(info.slots, source.size ?? info.slots, this.attached === undefined ? info.slots : 1);
     if (slots <= 0) return {};
+    if (this.attached !== undefined && info.slots > 1) info.log(`session ${this.attached} is externally managed, so the target runs 1 worker of ${info.slots}`);
     const run = new PreparedRun(info);
     try {
       const workers = await this.placeAll(run, source, { ...info, slots });
@@ -540,11 +723,19 @@ export class DevicePool {
    */
   private async place(run: PreparedRun, slot: number, bindings: SlotBinding[], info: PoolPrepareInfo, local: boolean): Promise<MobileWorkerData> {
     let binding = bindings[slot]!;
+    const session = this.sessionFor(info.runId, slot, info.targetName);
+    if (this.attached !== undefined) {
+      // Neither warmed nor closed: the session's owner booted its device, and the first attempt opens the app.
+      run.holdUntilDisposed(claimAttachment(session, binding, `${info.runId}\n${info.targetName}`));
+      binding = await this.attach(binding, session, info.signal);
+      bindings[slot] = binding;
+      info.log(`attached to session ${session} on ${deviceLabel(binding) ?? 'its device'}`);
+      return { binding: obj({ ...binding, session }), session, runId: info.runId, targetName: info.targetName };
+    }
     if (isLocal(binding) && binding.deviceId === undefined) {
       binding = await this.identify(binding, info.signal, info.log);
       bindings[slot] = binding;
     }
-    const session = this.sessionFor(info.runId, slot, info.targetName);
     const worker: MobileWorkerData = { binding: obj({ ...binding, session }), session, runId: info.runId, targetName: info.targetName };
     try {
       await this.warm(run, slot, bindings.length, binding, session, info, local);
@@ -554,6 +745,17 @@ export class DevicePool {
       throw cause;
     }
     return worker;
+  }
+
+  /**
+   * `binding` bound to the device the externally managed `session` drives,
+   * by its id; see `attachedDevice`. A provider's lease keeps the device it
+   * reported, which its `record` is handed back.
+   */
+  private async attach(binding: SlotBinding, session: string, signal: AbortSignal): Promise<SlotBinding> {
+    const listed = await runCommand('session list', () => this.createClient(session, binding).sessions.list(), signal, `session ${session}`);
+    const device = attachedDevice(listed, session, this.options.platform, binding);
+    return binding.leaseId === undefined ? { ...binding, deviceId: device.id } : binding;
   }
 
   /**
@@ -612,6 +814,8 @@ export class DevicePool {
    */
   async acquire(session: string, skip: ReadonlySet<string>, signal: AbortSignal, log: (line: string) => void, { primary = false, reserve }: AcquireOptions = {}): Promise<SlotBinding | undefined> {
     const source = primary ? this.runSource() : this.source;
+    // An attached session is the worker's own device; its start checks that the session is open.
+    if (source instanceof AttachedSession) return primary ? obj({ ...source.binding, session }) : undefined;
     if (!isLocalSource(source)) return undefined;
     const held = await this.heldDevices(signal, new Set([session]));
     const reserved = (device: string | undefined): boolean => device === undefined || reserve === undefined || reserve(device);
