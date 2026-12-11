@@ -298,13 +298,17 @@ next as each character lands, such as a verification code: under
   - `UNSUPPORTED_CAPABILITY` on a device leased from Revyl, which types only
     at a screen point.
 - The field is read again after the clear, with the checks a fill makes
-  before it types. A field named by the value it held (Android names a field
-  by its text) loses that name to the clear, so it is found only by role and
-  test id where it was, never as another field that still shows the same
-  text; any other field is found by name and text, else there. Once the clear has landed, a field that is gone,
-  moved, or changed, or a step that runs out of time, fails with
-  `ACTION_MAY_HAVE_COMMITTED`, which the runner never repeats; a cancelled
-  step can leave the field empty or half typed.
+  before it types, and must still take text. A labeled field is found by
+  name and text, even if the keyboard moved it. A field named by the value it
+  held (Android names a field by its text) loses that name to the clear, so
+  it is found by role and test id only: the one node with its test id, else
+  the node exactly where it was, never another field that still shows the
+  same text.
+- Once the clear has landed, the fill fails with `ACTION_MAY_HAVE_COMMITTED`,
+  which the runner never repeats, when the field is not found again or no
+  longer takes the fill, when the press that focuses it is refused, or when
+  the step runs out of time. A cancelled step can leave the field empty or
+  half typed.
 - The agent's [`settle`](#settle) wait follows the clear, not the typing:
   agent-device's `type` has no settle, as with `context.keyboard.type`.
 - On a hosted device the provider's backend types the text, and may not
