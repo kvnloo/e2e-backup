@@ -1,5 +1,165 @@
 # @e2e-dev/mobile
 
+## 0.14.0
+
+### Minor Changes
+
+- [#2830](https://github.com/e2e-inc/e2e/pull/2830) [`ec08886`](https://github.com/e2e-inc/e2e/commit/ec0888675d127e7abbfef102444e07d4d705a410) Thanks [@okwasniewski](https://github.com/okwasniewski)! - **Breaking:** Move engine members flat onto `context`, move `locator()`/`frameLocator()` onto `screen`, move `basicAuth` to `app.basicAuth`, and ship engine contract 2.
+  
+  Engine methods now live directly on `context` (`context.cookies()`, `context.setLocale()`, `context.waitForDownload()`), with `context.platform` narrowing types across multi-engine configs and `context.metadata` exposing runtime details. `browser`, `device`, `electron`, and `desktop` remain as deprecated aliases.
+  
+  #### Migration for tests and configs
+  
+  ```ts
+  // Before
+  test('exports a report', async ({ app, screen, browser }) => {
+    await app.open('/reports');
+    await browser.locator('#export').tap();
+    await browser.waitForDownload(() => screen.getByRole('button', 'Confirm').tap());
+  });
+  
+  // After
+  test('exports a report', async ({ app, screen, context }) => {
+    await app.open('/reports');
+    await screen.locator('#export').tap();
+    await context.waitForDownload(() => screen.getByRole('button', 'Confirm').tap());
+  });
+  ```
+  
+  ```ts
+  // Before: @e2e-dev/core launch()
+  await launch(web(), { onNotice: (message) => console.log(message) });
+  
+  // After
+  await launch(web(), {
+    onEvent: (event) => {
+      if (event.type === 'notice') console.log(event.message);
+    },
+  });
+  ```
+  
+  - **`app.basicAuth`**: move `web({ basicAuth })` to `app: { url, basicAuth: { username, password } }` (type `EngineBasicAuth` replaces `WebBasicAuth`; plain passwords must be 6+ chars and are auto-redacted).
+  - **Test-scoped fixtures**: `app`, `screen`, and `context` are test-scoped on every engine (move mobile `beforeAll`/`afterAll`/worker setup to `beforeEach` or test fixtures keyed on `context.metadata.deviceId`).
+  - **Downloads and sessions**: `waitForDownload()` returns an absolute `path` (unredacted test copy, cleaned on context close); `SessionState` moves to `session-state-2` (re-export old `session-state-1` files); recordings miss once and must be re-recorded under `--strict-cache`.
+  - **Report steps and errors**: step names move to `context.*` (`context.goto`, `context.setLocale`, etc.); `UNSUPPORTED_ARTIFACT` is removed in favor of `UNSUPPORTED_CAPABILITY`.
+  - **Additional capabilities**: `context.create()` now works on mobile pools, `desktop({ attach: true })` works in test runs, `e2e run --device` sets `E2E_DEVICE`, `mobile()` exposes the agent `navigate` tool, `launch()` hosts and MCP sessions can share an engine instance, and `MobileMetadata`/`DesktopMetadata` drop redundant `platform` and type args.
+  
+  #### Migration for engine authors (engine contract 2)
+  
+  Clean break from contract 1; see [Writing an engine](https://e2e.com/docs/writing-an-engine) and [Engine reference](https://e2e.com/docs/reference/engine):
+  
+  - **Lifecycle**: `defineEngine` holds only `name`, `version`, `platform`, `validate(app, { fileApp })`, `doctor`, `prepare` (returning JSON `workers`), and optional `start` -> `EngineWorker` -> `worker.open()` -> `EngineSessionHandle`, each disposed with `dispose({ signal, timeoutMs?, reuseSignal? })`. Removes `spiVersion`, `capabilities`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `finish`, and the out-of-process engine protocol (`connectEngine`, `serveEngine`, transports, `engine-manifest-v1`).
+  - **Handle operations and extensions**: operations live on `EngineSessionHandle` with `EngineCall` last (`keyboard.*`, `screens.*`, `storage.*`, `artifacts.*`); `extend(step, screen)` replaces `fixtures`/`members`; `navigate({ url })` passes raw URLs (use `resolveNavigationUrl` with `EngineApp.base`); binary payloads (`screenshot`, `VideoSegment`, `storage`, `download`) use `Blob`; progress/unawaited errors use `onEvent`.
+
+- [#2646](https://github.com/e2e-inc/e2e/pull/2646) [`6c8aadf`](https://github.com/e2e-inc/e2e/commit/6c8aadf1394240c4b4c3beab136537fdc275293f) Thanks [@okwasniewski](https://github.com/okwasniewski)! - **Breaking:** Change `videoTouches` default on `mobile()` from `true` to `false`.
+  
+  #### Migration
+  
+  ```diff
+    mobile({
+      platform: 'ios',
+  +   videoTouches: true,
+    })
+  ```
+
+- [#2658](https://github.com/e2e-inc/e2e/pull/2658) [`0b9a038`](https://github.com/e2e-inc/e2e/commit/0b9a0380f945c52bfdf5654f00c27ab8b8ee76b2) Thanks [@okwasniewski](https://github.com/okwasniewski)! - **Breaking:** Remove the `swipe` tool from `mobileTools()` in favor of the built-in replayable `swipe_at` action.
+  
+  Agent swipes now replay without model calls (reporting `swipeAt` in `onAction` and emitting `screen.swipe({ from, to })` in `e2e mcp`).
+  
+  #### Migration
+  
+  Re-record any cached step containing a `tool swipe` gap in `read-write` mode. `@e2e-dev/mobile` now requires `@e2e-dev/core` and `e2e` 0.27.0+.
+
+### Patch Changes
+
+- [#2874](https://github.com/e2e-inc/e2e/pull/2874) [`6d99053`](https://github.com/e2e-inc/e2e/commit/6d99053db924334206efd76ff72d10f479944faf) Thanks [@kdy1](https://github.com/kdy1)! - Bump `agent-device`, `@agent-device/revyl`, and `@agent-device/testmu` to 0.21.48.
+  
+  iOS simulator taps and field clears now use native touchscreen/keyboard events; `@e2e-dev/e2b`, `@e2e-dev/limrun`, `@e2e-dev/revyl`, and `@e2e-dev/testmu` now require `@e2e-dev/mobile` 0.14.0+.
+
+- [#2653](https://github.com/e2e-inc/e2e/pull/2653) [`6feccdf`](https://github.com/e2e-inc/e2e/commit/6feccdf50f3dc38da7960f0df93a843a7ebc6565) Thanks [@kdy1](https://github.com/kdy1)! - Speed up screenshot comparison (2.3-4.8x) and shrink native bindings (14-28 MB to 0.8-1.6 MB) by switching to `@swc/anyfiles-image`.
+
+- [#2653](https://github.com/e2e-inc/e2e/pull/2653) [`6feccdf`](https://github.com/e2e-inc/e2e/commit/6feccdf50f3dc38da7960f0df93a843a7ebc6565) Thanks [@kdy1](https://github.com/kdy1)! - Speed up screenshot resize (~30%) and stop full-page screenshot encoding from blocking the worker event loop (~3 ms vs ~240 ms).
+
+- [#2334](https://github.com/e2e-inc/e2e/pull/2334) [`f0a93a4`](https://github.com/e2e-inc/e2e/commit/f0a93a4fa23aaaae430c24c5728f1e179395bdb7) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - Add `{ within }` to `screen.locator(selector, { within })` to scope CSS or XPath queries inside another locator.
+  
+  ```ts
+  const price = screen.locator('td.price', { within: row });
+  ```
+  
+  For engine authors: custom locator expressions accept optional `scope` and `customLocator(screen, expression, { within })` scopes engine locators; `@e2e-dev/web` now requires `@e2e-dev/core` and `e2e` 0.27.0+. See [locator](https://e2e.com/docs/reference/web#locator).
+
+- [#2689](https://github.com/e2e-inc/e2e/pull/2689) [`9f760ec`](https://github.com/e2e-inc/e2e/commit/9f760ece90a135543056889a4f86aa10f5d55a93) Thanks [@okwasniewski](https://github.com/okwasniewski)! - **Breaking:** Pin `screen` and `app` to the first screen (first tab or window) instead of following the active tab or window, and introduce the `context` fixture for multi-screen and multi-user tests.
+  
+  A test that opens a popup or second window and reads it through `screen`, `app.screenshot()`, or `expect(screen).toHaveScreenshot()` still compiles, but now reads the first screen (same for `session.screen` in `launch()`). Locators on `screen` that find nothing while another screen is active hint toward `context.waitForScreen()` and `context.screens()`.
+  
+  #### Migration
+  
+  ```ts
+  // Before: screen followed the popup
+  test('pays in the popup', async ({ app, screen, browser }) => {
+    await app.open('/cart');
+    await browser.waitForPopup(() => screen.getByRole('button', 'Pay').tap());
+    await screen.getByRole('button', 'Confirm').tap();
+  });
+  
+  // After: each popup or window is its own screen
+  test('pays in the popup', async ({ app, screen, context }) => {
+    await app.open('/cart');
+    const popup = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+    await popup.getByRole('button', 'Confirm').tap();
+  });
+  ```
+  
+  - `context.waitForScreen()` does not activate the new screen; call `popup.activate()` before `agent.act()` or engine fixtures that target the active screen.
+  - Tests that open a window in `beforeEach` or read a separate desktop dialog window must grab it with `context.screens({ title })`.
+  - `context` is now a built-in fixture name; rename any `test.extend()` or engine fixture named `context`.
+  
+  #### Multi-screen, keyboard, and multi-user APIs
+  
+  - **`context` and screens**: `context.screens({ title, url })`, `context.waitForScreen(() => trigger)`, `context.waitForScreen({ title, url })`, and `context.newScreen()` (web/bidi). Each screen exposes `title()`, `isClosed()`, `isActive()`, `activate()`, `close()`, plus `url()`, `goto()`, `locator()`, `evaluate()` on web/bidi, and `url()`, `locator()`, `evaluate()`, `reload()` on Electron.
+  - **`screen.keyboard`**: `type()` and `press()` target focus on that screen (bringing the window forward on desktop); `screen.keyboard.dismiss()` hides the on-screen keyboard on mobile.
+  - **`context.create({ name, session })`**: creates a second isolated user on web, bidi, Electron, and mobile (with its own `app`, `screen`, `agent`, report steps, video, and recordings). Pair with the new `sessions` test option to run session setup tests first; test filter candidates now expose `setupFiles`.
+  - **Web and BiDi**: `browser.waitForResponse()`, `waitForRequest()`, and `waitForDownload()` listen across all tabs; BiDi opens a tab on navigation when none is open and fails stale background-tab node ids with retryable `NODE_STALE`.
+  
+  #### Deprecations (removed no earlier than June 7, 2027)
+  
+  Deprecated in favor of `context` screens: `browser.tabs()`, `browser.waitForPopup()`, `browser.newTab()`, `BrowserTab`, `electron.windows()`, `electron.activeWindow()`, `electron.waitForWindow()`, `electron.window()`, `ElectronWindow`, `desktop.windows()`, `desktop.waitForWindow()`, `desktop.window()`, `DesktopWindow`, and `WindowMatcher`.
+  
+  #### For engine authors
+  
+  Declare `screens: { list, focus, close, open? }` and read `EngineCall.screenId` (`FIRST_SCREEN` or an id from `list`); `extend()` adds members to `context` and each `screen`, and `context.create()` opens another handle on the same worker. `@e2e-dev/web`, `@e2e-dev/bidi`, `@e2e-dev/electron`, and `@e2e-dev/desktop` now require `@e2e-dev/core` and `e2e` 0.27.0+.
+
+- [#2429](https://github.com/e2e-inc/e2e/pull/2429) [`fc44c4a`](https://github.com/e2e-inc/e2e/commit/fc44c4a81cc033f0246cb6ce3c838ef4ec269389) Thanks [@madhusudanpatnaik](https://github.com/madhusudanpatnaik)! - Add an `e2e doctor` check verifying that an iOS `app.appPath` bundle is a simulator build matching `app.bundleId`.
+
+- [#2589](https://github.com/e2e-inc/e2e/pull/2589) [`7951a6b`](https://github.com/e2e-inc/e2e/commit/7951a6b6a0ad3eb641cc0b4d15d54f677e8e12fe) Thanks [@satya164](https://github.com/satya164)! - Align engine packages with the required `Engine.platform` contract release (each engine already declares `platform`).
+
+- [#2194](https://github.com/e2e-inc/e2e/pull/2194) [`0e302c1`](https://github.com/e2e-inc/e2e/commit/0e302c190a7ec47a0f9eacae94a8bbccbde54159) Thanks [@mikolajadamowicz](https://github.com/mikolajadamowicz)! - Allow `mobile({ device })` and `e2e run --device` to target a physical device by iOS UDID or Android `adb` serial.
+  
+  ```ts
+  mobile({ platform: 'ios', device: '00008030-001A2B3C0E12802E' })
+  ```
+
+- [#2832](https://github.com/e2e-inc/e2e/pull/2832) [`ac1e0df`](https://github.com/e2e-inc/e2e/commit/ac1e0df61f520f72c8c845d3d800a2ef4576da4e) Thanks [@kdy1](https://github.com/kdy1)! - Add `context.setLocale(locale)` (`device.setLocale`) to set language and region via BCP 47 tag on iOS simulators and Android 8.0+, restoring the previous locale after the test.
+  
+  ```ts
+  await context.setLocale('fr-FR');
+  ```
+
+- [#2915](https://github.com/e2e-inc/e2e/pull/2915) [`03bcf3e`](https://github.com/e2e-inc/e2e/commit/03bcf3e96905bae9d52a4e919adde6c7e62b1d88) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `prepare` no longer opens the pinned app on each device before the run. It boots the device and, on iOS, starts the automation runner. The first `app.open()` launches the app once, with the target's launch arguments and permissions, instead of relaunching an app the warm-up had just opened. Before the first `app.open()` on a device, reading the screen fails with `APP_NOT_OPEN` on iOS, which has no app session yet, and reads whatever is on screen on Android. Start each test with `app.open()`.
+
+- [#2296](https://github.com/e2e-inc/e2e/pull/2296) [`afb1917`](https://github.com/e2e-inc/e2e/commit/afb1917a5a3dfe9aee250578c6d2b696105b61b5) Thanks [@kdy1](https://github.com/kdy1)! - Add `context.keyboard.type(text)`, `context.keyboard.press(key)`, and `Backspace` support on iOS and Android.
+  
+  ```ts
+  await context.keyboard.type('hello');
+  await context.keyboard.press('Backspace');
+  ```
+  
+  Locator `press` also now focuses search fields, editable combo boxes, and unclassified iOS fields (Flutter/Compose) before typing.
+
+- [#2875](https://github.com/e2e-inc/e2e/pull/2875) [`ecea2e8`](https://github.com/e2e-inc/e2e/commit/ecea2e897643f91ddc525bfdcbb8a1a57ed7b4ba) Thanks [@karolkulesza](https://github.com/karolkulesza)! - Fix `locator.press` (and agent/MCP node press) sending keys to a previously focused field when called on an unfocused disabled text field (now fails with `ACTION_FAILED`).
+
+- [#2585](https://github.com/e2e-inc/e2e/pull/2585) [`aaeca6b`](https://github.com/e2e-inc/e2e/commit/aaeca6b42d3f16538215088a89ae5aff3f334332) Thanks [@madhusudanpatnaik](https://github.com/madhusudanpatnaik)! - Fix `getByRole(role, { expanded: false })` matching non-expandable controls (such as plain buttons) on Electron, desktop, and mobile targets.
+
 ## 0.13.1
 
 ### Patch Changes

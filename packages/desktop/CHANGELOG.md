@@ -1,5 +1,173 @@
 # @e2e-dev/desktop
 
+## 0.2.0
+
+### Minor Changes
+
+- [#2689](https://github.com/e2e-inc/e2e/pull/2689) [`9f760ec`](https://github.com/e2e-inc/e2e/commit/9f760ece90a135543056889a4f86aa10f5d55a93) Thanks [@okwasniewski](https://github.com/okwasniewski)! - **Breaking:** Pin `screen` and `app` to the first screen (first tab or window) instead of following the active tab or window, and introduce the `context` fixture for multi-screen and multi-user tests.
+  
+  A test that opens a popup or second window and reads it through `screen`, `app.screenshot()`, or `expect(screen).toHaveScreenshot()` still compiles, but now reads the first screen (same for `session.screen` in `launch()`). Locators on `screen` that find nothing while another screen is active hint toward `context.waitForScreen()` and `context.screens()`.
+  
+  #### Migration
+  
+  ```ts
+  // Before: screen followed the popup
+  test('pays in the popup', async ({ app, screen, browser }) => {
+    await app.open('/cart');
+    await browser.waitForPopup(() => screen.getByRole('button', 'Pay').tap());
+    await screen.getByRole('button', 'Confirm').tap();
+  });
+  
+  // After: each popup or window is its own screen
+  test('pays in the popup', async ({ app, screen, context }) => {
+    await app.open('/cart');
+    const popup = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+    await popup.getByRole('button', 'Confirm').tap();
+  });
+  ```
+  
+  - `context.waitForScreen()` does not activate the new screen; call `popup.activate()` before `agent.act()` or engine fixtures that target the active screen.
+  - Tests that open a window in `beforeEach` or read a separate desktop dialog window must grab it with `context.screens({ title })`.
+  - `context` is now a built-in fixture name; rename any `test.extend()` or engine fixture named `context`.
+  
+  #### Multi-screen, keyboard, and multi-user APIs
+  
+  - **`context` and screens**: `context.screens({ title, url })`, `context.waitForScreen(() => trigger)`, `context.waitForScreen({ title, url })`, and `context.newScreen()` (web/bidi). Each screen exposes `title()`, `isClosed()`, `isActive()`, `activate()`, `close()`, plus `url()`, `goto()`, `locator()`, `evaluate()` on web/bidi, and `url()`, `locator()`, `evaluate()`, `reload()` on Electron.
+  - **`screen.keyboard`**: `type()` and `press()` target focus on that screen (bringing the window forward on desktop); `screen.keyboard.dismiss()` hides the on-screen keyboard on mobile.
+  - **`context.create({ name, session })`**: creates a second isolated user on web, bidi, Electron, and mobile (with its own `app`, `screen`, `agent`, report steps, video, and recordings). Pair with the new `sessions` test option to run session setup tests first; test filter candidates now expose `setupFiles`.
+  - **Web and BiDi**: `browser.waitForResponse()`, `waitForRequest()`, and `waitForDownload()` listen across all tabs; BiDi opens a tab on navigation when none is open and fails stale background-tab node ids with retryable `NODE_STALE`.
+  
+  #### Deprecations (removed no earlier than June 7, 2027)
+  
+  Deprecated in favor of `context` screens: `browser.tabs()`, `browser.waitForPopup()`, `browser.newTab()`, `BrowserTab`, `electron.windows()`, `electron.activeWindow()`, `electron.waitForWindow()`, `electron.window()`, `ElectronWindow`, `desktop.windows()`, `desktop.waitForWindow()`, `desktop.window()`, `DesktopWindow`, and `WindowMatcher`.
+  
+  #### For engine authors
+  
+  Declare `screens: { list, focus, close, open? }` and read `EngineCall.screenId` (`FIRST_SCREEN` or an id from `list`); `extend()` adds members to `context` and each `screen`, and `context.create()` opens another handle on the same worker. `@e2e-dev/web`, `@e2e-dev/bidi`, `@e2e-dev/electron`, and `@e2e-dev/desktop` now require `@e2e-dev/core` and `e2e` 0.27.0+.
+
+- [#2825](https://github.com/e2e-inc/e2e/pull/2825) [`06b4559`](https://github.com/e2e-inc/e2e/commit/06b45599ce4fc11ccdfae63dbb41f5fd81fb39f9) Thanks [@kdy1](https://github.com/kdy1)! - **Breaking:** Stop reading off-screen row contents in macOS lists and tables until scrolled into view.
+  
+  #### Migration
+  
+  ```diff
+  - await screen.getByText('Row 150').tap();
+  + await screen.getByRole('list').scrollUntilVisible(screen.getByText('Row 150'));
+  + await screen.getByText('Row 150').tap();
+  ```
+  
+  See [Visibility](https://e2e.com/docs/reference/desktop#visibility).
+
+- [#2830](https://github.com/e2e-inc/e2e/pull/2830) [`ec08886`](https://github.com/e2e-inc/e2e/commit/ec0888675d127e7abbfef102444e07d4d705a410) Thanks [@okwasniewski](https://github.com/okwasniewski)! - **Breaking:** Move engine members flat onto `context`, move `locator()`/`frameLocator()` onto `screen`, move `basicAuth` to `app.basicAuth`, and ship engine contract 2.
+  
+  Engine methods now live directly on `context` (`context.cookies()`, `context.setLocale()`, `context.waitForDownload()`), with `context.platform` narrowing types across multi-engine configs and `context.metadata` exposing runtime details. `browser`, `device`, `electron`, and `desktop` remain as deprecated aliases.
+  
+  #### Migration for tests and configs
+  
+  ```ts
+  // Before
+  test('exports a report', async ({ app, screen, browser }) => {
+    await app.open('/reports');
+    await browser.locator('#export').tap();
+    await browser.waitForDownload(() => screen.getByRole('button', 'Confirm').tap());
+  });
+  
+  // After
+  test('exports a report', async ({ app, screen, context }) => {
+    await app.open('/reports');
+    await screen.locator('#export').tap();
+    await context.waitForDownload(() => screen.getByRole('button', 'Confirm').tap());
+  });
+  ```
+  
+  ```ts
+  // Before: @e2e-dev/core launch()
+  await launch(web(), { onNotice: (message) => console.log(message) });
+  
+  // After
+  await launch(web(), {
+    onEvent: (event) => {
+      if (event.type === 'notice') console.log(event.message);
+    },
+  });
+  ```
+  
+  - **`app.basicAuth`**: move `web({ basicAuth })` to `app: { url, basicAuth: { username, password } }` (type `EngineBasicAuth` replaces `WebBasicAuth`; plain passwords must be 6+ chars and are auto-redacted).
+  - **Test-scoped fixtures**: `app`, `screen`, and `context` are test-scoped on every engine (move mobile `beforeAll`/`afterAll`/worker setup to `beforeEach` or test fixtures keyed on `context.metadata.deviceId`).
+  - **Downloads and sessions**: `waitForDownload()` returns an absolute `path` (unredacted test copy, cleaned on context close); `SessionState` moves to `session-state-2` (re-export old `session-state-1` files); recordings miss once and must be re-recorded under `--strict-cache`.
+  - **Report steps and errors**: step names move to `context.*` (`context.goto`, `context.setLocale`, etc.); `UNSUPPORTED_ARTIFACT` is removed in favor of `UNSUPPORTED_CAPABILITY`.
+  - **Additional capabilities**: `context.create()` now works on mobile pools, `desktop({ attach: true })` works in test runs, `e2e run --device` sets `E2E_DEVICE`, `mobile()` exposes the agent `navigate` tool, `launch()` hosts and MCP sessions can share an engine instance, and `MobileMetadata`/`DesktopMetadata` drop redundant `platform` and type args.
+  
+  #### Migration for engine authors (engine contract 2)
+  
+  Clean break from contract 1; see [Writing an engine](https://e2e.com/docs/writing-an-engine) and [Engine reference](https://e2e.com/docs/reference/engine):
+  
+  - **Lifecycle**: `defineEngine` holds only `name`, `version`, `platform`, `validate(app, { fileApp })`, `doctor`, `prepare` (returning JSON `workers`), and optional `start` -> `EngineWorker` -> `worker.open()` -> `EngineSessionHandle`, each disposed with `dispose({ signal, timeoutMs?, reuseSignal? })`. Removes `spiVersion`, `capabilities`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `finish`, and the out-of-process engine protocol (`connectEngine`, `serveEngine`, transports, `engine-manifest-v1`).
+  - **Handle operations and extensions**: operations live on `EngineSessionHandle` with `EngineCall` last (`keyboard.*`, `screens.*`, `storage.*`, `artifacts.*`); `extend(step, screen)` replaces `fixtures`/`members`; `navigate({ url })` passes raw URLs (use `resolveNavigationUrl` with `EngineApp.base`); binary payloads (`screenshot`, `VideoSegment`, `storage`, `download`) use `Blob`; progress/unawaited errors use `onEvent`.
+
+### Patch Changes
+
+- [#2653](https://github.com/e2e-inc/e2e/pull/2653) [`6feccdf`](https://github.com/e2e-inc/e2e/commit/6feccdf50f3dc38da7960f0df93a843a7ebc6565) Thanks [@kdy1](https://github.com/kdy1)! - Speed up screenshot comparison (2.3-4.8x) and shrink native bindings (14-28 MB to 0.8-1.6 MB) by switching to `@swc/anyfiles-image`.
+
+- [#2653](https://github.com/e2e-inc/e2e/pull/2653) [`6feccdf`](https://github.com/e2e-inc/e2e/commit/6feccdf50f3dc38da7960f0df93a843a7ebc6565) Thanks [@kdy1](https://github.com/kdy1)! - Speed up screenshot resize (~30%) and stop full-page screenshot encoding from blocking the worker event loop (~3 ms vs ~240 ms).
+
+- [#2334](https://github.com/e2e-inc/e2e/pull/2334) [`f0a93a4`](https://github.com/e2e-inc/e2e/commit/f0a93a4fa23aaaae430c24c5728f1e179395bdb7) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - Add `{ within }` to `screen.locator(selector, { within })` to scope CSS or XPath queries inside another locator.
+  
+  ```ts
+  const price = screen.locator('td.price', { within: row });
+  ```
+  
+  For engine authors: custom locator expressions accept optional `scope` and `customLocator(screen, expression, { within })` scopes engine locators; `@e2e-dev/web` now requires `@e2e-dev/core` and `e2e` 0.27.0+. See [locator](https://e2e.com/docs/reference/web#locator).
+
+- [#2776](https://github.com/e2e-inc/e2e/pull/2776) [`cdc5d2c`](https://github.com/e2e-inc/e2e/commit/cdc5d2cc642f0ea416f6f7f09003ec576fbc994d) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Fix `desktop({ attach: true })` hanging `app.open()` on a locked screen instead of failing immediately with `the screen is locked`.
+
+- [#2871](https://github.com/e2e-inc/e2e/pull/2871) [`b968c5b`](https://github.com/e2e-inc/e2e/commit/b968c5b97342aa94b86a9f6c6daec65c7c92253a) Thanks [@kdy1](https://github.com/kdy1)! - Fix `desktop({ attach: true })` opening an empty screen on macOS apps running with no window open (such as Finder).
+
+- [#2729](https://github.com/e2e-inc/e2e/pull/2729) [`dd9c0fa`](https://github.com/e2e-inc/e2e/commit/dd9c0fa0b39cc612c06d1049a26c55cd97eb18fd) Thanks [@kdy1](https://github.com/kdy1)! - Add `desktop({ attach: true })` to attach to an already-running macOS app without quitting it on close.
+  
+  ```ts
+  desktop({ attach: true })
+  ```
+  
+  macOS-only; requires `e2e` and `@e2e-dev/core` 0.27.0+.
+
+- [#2796](https://github.com/e2e-inc/e2e/pull/2796) [`183d53c`](https://github.com/e2e-inc/e2e/commit/183d53cfcd6c15e2d9ef113fccf705596918ea6d) Thanks [@kdy1](https://github.com/kdy1)! - Fix macOS `press` silently succeeding when a shortcut menu item is disabled in a background app (now fails with `ACTION_FAILED`).
+
+- [#2885](https://github.com/e2e-inc/e2e/pull/2885) [`edf1491`](https://github.com/e2e-inc/e2e/commit/edf1491dff0c5b37c384eaafa5a9c73484a60cd6) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Fix desktop handle disposal ignoring the caller timeout during cleanup.
+
+- [#2870](https://github.com/e2e-inc/e2e/pull/2870) [`c467d5f`](https://github.com/e2e-inc/e2e/commit/c467d5f1a898819c7ead1959b1c1037cc9f1079f) Thanks [@kdy1](https://github.com/kdy1)! - Preserve and restore the macOS clipboard across `ControlOrMeta+c` and `ControlOrMeta+x` shortcuts in desktop sessions. See [Clipboard](https://e2e.com/docs/reference/desktop#clipboard).
+
+- [#2829](https://github.com/e2e-inc/e2e/pull/2829) [`7e844ad`](https://github.com/e2e-inc/e2e/commit/7e844ad0ad81a73d1876b04596ef4d13493dd316) Thanks [@kdy1](https://github.com/kdy1)! - Fix macOS windows with very long tables or lists (such as Activity Monitor) truncating reads and failing locators with `NODE_STALE`.
+
+- [#2871](https://github.com/e2e-inc/e2e/pull/2871) [`b968c5b`](https://github.com/e2e-inc/e2e/commit/b968c5b97342aa94b86a9f6c6daec65c7c92253a) Thanks [@kdy1](https://github.com/kdy1)! - Improve the error when launching a macOS app that always runs (such as Finder) to point to `desktop({ attach: true })` instead of raw `Launchd job spawn failed`.
+
+- [#2745](https://github.com/e2e-inc/e2e/pull/2745) [`798914f`](https://github.com/e2e-inc/e2e/commit/798914fc3da77a0629883c1be81613062a16d862) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Add support for macOS menu bar status items (exposed as `menuitem` under `menubar`) and menu-bar-only apps with no window or Dock icon.
+
+- [#2614](https://github.com/e2e-inc/e2e/pull/2614) [`3f33087`](https://github.com/e2e-inc/e2e/commit/3f3308707183b51920d8492571c24866657e5664) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Fix macOS 27 window reads including system Window-sharing overlays and reporting collapsed toolbar search buttons as `textbox` instead of `button`.
+
+- [#2625](https://github.com/e2e-inc/e2e/pull/2625) [`b6b2a67`](https://github.com/e2e-inc/e2e/commit/b6b2a67855c5efecd89b4f333211a314f012fd60) Thanks [@kdy1](https://github.com/kdy1)! - Add experimental Windows x64 support to `@e2e-dev/desktop` (with `@e2e-dev/desktop-win32-x64`).
+  
+  ```ts
+  targets: [{ name: 'win', engine: desktop(), app: { appPath: 'build/App.exe' } }]
+  ```
+  
+  `desktop()` now reports its platform as `macos` or `windows` based on the host OS. See [Desktop](https://e2e.com/docs/desktop).
+
+- [#2732](https://github.com/e2e-inc/e2e/pull/2732) [`c41f5f3`](https://github.com/e2e-inc/e2e/commit/c41f5f388d21415b9d20c5f5cc6c04babcca1367) Thanks [@kdy1](https://github.com/kdy1)! - Add macOS native menu bar access (`context.menu`) and native key events (`context.keyboard.press(key, { native: true })`) to `@e2e-dev/electron`.
+  
+  ```ts
+  const items = await context.menu.items();
+  await context.menu.click(['File', 'Save']);
+  await context.keyboard.press('Meta+s', { native: true });
+  ```
+  
+  Requires macOS Accessibility permission.
+
+- [#2589](https://github.com/e2e-inc/e2e/pull/2589) [`7951a6b`](https://github.com/e2e-inc/e2e/commit/7951a6b6a0ad3eb641cc0b4d15d54f677e8e12fe) Thanks [@satya164](https://github.com/satya164)! - Align engine packages with the required `Engine.platform` contract release (each engine already declares `platform`).
+
+- [#2585](https://github.com/e2e-inc/e2e/pull/2585) [`aaeca6b`](https://github.com/e2e-inc/e2e/commit/aaeca6b42d3f16538215088a89ae5aff3f334332) Thanks [@madhusudanpatnaik](https://github.com/madhusudanpatnaik)! - Fix `getByRole(role, { expanded: false })` matching non-expandable controls (such as plain buttons) on Electron, desktop, and mobile targets.
+
+- [#2819](https://github.com/e2e-inc/e2e/pull/2819) [`3ffe92b`](https://github.com/e2e-inc/e2e/commit/3ffe92b89fa0492392386babb9faa90c5f627e32) Thanks [@kunalgoesbyken](https://github.com/kunalgoesbyken)! - Fix Windows controls in windows disabled by a Win32, WinForms, or WPF modal dialog reading as enabled and accepting taps.
+
 ## 0.1.1
 
 ### Patch Changes

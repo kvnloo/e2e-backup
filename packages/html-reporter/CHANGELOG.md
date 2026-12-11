@@ -1,5 +1,13 @@
 # @e2e-dev/html-reporter
 
+## 0.0.5
+
+### Patch Changes
+
+- [#2824](https://github.com/e2e-inc/e2e/pull/2824) [`fcad286`](https://github.com/e2e-inc/e2e/commit/fcad2869f8a3e0637b61022e77d572d42e1d825c) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Add machine-overload warnings (CPU, memory, event loop delay, container throttling) to terminal, markdown, and HTML reports, recorded as `run.systemLoad` in `report.json`.
+
+- [#2648](https://github.com/e2e-inc/e2e/pull/2648) [`999ee98`](https://github.com/e2e-inc/e2e/commit/999ee98d205ad177869c07a53970b98205694297) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Fix the HTML report labeling steps failed by `cache.strict` as "live" instead of "not replayed".
+
 ## 0.0.4
 
 ### Patch Changes

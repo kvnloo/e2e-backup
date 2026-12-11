@@ -1,5 +1,40 @@
 # @e2e-dev/acp
 
+## 0.1.6
+
+### Patch Changes
+
+- [#2774](https://github.com/e2e-inc/e2e/pull/2774) [`3a16ad1`](https://github.com/e2e-inc/e2e/commit/3a16ad159a1913ead6228aa59665f641eb8ac7fd) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Add per-call `agent.act(..., { tools })` support to `claudeCode()`, `codex()`, `devin()`, `antigravity()`, and `acp()`.
+  
+  Requires `e2e` 0.27.0+ for per-call `tools` (0.26.0+ for configured tools).
+
+- [#2816](https://github.com/e2e-inc/e2e/pull/2816) [`b5572fe`](https://github.com/e2e-inc/e2e/commit/b5572fec7337cb7caa5218f7a4bba6c9ed1c867e) Thanks [@e2e-oss-bot](https://github.com/e2e-oss-bot)! - Bump `@agentclientprotocol/sdk` to 2.13.2 and `@modelcontextprotocol/server` to 2.5.0.
+
+- [#2717](https://github.com/e2e-inc/e2e/pull/2717) [`19e34f3`](https://github.com/e2e-inc/e2e/commit/19e34f3141d1d7f8ceba0ea46c8a2f961d8a333a) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Fix `claudeCode()` and `codex()` failing with `INVALID_CONFIG` when resolving their adapters under Yarn Plug'n'Play.
+
+- [#2659](https://github.com/e2e-inc/e2e/pull/2659) [`5719680`](https://github.com/e2e-inc/e2e/commit/571968038c43ec83f5ae6bbfff29fff544569d3e) Thanks [@satya164](https://github.com/satya164)! - Re-run read-only project tools during cached `agent.act` replay instead of skipping them, handing off to the agent (or failing with `REPLAY_MISSING` under `--strict-cache`) when outputs change.
+  
+  Also redacts numeric tool outputs matching configured secrets and replays per-call read-only tools in custom/ACP executors. Clear and re-record existing entries (`npx e2e cache clear`) to enable tool replay on them. See [Cached runs](https://e2e.com/docs/tools#cached-runs).
+
+- [#2737](https://github.com/e2e-inc/e2e/pull/2737) [`3d247e8`](https://github.com/e2e-inc/e2e/commit/3d247e843deb23803e2f43c6058809a8b769e8ef) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Add `devin()` and `antigravity()` ACP presets for running agent steps on Devin CLI and Antigravity CLI.
+  
+  ```ts
+  import { antigravity, devin } from '@e2e-dev/acp';
+  
+  agents: {
+    devin: { executor: devin({ model: 'swe' }) },
+    agy: { executor: antigravity() },
+  }
+  ```
+  
+  Also redacts `WINDSURF_API_KEY` and `GEMINI_API_KEY`.
+
+- [#2699](https://github.com/e2e-inc/e2e/pull/2699) [`eefee68`](https://github.com/e2e-inc/e2e/commit/eefee6829b964e9fe0dce7205093fafb02d0b9b8) Thanks [@michal-e2e](https://github.com/michal-e2e)! - Mask registered secrets as `<secret:name>` in tool descriptions, schema `description`/`title`/`$comment` fields, and `agent.extract` schemas before sending them to models or ACP agents.
+  
+  See [Where redaction stops](https://e2e.com/docs/reference/security#where-redaction-stops).
+
+- [#2636](https://github.com/e2e-inc/e2e/pull/2636) [`02191ce`](https://github.com/e2e-inc/e2e/commit/02191ce4dce82e0d5ad72201fb5321a1a5e9897b) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - Set `openWorldHint: true` on `e2e mcp` (`open_session`, `call`, `close_session`) and `@e2e-dev/acp` step tools.
+
 ## 0.1.5
 
 ### Patch Changes
