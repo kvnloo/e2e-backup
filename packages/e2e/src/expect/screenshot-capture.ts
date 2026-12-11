@@ -2,7 +2,7 @@
  * One `toHaveScreenshot` capture: the engine's observation pixels of the
  * viewport or the whole page at one image pixel per CSS pixel, so a
  * screenshot is the same size on every device density, cut to the subject's
- * box or the clip when there is one, the masks painted over.
+ * box or the clip when there is one, the masks and mask regions painted over.
  */
 
 import type { LocatorExpression } from '@e2e-dev/core/lib/engine/surface';
@@ -20,6 +20,8 @@ export interface CaptureRequest {
   readonly api: string;
   readonly target: ScreenshotTarget;
   readonly masks: readonly LocatorExpression[];
+  /** In the uncut image's CSS pixels: the viewport's, or the page's on a full page. */
+  readonly maskRegions: readonly ImageBox[];
   readonly maskColor: readonly [number, number, number];
 }
 
@@ -92,12 +94,13 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
     }
   }
   const scale = pixels.scale > 0 ? pixels.scale : 1;
-  if (scale === 1 && cut.keep === undefined && request.masks.length === 0) {
+  if (scale === 1 && cut.keep === undefined && request.masks.length === 0 && request.maskRegions.length === 0) {
     return { image: rawPngImage(pixels.data) };
   }
   // How far the page is scrolled on a full page: where the viewport, and every node rect, sits in the image.
   const scroll = pixels.scroll ?? { x: 0, y: 0 };
   let image: RgbaImage;
+  let whole: ImageSize = pixels;
   let corner = { x: 0, y: 0 };
   if (scale === 1 && cut.keep !== undefined) {
     const kept = clipBox(pixels, cut.keep.box);
@@ -110,6 +113,7 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
       (raw) => ({ width: Math.max(1, Math.round(raw.width / scale)), height: Math.max(1, Math.round(raw.height / scale)) }),
       pixels,
     );
+    whole = { width: image.width, height: image.height };
     if (cut.keep !== undefined) {
       const kept = clipBox(image, cut.keep.box);
       if (kept === undefined) return cut.keep.outside(image);
@@ -117,8 +121,14 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
       corner = kept;
     }
   }
-  if (request.masks.length === 0) return { image: decodedImage(image) };
-  const boxes = masked.map((rect) => ({ ...rect, x: rect.x + scroll.x - corner.x, y: rect.y + scroll.y - corner.y }));
+  if (masked.length === 0 && request.maskRegions.length === 0) return { image: decodedImage(image) };
+  // Node rects are the viewport's, so a full page moves them by the scroll.
+  const boxes: ImageBox[] = masked.map((rect) => ({ ...rect, x: rect.x + scroll.x - corner.x, y: rect.y + scroll.y - corner.y }));
+  // Regions are measured in the uncut image, as a clip is, and rounded to its whole pixels before they move with the cut, so a cut never changes which pixels a fractional region covers.
+  for (const region of request.maskRegions) {
+    const pixelBox = clipBox(whole, region);
+    if (pixelBox !== undefined) boxes.push({ ...pixelBox, x: pixelBox.x - corner.x, y: pixelBox.y - corner.y });
+  }
   return { image: decodedImage(paintBoxes(image, boxes, request.maskColor)) };
 }
 

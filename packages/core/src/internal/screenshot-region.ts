@@ -42,10 +42,29 @@ function parseFullPage(api: string, value: unknown): boolean {
 
 /** The `clip` option: `{ x, y, width, height }` in finite CSS pixels, with a width and height above 0. */
 function parseClip(api: string, value: unknown): ImageBox | undefined {
-  if (value === undefined) return undefined;
-  const shape = `${api} option clip must be { x, y, width, height } in CSS pixels, with a width and height above 0`;
+  return value === undefined ? undefined : parseBox(api, 'clip', value);
+}
+
+/**
+ * The `maskRegions` option of `toHaveScreenshot`: rectangles measured as a
+ * `clip` is, each checked as one; `INVALID_ARGUMENT` before anything is captured.
+ */
+export function parseMaskRegions(api: string, value: unknown): readonly ImageBox[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    throw new TestError('INVALID_ARGUMENT', `${api} option maskRegions must be an array of { x, y, width, height } rectangles, got ${describeValue(value)}`);
+  }
+  // Every index is read, so a hole, or an entry a custom iterator would skip, is checked rather than passed over.
+  const regions: ImageBox[] = [];
+  for (let index = 0; index < value.length; index += 1) regions.push(parseBox(api, `maskRegions[${index}]`, value[index]));
+  return regions;
+}
+
+/** One rectangle option: `{ x, y, width, height }` in finite CSS pixels, with a width and height above 0. */
+function parseBox(api: string, option: string, value: unknown): ImageBox {
+  const shape = `${api} option ${option} must be { x, y, width, height } in CSS pixels, with a width and height above 0`;
   if (!isPlainObject(value)) throw new TestError('INVALID_ARGUMENT', `${shape}, got ${describeValue(value)}`);
-  rejectUnknownOptions(`${api} option clip`, value, CLIP_KEYS);
+  rejectUnknownOptions(`${api} option ${option}`, value, CLIP_KEYS);
   const { x, y, width, height } = value;
   if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(width) || !isFiniteNumber(height)) {
     throw new TestError('INVALID_ARGUMENT', shape);
