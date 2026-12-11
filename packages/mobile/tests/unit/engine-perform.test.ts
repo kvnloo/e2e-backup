@@ -587,6 +587,29 @@ describe("fillMode: 'focused'", () => {
     ]);
   });
 
+  it('never takes a box that still holds the digit for the one it cleared, even where that one was', async () => {
+    const h = harness({ fillMode: 'focused', platform: 'android' });
+    const root = { ref: 'e1', index: 0, depth: 0, type: 'android.widget.FrameLayout' };
+    const box = (ref: string, index: number, x: number, digit?: string) => ({
+      ref, index, parentIndex: 0, depth: 1, type: 'android.widget.EditText', rect: { x, y: 220, width: 48, height: 48 },
+      ...(digit === undefined ? {} : { label: digit, value: digit }),
+    });
+    // The clear empties the first box and shifts the row: the second, still showing 4, lands where the first was.
+    h.fake.respond('capture.snapshot', () => ({
+      nodes: h.fake.methods().includes('interactions.fill')
+        ? [root, box('e2', 1, 60), box('e3', 2, 0, '4')]
+        : [root, box('e2', 1, 0, '4'), box('e3', 2, 60, '4')],
+    }));
+    await openHandle(h);
+    const first = await observed(h, '4');
+    const before = h.fake.calls.length;
+    await expect(h.handle.perform!(first.ref, { kind: 'fill', value: '7', sensitive: false }, testCall())).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+    });
+    expect(inputs(h, before)).toEqual([['interactions.fill', { ref: '@e2', text: '' }]]);
+  });
+
   it('still types into an iOS element it took by its value once the clear removes that value', async () => {
     const h = harness({ fillMode: 'focused' });
     const field = { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'Other', label: 'Code', rect: { x: 0, y: 220, width: 390, height: 44 } };

@@ -2029,8 +2029,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * value. Such a field keeps only the role, test id, and whichever of name
    * and text it was not named by, so a node still showing the old value, such
    * as the next box of a code that holds the same digit, is never taken for
-   * it; it is the one node with its test id, else the one exactly where it
-   * was. The input facts `relocated` checks must still hold, and it must
+   * it, wherever it moved; it is the one node with its test id, else the one
+   * exactly where it was. The input facts `relocated` checks must still hold, and it must
    * still take text: an iOS `Other` that qualified by its value or text may
    * be left with nothing, never with another control.
    */
@@ -2044,6 +2044,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const same = projected.index.filter((candidate) =>
         candidate.node.role === entry.node.role &&
         candidate.node.testId === testId &&
+        candidate.node.value !== value &&
         (held(name) || candidate.node.name === name) &&
         (held(text) || candidate.node.text === text));
       found = testId !== undefined && same.length === 1 ? same[0] : same.find((candidate) => sameRect(candidate.node.rect, entry.node.rect));
