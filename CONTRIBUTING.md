@@ -249,7 +249,9 @@ versions. It handles bumping the version based on semver, writing the
 changelog, and creating tags and GitHub releases.
 
 If your change affects `e2e`, `@e2e-dev/core`, `@e2e-dev/web`,
-`@e2e-dev/mobile`, `@e2e-dev/decision`, or `@e2e-dev/acp`, add a changeset:
+`@e2e-dev/mobile`, `@e2e-dev/decision`, or `@e2e-dev/acp`, add a changeset
+following the [`writing-changesets`](./.dev/skills/writing-changesets/SKILL.md)
+skill:
 
 ```sh
 pnpm changeset

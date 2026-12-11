@@ -24,7 +24,10 @@ findings.
 4. Check the contracts: a public type, error code, CLI flag, or wire field
    that changed without its `.d.ts` review, `sdk-types.ts` assertion,
    schema and fixtures, `reference/errors.mdx` entry, docs page,
-   `skills/e2e/` text, or changeset.
+   `skills/e2e/` text, or a changeset following
+   `.dev/skills/writing-changesets/SKILL.md` (verb-led one-line lead,
+   code/migration snippet for new or breaking APIs, separate files per
+   package impact).
 5. Check what agents leave behind: comments that narrate code, defensive
    checks or try/catch the call site does not need, `as` casts or `any` to
    silence types, dead code, a second way of doing something the codebase
@@ -35,15 +38,17 @@ findings.
    user or caller sees, not private helpers or call order. An agentic
    assertion needs a paired deterministic check.
 7. When the change already has a PR or a drafted body, read it as the claim
-   under review: a public API change in `## What` described via internal
-   types or implementation details instead of user-facing examples, a change
+   under review: a public API change in `## What` missing a changed public
+   surface (including the engine contract `e2e/engine` /
+   `@e2e-dev/core/engine`) or describing test/config APIs via internal
+   implementation details instead of user-facing examples, a change
    a user or caller meets that `## What` does not show, a claim the diff
    does not back, a `## Verified` bullet the diff
    could not have produced, a cost or a dropped alternative missing from
    `## Trade-offs`, or a `## Why` a newcomer to this code could not follow
-   is an `important` finding. So is a body over 180 visible words
-   (outside code blocks and `<details>` folds) or one that lists internals
-   nobody has to decide on.
+   is an `important` finding. So is a body over 120 visible words
+   (outside code blocks and `<details>` folds), dense run-on bullets, a
+   `## How it works` file list, or a `## Checklist`.
 
 Hard scope rules:
 - **No pre-existing issues.** Flag only defects introduced or worsened by
