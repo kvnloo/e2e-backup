@@ -637,6 +637,22 @@ describe("fillMode: 'focused'", () => {
     expect(h.fake.methods()).not.toContain('interactions.type');
   });
 
+  it('fails as possibly committed when the device rejects the typing after the clear', async () => {
+    const h = harness({ fillMode: 'focused' });
+    focusAfterClear(h);
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    h.fake.respond('interactions.type', () => {
+      throw new AppError('COMMAND_FAILED', 'Text entry failed');
+    });
+    // An ENGINE_FAILURE would not tell the caller the field was already cleared.
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall())).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+      message: expect.stringContaining('typing into it failed'),
+    });
+  });
+
   it('fails as possibly committed, typing nothing, when the clear leaves too little time to type', async () => {
     // No transition wait, so the clear is the only thing that spends the budget.
     const h = harness({ fillMode: 'focused', transition: 0 });
