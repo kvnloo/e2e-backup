@@ -457,6 +457,8 @@ await expect(loadOrder(-1)).rejects.toThrow(NotFoundError); // resolves/rejects:
   without comparing. `{ clip: { x, y, width, height } }` compares
   one rectangle, and on the web and Electron `{ fullPage: true }` the whole page;
   `app.screenshot(label, options)` takes the same two.
+  `{ maskRegions: [{ x, y, width, height }] }` paints rectangles over,
+  measured like `clip`, beside `mask`'s locators.
 
 Every matcher and option: Full reference: docs/reference/expect.mdx.
 

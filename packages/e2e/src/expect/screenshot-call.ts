@@ -4,10 +4,10 @@ import { createHash } from 'node:crypto';
 import type { LocatorExpression } from '@e2e-dev/core/lib/engine/surface';
 import { isFraction, isPixelCount } from '@e2e-dev/core/lib/config/screenshot-tolerance';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
-import type { ImageTolerance } from '@e2e-dev/core/lib/internal/image';
+import type { ImageBox, ImageTolerance } from '@e2e-dev/core/lib/internal/image';
 import { checkStepTimeout } from '@e2e-dev/core/lib/internal/time';
 import { isPlainObject, rejectUnknownOptions } from '@e2e-dev/core/lib/internal/options';
-import { parseScreenshotRegion, type ScreenshotRegion } from '@e2e-dev/core/lib/internal/screenshot-region';
+import { parseMaskRegions, parseScreenshotRegion, type ScreenshotRegion } from '@e2e-dev/core/lib/internal/screenshot-region';
 import { locatorInternals, ownedLocator, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import type { ScreenshotContext } from '@e2e-dev/core/lib/run/screenshots';
 import type { ScreenScreenshotOptions } from '@e2e-dev/core/lib/types';
@@ -18,6 +18,8 @@ export interface ScreenshotCall {
   readonly stem: string;
   readonly tolerance: ImageTolerance;
   readonly masks: readonly LocatorExpression[];
+  /** Rectangles painted over, measured as a `clip` is: from the viewport's top-left corner, or the page's on a full page. */
+  readonly maskRegions: readonly ImageBox[];
   readonly maskColor: readonly [number, number, number];
   readonly timeout: number | undefined;
   readonly target: ScreenshotTarget;
@@ -28,7 +30,7 @@ export type ScreenshotTarget =
   | { readonly kind: 'locator'; readonly expression: LocatorExpression }
   | { readonly kind: 'screen'; readonly region: ScreenshotRegion };
 
-const OPTION_KEYS = ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'mask', 'maskColor', 'timeout', 'fullPage', 'clip'] as const;
+const OPTION_KEYS = ['threshold', 'maxDiffPixels', 'maxDiffPixelRatio', 'mask', 'maskRegions', 'maskColor', 'timeout', 'fullPage', 'clip'] as const;
 const DEFAULT_MASK_COLOR: readonly [number, number, number] = [255, 0, 255];
 /** Characters a stored screenshot's name may not hold: path separators, controls, and what Windows refuses in a file name. */
 const UNSAFE_NAME = /[\\/<>:"|?*\p{Cc}]/u;
@@ -83,6 +85,7 @@ export function parseScreenshotCall(
       maxDiffPixelRatio: budget.maxDiffPixelRatio,
     },
     masks: maskExpressions(api, context, options?.mask),
+    maskRegions: parseMaskRegions(api, options?.maskRegions),
     maskColor: options?.maskColor === undefined ? DEFAULT_MASK_COLOR : parseColor(api, options.maskColor),
     timeout,
     target: subject === undefined

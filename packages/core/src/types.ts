@@ -866,7 +866,7 @@ export interface App {
   stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
 }
 
-/** A rectangle of a screenshot to keep, in CSS pixels from its top-left corner. */
+/** A rectangle of a screenshot, in CSS pixels from its top-left corner: the part `clip` keeps, or one of `maskRegions`. */
 export interface ScreenshotClip {
   x: number;
   y: number;
@@ -1538,7 +1538,15 @@ export interface ScreenshotOptions {
   maxDiffPixelRatio?: number;
   /** Locators painted over before comparing, for content that changes from run to run. */
   mask?: readonly Locator[];
-  /** Color of the `mask` boxes, `#rrggbb`. Default `#ff00ff`. */
+  /**
+   * Rectangles painted over before comparing, for content no locator reaches,
+   * such as a part of a canvas. Measured as `clip` is: in CSS pixels from the
+   * viewport's top-left corner, or the page's with `fullPage`, never from the
+   * clip's or the locator's box. Painted beside `mask`'s boxes, after the
+   * engine masks secure fields; the part outside the screenshot is left out.
+   */
+  maskRegions?: readonly ScreenshotClip[];
+  /** Color of the `mask` boxes and `maskRegions`, `#rrggbb`. Default `#ff00ff`. */
   maskColor?: string;
   /** Assertion budget in milliseconds. */
   timeout?: number;
