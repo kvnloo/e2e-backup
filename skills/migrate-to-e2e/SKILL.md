@@ -278,7 +278,7 @@ Then each test, one at a time:
   "What e2e doesn't have yet", evaluate its workaround first. Mark a test
   `stays` only when that test's own steps or assertions require a missing
   capability with no faithful workaround (cite the source line and guide row;
-  a project option like `hasTouch` that the test never asserts, or a
+  a project option like `isMobile` that the test never asserts, or a
   restriction introduced by your own wrapper script, is not an e2e gap). A
   port you tried that failed without a confirmed missing-capability diagnosis
   is `blocked`, not `stays`. Keep unported portable tests as `todo`, not
