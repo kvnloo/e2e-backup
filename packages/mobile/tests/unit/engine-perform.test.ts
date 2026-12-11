@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from 'agent-device';
 import { decodePng, encodePng } from '../helpers/png.ts';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
-import { cleanup, harness, openHandle, operation, type Harness } from '../helpers/harness.ts';
+import { cleanup, harness, openHandle, operation, testCall, type Harness } from '../helpers/harness.ts';
 import { named, observed } from '../helpers/engine.ts';
 
 afterEach(() => {
@@ -412,6 +412,156 @@ describe('perform', () => {
       code: 'ENGINE_FAILURE',
       retryable: false,
     });
+  });
+});
+
+describe("fillMode: 'focused'", () => {
+  /** The device commands a step sent after `from`, reads left out. */
+  const inputs = (h: Harness, from: number): (readonly [string, unknown])[] =>
+    h.fake.calls.slice(from).filter((call) => call.method.startsWith('interactions.')).map((call) => [call.method, call.args] as const);
+
+  /** Answers every capture after the first `fill` with Search focused, as a clear that leaves it focused does. */
+  const focusAfterClear = (h: Harness): void => {
+    const focused = { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => (node.label === 'Search' ? { ...node, focused: true } : node)) };
+    h.fake.respond('capture.snapshot', () => (h.fake.methods().includes('interactions.fill') ? focused : SETTINGS_SNAPSHOT));
+  };
+
+  it.each([
+    // A test's step does not settle; the agent's does, since it reads the screen next.
+    ['an agent step', operation(), { settle: true, settleQuietMs: 150 }],
+    ['a test step', testCall(), {}],
+  ] as const)('clears the field by its ref, then types the whole value at the focus in one command: %s', async (_name, op, settle) => {
+    const h = harness({ fillMode: 'focused' });
+    focusAfterClear(h);
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    const before = h.fake.calls.length;
+    await h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, op);
+    // The field is targeted once, by the clear; every character follows the focus, so a row
+    // of fields that hands focus on as each character lands is never sent back to the first.
+    expect(inputs(h, before)).toEqual([
+      ['interactions.fill', { ref: '@e7', text: '', ...settle }],
+      ['interactions.type', { text: '483920', delayMs: 80 }],
+    ]);
+    // Both sends carry the step's signal, so a cancel reaches the typing too.
+    const sends = h.fake.calls.slice(before).filter((call) => call.method.startsWith('interactions.'));
+    expect(sends.every((call) => call.signal instanceof AbortSignal)).toBe(true);
+  });
+
+  it('presses the field before typing when the clear leaves it without focus', async () => {
+    const h = harness({ fillMode: 'focused' });
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    const before = h.fake.calls.length;
+    await h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall());
+    expect(inputs(h, before)).toEqual([
+      ['interactions.fill', { ref: '@e7', text: '' }],
+      ['interactions.press', { ref: '@e7' }],
+      ['interactions.type', { text: '483920', delayMs: 80 }],
+    ]);
+  });
+
+  it.each([['an agent step', operation()], ['a test step', testCall()]] as const)('fills a Secret into the field by its ref, never at the focus: %s', async (_name, op) => {
+    const h = harness({ fillMode: 'focused' });
+    focusAfterClear(h);
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    const before = h.fake.calls.length;
+    await h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: true }, op);
+    expect(inputs(h, before).map(([method, args]) => [method, (args as { text?: string }).text])).toEqual([['interactions.fill', '483920']]);
+  });
+
+  it('clears an empty value and a clear with one fill, as the default mode does', async () => {
+    const h = harness({ fillMode: 'focused' });
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    const before = h.fake.calls.length;
+    await h.handle.perform!(search.ref, { kind: 'fill', value: '', sensitive: false }, operation());
+    await h.handle.perform!(search.ref, { kind: 'clear' }, operation());
+    expect(inputs(h, before)).toEqual([
+      ['interactions.fill', { ref: '@e7', text: '', settle: true, settleQuietMs: 150 }],
+      ['interactions.fill', { ref: '@e7', text: '', settle: true, settleQuietMs: 150 }],
+    ]);
+  });
+
+  it("fills the value in one command by its ref under 'targeted'", async () => {
+    const h = harness({ fillMode: 'targeted' });
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    const before = h.fake.calls.length;
+    await h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, operation());
+    expect(inputs(h, before)).toEqual([['interactions.fill', { ref: '@e7', text: '483920', settle: true, settleQuietMs: 150 }]]);
+  });
+
+  it.each([
+    ['a value agent-device reads as a node ref', '@e12 then text', 30_000, 'UNSUPPORTED_CAPABILITY', 'starts with a node ref like "@e12"'],
+    ['typing longer than the timeout leaves', '483920', 300, 'NOT_ACTIONABLE', 'at least 400 ms'],
+  ] as const)('refuses %s before the field is cleared', async (_name, value, timeoutMs, code, message) => {
+    const h = harness({ fillMode: 'focused' });
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    const before = h.fake.calls.length;
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value, sensitive: false }, operation(undefined, timeoutMs))).rejects.toMatchObject({
+      code,
+      message: expect.stringContaining(message),
+    });
+    expect(inputs(h, before)).toEqual([]);
+  });
+
+  it('types nothing when the field is gone once the clear has landed', async () => {
+    const h = harness({ fillMode: 'focused' });
+    // The clear sends the app to another screen: the field is no longer listed.
+    const gone = { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.filter((node) => node.label !== 'Search') };
+    h.fake.respond('capture.snapshot', () => (h.fake.methods().includes('interactions.fill') ? gone : SETTINGS_SNAPSHOT));
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
+    expect(h.fake.methods()).not.toContain('interactions.type');
+  });
+
+  it('types nothing once the step is cancelled during the clear', async () => {
+    const h = harness({ fillMode: 'focused' });
+    focusAfterClear(h);
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    const controller = new AbortController();
+    let cleared!: () => void;
+    const clearAnswered = new Promise<void>((resolve) => { cleared = resolve; });
+    h.fake.respond('interactions.fill', () => {
+      controller.abort();
+      cleared();
+      return {};
+    });
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, operation(controller.signal))).rejects.toMatchObject({ code: 'CANCELLED' });
+    await clearAnswered;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(h.fake.methods()).not.toContain('interactions.type');
+  });
+
+  it('aborts the typing request when the step is cancelled while it types', async () => {
+    const h = harness({ fillMode: 'focused' });
+    focusAfterClear(h);
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    const controller = new AbortController();
+    h.fake.respond('interactions.type', () => {
+      controller.abort();
+      return new Promise(() => undefined);
+    });
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, operation(controller.signal))).rejects.toMatchObject({ code: 'CANCELLED' });
+    const typed = h.fake.calls.find((call) => call.method === 'interactions.type');
+    expect(typed?.signal?.aborted).toBe(true);
+  });
+
+  it('types nothing once the clear has spent the input budget', async () => {
+    const h = harness({ fillMode: 'focused' });
+    focusAfterClear(h);
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    // The clear answers within its grace but past the budget, so the value is not sent.
+    h.fake.respond('interactions.fill', () => new Promise((resolve) => setTimeout(() => resolve({}), 200)));
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '48', sensitive: false }, operation(undefined, 100))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(h.fake.methods()).not.toContain('interactions.type');
   });
 });
 

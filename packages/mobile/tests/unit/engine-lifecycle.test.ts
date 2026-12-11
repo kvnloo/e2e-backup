@@ -334,6 +334,17 @@ describe('lifecycle', () => {
     }
   });
 
+  it("refuses a fillMode other than 'targeted' or 'focused', and keeps the valid ones", () => {
+    for (const [fillMode, shown] of [['Focused', '"Focused"'], ['keyboard', '"keyboard"'], [true, 'true'], [null, 'null']] as const) {
+      expect(() => harness({ fillMode } as never)).toThrowError(
+        expect.objectContaining({ code: 'INVALID_CONFIG', message: `mobile: \`fillMode\` must be 'targeted' or 'focused', got ${shown}` }),
+      );
+    }
+    for (const fillMode of ['targeted', 'focused', undefined] as const) {
+      expect(() => harness({ fillMode })).not.toThrow();
+    }
+  });
+
   it('never steals a device reserved for another worker slot during context.create()', async () => {
     const booted = (id: string) => ({ platform: 'ios', id, name: id, booted: true });
     const h = harness({ device: undefined });
