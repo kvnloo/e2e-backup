@@ -26,7 +26,7 @@ import {
 import { REGISTRY_KEY } from '@e2e-dev/dom';
 import { answerOr, type Budget } from './budget.ts';
 import { closingWindow, WaitEnded, withInputWindow } from './input-window.ts';
-import { isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
+import { closedTab, invalidState, isGone, lostFocus, notActionable, stale, unsupported } from './errors.ts';
 import { parseChord, type MouseButton } from './input.ts';
 import type { NodeOps, Readiness } from './in-page/node-ops.ts';
 import { toTab, type NodeHome, type Tab } from './tab.ts';
@@ -37,6 +37,9 @@ const LONG_PRESS_MS = 800;
 const RELEASE_MARGIN_MS = 100;
 /** How long a paced drag (`swipeTo`) takes by default. */
 const SWIPE_TO_MS = 300;
+/** How long an input whose tab closed under it waits for the browser to confirm that it destroyed that tab. */
+const CLOSE_CONFIRM_MS = 1_000;
+
 /** The time between two moves of a paced drag: one frame at 60 Hz. */
 const FRAME_MS = 16;
 /** The share of a box one wheel scroll covers, by momentum, as the web engine scrolls. */
@@ -376,6 +379,12 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
       try {
         state = await op(step, 'readChecked');
       } catch (cause) {
+        // A box whose change closes its popup, as a consent dialog's does, did its work once the browser destroyed that tab.
+        // One a read already found unchanged refused the click: a tab that closes after that closed for another reason.
+        if (step.home.tab.closed || closedTab(cause)) {
+          if (read) throw notActionable(`clicking the element did not ${kind} it: its tab closed after it was read ${want ? 'unchecked' : 'checked'}`);
+          if (await tabDestroyed(step.home.tab, step.budget)) return true;
+        }
         // The control left the page before its state was read: a todo list removes a row once its box is checked, but an
         // app can also cancel the click and render an unchecked copy. A native box is read as it left the page; a custom
         // control, whose state no detached node keeps, is taken to have done its work, as the Electron engine does.
@@ -417,7 +426,8 @@ async function press(step: Step, action: ActionOf<'press'>): Promise<void> {
   const chord = keyChord(action.key);
   await waitReady(step, 'checkConnected');
   await step.budget.send(() => op(step, 'focus'));
-  await step.budget.send(() => step.home.tab.keyboard.pressChord(chord.key, chord.modifiers));
+  const { budget, home } = step;
+  await closingOwnTab(budget, home.tab, () => budget.send(() => home.tab.keyboard.pressChord(chord.key, chord.modifiers)));
 }
 
 async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promise<void> {
@@ -571,7 +581,40 @@ async function scrollTo(step: Step, action: ActionOf<'scrollTo'>): Promise<void>
 
 async function click(budget: Budget, tab: Tab, at: ViewportPoint, options: { readonly clickCount?: number; readonly button?: MouseButton; readonly modifiers?: readonly string[] }): Promise<void> {
   const { clickCount = 1, button = 'left', modifiers = [] } = options;
-  await budget.send(() => tab.mouse.click(at.x, at.y, button, clickCount, tab.keyboard.unheldValues(modifiers)));
+  await closingOwnTab(budget, tab, () => budget.send(() => tab.mouse.click(at.x, at.y, button, clickCount, tab.keyboard.unheldValues(modifiers))));
+}
+
+/**
+ * Runs a click or a key press, which reads nothing before it sends: one that
+ * fails because its tab closed, as a click or a key that closes a popup does
+ * before the rest of its input lands, succeeded once the browser confirms
+ * it destroyed that tab. The browser or its connection going away closes the
+ * tab unconfirmed, and the input fails as one that may have committed. A tab
+ * that closed before the input started, as one an earlier input in the queue
+ * closed, fails the input: nothing of it reached the app.
+ */
+async function closingOwnTab(budget: Budget, tab: Tab, input: () => Promise<void>): Promise<void> {
+  if (tab.closed) throw invalidState('the tab closed before the input was sent');
+  try {
+    await input();
+  } catch (cause) {
+    if ((tab.closed || closedTab(cause)) && (await tabDestroyed(tab, budget))) return;
+    throw cause;
+  }
+}
+
+/**
+ * Whether the browser destroyed the tab, which it reports a moment after a
+ * call to the closing tab fails: waited for up to `CLOSE_CONFIRM_MS`, never
+ * past the operation's end.
+ */
+async function tabDestroyed(tab: Tab, budget: Budget): Promise<boolean> {
+  const waitMs = Math.max(1, Math.min(CLOSE_CONFIRM_MS, budget.deadline.remaining()));
+  return await withTimeout(
+    tab.whenDestroyed.then(() => true),
+    waitMs,
+    () => new Error('the browser did not confirm that the tab closed'),
+  ).catch(() => false);
 }
 
 async function hover(budget: Budget, tab: Tab, at: ViewportPoint): Promise<void> {

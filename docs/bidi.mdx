@@ -125,6 +125,19 @@ Sessions work too: a setup test's `session.save()` keeps the user context's
 cookies and each open origin's `localStorage`, and a restore replaces them.
 See [Authentication](/authentication).
 
+A click, tap, `check()`, or `press()` on a locator that closes its own
+popup tab, as a Close or Done button does, succeeds once the browser
+confirms it closed the tab. A `check()` whose box a poll already found
+unchanged fails with `ACTION_FAILED` when the tab closes after that. A
+`screen.keyboard.press()` that closes the tab fails with `ACTION_FAILED`.
+An action on a tab the browser has already reported closed, before it
+starts or at one of its locator's polls, fails with `ACTION_FAILED`. One
+whose tab closes while the action uses it, during a locator's read, while
+it waits for an earlier input on the tab, or before its input goes out,
+fails with `APP_NOT_OPEN`. Neither sends anything. One whose browser
+connection drops while it runs fails with `ACTION_FAILED`, and the runner
+doesn't repeat it, since the input may have landed.
+
 ### Not supported yet
 
 - `context.route()` and other network interception, `context.clock`, video,
