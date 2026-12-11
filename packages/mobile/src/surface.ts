@@ -1964,17 +1964,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /**
-   * The field a focused fill just cleared, in a fresh snapshot. The clear
-   * changes its text, and on Android the name read from it, so a field no
-   * longer found by name and text is the node of the same role and test id
-   * exactly where it was. The input facts `relocated` checks must still
-   * hold. It takes text because it did before the clear: an iOS `Other` that
-   * qualified by its value has none once cleared.
+   * The field a focused fill just cleared, in a fresh snapshot. A field named
+   * by the value it held (Android names a field by its text, iOS an unlabeled
+   * one) loses that name to the clear, so a node still carrying it is another
+   * field, such as the next box of a code that holds the same digit: that
+   * field is only the node of the same role and test id exactly where it was.
+   * Any other field is found by name and text as before an input, else by
+   * that place. The input facts `relocated` checks must still hold. It takes
+   * text because it did before the clear: an iOS `Other` that qualified by
+   * its value has none once cleared.
    */
   private async clearedField(entry: NodeBinding, operation: EngineCall, budget: InputBudget): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
-    const found = this.refind(entry, projected.index) ?? projected.index.find((candidate) =>
+    const { name, text, value } = entry.node;
+    const namedByValue = value !== undefined && (name === value || text === value);
+    const found = (namedByValue ? undefined : this.refind(entry, projected.index)) ?? projected.index.find((candidate) =>
       candidate.node.role === entry.node.role &&
       candidate.node.testId === entry.node.testId &&
       sameRect(candidate.node.rect, entry.node.rect));

@@ -278,9 +278,10 @@ next as each character lands, such as a verification code: under
   - `UNSUPPORTED_CAPABILITY` on a device leased from Revyl, which types only
     at a screen point.
 - The field is read again after the clear, with the checks a fill makes
-  before it types. The clear changes its text, and on Android the name read
-  from it, so a field no longer found by name and text is taken by role and
-  test id where it was. Once the clear has landed, a field that is gone,
+  before it types. A field named by the value it held (Android names a field
+  by its text) loses that name to the clear, so it is found only by role and
+  test id where it was, never as another field that still shows the same
+  text; any other field is found by name and text, else there. Once the clear has landed, a field that is gone,
   moved, or changed, or a step that runs out of time, fails with
   `ACTION_MAY_HAVE_COMMITTED`, which the runner never repeats; a cancelled
   step can leave the field empty or half typed.
