@@ -1,6 +1,10 @@
+import { launch } from '@e2e-dev/core';
+import { sessionInternals } from '@e2e-dev/core/lib/core/internals';
+import { expect as expectFixture } from 'e2e';
 import { FIRST_SCREEN, type EngineCall, type EngineStepFactory, type Locator, type LocatorExpression, type Screen } from '@e2e-dev/core/engine';
 import { createScreen, locatorInternals, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bidi } from '../../src/engine.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
 import { screenMembers } from '../../src/page-members.ts';
 import { cleanup, deferred, fakeBrowser, listening, operation, started, startedWorker, type Answer } from './support/fake-browser.ts';
@@ -38,7 +42,7 @@ function withPages(fake: Fake): void {
     if (args.length === 1) return text(JSON.stringify({ ok: true, value: context }));
     const name = args[0]?.value;
     if (name === 'read') {
-      const node = { name: null, labels: null, text: null, value: null, selection: null, inputPurpose: 'none', level: null, attributes: {}, testId: null, rect: { x: 0, y: 0, width: 800, height: 600 }, origin: null };
+      const node = { name: null, labels: null, text: null, value: null, selection: null, inputPurpose: 'none', level: null, attributes: { class: 'card' }, testId: null, rect: { x: 0, y: 0, width: 800, height: 600 }, origin: null };
       const states = { checked: null, disabled: false, selected: null, expanded: null, pressed: null, focused: false, hidden: false, secure: false, readonly: null, empty: null };
       const meta = {
         nodes: [{ ...node, states, parent: -1, role: 'document' }, { ...node, states, parent: 0, role: 'button', name: 'Go' }],
@@ -75,6 +79,56 @@ async function withTwoTabs(browser: 'chromium' | 'firefox' = 'chromium') {
   const other = surface.openTabs()[1]!.context;
   return { fake, surface, second, first, other };
 }
+
+describe('browser step records', () => {
+  async function launchBrowserFixture(fake = fakeBrowser()) {
+    withPages(fake);
+    vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
+    return launch(bidi({ executablePath: process.execPath }), { app: { url: 'http://localhost/' } });
+  }
+
+  it('records the positive and negated names for URL, title, and class assertions', async () => {
+    await using host = await launchBrowserFixture();
+    const session = await host.newSession();
+    await session.app.open();
+    const matchers = expectFixture(session.context);
+    await matchers.toHaveURL('http://app/tab2');
+    await matchers.not.toHaveURL('/other');
+    await matchers.toHaveTitle('title of tab2');
+    await matchers.not.toHaveTitle('Other');
+    const button = session.screen.getByRole('button');
+    await matchers.toHaveClass(button, 'card');
+    await matchers.not.toHaveClass(button, 'hidden');
+    const { steps } = sessionInternals(session).attempt;
+    expect(steps.all().filter((step) => step.kind === 'assertion').map((step) => step.api)).toEqual([
+      'expect.toHaveURL', 'expect.not.toHaveURL',
+      'expect.toHaveTitle', 'expect.not.toHaveTitle',
+      'expect.toHaveClass', 'expect.not.toHaveClass',
+    ]);
+  });
+
+  it('records the viewport only when the resize succeeds', async () => {
+    const fake = fakeBrowser();
+    await using host = await launchBrowserFixture(fake);
+    const session = await host.newSession();
+    const size = { width: 640, height: 480 };
+    const resize = session.context.setViewport(size);
+    size.width = 800;
+    await resize;
+    expect(fake.calls('browsingContext.setViewport').at(-1)?.params['viewport']).toEqual({ width: 640, height: 480 });
+    await expect(session.context.setViewport(null as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(session.context.setViewport({ width: -1, height: 480 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    fake.answers.set('browsingContext.setViewport', () => ({ error: 'unsupported operation' }));
+    await expect(session.context.setViewport({ width: 800, height: 600 })).rejects.toThrow();
+    const { steps } = sessionInternals(session).attempt;
+    expect(steps.all().map(({ api, status, viewport }) => [api, status, viewport])).toEqual([
+      ['context.setViewport', 'passed', { width: 640, height: 480, scale: 1 }],
+      ['context.setViewport', 'failed', undefined],
+      ['context.setViewport', 'failed', undefined],
+      ['context.setViewport', 'failed', undefined],
+    ]);
+  });
+});
 
 describe('BidiSurface screens', () => {
   it('lists the open tabs in the order they opened, with the shown and the first one', async () => {

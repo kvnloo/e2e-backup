@@ -165,6 +165,28 @@ describe('resolveExpression', () => {
     expect(resolveExpression(query('label', 'Email'), nodes, { textQuery: 'text' }).map((found) => found.ref.id)).toEqual(['field', 'button']);
   });
 
+  it('matches label queries against provided labels instead of name', () => {
+    const nodes = [
+      node('button', { role: 'button', name: 'Contacts', text: 'Contacts' }),
+      node('tablist', { role: 'tablist', children: [node('tab', { role: 'tab', name: 'Contacts', text: 'C' })] }),
+      node('field', { role: 'textbox', name: 'Email address' }),
+    ];
+    const labelled = new Map<string, readonly string[]>([
+      ['tab', ['Contacts']],
+      ['tablist', ['Contacts']],
+      ['field', ['Email   address', 'Work email']],
+    ]);
+    const resolveLabel = (value: TextPattern): string[] =>
+      resolveExpression({ kind: 'query', query: { kind: 'label', value } }, nodes, { labels: (found) => labelled.get(found.ref.id) }).map((found) => found.ref.id);
+
+    // Keep every labelled match, like a browser label query, so the tab doesn't hide the tablist.
+    expect(resolveLabel(exact('Contacts'))).toEqual(['tablist', 'tab']);
+    expect(resolveLabel(exact('Email address'))).toEqual(['field']);
+    expect(resolveLabel({ kind: 'string', value: 'work', exact: false })).toEqual(['field']);
+    expect(resolveLabel({ kind: 'regexp', source: '^Work', flags: '' })).toEqual(['field']);
+    expect(resolveLabel(exact('Email'))).toEqual([]);
+  });
+
   it('answers a scoped text query with the scope itself when the text is its own, only when the engine asks', () => {
     const nodes = [node('toast', { testId: 'toast', text: 'Saved' }), node('card', { testId: 'card', text: 'Saved', children: [node('line', { text: 'Saved' })] })];
     const scoped = (testId: string): LocatorExpression => ({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Saved', exact: true } }, scope: query('testId', testId) });

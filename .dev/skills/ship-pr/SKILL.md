@@ -87,7 +87,7 @@ subagent, or a new session) and give it
 [references/review-prompt.md](references/review-prompt.md) with the base
 branch filled in. Verify each finding against the code before editing: fix
 real defects inside the PR's scope, reject pre-existing or out-of-scope asks
-(list them under the PR's `Not in this PR` fold or handoff), then re-run
+(mention them in the handoff if relevant), then re-run
 only the targeted build/test for what the fixes touched (skip re-running
 tests after docs-only or comment-only edits). A fix that changes behavior
 step 2 captured gets step 2 again, so the evidence matches.
@@ -101,9 +101,9 @@ prompt yourself, and say so in the handoff.
   Commits.
 - Title and body with the [writing-pr](../writing-pr/SKILL.md) skill. The
   body is the context a reviewer cannot get from the diff: why the change
-  exists, what it does to the public API and to existing users, and which
-  trade-offs you took. No `## How it works` file lists and no `## Checklist`;
-  only commands/output go in a fold. Before opening:
+  exists, and what it does to the public API and to existing users. No
+  `## Trade-offs`, `## How it works` file lists, or `## Checklist`; only
+  commands/output go in a fold. Before opening:
   - every change a user or caller meets is under `## What`, visible or in
     its fold, and the body claims nothing the diff does not do
   - at most 120 visible words, short scannable bullets (~15-20 words max,

@@ -1113,7 +1113,10 @@ export interface CookieFilter {
 
 #### `setViewport`
 
-Sets the viewport size and records the new size on the report.
+Sets the viewport size in CSS pixels. A successful resize records the requested
+dimensions and the configured `deviceScaleFactor` (default `1`) in the step
+report. A resize with a zero dimension before the first navigation succeeds
+and the report omits its viewport.
 
 ```ts
 await context.setViewport({ width: 390, height: 844 });

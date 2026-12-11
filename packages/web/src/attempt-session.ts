@@ -705,6 +705,7 @@ export class AttemptSession {
 
   /** Sizes the open page, if any, and every page this attempt opens after it. */
   async setViewport(size: { readonly width: number; readonly height: number }): Promise<void> {
+    if (typeof size !== 'object' || size === null) throw new TestError('INVALID_ARGUMENT', 'context.setViewport takes { width, height }');
     const { width, height } = size;
     if (![width, height].every((side) => Number.isInteger(side) && side >= 0)) {
       throw new Error(`the viewport needs whole, non-negative pixels, got ${width}x${height}`);

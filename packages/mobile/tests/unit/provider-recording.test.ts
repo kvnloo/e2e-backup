@@ -129,6 +129,16 @@ describe('device provider recording', () => {
     expect(new Set(stopDirs(cloud.stopped)).size).toBe(2);
   });
 
+  it('names the recording by the attempt id the open hands it', async () => {
+    const cloud = recordingProvider();
+    const worker = await leasedWorker(cloud.impl);
+    await worker.handle.dispose(cleanup());
+    await worker.open({ attemptId: 'attempt-1' });
+    await worker.handle.artifacts!.startVideo!(testCall());
+    await worker.handle.artifacts!.stopVideo!(testCall());
+    expect(cloud.recorded.map(({ context }) => context.attemptId)).toEqual(['attempt-1']);
+  });
+
   it('reports a recording the service keeps as a link', async () => {
     const cloud = recordingProvider({ stop: async () => ({ url: 'https://toy.example/replays/lease-0.mp4', mediaType: 'video/mp4' }) });
     const worker = await leasedWorker(cloud.impl);

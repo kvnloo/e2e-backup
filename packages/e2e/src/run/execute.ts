@@ -710,7 +710,7 @@ export class TargetExecutor extends WorkerEngine implements SerialHost {
       });
       const session =
         shared?.session ??
-        (await this.launchSession({ session: pair.options.session, recordings }, artifacts.dir, attemptAbort.signal));
+        (await this.launchSession({ attemptId, session: pair.options.session, recordings }, artifacts.dir, attemptAbort.signal));
       openSession = session;
       // A serial group's session serves one member at a time; what the app
       // logs from here is this attempt's.

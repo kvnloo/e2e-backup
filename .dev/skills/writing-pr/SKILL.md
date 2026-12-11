@@ -9,10 +9,9 @@ metadata:
 
 The reader is about to review this PR and knows nothing about it yet. The
 body is the context they cannot get from the diff, in this order of
-importance: why the change exists, what it does to the public API and to
-existing users, and which trade-offs you took. It is not a review, not the
-diff retold, and not a log of your work. Everything else is one click away
-in a fold.
+importance: why the change exists, and what it does to the public API and
+to existing users. It is not a review, not the diff retold, and not a log
+of your work. Everything else is one click away in a fold.
 
 ## Fewest words
 
@@ -24,8 +23,8 @@ neither is a summary a review bot appended to the body.
 - Short, scannable bullets: ~15-20 words max per bullet, three visible
   bullets per section at most. Never pack multiple parentheticals or
   comma-chained clauses into one bullet.
-- One fact has one home. A behavior change is under `## What`, its reason
-  or cost under `## Trade-offs`. No other section repeats it.
+- One fact has one home. Do not repeat in `## Why` what `## What` already
+  shows.
 - Plain words. A term from inside the codebase is explained in passing or
   left out.
 - No tables above the fold, except the `| main | this PR |` table.
@@ -41,14 +40,12 @@ neither is a summary a review bot appended to the body.
 
 ## Source of truth
 
-- The body describes the head commit. A push that changes behavior, API,
-  scope, or a measured number updates the body in the same step.
+- The body describes the head commit. Update it when a push changes
+  behavior, public API, or scope.
 - Every change a user or caller meets is under `## What`, visible or in its
-  fold, and the body claims nothing the diff does not do. Either gap is a
-  review finding.
-- Evidence comes from the head. When a push could change a benchmark, a
-  recording, or pasted output, capture it again or delete it.
-- A decision made in review is folded into the body, not left in a thread.
+  fold, and the body claims nothing the diff does not do.
+- When a push changes the behavior a benchmark, recording, or pasted output
+  showed, capture it again or delete it.
 
 ## Title
 
@@ -79,13 +76,20 @@ small fix is one sentence per section with no folds.
 ### `## Why`
 
 First, because it is what the reviewer needs most and what the diff cannot
-tell them. One to two short, plain sentences for someone who has never seen
-this code: the problem and who hits it ("the agent could not read a
-one-time code from an inbox"). Never stack three unrelated problems into
-one dense paragraph.
+tell them. State the actual root cause, bug, or goal directly in 1-2 short
+sentences: what is broken or missing today, and what breaks because of it.
 
-Link the issue, the ticket, or the PR this builds on instead of retelling
-them.
+- Describe the underlying problem, **not** a single contrived test snippet
+  or toy DOM example (save concrete code examples for `## What`).
+  - Bad: "On `bidi()` and `electron()`, `getByLabel('Contacts')` also
+    matched `<button>Contacts</button>`, which has no label."
+  - Good: "`bidi()` and `electron()` resolved `getByLabel()` against every
+    element's accessible name instead of associated labels, so tests
+    passing on `web()` failed with ambiguous matches."
+- Do not just restate the PR title ("X had no Y, so this PR adds Y") or
+  repeat the example in `## What`.
+- Link the issue, the ticket, or the PR this builds on instead of retelling
+  them.
 
 ### `## What`
 
@@ -111,17 +115,6 @@ them.
 No public change: "No API or behavior change." and one sentence on what
 moved.
 
-### `## Trade-offs`
-
-The decisions you made, so the reviewer does not have to rediscover them or
-ask. Each is one line: `**Chose X, not Y.** The reason, or what it costs.`
-Only real alternatives you considered. Something a reader would expect and
-will not find goes in a `<details><summary>Not in this PR</summary>` fold
-so scope boundaries stay clear without eating the 180-word budget.
-
-Drop the section when there was only one way to do it and nothing needs to
-be explicitly fenced out.
-
 ### `## Issue`
 
 `Fixes #123` when the PR resolves an issue. Required on community `fix`,
@@ -143,9 +136,7 @@ Required on every PR.
 - A `<details><summary>Commands and output</summary>` fold with the exact
   commands, exit codes, and the lines of output that matter as fenced
   `text` blocks, exact enough that a reviewer or a CI job can run them
-  again. Its first line names the commit the evidence came from
-  (`At 3f2a9c1:`), so a later push that did not touch the behavior does not
-  make it look stale. A PR body is public: write a secret in a command as
+  again. A PR body is public: write a secret in a command as
   the variable that holds it (`$API_TOKEN`), so the command still runs, and
   replace any token, key, password, or private URL in the output with
   `<redacted>`.
@@ -168,7 +159,8 @@ Required on every PR.
 
 ## Leave out
 
-- `## How it works`, file lists, and `## Checklist`. The diff and CI cover them.
+- `## Trade-offs`, `## How it works`, file lists, and `## Checklist`. The
+  diff and CI cover them.
 - "I ran lint/tests" lists. CI reports that.
 - Intermediate history: what was squashed, refactored twice, or renamed
   midway. Only the final squash commit exists.
@@ -185,9 +177,9 @@ This applies to every push, whichever skill or task produced it.
    summary at the end, between `auto-generated comment` markers: leave it
    where it is.
 2. Read each section against `git diff <previous head>..HEAD` and fix what
-   the push made untrue: the reason, a behavior change, a trade-off, any
-   output, benchmark, or recording the push could have changed, and the
-   title (`!` if the push made the change breaking).
+   the push made untrue: the reason, a behavior change, any output,
+   benchmark, or recording the push invalidated, and the title (`!` if the
+   push made the change breaking).
 3. Edit in place. A line replaces a line. Never append a paragraph, an
    "Updates" section, or a note about a review round. A body that grows
    with every push is how it becomes unreadable.
@@ -197,8 +189,8 @@ This applies to every push, whichever skill or task produced it.
 5. `gh pr edit <pr> --body-file "$body"`, with `--attach` for new media,
    before replying on review threads.
 
-Nothing the body describes changed (a typo, a lint fix, a test tweak)?
-Leave it.
+Nothing the body describes changed (a typo, a lint fix, a test tweak, or
+small review fixes)? Leave it.
 
 ## Templates
 
@@ -218,18 +210,6 @@ e2e run --watch --debounce 200
 
 - Watch reruns now wait 50 ms by default instead of starting at once.
 
-## Trade-offs
-
-- **Wait, then run once, not cancel the first run.** Cancelling leaves a
-  half-printed summary.
-- **On by default at 50 ms.** Format-on-save hits everyone.
-
-<details><summary>Not in this PR</summary>
-
-- Per-project debounce config.
-
-</details>
-
 ## Issue
 
 Fixes #123
@@ -248,8 +228,6 @@ Not run: Windows file events, no Windows machine.
 | ![two runs](./main.gif) | ![one run](./branch.gif) |
 
 <details><summary>Commands and output</summary>
-
-At 3f2a9c1:
 
 ```text
 $ e2e run tests/todos.e2e.ts --watch
@@ -296,7 +274,8 @@ tells to catch:
   "leverages", "enhances".
 - Bold label lists that restate the line (`**Performance:** Performance...`).
 - Em dashes. Use a comma, a colon, or a new sentence.
-- A `## Why` that sells the change, or that only makes sense to whoever
-  wrote the code. State the bug or the number in a newcomer's words.
+- A `## Why` that sells the change, restates the title, or picks one
+  contrived test snippet instead of stating the actual problem or root
+  cause.
 - "now", "also", and "additionally" marking what changed since the last
   push.

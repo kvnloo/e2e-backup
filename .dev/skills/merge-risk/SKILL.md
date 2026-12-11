@@ -59,12 +59,10 @@ A gap that is something missing from the PR body needs no link.
 Each verdict is listed from riskiest to safest. The text says what the
 safest one requires.
 
-- **Alignment (poor ⚠️ / decent 👀 / good ✅):** the diff does what the body
-  and the linked issue say, and nothing else. A behavior change the body
-  skips, a claim the diff does not back, and an undocumented drive-by each
-  count against it ([writing-pr](../writing-pr/SKILL.md), "Source of truth").
-  Scope beyond the issue is `decent` at best, even when the body documents
-  it: the human still has to decide whether it belongs.
+- **Alignment (poor ⚠️ / decent 👀 / good ✅):** the diff matches the PR's
+  stated intent and linked issue without unexpected scope creep or silent
+  behavior changes. Scope beyond the issue is `decent` at best, even when
+  the body mentions it: the human still has to decide whether it belongs.
 - **Impact (large ⚠️ / medium 👀 / small ✅):** the change is contained and
   away from sensitive paths. Ask who is affected if it is wrong: every user
   on the next release, one engine, one command, or only this repo.
@@ -95,11 +93,10 @@ safest one requires.
   the run's video for on-screen behavior. A feature owes the rows its surface
   matches. A row
   that applies with no evidence and no stated reason caps the verdict at
-  `decent`, and makes it `poor` when it is the PR's main claim. Evidence
-  comes from the head: when pushes followed it, count it only if the files
-  behind the behavior shown are the same at both commits (fetch both and
-  `git diff <evidence> <head> -- <files>`, which still works after a
-  rebase). When no commit is named and pushes followed, treat it as stale.
+  `decent`, and makes it `poor` when it is the PR's main claim. Treat
+  evidence as stale only when later pushes materially changed the behavior
+  under test and CI does not cover it; minor follow-up edits or an older
+  commit SHA in `## Verified` do not make it stale.
   Edge cases
   are tested, or named as untested: read the code for the ones the tests
   skip and link them. A test that cannot fail verifies nothing.

@@ -261,6 +261,46 @@ describe('engine extension members', () => {
     );
   });
 
+  it('snapshots only reportable viewport fields before running an engine step', async () => {
+    const size = { width: 640, height: 480, scale: 1.5, secret: 'private engine text' };
+    const engine = extended((step) => ({
+      resize: step<[typeof size], void>({ name: 'gadget.resize', viewport: (arg) => arg }, async (_call, arg) => { arg.height = 600; }),
+    }));
+    const { fixtures, steps } = await runtime(engine);
+    const { resize } = fixtures.context as unknown as { resize(arg: typeof size): Promise<void> };
+    const pending = resize(size);
+    size.width = 800;
+    await pending;
+    expect(steps.all()[0]?.viewport).toStrictEqual({ width: 640, height: 480, scale: 1.5 });
+  });
+
+  it('keeps the step result when its viewport callback throws', async () => {
+    const engine = extended((step) => ({
+      resize: step({ name: 'gadget.resize', viewport: () => { throw new Error('unavailable'); } }, async () => 'done'),
+    }));
+    const { fixtures, steps } = await runtime(engine);
+    const { resize } = fixtures.context as unknown as { resize(): Promise<string> };
+    await expect(resize()).resolves.toBe('done');
+    expect(steps.all()[0]).not.toHaveProperty('viewport');
+  });
+
+  it.each([
+    { width: 0, height: 480, scale: 1 },
+    { width: 640, height: 0, scale: 1 },
+    { width: 640.5, height: 480, scale: 1 },
+    { width: 640, height: 480.5, scale: 1 },
+    { width: 640, height: 480, scale: 0 },
+    { width: 640, height: 480, scale: Infinity },
+    { width: 640, height: 480, scale: NaN },
+  ])('omits an invalid engine viewport $width x $height at scale $scale from a successful step', async (size) => {
+    const { fixtures, steps } = await runtime(extended((step) => ({
+      resize: step({ name: 'gadget.resize', viewport: () => size }, async () => undefined),
+    })));
+    await (fixtures.context as unknown as { resize(): Promise<void> }).resize();
+    expect(steps.all()[0]?.status).toBe('passed');
+    expect(steps.all()[0]).not.toHaveProperty('viewport');
+  });
+
   it('builds a custom locator within a locator of the same session, and refuses one from another session or attempt', async () => {
     const engine = empty();
     const { fixtures } = await runtime(engine);

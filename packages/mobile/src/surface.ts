@@ -289,7 +289,7 @@ const MAX_LOCATED_REFS = 2048;
 
 /** What one open handle on the surface carries: the events it reports and where its video lands. */
 interface OpenHandle {
-  /** Names the handle to a device provider's recording, as an attempt id did. */
+  /** The attempt's id, or an opaque one: names the handle to a device provider's recording. */
   readonly attemptId: string;
   /** The handle keeps a trace: a locate's capture is reported as a `snapshot` event. */
   readonly traced: boolean;
@@ -759,7 +759,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     } else if (recording?.kind === 'lease') {
       await this.stopLeaseRecording(recording, options.signal);
     }
-    this.handle = { attemptId: randomUUID(), traced: options.traced === true, onEvent: options.onEvent, videoDir: undefined, recordings: [] };
+    this.handle = { attemptId: options.attemptId ?? randomUUID(), traced: options.traced === true, onEvent: options.onEvent, videoDir: undefined, recordings: [] };
     this.generation = new Map();
     this.located.clear();
   }

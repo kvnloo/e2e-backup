@@ -158,8 +158,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   readonly dialogs: DialogRouter;
   readonly browserName: BrowserName;
   readonly testIdAttribute: string;
-  /** Opaque id the provider's per-handle lease and recording are named by. */
-  private readonly attemptId = randomUUID();
+  /** The attempt's id, or an opaque one: the provider's per-handle lease and recording are named by it. */
+  private readonly attemptId: string;
   private session: AttemptSession | undefined;
   /** The browser a provider leased for this handle alone, released when it closes. */
   private lease: BrowserLease | undefined;
@@ -195,6 +195,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     const { settings } = worker;
     this.browserName = settings.browserName;
     this.testIdAttribute = settings.testIdAttribute;
+    this.attemptId = options.attemptId ?? randomUUID();
     this.latch = new ErrorLatch((error) => this.emit({ type: 'error', error }));
     this.dialogs = new DialogRouter(this.latch);
     this.documentSetup = worker.configuredInitScripts().map((script) => ({ script }));

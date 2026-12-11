@@ -256,6 +256,13 @@ describe('context.create() inside a test', { timeout: 120_000 }, () => {
     expect(fake.restoredStates).toHaveLength(2);
   });
 
+  it('opens each handle under an attempt id: the test\'s own its attempt\'s, a made context\'s one of its own', () => {
+    const ids = fake.opens.map((open) => open.attemptId);
+    expect(ids).toEqual(ids.map(() => expect.any(String)));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain(attemptOf('two users drive the app').id);
+  });
+
   it('keeps the made context\'s video among the test\'s artifacts, under its name', () => {
     const videos = attemptOf('two users drive the app').artifacts.filter((artifact) => artifact.kind === 'video');
     expect(videos.map((video) => video.actor)).toEqual([undefined, 'reviewer']);

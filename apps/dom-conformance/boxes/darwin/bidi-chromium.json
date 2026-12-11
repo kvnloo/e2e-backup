@@ -132,7 +132,7 @@
 "boolean attribute casing": {
   "documents": [
     [
-      {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":151}},
+      {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":244}},
       {"node":"tablist \"\"","rect":{"x":8,"y":8,"width":1264,"height":21}},
       {"node":"tab \"All\"","rect":{"x":8,"y":8,"width":30.828125,"height":21},"origin":{"x":10,"y":10}},
       {"node":"tab \"Recent\"","rect":{"x":38.828125,"y":8,"width":58.25,"height":21},"origin":{"x":40.828125,"y":10}},
@@ -143,11 +143,18 @@
       {"node":"button \"Pick Chosen\"","rect":{"x":8,"y":89,"width":1264,"height":54}},
       {"node":"listbox \"\"","rect":{"x":8,"y":107,"width":1264,"height":36}},
       {"node":"option \"Chosen\"","rect":{"x":8,"y":107,"width":1264,"height":18}},
-      {"node":"option \"Other\"","rect":{"x":8,"y":125,"width":1264,"height":18}}
+      {"node":"option \"Other\"","rect":{"x":8,"y":125,"width":1264,"height":18}},
+      {"node":"checkbox \"Remember me\"","rect":{"x":8,"y":143,"width":1264,"height":18}},
+      {"node":"button \"Menu\"","rect":{"x":8,"y":161,"width":49.359375,"height":21},"origin":{"x":10,"y":163}},
+      {"node":"button \"Bold\"","rect":{"x":61.359375,"y":161,"width":42.6875,"height":21},"origin":{"x":63.359375,"y":163}},
+      {"node":"button \"Save\"","rect":{"x":8,"y":182,"width":1264,"height":18}},
+      {"node":"button \"Delete\"","rect":{"x":8,"y":200,"width":1264,"height":18}},
+      {"node":"article \"\"","rect":{"x":8,"y":218,"width":1264,"height":18}},
+      {"node":"none \"\"","rect":{"x":8,"y":218,"width":1264,"height":18}}
     ]
   ],
   "tree": [
-    {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":151}},
+    {"node":"document \"\"","rect":{"x":0,"y":0,"width":1280,"height":244}},
     {"node":"tablist \"\"","rect":{"x":8,"y":8,"width":1264,"height":21}},
     {"node":"tab \"All\"","rect":{"x":8,"y":8,"width":30.828125,"height":21},"origin":{"x":10,"y":10}},
     {"node":"tab \"Recent\"","rect":{"x":38.828125,"y":8,"width":58.25,"height":21},"origin":{"x":40.828125,"y":10}},
@@ -158,7 +165,14 @@
     {"node":"button \"Pick Chosen\"","rect":{"x":8,"y":89,"width":1264,"height":54}},
     {"node":"listbox \"\"","rect":{"x":8,"y":107,"width":1264,"height":36}},
     {"node":"option \"Chosen\"","rect":{"x":8,"y":107,"width":1264,"height":18}},
-    {"node":"option \"Other\"","rect":{"x":8,"y":125,"width":1264,"height":18}}
+    {"node":"option \"Other\"","rect":{"x":8,"y":125,"width":1264,"height":18}},
+    {"node":"checkbox \"Remember me\"","rect":{"x":8,"y":143,"width":1264,"height":18}},
+    {"node":"button \"Menu\"","rect":{"x":8,"y":161,"width":49.359375,"height":21},"origin":{"x":10,"y":163}},
+    {"node":"button \"Bold\"","rect":{"x":61.359375,"y":161,"width":42.6875,"height":21},"origin":{"x":63.359375,"y":163}},
+    {"node":"button \"Save\"","rect":{"x":8,"y":182,"width":1264,"height":18}},
+    {"node":"button \"Delete\"","rect":{"x":8,"y":200,"width":1264,"height":18}},
+    {"node":"article \"\"","rect":{"x":8,"y":218,"width":1264,"height":18}},
+    {"node":"none \"\"","rect":{"x":8,"y":218,"width":1264,"height":18}}
   ]
 },
 "inputs": {

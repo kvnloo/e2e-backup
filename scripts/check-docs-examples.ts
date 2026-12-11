@@ -74,6 +74,8 @@ const EXAMPLES: Record<string, string> = {
   'docs/examples/appium/e2e.config.ts': 'docs/migrate/appium.mdx',
   'docs/examples/appium/tests/login.e2e.ts': 'docs/migrate/appium.mdx',
   'docs/examples/appium/tests/order-link.e2e.ts': 'docs/migrate/appium.mdx',
+  'docs/examples/xcuitest/e2e.config.ts': 'docs/migrate/xcuitest.mdx',
+  'docs/examples/xcuitest/tests/login.e2e.ts': 'docs/migrate/xcuitest.mdx',
   'docs/examples/fixtures/tests/fixtures.ts': 'docs/fixtures.mdx',
   'docs/examples/fixtures/tests/tasks.e2e.ts': 'docs/fixtures.mdx',
   'docs/examples/fixtures/platforms/e2e.config.ts': 'docs/fixtures.mdx',

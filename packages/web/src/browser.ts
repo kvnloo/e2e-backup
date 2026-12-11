@@ -33,6 +33,7 @@ import {
   withTimeout,
   type EngineCall,
   type EngineStepFactory,
+  type ViewportSize,
 } from '@e2e-dev/core/engine';
 import { classifyInputError } from './actions.ts';
 import {
@@ -1056,6 +1057,11 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     });
   };
 
+  const resize = step<[size: ViewportSize], void>(
+    { name: 'context.setViewport', viewport: (size) => ({ ...size, scale: surface.worker.settings.deviceScaleFactor ?? 1 }) },
+    (call, size) => surface.guard(call, 'setViewport', () => surface.setViewport(size)),
+  );
+
   const members: Omit<Browser, 'name' | 'version' | keyof Expectable<BrowserExpectation>> = {
     ...pageMembers(surface, step, resolveUrl, 'context'),
     reload: navigation('reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),
@@ -1186,8 +1192,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
       }
       return surface.guard(call, 'clearCookies', () => surface.requireContext().clearCookies(options));
     }),
-    setViewport: step({ name: 'context.setViewport' }, (call, size: { width: number; height: number }) =>
-      surface.guard(call, 'setViewport', () => surface.setViewport(size))),
+    setViewport: (size) => resize(typeof size === 'object' && size !== null ? { width: size.width, height: size.height } : size),
     emulateMedia: step({ name: 'context.emulateMedia', label: (media) => mediaLabel(media) }, async (call, media: WebMedia) => {
       if (typeof media !== 'object' || media === null) {
         throw new TestError('INVALID_ARGUMENT', 'context.emulateMedia takes { colorScheme?, reducedMotion? }');

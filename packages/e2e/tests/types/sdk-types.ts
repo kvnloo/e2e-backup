@@ -389,7 +389,7 @@ secrets.get('key') satisfies Secret;
 declare const openOptions: EngineOpenOptions;
 openOptions.basicAuth?.password satisfies string | undefined;
 // An engine reports what the app did as events on the handle open made: a closed set of types and levels.
-openOptions.onEvent?.({ type: 'network', method: 'GET', url: '/api/todos', status: 500 });
+openOptions.onEvent?.({ type: 'network', method: 'GET', url: '/api/todos', status: 500, statusText: 'Internal Server Error' });
 openOptions.onEvent?.({ type: 'console', level: 'error', text: 'boom' });
 // @ts-expect-error a console level is a closed union.
 openOptions.onEvent?.({ type: 'console', level: 'debug', text: 'boom' });
@@ -2227,6 +2227,7 @@ const steppedEngine = defineEngine({
   name: 'stepped', version: '1.0.0', platform: 'web',
   start: startExtending((step) => ({
     context: {
+      resize: step({ name: 'gadget.resize', viewport: (width: number, height: number) => ({ width, height, scale: 1 }) }, async () => {}),
       poke: step({ name: 'gadget.poke', label: (label: string) => `poke ${label}` }, async (call, label: string) => void [call.signal, label]),
     },
   })),

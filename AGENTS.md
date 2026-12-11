@@ -510,7 +510,7 @@ the way a user would.
   it generated and ran for `apps/testbed`: regenerate it when a playground
   route, label, or test it names changes.
 - `skills/migrate-to-e2e/`: a consumer skill that ports a Playwright,
-  Cypress, Selenium, Appium, Detox, Maestro, or TesterArmy suite one slice per session, the old
+  Cypress, Selenium, Appium, Detox, Maestro, XCUITest, or TesterArmy suite one slice per session, the old
   suite running beside the new one, with a `MIGRATION.md` progress file the next
   session resumes from. It routes to `docs/migrate/<runner>.mdx` for the
   API mapping, so a mapping change edits the guide, not the skill. Installed
@@ -646,18 +646,16 @@ thread handled, and labeled `Ready for Human Review`. "It compiles" and
   the `e2e` MCP server (`.mcp.json`), a scratch project for `init`, the docs
   site. If you cannot verify something, say so; never imply you did.
 - The PR body is the source of truth for the change (`writing-pr` skill):
-  `## Why` first (1-2 short sentences), `## What` with user-facing
-  examples for test/config/CLI API changes and exported type/signature
-  diffs for public contract changes (such as `e2e/engine`), `## Trade-offs`
-  one line each when relevant, `## Issue` when there is one, then
-  `## Verified`. No `## How it works` file lists and no `## Checklist`;
-  command output sits in a `<details>` fold. At most 120 visible words with
-  short, scannable bullets. It describes the head commit. After every push to a branch with an open PR, whatever the
-  task was, run the `writing-pr` skill's "After every push to an open PR"
-  steps. A push that changes how the PR works, its scope, or a measured
-  number edits the body in the same step, in place and never by appending,
-  and captures stale evidence again. Run the `unslop` pass on the text you
-  edit. A body and a diff that disagree are a review finding.
+  `## Why` first (1-2 short sentences stating the actual root cause, bug, or
+  goal), `## What` with user-facing examples for test/config/CLI API changes
+  and exported type/signature diffs for public contract changes (such as
+  `e2e/engine`), `## Issue` when there is one, then `## Verified`. No
+  `## Trade-offs`, `## How it works` file lists, or `## Checklist`; command
+  output sits in a `<details>` fold. At most 120 visible words with short,
+  scannable bullets. It describes the head commit. After a push that changes
+  behavior, public API, or scope, run the `writing-pr` skill's "After every
+  push to an open PR" steps to edit the body in place (never by appending),
+  and run the `unslop` pass on the text you edit.
 - `## Verified` states whether the change was run locally, what was seen in
   up to three bullets, and what was not run. The evidence: a main-vs-branch
   table for fixes, the `pnpm bench:ab` output in a fold for a perf claim or

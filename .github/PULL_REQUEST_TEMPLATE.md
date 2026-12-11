@@ -10,7 +10,7 @@ When CI is green and all review feedback is handled, comment `/ready` to ask for
 
 ## Why
 
-<!-- 1-2 short plain sentences: the problem and who hits it. -->
+<!-- 1-2 short sentences: the actual root cause, bug, or goal (not a contrived snippet or title restatement). -->
 
 ## What
 
@@ -20,10 +20,6 @@ contracts like e2e/engine or wire schemas. Then up to 3 short bullets (<= 20 wor
 on what changed for users. More go in a <details> fold. -->
 
 -
-
-## Trade-offs
-
-<!-- Optional, delete if none. One short line each: **Chose X, not Y.** Why. -->
 
 ## Issue
 

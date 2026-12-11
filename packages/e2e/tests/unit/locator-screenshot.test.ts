@@ -12,6 +12,7 @@ import { EngineError, resolveExpression, type SemanticNode } from '@e2e-dev/core
 import { encodeSync } from '@swc/anyfiles-image';
 import { decodePng, type RgbaImage } from '@e2e-dev/core/lib/internal/image';
 import type { Locator } from '@e2e-dev/core/lib/types';
+import { useFakeTime } from '../helpers/fake-time.ts';
 import { screenOver } from '../helpers/screen-over.ts';
 import { snapshot } from '../helpers/snapshot.ts';
 
@@ -19,6 +20,9 @@ import { snapshot } from '../helpers/snapshot.ts';
 function pngOf(image: RgbaImage): Uint8Array {
   return encodeSync(image, { format: 'png' });
 }
+
+// A slow runner can only stall these synchronous fake engines, and on fake time a stall uses up no test's timeout.
+useFakeTime();
 
 const VIEWPORT = { width: 100, height: 50 };
 const RED = [255, 0, 0, 255] as const;

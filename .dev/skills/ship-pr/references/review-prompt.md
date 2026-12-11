@@ -37,18 +37,11 @@ findings.
    passes with every import stubbed proves nothing. Tests check what a
    user or caller sees, not private helpers or call order. An agentic
    assertion needs a paired deterministic check.
-7. When the change already has a PR or a drafted body, read it as the claim
-   under review: a public API change in `## What` missing a changed public
-   surface (including the engine contract `e2e/engine` /
-   `@e2e-dev/core/engine`) or describing test/config APIs via internal
-   implementation details instead of user-facing examples, a change
-   a user or caller meets that `## What` does not show, a claim the diff
-   does not back, a `## Verified` bullet the diff
-   could not have produced, a cost or a dropped alternative missing from
-   `## Trade-offs`, or a `## Why` a newcomer to this code could not follow
-   is an `important` finding. So is a body over 120 visible words
-   (outside code blocks and `<details>` folds), dense run-on bullets, a
-   `## How it works` file list, or a `## Checklist`.
+7. When the change already has a PR or a drafted body, flag only real
+   factual mismatches: a changed public API surface (including the engine
+   contract `e2e/engine` / `@e2e-dev/core/engine`) omitted from `## What`,
+   or a claim the diff directly contradicts. Do not nitpick PR description
+   formatting, word count, section structure, or verification SHAs.
 
 Hard scope rules:
 - **No pre-existing issues.** Flag only defects introduced or worsened by

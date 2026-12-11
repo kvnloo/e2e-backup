@@ -196,6 +196,7 @@
               "migrate/appium",
               "migrate/detox",
               "migrate/maestro",
+              "migrate/xcuitest",
               "migrate/testerarmy"
             ]
           },

@@ -323,14 +323,70 @@ describe('createHandleSession', () => {
     } finally {
       clock.mockRestore();
     }
-    // A listing that opens a step has the whole budget; what follows it has only what the step left.
+    // A listing that opens a step has the whole budget; what follows it, a close's wait for its turn included, has only what the step left.
     expect(budgets.map(([method, timeoutMs]) => [method, timeoutMs < OP.timeoutMs])).toEqual([
       ['list', true],
       ['list', false],
       ['focus', true],
-      ['list', false],
+      ['list', true],
       ['close', true],
     ]);
+  });
+
+  it('closes tabs one at a time, so two closes at once leave one tab open', async () => {
+    const open = [{ id: 's1', title: 'One', focused: true, first: true }, { id: 's2', title: 'Two', focused: false, first: false }];
+    const closed: string[] = [];
+    const session = await sessionOver(observingHandle({
+        screens: {
+          list: async () => open.filter((screen) => !closed.includes(screen.id)),
+          focus: async () => undefined,
+          close: async ({ id }) => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            closed.push(id);
+          },
+        },
+      }));
+    const closes = await Promise.allSettled([session.app.closeTab(1, OP), session.app.closeTab(0, OP)]);
+    expect(closes.map((result) => result.status)).toEqual(['fulfilled', 'rejected']);
+    expect((closes[1] as PromiseRejectedResult).reason).toMatchObject({ code: 'ACTION_FAILED', message: 'the last open tab cannot be closed' });
+    expect(closed).toEqual(['s2']);
+  });
+
+  it.each([
+    ['its signal aborts', () => {
+      const controller = new AbortController();
+      return { operation: { ...OP, signal: controller.signal }, cancel: () => controller.abort(), code: 'CANCELLED' };
+    }],
+    ['its budget runs out', () => ({ operation: { ...OP, timeoutMs: 20 }, cancel: () => undefined, code: 'OPERATION_TIMEOUT' })],
+  ])('drops a queued tab close once %s, and the close ahead of it still runs alone', async (_, queued) => {
+    const open = ['s1', 's2', 's3'].map((id, index) => ({ id, title: id, focused: index === 0, first: index === 0 }));
+    const calls: string[] = [];
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const session = await sessionOver(observingHandle({
+        screens: {
+          list: async () => (calls.push('list'), open),
+          focus: async () => undefined,
+          close: async ({ id }) => {
+            calls.push(`close ${id}`);
+            await held;
+          },
+        },
+      }));
+    const first = session.app.closeTab(2, OP);
+    await vi.waitFor(() => expect(calls).toEqual(['list', 'close s3']));
+    const { operation, cancel, code } = queued();
+    const second = session.app.closeTab(1, operation);
+    cancel();
+    await expect(second).rejects.toMatchObject({ code });
+    // A third close waits for the first, not for the second that gave up.
+    const third = session.app.closeTab(1, OP);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toEqual(['list', 'close s3']);
+    release();
+    await first;
+    await third;
+    expect(calls).toEqual(['list', 'close s3', 'list', 'close s2']);
   });
 
   it('drops the tabs from an observation that spent its whole budget, rather than list them past it', async () => {

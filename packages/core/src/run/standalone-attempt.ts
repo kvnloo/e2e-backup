@@ -190,7 +190,7 @@ export async function launchAttempt(
   let launchCleanup: AttemptRecord['cleanup'] = 'complete';
   try {
     session = await executor.launchSession(
-      { session: options.state, recordings: { trace: undefined, video } }, artifacts.dir, attemptSignal,
+      { attemptId, session: options.state, recordings: { trace: undefined, video } }, artifacts.dir, attemptSignal,
       (cause) => { launchCleanup = 'failed'; recordFailure(cause, 'cleanup'); },
     );
   } catch (cause) { return failLaunch(cause, launchCleanup); }

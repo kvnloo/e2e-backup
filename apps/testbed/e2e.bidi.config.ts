@@ -33,6 +33,7 @@ export default {
     'tests/selectors-text.e2e.ts',
     'tests/selectors-role.e2e.ts',
     'tests/selectors-get-by.e2e.ts',
+    'tests/get-by-label.e2e.ts',
     'tests/locator-list.e2e.ts',
     'tests/locator-is-visible.e2e.ts',
     'tests/locator-convenience.e2e.ts',

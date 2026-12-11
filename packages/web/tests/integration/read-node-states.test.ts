@@ -156,4 +156,18 @@ describe('disabled state', () => {
     states.delete('host');
     await expectAgreesWithPlaywright(states);
   });
+
+  it('reads aria-disabled without case sensitivity, on the element and above it', async () => {
+    await page.setContent(`
+      <button data-testid="own" aria-disabled="TRUE">Own</button>
+      <div aria-disabled="TrUe"><button data-testid="inherited">Inherited</button></div>
+      <div role="group" aria-disabled="FALSE"><button data-testid="cut">Cut</button></div>
+      <span aria-disabled="TRUE" data-testid="plain">Plain</span>
+    `);
+    const states = await disabledByTestId();
+    expect(Object.fromEntries(states)).toMatchObject({ own: true, inherited: true, cut: false, plain: true });
+    // Playwright reports disabled only for the roles aria-disabled applies to; the reader takes the attribute on any element.
+    states.delete('plain');
+    await expectAgreesWithPlaywright(states);
+  });
 });

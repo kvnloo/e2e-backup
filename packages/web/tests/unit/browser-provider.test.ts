@@ -509,6 +509,15 @@ describe('attempt scope', () => {
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1']);
   });
 
+  it('leases the browser under the attempt id the open hands it', async () => {
+    const cloud = provider({ scope: 'attempt' });
+    const worker = await started(await prepared(cloud.impl, 1));
+    const { handle } = await openHandle(worker, { attemptId: 'attempt-1' });
+    expect(cloud.acquired.map((request) => request.attemptId)).toEqual(['attempt-1']);
+    await handle.dispose(cleanup());
+    await worker.dispose(cleanup());
+  });
+
   it('leases a browser of its own for a second handle open beside the first', async () => {
     const cloud = provider({ scope: 'attempt' });
     const worker = await started(await prepared(cloud.impl, 1));
@@ -772,6 +781,17 @@ describe('recording', () => {
     expect(readdirSync(handle.dir, { recursive: true, encoding: 'utf8' }).filter((name) => /\.(mp4|webm)$/.test(name))).toEqual([expect.stringMatching(/^[0-9a-f]{8}\/replay\.mp4$/)]);
     await handle.dispose(cleanup());
     expect(cloud.stopped).toEqual(['lease-0']);
+    await worker.dispose(cleanup());
+  });
+
+  it('names the recording by the attempt id the open hands it', async () => {
+    const cloud = recordingProvider();
+    const worker = await started(await prepared(cloud.impl, 1));
+    const { handle } = await openHandle(worker, { attemptId: 'attempt-1' });
+    await handle.artifacts.startVideo!(call());
+    await handle.artifacts.stopVideo!(call());
+    expect(cloud.recorded.map(({ context }) => context.attemptId)).toEqual(['attempt-1']);
+    await handle.dispose(cleanup());
     await worker.dispose(cleanup());
   });
 

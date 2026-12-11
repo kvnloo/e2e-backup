@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Report1Document, ReportAttempt, ReportExplore, ReportExploreFinding, ReportFilter, ReportResult, ReportSerialGroup, ReportStep } from '../../src/report/build.ts';
+import { usageText } from '../../src/report/format.ts';
 import { markdown, renderMarkdownReport } from '../../src/report/markdown.ts';
 import type { FinishedRun } from '../../src/run-types.ts';
 import { REPORT_AT, reportAttempt, reportDocument, reportError, reportResult, reportStep, reportTarget } from '../helpers/report.ts';
@@ -146,10 +147,30 @@ const links = {
   sourceUrl: (file: string, line: number) => `https://github.com/o/r/blob/abc/${file}#L${line}`,
 };
 
-/** A run that used the agent, with the usage the runner sums. */
+/** What a model-backed step reports: its calls and tokens, cached reads part of the input. */
+function model(inputTokens: number, outputTokens: number, cacheReadTokens: number): NonNullable<ReportStep['model']> {
+  return {
+    provider: 'openai',
+    model: 'gpt-test',
+    endpoint: 'https://api.openai.com/v1',
+    adapterVersion: '1',
+    policyVersion: '1',
+    calls: 1,
+    tokenAccounting: 'provider',
+    peakTokensPerCall: inputTokens + outputTokens,
+    inputTokens,
+    outputTokens,
+    cacheReadTokens,
+  };
+}
+
+/** A run that used the agent, with the usage the runner sums from its one model-backed step. */
 function spent(document: Report1Document): Report1Document {
-  document.run.usage = { ...document.run.usage, modelTokens: 128_400, modelCachedTokens: 79_600, estimatedCostUsd: 0.31 };
-  return document;
+  const copy = structuredClone(document);
+  const agentStep = copy.run.results.flatMap((result) => result.attempts.flatMap((each) => each.steps)).find((each) => each.kind === 'agent');
+  if (agentStep !== undefined) agentStep.model = model(120_000, 8_400, 74_400);
+  copy.run.usage = { ...copy.run.usage, modelTokens: 128_400, modelCachedTokens: 74_400, estimatedCostUsd: 0.31 };
+  return copy;
 }
 
 describe('renderMarkdownReport', () => {
@@ -485,6 +506,45 @@ describe('renderMarkdownReport', () => {
     expect(usage(950, 0.004)).toContain('1 agent step · 1 model call · 950 tokens · $0.0040\n');
     expect(usage(9_400, 1.5)).toContain('· 9.4k tokens · $1.50\n');
     expect(usage(2_400_000, 12)).toContain('· 2.4M tokens · $12.00\n');
+  });
+
+  it('reads the cached share against the input tokens, as the terminal does, over results and serial members alike', () => {
+    // 10k input, all of it served from the prompt cache, and 10k output: the input is 100% cached.
+    const cachedStep = (index: number, cacheRead: number) => step({ index, kind: 'agent', api: 'agent.act', label: 'sign in', metrics: metrics(1), model: model(10_000, 10_000, cacheRead) });
+    const result = named({ title: 'signs in', status: 'passed', attempts: [attempt({ steps: [cachedStep(0, 10_000)] })] });
+    const document = page({ results: [result] });
+    document.run.usage = { ...document.run.usage, modelTokens: 20_000, modelCachedTokens: 10_000 };
+    const terminal = usageText({ calls: 1, tokens: 20_000, inputTokens: 10_000, cachedTokens: 10_000, costUsd: undefined });
+    expect(terminal).toBe('20.0k tokens · 100% cached');
+    expect(renderMarkdownReport(document)).toContain('· 20.0k tokens (100% cached)\n');
+
+    // A serial member's steps live on its group; its input counts too. 20k input, 10k cached.
+    const member = named({ title: 'step two', status: 'passed', serialGroupId: 'g1' });
+    const group: ReportSerialGroup = {
+      id: 'g1',
+      serialId: 'g1',
+      declarationIndex: 0,
+      file: member.file,
+      source: member.source,
+      titlePath: ['group'],
+      targetId: 'web',
+      platform: 'web',
+      agent: 'default',
+      repeat: 0,
+      memberTestIds: [member.testId],
+      status: 'passed',
+      attempts: [
+        {
+          ...attempt(),
+          status: 'passed',
+          members: [{ id: 'm', index: 0, testId: member.testId, status: 'passed', startedAt: REPORT_AT, durationMs: 40, steps: [cachedStep(0, 0)], secondaryErrors: [] }],
+        },
+      ],
+    };
+    const both = page({ results: [result, member], serialGroups: [group] });
+    both.run.usage = { ...both.run.usage, modelTokens: 40_000, modelCachedTokens: 10_000 };
+    expect(usageText({ calls: 2, tokens: 40_000, inputTokens: 20_000, cachedTokens: 10_000, costUsd: undefined })).toBe('40.0k tokens · 50% cached');
+    expect(renderMarkdownReport(both)).toContain('· 40.0k tokens (50% cached)\n');
   });
 
   it('names the target only when the results ran on several: under a block title, on the file rows, and in the footer, capped there', () => {

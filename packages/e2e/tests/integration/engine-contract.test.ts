@@ -187,6 +187,9 @@ test('flaky against engine', { retries: 1 }, async ({ app }) => {
       expect(result.status).toBe('flaky');
       expect(fake.events.filter((event) => /^(open|close):/.test(event))).toEqual(['open:0', 'close:0', 'open:1', 'close:1']);
       expect(fake.stats().maxConcurrentHandles).toBe(1);
+      // Each open names the attempt the report records, so a provider's lease and recording are found by it.
+      expect(fake.opens.map((open) => open.attemptId)).toEqual(result.attempts.map((attempt) => attempt.id));
+      expect(new Set(fake.opens.map((open) => open.attemptId)).size).toBe(2);
       project.cleanup();
     },
     60_000,
@@ -318,6 +321,7 @@ test.describe('wizard', { serial: true, retries: 2 }, () => {
       const group = outcome.report.run.serialGroups[0]!;
       expect(group.status).toBe('failed');
       expect(group.attempts).toHaveLength(3);
+      expect(fake.opens.map((open) => open.attemptId)).toEqual(group.attempts.map((attempt) => attempt.id));
       const attempt = group.attempts[0]!;
       expect(attempt.error?.phase).toBe('launch');
       expect(attempt.error?.category).toBe('infrastructure');

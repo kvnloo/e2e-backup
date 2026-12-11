@@ -219,6 +219,26 @@ function agentTotals(steps: readonly ReportStep[]): { steps: number; replayed: n
 }
 
 /**
+ * The input tokens of every model-backed step in the run, and the part of them
+ * the provider served from its prompt cache: the share the terminal shows.
+ * `run.usage.modelTokens` adds the output, so it is not the denominator. A
+ * serial member's steps live on its group's attempts, not on its result.
+ */
+function modelInput(run: ReportRun): { input: number; cached: number } {
+  const steps = [
+    ...run.results.flatMap((result) => result.attempts.flatMap((attempt) => attempt.steps)),
+    ...run.serialGroups.flatMap((group) => group.attempts.flatMap((attempt) => attempt.members.flatMap((member) => member.steps))),
+  ];
+  let input = 0;
+  let cached = 0;
+  for (const step of steps) {
+    input += step.model?.inputTokens ?? 0;
+    cached += step.model?.cacheReadTokens ?? 0;
+  }
+  return { input, cached };
+}
+
+/**
  * `41 agent steps · 12 replayed from cache · 128.4k tokens (62% cached) · $0.31`,
  * under the headline of a run that used the agent; a deterministic run has
  * nothing to say here.
@@ -230,8 +250,8 @@ function spendLine(run: ReportRun, entries: readonly Entry[]): string | undefine
   if (totals.replayed > 0) parts.push(`${totals.replayed} replayed from cache`);
   if (totals.calls > 0) parts.push(plural(totals.calls, 'model call'));
   if (run.usage.modelTokens > 0) {
-    const cached = run.usage.modelCachedTokens ?? 0;
-    const share = cached === 0 ? '' : ` (${Math.round((cached / run.usage.modelTokens) * 100)}% cached)`;
+    const { input, cached } = modelInput(run);
+    const share = cached === 0 || input === 0 ? '' : ` (${Math.round((cached / input) * 100)}% cached)`;
     parts.push(`${formatTokens(run.usage.modelTokens)} tokens${share}`);
   }
   if (run.usage.estimatedCostUsd !== undefined) parts.push(formatCost(run.usage.estimatedCostUsd));

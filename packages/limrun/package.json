@@ -54,8 +54,8 @@
   },
   "devDependencies": {
     "@e2e-dev/mobile": "workspace:*",
-    "@limrun/api": "0.90.0",
-    "@types/node": "26.6.11",
+    "@limrun/api": "0.92.0",
+    "@types/node": "26.6.12",
     "e2e": "workspace:*",
     "typescript": "7.0.2",
     "vitest": "5.1.2"

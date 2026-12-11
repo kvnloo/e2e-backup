@@ -52,6 +52,16 @@ export interface ResolveExpressionOptions {
    * `states.hidden` alone.
    */
   readonly offTree?: (node: SemanticNode) => boolean;
+  /**
+   * Returns the labels for a node, or `undefined` when it has none. On the
+   * web, those labels come from `aria-label`, each `aria-labelledby` target,
+   * and each associated `<label>`. When set, a `label` query matches those
+   * labels instead of `name`, so a button named by its own text doesn't
+   * match, and returns every match instead of only the innermost one. When
+   * omitted, a `label` query matches `name`, which on a device or desktop
+   * app is the accessibility label.
+   */
+  readonly labels?: (node: SemanticNode) => readonly string[] | undefined;
 }
 
 /**
@@ -73,7 +83,8 @@ export function shownText(node: Pick<SemanticNode, 'name' | 'text'>): string | u
  * states, and the heading level, and never matches a hidden node; `label`
  * matches the name and `text` what the node shows (`shownText`, or the text
  * alone with `textQuery: 'text'`), and both answer with the innermost match,
- * since a container echoing a descendant's text is not a second match;
+ * since a container echoing a descendant's text is not a second match. With
+ * `labels`, `label` matches the returned labels instead and keeps every match.
  * `placeholder`, `displayValue`, and `testId` compare their one field.
  * `visible` drops hidden nodes from any kind. `scope`, on a query or a
  * custom node, searches strict descendants of the scope's matches; `filter`
@@ -145,7 +156,7 @@ function resolve(
       const textQuery = options.textQuery ?? 'nameOrText';
       const scope = expression.scope === undefined ? undefined : resolve(expression.scope, within, tree, options);
       const pool = scope === undefined ? [within] : descendantRanges(scope, within, tree);
-      const matchesKind = compileQueryMatcher(expression.query, textQuery);
+      const matchesKind = compileQueryMatcher(expression.query, textQuery, options.labels);
       const { offTree } = options;
       const matchesQuery = expression.query.kind === 'role' && offTree !== undefined ? (node: SemanticNode): boolean => matchesKind(node) && !offTree(node) : matchesKind;
       const inside: SemanticNode[] = [];
@@ -158,7 +169,8 @@ function resolve(
       // An element whose text is its own content is what a browser's scoped text query answers with.
       const own = textQuery === 'text' && expression.query.kind === 'text' ? (scope ?? []).filter(matchesQuery) : [];
       const matches = own.length === 0 ? inside : inDocumentOrder([...own, ...inside], within, tree);
-      return INNERMOST_KINDS.has(expression.query.kind) ? innermostOnly(matches, tree) : matches;
+      const innermost = INNERMOST_KINDS.has(expression.query.kind) && !(expression.query.kind === 'label' && options.labels !== undefined);
+      return innermost ? innermostOnly(matches, tree) : matches;
     }
     case 'filter': {
       const source = resolve(expression.source, within, tree, options);
@@ -315,12 +327,20 @@ function roleState(node: SemanticNode, key: (typeof STATE_KEYS)[number]): boolea
  * leave visibility to the action or assertion, unless the query says
  * `visible`, which drops hidden nodes for every kind.
  */
-function compileQueryMatcher(query: SemanticQuery, textQuery: NonNullable<ResolveExpressionOptions['textQuery']>): (node: SemanticNode) => boolean {
-  const matches = compileKindMatcher(query, textQuery);
+function compileQueryMatcher(
+  query: SemanticQuery,
+  textQuery: NonNullable<ResolveExpressionOptions['textQuery']>,
+  labels: ResolveExpressionOptions['labels'],
+): (node: SemanticNode) => boolean {
+  const matches = compileKindMatcher(query, textQuery, labels);
   return query.visible === true ? (node) => node.states?.hidden !== true && matches(node) : matches;
 }
 
-function compileKindMatcher(query: SemanticQuery, textQuery: NonNullable<ResolveExpressionOptions['textQuery']>): (node: SemanticNode) => boolean {
+function compileKindMatcher(
+  query: SemanticQuery,
+  textQuery: NonNullable<ResolveExpressionOptions['textQuery']>,
+  labels: ResolveExpressionOptions['labels'],
+): (node: SemanticNode) => boolean {
   switch (query.kind) {
     case 'role': {
       const role = query.value;
@@ -346,6 +366,10 @@ function compileKindMatcher(query: SemanticQuery, textQuery: NonNullable<Resolve
     }
     case 'label': {
       const matches = compileTextMatcher(query.value);
+      if (labels !== undefined) {
+        return (node) => labels(node)?.some(matches) === true;
+      }
+
       return (node) => node.name !== undefined && matches(node.name);
     }
     case 'placeholder': {

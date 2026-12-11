@@ -24,7 +24,7 @@ import {
 } from '../internal/errors.ts';
 import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
-import { MAX_TIMER_MS, pollDelay, sleep } from '../internal/time.ts';
+import { MAX_TIMER_MS, pollDelay, sleep, withAbort } from '../internal/time.ts';
 import { pixelsProvenMasked } from '../run/secrecy.ts';
 import type {
   EngineDisposeOptions,
@@ -96,6 +96,8 @@ export type SessionEvent = Extract<
 
 /** What `HandleSession.open` hands `EngineWorker.open` besides the session's own callbacks. */
 export interface HandleSessionOpenOptions {
+  /** See `EngineOpenOptions.attemptId`. */
+  readonly attemptId?: string;
   readonly basicAuth?: { readonly username: string; readonly password: string };
   readonly signal: AbortSignal;
 }
@@ -446,6 +448,36 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     return checkScreen(screen);
   };
 
+  /**
+   * The end of the `closeTab` queue. Closes take turns, so each lists the open
+   * tabs after the one before it closed its own: two closes at once never both
+   * see a second tab and leave none open.
+   */
+  let tabCloses: Promise<void> = Promise.resolve();
+  const closeTab = async (index: number, operation: EngineCall): Promise<void> => {
+    const startedMs = Date.now();
+    const ahead = tabCloses;
+    const turn = (async () => {
+      const { call, done } = engineCall(operation);
+      try {
+        // Past its budget the queued close times out, as the engine call it never made would have.
+        const { signal } = call;
+        await withAbort(ahead, signal, () => (signal.reason instanceof EngineError ? signal.reason : new EngineError('CANCELLED', 'closing a tab cancelled', { retryable: false })));
+      } finally {
+        done();
+      }
+      const listed = await listScreensRaw(leftSince(operation, startedMs));
+      if (listed.length <= 1) throw new TestError('ACTION_FAILED', 'the last open tab cannot be closed');
+      const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
+      if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
+      await closeScreenRaw(leftSince(operation, startedMs), { id: checkScreen(screen).id });
+      memories.delete(screen.id);
+    })();
+    // A close that gave up in the queue still holds the next one behind those ahead of it.
+    tabCloses = Promise.allSettled([ahead, turn]).then(() => undefined);
+    await turn;
+  };
+
   const restart = guard('app restart', (h) => h.restart, (h, call) => h.restart?.(call));
   const app: SessionApp = {
     open: (url, operation) => navigateRaw(operation, { url }),
@@ -456,15 +488,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const { id } = await screenAt(index, operation);
       await focusScreenRaw(leftSince(operation, startedMs), { id });
     },
-    async closeTab(index, operation) {
-      const startedMs = Date.now();
-      const listed = await listScreensRaw(operation);
-      if (listed.length <= 1) throw new TestError('ACTION_FAILED', 'the last open tab cannot be closed');
-      const screen = Number.isSafeInteger(index) ? listed[index] : undefined;
-      if (screen === undefined) throw new TestError('ACTION_FAILED', `there is no tab ${String(index + 1)}: ${String(listed.length)} are open`);
-      await closeScreenRaw(leftSince(operation, startedMs), { id: checkScreen(screen).id });
-      memories.delete(screen.id);
-    },
+    closeTab,
     // Present only while the open handle declares it.
     get restart() {
       return handle?.restart === undefined ? undefined : restart;
@@ -871,6 +895,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       let opened: unknown;
       try {
         opened = await worker.open({
+          ...(openOptions.attemptId === undefined ? {} : { attemptId: openOptions.attemptId }),
           ...(openOptions.basicAuth === undefined ? {} : { basicAuth: openOptions.basicAuth }),
           ...(traced ? { traced: true } : {}),
           onEvent: route,
