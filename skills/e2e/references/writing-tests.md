@@ -438,11 +438,11 @@ sort copies before comparing the complete observed and expected lists.
   `setInputFiles()`, and more. `fill` sends no key events; when the app
   reacts to keystrokes (autocomplete, masked input) use
   `pressSequentially`. Coordinates (`screen.tapAt`) are a last resort.
-- **Touch** in a browser: with `web({ touchscreen: true })` (Chromium
-  only), `tap()`, `doubleTap()`, `longPress()`, `check()`, `uncheck()`,
-  `dragTo()`, `swipe()`, and `screen.tapAt()` send touch input, while
-  `click()`, `dblclick()`, `hover()`, `secondaryTap()`, and `screen.mouse`
-  stay mouse input.
+- **Touch**: with `web({ touchscreen: true })` (Chromium only) or
+  `electron({ touchscreen: true })`, `tap()`, `doubleTap()`, `longPress()`,
+  `check()`, `uncheck()`, `dragTo()`, `swipe()`, and `screen.tapAt()` send
+  touch input, while `click()`, `dblclick()`, `hover()`, `secondaryTap()`,
+  and `screen.mouse` stay mouse input.
 - **Reads** (`textContent()`, `inputValue()`, `isChecked()`) wait for one
   match, then read once with no retry; `isVisible()` and `count()` answer
   at once. For a value that has to settle use `expect`, not a read.

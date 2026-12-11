@@ -26,13 +26,20 @@ export interface NodeOps {
   checkEnabled(enabled: boolean): Readiness;
   /** Whether a click at the viewport point lands on the element, a node inside it, or a label for it. */
   hitTest(x: number, y: number): Readiness;
+  /**
+   * Whether the box a pointer reaches the element through is the same in
+   * two animation frames in a row, as Playwright's `stable` check reads it:
+   * not while it slides or resizes. That box is the element's, or for a
+   * checkbox or radio with no box, the label of its own that draws it.
+   */
+  checkStable(): Promise<Readiness>;
   scrollIntoView(): void;
   /**
    * For a checkbox or radio with no box that a label of its own draws: the
-   * viewport point at that label's centre, scrolled into view, which a click
-   * reaches the control through. Null for any other node.
+   * viewport point at that label's centre, scrolled into view when `scroll`
+   * asks, which a click reaches the control through. Null for any other node.
    */
-  labelPoint(): { readonly x: number; readonly y: number } | null;
+  labelPoint(scroll: boolean): { readonly x: number; readonly y: number } | null;
   /** Focuses the element: `held` when it holds focus after, `moved` when the app sent focus elsewhere, `none` when it cannot take focus and focus stayed where it was. */
   focus(): 'held' | 'moved' | 'none';
   blur(): void;
@@ -83,6 +90,8 @@ export interface NodeOps {
   takesText(): boolean;
   /** How much of the element's box is inside the window, past what its scrolling ancestors clip. */
   viewportIntersection(): { readonly intersects: boolean; readonly ratio: number };
+  /** The part of the element's box its overflow-clipping ancestors and the window leave in view, in viewport CSS pixels; null when none of it is. */
+  visibleBox(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
 }
 
 /** Runs one of `NodeOps` on `node`. */
@@ -110,6 +119,18 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const live = (): Element => {
     if (owner?.isConnected !== true) throw new Error('Node is detached: it is no longer in the document');
     return owner;
+  };
+  /** The visible label of its own that draws a checkbox or radio with no box; null for any other element. */
+  const drawingLabel = (element: Element): HTMLLabelElement | null => {
+    if (!(element instanceof HTMLInputElement) || (element.type !== 'checkbox' && element.type !== 'radio')) return null;
+    const own = element.getBoundingClientRect();
+    if (own.width > 0 && own.height > 0) return null;
+    for (const label of element.labels ?? []) {
+      if (!label.checkVisibility({ visibilityProperty: true })) continue;
+      const box = label.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) return label;
+    }
+    return null;
   };
   /**
    * The element a field action works on: the node, or, for a node inside a
@@ -515,18 +536,25 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (label !== null && label.control === element && !label.contains(hit.closest(INTERACTIVE))) return { ok: true };
       return { ok: false, reason: `another element (${hit.tagName.toLowerCase()}${hit.id === '' ? '' : `#${hit.id}`}) would receive the click` };
     },
-    labelPoint() {
-      const element = live();
-      if (!(element instanceof HTMLInputElement) || (element.type !== 'checkbox' && element.type !== 'radio')) return null;
-      const own = element.getBoundingClientRect();
-      if (own.width > 0 && own.height > 0) return null;
-      for (const label of element.labels ?? []) {
-        if (!label.checkVisibility({ visibilityProperty: true })) continue;
-        label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        const box = label.getBoundingClientRect();
-        if (box.width > 0 && box.height > 0) return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
-      }
-      return null;
+    async checkStable() {
+      const target = live();
+      const element = drawingLabel(target) ?? target;
+      const box = (): string => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return `${x} ${y} ${width} ${height}`;
+      };
+      // A hidden document renders no frames: its animations still advance, so a frame's time stands in for one.
+      const frame = (): Promise<string> =>
+        new Promise((resolve) => (document.visibilityState === 'hidden' ? setTimeout(() => resolve(box()), 16) : requestAnimationFrame(() => resolve(box()))));
+      const before = await frame();
+      return (await frame()) === before ? { ok: true } : { ok: false, reason: 'it is not stable (it is still moving)' };
+    },
+    labelPoint(scroll) {
+      const label = drawingLabel(live());
+      if (label === null) return null;
+      if (scroll) label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const box = label.getBoundingClientRect();
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
     },
     scrollIntoView() {
       live().scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
@@ -702,6 +730,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const inside = shown === null ? 0 : shown.width * shown.height;
       const ratio = Math.min(1, inside / (box.width * box.height));
       return { intersects: inside > 0, ratio };
+    },
+    visibleBox() {
+      return inView(live()).shown;
     },
     takesText() {
       const active = live();
