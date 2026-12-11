@@ -7,7 +7,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CallBudget, EngineError, raceAbort, sleep, withinCleanupBudget, type EngineCall } from '@e2e-dev/core/lib/engine/index';
+import { CallBudget, EngineError, raceAbort, sleep, TestError, translateCallFailure, withinCleanupBudget, type EngineCall } from '@e2e-dev/core/lib/engine/index';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -68,6 +68,11 @@ describe('raceAbort', () => {
     await expect(raceAbort(work, spent, 'call')).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
     expect(work).not.toHaveBeenCalled();
   });
+
+  it('keeps a timeout one when the work\'s own wait on the signal rejects first with CANCELLED', async () => {
+    const signal = AbortSignal.timeout(20);
+    await expect(raceAbort(() => sleep(200, signal), signal, 'call')).rejects.toMatchObject({ name: 'EngineError', code: 'OPERATION_TIMEOUT', message: 'call timed out' });
+  });
 });
 
 describe('CallBudget', () => {
@@ -127,6 +132,38 @@ describe('CallBudget', () => {
     expect(seen).toEqual([['tap', true]]);
   });
 
+  it('never runs work once its deadline passed', async () => {
+    const work = vi.fn(async () => 'ran');
+    await expect(new CallBudget(call(0), 'tap').run(work)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    const spent = new CallBudget(call(5), 'tap');
+    await sleep(20);
+    await expect(spent.run(work)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it('reports a cancellation the caller classified, after input went out, as ACTION_MAY_HAVE_COMMITTED', async () => {
+    const closing = new AbortController();
+    const budget = new CallBudget(call(5_000, closing.signal), 'tap');
+    const sent = budget.run(() => budget.send(() => sleep(200, closing.signal)));
+    closing.abort(new TestError('CANCELLED', 'the context closed'));
+    await expect(sent).rejects.toMatchObject({ name: 'EngineError', code: 'ACTION_MAY_HAVE_COMMITTED', cause: { code: 'CANCELLED' } });
+    const unsent = new AbortController();
+    const held = new CallBudget(call(5_000, unsent.signal), 'tap');
+    const waiting = held.run(() => sleep(200, unsent.signal));
+    const closed = new TestError('CANCELLED', 'the context closed');
+    unsent.abort(closed);
+    await expect(waiting).rejects.toBe(closed);
+  });
+
+  it('keeps its own timeout one when the work\'s wait on the call\'s signal rejects first with CANCELLED', async () => {
+    const timingOut = new AbortController();
+    const budget = new CallBudget(call(5_000, timingOut.signal), 'tap');
+    const running = budget.run(() => sleep(200, timingOut.signal));
+    timingOut.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its 5000ms budget', { retryable: false }));
+    await expect(running).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', message: 'tap timed out after 5000ms' });
+    expect(budget.live()).toBe(false);
+  });
+
   it('keeps a classified failure as it is, and makes an unclassified one ENGINE_FAILURE', async () => {
     const refused = new EngineError('NOT_ACTIONABLE', 'covered', { retryable: false });
     await expect(new CallBudget(call(1_000), 'tap').run(() => Promise.reject(refused))).rejects.toBe(refused);
@@ -157,5 +194,21 @@ describe('withinCleanupBudget', () => {
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(settled).toBe(true);
+  });
+});
+
+describe('translateCallFailure', () => {
+  const foreign = (code: string, retryable: boolean): Error => Object.assign(new Error(`${code} elsewhere`), { name: 'EngineError', code, retryable });
+
+  it('keeps an engine error from another copy of the contract as it is, retryable included', () => {
+    const stale = foreign('NODE_STALE', true);
+    expect(translateCallFailure(stale, 'tap', false)).toBe(stale);
+  });
+
+  it('reports one after input went out as ACTION_MAY_HAVE_COMMITTED, as its own copy\'s', () => {
+    expect(translateCallFailure(foreign('NODE_STALE', true), 'tap', true)).toMatchObject({ name: 'EngineError', code: 'ACTION_MAY_HAVE_COMMITTED', retryable: false });
+    expect(translateCallFailure(foreign('OPERATION_TIMEOUT', false), 'tap', true)).toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    const refused = foreign('NOT_ACTIONABLE', false);
+    expect(translateCallFailure(refused, 'tap', true)).toBe(refused);
   });
 });

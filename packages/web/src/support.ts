@@ -288,6 +288,8 @@ export function cancelled(text: string): EngineError {
 export class BackgroundHandlers {
   private readonly running = new Map<Promise<void>, string>();
   private abandoned = false;
+  /** Set once a failure was reported: the attempt already fails with it, so `flush` waits for nothing more. */
+  private failed = false;
 
   constructor(private readonly report: (error: unknown) => void = () => undefined) {}
 
@@ -308,11 +310,12 @@ export class BackgroundHandlers {
    * called. One that outlives the budget fails closed: a `CLEANUP_TIMEOUT`
    * naming it is reported, and whatever it fails with afterwards is dropped
    * here on purpose rather than landing on a verdict already reached. A
-   * handler that starts during the wait is left to the next flush. Never
-   * throws.
+   * handler that starts during the wait is left to the next flush. Once a
+   * failure was reported it returns at once, so a hung handler never delays
+   * the failure the attempt already has. Never throws.
    */
   async flush(call: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<void> {
-    if (this.abandoned || this.running.size === 0) return;
+    if (this.failed || this.abandoned || this.running.size === 0) return;
     const waited = [...this.running.keys()];
     await withinCleanupBudget(Promise.all(waited), call);
     const outlived = waited.filter((path) => this.running.has(path));
@@ -324,6 +327,7 @@ export class BackgroundHandlers {
   }
 
   private send(error: Error): void {
+    this.failed = true;
     try {
       this.report(error);
     } catch {

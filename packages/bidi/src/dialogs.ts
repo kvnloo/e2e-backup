@@ -71,8 +71,12 @@ export class DialogRouter {
 
   private async route(dialog: OpenedDialog): Promise<void> {
     const handler = this.handlers.at(-1)?.handler;
+    // A refused second answer reaches both the handler's call and, through a handler that awaited it, the catch below: it is reported once.
+    const reported = new WeakSet<Error>();
     const fail = (error: Error): void => {
-      if (!this.closed) this.onError(error);
+      if (this.closed || reported.has(error)) return;
+      reported.add(error);
+      this.onError(error);
     };
     if (handler === undefined) {
       fail(new EngineError('INVALID_STATE', `unhandled ${dialog.type} dialog: ${dialog.message}`, { retryable: false }));

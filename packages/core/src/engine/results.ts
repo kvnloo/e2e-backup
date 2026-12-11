@@ -51,6 +51,31 @@ export function checkExtension(value: unknown, engineName: string): EngineExtens
   return value as EngineExtension;
 }
 
+/**
+ * `extension` with `screen` in place of its own. Every other member is read
+ * off `extension` on each access, so a class-based extension keeps its
+ * getters, their `this` (private fields included), and their late facts.
+ */
+export function withScreen(extension: EngineExtension, screen: NonNullable<EngineExtension['screen']>): EngineExtension {
+  // A member the engine left out reads as undefined, as every reader of an extension takes it.
+  const forwarded: { readonly [Key in 'context' | 'metadata' | 'agentTools' | 'aliases' | 'screen']-?: EngineExtension[Key] | undefined } = {
+    get context() {
+      return extension.context;
+    },
+    get metadata() {
+      return extension.metadata;
+    },
+    get agentTools() {
+      return extension.agentTools;
+    },
+    get aliases() {
+      return extension.aliases;
+    },
+    screen,
+  };
+  return forwarded as EngineExtension;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) return false;
   const prototype: unknown = Object.getPrototypeOf(value);

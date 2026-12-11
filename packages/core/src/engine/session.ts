@@ -55,7 +55,7 @@ import {
   type ViewportPoint,
   type ViewportSize,
 } from './contract.ts';
-import { checkExtension, checkIntersection, checkStorage, handleShapeProblem } from './results.ts';
+import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreen } from './results.ts';
 import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell } from './session-routes.ts';
 import { engineCall, raceAbort } from './timing.ts';
 import {
@@ -69,6 +69,7 @@ import {
   type SessionApp,
   type SessionArtifacts,
   type SessionVideoSegment,
+  type SessionCall,
   type TargetSession,
 } from './surface.ts';
 
@@ -348,7 +349,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    * member that answers `undefined` is never taken for a missing one. The
    * call's signal is bounded by the operation's budget and its failure
    * normalized. A step's operation (`steps`, the default) throws a pending
-   * `error` event first; the harness's own reads and cleanup leave it.
+   * `error` event first; the harness's own reads and cleanup, and a
+   * diagnostic call (`SessionCall.diagnostic`), leave it.
    */
   const guard =
     <A extends unknown[], R>(
@@ -357,17 +359,17 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       invoke: (current: EngineSessionHandle, call: EngineCall, ...args: A) => Promise<R> | undefined,
       steps = true,
     ) =>
-    async (operation: EngineCall, ...args: A): Promise<R> => {
+    async (operation: SessionCall, ...args: A): Promise<R> => {
       const current = requireHandle();
       if (member(current) === undefined) return unsupported(what);
-      if (steps) throwPending();
+      const step = steps && operation.diagnostic !== true;
+      if (step) throwPending();
       const { call, done } = engineCall(operation);
       try {
         // The member is there, so what it answered is its own, undefined included.
         return (await invoke(current, call, ...args)) as R;
       } catch (cause) {
-        // One reported while the call ran is its cause: a route handler that failed aborts the request the call waited on.
-        if (steps) throwPending();
+        if (step) throwPendingOver(cause, operation.signal);
         return normalize(cause, what);
       } finally {
         done();
@@ -386,7 +388,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         try {
           return await run(call, ...args);
         } catch (cause) {
-          throwPending();
+          throwPendingOver(cause, call.signal);
           throw cause;
         }
       });
@@ -526,8 +528,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     }
     return written;
   };
-  const startVideo = (operation: EngineCall): Promise<void> => startVideoRaw(operation);
-  const screenshot = async (label: string | undefined, operation: EngineCall, screenshotOptions?: EngineScreenshotOptions): Promise<string> => {
+  const startVideo = (operation: SessionCall): Promise<void> => startVideoRaw(operation);
+  const screenshot = async (label: string | undefined, operation: SessionCall, screenshotOptions?: EngineScreenshotOptions): Promise<string> => {
     const png = await screenshotRaw(operation, screenshotOptions ?? {});
     if (!(png instanceof Blob) || png.size === 0) throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} answered a screenshot with something other than a non-empty PNG Blob`, { retryable: false });
     const bytes = new Uint8Array(await png.arrayBuffer());
@@ -581,6 +583,18 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const unkeptDownloads: unknown[] = [];
   const throwPending = (): void => {
     if (pending.length > 0) throw pending.shift();
+  };
+  /**
+   * Throws a pending error in place of the `cause` a step's call failed with:
+   * one reported while the call ran is its cause, as a route handler that
+   * failed aborts the request the call waited on. Not when the step was given
+   * up on (its signal aborted), where nothing would read it, nor over
+   * `ACTION_MAY_HAVE_COMMITTED`, which a retryable error must never turn into
+   * a retry of input that may have reached the app. Either way it stays queued.
+   */
+  const throwPendingOver = (cause: unknown, signal: AbortSignal): void => {
+    if (signal.aborted || asEngineError(cause)?.code === 'ACTION_MAY_HAVE_COMMITTED') return;
+    throwPending();
   };
 
   const pushScreen = (snapshot: EngineSnapshot): void => {
@@ -641,7 +655,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   /** The open screens with the first one at the front, the rest in the engine's order. */
-  const listWindows = async (operation: EngineCall): Promise<readonly EngineScreen[]> => {
+  const listWindows = async (operation: SessionCall): Promise<readonly EngineScreen[]> => {
     const listed = (await retryListing(listScreensRaw, operation)).map(checkScreen);
     forgetClosedScreens(listed);
     const first = listed.findIndex((screen) => screen.first);
@@ -846,7 +860,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       // Every download the flush delivered is on disk, or among the failures, before the verdict reads them.
       await downloads.settled();
       // A failure a handler reported comes first: it is what went wrong, and a flush that failed after it never masks it.
-      throwPending();
+      // The ones after it are its cascade, dropped so none fails what runs after the settle (an afterEach).
+      if (pending.length > 0) {
+        const [first] = pending.splice(0);
+        throw first;
+      }
       if (unkeptDownloads.length > 0) throw unkeptDownloads.shift();
       if (flushed !== undefined) throw flushed.failure;
     },
@@ -855,7 +873,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (current.extend === undefined) return undefined;
       const extension = checkExtension(current.extend(pendingFirst(step), screen), engine.name);
       const members = extension.screen;
-      return members === undefined ? extension : { ...extension, screen: (shown, info, screenStep) => members(shown, info, pendingFirst(screenStep)) };
+      if (members === undefined) return extension;
+      return withScreen(extension, (shown, info, screenStep) => members.call(extension, shown, info, pendingFirst(screenStep)));
     },
     // Only this handle ends here, exactly once; the worker belongs to the
     // worker's owner.

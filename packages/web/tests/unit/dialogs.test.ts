@@ -186,6 +186,16 @@ describe('BackgroundHandlers', () => {
     expect(bareReported).toEqual([expect.objectContaining({ message: expect.stringContaining('a dialog and route handler was still running') })]);
   });
 
+  it('waits for nothing once a failure was reported, so a hung handler never holds the cleanup', async () => {
+    const reported: unknown[] = [];
+    const handlers = new BackgroundHandlers((error) => reported.push(error));
+    handlers.track('route', new Promise<void>(() => undefined));
+    handlers.fail(new TestError('ASSERTION_FAILED', 'the route handler threw'));
+    // A wait for the hung handler would outlive the test's own timeout.
+    await expect(handlers.flush({ timeoutMs: 60_000, signal: new AbortController().signal })).resolves.toBeUndefined();
+    expect(reported).toEqual([expect.objectContaining({ code: 'ASSERTION_FAILED' })]);
+  });
+
   it('never fails the engine when its report listener throws', async () => {
     const handlers = new BackgroundHandlers(() => {
       throw new Error('listener failed');

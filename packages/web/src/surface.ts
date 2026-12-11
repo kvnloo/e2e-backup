@@ -1090,7 +1090,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       // is taken of the replacing one, masked by the same rule, within the
       // step's own deadline.
       for (;;) {
-            const documents = watchDocuments(page);
+        const documents = watchDocuments(page);
         try {
           const masks = await secureFieldMasks(page);
           const png = await withHiddenCaret(page, () => page.screenshot({

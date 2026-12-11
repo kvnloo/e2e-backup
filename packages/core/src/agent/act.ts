@@ -19,6 +19,7 @@
 
 import type { ToolExecutionOptions } from 'ai';
 import { isFileApp } from '../config/app.ts';
+import { diagnosticCall } from '../engine/surface.ts';
 import { plainToolOutput } from '../cache/tool-call.ts';
 import { executorRedactors } from './redaction.ts';
 import { executeProjectTool, replayCheck, toolAppliesTo } from './tool.ts';
@@ -428,7 +429,7 @@ class ActDispatch {
     if (signal.aborted) return undefined;
     try {
       const operation = this.accounting.operation();
-      const capture = screenshot('assert', operation);
+      const capture = screenshot('assert', diagnosticCall(operation));
       void capture.catch(() => undefined);
       const relative = await withTimeout(
         withAbort(capture, signal, () => new Error('the step ended before its evidence was captured')),

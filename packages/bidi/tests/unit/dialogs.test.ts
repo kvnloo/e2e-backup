@@ -25,7 +25,8 @@ describe('DialogRouter', () => {
     } });
     await router.settled();
     expect(answers).toEqual([true]);
-    expect(reported.at(0)?.message).toMatch(/already answered/);
+    // The refused second call and the handler failing with it are one error, reported once.
+    expect(reported.map(({ message }) => message)).toEqual([expect.stringMatching(/already answered/)]);
   });
 
   it('reports an answer a handler started without awaiting it, once that answer failed', async () => {

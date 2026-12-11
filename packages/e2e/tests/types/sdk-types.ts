@@ -115,7 +115,7 @@ import { launch, secrets as coreSecrets, type Context, type WindowContext, type 
 import { web as webEngine, type FrameScreen, type WebFixtures, type WebScreen } from '@e2e-dev/web';
 import type { WindowScreen } from '@e2e-dev/core';
 import { engineBrand, expectationBrand, locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
-import { defineEngine } from '../../src/engine/index.ts';
+import { callAborted, CallBudget, defineEngine, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from '../../src/engine/index.ts';
 // @ts-expect-error isDefinedTool left e2e/agent: config loading checks each tools entry itself
 import { isDefinedTool } from '../../src/agent/public.ts';
 // @ts-expect-error createAgent left e2e/agent: an agents entry is the plain object it took
@@ -2464,3 +2464,17 @@ test.extend<{}, {}, typeof windowsConfig>()('reads the windows on the target tha
 });
 // @ts-expect-error an engine that leaves its screens untyped holds one: no screens()
 void gadgetSession.screens();
+// The call primitives engines share, exported through e2e/engine.
+declare const primitiveCall: EngineCall;
+const callBudget = new CallBudget(primitiveCall, 'kiosk tap');
+void (callBudget.run(() => callBudget.send(async () => 'sent')) satisfies Promise<string>);
+void (callBudget.withdraw() satisfies () => void);
+void (callBudget.sent satisfies boolean);
+void (callBudget.waits satisfies typeof callBudget.deadline);
+void (callAborted(primitiveCall.signal, 'tap').code satisfies string);
+void (raceAbort(async () => 1, primitiveCall.signal, 'tap') satisfies Promise<number>);
+void (waitDeadline(1000).remaining() satisfies number);
+const callTranslation: CallFailureTranslation = translateCallFailure;
+void new CallBudget(primitiveCall, 'kiosk tap', (cause, label, committed) => callTranslation(cause, label, committed));
+// @ts-expect-error a translation returns an Error
+void new CallBudget(primitiveCall, 'kiosk tap', () => 'failed');

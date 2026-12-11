@@ -31,6 +31,21 @@ export type * from './contract.ts';
 export { EngineError } from './contract.ts';
 export type { EngineObserveOptions, EngineScreen, EngineStorageData } from './index.ts';
 
+/**
+ * An `EngineCall` as the harness hands it to the session. `diagnostic` marks a
+ * best-effort read of the harness's own (failure evidence, a held screen, a
+ * hint, the attempt's video), which leaves a pending `error` event for the
+ * step or the settle it fails. The engine never sees the flag.
+ */
+export interface SessionCall extends EngineCall {
+  readonly diagnostic?: boolean;
+}
+
+/** `operation` as a diagnostic read (`SessionCall.diagnostic`). */
+export function diagnosticCall(operation: EngineCall): SessionCall {
+  return { ...operation, diagnostic: true };
+}
+
 /** Where an app log entry came from. */
 export type AppLogSource = 'console' | 'error' | 'network' | 'system';
 
@@ -193,7 +208,7 @@ export interface SessionWindows {
   /** Whether the engine opens a blank screen on request (`EngineScreens.open`). */
   readonly opens: boolean;
   /** The open screens, the first one (`EngineScreen.first`) at the front, the rest in the engine's order. */
-  list(operation: EngineCall): Promise<readonly EngineScreen[]>;
+  list(operation: SessionCall): Promise<readonly EngineScreen[]>;
   focus(id: string, operation: EngineCall): Promise<void>;
   close(id: string, operation: EngineCall): Promise<void>;
   open(operation: EngineCall): Promise<EngineScreen>;
@@ -205,9 +220,9 @@ export interface SessionArtifacts {
    * directory, and returns its artifact-relative path. Present only while the
    * open handle declares `artifacts`.
    */
-  readonly screenshot?: ((label: string | undefined, operation: EngineCall, options?: EngineScreenshotOptions) => Promise<string>) | undefined;
+  readonly screenshot?: ((label: string | undefined, operation: SessionCall, options?: EngineScreenshotOptions) => Promise<string>) | undefined;
   /** Starts video recording. */
-  readonly startVideo?: ((operation: EngineCall) => Promise<void>) | undefined;
+  readonly startVideo?: ((operation: SessionCall) => Promise<void>) | undefined;
   /**
    * Stops video recording and returns the segments, each recording written
    * under the attempt's artifact directory. With `discard`, a recording the
@@ -296,7 +311,7 @@ export interface TargetSession {
   /** Whether the engine implements `measureViewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
   readonly measuresViewport: boolean;
   /** Captures one atomic agent observation; the harness redacts it downstream. */
-  observe(operation: EngineCall, options?: EngineObserveOptions): Promise<Observation>;
+  observe(operation: SessionCall, options?: EngineObserveOptions): Promise<Observation>;
   /** Resolves immediately; the runner owns query polling and strictness. */
   locate(expression: LocatorExpression, operation: EngineCall): Promise<readonly NodeRef[]>;
   /** Reads one node from the resolution that minted its ref. */
