@@ -1718,9 +1718,9 @@ until the service ends them.
 - All worker slots lease their browsers in parallel at startup. If a slot
   fails, the engine attempts to release the browsers it acquired before tests begin.
   From `@e2e-dev/web` 0.18.0, it waits up to 30 seconds for those releases.
-  The engine reports release failures and timeouts in a notice and in the
-  preparation error. A provider that ignores cancellation may retain a lease
-  after the deadline.
+  The notice and preparation error give the lease ID and error message for
+  each rejected release and report a timeout if the deadline expires.
+  A provider that ignores cancellation may retain a lease after the deadline.
 - Leases are released after the last worker exits (within `cleanupTimeout`),
   even on failures or Ctrl-C.
 - If a worker's browser drops mid-run, the worker leases a replacement on

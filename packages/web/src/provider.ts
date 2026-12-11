@@ -391,9 +391,10 @@ export async function prepareLeases(provider: BrowserProvider, options: EnginePr
     try {
       await releaseAll(provider, held.splice(0), releaseContext(deadline.signal), (detail) => failures.push(detail));
     } catch (cleanup) {
-      const detail = deadline.signal.aborted
-        ? [`lease cleanup timed out after ${PARTIAL_RELEASE_MS}ms`, ...failures].join('\n')
-        : `lease cleanup failed: ${message(cleanup)}`;
+      const summary = deadline.signal.aborted ? `lease cleanup timed out after ${PARTIAL_RELEASE_MS}ms` : 'lease cleanup failed';
+      const detail = failures.length === 0 && !deadline.signal.aborted
+        ? `${summary}: ${message(cleanup)}`
+        : [summary, ...failures].join('\n');
       notice(detail);
       if (cause instanceof EngineError) cause.message += `\n${detail}`;
     } finally {

@@ -493,6 +493,23 @@ describe('device provider', () => {
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
   });
 
+  it('keeps the session close error and both lease ids and errors when two releases reject during rollback', async () => {
+    const releaseLease = vi.fn<DeviceProvider['release']>()
+      .mockRejectedValueOnce(new Error('access denied'))
+      .mockRejectedValueOnce(new Error('service unavailable'));
+    const h = harness({ device: { ...provider().impl, release: releaseLease } });
+    h.fake.respond('devices.boot', () => { throw new Error('boot refused'); });
+    h.fake.respond('sessions.close', () => { throw new Error('close refused'); });
+    const notice = vi.fn();
+    const detail = [
+      'lease cleanup failed',
+      'could not release device lease-0: access denied',
+      'could not release device lease-1: service unavailable',
+    ].join('\n');
+    await expect(prepare(h, 2, notice)).rejects.toThrow(`boot refused\na warmed session did not close: close refused\n${detail}`);
+    expect(notice).toHaveBeenCalledWith(detail);
+  });
+
   it('reports the rollback timeout when a release ignores its signal', async () => {
     const cloud = provider({ failSlot: 1 });
     const releaseLease = vi.fn<DeviceProvider['release']>(() => new Promise(() => undefined));

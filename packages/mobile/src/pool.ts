@@ -352,8 +352,9 @@ class PreparedRun implements PreparedRunLedger {
           failures.push(`warmed session close timed out after ${FAILED_PREPARE_RELEASE_MS}ms`);
         }),
         this.release(deadline.signal, FAILED_PREPARE_RELEASE_MS, (detail) => releaseFailures.push(detail)).catch((cause: unknown) => {
-          if (deadline.signal.aborted) failures.push(`lease cleanup timed out after ${FAILED_PREPARE_RELEASE_MS}ms`, ...releaseFailures);
-          else failures.push(`lease cleanup failed: ${message(cause)}`);
+          const summary = deadline.signal.aborted ? `lease cleanup timed out after ${FAILED_PREPARE_RELEASE_MS}ms` : 'lease cleanup failed';
+          if (releaseFailures.length === 0 && !deadline.signal.aborted) failures.push(`${summary}: ${message(cause)}`);
+          else failures.push(summary, ...releaseFailures);
         }),
       ]);
     } finally {

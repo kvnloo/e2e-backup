@@ -147,9 +147,9 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
   sessions and release the leases. The engine reports a failed or timed-out
   close or release in a notice and in the preparation error. This includes
   closes that failed on abandoned devices or after a cancelled boot completed.
-  If one release times out, the error also names each lease whose release
-  already failed. A provider that ignores cancellation may retain a lease after
-  the deadline.
+  The notice and error name each lease whose release rejected before the
+  deadline and include its error message. A provider that ignores cancellation
+  may retain a lease after the deadline.
 - `context.closeApp()` ends the agent-device session, so another session can
   take the device.
 - Two workers never drive the same device, as long as each `device` entry

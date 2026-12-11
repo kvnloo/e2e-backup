@@ -309,6 +309,22 @@ describe('worker scope', () => {
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
   });
 
+  it('reports both lease ids and errors when two releases reject during rollback', async () => {
+    const cloud = provider({ failSlot: 2 });
+    const release = vi.fn<BrowserProvider['release']>()
+      .mockRejectedValueOnce(new Error('access denied'))
+      .mockRejectedValueOnce(new Error('service unavailable'));
+    const notice = vi.fn();
+    const engine = web({ browser: { ...cloud.impl, release } });
+    const detail = [
+      'lease cleanup failed',
+      'could not release browser lease-0: access denied',
+      'could not release browser lease-1: service unavailable',
+    ].join('\n');
+    await expect(engine.prepare!(prepareOptions(3, notice))).rejects.toThrow(`no capacity for slot 2\n${detail}`);
+    expect(notice).toHaveBeenCalledWith(detail);
+  });
+
   it('reports the rollback timeout when a release ignores its signal', async () => {
     const cloud = provider({ failSlot: 1 });
     const release = vi.fn<BrowserProvider['release']>(() => new Promise(() => undefined));
