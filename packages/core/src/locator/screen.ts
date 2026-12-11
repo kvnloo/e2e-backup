@@ -804,8 +804,7 @@ class LocatorImpl extends ScreenImpl implements Locator {
           signal: engine.signal,
           negated: false,
           evaluate: async (reads) => {
-            const { node, stale } = await engine.tryRead(this.expression, reads, ABSENCE_STATES.has(state) ? 'empty' : 'wait');
-            if (stale) return undefined;
+            const { node } = await engine.tryRead(this.expression, reads, ABSENCE_STATES.has(state) ? 'empty' : 'wait');
             absent = node === null;
             samples.add(node === null ? 'absent' : isNodeVisible(node) ? 'visible' : 'hidden');
             return inWaitForState(node, state);

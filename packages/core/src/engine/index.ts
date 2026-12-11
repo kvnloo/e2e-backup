@@ -62,7 +62,6 @@ import type { DeprecatedContextAlias } from '../types/fixtures.ts';
 
 export type { DeprecatedContextAlias } from '../types/fixtures.ts';
 import type {
-  CustomLocatorExpression,
   EngineCall,
   KeyModifier,
   LocatorAction,
@@ -78,7 +77,33 @@ import type {
   ViewportSize,
 } from './contract.ts';
 
-export type * from './contract.ts';
+export type {
+  CustomLocatorExpression,
+  EngineCall,
+  EngineErrorCode,
+  Key,
+  KeyModifier,
+  KeyName,
+  LocatorAction,
+  LocatorActionKind,
+  LocatorExpression,
+  Momentum,
+  NodeRef,
+  ObservationPixels,
+  ParsedKey,
+  PointerAction,
+  PointerActionKind,
+  QueryKind,
+  ScrollDirection,
+  ScrollEdge,
+  SelectOption,
+  SemanticNode,
+  SemanticQuery,
+  TextPattern,
+  ViewportIntersection,
+  ViewportPoint,
+  ViewportSize,
+} from './contract.ts';
 export {
   ENGINE_ERROR_CODES,
   FIRST_SCREEN,
@@ -937,8 +962,6 @@ export interface EngineStepOptions<Args extends unknown[]> {
   /** The step verifies something; assertions do by default. */
   readonly verifies?: boolean;
 }
-
-export type { CustomLocatorExpression };
 
 /**
  * A validated engine: branded and frozen. `Extension` is what its handles'

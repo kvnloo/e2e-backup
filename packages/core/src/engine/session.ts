@@ -44,7 +44,7 @@ import type {
   EngineWorker,
   VideoSegment,
 } from './index.ts';
-import type { ComputedStyleProperty } from './computed-style.ts';
+import { validateComputedStyleProperties, type ComputedStyleProperty } from './computed-style.ts';
 import {
   FIRST_SCREEN,
   type EngineCall,
@@ -363,7 +363,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   const requireHandle = (): EngineSessionHandle => {
-    if (handle === undefined) throw new EngineError('INVALID_STATE', `the session on target "${targetName}" has no open handle`, { retryable: false });
+    // From the first close on, nothing new reaches the handle, even while its dispose is still running.
+    if (ended || handle === undefined) throw new EngineError('INVALID_STATE', `the session on target "${targetName}" has no open handle`, { retryable: false });
     return handle;
   };
 
@@ -577,6 +578,31 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    */
   const unsettled: unknown[] = [];
 
+  /** The one disposal `close` started; every later close shares it. */
+  let closing: Promise<void> | undefined;
+  const disposeHandle = async (operation: EngineCall): Promise<void> => {
+    if (handle === undefined) return;
+    const current = handle;
+    const { call, done } = engineCall(operation);
+    let unkept: { readonly failure: unknown } | undefined;
+    try {
+      // A download still being kept reads the engine's file, which dispose deletes. Not kept in the budget, it is a cleanup failure, and dispose still runs.
+      try {
+        await raceAbort(downloads.settled(), call.signal, 'keeping the session\'s downloads');
+      } catch (cause) {
+        unkept = { failure: cause };
+      }
+      try {
+        await current.dispose({ signal: call.signal, timeoutMs: call.timeoutMs });
+      } catch (cause) {
+        normalize(cause, 'disposing the handle');
+      }
+    } finally {
+      done();
+    }
+    if (unkept !== undefined) throw unkept.failure;
+  };
+
   const pushScreen = (snapshot: EngineSnapshot): void => {
     if (screenSink === undefined || !isEngineSnapshot(snapshot) || snapshot.treeUnavailable === true) return;
     screenRevision += 1;
@@ -738,7 +764,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       showScreen(observation);
       return observation;
     },
-    async locate(expression, operation) {
+    async locateNodes(expression, operation) {
       // An engine answers `visible` inside scopes, filters, and indices, where
       // only it can; the harness holds a top-level query to the same predicate
       // so a direct query never resolves to a node its own state calls hidden.
@@ -749,22 +775,23 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       );
       locateRevision += 1;
       const locateRev = `${LOCATE_REVISION_PREFIX}${locateRevision}`;
-      const refs: NodeRef[] = [];
+      const stamped = nodes.map((node) => stampRevision(node, locateRev));
       const { located } = memory(operation);
-      for (const node of nodes) {
-        const stamped = stampRevision(node, locateRev);
-        located.delete(stamped.ref.id);
-        located.set(stamped.ref.id, stamped);
-        refs.push(stamped.ref);
+      for (const node of stamped) {
+        located.delete(node.ref.id);
+        located.set(node.ref.id, node);
       }
       // The refs just added are the newest, so pruning oldest-first down to
       // this locate's size never evicts them; reading them back as a set works.
-      const keep = Math.max(MAX_LOCATED_REFS, refs.length);
+      const keep = Math.max(MAX_LOCATED_REFS, stamped.length);
       for (const oldest of located.keys()) {
         if (located.size <= keep) break;
         located.delete(oldest);
       }
-      return refs;
+      return stamped;
+    },
+    async locate(expression, operation) {
+      return (await session.locateNodes(expression, operation)).map((node) => node.ref);
     },
     async read(ref, operation) {
       if (requireHandle().locate === undefined) unsupported('locators (screen)');
@@ -772,7 +799,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (node === undefined || node.ref.revision !== ref.revision) throw stale(ref);
       return node;
     },
-    readStyle: (ref, properties, operation) => readStyleRaw(operation, ref, properties),
+    async readStyle(ref, properties, operation) {
+      // Held to the allowlist here, so no caller can ask an engine for a URL-bearing or generated value.
+      return readStyleRaw(operation, ref, validateComputedStyleProperties(properties));
+    },
     async viewportIntersection(ref, operation) {
       rejectSupersededLocate(ref, operation);
       return checkIntersection(await viewportIntersectionRaw(operation, ref), engine.name);
@@ -849,37 +879,19 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return checkExtension(current.extend(step, screen), engine.name);
     },
     // Only this handle ends here, exactly once; the worker belongs to the
-    // worker's owner.
-    async close(operation) {
-      if (ended) return;
+    // worker's owner. A close while one runs waits for that one.
+    close(operation) {
       // Latched before a handle exists too: an open that settles after the close disposes what it opened.
       ended = true;
-      if (handle === undefined) return;
-      const current = handle;
-      const { call, done } = engineCall(operation);
-      let unkept: { readonly failure: unknown } | undefined;
-      try {
-        // A download still being kept reads the engine's file, which dispose deletes. Not kept in the budget, it is a cleanup failure, and dispose still runs.
-        try {
-          await raceAbort(downloads.settled(), call.signal, 'keeping the session\'s downloads');
-        } catch (cause) {
-          unkept = { failure: cause };
-        }
-        try {
-          await current.dispose({ signal: call.signal, timeoutMs: call.timeoutMs });
-        } catch (cause) {
-          normalize(cause, 'disposing the handle');
-        }
-      } finally {
-        done();
-      }
-      if (unkept !== undefined) throw unkept.failure;
+      closing ??= disposeHandle(operation);
+      return closing;
     },
   };
 
   return {
     session,
     async open(worker, openOptions) {
+      if (ended) throw new EngineError('INVALID_STATE', `the session on target "${targetName}" is already closed`, { retryable: false });
       if (handle !== undefined) throw new EngineError('INVALID_STATE', `the session on target "${targetName}" is already open`, { retryable: false });
       let opened: unknown;
       try {
@@ -918,6 +930,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       handle = opening;
       declared = declaredOf(opening);
       await readFacts(openOptions.signal);
+      if (ended) {
+        throw new EngineError('INVALID_STATE', `the session on target "${targetName}" closed while its handle was opening`, { retryable: false });
+      }
     },
   };
 }

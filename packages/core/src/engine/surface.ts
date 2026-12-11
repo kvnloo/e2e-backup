@@ -299,6 +299,8 @@ export interface TargetSession {
   observe(operation: EngineCall, options?: EngineObserveOptions): Promise<Observation>;
   /** Resolves immediately; the runner owns query polling and strictness. */
   locate(expression: LocatorExpression, operation: EngineCall): Promise<readonly NodeRef[]>;
+  /** `locate`, answering the matched nodes under the refs it minted: what `read` answers for each, without reading them back. */
+  locateNodes(expression: LocatorExpression, operation: EngineCall): Promise<readonly SemanticNode[]>;
   /** Reads one node from the resolution that minted its ref. */
   read(ref: NodeRef, operation: EngineCall): Promise<SemanticNode>;
   /** Reads requested rendered properties without changing app state. */

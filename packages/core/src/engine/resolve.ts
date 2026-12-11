@@ -23,7 +23,8 @@ export interface ResolveExpressionOptions {
    * platform selector, say): the nodes it addresses among `candidates`, in
    * document order. `candidates` are the descendants of what the node's
    * `scope` matches, or the whole range without one; `resolve` resolves
-   * another expression (the node's `source`, say) over the same range.
+   * another expression (the node's `source`, say) over the same candidates,
+   * within each scope match on its own, merged in document order.
    * Without it a custom node is `UNSUPPORTED_CAPABILITY`, since a semantic
    * tree knows no engine's own kinds.
    */
@@ -202,16 +203,26 @@ function resolve(
           { retryable: false },
         );
       }
-      const ranges =
-        expression.scope === undefined
-          ? [within]
-          : descendantRanges(resolve(expression.scope, within, tree, options), within, tree);
+      const scopeMatches = expression.scope === undefined ? undefined : resolve(expression.scope, within, tree, options);
+      const ranges = scopeMatches === undefined ? [within] : descendantRanges(scopeMatches, within, tree);
+      // Over each scope match's own descendants, not `within` or merged ranges, so an inner index picks per scope match even when scopes nest.
+      const resolveInner = (inner: LocatorExpression): SemanticNode[] => {
+        if (scopeMatches === undefined) return resolve(inner, within, tree, options);
+        if (scopeMatches.length === 0) return [];
+        const perScope = scopeMatches
+          .map((match) => descendantRange(match, within, tree))
+          .filter(({ start, end }) => start < end);
+        if (perScope.length === 0) return [];
+        if (perScope.length === 1) return resolve(inner, perScope[0]!, tree, options);
+        const matches = perScope.flatMap((range) => resolve(inner, range, tree, options));
+        return orderedUnique(matches, within, tree);
+      };
       // One call over every candidate, even none, so the hook still reads the node.
       return [
         ...options.custom(
           expression,
           ranges.flatMap(({ start, end }) => tree.all.slice(start, end)),
-          (inner) => resolve(inner, within, tree, options),
+          resolveInner,
         ),
       ];
     }
@@ -222,6 +233,18 @@ function resolve(
 function inDocumentOrder(nodes: readonly SemanticNode[], within: Range, tree: TreeIndex): SemanticNode[] {
   const wanted = new Set(nodes);
   return tree.all.slice(within.start, within.end).filter((node) => wanted.has(node));
+}
+
+/** `inDocumentOrder` plus any outside-tree nodes (from a nested custom hook), deduplicated in encounter order. */
+function orderedUnique(nodes: readonly SemanticNode[], within: Range, tree: TreeIndex): SemanticNode[] {
+  const ordered = inDocumentOrder(nodes, within, tree);
+  const seen = new Set<SemanticNode>(ordered);
+  for (const node of nodes) {
+    if (seen.has(node)) continue;
+    seen.add(node);
+    ordered.push(node);
+  }
+  return ordered;
 }
 
 /** The query kinds a container answers for its descendants, so only the innermost match counts. */

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { defineEngine, type EngineCall, type EngineEvent, type EngineSessionHandle } from '@e2e-dev/core/lib/engine/index';
-import type { SessionEvent } from '@e2e-dev/core/lib/engine/session';
+import { createHandleSession, type SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import { openEngineSession } from '../helpers/engine-session.ts';
 
 const OP: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
@@ -45,6 +45,15 @@ describe('HandleSession.open refuses a half-declared handle', () => {
     ['a null artifacts', { artifacts: null }, 'declares artifacts as null, not an object'],
     ['a null actions beside perform', { perform: noop, actions: null }, 'declares actions as null, not an object'],
     ['a string pointerActions', { performAt: noop, pointerActions: 'tap' }, 'declares pointerActions as string, not an object'],
+    ['an unknown action kind', { perform: noop, actions: { kinds: ['tap', 'teleport'] } }, 'declares actions.kinds with an unknown kind "teleport"'],
+    ['a non-string action kind', { perform: noop, actions: { kinds: [7] } }, 'declares actions.kinds with an unknown kind of type number'],
+    ['an undefined action kind', { perform: noop, actions: { kinds: ['tap', undefined] } }, 'declares actions.kinds with an unknown kind of type undefined'],
+    ['a sparse actions.kinds array', { perform: noop, actions: { kinds: Object.assign([] as unknown[], { 1: 'tap' }) } }, 'declares actions.kinds with an unknown kind of type undefined'],
+    ['an unknown pointer action kind', { performAt: noop, pointerActions: { kinds: ['tap', 'pinch'] } }, 'declares pointerActions.kinds with an unknown kind "pinch"'],
+    ['a startVideo that is not a function', { artifacts: { screenshot: async () => new Blob([]), startVideo: true, stopVideo: async () => [] } }, 'must give artifacts.startVideo and stopVideo as functions'],
+    ['a stopVideo that is not a function', { artifacts: { screenshot: async () => new Blob([]), startVideo: noop, stopVideo: 'stop' } }, 'must give artifacts.startVideo and stopVideo as functions'],
+    ['measureViewportIntersection without locate', { measureViewportIntersection: async () => ({ intersects: true }) }, 'declares measureViewportIntersection without locate'],
+    ['a measureViewportIntersection that is not a function', { locate: async () => [], measureViewportIntersection: true }, 'declares measureViewportIntersection as a non-function'],
   ] as const)('%s', async (_name, members, problem) => {
     const disposed: string[] = [];
     await expect(openOver(members as never, disposed)).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: `engine toy opened a handle that ${problem}` });
@@ -80,6 +89,120 @@ describe('HandleSession operations', () => {
     await expect(session.app.reset(OP)).resolves.toBeUndefined();
     expect(reset).toEqual(['reset']);
     await expect(session.app.back(OP)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
+
+  it('holds a style read to the allowlist before the engine sees it', async () => {
+    const asked: unknown[] = [];
+    const session = await openOver({
+      locate: async () => [],
+      readStyle: async (_ref, properties) => {
+        asked.push(properties);
+        return { color: 'red' };
+      },
+    });
+    const ref = { id: 'n1', revision: 'l1' };
+    await expect(session.readStyle(ref, ['content'] as never, OP)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(session.readStyle(ref, [], OP)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(asked).toEqual([]);
+    await expect(session.readStyle(ref, ['color', 'color'], OP)).resolves.toEqual({ color: 'red' });
+    expect(asked).toEqual([['color']]);
+  });
+});
+
+describe('HandleSession.close', () => {
+  /** A session over a handle whose dispose waits for `release`, counting its disposes and its `back` calls. */
+  async function openHeld() {
+    const counts = { disposed: 0, back: 0 };
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const engine = defineEngine({
+      name: 'toy',
+      version: '1.0.0',
+      platform: 'toy',
+      start: async () => ({
+        open: async () => ({
+          back: async () => void (counts.back += 1),
+          dispose: async () => {
+            counts.disposed += 1;
+            await released;
+          },
+        }),
+        dispose: noop,
+      }),
+    });
+    const session = await openEngineSession(engine, { targetName: 'toy' });
+    return { session, counts, release };
+  }
+
+  it('makes a close during a close wait for the first disposal, and disposes the handle once', async () => {
+    const { session, counts, release } = await openHeld();
+    const settled: string[] = [];
+    const first = session.close(OP).then(() => void settled.push('first'));
+    const second = session.close(OP).then(() => void settled.push('second'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(settled).toEqual([]);
+    release();
+    await Promise.all([first, second]);
+    expect(settled).toEqual(['first', 'second']);
+    expect(counts.disposed).toBe(1);
+    await session.close(OP);
+    expect(counts.disposed).toBe(1);
+  });
+
+  it('refuses an operation while the handle closes and after, never reaching the handle', async () => {
+    const { session, counts, release } = await openHeld();
+    await session.app.back(OP);
+    expect(counts.back).toBe(1);
+    const closing = session.close(OP);
+    await expect(session.app.back(OP)).rejects.toMatchObject({ code: 'INVALID_STATE', retryable: false });
+    release();
+    await closing;
+    await expect(session.app.back(OP)).rejects.toMatchObject({ code: 'INVALID_STATE', retryable: false });
+    expect(counts.back).toBe(1);
+  });
+
+  it('refuses open() after close() without invoking worker.open(), and fails open() if closed during info()', async () => {
+    const engine = defineEngine({ name: 'toy', version: '1.0.0', platform: 'toy', start: async () => ({ open: async () => ({ dispose: noop }), dispose: noop }) });
+    let opens = 0;
+    const closedFirst = createHandleSession({ engine, targetName: 'toy', artifactsDir: tmpdir() });
+    await closedFirst.session.close(OP);
+    await expect(
+      closedFirst.open(
+        {
+          open: async () => {
+            opens += 1;
+            return { dispose: noop };
+          },
+          dispose: noop,
+        },
+        { signal: OP.signal },
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_STATE', retryable: false });
+    expect(opens).toBe(0);
+
+    let releaseInfo!: () => void;
+    let disposed = 0;
+    const closedDuringInfo = createHandleSession({ engine, targetName: 'toy', artifactsDir: tmpdir() });
+    const opening = closedDuringInfo.open(
+      {
+        open: async () => ({
+          info: () => new Promise<Readonly<Record<string, string>>>((resolve) => {
+            releaseInfo = () => resolve({ browser: 'toy' });
+          }),
+          dispose: async () => void (disposed += 1),
+        }),
+        dispose: noop,
+      },
+      { signal: OP.signal },
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const closing = closedDuringInfo.session.close(OP);
+    releaseInfo();
+    await closing;
+    await expect(opening).rejects.toMatchObject({ code: 'INVALID_STATE', retryable: false });
+    expect(disposed).toBe(1);
   });
 });
 

@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { raceAbort, withinCleanupBudget } from '@e2e-dev/core/lib/engine/index';
+import { EngineError, raceAbort, withinCleanupBudget } from '@e2e-dev/core/lib/engine/index';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -42,6 +42,33 @@ describe('raceAbort', () => {
     } finally {
       process.off('unhandledRejection', unhandled);
     }
+  });
+
+  it('keeps an abort with a timeout reason an OPERATION_TIMEOUT, and a bare abort a cancellation', async () => {
+    const pending = (): Promise<never> => new Promise<never>(() => undefined);
+    const timedOut = new AbortController();
+    const reason = new EngineError('OPERATION_TIMEOUT', 'the budget ran out', { retryable: false });
+    const raced = raceAbort(pending(), timedOut.signal, 'call');
+    timedOut.abort(reason);
+    await expect(raced).rejects.toBe(reason);
+    await expect(raceAbort(pending, timedOut.signal, 'call')).rejects.toBe(reason);
+
+    // A timeout from another copy of the contract is wrapped as this copy's, with the reason as its cause.
+    const foreign = Object.assign(new Error('the budget ran out'), { name: 'EngineError', code: 'OPERATION_TIMEOUT', retryable: false });
+    const foreignTimeout = new AbortController();
+    foreignTimeout.abort(foreign);
+    const wrapped = await raceAbort(pending, foreignTimeout.signal, 'call').catch((cause: unknown) => cause);
+    expect(wrapped).toBeInstanceOf(EngineError);
+    expect(wrapped).toMatchObject({ code: 'OPERATION_TIMEOUT', message: 'call timed out', retryable: false, cause: foreign });
+
+    const cancelled = new AbortController();
+    cancelled.abort(new Error('the test ended'));
+    await expect(raceAbort(pending, cancelled.signal, 'call')).rejects.toMatchObject({ code: 'CANCELLED', message: 'call cancelled' });
+
+    // Standard AbortSignal.timeout() aborts with a DOMException named TimeoutError.
+    const nativeTimeout = await raceAbort(pending, AbortSignal.timeout(5), 'call').catch((cause: unknown) => cause);
+    expect(nativeTimeout).toBeInstanceOf(EngineError);
+    expect(nativeTimeout).toMatchObject({ code: 'OPERATION_TIMEOUT', message: 'call timed out', retryable: false });
   });
 });
 
