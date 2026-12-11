@@ -25,7 +25,7 @@ const driven = (workers: readonly MobileWorkerData[] | undefined): (string | und
 const boots = (h: Harness): unknown[] => h.fake.calls.filter((call) => call.method === 'devices.boot').map((call) => call.args);
 
 describe('prepare', () => {
-  it('binds one device per slot the run uses from a configured pool, by the id the inventory lists, and warms each: boot, runner, the pinned app once', async () => {
+  it('binds one device per slot the run uses from a configured pool, by the id the inventory lists, and warms each: boot and runner, never the app', async () => {
     const h = harness({ device: ['iPhone 17', 'iPhone 17 Pro', 'iPhone Air'] });
     h.fake.respond('devices.list', () => [booted('U-17', 'iPhone 17'), booted('U-17P', 'iPhone 17 Pro'), booted('U-AIR', 'iPhone Air')]);
     const lines: string[] = [];
@@ -37,17 +37,16 @@ describe('prepare', () => {
     // The inventory is read under a session of its own, to bind the pool and to match each name to its id.
     expect(h.sessions).toEqual(['e2e-inventory', 'e2e-inventory', `e2e-${OWNER}-run_1-${IOS_TARGET}-0`, 'e2e-inventory', `e2e-${OWNER}-run_1-${IOS_TARGET}-1`]);
     expect(h.fake.methods()).toEqual([
-      'devices.list', 'devices.list', 'devices.boot', 'command.prepare', 'apps.open', 'devices.list', 'devices.boot', 'command.prepare', 'apps.open',
+      'devices.list', 'devices.list', 'devices.boot', 'command.prepare', 'devices.list', 'devices.boot', 'command.prepare',
     ]);
     expect(h.fake.calls[2]!.args).toEqual({ platform: 'ios', udid: 'U-17' });
     expect(h.fake.calls[3]!.args).toEqual({ action: 'ios-runner', platform: 'ios', udid: 'U-17' });
-    expect(h.fake.calls[4]!.args).toEqual({ app: 'Settings', platform: 'ios', udid: 'U-17', snapshot: false });
     // One line of step times per slot, after its `booting` line.
     expect(lines).toEqual([
       'booting U-17 (1 of 2)',
-      expect.stringMatching(/^U-17: boot \d+\.\ds, iOS runner \d+\.\ds, open Settings \d+\.\ds$/),
+      expect.stringMatching(/^U-17: boot \d+\.\ds, iOS runner \d+\.\ds$/),
       'booting U-17P (2 of 2)',
-      expect.stringMatching(/^U-17P: boot \d+\.\ds, iOS runner \d+\.\ds, open Settings \d+\.\ds$/),
+      expect.stringMatching(/^U-17P: boot \d+\.\ds, iOS runner \d+\.\ds$/),
     ]);
   });
 
@@ -58,7 +57,7 @@ describe('prepare', () => {
     const { workers } = await h.prepare({ onEvent: (event) => lines.push(event.message) });
     expect(driven(workers)).toEqual(['U-16E']);
     expect(h.sessions).toEqual(['e2e-inventory', 'e2e-inventory', expect.stringMatching(new RegExp(`^e2e-${OWNER}-boot-[0-9a-f]{8}$`)), `e2e-${OWNER}-run_1-${IOS_TARGET}-0`]);
-    expect(h.fake.methods()).toEqual(['devices.list', 'devices.list', 'devices.boot', 'sessions.close', 'devices.boot', 'command.prepare', 'apps.open']);
+    expect(h.fake.methods()).toEqual(['devices.list', 'devices.list', 'devices.boot', 'sessions.close', 'devices.boot', 'command.prepare']);
     expect(boots(h)).toEqual([{ platform: 'ios', device: 'iPhone 16e' }, { platform: 'ios', udid: 'U-16E' }]);
     expect(lines[0]).toBe('booting iPhone 16e to learn its id');
 
@@ -81,24 +80,17 @@ describe('prepare', () => {
     expect(h.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', device: 'iPhone 17 Pro' });
   });
 
-  it('boots and starts the runner only when there is no app to open: none pinned, or a build the suite installs', async () => {
+  it('boots and starts the runner without opening the app, whether one is pinned, none is, or the suite installs the build', async () => {
     const warmOnly = ['devices.list', 'devices.list', 'devices.boot', 'sessions.close', 'devices.boot', 'command.prepare'];
-    const bare = harness({ device: 'iPhone 16e' }, false);
-    await bare.prepare();
-    expect(bare.fake.methods()).toEqual(warmOnly);
-    // Each prepare below drives the same device, which the one before holds until its run ends.
-    await disposeHarnesses();
-    const build = harness({ device: 'iPhone 16e', appPath: 'build/App.app' }, false);
-    await build.prepare();
-    expect(build.fake.methods()).toEqual(warmOnly);
-    await disposeHarnesses();
-    // A pinned app whose build is not on yet is not opened either, and the log says why.
-    const pinnedBuild = harness({ device: 'iPhone 16e', appPath: 'build/App.app' });
-    const lines: string[] = [];
-    await pinnedBuild.prepare({ onEvent: (event) => lines.push(event.message) });
-    expect(pinnedBuild.fake.methods()).toEqual(warmOnly);
-    expect(lines[2]).toMatch(/Settings awaits the suite's context.installApp\(\)/);
-    expect(lines[3]).toMatch(/^iPhone 16e: boot \d+\.\ds, iOS runner \d+\.\ds$/);
+    for (const [app, pinned] of [[{}, true], [{}, false], [{ appPath: 'build/App.app' }, false], [{ appPath: 'build/App.app' }, true]] as const) {
+      const h = harness({ device: 'iPhone 16e', ...app }, pinned);
+      const lines: string[] = [];
+      await h.prepare({ onEvent: (event) => lines.push(event.message) });
+      expect(h.fake.methods()).toEqual(warmOnly);
+      expect(lines.at(-1)).toMatch(/^iPhone 16e: boot \d+\.\ds, iOS runner \d+\.\ds$/);
+      // Each prepare drives the same device, which the one before holds until its run ends.
+      await disposeHarnesses();
+    }
   });
 
   it('binds the one device E2E_DEVICE names over a configured pool or the booted devices', async () => {
@@ -119,10 +111,10 @@ describe('prepare', () => {
     expect(driven((await blank.prepare()).workers)).toEqual(['U-16E']);
   });
 
-  it('warms each device with a plain open and no launch arguments, which the worker\'s first fresh launch carries', async () => {
+  it('leaves the app to the worker\'s first fresh launch, which carries the launch arguments and permissions', async () => {
     const h = harness({ device: 'iPhone 16e', launchArguments: ['-e2e', 'YES'], permissions: { camera: 'grant' } });
     const { workers } = await h.prepare();
-    expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', device: 'iPhone 16e' });
+    expect(h.fake.methods()).not.toContain('apps.open');
     expect(workers?.[0]?.binding).toEqual({ device: 'iPhone 16e', session: `e2e-${OWNER}-run_1-${IOS_TARGET}-0` });
 
     // The worker's first fresh launch presets the permissions on the app by name, with no open first.
@@ -136,18 +128,6 @@ describe('prepare', () => {
     ]);
   });
 
-  it('logs an app that does not open in prepare instead of failing the run, and still hands the slot over', async () => {
-    const h = harness({ device: 'iPhone 16e' });
-    h.fake.respond('apps.open', () => {
-      throw new Error('runner still installing');
-    });
-    const lines: string[] = [];
-    const { workers } = await h.prepare({ onEvent: (event) => lines.push(event.message) });
-    expect(lines[2]).toMatch(/Settings did not open.*runner still installing/);
-    expect(lines[3]).toMatch(/^iPhone 16e: boot \d+\.\ds, iOS runner \d+\.\ds, open Settings \d+\.\ds$/);
-    expect(driven(workers)).toEqual(['iPhone 16e']);
-  });
-
   it('starts the iOS runner in prepare, leaves one that does not start to the first test, and ends the run on a wedged one', async () => {
     const h = harness({ device: 'iPhone 16e' });
     h.fake.respond('command.prepare', () => {
@@ -156,8 +136,6 @@ describe('prepare', () => {
     const lines: string[] = [];
     const prepared = await h.prepare({ onEvent: (event) => lines.push(event.message) });
     expect(lines[2]).toMatch(/runner not prepared.*runner still building/);
-    // The warm-up open would start the runner again under open's shorter budget, so the slot is left unopened.
-    expect(h.fake.methods()).not.toContain('apps.open');
     await prepared.dispose!({ signal: new AbortController().signal });
 
     h.fake.respond('command.prepare', () => {
@@ -169,8 +147,8 @@ describe('prepare', () => {
     const android = harness({ device: 'emulator-5556', platform: 'android' });
     const androidLines: string[] = [];
     await android.prepare({ targetName: 'android', onEvent: (event) => androidLines.push(event.message) });
-    expect(android.fake.methods()).toEqual(['devices.boot', 'apps.open']);
-    expect(androidLines[1]).toMatch(/^emulator-5556: boot \d+\.\ds, open Settings \d+\.\ds$/);
+    expect(android.fake.methods()).toEqual(['devices.boot']);
+    expect(androidLines[1]).toMatch(/^emulator-5556: boot \d+\.\ds$/);
   });
 
   it('discovers every booted device of the platform when no device is named, and binds as many as the run has slots', async () => {

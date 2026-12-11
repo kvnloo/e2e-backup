@@ -22,12 +22,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import type { DeviceBootOptions } from 'agent-device';
 import { ConfigurationError, EngineError, obj, type EnginePrepareResult } from '@e2e-dev/core/engine';
-import type { MobileApp } from './app.ts';
 import {
   deviceKey,
   deviceLabel,
   deviceSelection,
-  pinnedApp,
   readsAsDeviceId,
   type DeviceSelection,
   type DeviceSource,
@@ -637,28 +635,22 @@ export class DevicePool {
   }
 
   /**
-   * Boots a slot's device, starts the iOS automation runner on it, and
-   * opens the pinned app on it once, so a test that starts without
-   * `app.open()` finds it on screen. A plain foreground open, with none of the
-   * engine's launch options: an app still running from an earlier run keeps
-   * its process either way, and a test's `app.open()` relaunches it with them.
+   * Boots a slot's device and starts the iOS automation runner on it. The app
+   * is left to the first test's `app.open()`, which launches it with the
+   * target's launch arguments and permissions: an open here would only be
+   * relaunched by it.
    * `prepare` warms one slot after another, on purpose: workers booting at
    * once contend for the host and the daemon, and one cold boot pushes the
    * others past `launchTimeout`. Each slot warms under the session its worker
-   * resumes. A device that cannot boot ends the run here; an app that does
-   * not open is logged and left to the first attempt, unless another session
-   * refused a local device, which `prepare` then swaps for the next
+   * resumes. A device that cannot boot ends the run here, unless another
+   * session refused a local device, which `prepare` then swaps for the next
    * free one. With none free, it keeps the device when the refusal was a
    * short-lived command's, else drops the slot while other slots remain.
    * An automation runner that is busy or wedged from an earlier run ends it
    * here too: the first attempt could only meet the same runner and fail its
    * first observation with the app blamed, and the message names the
-   * recovery. A runner that did not start leaves the slot unopened: the open
-   * would start it again under a shorter budget. A build the suite installs
-   * with `context.installApp()` is not on the device yet, so that slot boots
-   * and starts the runner only, unless a lease says the build is already
-   * there. Each slot logs one line of how long its boot, runner start, and
-   * open took, a failed step included.
+   * recovery. Each slot logs one line of how long its boot and runner start
+   * took, a failed step included.
    */
   private async warm(run: PreparedRun, slot: number, slots: number, binding: SlotBinding, session: string, info: PoolPrepareInfo, local: boolean): Promise<void> {
     // A refusal moves only a local device known by its id; any other is left to the first attempt.
@@ -676,21 +668,7 @@ export class DevicePool {
     try {
       await timed(took, 'boot', () => runCommand('boot', () => (boot = client.devices.boot(bootRequest(where))), info.signal, at));
       booted = true;
-      const runnerUp = this.options.platform !== 'ios' || (await timed(took, 'iOS runner', () => prepareRunner(client, where, info, at, movable)));
-      const app = pinnedApp(info.app, binding.installedApp);
-      if (app === undefined || !runnerUp) return;
-      // A build the suite installs itself is not on the device yet, so there
-      // is nothing to open: the first attempt installs it.
-      if (info.app.appPath !== undefined && binding.installedApp === undefined) {
-        info.log(`${label}: ${app} awaits the suite's context.installApp()`);
-        return;
-      }
-      try {
-        await timed(took, `open ${app}`, () => runCommand(`open ${app}`, () => client.apps.open({ app, ...where, snapshot: false }), info.signal, at));
-      } catch (cause) {
-        if (info.signal.aborted || isRunnerFailure(cause) || (movable && deviceHolder(cause) !== undefined)) throw cause;
-        info.log(`${label}: ${app} did not open (${message(cause)}); the first attempt opens it`);
-      }
+      if (this.options.platform === 'ios') await timed(took, 'iOS runner', () => prepareRunner(client, where, info, at, movable));
     } catch (cause) {
       if (!booted && boot !== undefined && info.signal.aborted) run.closeAfter(boot, client);
       const holder = movable ? deviceHolder(cause) : undefined;
@@ -702,9 +680,6 @@ export class DevicePool {
     }
   }
 }
-
-/** The fields of a run's `prepare` the warm-up reads. */
-type WarmInfo = Pick<PoolPrepareInfo, 'signal' | 'log'> & { readonly app: MobileApp };
 
 /**
  * Runs one warm-up step and appends `<name> <seconds>s` to `took`, also when
@@ -725,17 +700,14 @@ async function timed<T>(took: string[], name: string, step: () => Promise<T>): P
  * startup budget covers a cold simulator. Left to the first `open`, the
  * start runs inside that request's 90 s envelope, which a cold runner on a
  * loaded CI Mac outlasts. A runner that is busy or wedged ends the run
- * here, like a warm-up open that meets one; any other failure is logged and
- * left to the first attempt. True when the runner is up.
+ * here; any other failure is logged and left to the first attempt.
  */
-async function prepareRunner(client: AgentDeviceClient, where: DeviceSelection, info: WarmInfo, at: string, movable: boolean): Promise<boolean> {
+async function prepareRunner(client: AgentDeviceClient, where: DeviceSelection, info: PoolPrepareInfo, at: string, movable: boolean): Promise<void> {
   try {
     await runCommand('prepare ios-runner', () => client.command.prepare({ action: 'ios-runner', ...where }), info.signal, at);
-    return true;
   } catch (cause) {
     if (info.signal.aborted || isRunnerFailure(cause) || (movable && deviceHolder(cause) !== undefined)) throw cause;
     info.log(`${at}: automation runner not prepared (${message(cause)}); the first attempt starts it`);
-    return false;
   }
 }
 

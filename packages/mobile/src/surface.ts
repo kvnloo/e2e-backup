@@ -738,8 +738,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /**
    * Opens a handle on the surface. Nothing is launched here: the app is
-   * where the last handle, or the run's `prepare`, left it, and a test that
-   * wants it fresh calls `app.open()`, which is `restart` below. The bindings
+   * where the last handle left it, or not open yet on a fresh device, and a
+   * test that wants it fresh calls `app.open()`, which is `restart` below. The bindings
    * are forgotten, the screen is not, so a control still in place is acted
    * on at once. A recording a closed handle could not stop is reset first,
    * so the device never records into this one.

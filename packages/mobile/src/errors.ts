@@ -265,7 +265,7 @@ export function translateError(cause: unknown, operation: string, where?: string
 /**
  * True for a translated failure of the iOS automation runner itself: busy,
  * wedged, or past its watchdog. The runner, not the app, is what needs
- * attention, so a caller that tolerates an app that did not open (warm-up)
+ * attention, so a caller that tolerates a runner that did not start (warm-up)
  * must not tolerate this.
  */
 export function isRunnerFailure(error: unknown): boolean {

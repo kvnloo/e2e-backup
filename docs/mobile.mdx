@@ -96,8 +96,7 @@ app: {
   skips permissions it grants at install, such as `INTERNET`. The simulator
   refuses to set notifications, so accept that prompt with
   `context.alert('accept')`.
-- The warm-up before the run passes neither, so start each test with
-  `app.open()`.
+- Start each test with `app.open()`, which carries both.
 - Arguments that select a build mode change what the app is. Give each mode
   its own `app.identity` so its recordings stay apart.
 
@@ -168,8 +167,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-- The warm-up leaves the app on the dev launcher. Start each test with
-  `app.open()`.
+- Start each test with `app.open()`.
 - The first launch waits for the dev server to bundle the app. Give the
   test's first check a longer timeout.
 - On Android, expo-dev-launcher doesn't read `--initialUrl`. Open the server

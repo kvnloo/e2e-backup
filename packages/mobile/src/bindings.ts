@@ -162,10 +162,10 @@ export function deviceSelection(
 }
 
 /**
- * The app a slot's `app.open()` launches, and its warm-up opens once: the
- * target's `bundleId`, else the app the build `appPath` installed, once the
- * suite's `context.installApp()` (or a device provider) has. `undefined` with
- * a build nobody has installed and no `bundleId`.
+ * The app a slot's `app.open()` launches: the target's `bundleId`, else the
+ * app the build `appPath` installed, once the suite's `context.installApp()`
+ * (or a device provider) has. `undefined` with a build nobody has installed
+ * and no `bundleId`.
  */
 export function pinnedApp(app: Pick<MobileApp, 'bundleId'>, installedApp: string | undefined): string | undefined {
   return app.bundleId ?? installedApp;

@@ -85,12 +85,12 @@ const transient = (id: string): AppError =>
   });
 
 describe('a device another agent-device session holds', () => {
-  it('moves a local slot refused at the boot, the runner start, or the open to a free device, and closes every session it warmed', async () => {
-    for (const [method, refusal] of [['devices.boot', claimed], ['command.prepare', inSession], ['apps.open', inSession], ['apps.open', inWorkspace]] as const) {
-      const h = pool((fake, session) => {
+  it('moves a local slot refused at the boot or the runner start to a free device, and closes every session it warmed', async () => {
+    for (const [method, refusal] of [['devices.boot', claimed], ['command.prepare', inSession], ['command.prepare', inWorkspace]] as const) {
+      const h = pool((fake) => {
         // B is claimed by another session, so the slot passes over it to C without trying it.
         fake.respond('devices.list', () => [device('A'), { ...device('B'), claimedBy: { session: 'e2e-elsewhere-0' } }, device('C')]);
-        fake.respond(method, refuse(refusal, ['A'], method === 'apps.open' ? opened(session) : {}));
+        fake.respond(method, refuse(refusal, ['A']));
       });
       const lines: string[] = [];
       expect(await h.prepare(1, (line) => lines.push(line)), method).toBe(ids('C'));
@@ -110,7 +110,6 @@ describe('a device another agent-device session holds', () => {
   it('keeps a device a short-lived command refused after the boot when none other is free, and drops a slot whose boot was refused', async () => {
     for (const [method, devices, maxWorkers, expected] of [
       ['command.prepare', [device('A')], 1, ids('A')],
-      ['apps.open', [device('A')], 1, ids('A')],
       ['command.prepare', [device('A'), device('B')], 1, ids('B')],
       ['command.prepare', [device('A'), device('B')], 2, ids('A', 'B')],
       ['devices.boot', [device('A'), device('B')], 1, ids('B')],
@@ -119,7 +118,7 @@ describe('a device another agent-device session holds', () => {
     ] as const) {
       const h = harness({ device: undefined });
       h.fake.respond('devices.list', () => devices);
-      h.fake.respond(method, refuse(transient, ['A'], method === 'apps.open' ? opened() : {}));
+      h.fake.respond(method, refuse(transient, ['A']));
       const prepared = h.prepare({ maxWorkers });
       const label = `${method} on ${devices.map((listed) => listed.id).join()} with ${maxWorkers} slot(s)`;
       expect(await bound(prepared), label).toBe(expected);
@@ -146,18 +145,16 @@ describe('a device another agent-device session holds', () => {
     expect(await bound(leased.prepare())).toMatch(/^rejected: boot failed: ios device A is owned by session/);
     await disposeHarnesses();
 
-    // No inventory to learn an id from: a refused open or runner start is left to the first test.
-    for (const [method, left] of [['apps.open', /did not open \(open Settings failed: Device is already in use/], ['command.prepare', /automation runner not prepared \(.*Device is already in use/]] as const) {
-      const h = harness({ device: 'A' });
-      h.fake.respond('devices.list', () => []);
-      h.fake.respond(method, () => {
-        throw inSession('A');
-      });
-      const lines: string[] = [];
-      expect(await bound(h.prepare({ onEvent: (event) => lines.push(event.message) })), method).toBe(ids('A'));
-      expect(lines.some((line) => left.test(line)), `${method}: ${lines.join(' | ')}`).toBe(true);
-      await disposeHarnesses();
-    }
+    // No inventory to learn an id from: a refused runner start is left to the first test.
+    const unlisted = harness({ device: 'A' });
+    unlisted.fake.respond('devices.list', () => []);
+    unlisted.fake.respond('command.prepare', () => {
+      throw inSession('A');
+    });
+    const lines: string[] = [];
+    expect(await bound(unlisted.prepare({ onEvent: (event) => lines.push(event.message) }))).toBe(ids('A'));
+    expect(lines.some((line) => /automation runner not prepared \(.*Device is already in use/.test(line)), lines.join(' | ')).toBe(true);
+    await disposeHarnesses();
 
     // A claim awaiting recovery or one agent-device cannot verify, and any other boot failure, keep their own error.
     for (const failure of [
@@ -178,12 +175,12 @@ describe('a device another agent-device session holds', () => {
 
   it('fails with the last refusal when no device is left, and never reads a failed inventory as nothing free', async () => {
     let inventories = 0;
-    const blind = pool((fake, session) => {
+    const blind = pool((fake) => {
       fake.respond('devices.list', () => {
         if (++inventories > 1) throw new AppError('COMMAND_FAILED', 'simctl list failed');
         return [device('A'), device('B')];
       });
-      fake.respond('apps.open', refuse(inSession, ['A'], opened(session)));
+      fake.respond('command.prepare', refuse(inSession, ['A']));
     });
     expect(await blind.prepare(2)).toMatch(/^rejected: .*simctl list failed/);
 
@@ -191,8 +188,8 @@ describe('a device another agent-device session holds', () => {
     vi.stubEnv('E2E_DEVICE', 'A');
     const pinned = harness({ device: undefined });
     pinned.fake.respond('devices.list', () => free);
-    pinned.fake.respond('apps.open', refuse(inSession, ['A'], opened()));
-    expect(await bound(pinned.prepare())).toBe(`rejected: open Settings failed: Device is already in use by session "e2e-other"; ${NONE_FREE}`);
+    pinned.fake.respond('command.prepare', refuse(inSession, ['A']));
+    expect(await bound(pinned.prepare())).toBe(`rejected: prepare ios-runner failed: Device is already in use by session "e2e-other"; ${NONE_FREE}`);
     vi.unstubAllEnvs();
     await disposeHarnesses();
 

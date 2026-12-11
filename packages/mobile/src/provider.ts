@@ -292,7 +292,7 @@ export class LeasedDevices implements DeviceSource {
         if (lease.installedApp !== undefined && appPath === undefined) {
           throw new Error('reported an installed app for a request without `appPath`');
         }
-        // The pool opens this on the device in `prepare`; agent-device would open a link as a URL.
+        // `app.open()` launches this by bundle id or package; agent-device would open a link as a URL.
         if (lease.installedApp !== undefined && isLink(lease.installedApp)) {
           throw new Error('reported an installed app that is a link, not a bundle id or package');
         }
