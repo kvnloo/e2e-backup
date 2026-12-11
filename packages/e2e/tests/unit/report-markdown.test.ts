@@ -507,6 +507,21 @@ describe('renderMarkdownReport', () => {
     expect(body).not.toContain('\\|');
   });
 
+  it('escapes a pipe in a code span in every cell of the results table', () => {
+    const file = 'tests/@a|b.e2e.ts';
+    const skippedRow = named({ title: 'later @s|t', file, status: 'skipped', skip: { cause: 'explicit', reason: 'blocked on @r|s' } });
+    const expected = named({
+      title: 'known gap',
+      file,
+      status: 'passed',
+      attempts: [{ ...attempt({ status: 'passed' }), expectedFailure: { reason: 'tracked in @x|y', error: { code: 'CODE_@c|d', message: 'saw @m|n' } } }],
+    });
+    const body = renderMarkdownReport(page({ results: [skippedRow, expected] }));
+    expect(body).toContain('**`tests/@a\\|b.e2e.ts`** · ');
+    expect(body).toContain('later `@s\\|t` (skipped: blocked on `@r\\|s`)');
+    expect(body).toContain('known gap (failed as expected: tracked in `@x\\|y`, `CODE_@c\\|d`: saw `@m\\|n`)');
+  });
+
   it('names the target only when the results ran on several: under a block title, on the file rows, and in the footer, capped there', () => {
     const twoTargets = [reportTarget(), reportTarget({ id: 'mobile', index: 1 })];
     const body = renderMarkdownReport(page({ status: 'failed', results: [failing, { ...passing, targetId: 'mobile' }], targets: twoTargets }));
@@ -1049,6 +1064,12 @@ describe('a run test filters narrowed', () => {
     expect(body).not.toContain('<img');
     expect(body).not.toMatch(/^# heading/mu);
     expect(body).toContain('note \\| with pipe');
+  });
+
+  it('escapes a pipe in a code span in a filter row\'s file, test and reason cells', () => {
+    const result = { ...leftOut('pays @p|q', 'billing', 'owned by @o|w'), file: 'tests/@f|g.e2e.ts' };
+    const body = renderMarkdownReport(page({ results: [result], filters: [record({ name: 'billing', candidates: 1, excluded: 1 })] }));
+    expect(body).toContain('| `tests/@f\\|g.e2e.ts` › pays `@p\\|q` | `billing` | owned by `@o\\|w` |');
   });
 
   it('keeps a pipe in a filter name as written on its line, and escapes it in the table', () => {
