@@ -271,7 +271,8 @@ next as each character lands, such as a verification code: under
   the same in both modes.
 - Some fills are refused before the clear, leaving the field as it was:
   - `NOT_ACTIONABLE` when the step's timeout cannot cover the typing, 80 ms
-    for each character after the first.
+    for each character after the first, and for the agent the clear's
+    [`settle`](#settle) wait.
   - `UNSUPPORTED_CAPABILITY` for a value whose first word reads as a node
     ref, such as `@e12`, which agent-device's `type` refuses.
   - `UNSUPPORTED_CAPABILITY` on a device leased from Revyl, which types only

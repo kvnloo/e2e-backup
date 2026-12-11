@@ -496,6 +496,8 @@ describe("fillMode: 'focused'", () => {
   it.each([
     ['a value agent-device reads as a node ref', '@e12 then text', 30_000, 'UNSUPPORTED_CAPABILITY', 'starts with a node ref like "@e12"'],
     ['typing longer than the timeout leaves', '483920', 300, 'NOT_ACTIONABLE', 'at least 400 ms'],
+    // The agent's clear settles for 150 ms first, which 500 ms cannot also cover.
+    ['typing and the clear\'s settle longer than the timeout leaves', '483920', 500, 'NOT_ACTIONABLE', 'after a 150 ms settle'],
   ] as const)('refuses %s before the field is cleared', async (_name, value, timeoutMs, code, message) => {
     const h = harness({ fillMode: 'focused' });
     await openHandle(h);
@@ -516,6 +518,21 @@ describe("fillMode: 'focused'", () => {
     await openHandle(h);
     const search = await observed(h, 'Search');
     await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
+    expect(h.fake.methods()).not.toContain('interactions.type');
+  });
+
+  it('fails as possibly committed, typing nothing, when the clear leaves too little time to type', async () => {
+    // No transition wait, so the clear is the only thing that spends the budget.
+    const h = harness({ fillMode: 'focused', transition: 0 });
+    focusAfterClear(h);
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    // 400 ms of typing fits the 1 s timeout before the clear, not after its 700 ms.
+    h.fake.respond('interactions.fill', () => new Promise((resolve) => setTimeout(() => resolve({}), 700)));
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall(undefined, 1_000))).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      message: expect.stringContaining('once the field was cleared'),
+    });
     expect(h.fake.methods()).not.toContain('interactions.type');
   });
 
@@ -554,13 +571,13 @@ describe("fillMode: 'focused'", () => {
   });
 
   it('types nothing once the clear has spent the input budget', async () => {
-    const h = harness({ fillMode: 'focused' });
+    const h = harness({ fillMode: 'focused', transition: 0 });
     focusAfterClear(h);
     await openHandle(h);
     const search = await observed(h, 'Search');
     // The clear answers within its grace but past the budget, so the value is not sent.
     h.fake.respond('interactions.fill', () => new Promise((resolve) => setTimeout(() => resolve({}), 200)));
-    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '48', sensitive: false }, operation(undefined, 100))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '48', sensitive: false }, testCall(undefined, 100))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     expect(h.fake.methods()).not.toContain('interactions.type');
   });
 });

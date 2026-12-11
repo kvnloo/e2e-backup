@@ -1916,16 +1916,17 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     const characters = Array.from(value).length;
     const typingMs = (characters - 1) * KEYBOARD_FILL_DELAY_MS;
-    const requireTypingTime = (): void => {
-      const remaining = input.remainingMs();
-      if (typingMs >= remaining) {
-        throw notActionable(`fill types ${characters} characters ${KEYBOARD_FILL_DELAY_MS} ms apart, at least ${typingMs} ms, but only ${Math.max(0, Math.floor(remaining))} ms of its timeout are left; raise the timeout`);
-      }
-    };
+    const typing = `fill types ${characters} characters ${KEYBOARD_FILL_DELAY_MS} ms apart, at least ${typingMs} ms`;
+    // The agent's clear waits for the screen to go quiet before it answers,
+    // so that window is spent before the typing starts.
+    const settleMs = 'settleQuietMs' in settle ? settle.settleQuietMs : 0;
+    const left = input.remainingMs();
+    if (typingMs + settleMs >= left) {
+      throw notActionable(`${typing}${settleMs > 0 ? ` after a ${settleMs} ms settle` : ''}, but only ${Math.max(0, Math.floor(left))} ms of its timeout are left; raise the timeout`);
+    }
     const cancelled = (): void => {
       if (operation.signal.aborted) throw new EngineError('CANCELLED', 'fill cancelled', { retryable: false });
     };
-    requireTypingTime();
     // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- agent-device fill, not Array#fill
     await input.send((signal) => client.interactions.fill({ ...this.actionTarget(target), text: '', ...settle, signal }));
     try {
@@ -1939,7 +1940,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         await input.press(client, { ...this.actionTarget(cleared), ...settle });
       }
       cancelled();
-      requireTypingTime();
+      // The field is already cleared, so running out of time here is not a
+      // refusal: the step may have changed the field, and is never repeated.
+      const remaining = input.remainingMs();
+      if (typingMs >= remaining) {
+        throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `${typing}, but only ${Math.max(0, Math.floor(remaining))} ms of its timeout were left once the field was cleared; raise the timeout`, { retryable: false });
+      }
       return await input.send((signal) => client.interactions.type({ text: value, delayMs: KEYBOARD_FILL_DELAY_MS, signal }));
     } catch (cause) {
       this.markAction(before);
