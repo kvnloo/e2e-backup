@@ -21,6 +21,14 @@ describe('agent-device daemon start', () => {
     expect(startDaemon).not.toHaveBeenCalled();
   });
 
+  it('starts no local daemon when starting a provider-backed worker without prepared data', async () => {
+    const startDaemon = vi.fn(async () => undefined);
+    const provider = { name: 'toy-cloud', acquire: vi.fn(), release: vi.fn() };
+    const handle = buildEngine(mobileRuntime({ platform: 'ios', device: provider }, () => createFakeClient().client, startDaemon));
+    await expect(handle.start({ ...common, signal: new AbortController().signal })).rejects.toThrow(/provider|prepare/i);
+    expect(startDaemon).not.toHaveBeenCalled();
+  });
+
   it.each(['prepare', 'doctor', 'start'] as const)('%s settles as cancelled when interrupted during the daemon start', async (step) => {
     const startDaemon = vi.fn(() => new Promise<void>(() => undefined));
     const handle = engine(startDaemon);
