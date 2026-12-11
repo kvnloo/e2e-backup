@@ -816,6 +816,17 @@ await settings.reload();
   window too. Closing a window that already closed does nothing.
 - When the active window closes, the window that opened it is active again,
   else the one active before it that is still open, else the newest.
+- A click, `check()`, or `press()` on a locator that closes its own window,
+  as a Close button does, succeeds once the browser confirms it closed the
+  window. A `check()` whose box a poll already found unchanged fails with
+  `ACTION_FAILED` when the window closes after that. A
+  `screen.keyboard.press()` that closes the window fails with
+  `ACTION_FAILED`. A locator action whose window has closed by the time it
+  finds the element, or by the time an earlier input on the window ends,
+  fails with `ACTION_FAILED` and sends nothing. One whose window closes
+  after that, before the input goes out, fails with `APP_NOT_OPEN`. One
+  whose app quits or whose connection drops while it runs fails with
+  `ACTION_FAILED`, and the runner doesn't repeat it.
 - The agent sees windows as tabs and switches between them on its own.
 - `title()`, `url()`, `evaluate()`, and `reload()` fail with `ACTION_FAILED`
   if the window closes while the app stays open. If the app quits,

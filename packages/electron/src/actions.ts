@@ -22,11 +22,12 @@ import {
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
 import { actionablePoint, contentBox, waitReady, whole, type WaitTarget } from './actionability.ts';
-import type { Budget } from './budget.ts';
+import { answerWithin, type Budget } from './budget.ts';
 import { hasKey, type MouseButton } from './cdp/input.ts';
 import type { DevTools } from './devtools.ts';
-import { GONE, lostFocus, notActionable, unsupported } from './errors.ts';
+import { closedWindow, GONE, invalidState, lostFocus, notActionable, unsupported } from './errors.ts';
 import { nextFrame, viewportSize } from './in-page/node-ops.ts';
+import type { PageTarget } from './page.ts';
 import type { AppWindow, Windows } from './windows.ts';
 
 /** How long a long press holds by default. */
@@ -45,6 +46,9 @@ const FRAME_MS = 16;
 
 /** The share of a box one wheel scroll covers, by momentum, as the web engine scrolls. */
 const WHEEL_SHARE: Readonly<Record<Momentum, number>> = { none: 0.5, slow: 0.75, fast: 1.5 };
+
+/** How long an input whose window closed under it waits for the browser to confirm that window's target was destroyed. */
+const CLOSE_CONFIRM_MS = 1_000;
 
 /** What every action reads beside its window. */
 export interface ActionContext {
@@ -298,6 +302,12 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
       try {
         state = await readChecked(control);
       } catch (cause) {
+        // A box whose change closes its window, as a consent dialog's does, did its work once the browser destroyed that window's target.
+        // One a read already found unchanged refused the click: a window that closes after that closed for another reason.
+        if (window.page.isClosed() || closedWindow(cause)) {
+          if (read) throw notActionable(`clicking the element did not ${kind} it: its window closed after it was read ${want ? 'unchecked' : 'checked'}`);
+          if (await targetDestroyed(window.page, step.budget)) return true;
+        }
         // The control left the page before its state was read. A label that stays and names a new control now, as an
         // app that renders the box again does, is followed again and that control read, as Playwright reads the
         // label's control after the click. Otherwise leaving says nothing either way: a todo list removes a row once
@@ -330,7 +340,7 @@ async function press(step: Step, action: ActionOf<'press'>): Promise<void> {
   await waitReady(step, 'checkConnected');
   // The key goes to what holds focus after the node is focused, as on the web: a node that cannot take focus (a plain div) leaves it where it was.
   await step.budget.send(() => step.devtools.callOn(step.window.page, step.backendNodeId, 'focus'));
-  await withModifiers(step.budget, step.window, chord.modifiers, () => step.window.page.keyboard.press(chord.key));
+  await closingOwnWindow(step.budget, step.window, () => withModifiers(step.budget, step.window, chord.modifiers, () => step.window.page.keyboard.press(chord.key)));
 }
 
 async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promise<void> {
@@ -468,7 +478,37 @@ async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
 
 async function click(budget: Budget, window: AppWindow, at: ViewportPoint, options: { readonly clickCount?: number; readonly button?: MouseButton; readonly modifiers?: readonly string[] }): Promise<void> {
   const { clickCount = 1, button = 'left', modifiers = [] } = options;
-  await withModifiers(budget, window, modifiers, () => window.page.mouse.click(at.x, at.y, button, clickCount));
+  await closingOwnWindow(budget, window, () => withModifiers(budget, window, modifiers, () => window.page.mouse.click(at.x, at.y, button, clickCount)));
+}
+
+/**
+ * Runs a click or a key press, which reads nothing before it sends: one that
+ * fails because its window closed, as a button that closes its window on
+ * mousedown or on a modifier's keydown does before the rest of the input
+ * lands, succeeded once the browser confirms it destroyed that window's
+ * target. The app quitting or its connection dropping closes the window
+ * unconfirmed, and the input fails as one that may have committed. A window
+ * that closed before the input started took none of it.
+ */
+async function closingOwnWindow(budget: Budget, window: AppWindow, input: () => Promise<void>): Promise<void> {
+  const { page } = window;
+  if (page.isClosed()) throw invalidState('the window closed before the input was sent');
+  try {
+    await input();
+  } catch (cause) {
+    if ((page.isClosed() || closedWindow(cause)) && (await targetDestroyed(page, budget))) return;
+    throw cause;
+  }
+}
+
+/**
+ * Whether the browser destroyed the window's own target, which it reports a
+ * moment after a send to the closing window fails: waited for up to
+ * `CLOSE_CONFIRM_MS`, never past the operation's end.
+ */
+async function targetDestroyed(page: PageTarget, budget: Budget): Promise<boolean> {
+  if (!page.isClosed()) await answerWithin(page.next('close'), Math.min(CLOSE_CONFIRM_MS, budget.deadline.remaining()));
+  return page.wasDestroyed();
 }
 
 async function hover(budget: Budget, window: AppWindow, at: ViewportPoint): Promise<void> {
@@ -548,12 +588,14 @@ export async function sendWheel(budget: Budget, window: AppWindow, deltaX: numbe
  * Sends `input` with `modifiers` held. Each press passes the budget's check
  * on its own: a modifier the app was slow to take is not followed by the key
  * once the caller stopped waiting. Every modifier that went down comes up,
- * whatever happens.
+ * last first, whatever happens, and each release is attempted whatever the
+ * others do: one that fails fails the action, unless the input failed first.
  */
 export async function withModifiers(budget: Budget, window: AppWindow, modifiers: readonly string[], input: () => Promise<void>): Promise<void> {
   const { keyboard } = window.page;
   const held: string[] = [];
   const pinned: string[] = [];
+  let failed: { readonly cause: unknown } | undefined;
   try {
     for (const modifier of modifiers) {
       // One the test already holds (`screen.keyboard.down('Shift')`) stays the test's to release, and is pinned here in case another window closes.
@@ -568,10 +610,18 @@ export async function withModifiers(budget: Budget, window: AppWindow, modifiers
       });
     }
     await budget.send(input);
-  } finally {
-    for (const modifier of pinned) keyboard.unpinModifier(modifier);
-    for (const modifier of held.toReversed()) await keyboard.up(modifier, { local: true });
+  } catch (cause) {
+    failed = { cause };
   }
+  for (const modifier of pinned) keyboard.unpinModifier(modifier);
+  const releases: unknown[] = [];
+  for (const modifier of held.toReversed()) {
+    await keyboard.up(modifier, { local: true }).catch((cause: unknown) => {
+      releases.push(cause);
+    });
+  }
+  if (failed !== undefined) throw failed.cause;
+  if (releases.length > 0) throw releases[0];
 }
 
 /**

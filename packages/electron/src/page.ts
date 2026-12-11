@@ -31,6 +31,7 @@ export class PageTarget implements InputTarget {
   readonly held: HeldInput;
   private address: string;
   private closed = false;
+  private targetDestroyed = false;
   private isolated: Promise<number> | undefined;
   private documents = 0;
   private withinDocument = 0;
@@ -64,6 +65,17 @@ export class PageTarget implements InputTarget {
 
   isClosed(): boolean {
     return this.closed;
+  }
+
+  /** The browser destroyed the page's own target: the window closed, where the app quitting or its connection dropping closes it unconfirmed. */
+  destroyed(): void {
+    this.targetDestroyed = true;
+    this.emit('close');
+  }
+
+  /** Whether the browser confirmed that the page's own target was destroyed. */
+  wasDestroyed(): boolean {
+    return this.targetDestroyed;
   }
 
   on(event: PageEvent, handler: () => void): () => void {

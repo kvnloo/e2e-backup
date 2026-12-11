@@ -345,7 +345,7 @@ export class AppProcess {
     root.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => void adopt(targetInfo, sessionId).catch(() => undefined));
     root.on('Target.targetInfoChanged', ({ targetInfo }) => app.pages.get(targetInfo.targetId)?.navigated(targetInfo.url));
     root.on('Target.targetDestroyed', ({ targetId }) => {
-      app.pages.get(targetId)?.emit('close');
+      app.pages.get(targetId)?.destroyed();
       app.pages.delete(targetId);
     });
     void root.send('Target.setDiscoverTargets', { discover: true }).catch(() => undefined);
