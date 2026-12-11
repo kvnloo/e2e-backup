@@ -278,10 +278,12 @@ next as each character lands, such as a verification code: under
   - `UNSUPPORTED_CAPABILITY` on a device leased from Revyl, which types only
     at a screen point.
 - The field is read again after the clear, with the checks a fill makes
-  before it types, so a field that changed is `NODE_STALE`. Once the clear
-  has landed, a cancelled or timed-out step can leave the field empty or
-  half typed; out of time, it fails with `ACTION_MAY_HAVE_COMMITTED`, which
-  the runner never repeats.
+  before it types. The clear changes its text, and on Android the name read
+  from it, so a field no longer found by name and text is taken by role and
+  test id where it was. Once the clear has landed, a field that is gone,
+  moved, or changed, or a step that runs out of time, fails with
+  `ACTION_MAY_HAVE_COMMITTED`, which the runner never repeats; a cancelled
+  step can leave the field empty or half typed.
 - The agent's [`settle`](#settle) wait follows the clear, not the typing:
   agent-device's `type` has no settle, as with `context.keyboard.type`.
 - On a hosted device the provider's backend types the text, and may not

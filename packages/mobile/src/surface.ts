@@ -285,6 +285,14 @@ function sameRect(a: Rect | undefined, b: Rect | undefined): boolean {
   return Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
 }
 
+/** Whether a field's facts an input is authorized on changed between two reads: its purpose, and whether it is disabled, secure, or hidden. */
+function inputFactsChanged(was: SemanticNode, now: SemanticNode): boolean {
+  return was.inputPurpose !== now.inputPurpose ||
+    was.states?.disabled !== now.states?.disabled ||
+    was.states?.secure !== now.states?.secure ||
+    was.states?.hidden !== now.states?.hidden;
+}
+
 const MAX_LOCATED_REFS = 2048;
 
 /** What one open handle on the surface carries: the events it reports and where its video lands. */
@@ -1706,11 +1714,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
     const found = this.refind(entry, projected.index);
-    if (input && (isTruncated(raw) || found === undefined ||
-      entry.node.inputPurpose !== found.node.inputPurpose ||
-      entry.node.states?.disabled !== found.node.states?.disabled ||
-      entry.node.states?.secure !== found.node.states?.secure ||
-      entry.node.states?.hidden !== found.node.states?.hidden)) {
+    if (input && (isTruncated(raw) || found === undefined || inputFactsChanged(entry.node, found.node))) {
       throw new EngineError('NODE_STALE', `input node ${entry.id} changed before mutation; observe and authorize it again`, { retryable: true });
     }
     if (found === undefined) {
@@ -1933,8 +1937,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       cancelled();
       // The value goes wherever focus is, so the field is read again, with the
       // checks a fill makes before it types, and pressed unless it holds focus.
-      const cleared = await this.relocated(target, operation, input, true);
-      if (!cleared.takesText) throw unsupported(`agent-device can only fill editable fields; node ${cleared.id} is ${cleared.node.role ?? 'unknown'}`);
+      const cleared = await this.clearedField(target, operation, input);
       if (cleared.node.states?.focused !== true) {
         cancelled();
         await input.press(client, { ...this.actionTarget(cleared), ...settle });
@@ -1949,8 +1952,36 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       return await input.send((signal) => client.interactions.type({ text: value, delayMs: KEYBOARD_FILL_DELAY_MS, signal }));
     } catch (cause) {
       this.markAction(before);
-      throw cause;
+      // A stale field is retryable, and a retry would clear and fill whatever
+      // the locator finds next, leaving this field emptied: once the clear has
+      // landed, losing the field is never repeated.
+      const failure = staleOr(cause, 'fill', this.where);
+      if (failure instanceof EngineError && failure.code === 'NODE_STALE') {
+        throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `fill cleared the field, then could not find it again to type (${failure.message}); observe the screen before you retry`, { retryable: false, cause: failure });
+      }
+      throw failure;
     }
+  }
+
+  /**
+   * The field a focused fill just cleared, in a fresh snapshot. The clear
+   * changes its text, and on Android the name read from it, so a field no
+   * longer found by name and text is the node of the same role and test id
+   * exactly where it was. The input facts `relocated` checks must still
+   * hold. It takes text because it did before the clear: an iOS `Other` that
+   * qualified by its value has none once cleared.
+   */
+  private async clearedField(entry: NodeBinding, operation: EngineCall, budget: InputBudget): Promise<NodeBinding> {
+    const raw = await this.snapshotOrEmpty(operation, false, budget);
+    const projected = this.project(raw);
+    const found = this.refind(entry, projected.index) ?? projected.index.find((candidate) =>
+      candidate.node.role === entry.node.role &&
+      candidate.node.testId === entry.node.testId &&
+      sameRect(candidate.node.rect, entry.node.rect));
+    if (isTruncated(raw) || found === undefined || inputFactsChanged(entry.node, found.node)) {
+      throw new EngineError('NODE_STALE', `input node ${entry.id} changed after the clear`, { retryable: true });
+    }
+    return { ...this.bind(found, projected), takesText: entry.takesText };
   }
 
   /**

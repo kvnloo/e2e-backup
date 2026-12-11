@@ -510,15 +510,56 @@ describe("fillMode: 'focused'", () => {
     expect(inputs(h, before)).toEqual([]);
   });
 
-  it('types nothing when the field is gone once the clear has landed', async () => {
-    const h = harness({ fillMode: 'focused' });
+  it.each([
     // The clear sends the app to another screen: the field is no longer listed.
-    const gone = { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.filter((node) => node.label !== 'Search') };
-    h.fake.respond('capture.snapshot', () => (h.fake.methods().includes('interactions.fill') ? gone : SETTINGS_SNAPSHOT));
+    ['is gone', SETTINGS_NODES.filter((node) => node.label !== 'Search')],
+    // Its text changed with the clear and it moved, so nothing says it is the same field.
+    ['moved and changed its text', SETTINGS_NODES.map((node) => (node.label === 'Search' ? { ...node, label: 'Find', rect: { x: 0, y: 400, width: 390, height: 44 } } : node))],
+  ] as const)('types nothing, and is never repeated, when the field %s once the clear has landed', async (_name, nodes) => {
+    const h = harness({ fillMode: 'focused' });
+    h.fake.respond('capture.snapshot', () => (h.fake.methods().includes('interactions.fill') ? { ...SETTINGS_SNAPSHOT, nodes } : SETTINGS_SNAPSHOT));
     await openHandle(h);
     const search = await observed(h, 'Search');
-    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, operation())).rejects.toMatchObject({ code: 'NODE_STALE' });
+    // A retryable NODE_STALE would have the runner clear and fill whatever the locator finds next.
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, operation())).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+      message: expect.stringContaining('cleared the field'),
+    });
     expect(h.fake.methods()).not.toContain('interactions.type');
+  });
+
+  it('finds an Android field again where it was once the clear empties the text it is named by', async () => {
+    const h = harness({ fillMode: 'focused', platform: 'android' });
+    const field = { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'android.widget.EditText', identifier: 'code', rect: { x: 0, y: 220, width: 390, height: 44 } };
+    const filled = { nodes: [{ ref: 'e1', index: 0, depth: 0, type: 'android.widget.FrameLayout' }, { ...field, label: '123456', value: '123456' }] };
+    const cleared = { nodes: [{ ref: 'e1', index: 0, depth: 0, type: 'android.widget.FrameLayout' }, { ...field, focused: true }] };
+    h.fake.respond('capture.snapshot', () => (h.fake.methods().includes('interactions.fill') ? cleared : filled));
+    await openHandle(h);
+    const code = await observed(h, '123456');
+    const before = h.fake.calls.length;
+    await h.handle.perform!(code.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall());
+    expect(inputs(h, before)).toEqual([
+      ['interactions.fill', { ref: '@e2', text: '' }],
+      ['interactions.type', { text: '483920', delayMs: 80 }],
+    ]);
+  });
+
+  it('still types into an iOS element it took by its value once the clear removes that value', async () => {
+    const h = harness({ fillMode: 'focused' });
+    const field = { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'Other', label: 'Code', rect: { x: 0, y: 220, width: 390, height: 44 } };
+    const root = { ref: 'e1', index: 0, depth: 0, type: 'Application' };
+    h.fake.respond('capture.snapshot', () => ({
+      nodes: [root, h.fake.methods().includes('interactions.fill') ? { ...field, focused: true } : { ...field, value: '123456' }],
+    }));
+    await openHandle(h);
+    const code = await observed(h, 'Code');
+    const before = h.fake.calls.length;
+    await h.handle.perform!(code.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall());
+    expect(inputs(h, before)).toEqual([
+      ['interactions.fill', { ref: '@e2', text: '' }],
+      ['interactions.type', { text: '483920', delayMs: 80 }],
+    ]);
   });
 
   it('fails as possibly committed, typing nothing, when the clear leaves too little time to type', async () => {
