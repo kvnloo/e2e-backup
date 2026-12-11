@@ -707,17 +707,18 @@ top of the session name and the `daemon` address. A lease that sets
 refused. For agent-device's own device-cloud runtimes, `client` carries the
 lease scope that `leases.allocate` returned: `tenant`, `runId`, `leaseId`,
 `leaseBackend`, and `leaseProvider`. A command without a scope falls back
-to the local devices. A `stateDir` in `client` points the worker at a
-daemon the provider started, so no `daemon` address is needed. The worker
-only attaches to that daemon: start it with agent-device's
-`ensureDaemon({ stateDir })` before `acquire` returns, as
-`agentDeviceLeases()` does.
+to the local devices. A lease without `daemon` attaches to a local daemon
+(at `client.stateDir`, or agent-device's default state directory when
+`stateDir` is omitted). The worker never starts a provider's daemon: call
+agent-device's `ensureDaemon(stateDir ? { stateDir } : undefined)` before
+`acquire` returns, as `agentDeviceLeases()` does. Available from
+`@e2e-dev/mobile` 0.14.0.
 
 **`daemon.baseUrl`** must be https, or http on a loopback address. A worker
 refuses plain http to another host, so the daemon's token never crosses the
 network unencrypted. Reach a remote daemon over https, an SSH tunnel, or
 Tailscale Serve, or set `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` to allow
-plain http.
+plain http. Available from `@e2e-dev/mobile` 0.14.0.
 
 **`record`** is optional. When an attempt records video, the worker calls
 it instead of agent-device's screen recording. The worker may be another
