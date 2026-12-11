@@ -394,6 +394,7 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
 | `maxDiffPixels` | `number` | `0` |
 | `maxDiffPixelRatio` | `number` | `0` |
 | `mask` | `readonly Locator[]` | - |
+| `maskRegions` | `readonly { x, y, width, height }[]` | - |
 | `maskColor` | `string` | `#ff00ff` |
 | `timeout` | `number` | `config.expect.timeout` |
 | `fullPage` | `boolean` | `false` |
@@ -408,7 +409,10 @@ Both forms take the [Screenshot options](#screenshot-options). `fullPage` and
   of a call that sets neither. Available from `e2e` 0.27.0.
 - `mask` lists locators painted over before comparing, for content that
   changes from run to run.
-- `maskColor` is the color of the `mask` boxes, as `#rrggbb`.
+- `maskRegions` lists rectangles painted over beside the `mask` boxes, for
+  content no locator reaches, such as part of a canvas. Available from `e2e`
+  0.27.0.
+- `maskColor` is the color of the `mask` boxes and `maskRegions`, as `#rrggbb`.
 - `timeout` is the assertion budget in milliseconds.
 
 The type is [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
@@ -423,6 +427,20 @@ The type is [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
   screenshot is left out. A clip with nothing of the viewport inside it is
   `INVALID_ARGUMENT` at once; one past the end of the page is retried until
   the timeout, since the page may still grow.
+- `maskRegions` are measured the way `clip` is: in CSS pixels from the
+  viewport's top-left corner, or from the page's with `fullPage`. They are
+  never measured from the clip's corner or the locator's box, so one region
+  masks the same spot whatever the call keeps. Each region needs finite
+  numbers and a width and height above 0, or the call is `INVALID_ARGUMENT`
+  before the screen is read. The part of a region outside the kept image is
+  left out, and a region with nothing inside it paints nothing.
+- On a locator, a region stays at its viewport coordinates after the match
+  is scrolled into view, so where it falls inside the match depends on the
+  viewport's size and the content above the match. A `mask` locator stays on
+  its node wherever it sits.
+- The engine masks secure fields before any `clip`, `mask`, or `maskRegions`
+  applies. A region over a secure field doesn't replace that: when the engine
+  can't prove every secure field is masked, the call is still `POLICY_DENIED`.
 
 ### browser matchers
 
@@ -1241,6 +1259,7 @@ export interface ScreenshotOptions {
   maxDiffPixels?: number;
   maxDiffPixelRatio?: number;
   mask?: readonly Locator[];
+  maskRegions?: readonly ScreenshotClip[];
   maskColor?: string;
   timeout?: number;
 }

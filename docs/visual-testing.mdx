@@ -159,7 +159,8 @@ await expect(screen).toHaveScreenshot('dashboard.png', {
 | `maxDiffPixels` | `0` | How many pixels can differ |
 | `maxDiffPixelRatio` | `0` | What share of the pixels can differ, 0 to 1 |
 | `mask` | none | Locators painted over before the comparison, for content that changes between runs |
-| `maskColor` | `#ff00ff` | Color of the mask boxes |
+| `maskRegions` | none | Rectangles painted over, measured like `clip`, for content no locator reaches. Available from `e2e` 0.27.0 |
+| `maskColor` | `#ff00ff` | Color of the `mask` boxes and `maskRegions` |
 | `timeout` | `expect.timeout` | Assertion budget in milliseconds |
 
 To set a tolerance for every call, put it in the config (available from
