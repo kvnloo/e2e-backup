@@ -641,7 +641,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 - `UNSUPPORTED_CAPABILITY` on desktop, on mobile with no other free device
   or a leased pool, and on a web target on `connect.reconnectEndpoint`. An
   attempt-scoped provider leases a fresh browser for each context. Where it
-  fails, open a host with
+  fails, launch another context with
   `launch` from `@e2e-dev/core`: see the
   [chat example](https://e2e.com/docs/core#open-a-host-inside-a-test).
 

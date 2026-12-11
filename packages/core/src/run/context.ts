@@ -13,7 +13,7 @@ import { rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
 import { POLL_INTERVAL_MS, sleep } from '../internal/time.ts';
 import { createScreen, type ScreenContext } from '../locator/screen.ts';
-import type { ActionOptions, Agent, App, Context, ContextOptions, Screen, ScreenMatcher, WindowContext, WindowScreen } from '../types.ts';
+import type { ActionOptions, Agent, App, Context, ContextOptions, ContextStorage, Screen, ScreenMatcher, WindowContext, WindowScreen } from '../types.ts';
 
 /** What makes the contexts of one test beside its own, for `context.create()`. */
 export interface ContextMaker {
@@ -47,10 +47,12 @@ const PINNED_SCREEN: EngineScreen = { id: FIRST_SCREEN, title: '', focused: fals
 
 /** What a context has where something owns its agent and its end (`ContextOwner`). */
 export interface ContextOwnerParts {
-  /** `context.create()`: makes a sibling of the test's own context, whichever context it is called on. */
-  readonly create: (options: ContextOptions) => Promise<Context>;
+  /** `context.create()`: makes a sibling of the context, whichever context of its family it is called on. */
+  readonly create: (options: unknown) => Promise<object>;
   /** `context.close()`. */
   readonly close: () => Promise<void>;
+  /** `context[Symbol.asyncDispose]()`: `close()`, or nothing on a test's own context, which closes with the test. */
+  readonly dispose: () => Promise<void>;
   /** Read on first use: acquiring an agent checks its model, which a test that never names one must not pay for. */
   readonly agent: () => Agent;
 }
@@ -162,17 +164,34 @@ function describeMatcher(match: ScreenMatcher): string {
  * (`newScreen` where the engine opens screens) included: an engine's
  * members are every other name on it.
  */
-export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<keyof WindowContext | 'newScreen'>(['name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'create', 'close', 'screens', 'waitForScreen', 'newScreen']);
+export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof WindowContext, symbol> | 'storage' | 'newScreen'>([
+  'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'create', 'close', 'screens', 'waitForScreen', 'newScreen',
+]);
 
 /** The members a context has only with an owner (`ContextOwnerParts`); an engine's member may take none of their names anywhere. */
 export const OWNER_MEMBERS = ['agent', 'create', 'close'] as const satisfies readonly (keyof Context)[];
 
-/** A context without the owner's members: what a session a `launch()` host opens holds, which `launch()` types as its `SessionContext`. */
-export type OwnerlessContext = Omit<Context, (typeof OWNER_MEMBERS)[number]>;
+/** A context without the owner's members: what `e2e mcp` gives the code of a session attached to a held test. */
+export type OwnerlessContext = Omit<Context, (typeof OWNER_MEMBERS)[number] | typeof Symbol.asyncDispose>;
+
+/** A context with an owner and its `storage`, without the members only a test's has (`name` and `target`): an `@e2e-dev/core` context. */
+export type LaunchedContext = Omit<Context, 'name' | 'target'> & { readonly storage: ContextStorage };
+
+/** The members an owner gives a context: `agent`, `create`, `close`, and `Symbol.asyncDispose`. */
+function ownerMembers(owner: ContextOwnerParts): Pick<Context, 'agent' | 'create' | 'close' | typeof Symbol.asyncDispose> {
+  return {
+    get agent() {
+      return owner.agent();
+    },
+    create: (options) => owner.create(options) as never,
+    close: () => owner.close(),
+    [Symbol.asyncDispose]: () => owner.dispose(),
+  };
+}
 
 /** Builds the `context` fixture of an attempt something owns: a test, a hook, or an `e2e mcp` session. */
 export function createContext(parts: ContextParts, owner: ContextOwnerParts): Context {
-  const context: Context = {
+  const context = {
     name: parts.name,
     target: parts.target,
     platform: parts.platform,
@@ -181,13 +200,34 @@ export function createContext(parts: ContextParts, owner: ContextOwnerParts): Co
     },
     app: parts.app,
     screen: parts.screen.screen,
-    get agent() {
-      return owner.agent();
-    },
-    create: (options) => owner.create(options),
-    close: () => owner.close(),
   };
-  return withScreens(context, parts);
+  Object.defineProperties(context, Object.getOwnPropertyDescriptors(ownerMembers(owner)));
+  return withScreens(context as Context, parts);
+}
+
+/** Each context `createLaunchedContext` built. */
+const launchedContexts = new WeakSet<object>();
+
+/** Whether `context` is one `createLaunchedContext` built: the `context` fixture of an attempt a `launched` owner holds. */
+export function isLaunchedContext(context: object): context is LaunchedContext {
+  return launchedContexts.has(context);
+}
+
+/** Builds the context `launch()` returns, and each one its `create()` makes. */
+export function createLaunchedContext(parts: Omit<ContextParts, 'name' | 'target'>, owner: ContextOwnerParts, storage: ContextStorage): LaunchedContext {
+  const context = {
+    platform: parts.platform,
+    get metadata() {
+      return metadataOf(parts);
+    },
+    app: parts.app,
+    screen: parts.screen.screen,
+    storage,
+  };
+  Object.defineProperties(context, Object.getOwnPropertyDescriptors(ownerMembers(owner)));
+  const built = withScreens(context as LaunchedContext, parts);
+  launchedContexts.add(built);
+  return built;
 }
 
 /** The fixtures the test's own context holds under the same names: an override of one from `test.extend()` is what the context holds too. */
@@ -245,17 +285,17 @@ export function createSessionContext(parts: ContextParts): OwnerlessContext {
 const NO_METADATA: Readonly<Record<string, unknown>> = Object.freeze({});
 
 /** `context.metadata`: what the engine reports (`EngineExtension.metadata`), else an empty object. */
-function metadataOf(parts: ContextParts): Readonly<Record<string, unknown>> {
+function metadataOf(parts: Pick<ContextParts, 'metadata'>): Readonly<Record<string, unknown>> {
   return (parts.metadata?.() as Readonly<Record<string, unknown>> | undefined) ?? NO_METADATA;
 }
 
 /** Adds to `context` what its engine gives it: the other screens where the engine addresses screens, and the engine's own members. */
-function withScreens<Built extends OwnerlessContext>(context: Built, parts: ContextParts): Built {
+function withScreens<Built extends object>(context: Built, parts: Omit<ContextParts, 'name' | 'target'>): Built {
   const { base } = parts;
   const { engine, steps } = base;
   const { windows } = engine.session;
   // Last, so an engine member cannot take the name of any core one, the window members included.
-  const withOwn = <T extends object>(built: T): T => (parts.members === undefined ? built : addMembers(built, parts.members(), 'context', OWNER_MEMBERS));
+  const withOwn = <T extends object>(built: T): T => (parts.members === undefined ? built : addMembers(built, parts.members(), 'context', [...OWNER_MEMBERS, 'storage']));
   if (!parts.screen.windowed) return withOwn(context);
 
   // The `screen` fixture is already a window screen: a test reads its members without naming `context`.

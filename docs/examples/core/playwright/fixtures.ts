@@ -1,42 +1,27 @@
 import { test as base } from '@playwright/test';
-import { launch, type Host, type Session } from '@e2e-dev/core';
-import { createAgent, type CachingAgent } from '@e2e-dev/core/agent';
-import { mobile, type Device } from '@e2e-dev/mobile/engine';
+import { launch, type CoreContext } from '@e2e-dev/core';
+import { mobile, type MobileEngine } from '@e2e-dev/mobile/engine';
 import { gateway } from 'ai';
 
-export const test = base.extend<
-  { session: Session<Device>; agent: CachingAgent },
-  { e2eHost: Host<Device> }
->({
-  e2eHost: [async ({}, use) => {
-    const host = await launch(mobile({ platform: 'android' }), {
+type Device = CoreContext<MobileEngine>;
+
+export const test = base.extend<{ device: Device }, { e2eDevice: Device }>({
+  e2eDevice: [async ({}, use) => {
+    await using device = await launch(mobile({ platform: 'android' }), {
       app: { bundleId: 'com.example.shop' },
-      handleSignals: false,
+      agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
+      cache: { dir: '.e2e/cache' },
     });
-    try {
-      await use(host);
-    } finally {
-      await host.close();
-    }
+    await use(device);
   }, { scope: 'worker' }],
 
-  session: async ({ e2eHost }, use, testInfo) => {
-    const session = await e2eHost.newSession();
-    try {
-      await use(session);
-      if (testInfo.status !== testInfo.expectedStatus) {
-        const shot = await session.app.screenshot('failure');
-        await testInfo.attach('e2e screenshot', { path: shot, contentType: 'image/png' });
-      }
-    } finally {
-      await session.close();
+  device: async ({ e2eDevice }, use, testInfo) => {
+    await e2eDevice.storage.clear();
+    await e2eDevice.app.open();
+    await use(e2eDevice);
+    if (testInfo.status !== testInfo.expectedStatus) {
+      const shot = await e2eDevice.app.screenshot('failure');
+      await testInfo.attach('e2e screenshot', { path: shot, contentType: 'image/png' });
     }
-  },
-
-  agent: async ({ session }, use) => {
-    await use(createAgent(session, {
-      model: gateway('anthropic/claude-sonnet-5-5'),
-      cache: { dir: '.e2e/cache' },
-    }));
   },
 });

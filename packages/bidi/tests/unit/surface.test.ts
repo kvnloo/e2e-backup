@@ -69,7 +69,8 @@ describe('BidiSurface handles', () => {
     const data = { arrayBuffer: () => read.promise } as unknown as Blob;
     const restore = restoring.setStorage({ data }, operation());
     await restoring.dispose(cleanup);
-    read.resolve(new ArrayBuffer(0));
+    // A well-formed snapshot, so what refuses it is the closed handle and not its bytes.
+    read.resolve(new TextEncoder().encode(JSON.stringify({ format: 'e2e-bidi-storage', version: 1, data: { cookies: [], origins: [] } })).buffer);
     await expect(restore).rejects.toMatchObject({ code: 'INVALID_STATE' });
     // The second handle's own user context, and none after either close.
     expect(fake.calls('browser.createUserContext')).toHaveLength(contexts + 1);

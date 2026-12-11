@@ -18,7 +18,7 @@ const CODE_VALUE = 'one-time-code-558201';
 
 // The values are spelled in parts, so the test file's own text never holds them.
 const SUITE = `import { test, expect, secrets } from 'e2e';
-import { launch } from '@e2e-dev/core';
+import { launch, secrets as launchSecrets } from '@e2e-dev/core';
 import { createFakeEngine, FAKE_APP } from '../../../helpers/fake-engine.ts';
 
 const HOST_VALUE = ['host', 'only', 'secret', '7731'].join('-');
@@ -35,58 +35,55 @@ const second = () => createFakeEngine({
 
 test('the test session shows a value only the host was given', async ({ app, screen }) => {
   await app.open();
-  const host = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE }, handleSignals: false });
-  // Closed before the failure: the screen still shows the value, and the test that launched the host still redacts it.
-  await host.close();
+  const context = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE } });
+  // Closed before the failure: the screen still shows the value, and the test that launched the context still redacts it.
+  await context.close();
   await expect(screen.getByText('never on the screen')).toBeVisible();
 });
 
 test('an assertion fails on a value read from the host session, in a test that never uses its own', async () => {
-  const host = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE }, handleSignals: false });
+  const context = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE } });
   try {
-    const session = await host.newSession();
-    await session.app.open('/');
-    await session.screen.getByLabel('Code').fill(host.secret('INVITE'));
-    expect(await session.screen.getByLabel('Code').inputValue()).toBe('another value');
+    await context.app.open('/');
+    await context.screen.getByLabel('Code').fill(launchSecrets.get('INVITE'));
+    expect(await context.screen.getByLabel('Code').inputValue()).toBe('another value');
   } finally {
-    await host.close();
+    await context.close();
   }
 });
 
 test('the test session names a locator with the value', async ({ app, screen }) => {
   await app.open();
-  const host = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE }, handleSignals: false });
+  const context = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE } });
   try {
     await screen.getByText(HOST_VALUE).tap();
   } finally {
-    await host.close();
+    await context.close();
   }
 });
 
 test('the host session, opened after the test session resolved a provider value, redacts it', async ({ app, screen }) => {
   await app.open();
   await screen.getByLabel('Code').fill(secrets.get('CODE'));
-  const host = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE }, handleSignals: false, timeout: 300 });
+  const context = await launch(second(), { app: FAKE_APP, secrets: { INVITE: HOST_VALUE }, timeout: 300 });
   try {
-    const session = await host.newSession();
-    await session.app.open('/');
-    expect(await session.screen.tree()).toContain('your code is <secret:CODE>');
-    // Fails with the value in its label and on the session's screen: both reach the test's report through the session.
-    await session.screen.getByRole('button', CODE_VALUE).tap();
+    await context.app.open('/');
+    expect(await context.screen.tree()).toContain('your code is <secret:CODE>');
+    // Fails with the value in its label and on the context's screen: both reach the test's report through the context.
+    await context.screen.getByRole('button', CODE_VALUE).tap();
   } finally {
-    await host.close();
+    await context.close();
   }
 });
 
 test('the host session redacts what the run declared', async ({ app }) => {
   await app.open();
-  const host = await launch(second(), { app: FAKE_APP, handleSignals: false });
+  const context = await launch(second(), { app: FAKE_APP });
   try {
-    const session = await host.newSession();
-    await session.app.open('/');
-    expect(await session.screen.tree()).toContain('the run sent <secret:RUN_ONLY>');
+    await context.app.open('/');
+    expect(await context.screen.tree()).toContain('the run sent <secret:RUN_ONLY>');
   } finally {
-    await host.close();
+    await context.close();
   }
 });
 `;
@@ -150,7 +147,7 @@ const MADE = `import { test, expect, secrets } from 'e2e';
 test('the test session shows a value only a context it closed resolved', async ({ app, screen, context }) => {
   await app.open();
   const guest = await context.create({ name: 'guest' });
-  await guest.app.open();
+  await guest.app.open('/');
   await guest.screen.getByLabel('Code').fill(secrets.get('CODE'));
   await guest.close();
   globalThis.madeContextSecretTree = await screen.tree();

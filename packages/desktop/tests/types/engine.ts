@@ -32,12 +32,12 @@ test('a desktop context has no create()', async ({ context }) => {
   await context.create({ name: 'second' });
 });
 // launch() and a config's test.extend read the windows off the engine's type.
-const session = await (await launch(desktop())).newSession();
-void ((await session.context.screens()) satisfies readonly WindowScreen[]);
-void ((await session.context.waitForScreen({ title: 'Settings' })) satisfies WindowScreen);
-void (session.screen satisfies WindowScreen);
+const launched = await launch(desktop());
+void ((await launched.screens()) satisfies readonly WindowScreen[]);
+void ((await launched.waitForScreen({ title: 'Settings' })) satisfies WindowScreen);
+void (launched.screen satisfies WindowScreen);
 // @ts-expect-error the app opens its windows: a desktop context opens none of its own
-void session.context.newScreen();
+void launched.newScreen();
 const config = { targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit' } }] } satisfies E2EConfig;
 e2eTest.extend<{}, {}, typeof config>()('reads the windows', async ({ context, screen }) => {
   void ((await context.screens()) satisfies readonly WindowScreen[]);

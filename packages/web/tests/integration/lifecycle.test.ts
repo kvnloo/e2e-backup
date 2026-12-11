@@ -923,7 +923,8 @@ describe('web engine lifecycle', () => {
 
       await expect(
         handle.storage!.set({ data: new Blob([JSON.stringify({ format: 'playwright-storage-state', version: 1, state: '/etc/passwd' })]) }, operation()),
-      ).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      ).rejects.toMatchObject({ code: 'SESSION_INVALID' });
+      await expect(handle.storage!.set({ data: new Blob(['not json']) }, operation())).rejects.toMatchObject({ code: 'SESSION_INVALID' });
     });
   });
 

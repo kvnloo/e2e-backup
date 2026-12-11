@@ -93,6 +93,8 @@ export interface StandaloneAttempt {
   readonly redact: (text: string) => string;
   /** The videos the attempt recorded, files and hosted links, once it is closed. */
   videos(): readonly SessionVideo[];
+  /** Cuts the calls running on the session and refuses new ones, as `close()` does first; nothing else of the close. */
+  cancel(): void;
   close(): Promise<readonly SerializedError[]>;
 }
 
@@ -240,22 +242,28 @@ export async function launchAttempt(
   const remaining = deadline.remaining() + 1;
   const expiry = remaining <= MAX_TIMER_MS ? setTimeout(expire, remaining) : undefined;
   expiry?.unref();
+  let cancelled = false;
+  const cancel = (): void => {
+    if (cancelled) return;
+    cancelled = true;
+    clearTimeout(expiry);
+    // The deadline decides the outcome, not whether the timer ran before close.
+    if (deadline.expired()) expire();
+    let reason: E2EError | undefined;
+    let abandonedStep: E2EError | undefined;
+    if (options.cancelsOnClose === undefined) {
+      abandonedStep = steps.abandonRunning();
+    } else {
+      reason = options.cancelsOnClose.closed();
+      steps.nameRunning(reason, options.cancelsOnClose.cut);
+    }
+    end.abort(reason);
+    if (abandonedStep !== undefined) recordFailure(abandonedStep, 'body');
+  };
   let ending: Promise<readonly SerializedError[]> | undefined;
   const close = (): Promise<readonly SerializedError[]> => {
     ending ??= (async () => {
-      clearTimeout(expiry);
-      // The deadline decides the outcome, not whether the timer ran before close.
-      if (deadline.expired()) expire();
-      let reason: E2EError | undefined;
-      let abandonedStep: E2EError | undefined;
-      if (options.cancelsOnClose === undefined) {
-        abandonedStep = steps.abandonRunning();
-      } else {
-        reason = options.cancelsOnClose.closed();
-        steps.nameRunning(reason, options.cancelsOnClose.cut);
-      }
-      end.abort(reason);
-      if (abandonedStep !== undefined) recordFailure(abandonedStep, 'body');
+      cancel();
       try {
         await withTimeout(steps.settleAbandoned(), config.cleanupTimeout, () => new InfrastructureError('CLEANUP_TIMEOUT', 'abandoned session steps did not settle'));
       } catch (cause) { recordFailure(cause, 'cleanup'); }
@@ -278,7 +286,7 @@ export async function launchAttempt(
   };
   return {
     runId, attemptId, fixtures: acquired.fixtures, agentRuntime: acquired.agentRuntime, engineMembers: acquired.engineMembers, engineAliases: acquired.engineAliases,
-    session: opened, steps, budget, artifacts, artifactsDir: artifacts.dir, fixtureBase, signal: attemptSignal, redact, close,
+    session: opened, steps, budget, artifacts, artifactsDir: artifacts.dir, fixtureBase, signal: attemptSignal, redact, cancel, close,
     videos: () => artifacts.records.flatMap((artifact): SessionVideo[] => {
       if (artifact.kind !== 'video') return [];
       if (artifact.path !== undefined) return [{ path: path.join(worker.resultsDir, artifact.path), startedAt: artifact.startedAt }];

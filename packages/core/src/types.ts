@@ -246,6 +246,14 @@ export interface ActOptions extends AgentOption {
    * the action runs.
    */
   onBeforeAction?: BeforeActionHook;
+  /**
+   * Keeps this call's replay recording apart from another call of the same
+   * instruction and params: `checkout`, `cart-best-coupon`. Standalone
+   * `@e2e-dev/core` only: the agent of a context `launch()` opened, or one
+   * `createAgent` made. A test's agent refuses it with `INVALID_ARGUMENT`:
+   * its recordings are keyed by the test already.
+   */
+  cacheKey?: string;
 }
 
 /** The `onBeforeAction` hook of an `act` call. */
@@ -688,6 +696,18 @@ export interface Context<Platform extends string = string, Metadata = object> {
   create(options: ContextOptions): Promise<this>;
   /** Closes a context `create()` made, and cancels the calls still running on it. Idempotent. The test's own context closes with the test, and throws here. */
   close(): Promise<void>;
+  /** `close()` on a context `create()` made; nothing on the test's own context, which closes with the test. */
+  [Symbol.asyncDispose](): Promise<void>;
+}
+
+/** A context's persisted storage, as one opaque `Blob` a context of the same engine and app restores. */
+export interface ContextStorage {
+  /** Reads the storage: cookies and local storage on a browser. The Blob holds credentials in plaintext: keep it out of logs and version control. */
+  get(): Promise<Blob>;
+  /** Replaces the whole storage with a Blob `get()` returned. Open the app again with `app.open()` to load it. */
+  set(storage: Blob): Promise<void>;
+  /** Clears the storage. Open the app again with `app.open()`. */
+  clear(): Promise<void>;
 }
 
 /** What `context.create()` takes. */
@@ -695,7 +715,7 @@ export interface ContextOptions {
   /**
    * What the context is called: its steps in the report, its video, and its
    * agent's recordings carry it. 1 through 64 ASCII letters, numbers, "_", "-", or ".", unique among the test's open contexts by more than case.
-   * Never `default`, `video`, or `launch-<n>`, in any letter case.
+   * Never `default`, `video`, `launch-<n>`, or `context-<n>`, in any letter case.
    */
   name: string;
   /**

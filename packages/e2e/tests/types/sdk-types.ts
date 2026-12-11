@@ -109,9 +109,9 @@ import { copilot } from '../../src/oauth/copilot.ts';
 import { grok } from '../../src/oauth/grok.ts';
 import { opencodeConsole } from '../../src/oauth/opencode-console.ts';
 import {
-  createAgent as createCoreAgent, type CacheStore as CoreCacheStore, type CreateAgentOptions, type StepExecutor as CoreStepExecutor, type UncheckedAgent,
+  createAgent as createCoreAgent, type CacheStore as CoreCacheStore, type CreateAgentOptions, type StepExecutor as CoreStepExecutor,
 } from '@e2e-dev/core/agent';
-import { launch, SessionState, type Host, type Session } from '@e2e-dev/core';
+import { launch, secrets as coreSecrets, type CoreContext, type Secrets as CoreSecrets } from '@e2e-dev/core';
 import { web as webEngine, type FrameScreen, type WebScreen } from '@e2e-dev/web';
 import type { WindowScreen } from '@e2e-dev/core';
 import { engineBrand, expectationBrand, locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
@@ -2245,60 +2245,50 @@ defineEngine({ name: 'tooled', version: '1.0.0', platform: 'web', start: startEx
 // @ts-expect-error an engine's agent tool is a defineTool value, never a factory
 defineEngine({ name: 'tooled', version: '1.0.0', platform: 'web', start: startExtending(() => ({ agentTools: { engineTool: () => engineTool } })) });
 void (gadgetEngine satisfies EngineHandle);
-const gadgetHost = await launch(gadgetEngine);
-void (gadgetHost satisfies Host<{ readonly gadget: Gadget }>);
-const gadgetSession = await gadgetHost.newSession();
-await gadgetSession.context.gadget.poke('typed without an argument');
+// launch() opens a context typed with the engine's members, flat.
+const gadgetSession = await launch(gadgetEngine);
+void (gadgetSession satisfies CoreContext<typeof gadgetEngine>);
+await gadgetSession.gadget.poke('typed without an argument');
 void (gadgetSession.screen satisfies Screen);
-// @ts-expect-error a member no deprecated alias names is on the context alone
-void gadgetSession.gadget;
-// A deprecated fixture the engine keeps is on the session too.
-const browserSession = await (await launch(browserEngine)).newSession();
-void (browserSession.browser.goto === browserSession.context.goto);
-void (browserSession.context.metadata.browser satisfies string);
-// @ts-expect-error a session holds no agent: @e2e-dev/core/agent creates one over it
-void gadgetSession.agent;
-const steppedSession = await (await launch(steppedEngine)).newSession();
-void (steppedSession.context.poke('typed') satisfies Promise<void>);
+void (gadgetSession.agent satisfies Agent);
+void ((await gadgetSession.storage.get()) satisfies Blob);
+await gadgetSession.storage.set(new Blob());
+// @ts-expect-error storage restores a Blob storage.get() read, nothing else
+await gadgetSession.storage.set('state');
+const gadgetSibling = await gadgetSession.create({ name: 'second', storage: new Blob(), signal: AbortSignal.timeout(1_000) });
+await gadgetSibling.gadget.poke('typed on a sibling too');
+// @ts-expect-error a launched context has no test-only name
+void gadgetSession.name;
+// A deprecated fixture the engine keeps is a test fixture only.
+const browserSession = await launch(browserEngine);
+void (browserSession.metadata.browser satisfies string);
+// @ts-expect-error the alias is no member of a launched context
+void browserSession.browser;
+const steppedSession = await launch(steppedEngine);
+void (steppedSession.poke('typed') satisfies Promise<void>);
 // @ts-expect-error a step's member takes the arguments its run takes after the call
-void steppedSession.context.poke(1);
-const plainSession: Session = gadgetSession;
-// @ts-expect-error a session typed by no engine has no engine members on its context
-void plainSession.context.gadget;
-// @ts-expect-error a session typed by no engine has no engine members on it either
+void steppedSession.poke(1);
+const plainSession: CoreContext = gadgetSession;
+// @ts-expect-error a context typed by no engine has no engine members
 void plainSession.gadget;
-// @ts-expect-error saved state leaves only encrypted, under a key
-void (await gadgetSession.saveState()).data;
-await SessionState.import(new Uint8Array(), { key: new Uint8Array(32) });
-// @ts-expect-error a state key is bytes, never a passphrase
-await SessionState.import(new Uint8Array(), { key: 'passphrase' });
+void launch(gadgetEngine, { storage: new Blob(), agents: { default: { model } }, cache: 'read-only', secrets: { TOKEN: 'secret-value' } });
+// @ts-expect-error launch storage is a Blob
+void launch(gadgetEngine, { storage: 'state' });
+void (coreSecrets satisfies CoreSecrets);
 // A brand's key is typed by its name, never `unique symbol`: a project that updates `e2e` or an engine alone holds two
 // copies of @e2e-dev/core, and their branded types (an engine handle, a locator under `expect`) must still agree.
 void (engineBrand satisfies 'e2e.engine.v2');
 void (expectationBrand satisfies 'e2e.expectation.v1');
 void (locatorBrand satisfies 'e2e.locator');
 void (secretBrand satisfies 'e2e.secret');
-// @e2e-dev/core/agent: an agent with a cache names every act's recording.
+// @e2e-dev/core/agent: an agent with a cache keys a recording as a run does, and by cacheKey when given.
 const cachingAgent = createCoreAgent(gadgetSession, { cache: { dir: '.e2e/cache' } });
 void ((await cachingAgent.act('checkout', { cacheKey: 'checkout' })).summary satisfies string);
-await cachingAgent.act('look around', { cache: false });
-// @ts-expect-error an agent with a cache names the recording each act replays
-await cachingAgent.act('checkout');
-// @ts-expect-error a recording key and a live run are exclusive
-await cachingAgent.act('checkout', { cacheKey: 'checkout', cache: false });
-const liveAgent = createCoreAgent(gadgetSession, {});
-await liveAgent.act('checkout');
-// @ts-expect-error an @e2e-dev/core agent takes no agent name: create another agent instead
-await liveAgent.act('checkout', { agent: 'other' });
-// Options held in a variable hide the cache from the compiler: act takes either form, and the runtime refuses the wrong one.
+await cachingAgent.act('look around');
+void (cachingAgent satisfies Agent);
 declare const heldAgentOptions: CreateAgentOptions;
-const uncheckedAgent = createCoreAgent(gadgetSession, heldAgentOptions);
-void (uncheckedAgent satisfies UncheckedAgent);
-await uncheckedAgent.act('checkout', { cacheKey: 'checkout' });
-await uncheckedAgent.act('checkout');
-// @ts-expect-error an agent is created over a session, not a host
-createCoreAgent(gadgetHost, {});
-// @ts-expect-error nor over any object
+void (createCoreAgent(gadgetSession, heldAgentOptions) satisfies Agent);
+// @ts-expect-error an agent is created over a context, not any object
 createCoreAgent({}, {});
 // A custom executor and a custom store are typed from the agent entry alone.
 declare const coreExecutor: CoreStepExecutor;
@@ -2400,31 +2390,24 @@ void blurTarget.blur('input');
 void (true satisfies (Exclude<import('e2e/engine').LocatorActionKind, (typeof import('e2e/engine').KNOWN_LOCATOR_ACTION_KINDS)[number]> extends never ? true : false));
 
 // An engine's extension types its screens and app too, so launch() and a config's test.extend read them without a hand-written type.
-const webHost = await launch(webEngine());
-const webSession = await webHost.newSession();
+const webSession = await launch(webEngine());
+// launch() may be given no app.url, so its context's baseUrl may be undefined.
+void (webSession.app.baseUrl satisfies string | undefined);
+// @ts-expect-error not always a string
 void (webSession.app.baseUrl satisfies string);
-void ((await webSession.context.screens()) satisfies readonly WebScreen[]);
-void ((await webSession.context.newScreen()) satisfies WebScreen);
-void ((await webSession.context.waitForScreen({ title: 'Help' })) satisfies WebScreen);
+void ((await webSession.screens()) satisfies readonly WebScreen[]);
+void ((await webSession.newScreen()) satisfies WebScreen);
+void ((await webSession.waitForScreen({ title: 'Help' })) satisfies WebScreen);
 void (webSession.screen.locator('#save') satisfies Locator);
 void (webSession.screen.frameLocator('iframe').locator('#save') satisfies Locator);
-void (webSession.context.screen.frameLocator('iframe') satisfies FrameScreen);
 // The engine's metadata replaces core's open record: a key it does not declare is a mistake.
-void (webSession.context.metadata.browser satisfies string);
+void (webSession.metadata.browser satisfies string);
 // @ts-expect-error web metadata names its fields
-void webSession.context.metadata.nope;
-// @ts-expect-error a host runs no app process: command belongs to a config target
+void webSession.metadata.nope;
+// @ts-expect-error launch() runs no app process: command belongs to a config target
 void launch(webEngine(), { app: { url: 'http://localhost:3000', command: 'pnpm dev' } });
 // @ts-expect-error nor does it wait on a readyUrl
 void launch(webEngine(), { app: { url: 'http://localhost:3000', readyUrl: 'http://localhost:3000/health' } });
-// An engine on a bare EngineExtension, whose context members are any string, keeps core's name and target on its context.
-declare const bareWorker: EngineWorker<EngineExtension>;
-const bareEngine = defineEngine({ name: 'bare', version: '1.0.0', platform: 'web', start: async () => bareWorker });
-const bareSession = await (await launch(bareEngine)).newSession();
-void (bareSession.context.name satisfies string);
-void (bareSession.context.target satisfies string);
-// @ts-expect-error name stays a string, not whatever an untyped member may be
-void (bareSession.context.name satisfies number);
 const webConfig = { targets: [{ engine: webEngine(), app: { url: 'http://localhost:3000' } }] } satisfies E2EConfig;
 test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, context, screen: tab }) => {
   void (app.baseUrl satisfies string);
@@ -2438,11 +2421,11 @@ test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, c
 // An engine whose app opens windows, as desktop() and electron() hold them: screens() and waitForScreen(), but no newScreen().
 declare const windowsWorker: EngineWorker<EngineExtension<{}, {}, {}, {}, true>>;
 const windowsEngine = defineEngine({ name: 'windows', version: '1.0.0', platform: 'macos', start: async () => windowsWorker });
-const windowsSession = await (await launch(windowsEngine)).newSession();
-void ((await windowsSession.context.screens()) satisfies readonly WindowScreen[]);
+const windowsSession = await launch(windowsEngine);
+void ((await windowsSession.screens()) satisfies readonly WindowScreen[]);
 void (windowsSession.screen satisfies WindowScreen);
 // @ts-expect-error an engine that opens no screen of its own has no newScreen()
-void windowsSession.context.newScreen();
+void windowsSession.newScreen();
 const windowsConfig = { targets: [{ engine: windowsEngine }, { engine: handsetEngine }] } satisfies E2EConfig;
 test.extend<{}, {}, typeof windowsConfig>()('reads the windows on the target that has them', async ({ context, screen: view }) => {
   // @ts-expect-error the handset target holds one screen
@@ -2453,4 +2436,4 @@ test.extend<{}, {}, typeof windowsConfig>()('reads the windows on the target tha
   }
 });
 // @ts-expect-error an engine that leaves its screens untyped holds one: no screens()
-void gadgetSession.context.screens();
+void gadgetSession.screens();

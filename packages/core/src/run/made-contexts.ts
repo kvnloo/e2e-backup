@@ -54,9 +54,19 @@ const CONTEXT_NAME_PATTERN = /^(?!\.+$)[A-Za-z0-9_.-]{1,64}$/;
 const TAKEN_NAMES: readonly (readonly [RegExp, string])[] = [
   [new RegExp(`^${DEFAULT_CONTEXT}$`, 'i'), "that is the test's own"],
   [/^launch-\d+$/i, 'a session opened with launch() is called that in the report'],
+  [/^context-\d+$/i, 'a context create() made unnamed is called that in the report'],
   [/^video$/i, "the test's own video is called that"],
 ];
 const OFF = { mode: 'off', source: 'default' } as const;
+
+/** Refuses a name `context.create()` cannot give a context: one outside the filename alphabet, or one the report already uses. */
+export function checkContextName(name: unknown): asserts name is string {
+  if (typeof name !== 'string' || !CONTEXT_NAME_PATTERN.test(name)) {
+    throw new TestError('INVALID_ARGUMENT', `context.create() needs a name of 1 through 64 ASCII letters, numbers, "_", "-", or ".", got ${JSON.stringify(name)}: it names the context's steps, video, and recordings`);
+  }
+  const taken = TAKEN_NAMES.find(([pattern]) => pattern.test(name));
+  if (taken !== undefined) throw new TestError('INVALID_ARGUMENT', `context.create() cannot name a context "${name}": ${taken[1]}`);
+}
 
 /** The contexts of one attempt: none for most tests. */
 export class MadeContexts implements ContextMaker {
@@ -115,11 +125,7 @@ export class MadeContexts implements ContextMaker {
     }
     rejectUnknownOptions('context.create', options, ['name', 'session']);
     const { name, session } = options;
-    if (typeof name !== 'string' || !CONTEXT_NAME_PATTERN.test(name)) {
-      throw new TestError('INVALID_ARGUMENT', `context.create() needs a name of 1 through 64 ASCII letters, numbers, "_", "-", or ".", got ${JSON.stringify(name)}: it names the context's steps, video, and recordings`);
-    }
-    const taken = TAKEN_NAMES.find(([pattern]) => pattern.test(name));
-    if (taken !== undefined) throw new TestError('INVALID_ARGUMENT', `context.create() cannot name a context "${name}": ${taken[1]}`);
+    checkContextName(name);
     if (this.names.has(name.toLowerCase())) {
       throw new TestError('INVALID_ARGUMENT', `context.create() already made a context named "${name}" in this test, and it is still open (case does not tell two names apart): give this one another name, or close that one first`);
     }

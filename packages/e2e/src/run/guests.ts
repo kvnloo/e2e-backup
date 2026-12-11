@@ -78,8 +78,8 @@ export class AttemptGuestSessions {
   /** Copies still being written; `settle` waits for them, so none outlives it unregistered. */
   private readonly copying = new Set<Promise<void>>();
   private readonly failures: E2EError[] = [];
-  /** Sessions named so far: `launch-1`, `launch-2`, in the order they joined. */
-  private launched = 0;
+  /** Unnamed sessions counted so far, by kind: `launch-1`, `context-1`, in the order they joined. */
+  private readonly unnamed = new Map<'launch' | 'context', number>();
   /** Whether the attempt still takes hosts and sessions; false from the start of `settle`. */
   private taking = true;
   /** Whether a session may still hand over a video: until the ones `settle` closes have. */
@@ -95,10 +95,10 @@ export class AttemptGuestSessions {
         this.hosts.push({ opened: host, label: 'the host the test opened with launch()' });
         return true as const;
       }),
-      session: (made) => {
-        const name = made === undefined ? this.nextLaunch() : { actor: made.name, key: made.key };
-        return this.seat(made === undefined ? 'host.newSession()' : 'context.create()', (session: GuestSession) => {
-          this.sessions.push({ opened: session, label: made === undefined ? 'the session the test opened with host.newSession()' : `the context "${made.name}" the test made with context.create()` });
+      session: (made, call = 'context.create()') => {
+        const name = made !== undefined ? { actor: made.name, key: made.key } : call === 'context.create()' ? this.nextUnnamed('context') : this.nextLaunch();
+        return this.seat(made === undefined ? call : 'context.create()', (session: GuestSession) => {
+          this.sessions.push({ opened: session, label: made === undefined ? `the context the test opened with ${call}` : `the context "${made.name}" the test made with context.create()` });
           return this.mirror(name, session.root);
         });
       },
@@ -183,8 +183,14 @@ export class AttemptGuestSessions {
 
   /** The next `launch()` session's name, which its files are named after too. */
   private nextLaunch(): GuestName {
-    this.launched += 1;
-    const actor = `launch-${this.launched}`;
+    return this.nextUnnamed('launch');
+  }
+
+  /** The next name of a session the test opened unnamed: `launch-<n>` for `launch()`, `context-<n>` for `create()` on a context it returned, each counted apart. */
+  private nextUnnamed(kind: 'launch' | 'context'): GuestName {
+    const count = (this.unnamed.get(kind) ?? 0) + 1;
+    this.unnamed.set(kind, count);
+    const actor = `${kind}-${count}`;
     return { actor, key: actor };
   }
 

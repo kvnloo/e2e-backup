@@ -280,10 +280,12 @@ type EngineScreensOf<Engine, S = EngineScreenOf<Engine>> = WindowedOf<Engine> ex
  * (`EngineExtension.context`), `metadata`, `platform` as the target's
  * label, so a union of targets narrows on it, its `app`, and its screens.
  */
-export type EngineContextOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = {
+export type EngineContextOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = EngineContextBaseOf<Engine, Platform> & { readonly app: EngineAppOf<Engine> };
+
+/** `EngineContextOf` without `app`, which a context `launch()` opens types for a program. */
+export type EngineContextBaseOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = {
   readonly platform: Platform;
   readonly metadata: ExtensionMember<Engine, 'metadata', Readonly<Record<string, unknown>>>;
-  readonly app: EngineAppOf<Engine>;
 } & EngineScreensOf<Engine> & ExtensionMember<Engine, 'context', {}>;
 
 /**

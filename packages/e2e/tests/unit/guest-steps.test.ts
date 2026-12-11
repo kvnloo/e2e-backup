@@ -165,13 +165,13 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
     };
   }
 
-  it('tells a session opened under a name under that name, and leaves the launch-N count to the others', async () => {
+  it('tells a session opened under a name under that name, and leaves the context-N count to the others', async () => {
     const { steps, guests } = attempt();
     const named = guests.offer.session({ name: 'reviewer', key: 'reviewer' }).take(session().session)!;
     const launched = guests.offer.session().take(session().session)!;
     await new StepRecorder('reviewer-attempt', { mirror: named.progress }).run('app', 'app.open', '/r', async () => undefined);
     await new StepRecorder('launch-attempt', { mirror: launched.progress }).run('app', 'app.open', '/l', async () => undefined);
-    expect(steps.all().map((step) => [step.actor, step.label])).toEqual([['reviewer', '/r'], ['launch-1', '/l']]);
+    expect(steps.all().map((step) => [step.actor, step.label])).toEqual([['reviewer', '/r'], ['context-1', '/l']]);
   });
 
   it('says where a session\'s step stands in the test\'s record, and lets its checks confirm what came before', async () => {
@@ -217,7 +217,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
     const launching = guests.offer.host();
     const errors = await guests.abandonRunning();
     expect(errors.map((error) => [error.code, error.message])).toEqual([
-      ['STEP_NOT_AWAITED', expect.stringContaining('host.newSession()')],
+      ['STEP_NOT_AWAITED', expect.stringContaining('context.create()')],
       ['STEP_NOT_AWAITED', expect.stringContaining('launch()')],
     ]);
     expect([opening.signal.aborted, launching.signal.aborted]).toEqual([true, true]);
@@ -279,7 +279,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
     guests.offer.host().take({ close: stuck, release: () => undefined });
     expect((await guests.settle('passed')).map((error) => [error.code, error.message])).toEqual([
       ['CLEANUP_TIMEOUT', 'the context "guest" the test made with context.create() did not close'],
-      ['CLEANUP_TIMEOUT', 'the session the test opened with host.newSession() did not close'],
+      ['CLEANUP_TIMEOUT', 'the context the test opened with context.create() did not close'],
       ['CLEANUP_TIMEOUT', 'the host the test opened with launch() did not close'],
     ]);
   });
@@ -352,13 +352,13 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
         });
         expect(await guests.settle('passed')).toEqual([]);
         expect(registered).toEqual([
-          { kind: 'screenshot', relativePath: 'screenshots/launch-1-fake.png', actor: 'launch-1', stepId: 'test-attempt:0' },
-          { kind: 'screenshot', relativePath: 'screenshots/launch-1-fake-2.png', actor: 'launch-1', stepId: 'test-attempt:1' },
+          { kind: 'screenshot', relativePath: 'screenshots/context-1-fake.png', actor: 'context-1', stepId: 'test-attempt:0' },
+          { kind: 'screenshot', relativePath: 'screenshots/context-1-fake-2.png', actor: 'context-1', stepId: 'test-attempt:1' },
         ]);
         expect(steps.all().map((step) => step.artifacts)).toEqual([['test-attempt:artifact:0'], ['test-attempt:artifact:1']]);
-        expect(readFileSync(path.join(sink.dir, 'screenshots/launch-1-fake.png'), 'utf8')).toBe('png-one');
-        expect(readFileSync(path.join(sink.dir, 'screenshots/launch-1-fake-2.png'), 'utf8')).toBe('png-two');
-        expect(existsSync(path.join(sink.dir, 'screenshots/launch-1-fake.png'))).toBe(true);
+        expect(readFileSync(path.join(sink.dir, 'screenshots/context-1-fake.png'), 'utf8')).toBe('png-one');
+        expect(readFileSync(path.join(sink.dir, 'screenshots/context-1-fake-2.png'), 'utf8')).toBe('png-two');
+        expect(existsSync(path.join(sink.dir, 'screenshots/context-1-fake.png'))).toBe(true);
       } finally {
         rmSync(sink.dir, { recursive: true, force: true });
       }
@@ -392,7 +392,7 @@ describe('what an attempt offers the hosts and sessions a test opens', () => {
       vi.resetModules();
       const copy = { internals: await import('@e2e-dev/core/lib/core/internals'), steps: await import('@e2e-dev/core/lib/run/steps') };
       expect(copy.steps.StepRecorder).not.toBe(StepRecorder);
-      const guest = copy.internals.sessionGuest();
+      const guest = copy.internals.sessionGuest('launch()');
       const theirs = new copy.steps.StepRecorder('other-copy', { mirror: guest.mirror });
       expect(guest.attach(session().session)).toBe(true);
       await theirs.run('app', 'app.open', '/from-the-other-copy', async () => undefined);

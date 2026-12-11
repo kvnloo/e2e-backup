@@ -20,7 +20,8 @@ import { sessionRecordings } from './recordings.ts';
 import { resolveSecretValue, sessionLedger } from './secrecy.ts';
 import { baseUrlOf } from '../internal/urls.ts';
 import { engineStepFactory } from './engine-steps.ts';
-import { createContext, createSessionContext, ownScreen, type ContextMaker, type ContextParts, type OwnerlessContext, type OwnScreen, type ScreenMembers } from './context.ts';
+import { createContext, createLaunchedContext, createSessionContext, ownScreen, type ContextMaker, type ContextOwnerParts, type ContextParts, type LaunchedContext, type OwnerlessContext, type OwnScreen, type ScreenMembers } from './context.ts';
+import { createContextStorage } from './context-storage.ts';
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import { DEPRECATED_CONTEXT_ALIASES } from '../internal/context-aliases.ts';
 import { createRequest } from './request.ts';
@@ -30,7 +31,7 @@ import { createScreen, type ScreenContext, type SecretResolver } from '../locato
 import { resolveAgentTools, resolveTools } from '../config/agent.ts';
 import type { ResolvedAgentConfig, ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { launchesPinnedApp } from '../config/targets.ts';
-import type { AgentTool, App, AppScreenshotOptions, CommandConfig, Context, FixtureScope, RecordingOptions, SetupSession, TestFixtures } from '../types.ts';
+import type { AgentTool, App, AppScreenshotOptions, CommandConfig, Context, ContextOptions, FixtureScope, RecordingOptions, SetupSession, TestFixtures } from '../types.ts';
 import type { StepRecord, StepRecorder } from './steps.ts';
 
 export interface ArtifactSink {
@@ -128,16 +129,14 @@ export interface AttemptEnvironment {
  *   named after (`MadeContexts`) and what closes it.
  * - `none`: a suite hook or an `e2e mcp` session. No test
  *   attempt could own a made context, so `create()` refuses.
- * - `session`: a session a `launch()` host opens. Its `context` is a
- *   `SessionContext`, without `agent`, `create`, and `close`: an agent there
- *   is `agent()` of `@e2e-dev/core/agent`, another context is another
- *   `host.newSession()`, and the session's own `close()` ends it.
+ * - `launched`: a context `launch()` returned or one its `create()` made.
+ *   It has no `name` or `target`, and holds its `storage`.
  */
 export type ContextOwner =
   | { readonly kind: 'test'; readonly contexts: ContextMaker }
   | { readonly kind: 'made'; readonly contexts: ContextMaker; readonly name: string; readonly key: string; close(): Promise<void> }
   | { readonly kind: 'none' }
-  | { readonly kind: 'session' };
+  | ({ readonly kind: 'launched' } & ContextOwnerParts);
 
 /** Builds the lazy fixture graph for one attempt. */
 export interface AttemptFixtures {
@@ -377,8 +376,8 @@ interface CoreFixtureContext {
   readonly screenMembers: ScreenMembers;
 }
 
-/** The attempt's fixtures as they are built: `context` is the trimmed one on a `launch()` session (`ContextOwner`), which reads its fixtures by name and types them itself. */
-type CoreFixtureValues = Omit<AttemptFixtures['fixtures'], 'context'> & { readonly context: Context | OwnerlessContext };
+/** The attempt's fixtures as they are built: `context` is the trimmed one of a `launch()` context (`ContextOwner`), which types it itself. */
+type CoreFixtureValues = Omit<AttemptFixtures['fixtures'], 'context'> & { readonly context: Context | LaunchedContext };
 
 /**
  * What the engine adds to each window screen (`EngineExtension.screen`),
@@ -438,14 +437,6 @@ type WorkerFixtureContext = {
  */
 type CoreFixture<Value> = {
   readonly scope: CoreFixtureScope;
-  /**
-   * Whether a session a `launch()` host opens holds it. Not what belongs to
-   * a test, or to what only `e2e run`, `e2e explore`, and `e2e mcp` start;
-   * `context` is test-scoped and held all the same, since
-   * `screen` stays on the first screen and the others are reached through
-   * it, without its `agent`, `create`, and `close`.
-   */
-  readonly launched: boolean;
 } & (
   | { create(context: CoreFixtureContext): Value }
   | { ofWorker(worker: WorkerFixtureContext): Value }
@@ -461,19 +452,17 @@ type CoreFixture<Value> = {
 export const CORE_FIXTURES: { readonly [Name in keyof CoreFixtureValues]: CoreFixture<CoreFixtureValues[Name]> } = {
   agent: {
     scope: 'test',
-    launched: false,
     create({ agentRuntime }) {
       // The attempt's own agent is checked as the fixture is acquired.
       agentRuntime.select(undefined);
       return createAgentFixture(agentRuntime);
     },
   },
-  app: { scope: 'test', launched: true, create: ({ environment, pinned }) => createApp(environment, pinned.engine) },
-  screen: { scope: 'test', launched: true, create: ({ builtInScreen }) => builtInScreen().screen },
+  app: { scope: 'test', create: ({ environment, pinned }) => createApp(environment, pinned.engine) },
+  screen: { scope: 'test', create: ({ builtInScreen }) => builtInScreen().screen },
   context: {
     scope: 'test',
-    launched: true,
-    create({ environment, screenContext, fixtures, builtInScreen, extension, screenMembers }) {
+    create({ environment, screenContext, fixtures, builtInScreen, extension, screenMembers, pinned }) {
       const owner = environment.contextOwner;
       const parts: ContextParts = {
         name: owner.kind === 'made' ? owner.name : DEFAULT_CONTEXT,
@@ -486,26 +475,26 @@ export const CORE_FIXTURES: { readonly [Name in keyof CoreFixtureValues]: CoreFi
         metadata: () => extension()?.metadata,
         screenMembers,
       };
-      if (owner.kind === 'session') return createSessionContext(parts);
+      if (owner.kind === 'launched') return createLaunchedContext(parts, owner, createContextStorage(environment, pinned.engine));
       return createContext(parts, {
         create: (options) =>
           owner.kind === 'none'
             ? Promise.reject(new ConfigurationError('UNSUPPORTED_CAPABILITY', 'context.create() makes a context of a test that `e2e run` runs, which closes it with the test: nothing here would own one'))
-            : owner.contexts.create(options),
+            : owner.contexts.create(options as ContextOptions),
         close: () =>
           owner.kind === 'made'
             ? owner.close()
             : Promise.reject(new TestError('INVALID_ARGUMENT', "context.close() closes a context that context.create() made: the test's own context closes with the test")),
+        dispose: () => (owner.kind === 'made' ? owner.close() : Promise.resolve()),
         agent: () => fixtures.agent,
       });
     },
   },
-  platform: { scope: 'worker', launched: true, ofWorker: ({ target }) => target.platform },
-  request: { scope: 'test', launched: false, create: ({ environment, engine }) => createRequest({ environment, actionTimeout: () => engine.actionTimeout }) },
-  services: { scope: 'worker', launched: false, ofWorker: ({ services }) => services },
+  platform: { scope: 'worker', ofWorker: ({ target }) => target.platform },
+  request: { scope: 'test', create: ({ environment, engine }) => createRequest({ environment, actionTimeout: () => engine.actionTimeout }) },
+  services: { scope: 'worker', ofWorker: ({ services }) => services },
   session: {
     scope: 'test',
-    launched: false,
     create: ({ environment }) => ({
       save: async (name: string) => {
         const saveSession = environment.saveSession;

@@ -14,7 +14,7 @@ There is no separate spec. The code is the contract, pinned in three places:
   assertions (`@ts-expect-error` lines) for the parts that are easy to loosen
   by accident; it runs under the package `typecheck`, never under vitest.
 - Wire formats live in `packages/e2e/schema/*.schema.json` (report-1,
-  session-1, agent-judgment-2, `SessionState`'s session-state-2, `e2e doctor`'s doctor-1, the scheduler's advisory timings-1, `--since-last-run`'s advisory since-last-run-1, and the superseded agent-judgment-1) with a valid and an invalid fixture
+  session-1, agent-judgment-2, `e2e doctor`'s doctor-1, the scheduler's advisory timings-1, `--since-last-run`'s advisory since-last-run-1, and the superseded agent-judgment-1) with a valid and an invalid fixture
   each. Integration tests validate every generated report and session envelope
   against them; `tests/unit/schema-fixtures.test.ts` checks the fixtures. A
   wire change edits the schema, both fixtures, and the producer in one review.
@@ -52,16 +52,17 @@ the way a user would.
   worker: `run/worker-engine.ts` (the worker scope `Engine.start` opens
   and disposes, and each attempt's handle from `worker.open()` to dispose,
   which the runner's `TargetExecutor` extends), `run/standalone.ts` (the
-  worker an `@e2e-dev/core` host, a made context, or MCP keeps alive, with a
+  worker an `@e2e-dev/core` `launch()`, a made context, or MCP keeps alive, with a
   `WorkerPolicy` per kind), and `run/standalone-attempt.ts` (one attempt:
   launch, fixtures, optional session
-  deadline, close). `src/core/` is its own surface: `launch` opens a
-  `core` attempt (no attempt published to `globalThis`, no trace, no session
-  deadline), `SessionState` the `session-state-2` export, and `createAgent`
-  (`@e2e-dev/core/agent`) the agent with a per-`cacheKey` replay cache settled
-  at session close. A host shares its static secrets with every session in
+  deadline, close). `src/core/` is its own surface: `launch` opens a worker
+  and a `core` attempt per context on it (no attempt published to
+  `globalThis`, no trace, no session deadline), `context.storage` reads and
+  restores a plaintext `Blob` (`run/context-storage.ts`), and `createAgent`
+  (`@e2e-dev/core/agent`) another agent over a context, its replay cache
+  settled when the context closes. A worker shares its static secrets with every context in
   the process while it is open (`run/secrecy.ts`), and inside a test the
-  running attempt takes charge of the host and its sessions, records their
+  running attempt takes charge of the worker and its contexts, records their
   steps, and keeps their screenshots and video (`run/guest-steps.ts`), both through
   `globalThis`, so they hold between two installed copies of the package.
   Those copies are one version: `internal/realm-slot.ts` throws as a copy of
@@ -1107,6 +1108,14 @@ trees, on both platforms, without a device.
     `file:`, `data:`, `javascript:`, `view-source:`, `blob:`, `filesystem:`.
     There is no origin or host allowlist; PR #290 removed them on purpose, since a
     click reaches any origin a typed URL could.
+  - A `Blob` from `context.storage.get()` is plaintext, an accepted trade-off:
+    a program holds its own storage. Its facts live in-process, on the same
+    `Blob` object (`run/storage-blob.ts`): the secrets the reading context
+    knew, redacted by the context that restores it, its expiry
+    (`SESSION_EXPIRED`), and the engine, version, and app that read it
+    (`SESSION_MISMATCH`). Copied or reloaded bytes (`blob.slice()`, a file
+    read back) carry none of them and restore unchecked; the restoring
+    context needs the `secrets` the app shows (`docs/reference/security.mdx`).
   - Sessions are per-run, target-bound, AES-256-GCM encrypted with a
     memory-only key, and deleted at cleanup; payloads never enter diagnostics.
   - Reports escape contextually, strip terminal controls, generate artifact

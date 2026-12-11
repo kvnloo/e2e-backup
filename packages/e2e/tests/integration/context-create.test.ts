@@ -608,14 +608,14 @@ test('never awaits a context that fails to open', async ({ app, context }) => {
 
 test('never awaits a host that fails to launch', async ({ app }) => {
   await app.open();
-  launch(createFakeEngine({ onStart: () => { throw new Error('the second browser did not start'); } }).engine, { app: FAKE_APP, handleSignals: false });
+  launch(createFakeEngine({ onStart: () => { throw new Error('the second browser did not start'); } }).engine, { app: FAKE_APP });
   await later();
 });
 
-test('never awaits a session that fails to open', async ({ app }) => {
+test('never awaits a sibling that fails to open', async ({ app }) => {
   await app.open();
-  const host = await launch(createFakeEngine({ onOpen: () => { throw new Error('the second session did not start'); } }).engine, { app: FAKE_APP, handleSignals: false });
-  host.newSession();
+  const launched = await launch(createFakeEngine({ onOpen: (_options, index) => { if (index === 1) throw new Error('the second session did not start'); } }).engine, { app: FAKE_APP });
+  launched.create();
   await later();
 });
 `;
@@ -637,7 +637,7 @@ describe('an opening the test never awaited, which rejects while the test runs',
       };
       expect(failed('never awaits a context that fails to open')).toEqual(['failed', expect.stringContaining('the context did not start')]);
       expect(failed('never awaits a host that fails to launch')).toEqual(['failed', expect.stringContaining('the second browser did not start')]);
-      expect(failed('never awaits a session that fails to open')).toEqual(['failed', expect.stringContaining('the second session did not start')]);
+      expect(failed('never awaits a sibling that fails to open')).toEqual(['failed', expect.stringContaining('the second session did not start')]);
     } finally {
       project.cleanup();
     }
