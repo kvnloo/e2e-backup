@@ -15,7 +15,7 @@ export const migrationPrompt = `Migrate this project's Appium tests to e2e, one 
 6. Port the capabilities into the e2e config with the guide's table: one target per platform with \`mobile({ platform, device })\`, and \`app: { bundleId, appPath, launchArguments, permissions }\` on each target. Move passwords and tokens into \`credentials\` or \`secrets\`.
 7. Install dependencies, then run \`npx e2e doctor\` (e2e 0.23.0 or newer) and fix what it reports.
 8. List the Appium tests and ask me which one to move first. Suggest one with XPath selectors or explicit waits that often break.
-9. Rewrite that test as a \`.e2e.ts\` file under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default). The app launches before the test's first step (e2e 0.27.0 with @e2e-dev/mobile 0.14.0 or newer; on an earlier release, start the test with \`app.open()\`). Follow the guide's "Rewrite selectors" section: XPath has no port, and e2e fails on several matches. Before you port a test, check the guide's "What e2e doesn't have yet" section for each capability and command the test uses. Use the "Use today" workaround, or leave that test in Appium and tell me why.
+9. Rewrite that test as a \`.e2e.ts\` file under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default). Start each test with \`await app.open()\`. Follow the guide's "Rewrite selectors" section: XPath has no port, and e2e fails on several matches. Before you port a test, check the guide's "What e2e doesn't have yet" section for each capability and command the test uses. Use the "Use today" workaround, or leave that test in Appium and tell me why.
 10. Keep the final assertions deterministic, with locator assertions. Where a run of scripted taps breaks often, propose an \`agent.act\` goal for it instead.
 11. Build and install the app, run the new file with \`npx e2e run <file>\` on each platform target, and fix it until it passes. Keep the Appium test until I confirm it can go.
 12. Summarize which tests moved, which stayed in Appium, and why.`;
@@ -118,8 +118,7 @@ test('signs in', async ({ app, screen }) => {
 });
 ```
 
-- The app launches before the test's first step, from `e2e` 0.27.0 with
-  `@e2e-dev/mobile` 0.14.0; earlier releases start with `app.open()`.
+- Nothing launches on its own, so the test starts with `app.open()`.
 - Actions wait for their element and assertions retry, so the explicit
   wait goes away.
 
@@ -247,9 +246,8 @@ declares `platforms: ['ios', 'android']` on those tests.
 
 ## Permissions and deep links
 
-Set a permission before the app launches, at the test's first `screen` or
-`agent` step, since a change stops a running app on iOS. Permissions every
-test needs go in `app.permissions`.
+Set a permission before `app.open()`, since a change stops a running app
+on iOS. Permissions every test needs go in `app.permissions`.
 
 ```js title="Appium (WebdriverIO)"
 await driver.execute('mobile: setPermission', {
