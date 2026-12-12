@@ -158,8 +158,9 @@ describe('CallBudget', () => {
 
   it('keeps its own timeout one when the work\'s wait on the call\'s signal rejects first with CANCELLED', async () => {
     const timingOut = new AbortController();
+    const sleeping = sleep(200, timingOut.signal);
     const budget = new CallBudget(call(5_000, timingOut.signal), 'tap');
-    const running = budget.run(() => sleep(200, timingOut.signal));
+    const running = budget.run(() => sleeping);
     timingOut.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its 5000ms budget', { retryable: false }));
     await expect(running).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', message: 'tap timed out after 5000ms' });
     expect(budget.live()).toBe(false);

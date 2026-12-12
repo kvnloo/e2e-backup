@@ -1,5 +1,5 @@
 /** Cancellation with the engine error taxonomy and shared lifecycle mechanics. */
-import { asEngineError, isE2EError } from '../internal/errors.ts';
+import { asEngineError, errorMessage, isE2EError } from '../internal/errors.ts';
 import { abortError, Deadline, MAX_TIMER_MS, withAbort, withTimeout } from '../internal/time.ts';
 import { EngineError, isTimeoutReason, type EngineCall } from './contract.ts';
 
@@ -100,7 +100,7 @@ export function translateCallFailure(cause: unknown, label: string, committed: b
     if (committed && (engineError.code === 'OPERATION_TIMEOUT' || engineError.code === 'CANCELLED' || engineError.retryable)) return mayHaveCommitted(classified);
     return classified;
   }
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = errorMessage(cause);
   return new EngineError(committed ? 'ACTION_MAY_HAVE_COMMITTED' : 'ENGINE_FAILURE', `${label} failed: ${message.split('\n')[0]}`, { retryable: false, cause });
 }
 
@@ -179,8 +179,15 @@ export class CallBudget {
         listener = () => reject(abortError(signal, () => this.aborted()));
         signal.addEventListener('abort', listener, { once: true });
       });
+      // Observed up front so a synchronous throw after aborting inside `work()` never leaves an unhandled rejection.
+      aborted.catch(() => undefined);
+      const started = work();
+      if (signal.aborted) {
+        started.catch(() => undefined);
+        throw abortError(signal, () => this.aborted());
+      }
       // One race and one cleanup: whichever of the work, the abort, and the timer ends the call, the timer and the listener both go, so work that never settles holds neither.
-      return await withTimeout(Promise.race([work(), aborted]), Math.max(1, this.deadline.remaining()), () => this.end());
+      return await withTimeout(Promise.race([started, aborted]), Math.max(1, this.deadline.remaining()), () => this.end());
     } catch (cause) {
       throw this.translate(abortedCause(cause, signal, () => this.aborted()), this.label, this.committed);
     } finally {

@@ -357,7 +357,7 @@ export interface TargetSession {
   /** Reads the handle's persisted storage for a session envelope. */
   readonly captureState?: ((operation: EngineCall) => Promise<EngineStorageData>) | undefined;
   /** Replaces the handle's persisted storage with what `captureState` read. */
-  readonly restoreState?: ((state: EngineStorageData, operation: EngineCall) => Promise<void>) | undefined;
+  readonly restoreState?: ((state: EngineStorageData, operation: SessionCall) => Promise<void>) | undefined;
   /**
    * Throws the first failure the engine reported as an `error` event that no
    * step threw yet, as a step does before it starts: `app.stopRecording()`

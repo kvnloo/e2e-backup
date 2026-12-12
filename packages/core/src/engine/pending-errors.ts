@@ -124,6 +124,11 @@ export class PendingErrors {
     }
     const step: RunningStep = { given: call.signal, reported: new AbortController() };
     this.running.add(step);
+    const abandon = (): void => {
+      this.running.delete(step);
+      if (step.handed !== undefined) step.handed.holder = undefined;
+    };
+    call.signal.addEventListener('abort', abandon, { once: true });
     let result: R;
     try {
       result = await run({ ...call, signal: AbortSignal.any([call.signal, step.reported.signal]) });
@@ -132,8 +137,8 @@ export class PendingErrors {
       this.throwOver(cause, call.signal);
       throw cause;
     } finally {
-      this.running.delete(step);
-      if (step.handed !== undefined) step.handed.holder = undefined;
+      call.signal.removeEventListener('abort', abandon);
+      abandon();
     }
     this.handOn(step);
     if (!call.signal.aborted) this.throwFirst();

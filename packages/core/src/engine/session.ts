@@ -639,7 +639,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   const captureState = (operation: EngineCall): Promise<EngineStorageData> => storageGetRaw(operation);
-  const restoreState = (state: EngineStorageData, operation: EngineCall): Promise<void> => storageSetRaw(operation, state);
+  const restoreState = (state: EngineStorageData, operation: SessionCall): Promise<void> => storageSetRaw(operation, state);
 
   const session: TargetSession = {
     get verbs() {
