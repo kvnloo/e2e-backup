@@ -66,7 +66,7 @@ await context.storage.clear();
 | --- | --- |
 | `get()` | Reads the storage. |
 | `set(storage)` | Replaces the whole storage with what `get()` returned and leaves the app closed. A failed web restore keeps the live tabs. |
-| `clear()` | Closes the app if it runs, then clears the storage. |
+| `clear()` | Clears storage and leaves the app closed. If reset is unsupported, the app stays open. |
 
 The app stays closed after `set` and `clear`: call
 [`app.open()`](/reference/app#open) next.
@@ -368,9 +368,9 @@ await popup.close();
 
 #### `screen.title`
 
-The title as a user reads it: the document's title, or the window's title
-bar. Once the screen has closed it fails with `ACTION_FAILED`:
-`the screen has closed; context.screens() lists the open ones`.
+The document title or window title. If the app isn't open, `title()` fails
+with `APP_NOT_OPEN`. If the app is open but this screen has closed, it
+fails with `ACTION_FAILED`.
 
 #### `screen.isClosed`
 

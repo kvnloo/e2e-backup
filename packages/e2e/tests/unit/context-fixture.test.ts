@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { FIRST_SCREEN, type EngineExtension, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
+import { defineEngine, FIRST_SCREEN, type EngineExtension, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
 import type { Locator, TestWindowContext as WindowContext, WindowScreen } from '@e2e-dev/core/lib/types';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { locatorInternals } from '@e2e-dev/core/lib/locator/screen';
@@ -9,7 +9,7 @@ import { parseScreenshotCall } from '../../src/expect/screenshot-call.ts';
 import { ATTEMPT_TARGET, attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { engineFailure } from '../helpers/engine-runtime.ts';
 import { openEngineSession } from '../helpers/engine-session.ts';
-import { createFakeEngine, type FakeEngineBehavior, type FakeEngineHandle, type FakeHandle } from '../helpers/fake-engine.ts';
+import { createFakeEngine, startWith, type FakeEngineBehavior, type FakeEngineHandle, type FakeHandle } from '../helpers/fake-engine.ts';
 import { installFakeModel, judgment } from '../helpers/fake-model.ts';
 
 /** The context of an attempt on a fake engine that declares `screens`, with everything a test reads back. */
@@ -60,6 +60,43 @@ describe('the context fixture', () => {
     expect(fake.restoredStates.map(({ data }) => data)).toEqual([saved]);
     await context.storage.clear();
     expect(screensNamed(fake, 'reset')).toEqual([FIRST_SCREEN]);
+  });
+
+  it('keeps the app open when the engine cannot reset it', async () => {
+    let closed = false;
+    const engine = defineEngine({
+      name: 'toy',
+      version: '1.0.0',
+      platform: 'toy',
+      start: startWith({ closeApp: async () => { closed = true; } }),
+    });
+    const { fixtures, session } = await attemptFixtures(engine);
+    await expect(fixtures.context.storage.clear()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(closed).toBe(false);
+    expect(session.app.isOpen).toBe(true);
+  });
+
+  it('keeps the app closed after two overlapping screen navigations fail', async () => {
+    const pending: ((cause: Error) => void)[] = [];
+    const extend = () => (): EngineExtension => ({
+      screen: (_screen, _info, step) => ({
+        navigate: step({ name: 'screen.navigate', opens: true }, () => new Promise<void>((_resolve, reject) => pending.push(reject))),
+        url: step({ name: 'screen.url' }, async () => 'about:blank'),
+      }),
+    });
+    const { context } = await windowed({ navigation: true, extend });
+    await context.storage.clear();
+    const screen = context.screen as WindowScreen & { navigate(): Promise<void>; url(): Promise<string> };
+    const first = screen.navigate();
+    const second = screen.navigate();
+    await expect.poll(() => pending.length).toBe(2);
+    pending[0]!(new TestError('APP_UNREACHABLE', 'first'));
+    await expect(first).rejects.toMatchObject({ code: 'APP_UNREACHABLE' });
+    expect(await screen.title()).toBe('Main');
+    pending[1]!(new TestError('APP_UNREACHABLE', 'second'));
+    await expect(second).rejects.toMatchObject({ code: 'APP_UNREACHABLE' });
+    await expect(screen.url()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
+    await expect(screen.title()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
   });
 
   it('reads its agent on first use, not when the context is made', async () => {

@@ -5,7 +5,6 @@
  */
 
 import path from 'node:path';
-import type { EngineCall } from '../engine/surface.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, TestError } from '../internal/errors.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { Deadline, stepTimeout } from '../internal/time.ts';
@@ -135,11 +134,6 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
     await restart(engine.operation(timeoutMs));
   };
 
-  /** Closes the app when the engine can and it runs; an engine without `closeApp` has nothing running to close. */
-  const closeIfOpen = async (operation: EngineCall): Promise<void> => {
-    await engine.session.app.close?.(operation);
-  };
-
   /** The engine's storage capability, or `UNSUPPORTED_CAPABILITY` naming `api`. */
   const storage = (api: string) => {
     const { captureState, restoreState } = engine.session;
@@ -185,12 +179,8 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
         }
         await close(engine.operation(timeout ?? lifecycleMs()));
       }),
-    clear: (api) =>
-      steps.run('app', api, '', async () => {
-        const deadline = new Deadline(lifecycleMs());
-        await closeIfOpen(engine.operation(deadline.remaining()));
-        await engine.session.app.reset(engine.operation(deadline.remaining()));
-      }),
+    // Like restore, reset owns the close so a refused operation leaves the running app alone.
+    clear: (api) => steps.run('app', api, '', () => engine.session.app.reset(engine.operation(lifecycleMs()))),
     back: (api, timeout) => steps.run('app', api, '', () => engine.session.app.back(engine.operation(timeout ?? lifecycleMs()))),
     screenshot: async (api, labelOrOptions, options) => {
       const call = parseAppScreenshotCall(labelOrOptions, options, api);

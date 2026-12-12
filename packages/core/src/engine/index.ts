@@ -245,7 +245,7 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
    * surface without `navigate` relaunches the app itself.
    */
   restart?(call: EngineCall): Promise<void>;
-  /** Clears persisted storage and recreates the app's execution, as `restart` does. */
+  /** Clears persisted storage and leaves the app closed. Refuse an unsupported reset before closing the app. */
   reset?(call: EngineCall): Promise<void>;
   /**
    * Closes the app without ending the handle, for `app.close()`: a browser

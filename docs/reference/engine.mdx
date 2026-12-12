@@ -1368,7 +1368,7 @@ usually call the same code.
 | `resize(size, call)` | the agent's `resize_viewport` verb |
 | `restart(call)` | `app.open()` on an engine without `navigate` or `appOpen`, and `app.open({ restart: true })` |
 | `reset(call)` | `context.storage.clear()` |
-| `closeApp(call)` | `app.close()`, and the close before `context.storage.clear()` and `set()` |
+| `closeApp(call)` | `app.close()` |
 
 ```ts
 async back(call) {
@@ -1391,7 +1391,7 @@ export interface EngineNavigateOptions {
 | `back` | Navigates back once in the surface's history. |
 | `resize` | Sets the viewport to `size` in CSS pixels, for this screen and every one opened after it. |
 | `restart` | Recreates the app's execution, keeping persisted storage. |
-| `reset` | Clears persisted storage and recreates the app's execution. |
+| `reset` | Clears persisted storage and leaves the app closed. Reject an unsupported reset before closing the app. |
 | `closeApp` | Closes the app and keeps the handle: every tab on a browser, the app process elsewhere. Storage stays for the next `app.open()`. Without it, `app.close()` throws `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0. |
 
 - `restart` and `reset` open nothing on an addressable surface. They end at a

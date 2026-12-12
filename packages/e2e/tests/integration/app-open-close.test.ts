@@ -11,7 +11,7 @@ describe('app.open() and app.close() on web', { timeout: 60_000 }, () => {
   beforeAll(async () => {
     server = createServer((request, response) => {
       response.setHeader('content-type', 'text/html');
-      response.end(`<title>Page ${request.url === '/' ? '/' : 'other'}</title><h1>Hello</h1>`);
+      response.end(request.url === '/' ? '<title>Page /</title><h1>Hello</h1>' : '<title>Page other</title><h1>Hello</h1>');
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
@@ -39,6 +39,7 @@ describe('app.open() and app.close() on web', { timeout: 60_000 }, () => {
       await context.app.close();
       expect(await context.screens()).toHaveLength(0);
       expect(await screen.isClosed()).toBe(true);
+      await expect(screen.title()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
       await expect(context.screen.url()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
       expect((await context.cookies()).map((cookie) => cookie.name)).toEqual(['kept']);
 

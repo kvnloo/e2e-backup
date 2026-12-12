@@ -548,8 +548,9 @@ export class ElectronSurface {
 
   /** During shutdown the last window can close before the process exits. Keep polling until the app reports its exit. */
   waitedScreenWindow(screen: string | undefined): AppWindow {
-    if (this.windowList.open().length > 0) return this.screenWindow(screen);
-    throw this.app.running ? invalidState('the app has no open window') : this.app.notRunning();
+    if (!this.app.running) throw this.app.notRunning();
+    if (this.windowList.open().length === 0) throw invalidState('the app has no open window');
+    return this.screenWindow(screen);
   }
 
   /** `screen.activate()`: reads and acts in the window from now on. */

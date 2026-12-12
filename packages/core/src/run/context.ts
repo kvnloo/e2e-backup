@@ -8,7 +8,7 @@ import { isRegExp } from 'node:util/types';
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { EngineScreen } from '../engine/surface.ts';
 import { expectationBrand } from '../internal/brands.ts';
-import { asEngineError, ConfigurationError, TestError } from '../internal/errors.ts';
+import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
 import { POLL_INTERVAL_MS, sleep } from '../internal/time.ts';
@@ -112,6 +112,11 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
     (await windows.list(engine.operation())).find((each) => (id === FIRST_SCREEN ? each.first : each.id === id));
   return {
     async title(): Promise<string> {
+      try {
+        engine.session.app.requireOpen();
+      } catch (cause) {
+        throw translateEngineError(cause);
+      }
       const found = await find();
       if (found === undefined) throw new TestError('ACTION_FAILED', 'the screen has closed; context.screens() lists the open ones');
       return found.title;

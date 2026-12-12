@@ -37,6 +37,7 @@ import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import { relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
 import { DECLARED_BUILT_INS } from '@e2e-dev/core/lib/run/fixtures';
 import type { Role } from '@e2e-dev/core/lib/types';
+import { oxc } from '../config/typescript.ts';
 
 /** Matches read per locator while looking for the target among them. */
 const MAX_READ_MATCHES = 50;
@@ -884,21 +885,29 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
 }
 
-const IMPORTED: ReadonlySet<string> = new Set(['expect', 'credentials', 'secrets']);
-
-/** The fixtures a draft's lines start from, `screen` first, so the test body asks for each one. */
+/**
+ * Read the receivers and arguments from the draft so text in a locator,
+ * regular expression or comment cannot request a fixture such as `agent`.
+ */
 function fixturesIn(body: readonly string[], engine: readonly string[]): readonly string[] {
-  const declared = new Set(body.flatMap((line) => /^const ([A-Za-z_$][\w$]*) = /.exec(line)?.[1] ?? []));
-  const named = body.flatMap((line) => /^(?:const [A-Za-z_$][\w$]* = )?await (?:expect\()?([A-Za-z_$][\w$]*)[.([]/.exec(line)?.[1] ?? []);
-  // `expect` and the secret handles are imports, not fixtures.
-  // What `run_code` binds for the engine, or `services`, may be an argument, as in `expect(context)`, where no line starts from it.
-  const code = body.map((line) => line.replace(/(['"`])(?:\\.|(?!\1)[^\\])*\1/gu, ''));
-  const passed = [...engine, 'services'].filter((name) => code.some((line) => new RegExp(`(?<![.\\w$'"\`])${escaped(name)}(?=[.(),\\s])`).test(line)));
-  // A fixture a callback calls, as `context.waitForDownload(() => app.open('/download'))` does, is the test's to ask for too.
-  const called = DECLARED_BUILT_INS.names.filter((name) => code.some((line) => new RegExp(`(?<![.\\w$'"\`])${escaped(name)}\\.`).test(line)));
-  return [...new Set(['screen', ...[...named, ...passed, ...called].filter((name) => !declared.has(name) && !IMPORTED.has(name))])];
-}
-
-function escaped(name: string): string {
-  return name.replaceAll('$', '\\$');
+  const { parser } = oxc();
+  const { program } = parser.parseSync('draft.ts', body.join('\n'));
+  const fixtures = new Set([...DECLARED_BUILT_INS.names, ...engine]);
+  const declared = new Set<string>();
+  const used = new Set(['screen']);
+  new parser.Visitor({
+    VariableDeclarator({ id }) {
+      if (id.type === 'Identifier') declared.add(id.name);
+    },
+    MemberExpression({ object }) {
+      if (object.type === 'Identifier' && fixtures.has(object.name)) used.add(object.name);
+    },
+    CallExpression({ callee, arguments: args }) {
+      if (callee.type === 'Identifier' && fixtures.has(callee.name)) used.add(callee.name);
+      for (const arg of args) {
+        if (arg.type === 'Identifier' && fixtures.has(arg.name)) used.add(arg.name);
+      }
+    },
+  }).visit(program);
+  return [...used].filter((name) => !declared.has(name));
 }

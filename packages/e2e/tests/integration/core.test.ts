@@ -82,10 +82,11 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const fake = createFakeEngine({ scene: shop, screens: {} });
     const context = (await host(fake.engine, { app: FAKE_APP })) as FakeContext & WindowContext;
     expect([context.platform, context.metadata]).toEqual(['fake', {}]);
+    await expect(context.screen.title()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
+    await context.screen.navigate('/');
     fake.screens!.add('Popup');
     const [first, popup] = await context.screens();
     expect(await Promise.all([first!.title(), popup!.title()])).toEqual(['Main', 'Popup']);
-    await context.screen.navigate('/');
     await popup!.getByRole('button', 'Add to cart').tap();
     expect([await popup!.getByRole('region', 'Cart').isVisible(), await context.screen.getByRole('region', 'Cart').isVisible()]).toEqual([true, false]);
   });

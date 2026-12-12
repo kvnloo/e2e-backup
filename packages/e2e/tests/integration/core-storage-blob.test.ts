@@ -54,13 +54,17 @@ describe('storage Blob facts', { timeout: 60_000 }, () => {
     const context = await host(web(), { app });
     await context.route('**/*', (route) => route.fulfill({ body: '<title>Live tab</title>', contentType: 'text/html' }));
     await context.app.open();
+    const second = await context.newScreen('/second');
     const invalid = { code: 'SESSION_INVALID' };
-    await expect(context.storage.set(new Blob(['not json']))).rejects.toMatchObject(invalid);
+    await expect(context.storage.set(new Blob(['not JSON']))).rejects.toMatchObject(invalid);
+    expect(await context.screens()).toHaveLength(2);
+    expect(await second.url()).toBe('https://shop.example.test/second');
     await expect(context.storage.set(new Blob([JSON.stringify({ format: 'playwright-storage-state', version: 1, state: '/etc/passwd' })]))).rejects.toMatchObject(invalid);
     await expect(context.create({ storage: new Blob(['not json']) })).rejects.toMatchObject(invalid);
     await expect(launch(web(), { cwd: mkdtempSync(path.join(PROJECTS, 'storage-blob-')), app, storage: new Blob(['not json']) })).rejects.toMatchObject(invalid);
     expect(await context.screen.title()).toBe('Live tab');
     await context.storage.set(await context.storage.get());
+    expect(await context.screens()).toHaveLength(0);
     await expect(context.screen.tree()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
   });
 

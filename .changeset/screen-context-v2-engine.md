@@ -4,7 +4,9 @@
 
 **Breaking:** Open the app before running a screen step. Use `appOpen` for custom launches and mark navigation steps with `opens: true`.
 
-`extend()` returns only `context`, `metadata`, `app`, `appOpen`, `screen`, `keyboard`, `agentTools`, and `aliases`, and refuses any other key. A step built with `opens: true` marks the app open when it resolves; every other screen step fails with `APP_NOT_OPEN` before that.
+#### Migration
+
+If your engine adds navigation through `extend().screen`, mark that step with `opens: true`. A successful step leaves the app open. Screen reads before an open fail with `APP_NOT_OPEN`.
 
 ```diff
   screen: (_screen, _info, step) => ({

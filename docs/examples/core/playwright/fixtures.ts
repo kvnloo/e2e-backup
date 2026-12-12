@@ -17,6 +17,7 @@ export const test = base.extend<{ shop: Shop }, { root: Shop }>({
 
   shop: async ({ root }, use, testInfo) => {
     await using shop = await root.create({ name: testInfo.testId });
+    await shop.app.open();
     await use(shop);
     if (testInfo.status !== testInfo.expectedStatus) {
       const shot = await shop.screen.screenshot('failure');

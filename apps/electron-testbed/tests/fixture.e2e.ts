@@ -447,6 +447,13 @@ test.describe('expect(screen) and the fixture\'s waits', () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
+  test('ends a popup URL wait when the app quits', async ({ app, context, screen }) => {
+    const popup = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
+    const waiting = failure(popup.waitForURL(/never\.html$/, { timeout: 20_000 }));
+    await failure(app.evaluate(({ app: main }) => main.quit()));
+    expect(await waiting).toMatchObject({ code: 'APP_NOT_OPEN' });
+  });
+
   test('waits for an element\'s class', async ({ app, screen }) => {
     await app.evaluate(() => (globalThis as unknown as { testbedOpen: (page: string) => Promise<void> }).testbedOpen('controls.html'));
     await expect(screen.getByRole('heading', 'Controls')).toBeVisible();

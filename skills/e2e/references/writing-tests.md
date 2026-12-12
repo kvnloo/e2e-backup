@@ -655,6 +655,7 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 - Import `Context` from `e2e` for the test fixture and from `@e2e-dev/core`
   for `launch()`. Both expose `storage`. After `set()` or `clear()`,
   call `app.open()` or `screen.navigate()` to reopen the app.
+  An unsupported reset leaves the running app open.
   On `web()`, if `context.storage.set(blob)` fails with `SESSION_INVALID`,
   the open tabs and their storage stay intact.
 

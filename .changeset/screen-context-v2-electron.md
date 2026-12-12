@@ -6,7 +6,7 @@
 
 #### Migration
 
-Use `app.open()` with `ElectronAppOpenOptions`, `app.evaluate()` for the main process, `app.menu`, and `app.userDataDir`. Register dialogs and wait for downloads on `context`.
+Replace `context.launch()` or `electron.launch()` with `app.open()`. Use `ElectronAppOpenOptions` for launch options, `app.evaluate()` for the main process, `app.menu`, and `app.userDataDir`. Register dialogs and wait for downloads on `context`.
 
 ```diff
 - test('opens settings', async ({ electron }) => {

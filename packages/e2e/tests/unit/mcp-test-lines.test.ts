@@ -638,6 +638,9 @@ describe('SessionTestLines', () => {
     expect(drafted("await screen.getByText('context, then').tap();")).toBe('screen');
     expect(drafted('await screen.getByText("Ask the agent.").tap();')).toBe('screen');
     expect(drafted('await screen.getByText("The context, then the app.").tap();')).toBe('screen');
+    expect(drafted('await screen.getByText(/agent.act/).tap(); // app.open()')).toBe('screen');
+    expect(drafted('/* agent.act() */ await screen.getByText(`Ask the agent.`).tap();')).toBe('screen');
+    expect(drafted('await agent.act("Open settings");')).toBe('screen, agent');
     expect(drafted('await app.context.open();')).toBe('screen, app');
   });
 
