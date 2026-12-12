@@ -152,7 +152,7 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
     clear: (api) => steps.run('app', api, '', () => engine.session.app.reset(engine.operation(lifecycleMs()))),
     back: (api, options) => steps.run('app', api, '', async () => {
       rejectUnknownOptions(api, options, ['timeout']);
-      if (!engine.session.verbs.has('back') || (api === 'screen.back' && !engine.session.verbs.has('navigate'))) {
+      if (!engine.session.verbs.has('back')) {
         throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api}() is unavailable on target "${target.name}"`);
       }
       await engine.session.app.back(engine.operation(stepTimeout(options?.timeout, api) ?? engine.actionTimeout));

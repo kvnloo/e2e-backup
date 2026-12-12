@@ -154,10 +154,12 @@ export class AppProcess {
     const main = await app.main;
     if (main === undefined) return;
     // A veto can arrive after before-quit. A disconnected inspector can no longer confirm it, so wait for exit.
+    let observedQuit = false;
     while (this.app === app) {
       budget.check();
-      const quitting = await answerWithin(main.evaluate(() => (globalThis as { e2eQuitting?: boolean }).e2eQuitting === true, undefined), Math.min(ANSWER_MS, budget.deadline.remaining()));
-      if (quitting === false) break;
+      const quitting = await answerWithin(main.evaluate(() => Reflect.get(globalThis, Symbol.for('e2e.quitting')) === true, undefined), Math.min(ANSWER_MS, budget.deadline.remaining()));
+      if (quitting === false || (quitting === undefined && !observedQuit)) break;
+      observedQuit = true;
       if (await answerWithin(app.process.exited, Math.min(100, budget.deadline.remaining())) !== undefined) break;
     }
     budget.check();
@@ -740,13 +742,14 @@ async function placeDownloads(main: MainProcess, directory: string, withinMs: nu
 /** Track a quit until exit, or until the app or one of its windows vetoes it. */
 async function watchQuit(main: MainProcess, withinMs: number): Promise<void> {
   await answerWithin(main.evaluate(({ app, BrowserWindow }) => {
-    const state = globalThis as { e2eQuitting?: boolean };
+    const quitting = Symbol.for('e2e.quitting');
+    const state = globalThis as { [quitting]?: boolean };
     const veto = (event: { readonly defaultPrevented: boolean }): void => {
       // Later listeners can prevent the same event.
-      queueMicrotask(() => { if (event.defaultPrevented) state.e2eQuitting = false; });
+      queueMicrotask(() => { if (event.defaultPrevented) state[quitting] = false; });
     };
     app.on('before-quit', (event) => {
-      state.e2eQuitting = true;
+      state[quitting] = true;
       veto(event);
     });
     app.on('will-quit', veto);
@@ -754,7 +757,7 @@ async function watchQuit(main: MainProcess, withinMs: number): Promise<void> {
       window.on('close', veto);
       window.webContents.on('will-prevent-unload', (event) => {
         // For beforeunload, preventing the event lets the window close.
-        queueMicrotask(() => { if (!event.defaultPrevented) state.e2eQuitting = false; });
+        queueMicrotask(() => { if (!event.defaultPrevented) state[quitting] = false; });
       });
     };
     for (const window of BrowserWindow.getAllWindows()) watch(window);

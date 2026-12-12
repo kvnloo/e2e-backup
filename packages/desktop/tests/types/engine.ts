@@ -56,7 +56,7 @@ e2eTest.extend<{}, {}, typeof config>().beforeAll(({ context }) => void context)
 // createTest keeps desktop's context without create().
 const createdDesktopTest = createTest(defineConfig({ targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit' } }] }));
 createdDesktopTest('omits create() on desktop context', async ({ context }) => {
-  await context.closeApp();
+  await context.app.close();
   // @ts-expect-error a desktop worker serves one context at a time, so its context has no create().
   await context.create({ name: 'second' });
 });

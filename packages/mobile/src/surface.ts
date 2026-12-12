@@ -1097,7 +1097,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private async lifecycle<T>(signal: AbortSignal, work: () => Promise<T>, beforeOpen = false): Promise<T> {
     const handle = beforeOpen ? this.handle : this.openHandle('app operation');
     return this.appOperations.run(async () => {
-      if (this.handle !== handle) throw invalidState('the handle has closed');
+      if (handle !== undefined && this.handle !== handle) throw invalidState('the handle has closed');
       return work();
     }, signal);
   }
@@ -1196,7 +1196,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * no identity, and the package that took the link as its bundle id when
    * the OS told it; the next snapshot names the foreground app either way.
    */
-  private async deliverLink(url: URL, app: string | undefined, signal: AbortSignal, input?: InputBudget): Promise<void> {
+  private async deliverLink(url: URL, app: string | undefined, signal: AbortSignal): Promise<void> {
     const target = app ?? this.pinnedApp;
     if (target === undefined && this.options.platform === 'ios') {
       throw new TestError(
@@ -1206,15 +1206,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     const result = await this.appCommand(
       'screen.navigate',
-      (client) => {
-        const open = () => client.apps.open({
-          ...this.selection(),
-          snapshot: false,
-          ...(target === undefined ? { app: url.href } : { app: target, url: url.href }),
-        });
-        // An `app.open(path)` is an input like a tap: past its budget the link may have opened, so it is never repeated.
-        return input === undefined ? open() : input.send(open);
-      },
+      (client) => client.apps.open({
+        ...this.selection(),
+        snapshot: false,
+        ...(target === undefined ? { app: url.href } : { app: target, url: url.href }),
+      }),
       signal,
     ).catch((cause: unknown) => {
       // A device can echo the full link in both its message and its nested cause.
@@ -1223,6 +1219,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       let message = cause.message.replaceAll(url.href, () => label);
       // A driver may echo only the path joined onto a scheme-only link base.
       if (url.username || url.password) message = message.replaceAll(url.href.slice(url.protocol.length + 1), () => label);
+      if (url.search) message = message.replaceAll(url.search, '');
+      if (url.hash) message = message.replaceAll(url.hash, '');
       throw new EngineError(cause.code, message, { retryable: cause.retryable });
     });
     this.rememberApp(target, result.appBundleId, result.appName);
@@ -1306,10 +1304,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * clean process rather than one an earlier test left behind.
    */
   navigate(url: URL, app: string | undefined, signal: AbortSignal, input?: InputBudget): Promise<void> {
-    return this.lifecycle(signal, async () => {
+    const timeout = new AbortController();
+    return this.lifecycle(AbortSignal.any([signal, timeout.signal]), async () => {
       const target = app ?? this.pinnedApp;
       if (target !== undefined && target === this.pinnedApp && this.handle?.launched.has(target) !== true) await this.startApp(target, { relaunch: true }, signal);
-      await this.deliverLink(url, app, signal, input);
+      const deliver = () => this.deliverLink(url, app, signal);
+      if (input === undefined) return deliver();
+
+      // A timeout releases the caller, but the queue still owns the launch and its session update.
+      let pending: Promise<void> | undefined;
+      try {
+        await input.send(() => (pending = deliver()));
+      } catch (cause) {
+        if (pending === undefined || !(cause instanceof EngineError) || cause.code !== 'ACTION_MAY_HAVE_COMMITTED') throw cause;
+        timeout.abort(cause);
+        await pending;
+      }
     });
   }
 

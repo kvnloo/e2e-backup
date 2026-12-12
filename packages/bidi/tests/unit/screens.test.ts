@@ -148,6 +148,13 @@ describe('browser step records', () => {
     expect(await context.screen.isActive()).toBe(true);
   });
 
+  it('rejects a screenshot before launch without capturing a blank tab', async () => {
+    const fake = fakeBrowser();
+    await using context = await launchBrowserFixture(fake);
+    await expect(context.screen.screenshot()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
+    expect(fake.calls('browsingContext.captureScreenshot')).toHaveLength(0);
+  });
+
   it('rejects a class assertion with a locator from another tab', async () => {
     await using context = await launchBrowserFixture();
     await expect(context.newScreen('/other')).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });

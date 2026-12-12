@@ -239,22 +239,12 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
   back?(call: EngineCall): Promise<void>;
   /** Sets the viewport in CSS pixels, for this screen and every one opened after it. */
   resize?(size: ViewportSize, call: EngineCall): Promise<void>;
-  /**
-   * Recreates the app's execution, keeping persisted storage. An addressable
-   * surface ends with nothing shown, and the harness navigates again; a
-   * surface without `navigate` relaunches the app itself.
-   */
-  restart?(call: EngineCall): Promise<void>;
+  /** Launches or foregrounds the app. Check engine-specific options and relaunch on `{ restart: true }`, keeping storage. */
+  openApp?(options: unknown, call: EngineCall): Promise<void>;
+  /** Closes the app and keeps storage and the handle. Screen operations without an app throw `INVALID_STATE`. */
+  closeApp?(call: EngineCall): Promise<void>;
   /** Clears persisted storage and leaves the app closed. Refuse an unsupported reset before closing the app. */
   reset?(call: EngineCall): Promise<void>;
-  /**
-   * Closes the app without ending the handle, for `app.close()`: a browser
-   * closes its tabs and keeps its context, a device, Electron, or desktop
-   * engine quits the app. Storage and the handle stay, so the next
-   * `app.open()` starts the app fresh. Until then, an operation on the
-   * screen throws `INVALID_STATE`.
-   */
-  closeApp?(call: EngineCall): Promise<void>;
   /**
    * Waits for in-flight background handlers (a route or dialog callback)
    * before the harness captures failure evidence and fixes the verdict.
@@ -535,11 +525,6 @@ export interface EngineNoticeEvent {
 export type EngineEvent =
   | EngineNoticeEvent
   | {
-      /** The app quit on its own. Screen reads fail with this reason until the next open. */
-      readonly type: 'appClosed';
-      readonly reason: string;
-    }
-  | {
       /** A line of the app's console. */
       readonly type: 'console';
       readonly level: 'error' | 'warning' | 'info';
@@ -658,7 +643,7 @@ export interface EngineSnapshot {
   readonly location?: string;
   /**
    * The tree under one root whose id is stable across observations, before
-   * and after a `restart` or `reset`: `perform(root, swipe)` is the viewport
+   * and after a restart or `reset`: `perform(root, swipe)` is the viewport
    * swipe.
    */
   readonly root: SemanticNode;
@@ -906,7 +891,7 @@ export type EngineExtension<
    * `step` there is bound to that screen's `screenId`. The context's own
    * screen gets `info.id` `FIRST_SCREEN`, with `first` set. Other members may
    * not shadow core ones (`INVALID_CONFIG`), `keyboard` included: it has
-   * a hook of its own. An engine may specialize `navigate`
+   * a hook of its own. An engine may specialize `navigate` or `back`
    * here; an expectation surface attached with `expectable` comes along, so
    * `expect(screen)` reaches it.
    */
@@ -979,12 +964,6 @@ export interface EngineStepOptions<Args extends unknown[]> {
   readonly timeout?: EngineStepBudget | ((...args: Args) => EngineStepBudget | undefined);
   /** The step verifies something; assertions do by default. */
   readonly verifies?: boolean;
-  /** Allow screen reads during this step and keep the app open on success. */
-  readonly opens?: boolean;
-  /** The URL of a browser navigation whose connection failures should report APP_UNREACHABLE. */
-  readonly browserUrl?: (...args: Args) => string;
-  /** Mark the app closed when the step succeeds. */
-  readonly closes?: boolean;
 }
 
 /**

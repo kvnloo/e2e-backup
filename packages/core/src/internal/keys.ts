@@ -53,13 +53,14 @@ export function keyLabel(key: unknown): string {
 
 /** Check every key before dispatch, including prototype methods that use private fields. */
 export function guardKeyboard<T extends object>(keyboard: T, owner = 'screen'): T {
-  return new Proxy(keyboard, {
-    get(target, name) {
-      const method: unknown = Reflect.get(target, name);
-      if (typeof method !== 'function') return method;
+  // A proxy over a frozen keyboard would have to return each method unwrapped.
+  return new Proxy({ ...keyboard }, {
+    get(_target, name) {
+      const method: unknown = Reflect.get(keyboard, name);
+      if (typeof method !== 'function' || Object.hasOwn(Object.prototype, name)) return method;
       return async (...args: unknown[]) => {
         if (args.some(isSecret)) throw new ConfigurationError('POLICY_DENIED', `${owner}.keyboard.${String(name)} cannot take a secret: fill it into a field with locator.fill`);
-        return Reflect.apply(method, target, args);
+        return Reflect.apply(method, keyboard, args);
       };
     },
   });

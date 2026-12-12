@@ -713,6 +713,19 @@ describe('app steering hooks', () => {
     expect(JSON.stringify(steps.all())).not.toMatch(/user:pw|private|#test/);
   });
 
+  it('guards frozen keyboard methods with their original receiver and keeps string coercion synchronous', async () => {
+    const keys = Object.freeze({
+      async press() { expect(this).toBe(keys); },
+      async type() { expect(this).toBe(keys); },
+    });
+    const { fixtures } = await runtime(engineOf({ extend: () => ({ keyboard: () => keys }) }));
+    const { keyboard } = fixtures.screen;
+    expect(`${keyboard}`).toBe('[object Object]');
+    await keyboard.press('Enter');
+    await keyboard.type('text');
+    await expect(keyboard.type(secrets.get('token') as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+  });
+
   it('guards prototype methods and preserves the keyboard receiver', async () => {
     class Keys {
       #sent: string[] = [];
@@ -742,6 +755,13 @@ describe('app steering hooks', () => {
     await fixtures.app.open('/orders');
     expect(calls).toEqual(['navigate /orders']);
     expect(steps.all().map((step) => [step.api, step.label, step.status])).toEqual([['screen.navigate', '/orders', 'passed']]);
+  });
+
+  it('supports screen.back on a handle with history but no navigation hook', async () => {
+    const back = vi.fn(async () => undefined);
+    const { fixtures } = await runtime(engineOf({ back }));
+    await fixtures.screen.back();
+    expect(back).toHaveBeenCalledOnce();
   });
 
   it('exposes the same public error codes to a test and its step report', async () => {

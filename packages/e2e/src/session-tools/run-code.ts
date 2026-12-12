@@ -294,7 +294,7 @@ function memberAliases(scope: Readonly<Record<string, unknown>>, attempt: RunCod
   };
   for (const [name, alias] of Object.entries(attempt.engineAliases())) {
     if (alias === undefined || Object.hasOwn(scope, name)) continue;
-    aliases[name] = recorder.wrap(alias, context === undefined ? name : 'context', false, (key) => owner(key, name));
+    aliases[name] = recorder.wrap(alias, name, false, (key) => owner(key, name));
   }
   return aliases;
 }

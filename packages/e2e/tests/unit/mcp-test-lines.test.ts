@@ -627,6 +627,12 @@ describe('SessionTestLines', () => {
     expect(session.lines.draft()).toContain('async ({ screen, context, app }) =>');
   });
 
+  it('keeps a fixture read as a value inside a callback', async () => {
+    const { lines } = await harness({ screen: [], matches: {} });
+    lines.ran(["await expect.poll(() => { const { platform } = context; return platform; }).toBe('web');"]);
+    expect(lines.draft()).toContain('async ({ screen, context }) =>');
+  });
+
   it('keeps an outer fixture when a callback declares a local with the same name', async () => {
     const session = await harness({ screen: [], matches: {} });
     session.lines.ran(['await app.open();', 'await screen.evaluate(() => { const app = document.body; app.focus(); });']);

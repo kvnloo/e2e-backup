@@ -188,7 +188,7 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 | [`performAt`, `pointerActions`](#pointer-actions) | method, `EnginePointerActions` |
 | [`measureViewportIntersection`](#viewport-intersection) | method |
 | [`info`](#info) | method |
-| [`navigate`, `back`, `resize`, `restart`, `reset`, `closeApp`](#navigation) | methods |
+| [`navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset`](#navigation) | methods |
 | [`flush`](#flush) | method |
 | [`keyboard`](#keyboard) | `EngineKeyboard` |
 | [`screens`](#screens) | `EngineScreens` |
@@ -210,9 +210,9 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
   navigate?(options: EngineNavigateOptions, call: EngineCall): Promise<void>;
   back?(call: EngineCall): Promise<void>;
   resize?(size: ViewportSize, call: EngineCall): Promise<void>;
-  restart?(call: EngineCall): Promise<void>;
-  reset?(call: EngineCall): Promise<void>;
+  openApp?(options: unknown, call: EngineCall): Promise<void>;
   closeApp?(call: EngineCall): Promise<void>;
+  reset?(call: EngineCall): Promise<void>;
   flush?(call: EngineCall): Promise<void>;
   readonly keyboard?: EngineKeyboard;
   readonly screens?: EngineScreens;
@@ -290,7 +290,7 @@ which member. Two gaps are found as the handle opens:
 | `screens.{list,focus,close,open?}` | `observe` | `context.screens()`, `context.waitForScreen()`, the window members of each screen, and with `open`, `context.newScreen()`. See [Screens](#screens). |
 | `storage.{get,set}` | - | `test.setup` sessions and the `session:` option. |
 | `artifacts` | - | Screenshots and videos. |
-| `navigate`, `back`, `resize`, `restart`, `reset`, `closeApp` | - | `app.open()`, `app.close()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs. See [Navigation](#navigation). |
+| `navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset` | - | `app.open()`, `app.close()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs. See [Navigation](#navigation). |
 | `flush` | - | Waiting for background handlers before the verdict. See [`flush`](#flush). |
 | `info` | - | Facts about the handle on the trace page. |
 | `extend` | - | Members on `context` and each screen, and agent tools. See [Extensions](#extensions). |
@@ -395,7 +395,7 @@ reaches the engine.
 | `screen.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `artifacts` that can capture the whole page; an engine that cannot throws `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0 |
 | every [`video` mode](/reference/config#recording) but `off`, from the config, a target, a test, or `--video` | `artifacts` |
 | `screen.navigate(url)`, `screen.back()` | the `navigate` and `back` hooks, or specialized [`screen` members](#context-and-screen-members) |
-| `app.open()` | the extension's [`appOpen`](#extensions), else `navigate` to `app.url`, else `restart` |
+| `app.open(options)` | `openApp(options, call)` |
 | `app.close()` | `closeApp` |
 | `context.storage.clear()` | `reset` |
 
@@ -705,7 +705,6 @@ running.
 ```ts
 export type EngineEvent =
   | EngineNoticeEvent
-  | { readonly type: 'appClosed'; readonly reason: string }
   | { readonly type: 'console'; readonly level: 'error' | 'warning' | 'info'; readonly text: string }
   | { readonly type: 'pageError'; readonly text: string }
   | {
@@ -726,7 +725,6 @@ export type EngineEvent =
 | Event | Reports |
 | --- | --- |
 | `notice` | One line of progress, such as a device lease. It goes where `start`'s notices go, with the same worker prefix in `e2e run`, and is redacted with the session's secrets first. |
-| `appClosed` | The app quit on its own. Screen reads fail with `APP_NOT_OPEN` and the given reason until the next open. Send this only when the app exits, since it can keep running without windows. Available from `e2e` 0.27.0. |
 | `console` | A line of the app's console. |
 | `pageError` | An error nothing in the app caught. |
 | `network` | A request that failed (`error`) or received an error status. The app log shows the method, URL, and error or status, including the HTTP reason phrase (`statusText`) when present. Statuses from 400 are warnings. Statuses from 500 and failed requests are errors. |
@@ -740,7 +738,7 @@ export type EngineEvent =
 - Log entries past a per-attempt cap are dropped: 200 errors and warnings,
   and 100 `info` lines apart, so chatter never crowds out an error.
 - A program that opened the context with `launch({ onEvent })` hears every
-  event except `appClosed`, `download`, and `snapshot`.
+  event except `download` and `snapshot`.
 
 #### `flush`
 
@@ -1240,7 +1238,7 @@ the declaration to [`validate`](#validate) at config load.
 
 | Target field | Reaches the engine as |
 | --- | --- |
-| `url` | `validate`, and `app.declared.url`. The harness opens it through `navigate`. |
+| `url` | `validate`, and `app.declared.url`. Browser engines open it in `openApp`. |
 | the origin of `url`, on the run's port | `app.origin` in `prepare`, `start`, and `doctor` |
 | the site of `url` | `app.site` in `prepare`, `start`, and `doctor` |
 | `basicAuth` | `validate`, and resolved in [`open`](#open) |
@@ -1364,10 +1362,10 @@ these hooks unless the engine [specializes them](#context-and-screen-members).
 
 | Hook | Behind |
 | --- | --- |
-| `navigate({ url }, call)` | the agent's `navigate` verb, and `app.open()` on a surface with an address |
+| `navigate({ url }, call)` | the agent's `navigate` verb and `screen.navigate()` |
 | `back(call)` | the agent's `back` verb, and the deprecated `app.back()` |
 | `resize(size, call)` | the agent's `resize_viewport` verb |
-| `restart(call)` | `app.open()` on an engine without `navigate` or `appOpen`, and `app.open({ restart: true })` |
+| `openApp(options, call)` | `app.open(options)`, including `app.open({ restart: true })` |
 | `reset(call)` | `context.storage.clear()` |
 | `closeApp(call)` | `app.close()` |
 
@@ -1375,8 +1373,11 @@ these hooks unless the engine [specializes them](#context-and-screen-members).
 async back(call) {
   await session.back({ signal: call.signal });
 },
-async restart(call) {
-  await session.relaunch(bundleId, { signal: call.signal });
+async openApp(options, call) {
+  await session.open(bundleId, options, { signal: call.signal });
+},
+async closeApp(call) {
+  await session.quit({ signal: call.signal });
 },
 ```
 
@@ -1391,7 +1392,7 @@ export interface EngineNavigateOptions {
 | `navigate` | Opens `url` as the test or the agent wrote it: a path, an absolute URL, or a link into the app under test. The engine resolves it and enforces its own scheme policy: a browser engine with [`resolveNavigationUrl`](#resolvenavigationurl), a device engine against its link base. Throw `APP_URL_REQUIRED` for a path with nothing to resolve against and `POLICY_DENIED` for a refused scheme. Leave it out on a surface without addressable locations. |
 | `back` | Navigates back once in the surface's history. |
 | `resize` | Sets the viewport to `size` in CSS pixels, for this screen and every one opened after it. |
-| `restart` | Recreates the app's execution, keeping persisted storage. |
+| `openApp` | Launches the app or brings it to the foreground. With `{ restart: true }`, relaunch it with the same storage. A browser replaces its tabs and opens the configured URL. Available from `e2e` 0.27.0. |
 | `reset` | Clears persisted storage and leaves the app closed. Reject an unsupported reset before closing the app. |
 | `closeApp` | Closes the app and keeps the handle: every tab on a browser, the app process elsewhere. Storage stays for the next `app.open()`. Without it, `app.close()` throws `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0. |
 
@@ -1439,7 +1440,7 @@ export interface EngineScreens {
 
 | Hook | Does |
 | --- | --- |
-| `list` | Returns the open screens in the order they opened. A handle that has shown nothing yet has none. |
+| `list` | Returns the open screens in the order they opened. Return an empty list before launch. For a named read such as `screen.title()`, check that the app is running. |
 | `focus({ id })` | Makes a screen the focused one, and brings it to the front where the platform has a front. |
 | `close({ id })` | Closes a screen. The engine focuses another when it was the focused one. |
 | `open` | Opens a blank screen, which becomes neither focused nor first. Leave it out where only the app opens screens. |
@@ -1453,9 +1454,9 @@ export interface EngineScreens {
   call. Every `id` takes it too.
 - An `id` is never reused within a handle, and is never `FIRST_SCREEN`'s
   value, `first`.
-- Once the first screen has closed it stays closed, until the handle has no
-  open screen and a navigation, or `open` with none open, opens one. The
-  screen `open` returns is never the first.
+- Closing the first screen never promotes another screen. Navigating the
+  first screen can open a replacement even when other tabs are open.
+  The screen `open` returns is never the first.
 - The harness retries `list` while it throws a retryable error and the
   call's budget lasts, such as when a window closes under the read.
 
@@ -2185,14 +2186,14 @@ export type AnyEngineExtension = EngineExtension<object, object, EngineContextAl
 | --- | --- |
 | `context` | Members copied flat onto the test's `context` and a context `launch()` returns, such as `context.cookies()` or `context.setLocale()`. An expectation surface attached with [`expectable`](#expectations) comes along, so `expect(context)` reaches it. |
 | `app` | Members copied flat onto `app` beside `open` and `close`, such as `app.baseUrl` or `app.install()`. Supply every required member that `AppType` adds to `App`. Available from `e2e` 0.27.0. |
-| [`screen`](#context-and-screen-members) | Members copied onto each screen of the handle. Only `navigate` can replace a core member. Build the replacement with `step`. |
+| [`screen`](#context-and-screen-members) | Members copied onto each screen of the handle. Only `navigate` and `back` can replace a core member. Build the replacement with `step`. |
 | `keyboard` | Builds each screen's `screen.keyboard` from core's (`core`): core's with keys of the engine's own beside it, such as a device's `isShown`, or a keyboard of the engine's own, such as a browser's that takes every key name. Without it, a screen has core's. Available from `e2e` 0.27.0. |
 | [`agentTools`](#agent-tools) | Platform-specific tools offered to the agent beside the built-in grammar. |
 | `aliases` | The deprecated top-level fixtures the engine keeps for tests written before its members moved onto `context`: `{ browser }` makes `({ browser })` and `session.browser` read that object. Only `browser` and `device` are supported. New engines declare none. One the engine does not keep reads `undefined`. |
 
 | Throws | When |
 | --- | --- |
-| `ENGINE_FAILURE` | `extend` returns anything but an object; a `context`, `metadata`, `app`, `agentTools`, or `aliases` that is not a plain object; a `screen`, `keyboard`, or `appOpen` that is not a function; or an alias outside the four names, or one that is not an object. |
+| `ENGINE_FAILURE` | `extend` returns anything but an object; a `context`, `metadata`, `app`, `agentTools`, or `aliases` that is not a plain object; a `screen` or `keyboard` that is not a function; or an alias outside the two names, or one that is not an object. |
 | `INVALID_CONFIG` | A member has the name of a core one, such as `platform`, `metadata`, `app`, `storage`, `screens`, `create`, or `close` on `context`, or `open` and `close` on `app`; `screen` or `keyboard` returns anything but an object; or an agent tool fails the checks a project tool gets. |
 
 Type the members with `defineEngine`'s `Extension` parameter, so a config's
@@ -2230,9 +2231,6 @@ export interface EngineStepOptions<Args extends unknown[]> {
   readonly viewport?: (...args: Args) => { readonly width: number; readonly height: number; readonly scale: number } | undefined;
   readonly timeout?: EngineStepBudget | ((...args: Args) => EngineStepBudget | undefined);
   readonly verifies?: boolean;
-  readonly opens?: boolean;
-  readonly browserUrl?: (...args: Args) => string;
-  readonly closes?: boolean;
 }
 ```
 
@@ -2244,8 +2242,6 @@ export interface EngineStepOptions<Args extends unknown[]> {
 | `viewport` | A function of the arguments that returns the viewport to record after success, or `undefined` | none |
 | `timeout` | `'action'`, `'assertion'`, `'lifecycle'` (a navigation's: `launch({ timeout })` bounded by the test's), `'test'`, milliseconds, `false`, or a function of the arguments returning one, such as `(url, options) => options?.timeout ?? 'lifecycle'` | `'action'` |
 | `verifies` | `boolean` | `true` for assertions |
-| `opens`, `closes` | `boolean` | `false` |
-| `browserUrl` | Returns the URL of a browser navigation | none |
 
 - When the caller invokes the step, core reads `viewport` and copies only
   `width`, `height`, and `scale`. A successful step records the copy if both
@@ -2270,13 +2266,6 @@ export interface EngineStepOptions<Args extends unknown[]> {
 - A member built without `step` is not recorded. Sync accessors pass through
   unchanged.
 - A wait may set `verifies` as well.
-- `opens: true` marks a step that opens the app, as `navigate` and
-  `appOpen` do. Once it resolves, screen operations run where they failed
-  with `APP_NOT_OPEN` before. Set `closes: true` for a step that closes the app.
-  Browser navigation steps can pass `browserUrl: (url) => url` to report
-  refused connections as `APP_UNREACHABLE`. Every other step `screen`
-  builds fails with `APP_NOT_OPEN` while the app is not open. Available
-  from `e2e` 0.27.0.
 
 #### Context and screen members
 
@@ -2292,7 +2281,7 @@ extend(step) {
     screen: (screen, info, step) => ({
       url: step({ name: 'screen.url' }, (call) => session.url(call)),
       navigate: step(
-        { name: 'screen.navigate', label: (url: string) => url, browserUrl: (url) => url, opens: true, timeout: 'lifecycle' },
+        { name: 'screen.navigate', label: (url: string) => url, timeout: 'lifecycle' },
         (call, url: string) => session.navigate(url, call),
       ),
     }),
@@ -2302,7 +2291,7 @@ extend(step) {
 
 - Every screen of the handle gets them: the context's own screen on a
   handle with one, each tab or window on one that declares `screens`.
-- Only `navigate` can replace a core member. Other name collisions fail with `INVALID_CONFIG`.
+- Only `navigate` and `back` can replace a core member. Other name collisions fail with `INVALID_CONFIG`.
 - `screen.keyboard` comes from the `keyboard` hook beside `screen`, built
   once per screen with that screen's `step`. Available from `e2e` 0.27.0.
 
@@ -2317,8 +2306,7 @@ extend(step) {
 },
 ```
 
-`app` adds members to the context's `app`, and `appOpen` replaces what
-`app.open()` runs:
+Use `app` to add members alongside `app.open()` and `app.close()`.
 
 ```ts title="src/index.ts"
 extend(step) {
@@ -2326,10 +2314,6 @@ extend(step) {
     app: {
       install: step({ name: 'app.install' }, (call, path?: string) => session.install(path, call)),
     },
-    appOpen: step(
-      { name: 'app.open', opens: true, timeout: 'lifecycle' },
-      (call, options?: { restart?: boolean }) => session.launch({ fresh: options?.restart === true }, call),
-    ),
   };
 },
 ```

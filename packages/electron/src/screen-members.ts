@@ -15,7 +15,7 @@ import { createMouse } from './input-members.ts';
 import type { ElectronSurface } from './surface.ts';
 
 /** What `ElectronScreen` has beside the core screen. */
-export type ElectronScreenMembers = Pick<ElectronScreen, 'url' | 'waitForURL' | 'locator' | 'evaluate' | 'reload' | 'keyboard' | 'mouse' | keyof Expectable<ElectronExpectation>>;
+export type ElectronScreenMembers = Pick<ElectronScreen, 'back' | 'url' | 'waitForURL' | 'locator' | 'evaluate' | 'reload' | 'keyboard' | 'mouse' | keyof Expectable<ElectronExpectation>>;
 
 /** Each member reads or acts on the screen's own window, which needs the app running: `app.open()` it first. */
 export function createScreenMembers(surface: ElectronSurface, screen: ScreenScope, step: EngineStepFactory): Omit<ElectronScreenMembers, 'keyboard'> {
@@ -26,6 +26,9 @@ export function createScreenMembers(surface: ElectronSurface, screen: ScreenScop
     return await surface.evaluateInWindow(surface.screenWindow(call.screenId), fn, arg, call);
   });
   const members: Omit<ElectronScreenMembers, 'keyboard' | keyof Expectable<ElectronExpectation>> = {
+    back: step({ name: 'screen.back' }, async () => {
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'screen.back() is unavailable on Electron');
+    }),
     mouse: createMouse(surface, step),
     url: step({ name: 'screen.url' }, async (call) => surface.screenWindow(call.screenId).page.url()),
     waitForURL: step(

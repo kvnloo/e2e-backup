@@ -202,11 +202,11 @@ included. Like XCUITest without `.firstMatch`, an e2e action fails with
 
 | XCUITest | e2e |
 | --- | --- |
-| `app.launch()` | `await app.open()` (or `app.restart()` for a fresh launch mid-test) |
+| `app.launch()` | `await app.open()` (or `app.open({ restart: true })` for a fresh launch mid-test) |
 | `app.activate()` | `await app.open()` |
-| `app.terminate()` | `await context.closeApp()` |
+| `app.terminate()` | `await app.close()` |
 | `XCUIApplication(bundleIdentifier: "com.apple.Preferences").launch()` | `await device.openApp('com.apple.Preferences', { relaunch: true })` |
-| `app.open(URL(string: "myapp://orders/42")!)` | `await context.openLink('myapp://orders/42')` |
+| `app.open(URL(string: "myapp://orders/42")!)` | `await screen.navigate('myapp://orders/42')` |
 | `XCUIDevice.shared.orientation = .landscapeLeft` | `await context.setOrientation('landscape-left')` |
 | `XCUIDevice.shared.press(.home)` | `await context.home()` |
 | `XCUIDevice.shared.press(.volumeUp)` | `await context.pressButton('volume-up')` (physical iPhone or iPad only) |

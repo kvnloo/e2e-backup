@@ -110,6 +110,25 @@ describe('context apps and settings', () => {
     expect(h.fake.methods().filter((method) => method === 'apps.close')).toHaveLength(action === 'close' ? 1 : 0);
   });
 
+  it('keeps a timed-out link launch ahead of close until the SDK answers', async () => {
+    const h = harness();
+    const handle = await openHandle(h);
+    const link = deferred<object>();
+    h.fake.respond('apps.open', () => link.promise);
+    vi.useFakeTimers();
+    const opening = handle.navigate!({ url: 'https://example.test/reset' }, operation(undefined, 100));
+    const timedOut = expect(opening).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await vi.advanceTimersByTimeAsync(300);
+    await timedOut;
+    expect(h.fake.lastArgs('apps.open')).toMatchObject({ url: 'https://example.test/reset' });
+    const closing = handle.closeApp!(operation());
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.fake.methods()).not.toContain('apps.close');
+    link.resolve({ appName: 'Settings' });
+    await closing;
+    expect(h.fake.lastArgs('apps.close')).toMatchObject({ app: 'Settings' });
+  });
+
   it('launches a reinstalled app with new launch arguments', async () => {
     const h = harness();
     const handle = await openHandle(h);
@@ -356,7 +375,7 @@ describe('context apps and settings', () => {
     expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'android', setting: 'location', state: 'set', latitude: -90, longitude: 180 });
   });
 
-  it.each(['myapp://reset?token=SECRET#HASH', 'myapp://user:secret@example/test', '/user:secret@example/test'])('redacts the label and driver failure for %s', async (link) => {
+  it.each(['myapp://reset?token=SECRET#HASH', '/reset?token=SECRET#HASH', '/reset#HASH', 'myapp://user:secret@example/test', '/user:secret@example/test'])('redacts the label and driver failure for %s', async (link) => {
     const h = harness({ linkBase: 'myapp://' });
     await openHandle(h);
     expect(screenLinkLabel(link, 'myapp://')).toBe(link.includes('example') ? 'myapp://example/test' : 'myapp://reset');

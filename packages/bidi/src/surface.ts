@@ -405,7 +405,10 @@ export class BidiSurface implements EngineDisposable {
       if (!options?.restart && this.tabs.firstOpen) {
         const first = this.tabs.named(FIRST_SCREEN);
         if (!first.needsNavigation) {
-          if (first !== this.tabs.shown) await this.showTab(first, call);
+          if (first !== this.tabs.shown) {
+            const current = { ...call, timeoutMs: budget.deadline.remaining() };
+            await this.showTab(first, current);
+          }
           return;
         }
         await budget.send(() => this.closeContext(first));

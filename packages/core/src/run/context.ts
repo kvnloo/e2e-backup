@@ -92,7 +92,7 @@ export type OwnScreen =
  */
 export function addMembers<T extends object>(core: T, members: object, what: string, reserved: readonly string[] = []): T {
   for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(members))) {
-    const navigation = what === 'screen' && name === 'navigate' && typeof descriptor.value === 'function';
+    const navigation = what === 'screen' && (name === 'navigate' || name === 'back') && typeof descriptor.value === 'function';
     if ((!navigation && name in core) || reserved.includes(name)) {
       throw new ConfigurationError('INVALID_CONFIG', `the engine's ${what} member "${name}" would replace the core one of that name; rename it`);
     }
@@ -425,8 +425,7 @@ function screensMembers(parts: ContextParts): Partial<Omit<TestWindowContext, ke
       ? {
           newScreen: async (url?: string): Promise<WindowScreen> => {
             if (url !== undefined && typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.newScreen takes the URL to open, as a string, or nothing for a blank screen');
-            if (url !== undefined && !engine.session.verbs.has('navigate')) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'context.newScreen(url) needs a screen that navigates: open a blank one with newScreen()');
-            const opened = await steps.run('screen', 'context.newScreen', url ?? '', async () => screenOf(await windows.open(engine.operation())));
+            const opened = await steps.run('screen', 'context.newScreen', '', async () => screenOf(await windows.open(engine.operation())));
             if (url === undefined) return opened;
             try {
               await opened.navigate(url);

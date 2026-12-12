@@ -261,8 +261,9 @@ return (await screen.reload()) === undefined;`);
     expect(result.text).toContain('await browser.reload();\n');
     expect(result.text).not.toContain('await screen.reload();');
     expect(result.text).toContain('await context.cookies(); -> ');
-    const drafted = await runCode('await expect(screen).toHaveURL(/./);');
+    const drafted = await runCode('await expect(screen).toHaveURL(/./); await expect(browser).toHaveTitle(/.*/);');
     expect(drafted.isError, drafted.text).toBe(false);
+    expect(drafted.text).toContain('await expect(browser).toHaveTitle(/.*/);');
   });
 
   it("gives the code's screen the window members a test's screen has, on the first tab", async () => {

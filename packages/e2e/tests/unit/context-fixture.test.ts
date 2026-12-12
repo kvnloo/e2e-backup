@@ -513,6 +513,18 @@ describe('context.newScreen', () => {
     await opened.getByRole('button').tap();
     expect(screensNamed(fake, 'perform')).toEqual([windows.list()[1]!.id]);
   });
+
+  it('keeps userinfo, query and fragment out of both steps when opening a URL', async () => {
+    const { context, steps } = await windowed({ screens: { open: true } });
+    const url = 'https://user:password@example.test/reset?token=private#fragment';
+    await (context as WindowContext & { newScreen(url: string): Promise<WindowScreen> }).newScreen(url);
+    expect(steps.all().map(({ api, label }) => [api, label])).toEqual([
+      ['context.newScreen', ''],
+      ['screen.navigate', 'https://example.test/reset'],
+    ]);
+    expect(JSON.stringify(steps.all())).not.toMatch(/user:password|private|fragment/);
+  });
+
   it('closes the screen it opened when navigating it to the URL fails, and rethrows', async () => {
     const extend = () => (_handle: FakeHandle, _step: EngineStepFactory): EngineExtension => ({
       screen: (_screen, _info, screenStep) => ({
@@ -521,7 +533,7 @@ describe('context.newScreen', () => {
         }),
       }),
     });
-    const { context, windows } = await windowed({ screens: { open: true }, extend });
+    const { context, windows } = await windowed({ screens: { open: true }, device: true, extend });
     const opening = (context as WindowContext & { newScreen(url: string): Promise<WindowScreen> }).newScreen('/down');
     await expect(opening).rejects.toMatchObject({ code: 'APP_UNREACHABLE' });
     expect(windows.list()).toHaveLength(1);
