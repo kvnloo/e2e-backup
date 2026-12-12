@@ -326,9 +326,9 @@ export default {
   `@e2e-dev/limrun`, `@e2e-dev/e2b`). Some install the app from their own
   `app` or `buildId` option (omit `app.appPath`), others install
   `app.appPath`: see each provider's page.
-- No `state` capability: `test.setup` and `session` are unavailable; sign in
-  per test with `screen` actions or `agent.act` (topic `writing-tests`,
-  "Sign-in sessions").
+- `test.setup` and `session` require a `DeviceProvider` that implements
+  `storage`. Otherwise sign in per test with `screen` actions or `agent.act`
+  (topic `writing-tests`, "Sign-in sessions").
 - `test` from `@e2e-dev/mobile` types the device methods on `context`
   (`installApp`, `openLink`, `setPermission`, `setNetwork`, `clearKeychain`,
   and more).
