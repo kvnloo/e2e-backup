@@ -135,6 +135,7 @@ function unknownKind(declared: readonly unknown[] | undefined, known: readonly s
   return undefined;
 }
 
+/** Formats an invalid action kind for open-time handle diagnostics. */
 function describeKind(kind: unknown): string {
   return typeof kind === 'string' ? `"${kind}"` : `of type ${typeof kind}`;
 }

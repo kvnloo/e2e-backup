@@ -68,4 +68,9 @@ describe('revocableHandle', () => {
     await expect(first).rejects.toBe(failure);
     await expect(reentrant).rejects.toBe(failure);
   });
+
+  it('rejects with TypeError instead of deadlocking when close returns handle.dispose()', async () => {
+    const handle = revocableHandle({}, () => handle.dispose(DISPOSE));
+    await expect(handle.dispose(DISPOSE)).rejects.toThrow(TypeError);
+  });
 });

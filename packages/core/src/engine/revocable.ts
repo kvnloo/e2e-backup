@@ -31,14 +31,15 @@ export function revocableHandle<T>(value: T, close: (options: EngineDisposeOptio
       if (disposal === undefined) {
         held = undefined;
         // Published before calling `close` so a reentrant dispose or synchronous throw still shares this one disposal.
-        let resolve!: () => void;
+        let resolve!: (value: void | PromiseLike<void>) => void;
         let reject!: (cause: unknown) => void;
         disposal = new Promise<void>((res, rej) => {
           resolve = res;
           reject = rej;
         });
         try {
-          Promise.resolve(close(options)).then(resolve, reject);
+          // Resolve directly so returning `handle.dispose(options)` triggers Promise self-resolution rejection instead of deadlocking.
+          resolve(close(options));
         } catch (cause) {
           reject(cause);
         }
