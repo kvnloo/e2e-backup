@@ -1,5 +1,155 @@
 # @e2e-dev/electron
 
+## 0.2.0
+
+### Minor Changes
+
+- **Breaking:** Pin `screen` and `app` to the first screen (first tab or window) instead of following the active tab or window, and introduce the `context` fixture for multi-screen and multi-user tests. ([#2689](https://github.com/e2e-inc/e2e/pull/2689))
+  
+  A test that opens a popup or second window and reads it through `screen`, `app.screenshot()`, or `expect(screen).toHaveScreenshot()` still compiles, but now reads the first screen (same for `context.screen` from `launch()`). Locators on `screen` that find nothing while another screen is active hint toward `context.waitForScreen()` and `context.screens()`.
+  
+  #### Migration
+  
+  ```ts
+  // Before: screen followed the popup
+  test('pays in the popup', async ({ app, screen, browser }) => {
+    await app.open('/cart');
+    await browser.waitForPopup(() => screen.getByRole('button', 'Pay').tap());
+    await screen.getByRole('button', 'Confirm').tap();
+  });
+  
+  // After: each popup or window is its own screen
+  test('pays in the popup', async ({ app, screen, context }) => {
+    await app.open('/cart');
+    const popup = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+    await popup.getByRole('button', 'Confirm').tap();
+  });
+  ```
+  
+  - `context.waitForScreen()` does not activate the new screen; call `popup.activate()` before `agent.act()` or engine fixtures that target the active screen.
+  - Tests that open a window in `beforeEach` or read a separate desktop dialog window must grab it with `context.screens({ title })`.
+  - `context` is now a built-in fixture name; rename any `test.extend()` or engine fixture named `context`.
+  
+  #### Multi-screen, keyboard, and multi-user APIs
+  
+  - **`context` and screens**: `context.screens({ title, url })`, `context.waitForScreen(() => trigger)`, `context.waitForScreen({ title, url })`, and `context.newScreen()` (web/bidi). Each screen exposes `title()`, `isClosed()`, `isActive()`, `activate()`, `close()`, plus `url()`, `goto()`, `locator()`, `evaluate()` on web/bidi, and `url()`, `locator()`, `evaluate()`, `reload()` on Electron.
+  - **`screen.keyboard`**: `type()` and `press()` target focus on that screen (bringing the window forward on desktop); `screen.keyboard.dismiss()` hides the on-screen keyboard on mobile.
+  - **`context.create({ name, session })`**: creates a second isolated user on web, bidi, Electron, and mobile (with its own `app`, `screen`, `agent`, report steps, video, and recordings). Pair with the new `sessions` test option to run session setup tests first; test filter candidates now expose `setupFiles`.
+  - **Web and BiDi**: `browser.waitForResponse()`, `waitForRequest()`, and `waitForDownload()` listen across all tabs; BiDi opens a tab on navigation when none is open and fails stale background-tab node ids with retryable `NODE_STALE`.
+  
+  #### Deprecations (removed no earlier than June 7, 2027)
+  
+  Deprecated in favor of `context` screens: `browser.tabs()`, `browser.waitForPopup()`, `browser.newTab()`, `BrowserTab`, `electron.windows()`, `electron.activeWindow()`, `electron.waitForWindow()`, `electron.window()`, `ElectronWindow`, `desktop.windows()`, `desktop.waitForWindow()`, `desktop.window()`, `DesktopWindow`, and `WindowMatcher`.
+  
+  #### For engine authors
+  
+  Declare `screens: { list, focus, close, open? }` and read `EngineCall.screenId` (`FIRST_SCREEN` or an id from `list`); `extend()` adds members to `context` and each `screen`, and `context.create()` opens another handle on the same worker. `@e2e-dev/web`, `@e2e-dev/bidi`, `@e2e-dev/electron`, and `@e2e-dev/desktop` now require `@e2e-dev/core` and `e2e` 0.27.0+.
+
+- **Breaking:** Move engine members flat onto `context`, move `locator()`/`frameLocator()` onto `screen`, move `basicAuth` to `app.basicAuth`, and ship engine contract 2. ([#2830](https://github.com/e2e-inc/e2e/pull/2830))
+  
+  Engine methods now live directly on `context` (`context.cookies()`, `context.setLocale()`, `context.waitForDownload()`), with `context.platform` narrowing types across multi-engine configs and `context.metadata` exposing runtime details. `browser`, `device`, `electron`, and `desktop` remain as deprecated aliases.
+  
+  #### Migration for tests and configs
+  
+  ```ts
+  // Before
+  test('exports a report', async ({ app, screen, browser }) => {
+    await app.open('/reports');
+    await browser.locator('#export').tap();
+    await browser.waitForDownload(() => screen.getByRole('button', 'Confirm').tap());
+  });
+  
+  // After
+  test('exports a report', async ({ app, screen, context }) => {
+    await app.open('/reports');
+    await screen.locator('#export').tap();
+    await context.waitForDownload(() => screen.getByRole('button', 'Confirm').tap());
+  });
+  ```
+  
+  ```ts
+  // Before: @e2e-dev/core launch()
+  await launch(web(), { onNotice: (message) => console.log(message) });
+  
+  // After
+  await launch(web(), {
+    onEvent: (event) => {
+      if (event.type === 'notice') console.log(event.message);
+    },
+  });
+  ```
+  
+  - **`app.basicAuth`**: move `web({ basicAuth })` to `app: { url, basicAuth: { username, password } }` (type `EngineBasicAuth` replaces `WebBasicAuth`; plain passwords must be 6+ chars and are auto-redacted).
+  - **Test-scoped fixtures**: `app`, `screen`, and `context` are test-scoped on every engine (move mobile `beforeAll`/`afterAll`/worker setup to `beforeEach` or test fixtures keyed on `context.metadata.deviceId`).
+  - **Downloads and sessions**: `waitForDownload()` returns an absolute `path` (unredacted test copy, cleaned on context close); recordings miss once and must be re-recorded under `--strict-cache`.
+  - **Report steps and errors**: step names move to `context.*` (`context.goto`, `context.setLocale`, etc.); `UNSUPPORTED_ARTIFACT` is removed in favor of `UNSUPPORTED_CAPABILITY`.
+  - **Additional capabilities**: `context.create()` now works on mobile pools, `desktop({ attach: true })` works in test runs, `e2e run --device` sets `E2E_DEVICE`, `mobile()` exposes the agent `navigate` tool, `launch()` hosts and MCP sessions can share an engine instance, and `MobileMetadata`/`DesktopMetadata` drop redundant `platform` and type args.
+  
+  #### Migration for engine authors (engine contract 2)
+  
+  Clean break from contract 1; see [Writing an engine](https://e2e.com/docs/writing-an-engine) and [Engine reference](https://e2e.com/docs/reference/engine):
+  
+  - **Lifecycle**: `defineEngine` holds only `name`, `version`, `platform`, `validate(app, { fileApp })`, `doctor`, `prepare` (returning JSON `workers`), and optional `start` -> `EngineWorker` -> `worker.open()` -> `EngineSessionHandle`, each disposed with `dispose({ signal, timeoutMs?, reuseSignal? })`. Removes `spiVersion`, `capabilities`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `finish`, and the out-of-process engine protocol (`connectEngine`, `serveEngine`, transports, `engine-manifest-v1`).
+  - **Handle operations and extensions**: operations live on `EngineSessionHandle` with `EngineCall` last (`keyboard.*`, `screens.*`, `storage.*`, `artifacts.*`); `extend(step, screen)` replaces `fixtures`/`members`; `navigate({ url })` passes raw URLs (use `resolveNavigationUrl` with `EngineApp.base`); binary payloads (`screenshot`, `VideoSegment`, `storage`, `download`) use `Blob`; progress/unawaited errors use `onEvent`.
+
+### Patch Changes
+
+- Roles and ARIA boolean states are read without case sensitivity, as browsers read them. A template that writes `role="Button"` or `aria-checked="TRUE"` now reports the role and the checked, expanded, pressed, selected, and disabled states, where the tree used to drop them while `getByRole` already matched. A recording made from such a page can miss on replay: record again a test that then fails as `REPLAY_STALE` under `cache.strict`. ([#2878](https://github.com/e2e-inc/e2e/pull/2878))
+
+- Improve observation speed on large pages with non-ASCII text. ([#2978](https://github.com/e2e-inc/e2e/pull/2978))
+
+- Fix `getByLabel()` on `bidi()` and `electron()` targets matching elements without a label, such as buttons named by their own text. ([#2960](https://github.com/e2e-inc/e2e/pull/2960))
+  
+  `getByLabel()` now matches only elements labeled by `aria-label`, `aria-labelledby`, or a `<label>`, as on `web()` for exact string queries.
+
+- Fix timed-out steps on `bidi()` and `electron()` targets occasionally dispatching one more input after the deadline. ([#2683](https://github.com/e2e-inc/e2e/pull/2683))
+
+- Share screenshot masking from `@e2e-dev/dom` in `@e2e-dev/electron` and fix visible text carets inside shadow roots that reset inherited styles. ([#2692](https://github.com/e2e-inc/e2e/pull/2692))
+
+- Improve `fill`, `check`, `selectOption`, and `setInputFiles` on `@e2e-dev/electron` (label targets, `contenteditable`, `ElementInternals` switches, focus-reordered selects, and `webkitdirectory` directory uploads). ([#2514](https://github.com/e2e-inc/e2e/pull/2514))
+  
+  In-memory uploads now have no disk path (`webUtils.getPathForFile()` returns `""`); pass a file path when the app needs a disk-backed file.
+
+- Fix `electron.keyboard.down()` and `electron.mouse.down()` losing held state across window switches, and reject additional engine-owned Electron launch flags and invalid env var names. ([#2472](https://github.com/e2e-inc/e2e/pull/2472))
+
+- Add macOS native menu bar access (`context.menu`) and native key events (`context.keyboard.press(key, { native: true })`) to `@e2e-dev/electron`. ([#2732](https://github.com/e2e-inc/e2e/pull/2732))
+  
+  ```ts
+  const items = await context.menu.items();
+  await context.menu.click(['File', 'Save']);
+  await context.keyboard.press('Meta+s', { native: true });
+  ```
+  
+  Requires macOS Accessibility permission.
+
+- Fix `app.clearState()` on a closed Electron context recreating its deleted user-data directory instead of failing with `INVALID_STATE`. ([#2884](https://github.com/e2e-inc/e2e/pull/2884))
+
+- Align `@e2e-dev/electron` roles, names, and locator behavior with `web()` and `bidi()` (re-record any cached Electron agent steps that fail with `REPLAY_STALE`). ([#2719](https://github.com/e2e-inc/e2e/pull/2719))
+  
+  - Align heading/listitem/row/treeitem `level` with Playwright across all browser engines and exclude slotted controls under hidden/`aria-hidden` shadow elements.
+  - Fix `bidi()` role queries matching `aria-hidden` nodes and missing label-drawn checkboxes/radios.
+  - `@e2e-dev/electron` and `@e2e-dev/bidi` now require `@e2e-dev/core` 0.27.0+ (`resolveExpression` accepts `offTree`).
+
+- Fix `timeout: 0` gestures in `launch()` sessions allowing the next gesture to start before keys or mouse buttons are released. ([#2823](https://github.com/e2e-inc/e2e/pull/2823))
+
+- Fix `electron.mouse.wheel()` resolving before hidden Linux windows (`show: false`) apply the scroll. ([#2827](https://github.com/e2e-inc/e2e/pull/2827))
+
+- Align engine packages with the required `Engine.platform` contract release (each engine already declares `platform`). ([#2589](https://github.com/e2e-inc/e2e/pull/2589))
+
+- Stop reading PNG screenshot headers in engines, letting `@e2e-dev/core` resolve screenshot dimensions and scale from the returned PNG bytes. ([#2955](https://github.com/e2e-inc/e2e/pull/2955))
+
+- Add `{ fullPage, clip }` options to `app.screenshot()` and `expect(screen).toHaveScreenshot()`. ([#2405](https://github.com/e2e-inc/e2e/pull/2405))
+  
+  ```ts
+  await app.screenshot('checkout', { fullPage: true });
+  await expect(screen).toHaveScreenshot('header.png', { clip: { x: 0, y: 0, width: 800, height: 120 } });
+  ```
+  
+  `clip` works on all PNG screenshot engines; `fullPage` works on `@e2e-dev/web` and `@e2e-dev/electron` (throws `UNSUPPORTED_CAPABILITY` elsewhere). For engine authors: `artifacts.screenshot` receives `{ fullPage, clip }`, `observe` receives `fullPage`, and `ObservationPixels.scroll` reports viewport offset.
+
+- Updated dependencies:
+  - @e2e-dev/dom@0.0.1
+
 ## 0.1.1
 
 ### Patch Changes

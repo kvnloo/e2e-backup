@@ -1,5 +1,15 @@
 # @e2e-dev/decision
 
+## 0.3.5
+
+### Patch Changes
+
+- Speed up screenshot comparison (2.3-4.8x) and shrink native bindings (14-28 MB to 0.8-1.6 MB) by switching to `@swc/anyfiles-image`. ([#2653](https://github.com/e2e-inc/e2e/pull/2653))
+
+- Speed up screenshot resize (~30%) and stop full-page screenshot encoding from blocking the worker event loop (~3 ms vs ~240 ms). ([#2653](https://github.com/e2e-inc/e2e/pull/2653))
+
+- Fix `decisionFilter` skipping tests when a change touches a setup file listed in `sessions` rather than `session`. ([#2689](https://github.com/e2e-inc/e2e/pull/2689))
+
 ## 0.3.4
 
 ### Patch Changes
