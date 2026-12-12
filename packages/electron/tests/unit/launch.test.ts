@@ -1,7 +1,41 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { keyChord } from '../../src/actions.ts';
-import { launchEnv } from '../../src/app-process.ts';
+import { Budget } from '../../src/budget.ts';
+import { DialogRouter } from '../../src/dialogs.ts';
+import { resolveOptions } from '../../src/options.ts';
+import { Windows } from '../../src/windows.ts';
+import { AppProcess, launchEnv } from '../../src/app-process.ts';
 import { processArguments } from '../../src/launcher.ts';
+
+it('keeps waiting for a confirmed quit past two seconds, until exit, veto or caller timeout', async () => {
+  vi.useFakeTimers();
+  try {
+    const app = new AppProcess(resolveOptions({}), new Windows(), new DialogRouter());
+    let resolveExited!: (value: object) => void;
+    const exited = new Promise<object>((resolve) => { resolveExited = resolve; });
+    let quitting = true;
+    Object.assign(app, { app: { main: { evaluate: async () => quitting }, process: { exited: exited } } });
+    const wait = (timeoutMs: number) => {
+      const budget = new Budget({ timeoutMs, signal: new AbortController().signal, origin: 'test' }, 'app.open');
+      return budget.run(() => app.waitForPendingExit(budget));
+    };
+    const timedOut = expect(wait(3_000)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    await vi.advanceTimersByTimeAsync(3_000);
+    await timedOut;
+    const vetoed = wait(5_000);
+    await vi.advanceTimersByTimeAsync(200);
+    quitting = false;
+    await vi.advanceTimersByTimeAsync(100);
+    await vetoed;
+    quitting = true;
+    const ending = wait(5_000);
+    await vi.advanceTimersByTimeAsync(2_500);
+    resolveExited({});
+    await ending;
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe('launchEnv', () => {
   it('gives the app what a process needs to start and draw, never the rest of the run\'s environment', () => {

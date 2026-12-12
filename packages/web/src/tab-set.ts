@@ -12,7 +12,7 @@ import { invalidState } from './support.ts';
 import { NO_PAGE_OPEN } from './tab-target.ts';
 
 /** The attempt, the app, or an explicit replacement for a closed first tab. */
-export type TabOrigin = 'attempt' | 'app' | 'first';
+export type TabOrigin = 'attempt' | 'app' | 'first' | 'blank';
 
 /** The failure of a call that names a tab that closed, or an id that names none: the two read the same once a tab is forgotten. */
 export function closedScreen(screen: string): TestError {

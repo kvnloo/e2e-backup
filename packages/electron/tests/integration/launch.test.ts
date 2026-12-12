@@ -305,6 +305,19 @@ describe('quit', () => {
     expect(await gone(stubborn.directory)).toBe(true);
   });
 
+  it('recognizes a quit veto registered after launch', async () => {
+    const { app, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
+    await launch();
+    await app.evaluate(({ app: main }) => {
+      main.once('before-quit', (event) => event.preventDefault());
+      main.quit();
+    }, undefined);
+    const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 2_000, origin: 'test' }, 'app.open');
+    await budget.run(() => app.waitForPendingExit(budget));
+    expect(app.running).toBe(true);
+    expect(await app.evaluate(() => (globalThis as { e2eQuitting?: boolean }).e2eQuitting, undefined)).toBe(false);
+  });
+
   it('notices an app that quits on its own, and says how', async () => {
     const { app, windows, launch } = appWith(`app.whenReady().then(() => { ${LOADED}; });`);
     await launch();

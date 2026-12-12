@@ -167,7 +167,7 @@ export class ElectronSurface {
       const uncollected = this.recorder;
       this.recorder = undefined;
       await uncollected?.abandon().catch(() => undefined);
-      await this.app.serialized(() => this.app.quit({ timeoutMs: DISCARD_CLOSE_MS }, DISCARD_CLOSE_MS));
+      await this.app.lifecycle.run(() => this.app.quit({ timeoutMs: DISCARD_CLOSE_MS }, DISCARD_CLOSE_MS));
     } finally {
       // Retried: Chromium's helper processes can still be closing their files in it.
       rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -195,7 +195,7 @@ export class ElectronSurface {
     const { restart, extra } = checkLaunchOptions(options, this.root);
     this.failOnDialog();
     const budget = new Budget(operation, 'app.open');
-    return await this.app.serialized(async () => {
+    return await this.app.lifecycle.run(async () => {
       budget.check();
       if (!restart) await budget.run(() => this.app.waitForPendingExit(budget));
       if (this.app.running && !restart) {
@@ -205,22 +205,23 @@ export class ElectronSurface {
       if (extra !== undefined) this.launchExtra = extra;
       if (restart) await this.app.quit(operation, RESTART_CLOSE_MS);
       await this.launch(operation, budget);
-    });
+    }, operation.signal);
   }
 
   /** `app.close()`: quits the app and keeps the handle, its app data and launch options with it, for the next `app.open()`. */
   async closeApp(operation: EngineCall): Promise<void> {
     const budget = new Budget(operation, 'app.close');
-    return await this.app.serialized(async () => {
+    return await this.app.lifecycle.run(async () => {
       budget.check();
       await this.app.quit(operation, RESTART_CLOSE_MS);
-    });
+    }, operation.signal);
   }
 
   /** `storage.clear()`: quits the app and empties its data, leaving it closed for the next `app.open()`. */
   async reset(operation: EngineCall): Promise<void> {
     const budget = new Budget(operation, 'context.storage.clear');
-    return await this.app.serialized(async () => {
+    budget.check();
+    return await this.app.lifecycle.run(async () => {
       budget.check();
       await this.app.quit(operation, DISCARD_CLOSE_MS);
       // A quit that took the rest of the time leaves the app's data as it was.
@@ -230,7 +231,7 @@ export class ElectronSurface {
       rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       // As private as mkdtemp made it: the app's data is no other local user's to list.
       mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 });
-    });
+    }, operation.signal);
   }
 
   /** `app.userDataDir`: the handle's own directory, there before the app is launched so a test can put data in it. */

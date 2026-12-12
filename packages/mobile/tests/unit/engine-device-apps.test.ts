@@ -69,6 +69,47 @@ describe('context apps and settings', () => {
     expect(h.fake.methods().filter((method) => method === 'apps.close')).toHaveLength(2);
   });
 
+  it('keeps the pinned process when device.closeApp ends another app and the session', async () => {
+    const h = harness();
+    const handle = await openHandle(h);
+    const device = deviceFor(h);
+    h.fake.respond('apps.open', () => ({ appName: 'Other', appBundleId: 'com.example.other' }));
+    await device.openApp('Other');
+    await device.closeApp();
+    await expect(handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await handle.closeApp!(operation());
+    expect(h.fake.calls.filter(({ method }) => method === 'apps.close').map(({ args }) => args)).toEqual([
+      { platform: 'ios', app: 'com.example.other' },
+      { platform: 'ios', app: 'Settings' },
+    ]);
+  });
+
+  it.each(['close', 'uninstall'])('waits for a pending launch before %s', async (action) => {
+    const h = harness();
+    await h.start();
+    await h.open();
+    const launch = deferred<object>();
+    h.fake.respond('apps.open', () => launch.promise);
+    h.fake.respond('apps.uninstall', () => ({ wasInstalled: true }));
+    const controller = new AbortController();
+    const opening = h.handle.openApp!(undefined, operation(controller.signal));
+    await vi.waitFor(() => expect(h.fake.methods()).toContain('apps.open'));
+    if (action === 'close') {
+      controller.abort({ name: 'EngineError', code: 'OPERATION_TIMEOUT' });
+      await expect(opening).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    }
+    const ending = action === 'close' ? h.handle.closeApp!(operation()) : deviceFor(h).uninstallApp();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(h.fake.methods()).not.toContain(`apps.${action}`);
+    launch.resolve({ appName: 'Settings', appBundleId: 'com.apple.Preferences' });
+    if (action === 'uninstall') await opening;
+    await ending;
+    expect(h.fake.lastArgs(`apps.${action}`)).toMatchObject({ app: 'Settings' });
+    await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await h.handle.closeApp!(operation());
+    expect(h.fake.methods().filter((method) => method === 'apps.close')).toHaveLength(action === 'close' ? 1 : 0);
+  });
+
   it('launches a reinstalled app with new launch arguments', async () => {
     const h = harness();
     const handle = await openHandle(h);
@@ -322,6 +363,7 @@ describe('context apps and settings', () => {
     h.fake.respond('apps.open', () => { throw new Error(`ECONNREFUSED ${link}`); });
     const error = await navigatorFor(h)(link).catch((cause: unknown) => cause);
     expect(error).toMatchObject({ code: 'ENGINE_FAILURE' });
+    expect(String(error)).toContain('ECONNREFUSED');
     expect(String(error)).not.toMatch(/secret|HASH|app\.url|app\.command/i);
     expect(error).not.toHaveProperty('cause');
   });

@@ -91,6 +91,25 @@ describe('browser step records', () => {
     return launch(bidi({ executablePath: process.execPath }), { app: { url: 'http://localhost/' } });
   }
 
+  it('retries the configured URL after the first navigation fails and respects an explicit blank page', async () => {
+    const fake = fakeBrowser();
+    await using context = await launchBrowserFixture(fake);
+    fake.answers.set('browsingContext.navigate', () => ({ error: 'unknown error' }));
+    await expect(context.app.open()).rejects.toThrow();
+    let location = 'about:blank';
+    fake.answers.set('browsingContext.navigate', ({ url }) => {
+      location = String(url);
+      return { result: { url, navigation: 'nav' } };
+    });
+    fake.answers.set('browsingContext.getTree', () => ({ result: { contexts: [{ url: location }] } }));
+    await context.app.open();
+    expect(await context.screen.url()).toBe('http://localhost/');
+    await context.app.close();
+    await context.screen.navigate('about:blank');
+    await context.app.open();
+    expect(await context.screen.url()).toBe('about:blank');
+  });
+
   it('records the positive and negated names for URL, title, and class assertions', async () => {
     using runs = vi.spyOn(StepRecorder.prototype, 'run');
     await using context = await launchBrowserFixture();

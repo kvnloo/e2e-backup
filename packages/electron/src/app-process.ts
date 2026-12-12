@@ -8,7 +8,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Protocol } from 'devtools-protocol';
-import { Deadline, EngineError, pollCondition, raceAbort, TestError, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
+import { Deadline, EngineError, OperationQueue, pollCondition, raceAbort, TestError, type EngineCall, type EngineEvent } from '@e2e-dev/core/engine';
 import { holdNewWindows, startWithReaderScripts } from './devtools.ts';
 import { answerWithin, Budget } from './budget.ts';
 import type { Connection, Session } from './cdp/connection.ts';
@@ -134,7 +134,7 @@ export class AppProcess {
   /** The exit of an app a failed launch killed, which the next quit waits for. */
   private exiting: Promise<unknown> | undefined;
   private directory: string | undefined;
-  private queue: Promise<void> = Promise.resolve();
+  readonly lifecycle = new OperationQueue();
 
   constructor(
     private readonly options: ResolvedElectronOptions,
@@ -153,9 +153,13 @@ export class AppProcess {
     if (app === undefined) return;
     const main = await app.main;
     if (main === undefined) return;
-    // The inspector can disconnect before it answers while the process shuts down.
-    const quitting = await answerWithin(main.evaluate(() => (globalThis as { e2eQuitting?: boolean }).e2eQuitting === true, undefined), ANSWER_MS);
-    if (quitting !== false) await answerWithin(app.process.exited, Math.min(EXIT_WAIT_MS, budget.deadline.remaining()));
+    // A veto can arrive after before-quit. A disconnected inspector can no longer confirm it, so wait for exit.
+    while (this.app === app) {
+      budget.check();
+      const quitting = await answerWithin(main.evaluate(() => (globalThis as { e2eQuitting?: boolean }).e2eQuitting === true, undefined), Math.min(ANSWER_MS, budget.deadline.remaining()));
+      if (quitting === false) break;
+      if (await answerWithin(app.process.exited, Math.min(100, budget.deadline.remaining())) !== undefined) break;
+    }
     budget.check();
   }
 
@@ -168,17 +172,6 @@ export class AppProcess {
   notRunning(): Error {
     const { exit } = this;
     return invalidState(exit === undefined ? 'the app is not running: open it with app.open()' : `the app quit on its own${exit === '' ? '' : ` ${exit}`}: open it again with app.open()`);
-  }
-
-  /**
-   * Runs a launch or a quit after the ones before it: `app.open()` and
-   * `app.open({ restart: true })` that overlap would each start a main process, and only
-   * one is tracked.
-   */
-  serialized<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(work, work);
-    this.queue = run.then(() => undefined, () => undefined);
-    return run;
   }
 
   /** Quits the running app, if any: a graceful quit within `graceMs` and the budget, then its process tree killed. */
@@ -279,6 +272,7 @@ export class AppProcess {
       await answerWithin(app.process.browser.root.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }), Math.min(left(), DOWNLOADS_SETUP_MS));
     } else {
       await placeDownloads(main, downloads, Math.min(left(), DOWNLOADS_SETUP_MS));
+      await watchQuit(main, Math.min(left(), ANSWER_MS));
       await keepWindowsDrawing(main, Math.min(left(), ANSWER_MS));
     }
     const versions = await answerWithin(readVersions(app, main), left());
@@ -743,6 +737,31 @@ async function placeDownloads(main: MainProcess, directory: string, withinMs: nu
   );
 }
 
+/** Track a quit until exit, or until the app or one of its windows vetoes it. */
+async function watchQuit(main: MainProcess, withinMs: number): Promise<void> {
+  await answerWithin(main.evaluate(({ app, BrowserWindow }) => {
+    const state = globalThis as { e2eQuitting?: boolean };
+    const veto = (event: { readonly defaultPrevented: boolean }): void => {
+      // Later listeners can prevent the same event.
+      queueMicrotask(() => { if (event.defaultPrevented) state.e2eQuitting = false; });
+    };
+    app.on('before-quit', (event) => {
+      state.e2eQuitting = true;
+      veto(event);
+    });
+    app.on('will-quit', veto);
+    const watch = (window: Electron.BrowserWindow): void => {
+      window.on('close', veto);
+      window.webContents.on('will-prevent-unload', (event) => {
+        // For beforeunload, preventing the event lets the window close.
+        queueMicrotask(() => { if (!event.defaultPrevented) state.e2eQuitting = false; });
+      });
+    };
+    for (const window of BrowserWindow.getAllWindows()) watch(window);
+    app.on('browser-window-created', (_event, window) => watch(window));
+  }, undefined), withinMs);
+}
+
 /**
  * Keeps the app's windows drawing while the app hides them, as the engine's
  * launch switches keep covered ones. `hide()` stops a window's compositor on
@@ -755,9 +774,6 @@ async function placeDownloads(main: MainProcess, directory: string, withinMs: nu
 async function keepWindowsDrawing(main: MainProcess, withinMs: number): Promise<void> {
   await answerWithin(
     main.evaluate(({ app: electronApp, webContents }) => {
-      electronApp.on('before-quit', (event) => {
-        (globalThis as { e2eQuitting?: boolean }).e2eQuitting = !event.defaultPrevented;
-      });
       for (const contents of webContents.getAllWebContents()) contents.setBackgroundThrottling(false);
       electronApp.on('browser-window-created', (_event, window) => window.webContents.setBackgroundThrottling(false));
     }, undefined),

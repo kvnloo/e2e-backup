@@ -56,6 +56,8 @@ interface SessionOptions {
  */
 export interface AttemptTab {
   page: Page;
+  /** A navigation created this tab but has not yet succeeded. */
+  needsNavigation?: boolean;
   /** The tab it was opened from; undefined for the attempt's own page, a tab a test opened, and one whose opener closed before it loaded. */
   readonly opener: AttemptTab | undefined;
   /** The page's CDP target on a persistent browser, which a reconnect finds it by. */
@@ -93,7 +95,7 @@ export class AttemptSession {
   /** The emulation each page got as it appeared, so the attempt's own page is ready before it shows. */
   private readonly emulated = new WeakMap<Page, Promise<void>>();
   /** The active page being opened for the current binding, shared by concurrent callers. */
-  private pendingPage: { readonly binding: SessionBinding; readonly work: Promise<Page> } | undefined;
+  private pendingPage: { readonly binding: SessionBinding; readonly signal: AbortSignal | undefined; readonly work: Promise<Page> } | undefined;
   /** The attempt's tabs, their ids, and the first one; the binding's page is the one shown. */
   private readonly tabs = new TabSet();
   /** The setup of each background tab a call named, and the viewport request it was made for. */
@@ -271,13 +273,13 @@ export class AttemptSession {
   }
 
   /** Opens the active page once; concurrent callers share it. */
-  async ensurePage(first = false): Promise<Page> {
+  async ensurePage(first = false, signal?: AbortSignal): Promise<Page> {
     const binding = this.current();
     if (binding.page !== null && !binding.page.isClosed() && (!first || this.tabs.firstOpen)) return binding.page;
-    if (this.pendingPage?.binding === binding) return await this.pendingPage.work;
+    if (this.pendingPage?.binding === binding && !this.pendingPage.signal?.aborted) return await this.pendingPage.work;
     // Showing a replacement must also switch the active recording off the surviving tab.
-    const work = first && this.tabs.anyOpen ? this.newTab('first').then((tab) => tab.page) : this.openPage(binding);
-    const pending = { binding, work };
+    const work = first && this.tabs.anyOpen ? this.newTab('first', signal).then((tab) => tab.page) : this.openPage(binding, signal);
+    const pending = { binding, signal, work };
     this.pendingPage = pending;
     try {
       return await pending.work;
@@ -287,21 +289,26 @@ export class AttemptSession {
   }
 
   /** Publishes one active page after configuration, generation checks and recording setup. */
-  private async openPage(binding: SessionBinding): Promise<Page> {
+  private async openPage(binding: SessionBinding, signal?: AbortSignal): Promise<Page> {
     this.invalidate();
     const token = this.token();
     const page = await this.nextPage(binding.context);
     try {
+      signal?.throwIfAborted();
       let identity = binding.identity;
       const size = this.requestedViewport ?? (identity === undefined ? null : this.options.viewport);
       if (size !== null) await page.setViewportSize(size);
       await (this.emulated.get(page) ?? this.applyMedia(page));
       if (identity !== undefined) identity = { ...identity, target: await targetIdentity(page) };
       this.check(token);
+      signal?.throwIfAborted();
       await this.video.pageOpened(page);
       this.check(token);
+      signal?.throwIfAborted();
       this.state = { kind: 'ready', binding: { ...binding, page, ...(identity === undefined ? {} : { identity }) } };
-      this.adopt(page, undefined, identity?.target, 'attempt').shownAt = ++this.shown;
+      const tab = this.adopt(page, undefined, identity?.target, 'attempt');
+      tab.needsNavigation = signal !== undefined;
+      tab.shownAt = ++this.shown;
       return page;
     } catch (cause) {
       await page.close().catch(() => undefined);
@@ -405,8 +412,8 @@ export class AttemptSession {
    * a missing first tab is replaced only when the call names it. A call
    * that names no tab uses the active one or opens it if none remain.
    */
-  async readyTarget(screen: string | undefined, options: OpenPage = {}): Promise<TabTarget> {
-    if (options.openPage === true && (screen === undefined || screen === FIRST_SCREEN)) await this.ensurePage(screen === FIRST_SCREEN);
+  async readyTarget(screen: string | undefined, options: OpenPage = {}, signal?: AbortSignal): Promise<TabTarget> {
+    if (options.openPage === true && (screen === undefined || screen === FIRST_SCREEN)) await this.ensurePage(screen === FIRST_SCREEN, signal);
     const { target, ready } = this.resolved(screen);
     await ready;
     return target;
@@ -438,9 +445,10 @@ export class AttemptSession {
   }
 
   /** Opens a new tab in the attempt's context, as a test asks, and shows it. */
-  async newTab(origin: 'attempt' | 'first' = 'attempt'): Promise<AttemptTab> {
-    const page = await this.createPage(this.current().context);
-    const tab = this.adopt(page, undefined, undefined, origin);
+  async newTab(origin: 'attempt' | 'first' = 'attempt', signal?: AbortSignal): Promise<AttemptTab> {
+    const tab = await this.createTab(origin, signal);
+    tab.needsNavigation = origin === 'first';
+    const { page } = tab;
     try {
       await this.inTurn(() => this.show(tab), true);
     } catch (cause) {
@@ -452,13 +460,29 @@ export class AttemptSession {
     return tab;
   }
 
+  /** A page returned after close or timeout never joins the session's tabs. */
+  private async createTab(origin: TabOrigin, signal?: AbortSignal): Promise<AttemptTab> {
+    const token = this.token();
+    const page = await this.createPage(this.current().context);
+    try {
+      this.check(token);
+      signal?.throwIfAborted();
+      return this.adopt(page, undefined, undefined, origin);
+    } catch (cause) {
+      await page.close().catch(() => undefined);
+      throw cause;
+    }
+  }
+
   /** A background tab needs a page in front. Never create an extra blank page to serve as the first screen. */
-  async openTab(): Promise<AttemptTab> {
+  async openTab(signal: AbortSignal): Promise<AttemptTab> {
     const page = this.current().page;
     if (page === null || page.isClosed()) throw invalidState(NO_PAGE_OPEN);
-    const tab = this.adopt(await this.createPage(this.current().context), undefined, undefined, 'attempt');
+    const tab = await this.createTab('blank', signal);
     try {
       await this.readied(tab);
+      signal.throwIfAborted();
+      if (!this.isOpen(tab)) throw invalidState(NO_PAGE_OPEN);
     } catch (cause) {
       await tab.page.close().catch(() => undefined);
       await this.tabsSettled();
@@ -797,11 +821,11 @@ export class AttemptSession {
     const binding = this.current();
     this.invalidate();
     const token = this.token();
-    await this.video.pageClosing();
     this.tabs.dropAll();
+    this.state = { kind: 'ready', binding: { ...binding, page: null } };
+    await this.video.pageClosing();
     for (const page of binding.context.pages()) await page.close();
     this.check(token);
-    this.state = { kind: 'ready', binding: { ...binding, page: null } };
   }
 
   /** Replaces an ordinary context; persistent recovery never advertises this capability. */

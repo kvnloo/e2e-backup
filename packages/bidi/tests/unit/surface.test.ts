@@ -381,6 +381,36 @@ describe('BidiSurface budgets', () => {
     stalled.resolve({ result: {} });
   });
 
+  it('serializes a close behind a storage restore that is still removing the old user context', async () => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
+    const removed = deferred<Answer>();
+    fake.answers.set('browser.removeUserContext', () => removed.promise);
+    const data = new Blob([JSON.stringify({ format: 'e2e-bidi-storage', version: 1, data: { cookies: [], origins: [] } })]);
+    const restoring = surface.setStorage({ data }, operation());
+    await vi.waitFor(() => expect(fake.calls('browser.removeUserContext')).toHaveLength(1));
+    const closing = surface.closeApp(operation());
+    fake.answers.delete('browser.removeUserContext');
+    removed.resolve({ result: {} });
+    await Promise.all([restoring, closing]);
+    await surface.openApp(undefined, operation());
+    expect(surface.openTabs()).toHaveLength(1);
+  });
+
+  it.each(['close', 'timeout'])('retires a background screen created after %s', async (reason) => {
+    const fake = fakeBrowser();
+    const surface = await started(fake);
+    const created = deferred<Answer>();
+    fake.answers.set('browsingContext.create', () => created.promise);
+    const opening = expect(surface.openScreen(operation(reason === 'close' ? 5_000 : 30))).rejects.toThrow();
+    if (reason === 'close') await surface.closeApp(operation());
+    else await opening;
+    created.resolve({ result: { context: 'late' } });
+    await opening;
+    await vi.waitFor(() => expect(fake.calls('browsingContext.close').at(-1)?.params['context']).toBe('late'));
+    expect(surface.openTabs()).toHaveLength(reason === 'close' ? 0 : 1);
+  });
+
   it('closes the tab of a pending first navigation before reporting the app closed', async () => {
     const fake = fakeBrowser();
     const surface = await (await startedWorker(fake)).openSurface(listening());

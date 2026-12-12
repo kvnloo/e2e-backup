@@ -37,6 +37,24 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
 
   const open = (timeout?: number) => launch(web(), { app: { url }, cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
 
+  it('retries the app URL after a failed first navigation and respects an explicit blank page', async () => {
+    const context = await open();
+    try {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await expect(context.app.open()).rejects.toMatchObject({ code: 'APP_UNREACHABLE' });
+      await new Promise<void>((resolve) => server.listen(Number(new URL(url).port), '127.0.0.1', resolve));
+      await context.app.open();
+      expect(await context.screen.url()).toBe(`${url}/`);
+      await context.app.close();
+      await context.screen.navigate('about:blank');
+      await context.app.open();
+      expect(await context.screen.url()).toBe('about:blank');
+    } finally {
+      await context.close();
+    }
+  });
+
   it('fails screen.navigate() and the history steps at the launch timeout', async () => {
     const context = await open(TIMEOUT_MS);
     try {

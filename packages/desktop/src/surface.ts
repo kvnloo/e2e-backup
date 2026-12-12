@@ -380,12 +380,12 @@ export class DesktopSurface {
     // A launch is the whole app's: it waits for whichever window the app shows, not the one the call names.
     const { screenId: _named, ...appWide } = context;
     const operation = withDeadline(appWide);
-    await this.appProcess.serially(async () => {
+    await this.appProcess.lifecycle.run(async () => {
       // Check after earlier launches and quits in the queue have finished.
       const pid = this.appProcess.pid;
       if (!restart && pid !== undefined && await this.appProcess.running(pid)) return;
       await this.launchFresh(operation);
-    });
+    }, operation.signal);
   }
 
   /** `restart` once no other launch or quit of this surface is running. */

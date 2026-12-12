@@ -71,7 +71,8 @@ export function screensOf(surface: PlaywrightSurface): EngineScreens {
     }),
     open: (call) => surface.guard(call, 'screen', async (current) => {
       const session = surface.requireSession();
-      return describe(session, await session.openTab(), current);
+      const tab = await session.openTab(current.signal);
+      return { id: session.idOf(tab), title: '', location: 'about:blank', focused: false, first: false };
     }),
   };
 }

@@ -55,7 +55,7 @@ import { classifyActionError, classifyInputError, dispatchLocatorAction, dispatc
 import { isBrowserName, type BrowserName } from './browser-connection.ts';
 import { grantedPermissions, grantPermissions } from './permissions.ts';
 import { pressCharacter, pressCharacterOn, requireCharacterPress } from './press-character.ts';
-import { AttemptSession, type AttemptTab } from './attempt-session.ts';
+import { AttemptSession, type AttemptTab, type StorageState } from './attempt-session.ts';
 import { createBrowser } from './browser.ts';
 import type { WebExtension } from './fixtures.ts';
 import { screenHooks, urlResolver, type NavigationEvent } from './page-members.ts';
@@ -74,7 +74,7 @@ import { SHOWN_SELECTOR } from './shown-selector.ts';
 import { withHiddenCaret } from './screenshot-caret.ts';
 import { NAVIGATION_EVENT_GRACE_MS, watchDocuments } from './document-watch.ts';
 import { measureViewportIntersection } from './viewport-measure.ts';
-import { withOperationDeadline, type OperationBound } from './operation-budget.ts';
+import { withConnectionBudget, withOperationDeadline, type OperationBound } from './operation-budget.ts';
 import { CLOSED_SHADOW_ROOTS_KEY } from './closed-shadow.ts';
 import { installReaderScripts } from './document-scripts.ts';
 import { scrollToEdge } from './scroll-to.ts';
@@ -442,7 +442,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    * when it has none.
    */
   async targetOf(operation: EngineCall, options: OpenPage = {}): Promise<TabTarget> {
-    const target = await this.requireSession().readyTarget(operation.screenId, options);
+    const target = await this.requireSession().readyTarget(operation.screenId, options, operation.signal);
     target.checkpoint(operation.signal, 'tab setup')();
     return target;
   }
@@ -542,8 +542,8 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    * `load` unless `waitUntil` names another event (`browser.goto`).
    */
   navigate(options: EngineNavigateOptions, operation: EngineCall, waitUntil: NavigationEvent = 'load'): Promise<void> {
-    const run = () => this.navigateTab(options, operation, waitUntil);
-    return operation.screenId === undefined || operation.screenId === FIRST_SCREEN ? this.lifecycle.run(run) : run();
+    const run = (current: EngineCall) => this.navigateTab(options, current, waitUntil);
+    return operation.screenId === undefined || operation.screenId === FIRST_SCREEN ? this.mutate(operation, 'navigation', run) : run(operation);
   }
 
   /** Navigate inside the lifecycle queue when this call can open the first tab. */
@@ -595,7 +595,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   /** Opens a blank tab in the attempt's context and shows it (`browser.newTab`). */
   newTab(operation: EngineCall): Promise<AttemptTab> {
-    return this.guard(operation, 'tab', () => this.requireSession().newTab());
+    return this.guard(operation, 'tab', (current) => this.requireSession().newTab('attempt', current.signal));
   }
 
   /** Closes one of the attempt's tabs (`BrowserTab.close`); the tab shown next is shown before it resolves. */
@@ -633,9 +633,10 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    */
   async navigating(operation: EngineCall, work: (page: Page) => Promise<unknown>, options: OpenPage = {}): Promise<void> {
     const watch: NavigationWatch = {};
-    const run = ({ page }: TabTarget): Promise<unknown> => {
+    const run = async ({ page, tab }: TabTarget): Promise<void> => {
       watch.page = page;
-      return work(page);
+      await work(page);
+      if (options.openPage && !operation.signal.aborted) tab.needsNavigation = false;
     };
     this.navigations.add(watch);
     try {
@@ -707,37 +708,51 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
 
   private readonly lifecycle = new OperationQueue();
 
+  /** Bound the wait, including queue admission, independently of a mutation already dispatched. */
+  mutate(call: EngineCall, label: string, work: (current: EngineCall) => Promise<void>): Promise<void> {
+    return withConnectionBudget(call, label, (remaining) =>
+      this.lifecycle.run(() => work({ ...call, ...remaining() }), remaining().signal),
+    );
+  }
+
   /** Foreground the first tab or open the configured URL, replacing all tabs on restart. */
   openApp(options: AppOpenOptions | undefined, call: EngineCall): Promise<void> {
-    return this.lifecycle.run(async () => {
+    return this.mutate(call, 'app.open', async (current) => {
       rejectUnknownOptions('app.open', options, ['restart']);
       const session = this.requireSession();
       const first = session.openTabs().find((tab) => session.isFirst(tab) && session.isOpen(tab));
-      if (!options?.restart && first !== undefined) {
-        if (first !== session.shownTab()) await this.showTab(first, call);
+      if (!options?.restart && first !== undefined && !first.needsNavigation) {
+        if (first !== session.shownTab()) await this.showTab(first, current);
         return;
       }
       const url = this.worker.app.base?.href ?? urlResolver(this.worker.app)('');
-      const deadline = new Deadline(call.timeoutMs);
-      if (options?.restart) await this.closeTabs(call);
-      await this.navigateTab({ url }, { ...call, screenId: FIRST_SCREEN, timeoutMs: deadline.remaining() });
+      const deadline = new Deadline(current.timeoutMs);
+      if (options?.restart) await this.closeTabs(current);
+      // Chromium can still be committing its error document after goto rejects.
+      else if (first?.needsNavigation) await this.closeTab(first, current);
+      await this.navigateTab({ url }, { ...current, screenId: FIRST_SCREEN, timeoutMs: deadline.remaining() });
     });
   }
 
   /** Closes every tab and keeps the context, its storage, routes, and scripts with it: the next navigation opens a fresh first tab. */
   closeApp(operation: EngineCall): Promise<void> {
-    return this.lifecycle.run(() => this.closeTabs(operation));
+    return this.mutate(operation, 'close', (current) => this.closeTabs(current));
   }
 
   /** Close the tabs as part of a close or restart already in the queue. */
   private async closeTabs(operation: EngineCall): Promise<void> {
-    return this.guard(operation, 'close', () => this.requireSession().closeTabs());
+    return this.guard(operation, 'close', () => this.requireSession().closeTabs(), translatePwError, 'mutation');
   }
 
   /** Replaces the context with a clean one with no tab open, as `closeApp` leaves it; a persistent context cannot be replaced. */
   reset(operation: EngineCall): Promise<void> {
     if (isPersistent(this.worker.settings)) return Promise.reject(persistentContextLimit(this.worker.settings));
-    return this.lifecycle.run(() => this.guard(operation, 'state reset', (currentOperation) => this.requireSession().replace(undefined, currentOperation)));
+    return this.mutate(operation, 'state reset', (current) => this.replaceStorage(undefined, current));
+  }
+
+  /** Replace the context within the lifecycle turn that read and validated the storage. */
+  replaceStorage(state: StorageState | undefined, operation: EngineCall): Promise<void> {
+    return this.guard(operation, 'state replacement', (current) => this.requireSession().replace(state, current), translatePwError, 'mutation');
   }
 
   /**
