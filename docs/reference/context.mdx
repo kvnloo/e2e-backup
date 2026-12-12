@@ -439,9 +439,9 @@ await agent.act('Pay with the saved card');
 
 A member marked - is a type error when `test` comes from the engine's
 package or from [`createTest`](/reference/test#createtest), with one
-exception: `context.create({ session })` compiles on Electron and mobile.
-Electron can't save a session, and mobile providers that support sessions
-can't open a second context on the lease.
+exception: `context.create({ session })` compiles on Electron, but Electron
+can't save a session. On mobile, a second context needs another free device
+in the local pool.
 `context.create()` on a web target without a fresh browser context, and
 `close()` on the test's own context, compile and fail at run time.
 
