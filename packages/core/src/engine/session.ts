@@ -790,9 +790,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       }
       return stamped;
     },
-    async locate(expression, operation) {
-      return (await session.locateNodes(expression, operation)).map((node) => node.ref);
-    },
     async read(ref, operation) {
       if (requireHandle().locate === undefined) unsupported('locators (screen)');
       const node = memory(operation).located.get(ref.id);

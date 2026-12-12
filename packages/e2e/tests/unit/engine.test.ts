@@ -213,7 +213,7 @@ describe('createHandleSession', () => {
     await session.perform({ id: 'n1', revision: 'b1' }, { kind: 'press', key: 'Enter' }, OP);
     expect(calls).toEqual(['tap:n1', 'press:n1']);
     expect(session.actions).toEqual(new Set(LOCATOR_ACTION_KINDS));
-    await expect(session.locate({ kind: 'query' } as never, OP)).rejects.toThrow(/locators/);
+    await expect(session.locateNodes({ kind: 'query' } as never, OP)).rejects.toThrow(/locators/);
     expect(session.artifacts.screenshot).toBeUndefined();
     await expect(session.app.open('https://example.test/', OP)).rejects.toThrow(/navigation/);
   });
@@ -457,9 +457,9 @@ describe('createHandleSession', () => {
           actions: { kinds: ['tap'] },
           perform: async (ref) => void performed.push(ref.revision),
         }));
-    const [first] = await session.locate(ROWS, OP);
-    await session.locate(ROWS, OP);
-    await expect(session.perform(first!, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
+    const [first] = await session.locateNodes(ROWS, OP);
+    await session.locateNodes(ROWS, OP);
+    await expect(session.perform(first!.ref, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
     // The same id from an observation is the engine's to check, not the adapter's.
     const observed = await session.observe(OP);
     await session.perform({ id: 'n1', revision: observed.revision }, { kind: 'tap' }, OP);
@@ -470,13 +470,13 @@ describe('createHandleSession', () => {
     const many = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => node(`${prefix}${i}`, `Row ${i}`));
     let nodes = many('a', 2100);
     const session = await sessionOver(observingHandle({ locate: async () => nodes }));
-    const refs = await session.locate(ROWS, OP);
+    const refs = (await session.locateNodes(ROWS, OP)).map((found) => found.ref);
     expect(refs).toHaveLength(2100);
     const read = await Promise.all(refs.map((ref) => session.read(ref, OP)));
     expect(read.map((n) => n.name)).toEqual(nodes.map((n) => n.name));
     // A later, smaller locate still prunes the older refs back to the bound.
     nodes = many('b', 10);
-    const later = await session.locate(ROWS, OP);
+    const later = (await session.locateNodes(ROWS, OP)).map((found) => found.ref);
     await expect(Promise.all(later.map((ref) => session.read(ref, OP)))).resolves.toHaveLength(10);
     await expect(session.read(refs[0]!, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
     await expect(session.read(refs.at(-1)!, OP)).resolves.toMatchObject({ name: 'Row 2099' });

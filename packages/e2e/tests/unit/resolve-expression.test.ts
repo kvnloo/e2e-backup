@@ -381,5 +381,14 @@ describe('resolveExpression', () => {
     ];
     expect(resolveExpression(framed(query('role', 'form'), first), nested, { custom: viaSource }).map((m) => m.ref.id)).toEqual(['a', 'b']);
     expect(resolveExpression(framed(query('role', 'table'), query('role', 'button')), page, { custom: viaSource })).toEqual([]);
+    // An unsupported nested selector still fails even when the scope matches nothing or only leaves.
+    const unsupportedNested: CustomLocatorExpression = { kind: 'custom', type: 'unknown', value: 'x' };
+    const onlyFrame = (expression: CustomLocatorExpression, _candidates: readonly SemanticNode[], resolve: (inner: LocatorExpression) => readonly SemanticNode[]) => {
+      if (expression.type !== 'frame') throw new Error('UNSUPPORTED');
+      return expression.source === undefined ? [] : resolve(expression.source);
+    };
+    expect(() => resolveExpression(framed(query('role', 'table'), unsupportedNested), page, { custom: onlyFrame })).toThrow('UNSUPPORTED');
+    const leafOnly = [node('empty-form', { role: 'form' })];
+    expect(() => resolveExpression(framed(query('role', 'form'), unsupportedNested), leafOnly, { custom: onlyFrame })).toThrow('UNSUPPORTED');
   });
 });

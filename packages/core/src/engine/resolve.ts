@@ -206,13 +206,14 @@ function resolve(
       const scopeMatches = expression.scope === undefined ? undefined : resolve(expression.scope, within, tree, options);
       const ranges = scopeMatches === undefined ? [within] : descendantRanges(scopeMatches, within, tree);
       // Over each scope match's own descendants, not `within` or merged ranges, so an inner index picks per scope match even when scopes nest.
+      const emptyRange: Range = { start: within.start, end: within.start };
       const resolveInner = (inner: LocatorExpression): SemanticNode[] => {
         if (scopeMatches === undefined) return resolve(inner, within, tree, options);
-        if (scopeMatches.length === 0) return [];
         const perScope = scopeMatches
           .map((match) => descendantRange(match, within, tree))
           .filter(({ start, end }) => start < end);
-        if (perScope.length === 0) return [];
+        // Resolve against an empty range when no scope descendants exist so unsupported nested selectors still fail loudly.
+        if (perScope.length === 0) return resolve(inner, emptyRange, tree, options);
         if (perScope.length === 1) return resolve(inner, perScope[0]!, tree, options);
         const matches = perScope.flatMap((range) => resolve(inner, range, tree, options));
         return orderedUnique(matches, within, tree);
