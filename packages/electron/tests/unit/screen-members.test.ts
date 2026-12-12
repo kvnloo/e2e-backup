@@ -48,13 +48,25 @@ describe('a screen\'s waitForURL while the app quits', () => {
 });
 
 describe('screens.list', () => {
+  /** Register a page with just the members a listing reads. */
+  function addPage(surface: ElectronSurface, address: string, title: () => Promise<string>): void {
+    const windows = (surface as unknown as { windowList: { add(page: unknown): unknown } }).windowList;
+    windows.add({ url: () => address, title, isClosed: () => false, on: () => undefined });
+  }
+
+  it('keeps the open titles on the last millisecond of a screen wait', async () => {
+    const surface = testSurface();
+    for (const title of ['Sign In', 'Settings']) {
+      addPage(surface, 'https://app.example/', () => new Promise((resolve) => setTimeout(resolve, 10, title)));
+    }
+    expect((await surface.screens(call(1))).map((window) => window.title)).toEqual(['Sign In', 'Settings']);
+  });
+
   it('lists a window that left the app\'s directory with no title', async () => {
     const surface = testSurface();
-    const page = (address: string, title: string) => ({ url: () => address, title: async () => title, isClosed: () => false, on: () => undefined });
-    const windows = (surface as unknown as { windowList: { add(page: unknown): unknown } }).windowList;
-    windows.add(page('https://app.example/', 'Checkout'));
+    addPage(surface, 'https://app.example/', async () => 'Checkout');
     // No app directory is known here, so every local file is outside it.
-    windows.add(page('file:///Users/someone/notes.html', 'Private notes'));
+    addPage(surface, 'file:///Users/someone/notes.html', async () => 'Private notes');
     expect((await surface.screens(call())).map(({ title, location, focused }) => [title, location, focused])).toEqual([
       ['Checkout', 'https://app.example/', true],
       ['', 'file:///Users/someone/notes.html', false],

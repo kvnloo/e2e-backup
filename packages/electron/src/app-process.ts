@@ -37,6 +37,8 @@ export type AppLogEvent = Extract<EngineEvent, { readonly type: 'console' | 'pag
 /** Where a launched app's events go: the handle that launched it. */
 export interface AppEvents {
   log(event: AppLogEvent): void;
+  /** The current app quit on its own. */
+  exited?(): void;
   /** Where the shown window went on its own. */
   navigated(url: string): void;
   /** The Electron and Chromium versions of the app that launched. */
@@ -345,6 +347,7 @@ export class AppProcess {
       this.app = undefined;
       this.windows.clear();
       this.exit = describeExit(exit);
+      events.exited?.();
     });
   }
 

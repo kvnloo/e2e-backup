@@ -450,11 +450,18 @@ test.describe('expect(screen) and the fixture\'s waits', () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
-  test('ends a popup URL wait when the app quits', async ({ app, context, screen }) => {
+  test('ends a popup URL wait and rejects title reads when the app quits', async ({ app, context, screen }) => {
     const popup = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
     const waiting = failure(popup.waitForURL(/never\.html$/, { timeout: 20_000 }));
     await failure(app.evaluate(({ app: main }) => main.quit()));
     expect(await waiting).toMatchObject({ code: 'APP_NOT_OPEN' });
+    expect(await context.screens()).toHaveLength(0);
+    expect(await screen.isClosed()).toBe(true);
+    expect(await failure(screen.title())).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('quit on its own') });
+    expect(await failure(popup.title())).toMatchObject({ code: 'APP_NOT_OPEN' });
+    await app.open();
+    expect(await screen.title()).toBe('Sign In');
+    expect(await failure(popup.title())).toMatchObject({ code: 'ACTION_FAILED' });
   });
 
   test('waits for an element\'s class', async ({ app, screen }) => {

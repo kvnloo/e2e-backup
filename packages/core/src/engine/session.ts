@@ -75,7 +75,7 @@ export interface HandleSessionOptions {
   readonly redact?: ((text: string) => string) | undefined;
 }
 
-/** What the engine or the app did on its own, as a program's `onEvent` hears it: an engine event other than a download or a snapshot. */
+/** The engine events a program's `onEvent` hears. */
 export type SessionEvent = Extract<
   EngineEvent,
   { readonly type: 'notice' | 'console' | 'pageError' | 'network' | 'system' | 'navigation' | 'error' }
@@ -372,10 +372,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
    * or a launch, cleared by a close, a reset, or a storage restore. A screen
    * read or action before it fails fast, whatever the engine still shows.
    */
-  let appState = { open: false, pending: 0 };
+  let appState = { open: false, pending: 0, reason: undefined as string | undefined };
   /** Replace the state so an earlier open cannot undo a later close or reset. */
-  const markOpen = (open: boolean): void => {
-    appState = { open, pending: 0 };
+  const markOpen = (open: boolean, reason?: string): void => {
+    appState = { open, pending: 0, reason };
   };
   /** Allow reads during navigation, even when several opens overlap and one fails. */
   const isOpen = (): boolean => appState.open || appState.pending > 0;
@@ -388,7 +388,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     };
   };
   const requireOpen = (): void => {
-    if (!isOpen()) throw new EngineError('INVALID_STATE', handle?.navigate === undefined ? 'the app is not open: call app.open()' : 'the app is not open: call app.open() or screen.navigate() first', { retryable: false });
+    if (isOpen()) return;
+    const hint = handle?.navigate === undefined ? 'the app is not open: call app.open()' : 'the app is not open: call app.open() or screen.navigate() first';
+    throw new EngineError('INVALID_STATE', appState.reason ?? hint, { retryable: false });
   };
   const gated =
     <A extends unknown[], R>(raw: (operation: EngineCall, ...args: A) => Promise<R>) =>
@@ -668,6 +670,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const route = (event: EngineEvent): void => {
     if (typeof event !== 'object' || event === null) return;
     switch (event.type) {
+      case 'appClosed':
+        if (typeof event.reason === 'string') markOpen(false, event.reason);
+        return;
       case 'notice':
         hear({ type: 'notice', message: String(event.message) });
         return;

@@ -115,12 +115,14 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
     async title(): Promise<string> {
       try {
         engine.session.app.requireOpen();
+        const found = await find();
+        if (found !== undefined) return found.title;
+        // The app can quit while the engine lists its windows.
+        engine.session.app.requireOpen();
       } catch (cause) {
         throw translateEngineError(cause);
       }
-      const found = await find();
-      if (found === undefined) throw new TestError('ACTION_FAILED', 'the screen has closed; context.screens() lists the open ones');
-      return found.title;
+      throw new TestError('ACTION_FAILED', 'the screen has closed; context.screens() lists the open ones');
     },
     isClosed: async (): Promise<boolean> => (await find()) === undefined,
     isActive: async (): Promise<boolean> => (await find())?.focused === true,

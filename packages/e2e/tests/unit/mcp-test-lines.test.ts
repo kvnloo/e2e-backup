@@ -611,6 +611,23 @@ describe('SessionTestLines', () => {
     expect(session.lines.draft()).toContain('async ({ screen, context, app }) =>');
   });
 
+  it('keeps an outer fixture when a callback declares a local with the same name', async () => {
+    const session = await harness({ screen: [], matches: {} });
+    session.lines.ran(['await app.open();', 'await screen.evaluate(() => { const app = document.body; app.focus(); });']);
+    expect(session.lines.draft()).toContain('async ({ screen, app }) =>');
+  });
+
+  it('omits locals bound by parameters, blocks, loops and catch clauses', async () => {
+    const session = await harness({ screen: [], matches: {} });
+    session.lines.ran([
+      'await screen.evaluate(({ app }) => app.focus());',
+      '{ const read = () => agent.name; const agent = {}; read(); }',
+      'for (const context of contexts) context.close();',
+      'try { await screen.reload(); } catch (services) { log(services); }',
+    ]);
+    expect(session.lines.draft()).toContain('async ({ screen }) =>');
+  });
+
   it('drafts the lines run_code passed among the action lines', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });
     session.lines.ran(["await screen.getByLabel('Email').fill(credentials.user('admin').password);", "await expect(screen.getByRole('status')).toHaveText('Saved');"]);

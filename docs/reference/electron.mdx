@@ -821,7 +821,8 @@ await settings.reload();
   else the one active before it that is still open, else the newest.
 - The agent sees windows as tabs and switches between them on its own.
 - `title()`, `url()`, `evaluate()`, and `reload()` fail with `ACTION_FAILED`
-  once the window has closed.
+  if the window closes while the app stays open. If the app quits,
+  `context.screens()` returns `[]` and `title()` fails with `APP_NOT_OPEN`.
 
 | Throws | When |
 | --- | --- |

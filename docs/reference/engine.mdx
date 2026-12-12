@@ -705,6 +705,7 @@ running.
 ```ts
 export type EngineEvent =
   | EngineNoticeEvent
+  | { readonly type: 'appClosed'; readonly reason: string }
   | { readonly type: 'console'; readonly level: 'error' | 'warning' | 'info'; readonly text: string }
   | { readonly type: 'pageError'; readonly text: string }
   | {
@@ -725,6 +726,7 @@ export type EngineEvent =
 | Event | Reports |
 | --- | --- |
 | `notice` | One line of progress, such as a device lease. It goes where `start`'s notices go, with the same worker prefix in `e2e run`, and is redacted with the session's secrets first. |
+| `appClosed` | The app quit on its own. Screen reads fail with `APP_NOT_OPEN` and the given reason until the next open. Send this only when the app exits, since it can keep running without windows. Available from `e2e` 0.27.0. |
 | `console` | A line of the app's console. |
 | `pageError` | An error nothing in the app caught. |
 | `network` | A request that failed (`error`) or received an error status. The app log shows the method, URL, and error or status, including the HTTP reason phrase (`statusText`) when present. Statuses from 400 are warnings. Statuses from 500 and failed requests are errors. |
@@ -738,7 +740,7 @@ export type EngineEvent =
 - Log entries past a per-attempt cap are dropped: 200 errors and warnings,
   and 100 `info` lines apart, so chatter never crowds out an error.
 - A program that opened the context with `launch({ onEvent })` hears every
-  event but `download` and `snapshot` too.
+  event except `appClosed`, `download`, and `snapshot`.
 
 #### `flush`
 

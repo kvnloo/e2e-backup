@@ -22,6 +22,7 @@
  */
 
 import type { ToolSet } from 'ai';
+import type { ParamPattern } from 'oxc-parser';
 import { z } from 'zod';
 import { describeTarget } from '@e2e-dev/core/lib/agent/actions';
 import type { ExecutorNode, ExecutorObservation, ExecutorObserveOptions, PointHit, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
@@ -885,6 +886,36 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
 }
 
+/** A block or function in the draft, before its local bindings are resolved. */
+interface DraftScope {
+  readonly bindings: Set<string>;
+  readonly used: Set<string>;
+  readonly functionScope: boolean;
+}
+
+/** Collect only the names a pattern binds, leaving property keys and default values alone. */
+function bind(pattern: ParamPattern | null, bindings: Set<string>): void {
+  switch (pattern?.type) {
+    case 'Identifier':
+      bindings.add(pattern.name);
+      break;
+    case 'AssignmentPattern':
+      bind(pattern.left, bindings);
+      break;
+    case 'RestElement':
+      bind(pattern.argument, bindings);
+      break;
+    case 'ObjectPattern':
+      for (const property of pattern.properties) bind(property.type === 'RestElement' ? property.argument : property.value, bindings);
+      break;
+    case 'ArrayPattern':
+      for (const element of pattern.elements) bind(element, bindings);
+      break;
+    case 'TSParameterProperty':
+      bind(pattern.parameter, bindings);
+  }
+}
+
 /**
  * Read the receivers and arguments from the draft so text in a locator,
  * regular expression or comment cannot request a fixture such as `agent`.
@@ -893,21 +924,76 @@ function fixturesIn(body: readonly string[], engine: readonly string[]): readonl
   const { parser } = oxc();
   const { program } = parser.parseSync('draft.ts', body.join('\n'));
   const fixtures = new Set([...DECLARED_BUILT_INS.names, ...engine]);
-  const declared = new Set<string>();
-  const used = new Set(['screen']);
+  let scope: DraftScope = { bindings: new Set(), used: new Set(['screen']), functionScope: true };
+  const parents: DraftScope[] = [];
+
+  /** A nested scope can hide a fixture only from its own references. */
+  const enter = (): void => {
+    parents.push(scope);
+    scope = { bindings: new Set(), used: new Set(), functionScope: false };
+  };
+  /** Resolve uses on exit so a declaration also covers references earlier in the scope. */
+  const leave = (): void => {
+    const child = scope;
+    scope = parents.pop()!;
+    for (const name of child.used) {
+      if (!child.bindings.has(name)) scope.used.add(name);
+    }
+  };
+  /** A function owns its parameters, its local name and its var declarations. */
+  const enterFunction = ({ id, params }: { id: ParamPattern | null; params: ParamPattern[] }): void => {
+    parents.push(scope);
+    scope = { bindings: new Set(), used: new Set(), functionScope: true };
+    bind(id, scope.bindings);
+    for (const param of params) bind(param, scope.bindings);
+  };
+
   new parser.Visitor({
-    VariableDeclarator({ id }) {
-      if (id.type === 'Identifier') declared.add(id.name);
+    BlockStatement: enter,
+    'BlockStatement:exit': leave,
+    ForStatement: enter,
+    'ForStatement:exit': leave,
+    ForInStatement: enter,
+    'ForInStatement:exit': leave,
+    ForOfStatement: enter,
+    'ForOfStatement:exit': leave,
+    SwitchStatement: enter,
+    'SwitchStatement:exit': leave,
+    CatchClause({ param }) {
+      enter();
+      bind(param, scope.bindings);
+    },
+    'CatchClause:exit': leave,
+    FunctionDeclaration(node) {
+      bind(node.id, scope.bindings);
+      enterFunction(node);
+    },
+    'FunctionDeclaration:exit': leave,
+    FunctionExpression: enterFunction,
+    'FunctionExpression:exit': leave,
+    ArrowFunctionExpression: enterFunction,
+    'ArrowFunctionExpression:exit': leave,
+    ClassDeclaration({ id }) {
+      bind(id, scope.bindings);
+    },
+    ClassExpression({ id }) {
+      enter();
+      bind(id, scope.bindings);
+    },
+    'ClassExpression:exit': leave,
+    VariableDeclaration({ kind, declarations }) {
+      const owner = kind === 'var' && !scope.functionScope ? parents.findLast((parent) => parent.functionScope)! : scope;
+      for (const { id } of declarations) bind(id, owner.bindings);
     },
     MemberExpression({ object }) {
-      if (object.type === 'Identifier' && fixtures.has(object.name)) used.add(object.name);
+      if (object.type === 'Identifier' && fixtures.has(object.name)) scope.used.add(object.name);
     },
     CallExpression({ callee, arguments: args }) {
-      if (callee.type === 'Identifier' && fixtures.has(callee.name)) used.add(callee.name);
+      if (callee.type === 'Identifier' && fixtures.has(callee.name)) scope.used.add(callee.name);
       for (const arg of args) {
-        if (arg.type === 'Identifier' && fixtures.has(arg.name)) used.add(arg.name);
+        if (arg.type === 'Identifier' && fixtures.has(arg.name)) scope.used.add(arg.name);
       }
     },
   }).visit(program);
-  return [...used].filter((name) => !declared.has(name));
+  return [...scope.used].filter((name) => !scope.bindings.has(name));
 }

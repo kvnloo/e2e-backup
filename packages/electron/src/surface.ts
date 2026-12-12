@@ -62,6 +62,8 @@ const TRACE_READ_MS = 1_000;
 
 /** How long a window gets to say its document's title. */
 const TITLE_MS = 1_000;
+/** Give the last listing of a screen wait time to name the open windows in its diagnostic. */
+const TITLE_FLOOR_MS = 100;
 
 const NO_EXTRA: LaunchExtra = { args: [], env: {} };
 
@@ -130,6 +132,7 @@ export class ElectronSurface {
     this.windowList.onShown = (window) => this.recorder?.follow(window?.page);
     this.events = {
       log: (event) => this.emit(event),
+      exited: () => this.emit({ type: 'appClosed', reason: this.app.notRunning().message }),
       navigated: (url) => this.emit({ type: 'navigation', line: url }),
       versions: (facts) => {
         this.versions = facts;
@@ -530,9 +533,7 @@ export class ElectronSurface {
 
   /**
    * The open window of a screen's own member (`url`, `evaluate`, `activate`,
-   * `close`), by the screen its operation names. No window is `ACTION_FAILED`
-   * whatever the reason, as the screen's `title()` is: it has closed, the app
-   * has none open, or the app is not running.
+   * `close`), by the screen its operation names. A missing window is `ACTION_FAILED`.
    */
   screenWindow(screen: string | undefined): AppWindow {
     const where = this.windowList.resolve(screen);
@@ -595,10 +596,10 @@ export class ElectronSurface {
   /** The document title, falling back to the OS title for an empty or unresponsive page. */
   private async windowTitle(window: AppWindow, operation: EngineCall): Promise<string> {
     const startedMs = Date.now();
-    const document = await answerWithin(window.page.title(), Math.min(TITLE_MS, operation.timeoutMs));
+    const timeoutMs = Math.max(TITLE_FLOOR_MS, operation.timeoutMs);
+    const document = await answerWithin(window.page.title(), Math.min(TITLE_MS, timeoutMs));
     if (document !== undefined && document !== '') return document;
-    // Within what the operation has left: the OS title has a bound of its own, which a short operation ends before.
-    return (await answerWithin(this.app.windowTitle(window.page), operation.timeoutMs - (Date.now() - startedMs))) ?? '';
+    return (await answerWithin(this.app.windowTitle(window.page), timeoutMs - (Date.now() - startedMs))) ?? '';
   }
 
   /**

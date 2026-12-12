@@ -602,6 +602,9 @@ test('pays in the popup', async ({ screen, context }) => {
   trigger opens; `context.screens({ title? })` lists the open ones, the
   first being `screen`. Web and bidi only: `context.newScreen(url?)` opens a
   background tab after the app opens. Before that it fails with `APP_NOT_OPEN`.
+- After an Electron app quits, `context.screens()` returns `[]` and
+  `screen.title()` fails with `APP_NOT_OPEN`. If only the window closed,
+  `title()` fails with `ACTION_FAILED`.
 - A screen is driven in the background, with no switching; only desktop
   keyboard input, or `physicalInput`, brings its window to the front. It adds
   `title()`, `isClosed()`, `isActive()`, `activate()`, `close()`; on web

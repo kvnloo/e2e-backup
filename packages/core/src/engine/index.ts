@@ -535,6 +535,11 @@ export interface EngineNoticeEvent {
 export type EngineEvent =
   | EngineNoticeEvent
   | {
+      /** The app quit on its own. Screen reads fail with this reason until the next open. */
+      readonly type: 'appClosed';
+      readonly reason: string;
+    }
+  | {
       /** A line of the app's console. */
       readonly type: 'console';
       readonly level: 'error' | 'warning' | 'info';
