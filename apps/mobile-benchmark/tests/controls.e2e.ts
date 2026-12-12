@@ -452,26 +452,26 @@ test.describe('control inventory', () => {
     expect(await rejection(expect(screen).toHaveScreenshot('inventory-page', { fullPage: true }))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 
-  test('screenshot, restart, and clearState reopen the app on its home list', async ({ context, screen }) => {
+  test('screenshot, restart, and clearState reopen the app on its home list', async ({ app, context, screen }) => {
     const shot = await screen.screenshot('inventory');
     expect(isAbsolute(shot)).toBe(true);
     expect(shot).toMatch(/[\\/]screenshots[\\/]\d{3}-inventory\.png$/);
     expect(existsSync(shot)).toBe(true);
 
-    await context.app.close();
-    await context.app.open();
+    await app.close();
+    await app.open();
     await expect(screen.getByTestId('Login Form')).toBeVisible();
     await expect(screen.getByTestId('inventory-header')).toBeHidden();
 
     await context.storage.clear();
-    await context.app.open();
+    await app.open();
     await expect(screen.getByTestId('Login Form')).toBeVisible();
   });
 });
 
 test.describe('refusals', () => {
-  test.beforeEach(async ({ context }) => {
-    await context.app.open();
+  test.beforeEach(async ({ app }) => {
+    await app.open();
   });
 
   test('verbs a device never declares are refused before the engine', async ({ screen }) => {

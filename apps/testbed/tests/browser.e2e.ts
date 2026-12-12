@@ -94,10 +94,10 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     expect(theme?.value).toBe('dark');
   });
 
-  test('cookies(url) returns only the cookies a request to the URL carries', async ({ context }) => {
-    const { hostname } = new URL(context.app.baseUrl);
+  test('cookies(url) returns only the cookies a request to the URL carries', async ({ app, context }) => {
+    const { hostname } = new URL(app.baseUrl);
     await context.setCookies([
-      { name: 'everywhere', value: '1', url: context.app.baseUrl },
+      { name: 'everywhere', value: '1', url: app.baseUrl },
       { name: 'scoped', value: '1', domain: hostname, path: '/browser' },
       { name: 'elsewhere', value: '1', domain: 'other.example', path: '/' },
       { name: 'encrypted', value: '1', domain: 'shop.example', path: '/', secure: true },
@@ -105,7 +105,7 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     ]);
     const names = async (urls?: string | string[]) => (await context.cookies(urls)).map((cookie) => cookie.name).toSorted();
 
-    expect(await names(context.app.baseUrl)).toEqual(['everywhere']);
+    expect(await names(app.baseUrl)).toEqual(['everywhere']);
     expect(await names('/browser')).toEqual(['everywhere', 'scoped']);
     expect(await names('/browsers')).toEqual(['everywhere']);
     expect(await names('http://shop.example/')).toEqual(['shared']);
@@ -156,14 +156,14 @@ test('offline fails the page\'s requests and navigations until the test goes bac
   await expect(screen.getByLabel('Ping')).toHaveText('answered');
 });
 
-test('emulated media reaches the page\'s own @media rules, from the first paint on', { platforms: ['web'], tags: ['browser'] }, async ({ screen, context }) => {
+test('emulated media reaches the page\'s own @media rules, from the first paint on', { platforms: ['web'], tags: ['browser'] }, async ({ app, screen, context }) => {
   await context.emulateMedia({ colorScheme: 'dark' });
   await screen.navigate('/browser');
   await expect(screen.getByLabel('Media')).toHaveText('dark, full motion');
   await context.emulateMedia({ reducedMotion: 'reduce' });
   await expect(screen.getByLabel('Media')).toHaveText('dark, reduced motion');
-  await context.app.close();
-  await context.app.open();
+  await app.close();
+  await app.open();
   await screen.navigate('/browser');
   await expect(screen.getByLabel('Media')).toHaveText('dark, reduced motion');
   await context.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });

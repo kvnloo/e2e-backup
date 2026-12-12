@@ -7,8 +7,8 @@ import { expect } from 'e2e';
  * system dialog window to the app, which must never become the screen.
  */
 test.describe('TaskBoard (SwiftUI)', () => {
-  test.beforeEach(async ({ context }) => {
-    await context.app.open();
+  test.beforeEach(async ({ app }) => {
+    await app.open();
   });
 
   test('navigates the sidebar and reads per-project lists', async ({ screen }) => {

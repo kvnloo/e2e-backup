@@ -9,8 +9,8 @@ import { credentials, expect } from 'e2e';
  * in the background.
  */
 test.describe('sign-in form on Windows', () => {
-  test.beforeEach(async ({ context }) => {
-    await context.app.open();
+  test.beforeEach(async ({ app }) => {
+    await app.open();
   });
 
   test('signs in with every control set', async ({ screen }) => {

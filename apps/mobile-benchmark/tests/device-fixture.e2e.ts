@@ -61,10 +61,10 @@ test.describe('device fixture', () => {
     expect(await context.clipboard()).toBe(text);
   });
 
-  test('home leaves the app, openApp brings it back where it was', async ({ context, screen }) => {
+  test('home leaves the app, openApp brings it back where it was', async ({ app, context, screen }) => {
     expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await context.home();
-    await context.app.open();
+    await app.open();
     expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('inventory-header')).toBeVisible();
   });
@@ -80,9 +80,9 @@ test.describe('device fixture', () => {
 
   // The close names the app, so agent-device terminates it before ending the
   // session; a bare close would leave it running and openApp would resume it here.
-  test('closeApp then openApp relaunches on the home list', async ({ context, screen }) => {
-    await context.app.close();
-    await context.app.open();
+  test('closeApp then openApp relaunches on the home list', async ({ app, context, screen }) => {
+    await app.close();
+    await app.open();
     expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('Login Form')).toBeVisible();
     await expect(screen.getByTestId('inventory-header')).toBeHidden();
@@ -91,18 +91,18 @@ test.describe('device fixture', () => {
   // closeApp ends agent-device's session, so what follows reaches this
   // worker's device only by naming it. CI boots two iOS simulators, where a
   // command that named none failed with "2 devices match this request equally".
-  test('closeApp leaves the next commands on the same device', async ({ context, platform, screen }) => {
-    await context.app.close();
+  test('closeApp leaves the next commands on the same device', async ({ app, context, platform, screen }) => {
+    await app.close();
     if (platform === 'ios') await context.clearKeychain();
     await context.storage.clear();
-    await context.app.open();
+    await app.open();
     expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('Login Form')).toBeVisible();
   });
 
   // The reference promises APP_NOT_OPEN for a lost session.
-  test('foregroundApp after closeApp reports the closed session as APP_NOT_OPEN', async ({ context }) => {
-    await context.app.close();
+  test('foregroundApp after closeApp reports the closed session as APP_NOT_OPEN', async ({ app, context }) => {
+    await app.close();
     const lost = await context.foregroundApp().then(
       () => undefined,
       (error: unknown) => error as { code?: string },
@@ -144,36 +144,36 @@ test.describe('device fixture', () => {
   // `true` becomes YES, and a list becomes a plist array, with quotes on an
   // item that holds a space. Control Inventory prints the user defaults it
   // reads.
-  test('openApp hands named launch arguments to the app as user defaults', { platforms: ['ios'] }, async ({ context }) => {
+  test('openApp hands named launch arguments to the app as user defaults', { platforms: ['ios'] }, async ({ app, context }) => {
     await openScenario(context, 'Control Inventory', async () => {
-      await context.app.close();
-      await context.app.open({ launchArguments: { e2eQuoted: '(draft)', e2eFlag: true, e2eCount: -1, e2eList: ['fr', 'a b'] } });
+      await app.close();
+      await app.open({ launchArguments: { e2eQuoted: '(draft)', e2eFlag: true, e2eCount: -1, e2eList: ['fr', 'a b'] } });
     });
     await expect(context.screen.getByTestId('launch-arguments')).toHaveText(
       'e2eQuoted="(draft)" e2eFlag="YES" e2eCount="-1" e2eList=["fr","a b"]',
     );
   });
 
-  test('isAppInstalled finds the app under test and no app that is absent', async ({ context }) => {
-    expect(await context.app.isInstalled()).toBe(true);
-    expect(await context.app.isInstalled(APP_ID)).toBe(true);
-    expect(await context.app.isInstalled(MISSING_ID)).toBe(false);
-    expect(await context.app.uninstall(MISSING_ID)).toBe(false);
+  test('isAppInstalled finds the app under test and no app that is absent', async ({ app }) => {
+    expect(await app.isInstalled()).toBe(true);
+    expect(await app.isInstalled(APP_ID)).toBe(true);
+    expect(await app.isInstalled(MISSING_ID)).toBe(false);
+    expect(await app.uninstall(MISSING_ID)).toBe(false);
   });
 
   // Removing the app under test needs its build to put it back, which only a
   // run that names one has (CI always does); the next test opens it fresh.
-  test('uninstallApp removes the app until installApp puts it back', async ({ context, platform, screen }) => {
+  test('uninstallApp removes the app until installApp puts it back', async ({ app, context, platform, screen }) => {
     test.skip(BUILDS[platform] === undefined, 'no build to reinstall the app from');
     // The reinstall runs whatever fails, so the tests after this one still find the app.
     try {
-      expect(await context.app.uninstall()).toBe(true);
-      expect(await context.app.isInstalled()).toBe(false);
+      expect(await app.uninstall()).toBe(true);
+      expect(await app.isInstalled()).toBe(false);
     } finally {
-      await context.app.install();
+      await app.install();
     }
-    expect(await context.app.isInstalled()).toBe(true);
-    await context.app.open();
+    expect(await app.isInstalled()).toBe(true);
+    await app.open();
     expect((await context.foregroundApp()).bundleId).toBe(APP_ID);
     await expect(screen.getByTestId('Login Form')).toBeVisible();
   });

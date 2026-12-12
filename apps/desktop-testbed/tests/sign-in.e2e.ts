@@ -6,8 +6,8 @@ import { credentials, expect } from 'e2e';
 import { frontmost, TESTBED_APP } from './frontmost.ts';
 
 test.describe('sign-in form', () => {
-  test.beforeEach(async ({ context }) => {
-    await context.app.open();
+  test.beforeEach(async ({ app }) => {
+    await app.open();
   });
 
   test('signs in with every control set', async ({ screen }) => {

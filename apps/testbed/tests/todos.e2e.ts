@@ -84,13 +84,13 @@ test.describe('todos', { tags: ['todos'] }, () => {
     await expect(screen.getByRole('status', 'Remaining')).toHaveText('0 remaining');
   });
 
-  test('persists across restart and clears with clearState', async ({ context, screen }) => {
+  test('persists across restart and clears with clearState', async ({ app, context, screen }) => {
     await screen.getByLabel('New todo').fill('Survive restart');
     await screen.getByLabel('New todo').press('Enter');
     await expect(screen.getByTestId('todo')).toHaveCount(1);
 
-    await context.app.close();
-    await context.app.open();
+    await app.close();
+    await app.open();
     await screen.navigate('/todos');
     await expect(screen.getByTestId('todo')).toHaveCount(1);
     await expect(screen.getByTestId('todo').first()).toContainText('Survive restart');

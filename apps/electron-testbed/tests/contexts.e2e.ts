@@ -6,8 +6,8 @@ interface Bridge {
 }
 
 test.describe('contexts', () => {
-  test('a second app process keeps data of its own', async ({ screen, context }) => {
-    await context.app.open();
+  test('a second app process keeps data of its own', async ({ app, screen, context }) => {
+    await app.open();
     const second = await context.create({ name: 'second' });
     expect(second.name).toBe('second');
     await second.app.open();
@@ -30,8 +30,8 @@ test.describe('contexts', () => {
     await expect(screen.getByTestId('count')).toHaveText('0');
 
     // Each relaunches on its own data: only the first remembers a user.
-    await context.app.close();
-    await context.app.open();
+    await app.close();
+    await app.open();
     await second.app.close();
     await second.app.open();
     await expect(screen.getByTestId('status')).toHaveText('Welcome back, ada');

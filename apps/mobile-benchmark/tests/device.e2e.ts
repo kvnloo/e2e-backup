@@ -25,13 +25,13 @@ test.describe('permission prompt', () => {
 
   // Changing a permission terminates the app on iOS, so the grant made "in
   // settings" is picked up by a fresh visit rather than by Check again.
-  test('a denied prompt recovers once the permission is granted outside', ALERT_PLATFORMS, async ({ context, screen }) => {
+  test('a denied prompt recovers once the permission is granted outside', ALERT_PLATFORMS, async ({ app, context, screen }) => {
     await screen.getByTestId('request-permission').tap();
     await context.alert('dismiss');
     await expect(screen.getByTestId('denied-banner')).toBeVisible();
     await context.setPermission('microphone', 'grant');
-    await context.app.close();
-    await context.app.open();
+    await app.close();
+    await app.open();
     await openScenario(context, 'Permission Prompt');
     await screen.getByTestId('request-permission').tap();
     await expect(screen.getByTestId('success-message')).toHaveText('Microphone enabled');
@@ -41,10 +41,10 @@ test.describe('permission prompt', () => {
 // `permissions: 'all'` grants the microphone before the launch, so the
 // request resolves without a system dialog: a dialog left up would keep the
 // scenario on its prompt and fail the check.
-test('permissions all grants the microphone without a system dialog', async ({ context, screen }) => {
+test('permissions all grants the microphone without a system dialog', async ({ app, context, screen }) => {
   await context.setPermission('microphone', 'reset');
-  await context.app.close();
-  await context.app.open({ permissions: 'all' });
+  await app.close();
+  await app.open({ permissions: 'all' });
   await openScenario(context, 'Permission Prompt');
   await screen.getByTestId('request-permission').tap();
   await expect(screen.getByTestId('success-message')).toHaveText('Microphone enabled');
