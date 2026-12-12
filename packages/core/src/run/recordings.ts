@@ -123,7 +123,7 @@ class SessionRecordings {
     }
     const [first, ...rest] = videos;
     if (first === undefined) {
-      throw new EngineError('ENGINE_FAILURE', `recording ${String(span.index)} stopped, but the engine wrote no video for it`, { retryable: false });
+      throw new TestError('ACTION_FAILED', 'nothing was shown while recording');
     }
     return { ids, videos: [first, ...rest] };
   }

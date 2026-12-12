@@ -162,7 +162,7 @@ describe('screen recordings', () => {
     written = [];
     const recordings = sessionRecordings(session(), 'web');
     await recordings.startSpan(undefined, operation);
-    await expect(recordings.stopSpan(operation, sink())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(recordings.stopSpan(operation, sink())).rejects.toMatchObject({ code: 'ACTION_FAILED', message: 'nothing was shown while recording' });
     expect(recordings.spanRunning).toBe(false);
   });
 });

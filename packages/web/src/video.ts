@@ -78,11 +78,6 @@ export class VideoRecorder implements AttemptVideo {
     private readonly options: WebScreencastOptions = {},
   ) {}
 
-  /** True between `arm` and `stop`: a page the attempt opens then starts a segment. */
-  get isArmed(): boolean {
-    return this.armed;
-  }
-
   /** Starts the recording on `page`, unless a segment already records, and arms it. */
   async arm(page: Page | null): Promise<void> {
     if (page !== null && this.current === null) await this.begin(page);
