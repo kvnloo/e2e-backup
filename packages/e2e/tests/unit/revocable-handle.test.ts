@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { revocableHandle, type EngineDisposeOptions } from '@e2e-dev/core/lib/engine/index';
+import { revocableHandle, type EngineDisposeOptions, type RevocableHandle } from '@e2e-dev/core/lib/engine/index';
 
 const DISPOSE: EngineDisposeOptions = { signal: new AbortController().signal, timeoutMs: 1_000 };
 
@@ -70,7 +70,7 @@ describe('revocableHandle', () => {
   });
 
   it('rejects with TypeError instead of deadlocking when close returns handle.dispose()', async () => {
-    const handle = revocableHandle({}, () => handle.dispose(DISPOSE));
+    const handle: RevocableHandle<object> = revocableHandle({}, (): Promise<void> => handle.dispose(DISPOSE));
     await expect(handle.dispose(DISPOSE)).rejects.toThrow(TypeError);
   });
 });
