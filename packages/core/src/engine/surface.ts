@@ -227,8 +227,11 @@ export interface SessionArtifacts {
    * Stops video recording and returns the segments, each recording written
    * under the attempt's artifact directory. With `discard`, a recording the
    * engine hands over as data is dropped unwritten, and only links return.
+   * Its pending `error` events are thrown once the recording is written,
+   * unless the call is diagnostic (`SessionCall.diagnostic`), as the
+   * harness's own stop at the attempt's end is.
    */
-  readonly stopVideo?: ((operation: EngineCall, options?: { readonly discard?: boolean }) => Promise<readonly SessionVideoSegment[]>) | undefined;
+  readonly stopVideo?: ((operation: SessionCall, options?: { readonly discard?: boolean }) => Promise<readonly SessionVideoSegment[]>) | undefined;
 }
 
 /**

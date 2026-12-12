@@ -9,7 +9,7 @@ import { mkdtempSync, openAsBlob, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { defineEngine, EngineError, TestError, type EngineCall, type EngineEvent, type EngineSessionHandle, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
+import { defineEngine, EngineError, sleep, TestError, type EngineCall, type EngineEvent, type EngineSessionHandle, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
 import type { Screen } from '@e2e-dev/core/lib/types';
 import type { SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import { diagnosticCall } from '@e2e-dev/core/lib/engine/surface';
@@ -141,6 +141,19 @@ describe('HandleSession pending error events', () => {
     await expect(opened.session.app.reset(OP)).rejects.toBe(late);
   });
 
+  it('delivers a retryable error never retryable, so a retry loop cannot swallow it', async () => {
+    const stale = new EngineError('NODE_STALE', 'node n1 is stale; re-resolve', { retryable: true });
+    const listed: string[] = [];
+    const { session, fail } = await failing({
+      observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'document' }, viewport: { width: 800, height: 600 } }),
+      screens: { list: async () => (listed.push('list'), [{ id: 'tab-1', title: '', focused: true, first: true }]), focus: noop, close: noop },
+    });
+    fail(stale);
+    await expect(session.windows.list(OP)).rejects.toMatchObject({ name: 'EngineError', code: 'NODE_STALE', message: stale.message, retryable: false, cause: stale });
+    expect(listed).toEqual([]);
+    await expect(session.settle(OP)).resolves.toBeUndefined();
+  });
+
   it('leaves it to the settle when no step follows, which throws the first and drops its cascade', async () => {
     const flushed: string[] = [];
     const { session, fail } = await failing({ flush: async () => void flushed.push('flush'), info: async () => ({ browser: 'toy' }), reset: noop });
@@ -232,13 +245,93 @@ describe('HandleSession pending error events', () => {
     expect(Object.keys(extension.screen!({} as Screen, { id: 'first', title: '', focused: true, first: true }, steps))).toEqual(['cookies']);
   });
 
-  it('never costs the attempt its video: collecting it leaves the failure for the settle', async () => {
+  it('never costs the attempt its video: the harness\'s stop leaves the failure, a test\'s stop throws it once stopped', async () => {
+    const stopped: string[] = [];
     const { session, fail } = await failing({
-      artifacts: { screenshot: async () => new Blob(['png'], { type: 'image/png' }), startVideo: noop, stopVideo: async () => [] },
+      artifacts: { screenshot: async () => new Blob(['png'], { type: 'image/png' }), startVideo: noop, stopVideo: async () => (stopped.push('stop'), []) },
     });
     fail(new Error('handler broke'));
-    await expect(session.artifacts.stopVideo!(OP)).resolves.toEqual([]);
-    await expect(session.artifacts.screenshot!('after', OP)).rejects.toThrow('handler broke');
+    await expect(session.artifacts.stopVideo!(diagnosticCall(OP))).resolves.toEqual([]);
+    await expect(session.artifacts.stopVideo!(OP)).rejects.toThrow('handler broke');
+    expect(stopped).toEqual(['stop', 'stop']);
+    await expect(session.artifacts.screenshot!('after', OP)).resolves.toMatch(/after\.png$/);
+  });
+
+  it('ends an engine step\'s wait at once with an error reported under it, and fails a read that matched as it arrived', async () => {
+    let fail: (error: unknown) => void = () => undefined;
+    const opened = await failing({
+      extend: (step: EngineStepFactory) => ({
+        context: {
+          waitForURL: step({ name: 'context.waitForURL', verifies: true }, (call) => sleep(60_000, call.signal)),
+          toHaveTitle: step({ name: 'context.toHaveTitle', kind: 'assertion' }, async () => {
+            fail(new Error('unhandled confirm dialog: During title read?'));
+            return 'Sign In';
+          }),
+        },
+      }),
+    });
+    fail = opened.fail;
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
+    const context = opened.session.extend(steps, {} as Screen)!.context as { waitForURL: () => Promise<void>; toHaveTitle: () => Promise<string> };
+    const started = Date.now();
+    const waiting = context.waitForURL();
+    setTimeout(() => fail(new Error('unhandled confirm dialog: Later?')), 10);
+    await expect(waiting).rejects.toThrow('unhandled confirm dialog: Later?');
+    expect(Date.now() - started).toBeLessThan(1_000);
+    await expect(context.toHaveTitle()).rejects.toThrow('During title read?');
+    // Each went to its step alone.
+    await expect(opened.session.settle(OP)).resolves.toBeUndefined();
+  });
+
+  it('leaves one reported while an engine action ran to the next step, so the action still answers', async () => {
+    let fail: (error: unknown) => void = () => undefined;
+    const opened = await failing({
+      extend: (step: EngineStepFactory) => ({
+        context: {
+          evaluate: step({ name: 'context.evaluate' }, async (call) => {
+            fail(new Error('unhandled confirm dialog: Really?'));
+            await sleep(10, call.signal);
+            return false;
+          }),
+        },
+      }),
+    });
+    fail = opened.fail;
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
+    const { evaluate } = opened.session.extend(steps, {} as Screen)!.context as { evaluate: () => Promise<boolean> };
+    await expect(evaluate()).resolves.toBe(false);
+    fail = () => undefined;
+    await expect(evaluate()).rejects.toThrow('unhandled confirm dialog: Really?');
+  });
+
+  it('fails the oldest wait running with an error reported under it, never an action beside it', async () => {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const opened = await failing({
+      extend: (step: EngineStepFactory) => ({
+        context: {
+          waitForURL: step({ name: 'context.waitForURL', verifies: true }, (call) => sleep(60_000, call.signal)),
+          evaluate: step({ name: 'context.evaluate' }, async () => {
+            await released;
+            return 'done';
+          }),
+        },
+      }),
+    });
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
+    const context = opened.session.extend(steps, {} as Screen)!.context as { waitForURL: () => Promise<void>; evaluate: () => Promise<string> };
+    const first = context.waitForURL();
+    const second = context.waitForURL();
+    const evaluating = context.evaluate();
+    opened.fail(new Error('route handler broke'));
+    await expect(first).rejects.toThrow('route handler broke');
+    opened.fail(new Error('dialog handler broke'));
+    await expect(second).rejects.toThrow('dialog handler broke');
+    release();
+    await expect(evaluating).resolves.toBe('done');
+    await expect(opened.session.settle(OP)).resolves.toBeUndefined();
   });
 
   it('fails an engine\'s own steps too, the context\'s and each screen\'s, before their body runs', async () => {

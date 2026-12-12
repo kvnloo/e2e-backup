@@ -55,6 +55,7 @@ import {
   type ViewportPoint,
   type ViewportSize,
 } from './contract.ts';
+import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreen } from './results.ts';
 import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell } from './session-routes.ts';
 import { engineCall, raceAbort } from './timing.ts';
@@ -363,13 +364,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const current = requireHandle();
       if (member(current) === undefined) return unsupported(what);
       const step = steps && operation.diagnostic !== true;
-      if (step) throwPending();
+      if (step) pending.throwFirst();
       const { call, done } = engineCall(operation);
       try {
         // The member is there, so what it answered is its own, undefined included.
         return (await invoke(current, call, ...args)) as R;
       } catch (cause) {
-        if (step) throwPendingOver(cause, operation.signal);
+        if (step) pending.throwOver(cause, operation.signal);
         return normalize(cause, what);
       } finally {
         done();
@@ -377,21 +378,16 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     };
 
   /**
-   * Builds steps that throw a pending `error` event before their body runs,
-   * and in place of the body's own failure, as the handle's own operations do.
+   * Builds steps that throw a pending `error` event first (`PendingErrors.step`).
+   * A step that verifies (an assertion, by default) also fails with one
+   * reported while it runs, its wait ended at once.
    */
   const pendingFirst =
     (step: EngineStepFactory): EngineStepFactory =>
-    (stepOptions, run) =>
-      step(stepOptions, async (call, ...args) => {
-        throwPending();
-        try {
-          return await run(call, ...args);
-        } catch (cause) {
-          throwPendingOver(cause, call.signal);
-          throw cause;
-        }
-      });
+    (stepOptions, run) => {
+      const verifies = stepOptions.verifies ?? stepOptions.kind === 'assertion';
+      return step(stepOptions, (call, ...args) => pending.step(call, (watched) => run(watched, ...args), verifies));
+    };
 
   let locateRevision = 0;
 
@@ -428,7 +424,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const typeRaw = guard('keyboard input', (h) => h.keyboard?.type, (h, call, typeOptions: EngineTypeOptions) => h.keyboard?.type(typeOptions, call));
   const pressRaw = guard('keyboard input', (h) => h.keyboard?.press, (h, call, pressOptions: EnginePressOptions) => h.keyboard?.press(pressOptions, call));
   const startVideoRaw = guard('video recording', (h) => h.artifacts?.startVideo, (h, call) => h.artifacts?.startVideo?.(call));
-  // Collecting a video is the harness's, at the attempt's end too: a failure left for the settle never costs the recording.
+  // A failure left for the settle never costs the recording: `stopVideo` throws it once the recording is written.
   const stopVideoRaw = guard('video recording', (h) => h.artifacts?.stopVideo, (h, call) => h.artifacts?.stopVideo?.(call), false);
   const flushRaw = guard('flushing background handlers', (h) => h.flush, (h, call) => h.flush?.(call), false);
   const infoRaw = guard('handle facts', (h) => h.info, (h, call) => h.info?.(call), false);
@@ -503,7 +499,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
 
   let screenshots = 0;
   let videos = 0;
-  const stopVideo = async (operation: EngineCall, stopOptions?: { readonly discard?: boolean }): Promise<readonly SessionVideoSegment[]> => {
+  const stopVideo = async (operation: SessionCall, stopOptions?: { readonly discard?: boolean }): Promise<readonly SessionVideoSegment[]> => {
     const segments: readonly VideoSegment[] = await stopVideoRaw(operation);
     const written: SessionVideoSegment[] = [];
     for (const segment of segments) {
@@ -526,6 +522,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       }
       written.push({ path: relative, startedAt: segment.startedAt });
     }
+    // A test's `app.stopRecording()` is a step: it fails with what the engine reported, the harness's own stop leaves it.
+    if (operation.diagnostic !== true) pending.throwFirst();
     return written;
   };
   const startVideo = (operation: SessionCall): Promise<void> => startVideoRaw(operation);
@@ -572,30 +570,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     if (unkeptDownloads.length < MAX_UNSETTLED) unkeptDownloads.push(cause);
   });
   const environment = createEnvironmentFacts();
-  /**
-   * Failures the engine reported as `error` events that nothing threw yet,
-   * oldest first: the next step that enters the handle throws the first, and
-   * the settle what no step took. Past `MAX_UNSETTLED` the rest are dropped,
-   * so a handler that throws on every event cannot grow it without bound.
-   */
-  const pending: unknown[] = [];
+  /** Failures the engine reported as `error` events that nothing threw yet: a step throws each, and the settle what no step took. */
+  const pending = new PendingErrors();
   /** Downloads that could not be kept, which fail the attempt when it settles, as `pending` does. */
   const unkeptDownloads: unknown[] = [];
-  const throwPending = (): void => {
-    if (pending.length > 0) throw pending.shift();
-  };
-  /**
-   * Throws a pending error in place of the `cause` a step's call failed with:
-   * one reported while the call ran is its cause, as a route handler that
-   * failed aborts the request the call waited on. Not when the step was given
-   * up on (its signal aborted), where nothing would read it, nor over
-   * `ACTION_MAY_HAVE_COMMITTED`, which a retryable error must never turn into
-   * a retry of input that may have reached the app. Either way it stays queued.
-   */
-  const throwPendingOver = (cause: unknown, signal: AbortSignal): void => {
-    if (signal.aborted || asEngineError(cause)?.code === 'ACTION_MAY_HAVE_COMMITTED') return;
-    throwPending();
-  };
 
   const pushScreen = (snapshot: EngineSnapshot): void => {
     if (screenSink === undefined || !isEngineSnapshot(snapshot) || snapshot.treeUnavailable === true) return;
@@ -627,8 +605,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         hear({ type: 'notice', message: String(event.message) });
         return;
       case 'error':
-        // Kept, never thrown here: the next step, or the settle, fails with it.
-        if (pending.length < MAX_UNSETTLED) pending.push(event.error);
+        // Never thrown here: the step that runs, the next one, or the settle fails with it.
+        pending.report(event.error);
         hear({ type: 'error', error: event.error });
         return;
       case 'console':
@@ -861,10 +839,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       await downloads.settled();
       // A failure a handler reported comes first: it is what went wrong, and a flush that failed after it never masks it.
       // The ones after it are its cascade, dropped so none fails what runs after the settle (an afterEach).
-      if (pending.length > 0) {
-        const [first] = pending.splice(0);
-        throw first;
-      }
+      const reported = pending.drain();
+      if (reported !== undefined) throw reported.error;
       if (unkeptDownloads.length > 0) throw unkeptDownloads.shift();
       if (flushed !== undefined) throw flushed.failure;
     },
@@ -987,9 +963,6 @@ async function disposeLate(handle: unknown): Promise<void> {
     // The open already failed; a dispose that fails too adds nothing to report.
   }
 }
-
-/** Failures `error` events, and downloads that could not be kept, hold for a step or the settle, at most. */
-const MAX_UNSETTLED = 16;
 
 /** How long a handle that opened after its session closed gets to dispose. */
 const LATE_HANDLE_DISPOSE_MS = 10_000;

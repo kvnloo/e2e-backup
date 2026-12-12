@@ -11,7 +11,7 @@
 import { mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { hostedVideoUrl } from '../engine/recording.ts';
-import { diagnosticCall, EngineError, type EngineCall, type SessionVideoSegment, type TargetSession } from '../engine/surface.ts';
+import { diagnosticCall, EngineError, type EngineCall, type SessionCall, type SessionVideoSegment, type TargetSession } from '../engine/surface.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
 import type { RecordedVideo } from '../types.ts';
 import { artifactFile } from './artifacts.ts';
@@ -52,7 +52,7 @@ class SessionRecordings {
   /** Stops the attempt's video and returns its segments; with `discard`, a recording handed over as data is never written. */
   async stopAttemptVideo(operation: EngineCall, options?: { readonly discard?: boolean }): Promise<readonly SessionVideoSegment[]> {
     if (this.holder === 'attempt') this.holder = undefined;
-    return this.session.artifacts.stopVideo!(operation, options);
+    return this.session.artifacts.stopVideo!(diagnosticCall(operation), options);
   }
 
   /**
@@ -81,7 +81,8 @@ class SessionRecordings {
       await startVideo(operation);
     } catch (cause) {
       this.holder = undefined;
-      await stopVideo(operation).catch(() => undefined);
+      // Diagnostic: a pending failure stays for the step to throw, rather than lost in the cleanup.
+      await stopVideo(diagnosticCall(operation)).catch(() => undefined);
       throw cause;
     }
     this.spans = index;
@@ -91,8 +92,9 @@ class SessionRecordings {
    * Stops the running span, moves its files into `recordings/`, and
    * registers each file or link as a video artifact; returns their artifact
    * ids and what the test sees, absolute paths and links in play order.
+   * The harness's own stop at the attempt's end is diagnostic.
    */
-  async stopSpan(operation: EngineCall, sink: ArtifactSink): Promise<{ readonly ids: readonly string[]; readonly videos: readonly [RecordedVideo, ...RecordedVideo[]] }> {
+  async stopSpan(operation: SessionCall, sink: ArtifactSink): Promise<{ readonly ids: readonly string[]; readonly videos: readonly [RecordedVideo, ...RecordedVideo[]] }> {
     const span = this.holder;
     if (span === undefined || span === 'attempt') {
       throw new TestError('INVALID_ARGUMENT', 'app.stopRecording: no recording is running; call app.startRecording() first');

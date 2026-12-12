@@ -173,7 +173,8 @@ export class CallBudget {
   async run<T>(work: () => Promise<T>): Promise<T> {
     try {
       this.check();
-      return await withAbort(() => withTimeout(work(), Math.max(1, this.deadline.remaining()), () => this.end()), this.call.signal, () => this.aborted());
+      // The abort race sits inside the timeout, so a cancellation settles both and clears the timer.
+      return await withTimeout(withAbort(work, this.call.signal, () => this.aborted()), Math.max(1, this.deadline.remaining()), () => this.end());
     } catch (cause) {
       throw this.translate(abortedCause(cause, this.call.signal, () => this.aborted()), this.label, this.committed);
     }

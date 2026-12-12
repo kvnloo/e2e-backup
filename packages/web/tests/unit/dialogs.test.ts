@@ -196,6 +196,20 @@ describe('BackgroundHandlers', () => {
     expect(reported).toEqual([expect.objectContaining({ code: 'ASSERTION_FAILED' })]);
   });
 
+  it('still waits for a handler that starts after a failure, which a test may have caught', async () => {
+    const reported: unknown[] = [];
+    const handlers = new BackgroundHandlers((error) => reported.push(error));
+    handlers.track('dialog', new Promise<void>(() => undefined));
+    handlers.fail(new TestError('ASSERTION_FAILED', 'the route handler threw'));
+    handlers.track('route', new Promise<void>(() => undefined));
+    await handlers.flush({ timeoutMs: 20, signal: new AbortController().signal });
+    // Only the route handler that started after the failure is named: the dialog handler running alongside it is not waited for.
+    expect(reported).toEqual([
+      expect.objectContaining({ code: 'ASSERTION_FAILED' }),
+      expect.objectContaining({ code: 'CLEANUP_TIMEOUT', message: expect.stringContaining('a route handler was still running') }),
+    ]);
+  });
+
   it('never fails the engine when its report listener throws', async () => {
     const handlers = new BackgroundHandlers(() => {
       throw new Error('listener failed');

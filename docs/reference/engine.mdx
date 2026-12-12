@@ -772,11 +772,16 @@ each failure once, as it happens. Core holds it for the test: the next step
 that reaches the handle fails with it before the engine sees the step, and so
 does a step whose call fails while the event arrives, since the event is its
 cause. That covers the handle's operations and the steps an engine builds
-with [`step`](#steps). Core's own reads (`info`, `flush`, the attempt's
-video, the failure evidence) leave it alone, and so does a call that failed
-with `ACTION_MAY_HAVE_COMMITTED`. With no step left, the attempt fails with
-the first one as it settles, and the rest are dropped. An error already classified keeps its code. Don't hold failures in
-the engine to throw from a later call: core already does that.
+with [`step`](#steps). A step built with `step` that verifies (an assertion,
+or `verifies: true`) fails with an event that arrives while it runs, even
+when its read matched: core aborts its `call.signal`, so a wait in it ends at
+once. Don't check for failures inside your own poll loops. Core's own reads
+(`info`, `flush`, the attempt's video, the failure evidence) leave it alone,
+and so does a call that failed with `ACTION_MAY_HAVE_COMMITTED`. With no step
+left, the attempt fails with the first one as it settles, and the rest are
+dropped. An error already classified keeps its code, but a retryable one
+reaches the step as not retryable, so no retry loop drops it. Don't hold
+failures in the engine to throw from a later call: core already does that.
 
 `flush(call)` waits for handlers still running, so the failure they
 report lands before core captures failure evidence and fixes the verdict.

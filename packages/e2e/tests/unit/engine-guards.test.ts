@@ -164,6 +164,17 @@ describe('CallBudget', () => {
     expect(budget.live()).toBe(false);
   });
 
+  it('clears its deadline timer once a cancellation settles the call, so nothing holds the process', async () => {
+    vi.useFakeTimers();
+    const cancelling = new AbortController();
+    const budget = new CallBudget(call(60_000, cancelling.signal), 'tap');
+    const waiting = budget.run(() => new Promise<never>(() => undefined));
+    expect(vi.getTimerCount()).toBe(1);
+    cancelling.abort();
+    await expect(waiting).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('keeps a classified failure as it is, and makes an unclassified one ENGINE_FAILURE', async () => {
     const refused = new EngineError('NOT_ACTIONABLE', 'covered', { retryable: false });
     await expect(new CallBudget(call(1_000), 'tap').run(() => Promise.reject(refused))).rejects.toBe(refused);
