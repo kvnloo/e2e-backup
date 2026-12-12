@@ -329,9 +329,10 @@ export default {
 - `storage` (`test.setup` and `session`) works on local iOS simulators
   (dedicated test simulators: keychain capture is simulator-wide), local
   Android emulators/devices (debuggable builds via `run-as`, or rooted Google
-  APIs emulators; Keystore-encrypted tokens stay device-bound so use
-  `workers: 1`), and any `DeviceProvider` implementing `storage`. Requires a
-  reverse-DNS `app.bundleId` with the app installed on each worker device
+  APIs emulators), and any `DeviceProvider` implementing `storage`. Android
+  Keystore-encrypted tokens stay device-bound: use `workers: 1` for the primary
+  device and sign in separately on a second device opened by `context.create()`.
+  Requires a reverse-DNS `app.bundleId` with the app installed on each worker device
   beforehand; saved and restored state is cleared when the handle closes.
   Omitted for hosted `DeviceProvider`s without `storage`, physical iOS devices,
   non-macOS iOS hosts, and remote daemons; a `DeviceProvider` with `storage`
