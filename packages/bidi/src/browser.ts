@@ -31,7 +31,7 @@ import type { BidiContextExpectation, BidiContextMembers, BidiScreenMembers, Bid
 import { isSize } from './options.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
-import { urlPattern, describeExpectedUrl } from './url-glob.ts';
+import { urlPattern, describeExpectedUrl } from '@e2e-dev/dom';
 
 /** One read of a matcher poll: whether the condition holds (undefined: nothing to read yet), and what was seen. */
 interface Sample {

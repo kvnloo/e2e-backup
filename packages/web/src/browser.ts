@@ -62,7 +62,7 @@ import {
   toWaitPattern,
   type NormalizedRoutePattern,
 } from './route-pattern.ts';
-import { urlPattern } from './url-glob.ts';
+import { urlPattern } from '@e2e-dev/dom';
 import { pageExpectation, readUrl, waitForUrlStep } from './expectation.ts';
 import type { BrowserName } from './browser-connection.ts';
 import type { PlaywrightSurface } from './surface.ts';

@@ -13,7 +13,7 @@ import { patternLabel } from './route-pattern.ts';
 import type { Browser, BrowserExpectation } from './browser.ts';
 import { waitDeadline } from './operation-budget.ts';
 import { isTestErrorCode } from './support.ts';
-import { describeExpectedUrl, urlPattern } from './url-glob.ts';
+import { describeExpectedUrl, urlPattern } from '@e2e-dev/dom';
 
 type Options = { timeout?: number } | undefined;
 

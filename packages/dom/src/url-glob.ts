@@ -1,5 +1,5 @@
 /**
- * The web engine's one URL pattern grammar, Playwright's. `screen.waitForURL`,
+ * Web and BiDi share Playwright's URL pattern grammar. `screen.waitForURL`,
  * `route`, `unroute`, `waitForResponse`, and `waitForRequest` read every string as a URL glob,
  * so one with no wildcard matches that URL exactly, and a RegExp against the
  * full URL. `expect(screen).toHaveURL` compares a string exactly
@@ -13,7 +13,7 @@ import { TestError, type TextPattern } from '@e2e-dev/core/engine';
 const UNRESOLVED_GLOB_SCHEMES = ['about:', 'data:', 'chrome:', 'edge:', 'file:'];
 
 /** A URL pattern compiled once against the base URL. */
-export interface UrlPattern {
+interface UrlPattern {
   /** Whether a URL matches the pattern. */
   readonly matches: (url: string) => boolean;
   /** The pattern as a failed wait prints it: a string resolved against the base, a RegExp as written. */
