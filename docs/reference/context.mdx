@@ -435,7 +435,7 @@ await agent.act('Pay with the saved card');
 | `reload` on a screen | - | yes | - | - |
 | [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) on a screen | - | - | - | yes |
 | `context.create` | yes | yes | - | yes |
-| `context.create({ session })` | yes | - | - | - |
+| `context.create({ session })` | yes | - | - | [yes, on supported devices](/reference/mobile#session-storage) |
 
 A member marked - is a type error when `test` comes from the engine's
 package or from [`createTest`](/reference/test#createtest), with one
