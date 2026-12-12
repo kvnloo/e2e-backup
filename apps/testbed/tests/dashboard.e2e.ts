@@ -2,17 +2,17 @@ import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
 test.describe('dashboard', { tags: ['auth'] }, () => {
-  test('authenticated session reaches the dashboard directly', { session: 'admin' }, async ({ screen, context }) => {
+  test('authenticated session reaches the dashboard directly', { session: 'admin' }, async ({ screen }) => {
     await screen.navigate('/dashboard');
-    await expect(context).toHaveURL('/dashboard');
+    await expect(screen).toHaveURL('/dashboard');
     await expect(screen.getByRole('status', 'Greeting')).toHaveText(
       'Welcome back, admin!',
     );
   });
 
-  test('a session saved from a cookie reaches the dashboard directly', { session: 'admin-cookie' }, async ({ screen, context }) => {
+  test('a session saved from a cookie reaches the dashboard directly', { session: 'admin-cookie' }, async ({ screen }) => {
     await screen.navigate('/dashboard');
-    await expect(context).toHaveURL('/dashboard');
+    await expect(screen).toHaveURL('/dashboard');
     await expect(screen.getByRole('status', 'Greeting')).toHaveText(
       'Welcome back, admin!',
     );
@@ -30,17 +30,17 @@ test.describe('dashboard', { tags: ['auth'] }, () => {
     await expect(screen.getByRole('status', 'Greeting')).toHaveText('Welcome back, admin!');
   });
 
-  test('signing out invalidates the session', { session: 'admin' }, async ({ screen, context }) => {
+  test('signing out invalidates the session', { session: 'admin' }, async ({ screen }) => {
     await screen.navigate('/dashboard');
     await screen.getByRole('link', 'Sign out').tap();
-    await expect(context).toHaveURL('/login');
+    await expect(screen).toHaveURL('/login');
     await screen.navigate('/dashboard');
-    await expect(context).toHaveURL('/login');
+    await expect(screen).toHaveURL('/login');
   });
 
-  test('anonymous visitors are redirected to login', async ({ context, screen }) => {
+  test('anonymous visitors are redirected to login', async ({ screen }) => {
     await screen.navigate('/dashboard');
-    await expect(context).toHaveURL('/login');
+    await expect(screen).toHaveURL('/login');
     await expect(screen.getByRole('heading', 'Sign in')).toBeVisible();
   });
 

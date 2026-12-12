@@ -8,6 +8,7 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
   void (context.screen satisfies WebScreen);
   void ((await screen.url()) satisfies string);
   await screen.navigate('/settings', { timeout: 5_000 });
+  // @ts-expect-error waitUntil is available only on the deprecated browser.goto
   await screen.navigate('/settings', { waitUntil: 'domcontentloaded', timeout: 5_000 });
   // @ts-expect-error goto is the deprecated browser's, not the screen's
   void screen.goto;
@@ -35,6 +36,7 @@ test('a web test reads its tabs as screens', async ({ app, context, screen }) =>
   void context.restart();
   await expect(screen).toHaveURL('/done');
   await expect(screen).not.toHaveTitle('Gone');
+  // @ts-expect-error URL assertions require a specific screen
   await expect(context).toHaveURL('/done');
   // @ts-expect-error reads are on the screen
   void context.url();

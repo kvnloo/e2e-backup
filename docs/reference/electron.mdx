@@ -194,7 +194,7 @@ export default {
   the app quit. [`app.open({ restart: true })`](#open) relaunches on the
   same data, and `context.storage.clear()` empties it and leaves the app
   closed.
-- Screens have no `navigate` or `back`. The deprecated `app.back()` goes to
+- `screen.navigate()` and `screen.back()` reject with `UNSUPPORTED_CAPABILITY`. The deprecated `app.back()` goes to
   the first window's previous history entry and returns
   once the window shows it. A navigation the app or one of its frames starts
   meanwhile can end that wait early. It fails with `NOT_ACTIONABLE` when there

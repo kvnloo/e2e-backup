@@ -27,7 +27,7 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     await expect.poll(() => popup.title()).toBe('Receipt');
     expect(await popup.url()).toContain('/content?html=');
     // Opening it did not make it the active tab.
-    await expect(context).toHaveTitle('Checkout');
+    await expect(screen).toHaveTitle('Checkout');
     expect([await screen.isActive(), await popup.isActive()]).toEqual([true, false]);
     // A matcher finds the open popup by its URL or title, and waits for one that is not open yet.
     expect((await context.waitForScreen({ title: 'Receipt', url: /\/content\?html=/ })) === popup).toBe(true);
@@ -40,7 +40,7 @@ test.describe('context screens', { platforms: ['web'] }, () => {
 
     await popup.activate();
     expect([await screen.isActive(), await popup.isActive()]).toEqual([false, true]);
-    await expect(context).toHaveTitle('Receipt');
+    await expect(popup).toHaveTitle('Receipt');
     // The popup is the active tab, and `screen` still reads the opener.
     await expect(screen.getByRole('status')).toHaveText('Paid: order 7');
     await expect(screen.getByRole('heading', 'Receipt')).toHaveCount(0);
@@ -52,7 +52,7 @@ test.describe('context screens', { platforms: ['web'] }, () => {
     await popup.close();
     expect(await popup.isClosed()).toBe(true);
     expect((await context.screens()).map((each) => each === screen)).toEqual([true]);
-    await expect(context).toHaveTitle('Checkout');
+    await expect(screen).toHaveTitle('Checkout');
     await expect(screen.getByRole('status')).toHaveText('Paid: order 7');
   });
 
@@ -77,7 +77,7 @@ test.describe('a locator built on a screen\'s locator', { platforms: ['web'] }, 
     await screen.navigate(FIRST_TAB);
     const other = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap());
     await other.activate();
-    await expect(context).toHaveTitle('Other');
+    await expect(other).toHaveTitle('Other');
 
     const first = screen.getByTestId('box');
     // The other tab is active, but a selector within `screen`'s locator keeps the first tab, as `within.locator(selector)` would.

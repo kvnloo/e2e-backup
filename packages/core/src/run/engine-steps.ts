@@ -40,15 +40,16 @@ export function engineStepFactory(environment: StepEnvironment, engine: LocatorE
         const body = async (): Promise<Result> => {
           const declared = typeof options.timeout === 'function' ? options.timeout(...args) : options.timeout;
           const timeoutMs = declared === false ? false : resolvedBudget(declared, engine, environment, name);
+          const url = options.browserUrl?.(...args);
           const operation = engine.operation(timeoutMs === false ? undefined : timeoutMs);
           const { call, done } = engineCall(timeoutMs === false ? { ...operation, timeoutMs: environment.budget.deadline.remaining() } : operation);
-          const [url] = args;
           const target = environment.target;
           const { app } = engine.session;
           const running = options.opens === true ? openStep(app, () => opening(run(call, ...args), url, target)) : screenOnly(scope, app, () => run(call, ...args));
           const bounded = timeoutMs === false ? running : withTimeout(running, timeoutMs, () => new TestError('ACTION_FAILED', `${name} exceeded its timeout of ${timeoutMs}ms`));
           try {
             const result = await bounded;
+            if (options.closes === true) app.markClosed();
             if (viewport !== undefined) environment.steps.attachViewport(viewport);
             return result;
           } finally {
@@ -62,7 +63,7 @@ export function engineStepFactory(environment: StepEnvironment, engine: LocatorE
 }
 
 /** A step that opens the app: a refused connection is the app being down, reported inside the step, so the step records and redacts the error the caller gets. */
-function opening<Result>(running: Promise<Result>, url: unknown, target: StepEnvironment['target']): Promise<Result> {
+function opening<Result>(running: Promise<Result>, url: string | undefined, target: StepEnvironment['target']): Promise<Result> {
   return typeof url === 'string' && target !== undefined ? running.catch((cause: unknown) => Promise.reject(failedOpen(target, url, cause))) : running;
 }
 

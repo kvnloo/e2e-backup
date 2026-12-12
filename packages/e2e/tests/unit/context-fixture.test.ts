@@ -76,6 +76,28 @@ describe('the context fixture', () => {
     expect(session.app.isOpen).toBe(true);
   });
 
+  it('does not treat a deep link as the URL of an unreachable browser app', async () => {
+    const extend = () => (): EngineExtension => ({
+      screen: (_screen, _info, step) => ({
+        navigate: step({ name: 'screen.navigate', opens: true, label: (_url: string) => 'myapp://reset' }, async (_call, _url: string) => {
+          throw new TestError('ACTION_FAILED', 'ECONNREFUSED on device');
+        }),
+      }),
+    });
+    const { context, steps } = await windowed({ navigation: true, extend });
+    await expect(context.screen.navigate('myapp://reset?token=SECRET#HASH')).rejects.toMatchObject({ code: 'ACTION_FAILED', message: 'ECONNREFUSED on device' });
+    expect(JSON.stringify(steps.all())).not.toMatch(/SECRET|HASH|app\.url|app\.command/);
+  });
+
+  it('marks the app closed when an engine close step succeeds', async () => {
+    const extend = () => (_handle: FakeHandle, step: EngineStepFactory): EngineExtension => ({
+      aliases: { device: { closeApp: step({ name: 'device.closeApp', closes: true }, async () => undefined) } },
+    });
+    const { fixtures, context } = await windowed({ extend });
+    await (fixtures as unknown as { device: { closeApp(): Promise<void> } }).device.closeApp();
+    await expect(context.screen.title()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
+  });
+
   it('keeps the app closed after two overlapping screen navigations fail', async () => {
     const pending: ((cause: Error) => void)[] = [];
     const extend = () => (): EngineExtension => ({

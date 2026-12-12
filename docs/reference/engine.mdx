@@ -394,7 +394,7 @@ reaches the engine.
 | `screen.screenshot({ clip })` | `artifacts`, with `observe`. Available from `e2e` 0.27.0 |
 | `screen.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `artifacts` that can capture the whole page; an engine that cannot throws `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0 |
 | every [`video` mode](/reference/config#recording) but `off`, from the config, a target, a test, or `--video` | `artifacts` |
-| `screen.navigate(url)`, `screen.back()` | the engine's own [`screen` members](#context-and-screen-members); the agent's `navigate` and `back` verbs use the `navigate` and `back` hooks |
+| `screen.navigate(url)`, `screen.back()` | the `navigate` and `back` hooks, or specialized [`screen` members](#context-and-screen-members) |
 | `app.open()` | the extension's [`appOpen`](#extensions), else `navigate` to `app.url`, else `restart` |
 | `app.close()` | `closeApp` |
 | `context.storage.clear()` | `reset` |
@@ -1357,9 +1357,8 @@ export interface NormalizedBaseUrl {
 
 Steering hooks behind `app.open()`, `app.close()`,
 `context.storage.clear()`, and the agent's `navigate`, `back`, and
-`resize_viewport` verbs. `screen.navigate()` and `screen.back()` are
-[`screen` members](#context-and-screen-members) an engine adds, which
-usually call the same code.
+`resize_viewport` verbs. `screen.navigate()` and `screen.back()` use
+these hooks unless the engine [specializes them](#context-and-screen-members).
 
 | Hook | Behind |
 | --- | --- |
@@ -2069,7 +2068,7 @@ export interface VideoLink {
 
 The runner calls `startVideo` for an attempt whose
 [video mode](/reference/config#video) records, and for each
-[`screen.startRecording()`](/reference/screen), so one handle may
+[`context.startRecording()`](/reference/context#startrecording), so one handle may
 start and stop several times, never overlapping. It writes the videos a stop
 returns before the next start.
 
@@ -2149,7 +2148,7 @@ attempts a reused handle serves, so keep state on the handle, not in
 `extend`. `step` there is bound to that call's step recorder and budgets.
 `screen` is a `ScreenScope` over the context's focused screen, whichever it
 is when a call runs: the screen's queries and input, without `navigate`,
-`back`, `screenshot`, and recording. A `context` member builds a locator over
+`back`, and `screenshot`. A `context` member builds a locator over
 it with [`customLocator`](#context-and-screen-members). `ScreenScope` is
 available from `e2e` 0.27.0: earlier releases pass a `Screen`.
 
@@ -2184,7 +2183,7 @@ export type AnyEngineExtension = EngineExtension<object, object, EngineContextAl
 | `app` | Members copied flat onto `app` beside `open` and `close`, such as `app.baseUrl` or `app.install()`. Available from `e2e` 0.27.0. |
 | `appOpen` | What `app.open(options)` runs, for an app that is no URL to open or that takes options of its own beside `restart` and `timeout`, such as a device's pinned app or Electron's launch arguments. It checks its options itself. Build it with `step` and `opens: true`, so the open is recorded and the app counts as open. Without it, `app.open()` opens the first screen at the app's URL through `navigate`, or relaunches the app through `restart`. Available from `e2e` 0.27.0. |
 | `metadata` | What `context.metadata` reads: facts about what the context runs on, such as `{ browser: 'chromium', version: '141.0' }`. A getter is read on each access, so a fact the engine learns late is current. Without it, `context.metadata` is `{}`. |
-| [`screen`](#context-and-screen-members) | Members copied onto each screen of the handle. A member may not have the name of a core one, `keyboard` included. An engine that navigates adds `navigate` and `back` here, built with `step` and `opens: true` on `navigate`. |
+| [`screen`](#context-and-screen-members) | Members copied onto each screen of the handle. Only `navigate` and `back` can replace core members. Specialize them here, built with `step` and `opens: true` on `navigate`. |
 | `keyboard` | Builds each screen's `screen.keyboard` from core's (`core`): core's with keys of the engine's own beside it, such as a device's `isShown`, or a keyboard of the engine's own, such as a browser's that takes every key name. Without it, a screen has core's. Available from `e2e` 0.27.0. |
 | [`agentTools`](#agent-tools) | Platform-specific tools offered to the agent beside the built-in grammar. |
 | `aliases` | The deprecated top-level fixtures the engine keeps for tests written before its members moved onto `context`: `{ browser }` makes `({ browser })` and `session.browser` read that object. Only `browser` and `device` are supported. New engines declare none. One the engine does not keep reads `undefined`. |
@@ -2230,6 +2229,8 @@ export interface EngineStepOptions<Args extends unknown[]> {
   readonly timeout?: EngineStepBudget | ((...args: Args) => EngineStepBudget | undefined);
   readonly verifies?: boolean;
   readonly opens?: boolean;
+  readonly browserUrl?: (...args: Args) => string;
+  readonly closes?: boolean;
 }
 ```
 
@@ -2241,7 +2242,8 @@ export interface EngineStepOptions<Args extends unknown[]> {
 | `viewport` | A function of the arguments that returns the viewport to record after success, or `undefined` | none |
 | `timeout` | `'action'`, `'assertion'`, `'lifecycle'` (a navigation's: `launch({ timeout })` bounded by the test's), `'test'`, milliseconds, `false`, or a function of the arguments returning one, such as `(url, options) => options?.timeout ?? 'lifecycle'` | `'action'` |
 | `verifies` | `boolean` | `true` for assertions |
-| `opens` | `boolean` | `false` |
+| `opens`, `closes` | `boolean` | `false` |
+| `browserUrl` | Returns the URL of a browser navigation | none |
 
 - When the caller invokes the step, core reads `viewport` and copies only
   `width`, `height`, and `scale`. A successful step records the copy if both
@@ -2268,8 +2270,9 @@ export interface EngineStepOptions<Args extends unknown[]> {
 - A wait may set `verifies` as well.
 - `opens: true` marks a step that opens the app, as `navigate` and
   `appOpen` do. Once it resolves, screen operations run where they failed
-  with `APP_NOT_OPEN` before, and a connection nothing answered at the URL
-  its first argument names is `APP_UNREACHABLE`. Every other step `screen`
+  with `APP_NOT_OPEN` before. Set `closes: true` for a step that closes the app.
+  Browser navigation steps can pass `browserUrl: (url) => url` to report
+  refused connections as `APP_UNREACHABLE`. Every other step `screen`
   builds fails with `APP_NOT_OPEN` while the app is not open. Available
   from `e2e` 0.27.0.
 
@@ -2287,8 +2290,8 @@ extend(step) {
     screen: (screen, info, step) => ({
       url: step({ name: 'screen.url' }, (call) => session.url(call)),
       navigate: step(
-        { name: 'screen.navigate', label: (url: string) => url, opens: true, timeout: 'lifecycle' },
-        (call, url: string, options?: { waitUntil?: 'load' | 'commit' }) => session.navigate(url, options?.waitUntil ?? 'load', call),
+        { name: 'screen.navigate', label: (url: string) => url, browserUrl: (url) => url, opens: true, timeout: 'lifecycle' },
+        (call, url: string) => session.navigate(url, call),
       ),
     }),
   };
@@ -2297,11 +2300,8 @@ extend(step) {
 
 - Every screen of the handle gets them: the context's own screen on a
   handle with one, each tab or window on one that declares `screens`.
-- A member that has the name of a core one fails with `INVALID_CONFIG`,
-  `keyboard` included.
-- `navigate` and `back` are screen members of the engine's own, so an
-  engine without them, such as the desktop's, has none. Build `navigate`
-  with `opens: true`.
+- Only `navigate` and `back` can replace core members. Build `navigate`
+  with `opens: true`. Other name collisions fail with `INVALID_CONFIG`.
 - `screen.keyboard` comes from the `keyboard` hook beside `screen`, built
   once per screen with that screen's `step`. Available from `e2e` 0.27.0.
 
@@ -2360,6 +2360,11 @@ screen: (screen) => ({
 | `INVALID_LOCATOR` | `customLocator` or `scopeScreen` with a value that is not a screen or locator e2e made. |
 
 #### Expectations
+
+When a screen matcher takes a locator, call
+`assertScreenLocator(screen, locator, 'expect(screen).toHaveClass')` before
+reading it. The helper from `@e2e-dev/core/engine` throws `INVALID_LOCATOR`
+if the locator belongs to another screen or context.
 
 `expectable(target, matchers)`, imported from `e2e/engine`, attaches an
 expectation surface so `expect(member)` returns it. `matchers` runs on the

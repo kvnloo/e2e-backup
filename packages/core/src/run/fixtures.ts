@@ -503,7 +503,7 @@ export const CORE_FIXTURES: { readonly [Name in keyof CoreFixtureValues]: CoreFi
         close: () =>
           owner.kind === 'made'
             ? owner.close()
-            : Promise.reject(new TestError('INVALID_ARGUMENT', "context.close() closes a context that context.create() made: the test's own context closes with the test")),
+            : Promise.reject(new TestError('INVALID_ARGUMENT', "context.close() closes a context that context.create() made: the test's own context closes with the test. To close the app while keeping the context, call app.close()")),
         dispose: () => (owner.kind === 'made' ? owner.close() : Promise.resolve()),
         agent: () => fixtures.agent,
       });

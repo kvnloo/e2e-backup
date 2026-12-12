@@ -110,7 +110,7 @@ function contextLine(session: RunCodeSession): string {
     // Members that cannot be built now fail where the code first calls one, with their own error.
   }
   const windows = ['screens', 'waitForScreen', 'newScreen'].filter((name) => context !== undefined && name in context).map((name) => `${name}()`);
-  const core = ['platform', 'metadata', 'app', 'screen', 'storage', ...windows].join(', ');
+  const core = ['platform', 'metadata', 'app', 'screen', 'storage', 'startRecording()', 'stopRecording()', ...windows].join(', ');
   return `context: a test body's context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`;
 }
 

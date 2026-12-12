@@ -1,12 +1,12 @@
 /**
- * The matchers `expect(screen)` and `expect(context)` reach on a web target:
+ * The matchers `expect(screen)` and `expect(browser)` reach on a web target:
  * `toHaveURL`, `toHaveTitle`, and `toHaveClass`, and the poll behind them
- * and `screen.waitForURL`. A screen's read its own tab, the context's the
+ * and `screen.waitForURL`. A screen's read its own tab, the browser's the
  * tab shown.
  */
 
-import type { Locator, TextMatch } from '@e2e-dev/core';
-import { describePattern, EngineError, matchesText, pollCondition, rejectUnknownOptions, TestError, toTextPattern, urlMatches, withTimeout, type EngineCall, type EngineStepFactory } from '@e2e-dev/core/engine';
+import type { Locator, ScreenScope, TextMatch } from '@e2e-dev/core';
+import { assertScreenLocator, describePattern, EngineError, matchesText, pollCondition, rejectUnknownOptions, TestError, toTextPattern, urlMatches, withTimeout, type EngineCall, type EngineStepFactory } from '@e2e-dev/core/engine';
 import type { BrowserExpectation } from './browser.ts';
 import { timeoutOption, waitDeadline } from './operation-budget.ts';
 import { isTestErrorCode } from './support.ts';
@@ -28,7 +28,7 @@ export interface PollCall {
 
 /**
  * Polls one browser condition until it holds, and fails with the last read a
- * little before the call's own timeout: the loop behind `expect(context)`
+ * little before the call's own timeout: the loop behind `expect(browser)`
  * and `screen.waitForURL`. Every read is bounded by what is left of the
  * poll, so a page that stops answering ends it at its own timeout.
  */
@@ -55,6 +55,7 @@ export async function poll(call: EngineCall, what: PollCall, label: string, read
 
 /** What the matchers read: the URL and the title of a tab, and the app's URL a relative expectation resolves against. */
 export interface PageReaders {
+  readonly screen?: ScreenScope;
   url(call: EngineCall): Promise<string>;
   title(call: EngineCall): Promise<string>;
   baseHref(): string;
@@ -100,6 +101,7 @@ export function pageExpectation(step: EngineStepFactory, readers: PageReaders): 
         { name: `${prefix}toHaveClass`, kind: 'assertion', label: (_target, expected) => String(expected), timeout: (_target, _expected, options) => timeoutOption(options) ?? 'assertion' },
         async (call, target, expected, options) => {
           validate('toHaveClass', options);
+          if (readers.screen !== undefined) assertScreenLocator(readers.screen, target, 'expect(screen).toHaveClass');
           const pattern = toTextPattern(expected, { exact: true });
           await poll(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (read) => {
             let value: string | null | undefined;

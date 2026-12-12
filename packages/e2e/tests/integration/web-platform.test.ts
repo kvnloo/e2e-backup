@@ -54,10 +54,10 @@ test('deterministic queries and reads', async ({ app, screen }) => {
   expect(await screen.getByTestId('items').getAttribute('__proto__')).toBeNull();
 });
 
-test('class assertions report the observed class on failure', async ({ app, context, screen }) => {
+test('class assertions report the observed class on failure', async ({ app, screen }) => {
   await app.open();
   try {
-    await expect(context).toHaveClass(screen.locator('#class-card'), 'card inactive', { timeout: 300 });
+    await expect(screen).toHaveClass(screen.locator('#class-card'), 'card inactive', { timeout: 300 });
     throw new Error('toHaveClass unexpectedly passed');
   } catch (error) {
     if (!(error instanceof Error) || !error.message.includes('class "card active"')) throw error;
@@ -383,7 +383,7 @@ for (const url of ['view-source:' + marker, 'VIEW-SOURCE:' + marker, '  view-sou
     await leakCheck(context);
   });
 }
-test('app.open and browser.goto admit about:blank', async ({ app, browser, context, screen }) => {
+test('app.open and browser.goto admit about:blank', async ({ app, browser, screen }) => {
   await app.open();
   await app.open('about:blank');
   await browser.goto('about:blank');
@@ -393,7 +393,7 @@ test('setCookies refuses about:blank', async ({ app, context }) => {
   await app.open();
   await context.setCookies([{ name: 'flavor', value: 'oatmeal', url: 'about:blank' }]);
 });
-test('browser.goto refuses view-source', async ({ app, browser, context }) => {
+test('browser.goto refuses view-source', async ({ app, browser, context, screen }) => {
   await app.open();
   await browser.goto('view-source:' + marker);
   await leakCheck(context);
@@ -408,7 +408,7 @@ import { expect } from 'e2e';
 
 test('class assertions poll for a node that arrives late', async ({ app, context, screen }) => {
   await app.open('/classes');
-  await expect(context).toHaveClass(screen.locator('#late-card'), 'card late', { timeout: 1800 });
+  await expect(screen).toHaveClass(screen.locator('#late-card'), 'card late', { timeout: 1800 });
 });
 
 test('reads wait for a node that arrives late', async ({ app, screen }) => {
@@ -422,52 +422,52 @@ test('a read of a node that never arrives fails with LOCATOR_NOT_FOUND', async (
   await screen.getByText('Never card').textContent();
 });
 
-test('class assertions on an ambiguous locator fail at once', async ({ app, context, screen }) => {
+test('class assertions on an ambiguous locator fail at once', async ({ app, screen }) => {
   await app.open('/classes');
-  await expect(context).toHaveClass(screen.locator('.dup'), 'dup', { timeout: 1800 });
+  await expect(screen).toHaveClass(screen.locator('.dup'), 'dup', { timeout: 1800 });
 });
 
-test('an empty class attribute is an empty class list', async ({ app, context, screen }) => {
+test('an empty class attribute is an empty class list', async ({ app, screen }) => {
   await app.open('/classes');
-  await expect(context).toHaveClass(screen.locator('#blank-card'), '');
+  await expect(screen).toHaveClass(screen.locator('#blank-card'), '');
 });
 
-test('class assertions on a node that never arrives fail as assertions', async ({ app, context, screen }) => {
+test('class assertions on a node that never arrives fail as assertions', async ({ app, screen }) => {
   await app.open('/classes');
-  await expect(context).toHaveClass(screen.locator('#never-card'), 'card', { timeout: 300 });
+  await expect(screen).toHaveClass(screen.locator('#never-card'), 'card', { timeout: 300 });
 });
 
-test('a missing class attribute is not an empty class list', async ({ app, context, screen }) => {
+test('a missing class attribute is not an empty class list', async ({ app, screen }) => {
   await app.open('/classes');
-  await expect(context).toHaveClass(screen.getByTestId('items'), '', { timeout: 300 });
+  await expect(screen).toHaveClass(screen.getByTestId('items'), '', { timeout: 300 });
 });
 
-test('toHaveURL ignoreCase folds the comparison', async ({ app, context }) => {
+test('toHaveURL ignoreCase folds the comparison', async ({ app, screen }) => {
   await app.open('/classes');
-  await expect(context).toHaveURL('/CLASSES', { ignoreCase: true });
-  await expect(context).toHaveURL(/CLASSES$/, { ignoreCase: true });
-  await expect(context).not.toHaveURL('/CLASSES', { timeout: 300 });
+  await expect(screen).toHaveURL('/CLASSES', { ignoreCase: true });
+  await expect(screen).toHaveURL(/CLASSES$/, { ignoreCase: true });
+  await expect(screen).not.toHaveURL('/CLASSES', { timeout: 300 });
 });
 
-test('a negated toHaveURL ignoreCase fails on a case-folded match', async ({ app, context }) => {
+test('a negated toHaveURL ignoreCase fails on a case-folded match', async ({ app, screen }) => {
   await app.open('/classes');
-  await expect(context).not.toHaveURL('/CLASSES', { ignoreCase: true, timeout: 300 });
+  await expect(screen).not.toHaveURL('/CLASSES', { ignoreCase: true, timeout: 300 });
 });
 
-test('a relative toHaveURL prints the expected URL resolved', async ({ app, context }) => {
+test('a relative toHaveURL prints the expected URL resolved', async ({ app, screen }) => {
   await app.open('/classes');
-  await expect(context).toHaveURL('/about', { timeout: 300 });
+  await expect(screen).toHaveURL('/about', { timeout: 300 });
 });
 
-test('waitForURL reads URL globs, and toHaveURL compares exactly, as in Playwright', async ({ app, context, screen }) => {
+test('waitForURL reads URL globs, and toHaveURL compares exactly, as in Playwright', async ({ app, screen }) => {
   await app.open('/classes?tab=a');
   await screen.waitForURL('**/classes?tab=a');
   await screen.waitForURL('/class*?tab=*');
   await screen.waitForURL('**/{about,classes}?tab=a');
   // toHaveURL reads \`*\` and \`{\` as themselves, so a URL with braces in its query compares exactly.
-  await expect(context).not.toHaveURL('**/classes?tab=a', { timeout: 300 });
+  await expect(screen).not.toHaveURL('**/classes?tab=a', { timeout: 300 });
   await app.open('/classes?filter={"a":1}');
-  await expect(context).toHaveURL('/classes?filter={"a":1}');
+  await expect(screen).toHaveURL('/classes?filter={"a":1}');
 });
 
 test('a URL glob prints as written', async ({ app, context, screen }) => {
@@ -526,10 +526,10 @@ test('unroute with a predicate', async ({ app, context }) => {
 
 test('string and RegExp URL patterns match what they name', async ({ app, context, screen }) => {
   await app.open('/about');
-  await expect(context).toHaveURL('/about');
-  await expect(context).toHaveURL(/\\/about$/);
-  await expect(context).not.toHaveURL('/other', { timeout: 200 });
-  await expect(context).not.toHaveURL(/\\/other$/, { timeout: 200 });
+  await expect(screen).toHaveURL('/about');
+  await expect(screen).toHaveURL(/\\/about$/);
+  await expect(screen).not.toHaveURL('/other', { timeout: 200 });
+  await expect(screen).not.toHaveURL(/\\/other$/, { timeout: 200 });
   await screen.waitForURL(/\\/about$/);
   await context.route(/\\/other$/, (route) => route.abort());
   await context.route(/\\/api\\/flags$/, (route) => route.fulfill({ json: { betaBoard: true } }));
@@ -543,9 +543,9 @@ test('string and RegExp URL patterns match what they name', async ({ app, contex
   await expect(screen.getByRole('status', { name: 'Flags' })).toHaveText('beta off');
 });
 
-test('an option toHaveTitle does not take is refused', async ({ app, context }) => {
+test('an option toHaveTitle does not take is refused', async ({ app, screen }) => {
   await app.open();
-  await expect(context).toHaveTitle('', flag('ignoreCase', true));
+  await expect(screen).toHaveTitle('', flag('ignoreCase', true));
 });
 
 test('an option waitForURL does not take is refused', async ({ app, context, screen }) => {

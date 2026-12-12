@@ -1,6 +1,6 @@
 /** Contexts shared by programs and the test runner. */
 import type { AnyEngineExtension, EngineHandle } from '../engine/index.ts';
-import type { ActionOptions, Agent, App, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
+import type { ActionOptions, Agent, App, RecordedVideo, RecordingOptions, Screen, ScreenMatcher, WindowScreen } from '../types.ts';
 import type { EngineContextOf } from './fixtures.ts';
 
 /** One isolated client of the app, with its own screen, agent, and lifecycle. */
@@ -18,6 +18,17 @@ export interface ContextBase<Platform extends string = string, Metadata = object
   readonly app: App;
   /** Persisted storage shared by the screens of this context. */
   readonly storage: ContextStorage;
+  /**
+   * Records the active screen of this context, until `stopRecording`. One recording at a
+   * time, and none while the test's `video` records: set `{ video: 'off' }`
+   * on the test.
+   */
+  startRecording(options?: RecordingOptions): Promise<void>;
+  /**
+   * Stops the recording and returns its videos in play order: one, or on the
+   * web one per page it showed: a tab switch or a replaced page starts another.
+   */
+  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
   /** Agent steps on this context. */
   readonly agent: Agent;
   /** The first screen of this context, for its lifetime. */
@@ -47,7 +58,8 @@ export interface ContextOptions {
   /**
    * What scopes the context's replay recordings: 1 through 64 ASCII
    * letters, numbers, "_", "-", or "."; never `default` or `video`. Left
-   * out, the context shares the first context's recordings.
+   * out, a test assigns context-1, context-2, and so on. A standalone
+   * context shares the first context's recordings.
    */
   readonly name?: string | undefined;
   /** Storage `context.storage.get()` read on a context of the same engine and app, restored into the new context. */

@@ -5,7 +5,7 @@
 
 import { expectationBrand } from '../internal/brands.ts';
 import { TestError } from '../internal/errors.ts';
-import { createLocator, createScopedScreen, joinedLocator, screenInternals } from '../locator/screen.ts';
+import { createLocator, createScopedScreen, joinedLocator, ownedLocator, screenInternals } from '../locator/screen.ts';
 import type { Expectable, Locator, ScreenScope } from '../types.ts';
 import type { CustomLocatorExpression, LocatorExpression } from './contract.ts';
 
@@ -33,6 +33,11 @@ function owned(api: string, screen: ScreenScope): NonNullable<ReturnType<typeof 
   const internals = screenInternals(screen);
   if (internals === undefined) throw new TestError('INVALID_LOCATOR', `${api} requires a screen or locator e2e made`);
   return internals;
+}
+
+/** Checks that a matcher reads a locator of its own screen and session. */
+export function assertScreenLocator(screen: ScreenScope, locator: Locator, api: string): void {
+  ownedLocator(owned(api, screen).context, locator, api);
 }
 
 /** Runs `expression` within `scope` when it names no scope of its own. */

@@ -37,5 +37,5 @@ export function createScreenMembers(surface: ElectronSurface, screen: ScreenScop
     reload: step({ name: 'screen.reload' }, async (call) => surface.reloadWindow(surface.screenWindow(call.screenId), call)),
   };
   // The matchers' steps name this screen, so they read its own window.
-  return expectable<typeof members, ElectronExpectation>(members, () => conditions.expectation(step));
+  return expectable<typeof members, ElectronExpectation>(members, () => conditions.expectation(step, screen));
 }

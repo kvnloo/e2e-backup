@@ -7,7 +7,8 @@
 import {
   describePattern,
   EngineError,
-  expectable,
+  assertScreenLocator,
+  type ScreenScope,
   matchesText,
   pollCondition,
   raceAbort,
@@ -102,10 +103,9 @@ export function waitForUrlStep(surface: BidiSurface, step: EngineStepFactory, re
 
 /**
  * `toHaveURL`, `toHaveTitle`, and `toHaveClass` over the tab each call
- * names: the screen's for a step `extend().screen` built, the tab shown for
- * a context's. `expect(screen)` and `expect(context)` reach them.
+ * names through `expect(screen)`.
  */
-export function browserExpectation(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): (negated: boolean) => BidiContextExpectation {
+export function browserExpectation(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string, screen: ScreenScope): (negated: boolean) => BidiContextExpectation {
   /** The tab the call names: the screen's, or the one shown for a call that names none. */
   const shown = (call: EngineCall): Tab => surface.tabFor(call);
   /** Relative URLs and URL matching need the configured base; resolving the empty reference yields it, or raises `APP_URL_REQUIRED`. */
@@ -148,6 +148,7 @@ export function browserExpectation(surface: BidiSurface, step: EngineStepFactory
         { name: `${prefix}toHaveClass`, kind: 'assertion', label: (_target, expected) => String(expected), timeout: (_target, _expected, options) => timeoutOption(options) ?? 'assertion' },
         async (call, target, expected, options) => {
           validate('toHaveClass', options);
+          assertScreenLocator(screen, target, 'expect(screen).toHaveClass');
           const pattern = toTextPattern(expected, { exact: true });
           await poll(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (remaining) => {
             let value: string | null | undefined;
@@ -173,8 +174,6 @@ export function browserExpectation(surface: BidiSurface, step: EngineStepFactory
 
 /** Builds what a bidi handle adds over a context. */
 export function contextMembers(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): BidiContextParts {
-  const expectation = browserExpectation(surface, step, resolveUrl);
-
   const resize = step<[size: ViewportSize], void>(
     { name: 'context.setViewport', viewport: (size) => ({ ...size, scale: 1 }) },
     async (call, size) => {
@@ -254,7 +253,7 @@ export function contextMembers(surface: BidiSurface, step: EngineStepFactory, re
       return surface.identity().version;
     },
   };
-  return { members: expectable(members, () => expectation(false)), metadata };
+  return { members, metadata };
 }
 
 /**

@@ -143,11 +143,12 @@ configTest('opens, links, and closes', async ({ app, context, screen }) => {
   await context.app.install('./build/App.app', { reinstall: true });
   void ((await app.isInstalled('dev.example')) satisfies boolean);
   void ((await app.uninstall()) satisfies boolean);
+  // @ts-expect-error only the deprecated device fixture has openApp
   await context.openApp('com.apple.Preferences');
   await screen.navigate('myapp://orders/42', { app: 'dev.example', timeout: 10_000 });
   await screen.back({ timeout: 5_000 });
   await app.close();
-  // @ts-expect-error app.open() opens the pinned app alone: another one opens with context.openApp()
+  // @ts-expect-error app.open() opens the pinned app alone: it takes no app id
   void app.open({ app: 'Settings' });
   // @ts-expect-error context.deliverLink() is screen.navigate() now
   void context.deliverLink('myapp://orders/42');

@@ -198,12 +198,12 @@ declares `platforms: ['ios', 'android']` on those tests.
 | Appium | e2e |
 | --- | --- |
 | The launch at session start | a fresh launch of the target's app before the test's first `screen` or `agent` step |
-| `driver.activateApp(id)` | `context.openApp(id)`; `{ relaunch: true }` restarts it |
+| `driver.activateApp(id)` | `app.open()`. `{ restart: true }` restarts it |
 | `driver.terminateApp(id)` on the app under test | `app.close()`. It ends the session, so open an app next |
 | `terminateApp`, then `activateApp` | `app.open({ restart: true })` |
 | `mobile: clearApp`, `driver.installApp(path)` | `context.storage.clear()`, `app.install(path)` |
 | `driver.removeApp(id)`, `driver.isAppInstalled(id)` | `app.uninstall(id)`, `app.isInstalled(id)`. Both resolve to a boolean |
-| `driver.background(seconds)` | `context.home()`, then `context.openApp(id)` |
+| `driver.background(seconds)` | `context.home()`, then `app.open()` |
 | `driver.url('myapp://x')`, `mobile: deepLink` | `screen.navigate('myapp://x')` |
 | `driver.back()`, `driver.hideKeyboard()`, `pressKeyCode` for Home | `screen.back()`, `screen.keyboard.dismiss()`, `context.home()` |
 | `mobile: pressButton` with `volumeUp` or `volumeDown`, `pressKeyCode` for power or volume | [`context.pressButton('volume-up')`](/reference/mobile#pressbutton), `'volume-down'`, `'power'`; not on an iOS simulator |
@@ -212,7 +212,7 @@ declares `platforms: ['ios', 'android']` on those tests.
 | `driver.getPageSource()` | `screen.tree()`, or `screen.debug()` to print it |
 | `driver.getWindowSize()` | [`context.viewport()`](/reference/mobile#viewport), `{ width, height }` in CSS pixels |
 | `driver.takeScreenshot()`, `element.takeScreenshot()` | `screen.screenshot('label')`, `locator.screenshot('label')`, secure fields masked |
-| `startRecordingScreen()`, `stopRecordingScreen()` | `screen.startRecording()`, `screen.stopRecording()`, or `npx e2e run --video` |
+| `startRecordingScreen()`, `stopRecordingScreen()` | `context.startRecording()`, `context.stopRecording()`, or `npx e2e run --video` |
 | `mobile: setPermission`, `mobile: changePermissions` | `context.setPermission('camera', 'grant')`, one per call, before the app launches |
 | `driver.acceptAlert()`, `driver.dismissAlert()` | `context.alert('accept')`, `context.alert('dismiss')` |
 | `driver.setGeoLocation({ latitude, longitude })` | `context.setLocation({ latitude, longitude })` |

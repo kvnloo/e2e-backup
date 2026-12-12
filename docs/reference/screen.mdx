@@ -421,17 +421,15 @@ await screen.getByRole('row').nth(2).getByRole('checkbox').check();
 | [`screen.navigate`](#screen-navigate) | `Promise<void>` |
 | [`screen.back`](#screen-back) | `Promise<void>` |
 | [`screen.screenshot`](#screen-screenshot) | `Promise<string>` |
-| [`screen.startRecording`](#screen-startrecording) | `Promise<void>` |
-| [`screen.stopRecording`](#screen-stoprecording) | `Promise<[RecordedVideo, ...RecordedVideo[]]>` |
 
 Available from `e2e` 0.27.0. Earlier releases have them on the
 [`app`](/reference/app#deprecated-members) fixture, which keeps them,
 deprecated.
 
 These drive the whole screen, so a locator and a frame scope don't have
-them. `navigate` and `back` are on the web, bidi, and mobile engines only.
-A method the engine can't perform fails with
-`UNSUPPORTED_CAPABILITY`.
+them. Every `Screen` has `navigate` and `back`. Web, bidi, and mobile support
+both. On Electron and desktop they reject with `UNSUPPORTED_CAPABILITY`.
+Record video with [`context.startRecording()`](/reference/context#startrecording).
 
 Nothing opens the app on its own. A test calls
 [`app.open()`](/reference/app#open) or `screen.navigate()` first; every
@@ -449,16 +447,15 @@ await screen.navigate('https://example.com/login', { timeout: 60_000 }); // defa
 ```
 
 On [web](/reference/web#navigate) and [bidi](/bidi#what-the-browser-covers) it
-also takes `waitUntil`, the event it waits for.
+waits for the page to load. The only option is `timeout`.
 
-On a browser it opens the first tab when none is open yet, so it opens
+On a browser it opens the first tab if it was closed or never opened. It opens
 the app as [`app.open()`](/reference/app#open) does. On a device, a path
 opens as a link in the app when the target declares
 [`app.linkBase`](/reference/config#linkbase), and is `APP_URL_REQUIRED`
 without it; the app launches first when it isn't running. An absolute link
 opens as given, a deep link of any scheme included: see
-[mobile](/reference/mobile#navigate). The desktop engine has no
-`navigate`.
+[mobile](/reference/mobile#navigate).
 
 | Throws | When |
 | --- | --- |
@@ -473,7 +470,7 @@ opens as given, a deep link of any scheme included: see
 Navigates back once.
 
 ```ts
-await screen.back({ timeout: 10_000 }); // default: the config's timeout
+await screen.back({ timeout: 10_000 }); // default: actionTimeout (30 seconds)
 ```
 
 | Throws | When |
@@ -527,59 +524,6 @@ The screenshot masks secure fields only, after a `Secret` fill too. A secret
 the app shows anywhere else is in the image. See
 [screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill).
 </Note>
-
-#### `screen.startRecording`
-
-Starts recording the session, until `stopRecording`. On an engine with
-several screens it records them all, not only the one you call it on.
-
-```ts
-test('the dialog slides in', { video: 'off' }, async ({ app, screen }) => {
-  await app.open();
-  await screen.startRecording({ name: 'dialog' });
-  await screen.getByRole('button', 'Open').tap();
-  await expect(screen.getByRole('dialog')).toBeVisible();
-  const [video] = await screen.stopRecording();
-});
-```
-
-- One recording at a time. Set `video: 'off'` on the test: a start fails
-  while the test's [video](/reference/config#video) records. That includes
-  `--video`, `retain-on-failure`, and the retries `on-first-retry` records.
-- `name` is the file name stem, `recording` by default.
-- A recording still running when the test ends is stopped and kept.
-- Like the test's video, a recording masks nothing.
-
-| Throws | When |
-| --- | --- |
-| `UNSUPPORTED_CAPABILITY` | The test's video records, or the engine records no video. |
-| `INVALID_ARGUMENT` | Another recording is running. |
-
-#### `screen.stopRecording`
-
-Stops the recording and returns its videos, in play order.
-
-```ts
-const [video] = await screen.stopRecording();
-if ('path' in video) console.log(video.path);
-```
-
-- A video is a file (`path`, absolute) under the attempt's `recordings/`,
-  named `001-<name>.<ext>`, or a `url` when a hosted browser or device
-  keeps the recording.
-- There is one video. The web screencast instead writes one per page it
-  showed: a new one starts when the active tab changes or the page is
-  replaced ([`app.open({ restart: true })`](/reference/app#open),
-  [`app.close()`](/reference/app#close)).
-- Each video has `startedAt`, an ISO timestamp of when it started
-  recording. A `url` video is an `http(s)` URL with a `mediaType`:
-  `video/mp4`, or `text/html` for a player page.
-- The step links each video in the trace.
-
-| Throws | When |
-| --- | --- |
-| `INVALID_ARGUMENT` | No recording is running. |
-| `ENGINE_FAILURE` | The engine wrote no video. |
 
 ### Screen actions
 
@@ -1819,7 +1763,7 @@ export type ScrollEdge = 'top' | 'bottom' | 'left' | 'right';
 
 export type Momentum = 'none' | 'slow' | 'fast';
 
-export type ScreenScope = Omit<Screen, 'navigate' | 'back' | 'screenshot' | 'startRecording' | 'stopRecording'>;
+export type ScreenScope = Omit<Screen, 'navigate' | 'back' | 'screenshot'>;
 
 export interface NavigateOptions {
   timeout?: number;
@@ -1837,22 +1781,6 @@ export interface AppScreenshotOptions {
   clip?: ScreenshotClip;
 }
 
-export interface RecordingOptions {
-  readonly name?: string;
-}
-
-export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
-
-export interface RecordedVideoFile {
-  readonly path: string;
-  readonly startedAt: string;
-}
-
-export interface RecordedVideoLink {
-  readonly url: string;
-  readonly mediaType: string;
-  readonly startedAt: string;
-}
 ```
 
 A frame scope is a `ScreenScope`: the queries and input of a screen without

@@ -7,19 +7,19 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     await screen.navigate('/browser');
   });
 
-  test('navigation verbs and the URL and title matchers', async ({ context, screen }) => {
-    await expect(context).toHaveTitle('Browser');
+  test('navigation verbs and the URL and title matchers', async ({ screen }) => {
+    await expect(screen).toHaveTitle('Browser');
 
     await screen.navigate('/about');
-    await expect(context).toHaveURL('/about');
-    await expect(context).toHaveTitle('About page');
+    await expect(screen).toHaveURL('/about');
+    await expect(screen).toHaveTitle('About page');
     expect(await screen.url()).toMatch(/\/about$/);
     expect(await screen.title()).toBe('About page');
 
     await screen.back();
-    await expect(context).toHaveURL('/browser');
+    await expect(screen).toHaveURL('/browser');
     await screen.forward();
-    await expect(context).toHaveURL(/about$/);
+    await expect(screen).toHaveURL(/about$/);
   });
 
   test('back and forward with no page to go to fail with ACTION_FAILED and keep the URL', async ({ context, screen }) => {
@@ -39,15 +39,15 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     await expect(popup).toHaveURL('/about');
   });
 
-  test('the deprecated browser fixture drives the same context', async ({ browser, context }) => {
+  test('the deprecated browser fixture drives the same context', async ({ browser, context, screen }) => {
     expect(browser.name).toBe(context.metadata.browser);
     expect(browser.version).toBe(context.metadata.version);
     await browser.goto('/about');
-    await expect(context).toHaveURL('/about');
+    await expect(screen).toHaveURL('/about');
     await expect(browser).toHaveURL('/about');
   });
 
-  test('a negated matcher passes on the first read that sees the negation', async ({ screen, context }) => {
+  test('a negated matcher passes on the first read that sees the negation', async ({ screen }) => {
     // Each save hides the banner and renames the page for 900 ms, then puts both back.
     await screen.navigate(
       content(`<title>Idle</title>
@@ -60,8 +60,8 @@ test.describe('browser members on context', { platforms: ['web'], tags: ['browse
     await expect(banner).toBeVisible();
 
     await screen.getByRole('button', 'Save').tap();
-    await expect(context).not.toHaveTitle('Idle');
-    await expect(context).toHaveTitle('Idle');
+    await expect(screen).not.toHaveTitle('Idle');
+    await expect(screen).toHaveTitle('Idle');
   });
 
   test('reload runs the page again', async ({ screen }) => {

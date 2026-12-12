@@ -143,6 +143,29 @@ test('names it', ({ seed }) => log('body:' + seed));
     120_000,
   );
 
+  it('sets up the app override when a test requests only context', async () => {
+    const file = `import { test as base, expect } from 'e2e';
+
+const test = base.extend({
+  app: async ({ app }, use) => {
+    await app.open();
+    await use({ ...app, extended: true });
+  },
+});
+test('uses the extended app', async ({ context }) => {
+  expect(context.app.extended).toBe(true);
+});
+`;
+    const { outcome, project } = await runProject({ 'tests/app.e2e.ts': file }, { config: engineConfig(createFakeEngine().engine) });
+    try {
+      const result = resultByTitle(outcome, 'uses the extended app');
+      expect(result.status).toBe('passed');
+      expect(result.attempts[0]!.steps.map((step) => step.api)).toContain('app.open');
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it(
     "hands the test's own context the overrides of screen, and a context the test made its own",
     async () => {

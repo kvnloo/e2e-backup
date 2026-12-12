@@ -25,6 +25,6 @@ test.describe('new tab flow', () => {
     const [original, verification] = await context.screens();
     expect(await original!.isActive()).toBe(true);
     await verification!.activate();
-    await expect(context).toHaveTitle('Verification');
+    await expect(verification!).toHaveTitle('Verification');
   });
 });

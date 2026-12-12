@@ -31,13 +31,13 @@ test.describe('what an Electron target shares with the web', () => {
     await expect(screen.getByRole('heading', 'Controls')).not.toBeInViewport();
   });
 
-  test('records a video of the window, through a relaunch', async ({ app, screen }) => {
-    await screen.startRecording({ name: 'relaunch' });
+  test('records a video of the window, through a relaunch', async ({ app, context, screen }) => {
+    await context.startRecording({ name: 'relaunch' });
     await screen.getByLabel('Budget').fill('750');
     await app.close();
     await app.open();
     await expect(screen.getByRole('heading', { name: 'Hello from e2e', level: 1 })).toBeVisible();
-    const videos = await screen.stopRecording();
+    const videos = await context.stopRecording();
     expect(videos).toHaveLength(1);
     const [video] = videos;
     if (!('path' in video)) throw new Error('the recording is a link, not a file');

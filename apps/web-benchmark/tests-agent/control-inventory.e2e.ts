@@ -44,9 +44,9 @@ test.describe('control inventory', () => {
     await expect(screen.getByLabel('Attachments state')).toHaveText('attachment.txt, second.txt');
   });
 
-  test('back returns from the details view to the inventory', TAGS, async ({ agent, screen, context }) => {
+  test('back returns from the details view to the inventory', TAGS, async ({ agent, screen }) => {
     await agent.act('open the details, then return to the inventory through the browser history');
-    await expect(context).toHaveURL('/e/control-inventory');
+    await expect(screen).toHaveURL('/e/control-inventory');
     await expect(screen.getByLabel('Navigation state')).toHaveText('back on the inventory');
   });
 

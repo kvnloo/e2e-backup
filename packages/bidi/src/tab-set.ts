@@ -63,13 +63,18 @@ export class TabSet {
     this.list.push(tab);
   }
 
+  /** Only a navigation of the pinned screen replaces a closed first tab while others remain. */
+  get firstOpen(): boolean {
+    return this.first !== undefined && this.ids.has(this.first) && !this.first.closed;
+  }
+
   /** Shows an open tab: the calls that name no screen go to it from now on. */
   show(tab: Tab): void {
     if (!this.ids.has(tab)) throw notOpen();
     this.current = tab;
   }
 
-  /** Shows a tab as the first of a fresh start: a restart's, which closes the ones before it. */
+  /** Shows a fresh first tab after a restart or a navigation that replaces a closed first tab. */
   startOver(tab: Tab): void {
     this.show(tab);
     this.first = tab;

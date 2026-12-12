@@ -3,7 +3,7 @@
  * control on the page. It lives here, not in core, because the harness knows
  * the engine contract and never a platform's shape. Every async method runs
  * as a `browser.<method>` step bounded by the action timeout, or by the
- * test's for a navigation; `expect(context)` reaches the matchers
+ * test's for a navigation; `expect(browser)` reaches the matchers
  * attached through `expectable`.
  *
  * Layering rule: validation (URL resolution, JSON checks, cookie URLs, the
@@ -303,7 +303,7 @@ export interface BrowserTab {
   url(): Promise<string>;
   /** Returns the tab's current title. */
   title(): Promise<string>;
-  /** Whether this is the active tab, the one `expect(context)`, the agent, and the browser's page methods act on. */
+  /** Whether this is the active tab, the one `expect(browser)`, the agent, and the browser's page methods act on. */
   isActive(): boolean;
   /** Whether the tab has closed. */
   isClosed(): boolean;
@@ -322,7 +322,7 @@ export interface BrowserTab {
  * and on `screen` (`screen.navigate()`), and `name` and `version` are in `context.metadata`
  * (`browser`, `version`).
  * Navigation, reads, `evaluate`, the keyboard and mouse, and
- * `expect(context)` act on the active tab, while `screen` stays on the first
+ * `expect(browser)` act on the active tab, while `screen` stays on the first
  * one; cookies, routes, dialog handlers, `waitForResponse`, `waitForRequest`,
  * and `waitForDownload` cover the whole browser, every tab included. A tab the app opens (a `target="_blank"` link,
  * `window.open`) joins `tabs()` but does not become active on its own:
@@ -343,7 +343,7 @@ export interface Browser extends Expectable<BrowserExpectation> {
    * `userAgent` does not change it.
    */
   readonly version: string;
-  /** Navigates the active tab to an allowed URL. */
+  /** @deprecated Use screen.navigate() to open a URL and wait for load. */
   goto(url: string, options?: GotoOptions): Promise<void>;
   /** Reloads the current document. */
   reload(options?: ActionOptions): Promise<void>;
@@ -698,7 +698,7 @@ type ScreenBrowserMember = 'goto' | 'reload' | 'back' | 'forward' | 'url' | 'tit
  * `context.screens()`, `context.newScreen()`, and `context.waitForScreen()`
  * replace, and what `screen` holds.
  */
-export type BrowserMembers = Omit<Browser, 'name' | 'version' | DeprecatedBrowserMember | ScreenBrowserMember>;
+export type BrowserMembers = Omit<Browser, 'name' | 'version' | DeprecatedBrowserMember | ScreenBrowserMember | keyof Expectable<BrowserExpectation>>;
 
 /** What `context.metadata` reads on a web target. */
 export interface WebMetadata {
@@ -990,7 +990,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
 
   const members: Omit<Browser, 'name' | 'version' | keyof Expectable<BrowserExpectation>> = {
     ...pageMembers(surface, step, 'browser'),
-    goto: navigationStep(surface, step, 'context.goto'),
+    goto: navigationStep(surface, step, 'browser.goto'),
     reload: navigation('reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),
     back: navigation('back', (page, call) => traverseHistory(page, 'back', surface.browserName, call)),
     forward: navigation('forward', (page, call) => traverseHistory(page, 'forward', surface.browserName, call)),
@@ -1209,5 +1209,5 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     () => expectation(false),
   );
   const { tabs: _tabs, newTab: _newTab, waitForPopup: _waitForPopup, goto: _goto, reload: _reload, back: _back, forward: _forward, keyboard: _keyboard, mouse: _mouse, url: _url, title: _title, waitForURL: _waitForURL, evaluate: _evaluate, ...contextMembers } = members;
-  return { members: expectable(contextMembers, () => expectation(false)), metadata, browser };
+  return { members: contextMembers, metadata, browser };
 }

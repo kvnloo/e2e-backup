@@ -632,7 +632,7 @@ describe('SessionTestLines', () => {
       lines.ran([line]);
       return /async \(\{ ([^}]*) \}\)/.exec(lines.draft())?.[1] ?? '';
     };
-    expect(drafted('await expect(context).toHaveURL(/done/);')).toBe('screen, context');
+    expect(drafted('await expect(screen).toHaveURL(/done/);')).toBe('screen');
     expect(drafted('await screen.getByRole("row").dragTo(context.locator("#bin"));')).toBe('screen, context');
     // The word in a string, or as another object's member, is not the fixture.
     expect(drafted("await screen.getByText('context, then').tap();")).toBe('screen');

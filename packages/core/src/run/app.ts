@@ -5,6 +5,7 @@
  */
 
 import path from 'node:path';
+import { FIRST_SCREEN } from '../engine/contract.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, TestError } from '../internal/errors.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { Deadline, stepTimeout } from '../internal/time.ts';
@@ -12,7 +13,7 @@ import { baseUrlOf } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { launchesPinnedApp } from '../config/targets.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { ActionOptions, App, AppOpenOptions, AppScreenshotOptions, CommandConfig, DeprecatedAppMembers, RecordedVideo, RecordingOptions, TestApp } from '../types.ts';
+import type { ActionOptions, App, AppOpenOptions, AppScreenshotOptions, CommandConfig, DeprecatedAppMembers, NavigateOptions, RecordedVideo, RecordingOptions, TestApp } from '../types.ts';
 import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from './app-screenshot.ts';
 import type { AttemptEnvironment } from './fixtures.ts';
 import { sessionRecordings } from './recordings.ts';
@@ -34,12 +35,12 @@ export interface AppLifecycle {
   /** `app.open()` where the engine has no open of its own: the first screen at the app's URL, else the pinned app launched fresh. */
   open(api: string, options: { readonly restart: boolean; readonly timeout: number | undefined }): Promise<void>;
   /** Opens `url` as written on the first screen, as the engine's `navigate` resolves it: the deprecated `app.open(path)`. */
-  openPath(api: string, url: string): Promise<void>;
+  openPath(api: string, url: string, options?: NavigateOptions): Promise<void>;
   /** `app.close()`: the engine's `closeApp`; `timeout` replaces the lifecycle timeout. */
   close(api: string, timeout: number | undefined): Promise<void>;
   /** Closes the app when it runs and clears persisted storage; the app stays closed. */
   clear(api: string): Promise<void>;
-  back(api: string, timeout: number | undefined): Promise<void>;
+  back(api: string, options?: ActionOptions): Promise<void>;
   screenshot(api: string, labelOrOptions?: string | AppScreenshotOptions, options?: AppScreenshotOptions): Promise<string>;
   startRecording(api: string, options?: RecordingOptions): Promise<void>;
   stopRecording(api: string): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
@@ -82,6 +83,7 @@ function unreachableApp(cause: unknown, url: string, command: CommandConfig | un
 /** What an open of `url` on `target` that failed with `cause` throws: a refused connection as the app being down, at the URL resolved against the app's for display; else `cause`. */
 export function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unknown): unknown {
   const { base } = target.app;
+  if (base === undefined && !/^https?:\/\//i.test(url)) return cause;
   const shown = base !== undefined && URL.canParse(url, base.href) ? new URL(url, base.href).href : url;
   return unreachableApp(cause, shown, target.app.command) ?? cause;
 }
@@ -152,6 +154,14 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
         const deadline = new Deadline(timeout ?? lifecycleMs());
         const base = target.app.base;
         if (base === undefined || !navigates()) return relaunchPinnedApp(api, deadline.remaining());
+        const { app, windows } = engine.session;
+        if (!restart && app.isOpen && windows.addressable) {
+          const first = (await windows.list(engine.operation(deadline.remaining()))).find((each) => each.first);
+          if (first !== undefined) {
+            if (!first.focused) await windows.focus(FIRST_SCREEN, engine.operation(deadline.remaining()));
+            return;
+          }
+        }
         if (restart) {
           const recreate = engine.session.app.restart;
           if (recreate === undefined) {
@@ -161,15 +171,17 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
         }
         await openAt(base.href, deadline.remaining());
       }),
-    openPath: (api, url) =>
-      steps.run('app', api, url, async () => {
+    openPath: (api, url, options) =>
+      steps.run('app', api, String(url), async () => {
+        if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${api} takes the URL to open, as a string`);
+        rejectUnknownOptions(api, options, ['timeout']);
         if (!navigates()) {
           throw new ConfigurationError(
             'UNSUPPORTED_CAPABILITY',
             `${api}("${url}") cannot run on target "${target.name}": engine ${target.engine.name} opens no URL or link, it launches the app and takes no path`,
           );
         }
-        await openAt(url, lifecycleMs());
+        await openAt(url, stepTimeout(options?.timeout, api) ?? lifecycleMs());
       }),
     close: (api, timeout) =>
       steps.run('app', api, '', async () => {
@@ -181,7 +193,13 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
       }),
     // Like restore, reset owns the close so a refused operation leaves the running app alone.
     clear: (api) => steps.run('app', api, '', () => engine.session.app.reset(engine.operation(lifecycleMs()))),
-    back: (api, timeout) => steps.run('app', api, '', () => engine.session.app.back(engine.operation(timeout ?? lifecycleMs()))),
+    back: (api, options) => steps.run('app', api, '', async () => {
+      rejectUnknownOptions(api, options, ['timeout']);
+      if (!engine.session.verbs.has('back') || (api === 'screen.back' && !navigates())) {
+        throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api}() is unavailable on target "${target.name}"`);
+      }
+      await engine.session.app.back(engine.operation(stepTimeout(options?.timeout, api) ?? engine.actionTimeout));
+    }),
     screenshot: async (api, labelOrOptions, options) => {
       const call = parseAppScreenshotCall(labelOrOptions, options, api);
       return steps.run('app', api, describeAppScreenshot(call), async () => {
@@ -318,7 +336,7 @@ export function withDeprecatedMembers(app: App, lifecycle: AppLifecycle): TestAp
       await lifecycle.clear('app.clearState');
       await open();
     },
-    back: () => lifecycle.back('app.back', undefined),
+    back: () => lifecycle.back('app.back'),
     screenshot: (labelOrOptions?: string | AppScreenshotOptions, options?: AppScreenshotOptions) => lifecycle.screenshot('app.screenshot', labelOrOptions, options),
     startRecording: (options?: RecordingOptions) => lifecycle.startRecording('app.startRecording', options),
     stopRecording: () => lifecycle.stopRecording('app.stopRecording'),

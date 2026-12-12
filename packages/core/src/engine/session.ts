@@ -388,7 +388,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     };
   };
   const requireOpen = (): void => {
-    if (!isOpen()) throw new EngineError('INVALID_STATE', 'the app is not open: call app.open() or screen.navigate() first', { retryable: false });
+    if (!isOpen()) throw new EngineError('INVALID_STATE', handle?.navigate === undefined ? 'the app is not open: call app.open()' : 'the app is not open: call app.open() or screen.navigate() first', { retryable: false });
   };
   const gated =
     <A extends unknown[], R>(raw: (operation: EngineCall, ...args: A) => Promise<R>) =>
@@ -536,6 +536,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     opened() {
       markOpen(true);
     },
+    markClosed: () => markOpen(false),
     opening: beginOpen,
     requireOpen,
   };
@@ -878,7 +879,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         await closeScreenRaw(operation, { id });
         memories.delete(id);
       },
-      open: async (operation) => checkScreen(await openScreenRaw(operation)),
+      open: gated(async (operation) => checkScreen(await openScreenRaw(operation))),
     },
     keyboard: {
       type: (text, typeOptions, operation) => typeRaw(operation, { text, ...(typeOptions.replace ? { replace: true } : {}) }),

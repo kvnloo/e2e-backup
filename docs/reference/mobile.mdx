@@ -383,7 +383,7 @@ export default {
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | In `app.permissions`: a permission name outside `DevicePermission` (naming the nearest one when it is a likely typo), or a state other than `grant`, `deny`, or `reset`. Fails before any device command. |
-| `INVALID_ARGUMENT` | The same, in `app.open` or `context.openApp`. |
+| `INVALID_ARGUMENT` | The same, in `app.open` or `device.openApp`. |
 
 #### Boot and prepare
 
@@ -468,7 +468,7 @@ await app.open({ restart: true, permissions: { camera: 'deny' } });
   `app.launchArguments` and `app.permissions` for a fresh launch. With the
   app running, they need `restart: true`.
 - `timeout` bounds the launch. Without it, [`timeout`](/reference/config#timeout) does.
-- Open another app with [`context.openApp()`](#openapp).
+- The deprecated [`device.openApp()`](#openapp) opens another app.
 
 | Throws | When |
 | --- | --- |
@@ -488,9 +488,9 @@ await app.close();
 await app.open(); // launches fresh, on its first screen
 ```
 
-- It terminates the app and ends the agent-device session. The device and
+- It terminates the pinned app even if another app is in front, then ends the agent-device session. The device and
   the app's data stay.
-- Until the next `app.open()`, `screen.navigate()`, or `context.openApp()`,
+- Until the next `app.open()`, `screen.navigate()`, or `device.openApp()`,
   a screen read and [`foregroundApp`](#foregroundapp) fail with
   `APP_NOT_OPEN`.
 
@@ -504,8 +504,8 @@ install(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
 
 ```ts
 await app.install(); // the target's app.appPath
-const { app: companion } = await app.install('./build/Companion.app', { reinstall: true });
-await context.openApp(companion);
+await app.install('./build/MyApp.app', { reinstall: true });
+await app.open({ launchArguments: ['--onboarding'] });
 ```
 
 - The build is an iOS `.app` bundle or an Android `.apk`.
@@ -806,7 +806,6 @@ test('offline banner', { platforms: ['android'] }, async ({ app, screen, context
 | [`fold`](#fold) | `Promise<void>` |
 | [`setBiometrics`](#setbiometrics) | `Promise<void>` |
 | [`enrollBiometrics`](#enrollbiometrics) | `Promise<void>` |
-| [`openApp`](#openapp) | `Promise<void>` |
 | [`clearKeychain`](#clearkeychain) | `Promise<void>` |
 | [`foregroundApp`](#foregroundapp) | `Promise<ForegroundApp>` |
 | [`viewport`](#viewport) | `Promise<ViewportSize>` |
@@ -1065,13 +1064,16 @@ await context.enrollBiometrics('touchid', true);
 
 #### `openApp`
 
+Only the deprecated `device` fixture has this method. Its `closeApp()`
+closes the last observed app, falling back to the pinned app.
+
 ```ts
 openApp(app: string, options?: OpenAppOptions): Promise<void>;
 ```
 
 ```ts
-await context.openApp('Settings');
-await context.openApp('com.example.companion', { relaunch: true, permissions: { camera: 'grant' } });
+await device.openApp('Settings');
+await device.openApp('com.example.companion', { relaunch: true, permissions: { camera: 'grant' } });
 ```
 
 Opens another app on the device, such as Settings or a companion app. Open
@@ -1248,7 +1250,7 @@ To lock the screen for a time, as Appium's `lock(seconds)` does, wait between `l
 
 On an iPhone simulator with an always-on display, such as the iPhone 17 Pro, `unlock()` can leave the display off while the device reports it unlocked. Taps and screen reads still work, but a screenshot shows the last frame before the display went off, and on iOS 26.5 every later `fill` on that simulator fails its read-back for the rest of the run. An iPhone without an always-on display, such as the iPhone 16e, is not affected.
 
-The engine never unlocks the device for you. A test that fails while the screen is locked leaves it locked for the next test on that device, so unlock in a `finally` block or in `afterEach`. Both methods run on the app session: after [`app.close()`](#close) they fail with `APP_NOT_OPEN` until `app.open()` or `openApp` opens an app, so unlock before you close the app.
+The engine never unlocks the device for you. A test that fails while the screen is locked leaves it locked for the next test on that device, so unlock in a `finally` block or in `afterEach`. Both methods run on the app session: after [`app.close()`](#close) they fail with `APP_NOT_OPEN` until `app.open()` or `screen.navigate()` opens an app, so unlock before you close the app.
 
 | Throws | When |
 | --- | --- |
@@ -1333,7 +1335,7 @@ tools: mobileTools(iphone, pixel),
 
 | Tool | Replay | Purpose |
 | --- | --- | --- |
-| `open_app` | gap | Bring an app to the foreground by id, optionally relaunched. Without an id it returns to the target's app. A link is refused, as it is for `context.openApp`. |
+| `open_app` | gap | Bring an app to the foreground by id, optionally relaunched. Without an id it returns to the target's app. A link is refused, as it is for `device.openApp`. |
 | `alert` | gap | Accept or dismiss a system alert; prefer a listed button, whose tap replays. |
 
 `tvTools(...engines)` adds the TV remote for engines that drive an Android TV
@@ -1562,8 +1564,7 @@ await agent.act('Open About and read the iOS version');
 - A mutating project-tool call such as `open_app` ends a replay.
 - Declare `app.bundleId`, so each test launches the app fresh and steps
   start on the same screen.
-- Switch apps through `context.openApp()` between steps rather than inside
-  one.
+- Switch apps between steps.
 - A step recorded after [`screen.navigate(url)`](#navigate) replays when the link
   lands on the same screen again.
 

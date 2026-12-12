@@ -42,7 +42,7 @@ test('checkout summary', async ({ app, screen }) => {
 - `screen` gets the screenshot matchers and the ones its engine attaches,
   such as `expect(screen).toHaveURL()` on a browser, through
   [`expectable`](/reference/engine#expectations). Web also supports the
-  deprecated `expect(context)` and `expect(browser)` on the active tab.
+  deprecated `expect(browser)` on the active tab.
 - Every other argument gets the value matchers, a promise included. Await a
   promise before passing its result to `expect`, or check what it settles
   with through [`resolves` and `rejects`](#resolves-and-rejects).
@@ -428,7 +428,7 @@ The type is [`ScreenshotOptions`](#screenexpectation-and-screenshotoptions).
 
 `expect(screen)` on a web, bidi, or Electron target, on that screen's tab
 or window. Contributed by the engine; the `BrowserExpectation` type is
-exported from `@e2e-dev/web`. `expect(context)` is a deprecated alias that
+exported from `@e2e-dev/web`. The deprecated `expect(browser)`
 asserts on the active tab. Every matcher call is a recorded `expect.<matcher>`
 assertion step.
 
@@ -475,6 +475,7 @@ normalized class list, a `RegExp` is tested against it.
 await expect(screen).toHaveClass(screen.locator('.card'), 'card active');
 ```
 
+- A locator from another screen or context fails with `INVALID_LOCATOR`.
 - It polls for the node too: a target that matches nothing yet is one more
   poll, not a failure, until the assertion timeout runs out.
 - An ambiguous target still fails at once with `LOCATOR_AMBIGUOUS`.

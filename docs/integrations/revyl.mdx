@@ -233,8 +233,8 @@ Unknown or invalid options fail config load with `INVALID_CONFIG`.
 - An attempt that records video, such as with `--video`, gets Revyl's own
   recording of the session as `video/recording.mp4`. Revyl publishes it only
   once the session ends, so stopping a recording ends the session. In a test
-  with `video: 'off'` that calls `screen.startRecording()`, the
-  `screen.stopRecording()` call ends the session, and the rest of the test
+  with `video: 'off'` that calls `context.startRecording()`, the
+  `context.stopRecording()` call ends the session, and the rest of the test
   has no browser.
 - Downloads are unavailable: Revyl's browser refuses them.
 - The site runs on Revyl's network, so point `url` and `app.url` at a

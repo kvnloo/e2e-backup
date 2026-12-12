@@ -144,8 +144,8 @@ test('shows the home screen', async ({ app, agent, screen }) => {
 | `device.launchApp()` | `app.open()` |
 | `device.launchApp({ newInstance: true })` | `app.open({ restart: true })` |
 | `device.launchApp()` in `beforeAll` | `await app.open()` at the start of each test, which launches the app fresh |
-| `device.launchApp({ newInstance: false })` | `context.openApp(id)` without `relaunch` |
-| `device.launchApp({ launchArgs, permissions })` | `context.openApp(id, { relaunch: true, launchArguments, permissions })` |
+| `device.launchApp({ newInstance: false })` | `app.open()` |
+| `device.launchApp({ launchArgs, permissions })` | `app.open({ restart: true, launchArguments, permissions })` |
 | `device.resetAppState()` | `context.storage.clear()`, then `app.open()`. On a physical iPhone, `app.install(path, { reinstall: true })` |
 | `device.launchApp({ delete: true })` | `app.install(path, { reinstall: true })`, then `app.open()` |
 | `device.uninstallApp()` | `app.uninstall(id)`; without an id, the pinned app |

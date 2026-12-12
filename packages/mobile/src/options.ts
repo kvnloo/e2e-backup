@@ -19,7 +19,7 @@ export type ClientFactory = (session: string, connection?: DeviceConnection) => 
 
 export type MobilePlatform = 'ios' | 'android';
 
-/** Every permission agent-device can grant, deny, or reset on an app: what a target's `app.permissions` and `context.openApp` may name. */
+/** Every permission agent-device can grant, deny, or reset on an app: what a target's `app.permissions` and `app.open` may name. */
 export const DEVICE_PERMISSIONS = [
   'camera',
   'microphone',

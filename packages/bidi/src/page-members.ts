@@ -50,22 +50,17 @@ function requireSelector(method: string, selector: unknown): string {
 
 /**
  * A navigation of the tab the call names to an allowed URL, recorded as
- * `api`: `screen.navigate`. It waits for `load` unless `waitUntil` is
- * `domcontentloaded`.
+ * `api`: `screen.navigate`. It waits for the page to load.
  */
 export function navigation(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string, api: string): (url: string, options?: unknown) => Promise<void> {
   // Options of any type: core passes `screen.navigate` whatever the test gave it.
   return step<[url: string, options?: unknown], void>(
-    { name: api, label: (url) => String(url), opens: true, timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
+    { name: api, label: (url) => String(url), opens: true, browserUrl: (url) => url, timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
     async (call, url, options) => {
       if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${api} takes the URL to open, as a string`);
       if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', `${api} options must be a plain object`);
-      rejectUnknownOptions(api, options, ['waitUntil', 'timeout']);
-      const waitUntil = (options !== undefined && 'waitUntil' in options ? options.waitUntil : undefined) ?? 'load';
-      if (waitUntil !== 'load' && waitUntil !== 'domcontentloaded') {
-        throw new TestError('INVALID_ARGUMENT', `${api}({ waitUntil }) takes 'load' or 'domcontentloaded' on a bidi() target, not ${JSON.stringify(waitUntil)}`);
-      }
-      await surface.navigate(resolveUrl(url), waitUntil === 'load' ? 'complete' : 'interactive', call, api);
+      rejectUnknownOptions(api, options, ['timeout']);
+      await surface.navigate(resolveUrl(url), 'complete', call, api);
     },
   );
 }

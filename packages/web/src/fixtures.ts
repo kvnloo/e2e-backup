@@ -1,13 +1,12 @@
 /** What a `web()` target adds to a test's `context` and each `screen`, as types only. */
 
-import type { ActionOptions, App, DeprecatedAppMembers, JsonValue, Keyboard, Locator, ScreenScope, WindowScreen } from '@e2e-dev/core';
+import type { ActionOptions, App, DeprecatedAppMembers, JsonValue, Keyboard, Locator, NavigateOptions, ScreenScope, WindowScreen } from '@e2e-dev/core';
 import type { EngineExtension, Expectable, TestWindowContext } from '@e2e-dev/core/engine';
 import type { Browser, BrowserExpectation, BrowserMembers, WebMetadata } from './browser.ts';
-import type { GotoOptions } from './page-members.ts';
 
 /**
- * `app` on a web target: `open()` opens the first tab at `app.url`, which a
- * tab already open navigates to; `close()` closes every tab and keeps the
+ * `app` on a web target: `open()` activates the first tab or opens it
+ * at `app.url`. `close()` closes every tab and keeps the
  * browser context, its cookies, storage, and routes. A `web()` target always
  * declares `app.url`, so `baseUrl` is always set.
  */
@@ -42,10 +41,9 @@ export interface WebScreenMembers extends Expectable<BrowserExpectation> {
   waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
   /**
    * Opens a URL in this tab: a path against `app.url`, or an absolute URL.
-   * Waits for `load` unless `waitUntil` names `domcontentloaded` or
-   * `networkidle`.
+   * Waits for the page to load.
    */
-  navigate(url: string, options?: GotoOptions): Promise<void>;
+  navigate(url: string, options?: NavigateOptions): Promise<void>;
   /** Navigates the tab's history back once. */
   back(options?: ActionOptions): Promise<void>;
   /** Reloads the tab's document. */
@@ -116,14 +114,13 @@ export interface WebMouse {
  */
 export interface WebScreen extends WindowScreen, WebScreenMembers {
   readonly keyboard: WebKeyboard;
-  navigate(url: string, options?: GotoOptions): Promise<void>;
+  navigate(url: string, options?: NavigateOptions): Promise<void>;
 }
 
 /**
  * What a web target adds to `context`, flat: routes, cookies, dialogs,
  * downloads, and the clock. Navigation, the page's URL and title, the
- * keyboard, and the mouse are on `screen`; `expect(context)` keeps the
- * matchers `expect(screen)` has, on the tab shown.
+ * keyboard, and the mouse are on `screen`.
  */
 export type WebContextMembers = BrowserMembers;
 

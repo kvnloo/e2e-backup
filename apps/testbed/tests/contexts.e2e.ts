@@ -14,7 +14,7 @@ test.describe('contexts', { tags: ['auth'] }, () => {
 
     // The test's own context has no session: the same page sends it to the sign-in form.
     await screen.navigate('/dashboard');
-    await expect(context).toHaveURL('/login');
+    await expect(screen).toHaveURL('/login');
     await expect(screen.getByRole('heading', 'Sign in')).toBeVisible();
   });
 
@@ -28,7 +28,7 @@ test.describe('contexts', { tags: ['auth'] }, () => {
 
     // Signing out here ends this context's session and nobody else's.
     await screen.getByRole('link', 'Sign out').tap();
-    await expect(context).toHaveURL('/login');
+    await expect(screen).toHaveURL('/login');
     await other.screen.navigate('/dashboard');
     await expect(other.screen.getByRole('status', 'Greeting')).toHaveText('Welcome back, admin!');
 

@@ -66,7 +66,7 @@ test.describe('cookies, saved sessions, and multi-context isolation', () => {
       await second.screen.getByLabel('Theme').selectOption({ value: 'ember' });
       await second.screen.getByRole('button', 'Sign in').tap();
 
-      await expect(second).toHaveURL('/dashboard');
+      await expect(second.screen).toHaveURL('/dashboard');
       await expect(second.screen.getByRole('status', 'Greeting')).toHaveText('Welcome, grace');
       await expect(second.screen.getByRole('status', 'Saved theme')).toHaveText('ember');
 

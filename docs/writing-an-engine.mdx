@@ -317,7 +317,7 @@ extend(step) {
 `context` members sit on the test's `context` beside the core ones, so a
 test calls `context.home()`. `screen` in `extend(step, screen)` is a
 `ScreenScope`: the focused screen's queries and input, without `navigate`,
-`back`, `screenshot`, and recording. `metadata` is a plain value tests read as
+`back`, and `screenshot`. `metadata` is a plain value tests read as
 `context.metadata`, such as the device name. Tests narrow on
 `context.platform` to reach the members of one engine when a project has
 several.
@@ -340,12 +340,12 @@ export const test = base.extend<{}, {}, typeof config>();
 | `customLocator(screen, expression)` | Return a `Locator` for your own query, a `{ kind: 'custom', type, value }` expression that reaches `locate` untouched |
 | `scopeScreen(screen, wrap)` | Return a `ScreenScope` whose every query runs inside something, such as a WebView, by wrapping it in a custom expression |
 
-A member may not shadow a core one, `keyboard` included, and `agentTools`
+Only `navigate` and `back` may replace core members. `agentTools`
 is a record of `defineTool` values by the name the model calls. An engine
 with keys of its own returns a `keyboard(core, info, step)` hook that
 builds each screen's `screen.keyboard`, such as core's with `isShown`
 beside it, or a browser's that takes every key name. An engine that
-navigates adds `navigate` and `back` through `screen`, with `navigate`
+navigates can specialize `navigate` and `back` through `screen`, with `navigate`
 built with `step` and `opens: true`. Members of the app, such as a device's
 `install`, go in `app`. An engine whose app opens with options of its own,
 as Electron's takes launch arguments, returns an `appOpen(options)` member,

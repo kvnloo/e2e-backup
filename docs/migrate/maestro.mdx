@@ -41,7 +41,7 @@ For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migra
 | Maestro | e2e |
 | --- | --- |
 | `appId` at the top of every flow | `app: { bundleId: 'com.example.app' }` on the target, the app each test launches |
-| a different `appId` per flow, or a second one mid-flow | `context.openApp(id)` in the test, or one config per app |
+| a different `appId` per flow, or a second one mid-flow | `device.openApp(id)` in the test, or one config per app |
 | `--platform`, `--device` | `mobile({ platform: 'ios', device: 'iPhone 17' })`, one target per platform; a `device` list is a pool. For one run, `e2e run --target ios --device 'iPhone 17'` |
 | `.maestro/config.yaml` `flows`, `'!helper.yaml'` | `tests: ['tests/**/*.e2e.ts', '!tests/helpers/**']` |
 | `tags`, `--include-tags`, `--exclude-tags` | `{ tags: [...] }` on a test or group; `--tag`, `--exclude-tag` on the CLI |
@@ -104,9 +104,9 @@ The device calls on `context` run only on a device, so a test that uses them dec
 | --- | --- |
 | `launchApp` | nothing: each test launches the target's app fresh before its first `screen` or `agent` step, from `e2e` 0.27.0 with `@e2e-dev/mobile` 0.14.0; earlier releases start with `app.open()` |
 | `clearState`, `launchApp: { clearState: true }` | `context.storage.clear()` |
-| `launchApp: { stopApp: false }` | `context.openApp(id)` without `relaunch` |
-| `launchApp: { arguments }` | `app.launchArguments` on the target, with the same keys, or a list of strings for an iOS app that reads `ProcessInfo.processInfo.arguments` (an object is spelled for `UserDefaults`: `NO` for `false`, quotes around `a b` or `-1`); `context.openApp(app, { relaunch: true, launchArguments })` for one launch |
-| `launchApp: { permissions }`, `setPermissions` | `app.permissions` on the target, or `context.openApp(app, { relaunch: true, permissions })` for one launch; `grant`, `deny`, `reset` for `allow`, `deny`, `unset`. `context.setPermission(name, state)` before the app launches |
+| `launchApp: { stopApp: false }` | `app.open()` |
+| `launchApp: { arguments }` | `app.launchArguments` on the target, with the same keys, or a list of strings for an iOS app that reads `ProcessInfo.processInfo.arguments` (an object is spelled for `UserDefaults`: `NO` for `false`, quotes around `a b` or `-1`); `app.open({ restart: true, launchArguments })` for one launch |
+| `launchApp: { permissions }`, `setPermissions` | `app.permissions` on the target, or `app.open({ restart: true, permissions })` for one launch; `grant`, `deny`, `reset` for `allow`, `deny`, `unset`. `context.setPermission(name, state)` before the app launches |
 | `permissions: { all: allow }` | `app.permissions: 'all'` |
 | `stopApp`, `killApp` | `app.close()`, a force stop; `app.open({ restart: true })` to stop the app and launch it again |
 | `openLink` | `screen.navigate(url)` |
@@ -144,7 +144,7 @@ The device calls on `context` run only on a device, so a test that uses them dec
 | `assertVisible: { enabled, checked, selected, focused }` | `.toBeVisible()`, then `.toBeEnabled()`, `.toBeChecked()`, `.toBeSelected()`, or `.toBeFocused()` |
 | `assertTrue: ${...}` | `expect(value).toBe(true)`, or `expect.poll` for a value that is still changing |
 | `assertScreenshot: { path, thresholdPercentage }` | `await expect(screen).toHaveScreenshot(name, { maxDiffPixelRatio })`, see [Visual comparison](/visual-testing) |
-| `takeScreenshot`, `takeScreenshot: { cropOn }`, `startRecording`, `stopRecording` | `screen.screenshot('label')`, `locator.screenshot('label')`, [`screen.startRecording()`, `screen.stopRecording()`](/reference/screen#screen-startrecording) |
+| `takeScreenshot`, `takeScreenshot: { cropOn }`, `startRecording`, `stopRecording` | `screen.screenshot('label')`, `locator.screenshot('label')`, [`context.startRecording()`, `context.stopRecording()`](/reference/context#startrecording) |
 | `assertWithAI`, `assertNoDefectsWithAI`, `extractTextWithAI` | `agent.assert('...', { vision: true })`, `agent.extract('...', { schema })` |
 | `label` on a command | [`test.step('label', fn)`](/reference/test#test-step) around the call; reports show the label with the call under it |
 | `runFlow: file.yaml`, `onFlowStart`, `onFlowComplete` | a function or a `test.extend` fixture; `beforeEach`, `afterEach` |
@@ -194,7 +194,7 @@ on purpose.
 | `optional: true` | `if (await locator.isVisible())` or try/catch; the report shows no warning |
 | `executionOrder` | One `describe(..., { serial: true })` that calls each flow as a function |
 | `retry: { maxRetries, commands }` | A `for` loop with try/catch; `expect.poll` for a value, `{ retries }` for the whole test |
-| Android process death with `killApp` | `context.home()`, then `adb shell am kill <package>`, then `context.openApp(id)` |
+| Android process death with `killApp` | `context.home()`, then `adb shell am kill <package>`, then `app.open()` |
 | `assertDarkMode`, `assertLightMode` | Assert on a themed control, or `toHaveScreenshot` |
 | `Remote System Navigation Up`, `Down`, `Remote Button A`, `B` | `-` |
 

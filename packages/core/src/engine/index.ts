@@ -40,7 +40,7 @@ export type { TestContext, TestWindowContext, TextMatch } from '../types.ts';
 export { callAborted, CallBudget, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from './timing.ts';
 export { Deadline, pollCondition, sleep, withTimeout, withinCleanupBudget, type PollConditionOptions } from '../internal/time.ts';
 export { resolveNavigationUrl, sameSite, urlMatches, type NormalizedBaseUrl } from '../internal/urls.ts';
-export { customLocator, expectable, scopeScreen, type CustomLocatorOptions } from './extend.ts';
+export { assertScreenLocator, customLocator, expectable, scopeScreen, type CustomLocatorOptions } from './extend.ts';
 import type { NormalizedBaseUrl } from '../internal/urls.ts';
 import type { AgentTool, App, Keyboard, Screen, ScreenScope, Secret } from '../types.ts';
 import type { DeprecatedContextAlias } from '../types/fixtures.ts';
@@ -911,9 +911,9 @@ export interface EngineExtension<
   /**
    * Members copied onto each screen of the handle, built once per screen.
    * `step` there is bound to that screen's `screenId`. The context's own
-   * screen gets `info.id` `FIRST_SCREEN`, with `first` set. A member may
-   * not shadow a core one (`INVALID_CONFIG`), `keyboard` included: it has
-   * a hook of its own. An engine that navigates adds `navigate` and `back`
+   * screen gets `info.id` `FIRST_SCREEN`, with `first` set. Other members may
+   * not shadow core ones (`INVALID_CONFIG`), `keyboard` included: it has
+   * a hook of its own. An engine may specialize `navigate` and `back`
    * here; an expectation surface attached with `expectable` comes along, so
    * `expect(screen)` reaches it.
    */
@@ -986,15 +986,12 @@ export interface EngineStepOptions<Args extends unknown[]> {
   readonly timeout?: EngineStepBudget | ((...args: Args) => EngineStepBudget | undefined);
   /** The step verifies something; assertions do by default. */
   readonly verifies?: boolean;
-  /**
-   * The step opens the app, as a `navigate` does: once it resolves, screen
-   * reads and actions run where they failed with `APP_NOT_OPEN` before. A
-   * connection nothing answered at the URL its first argument names is
-   * `APP_UNREACHABLE`, at that URL resolved against the app's. Every other
-   * step `extend().screen` builds fails with `APP_NOT_OPEN` while the app
-   * is not open.
-   */
+  /** Allow screen reads during this step and keep the app open on success. */
   readonly opens?: boolean;
+  /** The URL of a browser navigation whose connection failures should report APP_UNREACHABLE. */
+  readonly browserUrl?: (...args: Args) => string;
+  /** Mark the app closed when the step succeeds. */
+  readonly closes?: boolean;
 }
 
 /**

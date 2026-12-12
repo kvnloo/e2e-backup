@@ -159,7 +159,7 @@ test.describe('page wait for navigation', { platforms: ['web'], tags: ['playwrig
     await screen.navigate(EMPTY_PAGE);
     const url = `${CROSS}/empty.html`;
     const waitPromise = screen.waitForURL(url);
-    const gotoPromise = screen.navigate(url, { waitUntil: 'domcontentloaded' });
+    const gotoPromise = screen.navigate(url);
     await waitPromise;
     expect(await screen.url()).toBe(url);
     expect(await screen.evaluate('document.location.href')).toBe(url);

@@ -44,7 +44,7 @@ import type { TabTarget } from './tab-target.ts';
 /** The event a navigation waits for. */
 export type NavigationEvent = 'load' | 'domcontentloaded' | 'networkidle';
 
-/** What `screen.navigate` takes beside the URL. */
+/** What the deprecated `browser.goto` takes beside the URL. */
 export interface GotoOptions {
   waitUntil?: NavigationEvent;
   timeout?: number;
@@ -96,16 +96,20 @@ export function pageMembers(surface: PlaywrightSurface, step: EngineStepFactory,
 
 /**
  * A navigation of the tab the call names to an allowed URL, recorded as
- * `name`: `screen.navigate`, and the deprecated `browser.goto`. It waits for
- * `load` unless `waitUntil` names another event.
+ * `name`: `screen.navigate`, and the deprecated `browser.goto`.
+ * Only the latter accepts `waitUntil`.
  */
 export function navigation(surface: PlaywrightSurface, step: EngineStepFactory, name: string) {
   // Options of any type: core passes `screen.navigate` whatever the test gave it.
   return step<[url: string, options?: unknown], void>(
-    { name, label: (url) => String(url), opens: true, timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
+    { name, label: (url) => String(url), opens: true, browserUrl: (url) => url, timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
     async (call, url, options) => {
       if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${name} takes the URL to open, as a string`);
       if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', `${name} options must be a plain object`);
+      if (name !== 'browser.goto') {
+        rejectUnknownOptions(name, options, ['timeout']);
+        return surface.navigate({ url }, call);
+      }
       rejectUnknownOptions(name, options, ['waitUntil', 'timeout']);
       const wanted = (options !== undefined && 'waitUntil' in options ? options.waitUntil : undefined) ?? 'load';
       const waitUntil = NAVIGATION_EVENTS.find((event) => event === wanted);
@@ -237,8 +241,7 @@ function tabInput(surface: PlaywrightSurface, step: EngineStepFactory): { readon
 }
 
 /**
- * What `extend()` gives each screen: its members, with `navigate` (which
- * takes `waitUntil`), `back`, and `waitForURL`, its keyboard (Playwright's,
+ * What `extend()` gives each screen: its members, with `navigate`, `back`, and `waitForURL`, its keyboard (Playwright's,
  * so every key name it has works), and `expect(screen)`'s `toHaveURL`,
  * `toHaveTitle`, and `toHaveClass` on its own tab.
  */
@@ -246,6 +249,7 @@ export function screenHooks(surface: PlaywrightSurface, waitForURL: (step: Engin
   return {
     screen: (screen, _info, step) => {
       const expectation = pageExpectation(step, {
+        screen,
         url: (call) => surface.guard(call, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url())),
         title: (call) => surface.guard(call, 'title', (operation) => surface.onTab(operation, ({ page }) => page.title())),
         baseHref: () => resolveUrl(''),

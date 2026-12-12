@@ -577,17 +577,14 @@ export class BidiSurface implements EngineDisposable {
     return tab;
   }
 
-  /**
-   * The tab a navigation goes to: `tabFor`, but a call with none to go to
-   * (it names no screen and none is shown, or names the first and none is
-   * open) opens a blank one, shown, and the first where `TabSet.add` says so.
-   */
+  /** A navigation can reopen the first tab, or open an active tab when there is none. Other closed tabs stay closed. */
   private async tabToNavigate(call: Pick<EngineCall, 'screenId'>, budget: Budget): Promise<Tab> {
-    const none = call.screenId === undefined ? this.tabs.shown === undefined : call.screenId === FIRST_SCREEN && !this.tabs.anyOpen;
+    const none = call.screenId === undefined ? this.tabs.shown === undefined : call.screenId === FIRST_SCREEN && !this.tabs.firstOpen;
     if (!none) return this.tabFor(call);
     if (this.pendingTab !== undefined) return await this.pendingTab;
     const pending = budget.send(() => this.newTab(this.generation, false, budget)).then((tab) => {
-      this.tabs.show(tab);
+      if (call.screenId === FIRST_SCREEN) this.tabs.startOver(tab);
+      else this.tabs.show(tab);
       return tab;
     });
     const settled = (): void => {
@@ -735,10 +732,10 @@ export class BidiSurface implements EngineDisposable {
     await this.closeOne(this.tabFor({ screenId: id }), call);
   }
 
-  /** `screens.open`: a blank tab behind the others, which no call goes to until one names it. With no tab shown a first, shown tab opens before it, so the new one is never the tab `screen` stays on. */
+  /** Opens a background tab only while the app has a tab in front. */
   async openScreen(call: EngineCall): Promise<EngineScreen> {
-    return await withBudget(call, 'new screen', async (budget) => {
-      if (this.tabs.shown === undefined) await this.tabToNavigate({}, budget);
+    return await withBudget(call, 'new screen', async () => {
+      if (this.tabs.shown === undefined) throw invalidState(NO_TAB_OPEN);
       const tab = await this.newTab(this.generation, true);
       return { id: this.tabs.idOf(tab), title: '', location: 'about:blank', focused: this.tabs.shown === tab, first: this.tabs.isFirst(tab) };
     });

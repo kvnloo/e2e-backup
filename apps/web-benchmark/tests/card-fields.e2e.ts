@@ -116,20 +116,25 @@ test.describe('card fields', () => {
     const number = screen.frameLocator('iframe[title="Secure card number input"]').getByLabel('Card number');
     const expiry = screen.frameLocator('iframe[title="Secure expiration date input"]').getByLabel('Expiration (MM / YY)');
     const cvc = screen.frameLocator('iframe[title="Secure CVC input"]').getByLabel('Security code');
-    try {
-      // The page's scripts are held back, so the server's HTML is all there is.
-      await context.route('**/_next/static/**/*.js', async (route) => {
-        await held;
-        await route.continue();
-      });
-      await screen.navigate('/e/card-fields', { waitUntil: 'domcontentloaded' });
-      // Three frames, none with a document yet, so there is no field to type into.
-      await expect(screen.locator('iframe[title^="Secure"]')).toHaveCount(3);
-      await expect(screen.locator('iframe[srcdoc]')).toHaveCount(0);
-      for (const field of [number, expiry, cvc]) await expect(field).toHaveCount(0);
-    } finally {
-      release();
-    }
+    // Leave the hydrated page so the assertions can only see the new document.
+    await screen.navigate('about:blank');
+    await context.route('**/_next/static/**/*.js', async (route) => {
+      await held;
+      await route.continue();
+    });
+    // Loading finishes only after the checks on the server HTML release the scripts.
+    await Promise.all([
+      screen.navigate('/e/card-fields'),
+      (async () => {
+        try {
+          await expect(screen.locator('iframe[title^="Secure"]')).toHaveCount(3);
+          await expect(screen.locator('iframe[srcdoc]')).toHaveCount(0);
+          for (const field of [number, expiry, cvc]) await expect(field).toHaveCount(0);
+        } finally {
+          release();
+        }
+      })(),
+    ]);
 
     // Each fill lands as soon as its field exists, and the page hears all three.
     await number.fill('4242424242424242');

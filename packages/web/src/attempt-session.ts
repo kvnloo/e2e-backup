@@ -271,11 +271,13 @@ export class AttemptSession {
   }
 
   /** Opens the active page once; concurrent callers share it. */
-  async ensurePage(): Promise<Page> {
+  async ensurePage(first = false): Promise<Page> {
     const binding = this.current();
-    if (binding.page !== null && !binding.page.isClosed()) return binding.page;
+    if (binding.page !== null && !binding.page.isClosed() && (!first || this.tabs.firstOpen)) return binding.page;
     if (this.pendingPage?.binding === binding) return await this.pendingPage.work;
-    const pending = { binding, work: this.openPage(binding) };
+    // Showing a replacement must also switch the active recording off the surviving tab.
+    const work = first && this.tabs.anyOpen ? this.newTab('first').then((tab) => tab.page) : this.openPage(binding);
+    const pending = { binding, work };
     this.pendingPage = pending;
     try {
       return await pending.work;
@@ -400,11 +402,11 @@ export class AttemptSession {
 
   /**
    * `resolved`, once the tab is set up. With `openPage`, for a navigation,
-   * the attempt's page is opened first when no tab is open and the call
-   * names the first screen or none: it is then both.
+   * a missing first tab is replaced only when the call names it. A call
+   * that names no tab uses the active one or opens it if none remain.
    */
   async readyTarget(screen: string | undefined, options: OpenPage = {}): Promise<TabTarget> {
-    if (options.openPage === true && (screen === undefined || (screen === FIRST_SCREEN && !this.tabs.anyOpen))) await this.ensurePage();
+    if (options.openPage === true && (screen === undefined || screen === FIRST_SCREEN)) await this.ensurePage(screen === FIRST_SCREEN);
     const { target, ready } = this.resolved(screen);
     await ready;
     return target;
@@ -436,9 +438,9 @@ export class AttemptSession {
   }
 
   /** Opens a new tab in the attempt's context, as a test asks, and shows it. */
-  async newTab(): Promise<AttemptTab> {
+  async newTab(origin: 'attempt' | 'first' = 'attempt'): Promise<AttemptTab> {
     const page = await this.createPage(this.current().context);
-    const tab = this.adopt(page, undefined, undefined, 'attempt');
+    const tab = this.adopt(page, undefined, undefined, origin);
     try {
       await this.inTurn(() => this.show(tab), true);
     } catch (cause) {
@@ -450,14 +452,10 @@ export class AttemptSession {
     return tab;
   }
 
-  /**
-   * Opens a blank tab in the background (`EngineScreens.open`): it is
-   * neither shown nor the first. With no tab open the attempt's own page
-   * opens before it, so the new tab is never the one `screen` stays on.
-   */
+  /** A background tab needs a page in front. Never create an extra blank page to serve as the first screen. */
   async openTab(): Promise<AttemptTab> {
     const page = this.current().page;
-    if (page === null || page.isClosed()) await this.ensurePage();
+    if (page === null || page.isClosed()) throw invalidState(NO_PAGE_OPEN);
     const tab = this.adopt(await this.createPage(this.current().context), undefined, undefined, 'attempt');
     try {
       await this.readied(tab);

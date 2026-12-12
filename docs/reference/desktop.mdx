@@ -304,7 +304,7 @@ flag also get `-E2EDesktopLaunch=<token>` as their last launch argument.
 | `screens` | Each window is a [screen of the test's `context`](/reference/context): `context.screens()` and `context.waitForScreen()`, and on each screen `title`, `isClosed`, `isActive`, `activate`, and `close`. No `newScreen`, and no `context.create()`: the engine runs one app per test. |
 | `locate` | Every `screen` query except `getByPlaceholder`. |
 | `validate` | See [The app under test](#the-app-under-test). |
-| `restart` | `app.open({ restart: true })` relaunches the app. Screens have no `navigate` or `back`. |
+| `restart` | `app.open({ restart: true })` relaunches the app. `screen.navigate()` and `screen.back()` reject with `UNSUPPORTED_CAPABILITY`. |
 | `artifacts` | Screenshots, with password fields painted black. No video: a `video` mode set on the target or a test fails the attempt with `UNSUPPORTED_CAPABILITY`. |
 | `storage` | Not declared. A `test.setup` session is refused when tests are collected, since the engine saves no state. |
 | Workers | One worker per desktop target. |

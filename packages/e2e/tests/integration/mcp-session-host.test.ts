@@ -652,7 +652,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const coded = host(() => fake);
     const opened = await coded.open({});
     const line = /^ {2}context: a test body's context: (.*); what the engine adds: (.*)\.$/m.exec(opened);
-    expect(line?.[1]).toBe('platform, metadata, app, screen, storage, screens(), waitForScreen(), newScreen()');
+    expect(line?.[1]).toBe('platform, metadata, app, screen, storage, startRecording(), stopRecording(), screens(), waitForScreen(), newScreen()');
     expect(line?.[2]?.split(', ').toSorted()).toEqual(['default', 'gadget', 'my-api']);
     const id = sessionId(opened);
     const ran = await coded.call(id, 'run_code', { code: "return [typeof newScreen, typeof gadget, device.name, context.default, context['my-api'], context.platform].join(' ');" }, { signal: new AbortController().signal });

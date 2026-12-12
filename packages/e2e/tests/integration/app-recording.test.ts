@@ -1,5 +1,5 @@
 /**
- * `app.startRecording` / `app.stopRecording` through the runner on the real
+ * `context.startRecording` / `context.stopRecording` through the runner on the real
  * web engine: a span becomes a video under `recordings/` linked from its
  * step, a page replaced mid-span gives one video per page, a span left
  * running is kept at the attempt's end, and a span is refused while the
@@ -23,22 +23,22 @@ test('records one span', async ({ app }) => {
   expect(videos[0].path.endsWith('recordings/001-span.webm')).toBe(true);
 });
 
-test('one video per page', async ({ app }) => {
+test('one video per page', async ({ app, context }) => {
   await app.open();
-  await app.startRecording({ name: 'restart' });
-  await app.restart();
-  const videos = await app.stopRecording();
+  await context.startRecording({ name: 'restart' });
+  await app.open({ restart: true });
+  const videos = await context.stopRecording();
   expect(videos.map((video) => video.path.split('/').at(-1))).toEqual(['001-restart.webm', '001-restart-part2.webm']);
 });
 
-test('left running', async ({ app }) => {
+test('left running', async ({ app, context }) => {
   await app.open();
-  await app.startRecording();
+  await context.startRecording();
 });
 
-test('refused while the video records', { video: 'on' }, async ({ app }) => {
+test('refused while the video records', { video: 'on' }, async ({ app, context }) => {
   await app.open();
-  const refusal = await app.startRecording().then(() => undefined, (error) => error.code);
+  const refusal = await context.startRecording().then(() => undefined, (error) => error.code);
   expect(refusal).toBe('UNSUPPORTED_CAPABILITY');
 });
 `;

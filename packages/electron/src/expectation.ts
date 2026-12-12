@@ -1,6 +1,8 @@
 /** Screen assertions and URL waits poll the named window and report the last read. */
 
 import {
+  assertScreenLocator,
+  type ScreenScope,
   describePattern,
   EngineError,
   matchesText,
@@ -91,14 +93,14 @@ export class WindowConditions {
   }
 
   /** Each matcher records an assertion step on this screen. */
-  expectation(step: EngineStepFactory, negated = false): ElectronExpectation {
+  expectation(step: EngineStepFactory, screen: ScreenScope, negated = false): ElectronExpectation {
     const prefix = `expect.${negated ? 'not.' : ''}`;
     const call = (api: string): PollCall => ({ name: `${prefix}${api}`, negated });
     const assertion = <Args extends unknown[]>(api: string, label: (...args: Args) => string, run: (engineCall: EngineCall, ...args: Args) => Promise<void>): ((...args: Args) => Promise<void>) =>
       step<Args, void>({ name: `${prefix}${api}`, kind: 'assertion', label, timeout: (...args) => timeoutOption(args.at(-1)) ?? 'assertion' }, run);
     const timeoutOnly = (api: string, options: object | undefined): void => rejectUnknownOptions(`${prefix}${api}`, options, ['timeout']);
     let negation: ElectronExpectation | undefined;
-    const negate = (): ElectronExpectation => (negation ??= this.expectation(step, !negated));
+    const negate = (): ElectronExpectation => (negation ??= this.expectation(step, screen, !negated));
     return {
       get not() {
         return negate();
@@ -118,6 +120,7 @@ export class WindowConditions {
       }),
       toHaveClass: assertion('toHaveClass', (_target: Locator, expected: string | RegExp) => String(expected), (engineCall, target: Locator, expected: string | RegExp, options?: { readonly timeout?: number }) => {
         timeoutOnly('toHaveClass', options);
+        assertScreenLocator(screen, target, 'expect(screen).toHaveClass');
         const pattern = toTextPattern(expected, { exact: true });
         return this.poll(call('toHaveClass'), `class ${describePattern(pattern)}`, async (deadline) => {
           let value: string | null | undefined;

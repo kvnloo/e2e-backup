@@ -30,7 +30,7 @@ const IOS_OFFLINE =
 export type DeviceScreenMember = 'locator' | 'keyboard' | 'dismissKeyboard' | 'isKeyboardShown' | 'back';
 
 /** The `Device` members `app` holds on `context`: closing the app, and installing it. */
-export type DeviceAppMember = 'closeApp' | 'installApp' | 'uninstallApp' | 'isAppInstalled';
+export type DeviceAppMember = 'openApp' | 'closeApp' | 'installApp' | 'uninstallApp' | 'isAppInstalled';
 
 /** Orientations `setOrientation` accepts. */
 export type DeviceOrientation = 'portrait' | 'portrait-upside-down' | 'landscape-left' | 'landscape-right';
@@ -189,6 +189,7 @@ export interface Device {
    * target's `app.launchArguments` and `app.permissions` apply to a
    * `relaunch` of the pinned app, and to no foreground-only open. Open the
    * pinned app with `app.open()`.
+   * @deprecated Use `app.open()` for the pinned app or `screen.navigate(url, { app })` for a link.
    */
   openApp(app: string, options?: OpenAppOptions): Promise<void>;
   /**
@@ -470,10 +471,10 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     uninstallApp: resource('uninstallApp', (call, app?: string) => held.value.uninstallApp(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
     isAppInstalled: resource('isAppInstalled', (call, app?: string) => held.value.isAppInstalled(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
     // Opens an app in the session, so screen reads and actions run on it after.
-    openApp: step({ name: 'context.openApp', label: (app: string) => appLabel(app), opens: true }, async (call, app: string, options?: OpenAppOptions) => {
-      await held.value.openApp(app, options ?? {}, call.signal);
+    openApp: step({ name: 'device.openApp', label: (app: string) => appLabel(app), opens: true }, async (call, app: string, options?: OpenAppOptions) => {
+      await held.value.openApp(app, options ?? {}, call.signal, 'device.openApp');
     }),
-    closeApp: resource('closeApp', (call) => held.value.closeApp(call.signal)),
+    closeApp: step({ name: 'device.closeApp', closes: true }, (call) => held.value.closeApp(call.signal, true)),
     clearKeychain: resource('clearKeychain', (call) => held.value.clearKeychain(call.signal)),
     foregroundApp: resource('foregroundApp', async (call): Promise<ForegroundApp> => {
       const state = await held.value.command('context.foregroundApp', (client) => client.command.appState({}), call.signal);

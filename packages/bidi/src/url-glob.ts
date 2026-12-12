@@ -2,7 +2,7 @@
  * The URL glob grammar `screen.waitForURL` reads, copied from
  * `@e2e-dev/web` (`packages/web/src/url-glob.ts`) so both engines read a
  * pattern the same way: a string with no wildcard matches that URL exactly,
- * a RegExp the full URL. `expect(context).toHaveURL` compares a string
+ * a RegExp the full URL. `expect(screen).toHaveURL` compares a string
  * exactly (`urlMatches` in core).
  */
 

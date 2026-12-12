@@ -1,7 +1,7 @@
 import { test } from '@e2e-dev/web';
 import { expect, credentials } from 'e2e';
 
-test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ screen, session, context }) => {
+test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ screen, session }) => {
   const admin = credentials.user('admin');
 
   await screen.navigate('/login');
@@ -9,7 +9,7 @@ test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ screen, se
   await screen.getByLabel('Password').fill(admin.password);
   await screen.getByRole('button', 'Sign in').tap();
 
-  await expect(context).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
   await expect(screen.getByRole('status', 'Greeting')).toContainText('admin');
 
   await session.save('admin');
@@ -20,7 +20,7 @@ test.setup('authenticate as admin with a cookie', { sessions: ['admin-cookie'] }
   await context.setCookies([{ name: 'session', value: 'admin', url: await screen.url(), httpOnly: true }]);
   await screen.navigate('/dashboard');
 
-  await expect(context).toHaveURL('/dashboard');
+  await expect(screen).toHaveURL('/dashboard');
   await expect(screen.getByRole('status', 'Greeting')).toContainText('admin');
 
   await session.save('admin-cookie');

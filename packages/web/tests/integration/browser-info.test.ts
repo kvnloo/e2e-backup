@@ -129,9 +129,9 @@ describe('what a handle adds to context', () => {
       expect(members).not.toHaveProperty('version');
       expect({ ...extension.metadata }).toEqual({ browser: browser.name, version: browser.version });
       expect(extension.aliases?.browser.name).toBe('chromium');
-      // `expect(context)` and `expect(browser)` reach the same matchers.
       const brand = Symbol.for('e2e.expectation.v1');
-      expect(Object.keys(Reflect.get(extension.context!, brand) as object).toSorted()).toEqual(Object.keys(Reflect.get(browser, brand) as object).toSorted());
+      expect(Reflect.has(extension.context!, brand)).toBe(false);
+      expect(Reflect.has(browser, brand)).toBe(true);
     });
   }, 60_000);
 });

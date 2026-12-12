@@ -256,7 +256,7 @@ return (await screen.reload()) === undefined;`);
     expect(result.text).toContain('await browser.reload();\n');
     expect(result.text).not.toContain('await screen.reload();');
     expect(result.text).toContain('await context.cookies(); -> ');
-    const drafted = await runCode('await expect(context).toHaveURL(/./);');
+    const drafted = await runCode('await expect(screen).toHaveURL(/./);');
     expect(drafted.isError, drafted.text).toBe(false);
   });
 

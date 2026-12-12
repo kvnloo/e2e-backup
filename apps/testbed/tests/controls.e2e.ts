@@ -180,7 +180,7 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(log).toHaveText('Escape');
   });
 
-  test('a link reads back its attributes, accessible name, classes, and text', async ({ screen, context }) => {
+  test('a link reads back its attributes, accessible name, classes, and text', async ({ screen }) => {
     const docs = screen.getByRole('link', 'Documentation');
     await expect(docs).toHaveAttribute('data-kind', 'external');
     await expect(docs).toHaveAttribute('href');
@@ -188,9 +188,9 @@ test.describe('controls', { platforms: ['web'], tags: ['controls'] }, () => {
     await expect(docs).not.toHaveAttribute('hidden');
     await expect(docs).toHaveAccessibleName('Documentation');
     await expect(docs).toHaveText('Docs');
-    await expect(context).toHaveClass(docs, 'link primary');
-    await expect(context).toHaveClass(docs, /primary/);
-    await expect(context).not.toHaveClass(docs, /secondary/);
+    await expect(screen).toHaveClass(docs, 'link primary');
+    await expect(screen).toHaveClass(docs, /primary/);
+    await expect(screen).not.toHaveClass(docs, /secondary/);
 
     expect(await docs.getAttribute('data-kind')).toBe('external');
     expect(await docs.getAttribute('data-missing')).toBeNull();

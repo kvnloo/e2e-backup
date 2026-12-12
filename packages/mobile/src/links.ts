@@ -2,7 +2,7 @@
  * The links a device opens: `app.linkBase` as a target declares it, the
  * link `navigate` (`app.open(path)`, the agent's `navigate` verb) opens, the
  * scheme rule `screen.navigate` applies, the label a link enters the report
- * under, and the guard that keeps a link out of `context.openApp`.
+ * under, and the guard that keeps a link out of `app.open`.
  *
  * A device link may be any app's custom scheme. Every one of them refuses
  * the schemes that read local content or inline a document, and the browser

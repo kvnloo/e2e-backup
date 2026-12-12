@@ -66,9 +66,11 @@ describe('lifecycle', () => {
     expect(h.fake.methods()).toContain('apps.close');
     await extension.appOpen!({ launchArguments: ['-flag'] });
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true, launchArgs: ['-flag'] });
-    // Another app opens with context.openApp; app.open() takes no app.
-    await extension.context!.openApp('com.apple.Preferences');
+    // Another app opens with device.openApp; app.open() takes no app.
+    await extension.aliases!.device.openApp('com.apple.Preferences');
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.apple.Preferences', platform: 'ios' });
+    await handle.closeApp!(operation());
+    expect(h.fake.lastArgs('apps.close')).toMatchObject({ app: 'Settings' });
     await expect(extension.appOpen!({ app: 'com.apple.Preferences' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(extension.appOpen!({ restart: 'yes' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await handle.dispose(cleanup());

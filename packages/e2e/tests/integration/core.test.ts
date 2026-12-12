@@ -419,9 +419,9 @@ test('needs db', async () => {});
       '/products/A-1001',
       'https://shop.example.com/orders/42',
     ]);
-    // navigate is the engine's member, so an engine that cannot navigate has none.
     const nowhere = await host(createFakeEngine({ device: true }).engine, { app: { bundleId: 'com.example.shop' } });
-    expect(Reflect.has(nowhere.screen, 'navigate')).toBe(false);
+    await expect(nowhere.screen.navigate('/orders')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(nowhere.screen.back()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 
   describe('context.agent', () => {

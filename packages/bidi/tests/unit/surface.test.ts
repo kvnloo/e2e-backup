@@ -188,9 +188,8 @@ describe('BidiSurface handles', () => {
     const { members, metadata } = contextMembers(surface, steps, (url: string) => url);
     expect(Object.keys(members).toSorted()).toEqual(['clearCookies', 'cookies', 'onDialog', 'setCookies', 'setViewport']);
     expect({ ...metadata }).toEqual({ browser: surface.identity().name, version: surface.identity().version });
-    // `expect(context)` reaches the matchers.
     const brand = Symbol.for('e2e.expectation.v1');
-    expect(Object.keys(Reflect.get(members, brand) as object).toSorted()).toEqual(['not', 'toHaveClass', 'toHaveTitle', 'toHaveURL']);
+    expect(Reflect.has(members, brand)).toBe(false);
     await surface.dispose(cleanup);
   });
 

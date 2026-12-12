@@ -6,7 +6,7 @@
  * for one reads the same on the other.
  */
 
-import type { ActionOptions, App, DeprecatedAppMembers, Keyboard, ScreenScope, WindowScreen } from '@e2e-dev/core';
+import type { ActionOptions, App, DeprecatedAppMembers, Keyboard, NavigateOptions, ScreenScope, WindowScreen } from '@e2e-dev/core';
 import type { EngineExtension, Expectable, TestWindowContext, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
@@ -19,7 +19,7 @@ export interface BidiFixtures {
 }
 
 /**
- * The app of a bidi target: `open()` opens the first tab at `app.url`,
+ * The app of a bidi target. `open()` activates the first tab or opens it at `app.url`.
  * `close()` closes every tab and keeps the context's cookies and storage.
  * A bidi target declares `app.url`, so `baseUrl` is always set.
  */
@@ -29,16 +29,13 @@ export interface BidiApp extends App {
 }
 
 /** What `screen.navigate` takes beside the URL on a bidi target. */
-export interface BidiNavigateOptions {
-  waitUntil?: 'load' | 'domcontentloaded';
-  timeout?: number;
-}
+export type BidiNavigateOptions = NavigateOptions;
 
 /** What a bidi target adds to each screen: the tab's page calls, its history, keys, and mouse, and its selector queries. */
 export interface BidiScreenMembers extends Expectable<BidiContextExpectation> {
   /**
    * Opens a URL in this tab: a path against `app.url`, or an absolute URL.
-   * Waits for `load` unless `waitUntil` is `domcontentloaded`.
+   * Waits for the page to load.
    */
   navigate(url: string, options?: BidiNavigateOptions): Promise<void>;
   /** Returns the tab's current URL. */
@@ -100,11 +97,10 @@ export interface BidiScreen extends WindowScreen, BidiScreenMembers {
 }
 
 /**
- * What a bidi target adds to `context`: cookies, dialogs, the viewport,
- * and `expect(context)`'s matchers, as `@e2e-dev/web` names them.
+ * What a bidi target adds to `context`: cookies, dialogs, and the viewport.
  * Navigation, page reads, the keyboard, and the mouse are on `screen`.
  */
-export interface BidiContextMembers extends Expectable<BidiContextExpectation> {
+export interface BidiContextMembers {
   /**
    * Returns every cookie of the context, or only those a request to `urls`
    * (one URL or several) would carry. A relative URL resolves against the
@@ -134,8 +130,7 @@ export type BidiExtension = EngineExtension<BidiContextMembers, BidiMetadata, {}
 
 /**
  * `context` on a bidi target: the context's tabs, each a screen of its
- * own, and what the browser does, flat on it: `context.cookies()`,
- * `expect(context).toHaveURL()`.
+ * own, and what the browser does, flat on it: `context.cookies()` and `context.setViewport()`.
  */
 export interface BidiContext extends TestWindowContext<BidiScreen, 'web', BidiMetadata>, BidiContextMembers {
   readonly metadata: BidiMetadata;
@@ -174,7 +169,7 @@ export interface CookieFilter {
   path?: string | RegExp;
 }
 
-/** The `expect(context)` matchers. */
+/** The `expect(screen)` matchers. */
 export interface BidiContextExpectation {
   /** Inverts the matcher. */
   readonly not: BidiContextExpectation;

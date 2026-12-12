@@ -57,8 +57,8 @@ test('scroll_to brings the footnote into view', async ({ agent, screen }) => {
   await expect(screen.getByLabel('Footnote state')).toHaveText('in view');
 });
 
-test('back returns to the previous page', async ({ context, agent, screen }) => {
+test('back returns to the previous page', async ({ agent, screen }) => {
   await screen.navigate('/controls');
   await agent.act('open the Docs link, then go back to the controls page');
-  await expect(context).toHaveURL('/controls');
+  await expect(screen).toHaveURL('/controls');
 });

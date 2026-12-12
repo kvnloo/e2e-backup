@@ -41,6 +41,8 @@ with what that engine adds.
 | [`metadata`](#metadata) | the engine's, such as `WebMetadata` |
 | [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
 | [`storage`](#storage) | `ContextStorage` |
+| [`startRecording`](#startrecording) | `Promise<void>` |
+| [`stopRecording`](#stoprecording) | `Promise<readonly [RecordedVideo, ...RecordedVideo[]]>` |
 | [the engine's members](#engine-members) | the engine's |
 | [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
 | [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
@@ -170,7 +172,7 @@ The context's own [`app`](/reference/app), [`screen`](/reference/screen), and
 [`agent`](/reference/agent). On the test's own context they are the fixtures
 of the same names, including an
 [override from `test.extend()`](/reference/test#extending-a-fixture). Code
-that names `context` sets up the overrides of both, as if it named them,
+that names `context` sets up their overrides, as if it named them,
 except an override that needs that code: a fixture that wraps a member of
 `context` and a `screen` override that names that fixture are no cycle, and
 the fixture's context holds the built-in `screen`. A context made by
@@ -249,11 +251,66 @@ const docs = await context.waitForScreen({ url: /\/docs\// });
 #### `newScreen`
 
 Web and bidi only. Opens a tab with the context's cookies and storage, blank
-or at `url`. It becomes neither the active tab nor `screen`.
+or at `url`. It opens in the background. Call `app.open()` or
+`screen.navigate()` first, or the call fails with `APP_NOT_OPEN`.
 
 ```ts
 const second = await context.newScreen('/settings');
 ```
+
+#### `startRecording`
+
+Records the active screen until `context.stopRecording()`. The recording
+follows the active tab or window when you switch screens. Available from
+`e2e` 0.27.0.
+
+```ts
+test('the dialog slides in', { video: 'off' }, async ({ app, context, screen }) => {
+  await app.open();
+  await context.startRecording({ name: 'dialog' });
+  await screen.getByRole('button', 'Open').tap();
+  await expect(screen.getByRole('dialog')).toBeVisible();
+  const [video] = await context.stopRecording();
+});
+```
+
+- One recording at a time. Set `video: 'off'` on the test: a start fails
+  while the test's [video](/reference/config#video) records. That includes
+  `--video`, `retain-on-failure`, and the retries `on-first-retry` records.
+- `name` is the file name stem, `recording` by default.
+- A recording still running when the test ends is stopped and kept.
+- Like the test's video, a recording masks nothing.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The test's video records, or the engine records no video. |
+| `INVALID_ARGUMENT` | Another recording is running. |
+
+#### `stopRecording`
+
+Stops the recording and returns its videos, in play order.
+
+```ts
+const [video] = await context.stopRecording();
+if ('path' in video) console.log(video.path);
+```
+
+- A video is a file (`path`, absolute) under the attempt's `recordings/`,
+  named `001-<name>.<ext>`, or a `url` when a hosted browser or device
+  keeps the recording.
+- There is one video. The web screencast instead writes one per page it
+  showed: a new one starts when the active tab changes or the page is
+  replaced ([`app.open({ restart: true })`](/reference/app#open),
+  [`app.close()`](/reference/app#close)).
+- Each video has `startedAt`, an ISO timestamp of when it started
+  recording. A `url` video is an `http(s)` URL with a `mediaType`:
+  `video/mp4`, or `text/html` for a player page.
+- The step links each video in the trace.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | No recording is running. |
+| `ENGINE_FAILURE` | The engine wrote no video. |
 
 #### `create`
 
@@ -456,18 +513,18 @@ await screen.keyboard.up('Shift');
 ## Which screen a call goes to
 
 - `screen` stays on the first screen for the whole test: the first tab or
-  window the app showed since the last `app.open()` that started it. A popup or a second window never moves them. When a
+  window the app showed since the last `app.open()` that started it. A popup or second window has its own screen. When a
   locator or assertion on `screen` finds nothing while another screen is
   active, its error has a hint that points at `context.waitForScreen()` and
   `context.screens()`.
 - A screen from `context.screens()`, `waitForScreen()`, or `newScreen()`
   reads and acts on itself, whichever screen is active.
 - The agent acts on the active screen. On web, the deprecated
-  `expect(context)` matchers also check the active tab.
+  `expect(browser)` matchers also check the active tab.
 - When the first screen closes while another is open, `screen` calls fail
   with `ACTION_FAILED`. They never read another screen in its place.
-  `app.close()`, then `app.open()`, starts a new first screen. So does
-  closing the other screens: the next one to open is then the first.
+  On web and bidi, `app.open()` or `screen.navigate(url)` opens a new
+  first tab and keeps the others open.
 - A locator belongs to the screen that made it. Passing it to a method of
   another screen is `INVALID_LOCATOR`. The same applies when combining
   locators from different screens with `filter({ has })` or `or()`.
@@ -495,13 +552,14 @@ await agent.act('Pay with the saved card');
 | Member | Web, bidi | Electron | Desktop | Mobile |
 | --- | --- | --- | --- | --- |
 | `context.screens`, `context.waitForScreen` | yes | yes | yes | - |
+| `screen.navigate`, `screen.back` | yes | - | - | yes |
 | `context.newScreen` | yes | - | - | - |
 | `title`, `isClosed`, `isActive`, `activate`, `close` on a screen | yes | yes | yes | - |
 | `url`, `waitForURL`, `evaluate` on a screen | yes | yes | - | - |
 | `locator` on a screen | yes | yes | - | yes |
 | `reload`, `keyboard.down`, `keyboard.up`, `mouse` on a screen | yes | yes | - | - |
 | `keyboard.insertText` on a screen | web | yes | - | - |
-| `forward`, `navigate({ waitUntil })` on a screen | yes | - | - | - |
+| `forward` on a screen | yes | - | - | - |
 | [`keyboard.dismiss`, `keyboard.isShown`](/reference/mobile#screen) on a screen | - | - | - | yes |
 | `context.storage.get`, `context.storage.set` | yes | - | - | - |
 | `context.create` | yes | yes | - | yes |
@@ -534,9 +592,28 @@ export interface Context<Platform extends string = string, Metadata = object> {
   readonly agent: Agent;
   readonly screen: Screen;
   readonly storage: ContextStorage;
+  startRecording(options?: RecordingOptions): Promise<void>;
+  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
   create(options?: ContextOptions): Promise<this>;
   close(): Promise<void>;
   [Symbol.asyncDispose](): Promise<void>;
+}
+
+export interface RecordingOptions {
+  readonly name?: string;
+}
+
+export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
+
+export interface RecordedVideoFile {
+  readonly path: string;
+  readonly startedAt: string;
+}
+
+export interface RecordedVideoLink {
+  readonly url: string;
+  readonly mediaType: string;
+  readonly startedAt: string;
 }
 
 export interface ContextStorage {

@@ -536,13 +536,13 @@ test('records a span in a made context', { video: 'off' }, async ({ app, context
   await app.open();
   const guest = await context.create({ name: 'guest' });
   await guest.screen.navigate('/guest');
-  await guest.screen.startRecording({ name: 'checkout' });
-  await guest.screen.stopRecording();
+  await guest.startRecording({ name: 'checkout' });
+  await guest.stopRecording();
   await guest.close();
 });
 `;
 
-describe('screen.startRecording in a made context', { timeout: 60_000 }, () => {
+describe('context.startRecording in a made context', { timeout: 60_000 }, () => {
   it('keeps the recording among the test\'s artifacts after the context closed, with the test\'s video off', async () => {
     const fake = createFakeEngine({ video: true, scene });
     const { outcome, project } = await runProject({ 'tests/one.e2e.ts': RECORDED }, { config: engineConfig(fake.engine) });
@@ -552,7 +552,7 @@ describe('screen.startRecording in a made context', { timeout: 60_000 }, () => {
       const videos = attempt.artifacts.filter((artifact) => artifact.kind === 'video');
       expect(videos.map((video) => [video.actor, video.path?.split('/').slice(-2).join('/')])).toEqual([['guest', 'recordings/guest-001-checkout.webm']]);
       expect(existsSync(path.join(project.dir, '.e2e', 'results', videos[0]!.path!))).toBe(true);
-      const stopped = attempt.steps.find((step) => step.api === 'screen.stopRecording');
+      const stopped = attempt.steps.find((step) => step.api === 'context.stopRecording');
       expect(stopped?.artifacts).toEqual([videos[0]!.id]);
     } finally {
       project.cleanup();
@@ -573,7 +573,7 @@ describe('screen.startRecording in a made context', { timeout: 60_000 }, () => {
       const [link] = videos;
       expect(link).toMatchObject({ mediaType: 'video/mp4', redaction: 'incomplete' });
       expect(link!.startedAt).toBe(videos[1]!.startedAt);
-      const stopped = attempt.steps.find((step) => step.api === 'screen.stopRecording');
+      const stopped = attempt.steps.find((step) => step.api === 'context.stopRecording');
       expect(stopped?.actor).toBe('guest');
       expect(stopped?.artifacts).toEqual(videos.map((video) => video.id));
       expect(link!.producer).toEqual({ kind: 'step', stepId: stopped!.id });

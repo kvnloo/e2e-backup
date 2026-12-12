@@ -25,7 +25,7 @@ describe('context apps and settings', () => {
     const h = harness();
     await openHandle(h);
     const extension = h.handle.extend!(stepFactory(), UNREAD_SCREEN);
-    for (const moved of ['locator', 'keyboard', 'dismissKeyboard', 'isKeyboardShown', 'back', 'openLink', 'closeApp', 'installApp', 'uninstallApp', 'isAppInstalled']) expect(extension.context).not.toHaveProperty(moved);
+    for (const moved of ['locator', 'keyboard', 'dismissKeyboard', 'isKeyboardShown', 'back', 'openLink', 'openApp', 'closeApp', 'installApp', 'uninstallApp', 'isAppInstalled']) expect(extension.context).not.toHaveProperty(moved);
     expect(Object.keys(extension.app ?? {})).toEqual(['install', 'uninstall', 'isInstalled']);
     const info = { id: 'first', title: '', first: true, focused: true };
     const screen = extension.screen!(UNREAD_SCREEN, info, stepFactory()) as { locator(selector: string): unknown };
@@ -36,6 +36,15 @@ describe('context apps and settings', () => {
     const keyboard = extension.keyboard!(core, info, stepFactory());
     expect(Object.keys(keyboard)).toEqual(['type', 'press', 'isShown']);
     expect(keyboard.type).toBe(core.type);
+  });
+
+  it('launches a reinstalled app with new launch arguments', async () => {
+    const h = harness();
+    const handle = await openHandle(h);
+    h.fake.respond('apps.reinstall', () => ({ app: 'Settings', appPath: '/b/App.app', platform: 'ios', identifiers: {} }));
+    await deviceFor(h).installApp('/project/b/App.app', { reinstall: true });
+    await handle.extend!(stepFactory(), UNREAD_SCREEN).appOpen!({ launchArguments: ['--onboarding'] });
+    expect(h.fake.lastArgs('apps.open')).toMatchObject({ app: 'Settings', relaunch: true, launchArgs: ['--onboarding'] });
   });
 
   it('installs a build from a test, replacing by default and removing first on reinstall', async () => {
@@ -267,6 +276,17 @@ describe('context apps and settings', () => {
     // The edges themselves are valid.
     await device.setLocation({ latitude: -90, longitude: 180 });
     expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'android', setting: 'location', state: 'set', latitude: -90, longitude: 180 });
+  });
+
+  it('does not expose a failed deep link echoed by the device', async () => {
+    const h = harness();
+    await openHandle(h);
+    const link = 'myapp://reset?token=SECRET#HASH';
+    h.fake.respond('apps.open', () => { throw new Error(`ECONNREFUSED ${link}`); });
+    const error = await navigatorFor(h)(link).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: 'ENGINE_FAILURE' });
+    expect(String(error)).not.toMatch(/SECRET|HASH|app\.url|app\.command/);
+    expect(error).not.toHaveProperty('cause');
   });
 
   it('screen.navigate opens a link into the pinned app or a named one, and the location follows the app it landed in', async () => {
@@ -527,7 +547,7 @@ describe('context apps and settings', () => {
     const before = h.fake.calls.length;
     await expect(deviceFor(h).openApp('com.other', { relaunch: true, launchArguments: { AppleLocale: 'fr_FR' } })).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
-      message: expect.stringContaining('context.openApp({ launchArguments }).AppleLocale is an iOS launch argument'),
+      message: expect.stringContaining('device.openApp({ launchArguments }).AppleLocale is an iOS launch argument'),
     });
     expect(h.fake.calls.length).toBe(before);
   });
@@ -539,7 +559,7 @@ describe('context apps and settings', () => {
     const before = h.fake.calls.length;
     await expect(device.openApp('com.other', { relaunch: true, permissions: { notification: 'grant' } } as never)).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
-      message: expect.stringContaining('context.openApp({ permissions }) has unknown key "notification"'),
+      message: expect.stringContaining('device.openApp({ permissions }) has unknown key "notification"'),
     });
     expect(h.fake.calls.length).toBe(before);
   });
@@ -754,8 +774,8 @@ describe('context apps and settings', () => {
     const h = harness();
     await openHandle(h);
     deviceFor(h);
-    expect(labelOf('context.openApp', 'https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('<link>');
-    expect(labelOf('context.openApp', 'com.apple.Preferences')).toBe('com.apple.Preferences');
+    expect(labelOf('device.openApp', 'https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('<link>');
+    expect(labelOf('device.openApp', 'com.apple.Preferences')).toBe('com.apple.Preferences');
     expect(screenLinkLabel('myapp://orders/42?ref=mail')).toBe('myapp://orders/42');
     expect(screenLinkLabel('https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('https://app.example.com/magic');
     expect(screenLinkLabel('/verify?token=s3cret#frag')).toBe('/verify');

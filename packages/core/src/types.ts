@@ -551,7 +551,7 @@ export interface SwipePathOptions {
 export type ScreenScope = Omit<Screen, ScreenLifecycleMember>;
 
 /** The members of a screen that drive the whole screen, which a locator and a frame scope leave out. */
-export type ScreenLifecycleMember = 'screenshot' | 'startRecording' | 'stopRecording';
+export type ScreenLifecycleMember = 'screenshot' | 'navigate' | 'back';
 
 /** What an engine's `screen.navigate` takes beside the URL, at least. */
 export interface NavigateOptions {
@@ -560,6 +560,10 @@ export interface NavigateOptions {
 }
 
 export interface Screen {
+  /** Opens a URL or path on this screen, or a deep link on mobile. Rejects with UNSUPPORTED_CAPABILITY on engines without navigation. */
+  navigate(url: string, options?: NavigateOptions): Promise<void>;
+  /** Goes back once, using the action timeout. Rejects with UNSUPPORTED_CAPABILITY where unavailable. */
+  back(options?: ActionOptions): Promise<void>;
   /** Creates a lazy role query. An alias such as `img` is rewritten to its role. */
   getByRole(role: Role | RoleAlias, options?: RoleOptions): Locator;
   /** Creates a lazy role query narrowed to an accessible name: `getByRole('button', 'Sign in')`. */
@@ -625,17 +629,6 @@ export interface Screen {
    */
   screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
   screenshot(options: AppScreenshotOptions): Promise<string>;
-  /**
-   * Starts recording the screen, until `stopRecording`. One recording at a
-   * time, and none while the test's `video` records: set `{ video: 'off' }`
-   * on the test.
-   */
-  startRecording(options?: RecordingOptions): Promise<void>;
-  /**
-   * Stops the recording and returns its videos in play order: one, or on the
-   * web one per page it showed: a tab switch or a replaced page starts another.
-   */
-  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
 }
 
 /** Keyboard input to one screen. */
@@ -807,8 +800,8 @@ export interface Locator extends Omit<Screen, 'tree' | 'debug' | 'pause' | 'keyb
 /** What `app.open()` takes on every engine; an engine may take options of its own beside them. */
 export interface AppOpenOptions {
   /**
-   * Starts the app fresh when it runs: a browser recreates its context and
-   * keeps the storage, a device or desktop app quits and launches again
+   * Starts the app fresh. Web and BiDi replace all tabs in the same
+   * browser context, keeping storage. A device or desktop app quits and launches again
    * with its data kept.
    */
   readonly restart?: boolean;
@@ -823,10 +816,8 @@ export interface AppOpenOptions {
  */
 export interface App<OpenOptions extends AppOpenOptions = AppOpenOptions> {
   /**
-   * Opens the app: the first screen at the app's URL on a browser, which a
-   * screen already open navigates to; the pinned app on a device, Electron,
-   * or the desktop, launched fresh when it is not running and left as it is
-   * when it is. `{ restart: true }` starts a running app fresh.
+   * Opens the app or brings it forward without changing its current page.
+   * Use `{ restart: true }` to start fresh with the same storage.
    */
   open(options?: OpenOptions): Promise<void>;
   /**
@@ -845,11 +836,13 @@ export interface DeprecatedAppMembers {
    * @deprecated Read `app.baseUrl` on a web target.
    */
   readonly baseUrl: string | undefined;
+  /** Common overload for tests that run on several engines with different launch options. */
+  open(options?: AppOpenOptions): Promise<void>;
   /**
    * Opens the app, then `path` on the first screen.
    * @deprecated Use `screen.navigate(path)`.
    */
-  open(path: string): Promise<void>;
+  open(path: string | undefined): Promise<void>;
   /** @deprecated Use `app.open({ restart: true })`. */
   restart(): Promise<void>;
   /** @deprecated Use `context.storage.clear()`, then `app.open()`. */
@@ -860,9 +853,9 @@ export interface DeprecatedAppMembers {
   screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
   /** @deprecated Use `screen.screenshot()`. */
   screenshot(options: AppScreenshotOptions): Promise<string>;
-  /** @deprecated Use `screen.startRecording()`. */
+  /** @deprecated Use `context.startRecording()`. */
   startRecording(options?: RecordingOptions): Promise<void>;
-  /** @deprecated Use `screen.stopRecording()`. */
+  /** @deprecated Use `context.stopRecording()`. */
   stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
 }
 
@@ -896,13 +889,13 @@ export interface AppScreenshotOptions {
   clip?: ScreenshotClip;
 }
 
-/** How `screen.startRecording` names its file. */
+/** How `context.startRecording` names its file. */
 export interface RecordingOptions {
   /** File name stem, `recordings/001-<name>.<ext>`; defaults to `recording`. */
   readonly name?: string;
 }
 
-/** One video `screen.stopRecording` returns: a file, or a link to a recording a hosted service keeps. */
+/** One video `context.stopRecording` returns: a file, or a link to a recording a hosted service keeps. */
 export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
 
 /** A video file under the attempt's `recordings/` directory. */

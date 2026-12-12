@@ -200,6 +200,8 @@ export interface SessionApp {
   readonly isOpen: boolean;
   /** Records an open the engine did through its own members (`appOpen`, a step with `opens`). */
   opened(): void;
+  /** Records a successful close through an engine extension. */
+  markClosed(): void;
   /** Marks the app open while an open the engine runs through its own members is under way, so a read alongside it reaches the app. Call what it returns with whether the open succeeded: a failed one puts back what it found, unless something changed it since. */
   opening(): (succeeded: boolean) => void;
   /** Throws `INVALID_STATE` (`APP_NOT_OPEN`) unless the app is open. */

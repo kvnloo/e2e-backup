@@ -55,7 +55,7 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
         metadata,
         app: { baseUrl: base === undefined ? undefined : baseUrlOf(base) },
         screen: (screen, _info, screenStep) => {
-          const expectation = browserExpectation(surface, screenStep, resolveUrl);
+          const expectation = browserExpectation(surface, screenStep, resolveUrl, screen);
           const screenParts: Omit<BidiScreenMembers, 'keyboard' | keyof Expectable<BidiContextExpectation>> = {
             ...screenMembers(surface, screen, screenStep),
             navigate: navigation(surface, screenStep, resolveUrl, 'screen.navigate'),

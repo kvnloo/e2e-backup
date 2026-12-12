@@ -15,6 +15,6 @@
   });
 ```
 
-- `app.install()`, `app.uninstall()`, and `app.isInstalled()` replace the deprecated `device.installApp()`, `uninstallApp()`, and `isAppInstalled()`; `device.closeApp()` is deprecated for `app.close()`. `openLink` is removed everywhere.
+- `app.install()`, `app.uninstall()`, and `app.isInstalled()` replace the deprecated `device.installApp()`, `uninstallApp()`, and `isAppInstalled()`; `app.close()` closes the pinned app. The deprecated `device.openApp()` and `device.closeApp()` still work. `openLink` is removed everywhere.
 - `screen.back()`, `screen.locator()`, `screen.keyboard.dismiss()`, and `screen.keyboard.isShown()` replace `device.locator()`, `device.keyboard`, `device.dismissKeyboard()`, and `device.isKeyboardShown()`, which are gone from `context`.
 - `context.storage.clear()` leaves the app closed; call `app.open()` to relaunch it.

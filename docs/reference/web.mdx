@@ -477,8 +477,9 @@ export type WebInitScript = string | { readonly path: string } | (() => unknown)
 ### App
 
 A web target's `app` is the browser's tabs at `app.url`. `app.open()` opens
-the first tab there, or navigates the open tab there; `{ restart: true }`
-recreates the browser context with its storage kept, then opens it.
+the first tab there. If it's open, the call activates it without navigating.
+Use `screen.navigate('/')` to go home. `app.open({ restart: true })`
+replaces all tabs with one at `app.url` in the same browser context.
 `app.close()` closes every tab and keeps the context: cookies, storage,
 routes, dialog handlers, and init scripts. `screen.navigate()` or
 `app.open()` then reopens the same `screen`. See [`app`](/reference/app).
@@ -586,7 +587,7 @@ await payment.getByLabel('Card number').fill('4242424242424242');
 ```
 
 It returns a `FrameScreen`, a `Screen` whose queries answer from inside the
-frame, without `navigate`, `back`, `screenshot`, and the recording calls. In a frame, `locator` takes a CSS or XPath selector and no options,
+frame, without `navigate`, `back`, and `screenshot`. In a frame, `locator` takes a CSS or XPath selector and no options,
 and `frameLocator` enters a nested frame. To scope a selector inside a locator
 in the frame, pass that locator to `screen.locator` as `within`. Use the frame's `locator` only when the
 control has no accessible name, label, placeholder, or test id.
@@ -626,21 +627,18 @@ The errors are the same at the page and inside a frame:
 
 #### `navigate`
 
-The [core `screen.navigate`](/reference/screen#screen-navigate), with a
-`waitUntil` of its own: the event it waits for. Available from `e2e`
-0.27.0.
+[`screen.navigate()`](/reference/screen#screen-navigate) opens a URL in
+this tab and waits for the page to load. Available from `e2e` 0.27.0.
 
 ```ts
-await screen.navigate('/dashboard', { waitUntil: 'networkidle' }); // default: 'load'
+await screen.navigate('/dashboard', { timeout: 10_000 });
 ```
-
-`waitUntil` is `'load'`, `'domcontentloaded'`, or `'networkidle'`.
 
 | Throws | When |
 | --- | --- |
 | `POLICY_DENIED` | A URL whose scheme is not `http:` or `https:`. `about:blank` is admitted. On a target whose [`app.url` is a file](/reference/config#a-file-as-the-app), a `file:` URL outside that file's directory, or of a directory. |
 | `APP_URL_REQUIRED` | A relative URL, on a target that declares no `app.url`. |
-| `INVALID_ARGUMENT` | A `waitUntil` other than those three, or an option other than `waitUntil` and `timeout`. |
+| `INVALID_ARGUMENT` | An option other than `timeout`. |
 | `ACTION_FAILED` | The navigation failed. |
 
 <a id="url-title" />
@@ -799,7 +797,7 @@ and checks, use [`screen`](#screen-members) and `expect(screen)`. Available from
 0.18.0: earlier releases have these members on the `browser` fixture, which
 still works, deprecated, with the same members and `name` and `version`.
 
-- The deprecated `expect(context)` matchers act on the active tab. Use
+- The deprecated `expect(browser)` matchers act on the active tab. Use
   `expect(screen)`.
 - `waitForResponse`, `waitForRequest`, and `waitForDownload` hear every tab
   of the browser.
@@ -852,8 +850,9 @@ No other member takes an override.
 #### `goto`
 
 On the deprecated `browser` fixture only: `browser.goto(url, { waitUntil })`
-navigates the active tab. Use [`screen.navigate()`](#navigate), which takes
-the same `waitUntil`. The fixture's `url`, `title`, `waitForURL`, and
+navigates the active tab. It takes `timeout` and `waitUntil` (`'load'` by
+default, `'domcontentloaded'`, or `'networkidle'`). For new tests use
+[`screen.navigate()`](#navigate) and assert on the page. The fixture's `url`, `title`, `waitForURL`, and
 `evaluate` act on the active tab too: use them on a screen.
 
 #### `metadata`
@@ -1336,7 +1335,7 @@ the active tab as it is, unless it closes that tab.
 [`context.newScreen(url?)`](/reference/context#newscreen) opens one, blank
 or at `url`.
 
-The agent and the deprecated `expect(context)` act on the active tab
+The agent and the deprecated `expect(browser)` act on the active tab
 instead. A tab the app opens stays in the background, and the
 active tab stays where it was. When the active tab closes, the tab that
 opened it is active again, or the open tab that was active most recently

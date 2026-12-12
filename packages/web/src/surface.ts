@@ -536,7 +536,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
    * Opens `url` resolved against the app's (`resolveNavigationUrl`), so
    * every caller (`app.open`, the agent's `navigate`) meets the scheme rule
    * `goto` does; the handle's page is created on first use. Waits for
-   * `load` unless `waitUntil` names another event (`screen.navigate`).
+   * `load` unless `waitUntil` names another event (`browser.goto`).
    */
   async navigate({ url }: EngineNavigateOptions, operation: EngineCall, waitUntil: NavigationEvent = 'load'): Promise<void> {
     const resolved = urlResolver(this.worker.app)(url);

@@ -122,7 +122,7 @@ export interface OpenPinnedAppOptions {
   readonly permissions?: LaunchPermissions | undefined;
 }
 
-/** How `context.openApp` launches an app. */
+/** How the deprecated `device.openApp` launches an app. */
 export interface OpenAppOptions {
   /** Terminate the app first, so it starts fresh; without it a running app is brought forward as it is. */
   readonly relaunch?: boolean;
@@ -1079,15 +1079,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * open it as a URL, and `screen.navigate` is the path that carries the
    * navigation rule.
    */
-  async openApp(app: string, options: OpenAppOptions, signal: AbortSignal): Promise<void> {
+  async openApp(app: string, options: OpenAppOptions, signal: AbortSignal, api = 'app.open'): Promise<void> {
     assertAppId(app);
-    if (options.permissions !== undefined) assertPermissions('context.openApp({ permissions })', options.permissions, 'INVALID_ARGUMENT');
+    if (options.permissions !== undefined) assertPermissions(`${api}({ permissions })`, options.permissions, 'INVALID_ARGUMENT');
     const relaunch = options.relaunch === true;
     // The engine's own launch options belong to a fresh launch of the pinned
     // app. A foreground-only open of a running app takes no arguments, and a
     // permission change there would terminate the app it means to keep.
     const configured = relaunch && app === this.pinnedApp;
-    const launchArguments = launchArgumentsForOpen(this.options.platform, options.launchArguments) ?? (configured ? this.app.launchArguments : undefined);
+    const launchArguments = launchArgumentsForOpen(this.options.platform, options.launchArguments, api) ?? (configured ? this.app.launchArguments : undefined);
     const permissions = options.permissions ?? (configured ? this.app.permissions : undefined);
     if (permissions !== undefined) await this.presetPermissions(app, permissions, signal);
     await this.timed('launch', this.launchApp(app, relaunch, launchArguments, signal));
@@ -1183,7 +1183,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         return input === undefined ? open() : input.send(open);
       },
       signal,
-    );
+    ).catch((cause: unknown) => {
+      // A device can echo the full link in both its message and its nested cause.
+      if (cause instanceof EngineError && (url.search !== '' || url.hash !== '')) {
+        throw new EngineError(cause.code, 'screen.navigate failed to open the link', { retryable: cause.retryable });
+      }
+      throw cause;
+    });
     if (target !== undefined) this.handle?.launched.add(target);
     this.launched(result.appBundleId ?? (target === undefined ? undefined : (result.appName ?? target)));
   }
@@ -1215,13 +1221,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * Terminates the session's app, then ends the session. agent-device's bare
    * `close` ends the session and leaves the app running, so the next
    * `openApp` would resume it mid-flow; a close that names the app
-   * terminates it first. The app is the one the session last observed, else
-   * the pinned one; with neither known there is nothing to terminate and
-   * only the session ends.
+   * terminates it first. Only the deprecated device.closeApp() targets the
+   * foreground app instead of the one pinned by the test.
    */
-  async closeApp(signal: AbortSignal): Promise<void> {
-    const app = this.appIdentity ?? this.pinnedApp;
-    await this.command('context.close', (client) => client.apps.close({ ...this.selection(), ...(app === undefined ? {} : { app }) }), signal);
+  async closeApp(signal: AbortSignal, foreground = false): Promise<void> {
+    const app = foreground ? this.appIdentity ?? this.pinnedApp : this.pinnedApp;
+    await this.command(foreground ? 'device.closeApp' : 'app.close', (client) => client.apps.close({ ...this.selection(), ...(app === undefined ? {} : { app }) }), signal);
     // The session ended with it: whatever the handle launched starts fresh on the next `app.open()`.
     this.handle?.launched.clear();
     this.screenReplaced();
@@ -1288,9 +1293,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       signal,
     );
     const installed: InstalledApp = installedIdentity(result, app, resolved, "the target's `app.bundleId` or installApp's `app` option");
+    if (options.reinstall === true && app !== undefined) this.forgetRemovedApp(app, installed.app);
     // The engine's own build, installed: without `app`, this is what `app.open()` launches from here on.
     if (engineBuild) this.installedApp = installed.app;
     return installed;
+  }
+
+  /** An uninstall or reinstall invalidates both the previous process and its screen bindings. */
+  private forgetRemovedApp(target: string, removed: string): void {
+    // The identity may be a display name no id comparison matches, so it always goes: the next snapshot fills it again.
+    this.appIdentity = undefined;
+    this.launching = false;
+    // A screen read after removing the pinned app shows what is left, the home screen, not a launch of the app the test
+    // just removed. Removing another app leaves the pinned one to launch as it would have.
+    this.handle?.launched.delete(target);
+    this.handle?.launched.delete(removed);
+    this.screenReplaced();
   }
 
   /**
@@ -1306,14 +1324,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const result = await this.command(`uninstall ${target}`, (client) => client.apps.uninstall({ ...this.selection(), app: target }), signal);
     // agent-device resolves display names too: compare the id it removed, not only the string the caller passed.
     const removed = typeof result['appId'] === 'string' ? result['appId'] : target;
-    // The identity may be a display name no id comparison matches, so it always goes: the next snapshot fills it again.
-    this.appIdentity = undefined;
-    this.launching = false;
-    // A screen read after removing the pinned app shows what is left, the home screen, not a launch of the app the test
-    // just removed. Removing another app leaves the pinned one to launch as it would have.
-    this.handle?.launched.delete(target);
-    this.handle?.launched.delete(removed);
-    this.screenReplaced();
+    this.forgetRemovedApp(target, removed);
     if (target === this.installedApp || removed === this.installedApp) this.installedApp = undefined;
     return result['wasInstalled'] === true;
   }

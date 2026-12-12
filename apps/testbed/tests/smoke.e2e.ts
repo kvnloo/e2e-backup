@@ -1,18 +1,18 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 
-test('playground renders and navigates', { tags: ['smoke'] }, async ({ screen, context }) => {
+test('playground renders and navigates', { tags: ['smoke'] }, async ({ screen }) => {
   await screen.navigate('/');
-  await expect(context).toHaveTitle('Playground');
+  await expect(screen).toHaveTitle('Playground');
   await expect(screen.getByRole('heading', { name: 'Playground', level: 1 })).toBeVisible();
   await expect(screen.getByRole('heading', { level: 2 })).toHaveCount(0);
 
   await screen.getByRole('link', 'Todos').tap();
-  await expect(context).toHaveURL('/todos');
+  await expect(screen).toHaveURL('/todos');
   await expect(screen.getByRole('heading', 'Todos')).toBeVisible();
 
   await screen.back();
-  await expect(context).toHaveURL('/');
+  await expect(screen).toHaveURL('/');
 });
 
 test('screenshots capture evidence', { tags: ['smoke'] }, async ({ screen }) => {

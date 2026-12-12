@@ -112,7 +112,7 @@ members below.
 
 | Area | Members |
 | --- | --- |
-| Navigation | `screen.navigate`, whose `waitUntil` is `'load'` (the default) or `'domcontentloaded'`; `screen.reload`, `screen.back`, `screen.forward`; `url`, `title`, `waitForURL` |
+| Navigation | `screen.navigate(url, { timeout })` waits for the page to load; `screen.reload`, `screen.back`, `screen.forward`; `url`, `title`, `waitForURL` |
 | Page | `evaluate`, and `screen.locator` and `screen.frameLocator` on each screen |
 | Input | `screen.keyboard.press`, `down`, `up`, `type`; `screen.mouse.move`, `wheel`, `down`, `up` |
 | Cookies | `cookies`, `setCookies`, `clearCookies` |

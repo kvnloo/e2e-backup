@@ -87,6 +87,7 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
         dismissKeyboard: _dismissKeyboard,
         isKeyboardShown: _isKeyboardShown,
         back: _back,
+        openApp: _openApp,
         closeApp: _closeApp,
         installApp: _installApp,
         uninstallApp: _uninstallApp,

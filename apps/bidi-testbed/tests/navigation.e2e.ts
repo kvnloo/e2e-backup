@@ -28,11 +28,11 @@ test.describe('navigation, history, matchers, and evaluate', () => {
     await expect(screen).toHaveURL('/navigation?step=beta');
   });
 
-  test('supports waitUntil domcontentloaded, server redirects, pushState, and waitForURL', async ({ screen }) => {
+  test('waits for page load and supports server redirects, pushState, and waitForURL', async ({ screen }) => {
     await screen.navigate('/navigation');
 
-    await screen.navigate('/slow', { waitUntil: 'domcontentloaded' });
-    expect(await screen.evaluate<boolean>('() => window.__slowLoadDone')).toBe(false);
+    await screen.navigate('/slow');
+    expect(await screen.evaluate<boolean>('() => window.__slowLoadDone')).toBe(true);
     await expect(screen.getByRole('heading', 'Slow Page')).toBeVisible();
     await expect(screen.getByRole('status', 'Load state')).toHaveText('loaded');
 

@@ -34,10 +34,9 @@ Available from `e2e` 0.27.0. `context.app` is the same object without the
 
 ### `open`
 
-Opens the app. On the web and bidi it opens the first tab at `app.url`, or
-navigates the open tab there. On a device, Electron, or the desktop it
-launches the pinned app when it isn't running, and leaves a running app as
-it is.
+Opens the app or brings it forward if it's running. On web and bidi the
+first call opens `app.url`. Calling it again activates the first tab and
+keeps its current URL. To go home, call `screen.navigate('/')`.
 
 ```ts
 await app.open();
@@ -50,9 +49,9 @@ await app.open({ timeout: 60_000 }); // default: the config's timeout
 | `restart` | `boolean` | `false` |
 | `timeout` | `number` | the config's [`timeout`](/reference/config#timeout) |
 
-- `restart: true` starts a running app fresh and keeps its storage: a
-  browser recreates its context with the same cookies and storage, a device
-  or desktop app quits and launches again with its data.
+- `restart: true` starts fresh with the same data. Web and bidi replace
+  every tab with one at `app.url` in the same browser context. Other
+  engines quit and relaunch the app.
 - Engines take options of their own beside these: mobile
   [`launchArguments` and `permissions`](/reference/mobile#app), Electron
   [`launchArguments`, `env`, and `cwd`](/reference/electron#app). They apply
@@ -82,7 +81,7 @@ await app.open(); // a fresh start, storage kept
 | Engine | `close()` |
 | --- | --- |
 | `web()`, `bidi()` | Closes every tab. Cookies, storage, routes, dialog handlers, and init scripts stay. `screen.navigate()` reopens the same `screen`. |
-| `mobile()` | Terminates the app. Its data stays. |
+| `mobile()` | Terminates the pinned app, even if another app is in front. Its data stays. |
 | `electron()` | Quits the app. Its `userDataDir` stays. |
 | `desktop()` | Quits the app. |
 
@@ -119,8 +118,7 @@ const health = await request.get(`${app.baseUrl}/api/health`);
 
 Every screen read and action, on every engine, fails at once with
 `APP_NOT_OPEN` before the first `app.open()` or `screen.navigate()`, and
-after `app.close()`. On a device,
-[`context.openApp()`](/reference/mobile#openapp) opens the app as well.
+after `app.close()`.
 `context.storage.clear()` and `context.storage.set()` close a running app
 and leave it closed, so call `app.open()` after them.
 
@@ -148,8 +146,8 @@ is recorded as `app.<member>`.
 | `app.clearState()` | [`context.storage.clear()`](/reference/context#storage), then `app.open()` |
 | `app.back()` | [`screen.back()`](/reference/screen#screen-back) |
 | `app.screenshot()` | [`screen.screenshot()`](/reference/screen#screen-screenshot) |
-| `app.startRecording()` | [`screen.startRecording()`](/reference/screen#screen-startrecording) |
-| `app.stopRecording()` | [`screen.stopRecording()`](/reference/screen#screen-stoprecording) |
+| `app.startRecording()` | [`context.startRecording()`](/reference/context#startrecording) |
+| `app.stopRecording()` | [`context.stopRecording()`](/reference/context#stoprecording) |
 | `app.baseUrl` from `e2e` | `app.baseUrl` with `test` from `@e2e-dev/web` or `@e2e-dev/bidi` |
 
 ## Types

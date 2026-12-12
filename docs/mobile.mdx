@@ -259,8 +259,7 @@ await app.open();
 `app.uninstall(id)` removes an app and `app.isInstalled(id)` checks for
 one; without an id, both use the pinned app.
 
-`context.openApp` opens another app, by bundle id, package, or display
-name, never a link. `screen.navigate` opens a deep link or a web link into
+`screen.navigate` opens a deep link or a web link into
 the pinned app, or the `app` in its options, for magic-link sign-in and
 deep-link routes. It launches the app first when it isn't running:
 
@@ -440,18 +439,18 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 
 ### Record a transition
 
-[`screen.startRecording()` and `screen.stopRecording()`](/reference/screen#screen-startrecording)
+[`context.startRecording()` and `context.stopRecording()`](/reference/context#startrecording)
 record one span of the screen as an `.mp4`. A locator's `boundingBox()`
 gives an element's frame in points (physical pixels on Android).
 
 ```ts
-test('the sheet slides up', { video: 'off' }, async ({ app, screen }) => {
+test('the sheet slides up', { video: 'off' }, async ({ app, context, screen }) => {
   await app.open();
   await expect(screen.getByRole('button', 'Open sheet')).toBeVisible();
-  await screen.startRecording({ name: 'sheet' });
+  await context.startRecording({ name: 'sheet' });
   await screen.getByRole('button', 'Open sheet').tap();
   await expect(screen.getByText('Sheet title')).toBeVisible();
-  const [video] = await screen.stopRecording();
+  const [video] = await context.stopRecording();
 });
 ```
 

@@ -2,17 +2,17 @@
 
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
-import type { AppScreenshotOptions, RecordingOptions, Screen, ScreenLifecycleMember } from '../types.ts';
+import type { AppScreenshotOptions, Screen, ScreenLifecycleMember } from '../types.ts';
 import type { AppLifecycle } from './app.ts';
 
-/** What a whole screen does over `lifecycle`: `screenshot` and recording, each a `screen.<member>` step. */
+/** What a whole screen does over `lifecycle`: `screenshot` and navigation, each a `screen.<member>` step. */
 export function screenLifecycle(build: () => AppLifecycle): Pick<Screen, ScreenLifecycleMember> {
-  // Built on the first call: a screen nothing captures or records on never reads the session's lifecycle inputs.
+  // Built on the first call: a screen nothing captures or navigates on never reads the session's lifecycle inputs.
   const lifecycle = lazily(build);
   return {
     screenshot: (labelOrOptions?: string | AppScreenshotOptions, options?: AppScreenshotOptions) => lifecycle().screenshot('screen.screenshot', labelOrOptions, options),
-    startRecording: (options?: RecordingOptions) => lifecycle().startRecording('screen.startRecording', options),
-    stopRecording: () => lifecycle().stopRecording('screen.stopRecording'),
+    navigate: (url, options) => lifecycle().openPath('screen.navigate', url, options),
+    back: (options) => lifecycle().back('screen.back', options),
   };
 }
 

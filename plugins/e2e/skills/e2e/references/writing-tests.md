@@ -377,7 +377,10 @@ model (else `MODEL_UNAVAILABLE`, topic `agent`); `request` for HTTP calls;
 `platform` (`web`, `ios`, `android`, or an engine's label); `services`, the
 values the config's services yield (topic `setup`); `session` only in `test.setup`. `app`
 opens and closes the app (`open()`, `close()`); `screen` opens a URL or deep
-link (`navigate(url)`), goes `back()`, takes screenshots, and records video.
+link (`navigate(url)`), goes `back()`, and takes screenshots. Navigation and
+back reject with `UNSUPPORTED_CAPABILITY` on Electron and desktop.
+`context.startRecording()` and `context.stopRecording()` record the active
+screen across tab or window changes. Set `video: 'off'` for manual recording.
 Full reference: docs/fixtures.mdx, docs/reference/app.mdx,
 docs/reference/screen.mdx, docs/reference/request.mdx.
 
@@ -598,7 +601,7 @@ test('pays in the popup', async ({ screen, context }) => {
 - `context.waitForScreen(() => trigger)` returns the tab or window the
   trigger opens; `context.screens({ title? })` lists the open ones, the
   first being `screen`. Web and bidi only: `context.newScreen(url?)` opens a
-  tab, blank or at `url`.
+  background tab after the app opens. Before that it fails with `APP_NOT_OPEN`.
 - A screen is driven in the background, with no switching; only desktop
   keyboard input, or `physicalInput`, brings its window to the front. It adds
   `title()`, `isClosed()`, `isActive()`, `activate()`, `close()`; on web
@@ -676,6 +679,9 @@ user".
 - **Navigation:** `screen.url()`, `screen.title()`,
   `screen.waitForURL(glob | RegExp)`; `screen.navigate(path)`,
   `screen.reload()`, `screen.back()`, and `screen.forward()` move the tab.
+  `screen.navigate` takes only `timeout` on web and bidi. Calling
+  `app.open()` again activates the first tab without navigating. Use
+  `screen.navigate('/')` to go home. Assert on the tab that owns a locator.
   `toHaveURL` compares a string exactly. `app.close()` closes every tab and
   keeps cookies and storage; `screen.navigate()` reopens.
 - **Network:** `route(pattern, handler)` mocks or alters requests (the

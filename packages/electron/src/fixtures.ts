@@ -5,7 +5,7 @@
  */
 
 import type { EngineExtension, Expectable, TestWindowContext, Locator, TextMatch } from '@e2e-dev/core/engine';
-import type { ActionOptions, App, AppOpenOptions, DeprecatedAppMembers, WindowScreen } from '@e2e-dev/core';
+import type { ActionOptions, App, AppOpenOptions, DeprecatedAppMembers, Keyboard, WindowScreen } from '@e2e-dev/core';
 import type { DialogHandler } from './dialogs.ts';
 import type { ElectronScreenMembers } from './screen-members.ts';
 
@@ -75,7 +75,7 @@ export interface ElectronPressOptions extends ActionOptions {
 }
 
 /** Keyboard input to the focused control in this screen. Fill secrets with `locator.fill()`. */
-export interface ElectronKeyboard {
+export interface ElectronKeyboard extends Keyboard {
   /** Presses one key, with its modifiers: `'Escape'`, `'ControlOrMeta+A'`, `'Shift+Tab'`. */
   press(key: string, options?: ElectronPressOptions): Promise<void>;
   /** Holds one key until `up`; a held modifier applies to the keys and mouse events after it. */

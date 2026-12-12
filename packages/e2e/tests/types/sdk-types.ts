@@ -114,6 +114,8 @@ import {
   builtInAgent, defineExecutor, type CacheStore as CoreCacheStore, type StepExecutor as CoreStepExecutor,
 } from '@e2e-dev/core/agent';
 import { launch, secrets as coreSecrets, type Context, type WindowContext, type Secrets as CoreSecrets } from '@e2e-dev/core';
+import { mobile } from '../../../mobile/dist/engine-entry.js';
+import { electron } from '../../../electron/dist/engine-entry.js';
 import { web as webEngine, type FrameScreen, type WebFixtures, type WebScreen } from '@e2e-dev/web';
 import type { WindowScreen } from '@e2e-dev/core';
 import { engineBrand, expectationBrand, locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
@@ -2366,7 +2368,6 @@ void (gadgetContext.screen satisfies Screen);
 void (gadgetContext.agent satisfies Agent);
 void ((await gadgetContext.storage.get()) satisfies Blob);
 await gadgetContext.storage.set(new Blob());
-// @ts-expect-error navigation is the engine's: a gadget engine adds none to its screens
 void gadgetContext.screen.navigate('/cart');
 void (gadgetContext.app.open() satisfies Promise<void>);
 void (gadgetContext.close() satisfies Promise<void>);
@@ -2580,6 +2581,21 @@ void (bareContext.platform satisfies string);
 void (bareContext.close() satisfies Promise<void>);
 // @ts-expect-error platform stays a string, not whatever an untyped member may be
 void (bareContext.platform satisfies number);
+const nativeConfig = { targets: [{ engine: mobile({ platform: 'ios' }) }, { engine: electron() }] } satisfies E2EConfig;
+test.extend<{}, {}, typeof nativeConfig>()('opens either native app', async ({ app }) => {
+  await app.open();
+  await app.open({ restart: true });
+  const p: string | undefined = process.env['TEST_PATH'];
+  await app.open(p);
+});
+test('navigates with the shared screen', async ({ screen: shared, context }) => {
+  await shared.navigate('/orders');
+  await shared.back();
+  await context.startRecording();
+  await context.stopRecording();
+  // @ts-expect-error a recording belongs to the whole context
+  void shared.startRecording();
+});
 const webConfig = { targets: [{ engine: webEngine(), app: { url: 'http://localhost:3000' } }] } satisfies E2EConfig;
 test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, context, screen: tab }) => {
   void (app.baseUrl satisfies string);

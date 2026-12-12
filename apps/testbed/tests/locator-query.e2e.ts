@@ -109,14 +109,14 @@ test.describe('locator query', { platforms: ['web'], tags: ['playwright'] }, () 
     await expect(screen.locator('div').filter({ hasText: /^title text$/i })).toHaveText('Title Text');
   });
 
-  test('should filter by case-insensitive regex in multiple children', async ({ screen, context }) => {
+  test('should filter by case-insensitive regex in multiple children', async ({ screen }) => {
     await screen.navigate(content(`<div class="test"><h5>Title</h5> <h2><i>Text</i></h2></div>`));
-    await expect(context).toHaveClass(screen.locator('div').filter({ hasText: /^title text$/i }), 'test');
+    await expect(screen).toHaveClass(screen.locator('div').filter({ hasText: /^title text$/i }), 'test');
   });
 
-  test('should filter by regex with special symbols', async ({ screen, context }) => {
+  test('should filter by regex with special symbols', async ({ screen }) => {
     await screen.navigate(content(`<div class="test"><h5>First/"and"</h5><h2><i>Second\\</i></h2></div>`));
-    await expect(context).toHaveClass(screen.locator('div').filter({ hasText: /^first\/".*"second\\$/si }), 'test');
+    await expect(screen).toHaveClass(screen.locator('div').filter({ hasText: /^first\/".*"second\\$/si }), 'test');
   });
 
   test('should support has:locator', async ({ screen }) => {

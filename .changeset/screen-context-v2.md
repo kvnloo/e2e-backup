@@ -12,7 +12,7 @@
 | `app.open(path)` | `screen.navigate(path)` (web, bidi, mobile) |
 | `app.back()` | `screen.back()` (web, bidi, mobile) |
 | `app.screenshot()` | `screen.screenshot()` |
-| `app.startRecording()`, `app.stopRecording()` | `screen.startRecording()`, `screen.stopRecording()` |
+| `app.startRecording()`, `app.stopRecording()` | `context.startRecording()`, `context.stopRecording()` |
 | `app.restart()` | `app.open({ restart: true })` |
 | `app.clearState()` | `context.storage.clear()`, then `app.open()` |
 
@@ -31,7 +31,7 @@
 - **Storage**: a test's `context` has `storage` too. `context.storage.set()` and `clear()` close the app and leave it closed: call `app.open()` after them.
 - **Keyboard**: `screen.keyboard.type()` and `press()` refuse a `Secret` with `POLICY_DENIED` on every engine.
 - **Downloads**: a download from `context.waitForDownload()` has no `absolutePath`; `path` is absolute.
-- **Removed**: `screen.navigate()` and `screen.back()` on engines that open no URL (Electron, desktop).
+- Every `Screen` has `navigate()` and `back()`. Electron and desktop reject both with `UNSUPPORTED_CAPABILITY`.
 
 #### `@e2e-dev/core`
 

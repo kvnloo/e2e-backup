@@ -683,12 +683,13 @@ describe('app steering hooks', () => {
     expect(steps.all().map((step) => [step.api, step.label, step.status])).toEqual([['app.open', '/orders', 'passed']]);
   });
 
-  it('app.open(path) on an engine that opens no links is UNSUPPORTED_CAPABILITY and names no device, and its screen has no navigate', async () => {
+  it('rejects navigation and back with UNSUPPORTED_CAPABILITY on engines without them', async () => {
     const { engine, calls } = device(true, false);
     const { fixtures } = await runtime(engine);
     const refused = await fixtures.app.open('/settings').then(() => undefined, (error: unknown) => error);
     expect(refused).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('takes no path') });
-    expect('navigate' in fixtures.screen).toBe(false);
+    await expect(fixtures.screen.navigate('/settings')).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(fixtures.screen.back()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(String((refused as Error).message)).not.toContain('linkBase');
     expect(calls).toEqual([]);
   });

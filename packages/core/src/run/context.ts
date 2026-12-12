@@ -38,7 +38,7 @@ export interface ContextParts {
   readonly app: () => App;
   /** The screen context whose engine names no screen, which every other screen's is made from. */
   readonly base: ScreenContext;
-  /** The app lifecycle over the screen an engine names: each screen's screenshots and recording, and the context's `storage` on the first. */
+  /** The app lifecycle over the screen an engine names: each screen's screenshots and navigation, and the context's storage and recording. */
   readonly lifecycle: (engine: LocatorEngine) => AppLifecycle;
   /** What the engine adds to the context (`EngineExtension.context`): a plain object, as `addMembers` copies own properties only. */
   readonly members?: (() => object) | undefined;
@@ -84,14 +84,15 @@ export type OwnScreen =
 
 /**
  * Copies an engine's members onto a core object, refusing one that would
- * replace a core member. Own properties only: `members` is a plain object
+ * replace a core member except for screen navigation. Own properties only: `members` is a plain object
  * (`EngineExtension`), and what a prototype holds stays behind. An
  * expectation surface `expectable` attached comes along, so `expect()` of
  * the core object reaches it.
  */
 function addMembers<T extends object>(core: T, members: object, what: string, reserved: readonly string[] = []): T {
   for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(members))) {
-    if (name in core || reserved.includes(name)) {
+    const navigation = what === 'screen' && (name === 'navigate' || name === 'back') && typeof descriptor.value === 'function';
+    if ((!navigation && name in core) || reserved.includes(name)) {
       throw new ConfigurationError('INVALID_CONFIG', `the engine's ${what} member "${name}" would replace the core one of that name; rename it`);
     }
     Object.defineProperty(core, name, descriptor);
@@ -142,7 +143,7 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
  * The screen `info` names over `context`, composed once: the queries and
  * input with its keyboard, the lifecycle, `window` (the window members where
  * the engine addresses screens), and last what the engine adds, which may
- * replace none of them.
+ * specialize navigation.
  */
 function buildScreen<Built extends Screen>(
   context: ScreenContext,
@@ -208,7 +209,7 @@ function describeMatcher(match: ScreenMatcher): string {
  * members are every other name on it.
  */
 export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof TestWindowContext, symbol> | 'newScreen'>([
-  'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'create', 'close', 'screens', 'waitForScreen', 'newScreen',
+  'startRecording', 'stopRecording', 'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'create', 'close', 'screens', 'waitForScreen', 'newScreen',
 ]);
 
 /** The members a context has only with an owner (`ContextOwnerParts`); an engine's member may take none of their names anywhere. */
@@ -224,9 +225,10 @@ function compose<T extends object>(...parts: readonly object[]): T {
   return built as T;
 }
 
-/** The members every context has: `platform`, `metadata`, `app`, `screen`, and `storage`. */
-function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata' | 'app' | 'screen' | 'storage'> {
+/** Storage targets the first screen. Recordings follow the active screen. */
+function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata' | 'app' | 'screen' | 'storage' | 'startRecording' | 'stopRecording'> {
   const lifecycle = parts.lifecycle(pinnedEngine(parts.base.engine));
+  const recordings = parts.lifecycle(parts.base.engine);
   const storage: ContextStorage = {
     get: () => lifecycle.readStorage('context.storage.get'),
     set: (data) => lifecycle.writeStorage('context.storage.set', data),
@@ -241,6 +243,8 @@ function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata'
       return parts.app();
     },
     screen: parts.screen.screen,
+    startRecording: (options) => recordings.startRecording('context.startRecording', options),
+    stopRecording: () => recordings.stopRecording('context.stopRecording'),
     storage,
   };
 }
@@ -296,14 +300,14 @@ export function createSessionContext(parts: ContextParts): OwnerlessContext {
 }
 
 /** The fixtures the test's own context holds under the same names: an override of one from `test.extend()` is what the context holds too. */
-export const HELD_FIXTURES = ['screen', 'agent'] as const satisfies readonly (keyof Context)[];
+export const HELD_FIXTURES = ['app', 'screen', 'agent'] as const satisfies readonly (keyof Context)[];
 
 /** The values `test.extend()` overrides handed over for some of the fixtures a context holds, by name. */
 export type HeldOverrides = Partial<Record<(typeof HELD_FIXTURES)[number], unknown>>;
 
 /**
  * The test's own `context` holding `overrides` in place of the built-in
- * `screen` and `agent`, so that `context.screen === screen` for code that
+ * `app`, `screen`, and `agent`, so that `context.screen === screen` for code that
  * names both. Where the engine lists screens, an overridden `screen` is also
  * the first one `screens()` and `waitForScreen()` resolve with. Every other
  * member is the built-in context's own, so a context `create()` makes keeps
@@ -329,12 +333,6 @@ export function withHeldOverrides<Built extends object>(context: Built, override
     Object.defineProperty(view, 'waitForScreen', { enumerable: true, value: waited });
   }
   return view;
-}
-
-/** A screen's `navigate`, which an engine that navigates adds (`EngineExtension.screen`); undefined elsewhere. */
-function navigateOf(screen: object): ((url: string) => Promise<void>) | undefined {
-  const navigate: unknown = (screen as { readonly navigate?: unknown }).navigate;
-  return typeof navigate === 'function' ? (url) => (navigate as (url: string) => Promise<void>).call(screen, url) : undefined;
 }
 
 /** Read when there is no engine metadata, so `context.metadata` is always an object. */
@@ -426,11 +424,11 @@ function screensMembers(parts: ContextParts): Partial<Omit<TestWindowContext, ke
       ? {
           newScreen: async (url?: string): Promise<WindowScreen> => {
             if (url !== undefined && typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', 'context.newScreen takes the URL to open, as a string, or nothing for a blank screen');
-            if (url !== undefined && navigateOf(first) === undefined) throw new TestError('UNSUPPORTED_CAPABILITY', 'context.newScreen(url) needs a screen that navigates: open a blank one with newScreen()');
+            if (url !== undefined && !engine.session.verbs.has('navigate')) throw new TestError('UNSUPPORTED_CAPABILITY', 'context.newScreen(url) needs a screen that navigates: open a blank one with newScreen()');
             const opened = await steps.run('screen', 'context.newScreen', url ?? '', async () => screenOf(await windows.open(engine.operation())));
             if (url === undefined) return opened;
             try {
-              await navigateOf(opened)?.(url);
+              await opened.navigate(url);
             } catch (cause) {
               // A screen the caller never got back is closed here, or it stays open with nothing to close it.
               await opened.close().catch(() => undefined);

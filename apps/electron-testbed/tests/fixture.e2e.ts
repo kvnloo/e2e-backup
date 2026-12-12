@@ -80,7 +80,9 @@ test.describe('app.open', () => {
 
 test.describe('the app not running', () => {
   test('refuses screen reads before app.open()', async ({ screen }) => {
-    expect(await failure(screen.url())).toMatchObject({ code: 'APP_NOT_OPEN' });
+    expect(await failure(screen.url())).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('the app is not open: call app.open()') });
+    expect(await failure(screen.navigate('/orders'))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    expect(await failure(screen.back())).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 });
 
@@ -116,6 +118,7 @@ test.describe('screen.keyboard and a window\'s page', () => {
 
   test('carries held keys and mouse buttons across windows, and releases them on up or window close', async ({ context, screen }) => {
     const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open settings').tap());
+    await expect(expect(settings).toHaveClass(screen.locator('body'), 'home')).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
     const watchPointer = (window: typeof screen): Promise<void> =>
       window.evaluate(() => {
         const win = globalThis as unknown as {

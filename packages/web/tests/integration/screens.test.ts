@@ -333,7 +333,7 @@ describe('screens', () => {
     });
   });
 
-  it('the first screen stays closed while another tab is open, and the next tab of an empty session is the first', async () => {
+  it('a closed first screen never reads the popup and a navigation revives it', async () => {
     await withHandle(async ({ handle }) => {
       const popup = await openPopup(handle);
       const [opener] = await list(handle);
@@ -341,7 +341,6 @@ describe('screens', () => {
       expect(await list(handle)).toEqual([{ id: popup.id, title: 'Popup', location: `${url}/popup`, focused: true, first: false }]);
       const closed = { code: 'ACTION_FAILED', message: 'the first screen, the one `screen` stays on, has closed; context.screens() lists the open ones' };
       await expect(handle.observe({}, at(FIRST_SCREEN))).rejects.toMatchObject(closed);
-      await expect(handle.navigate({ url: `${url}/other` }, at(FIRST_SCREEN))).rejects.toMatchObject(closed);
       expect((await handle.observe({}, at())).location).toBe(`${url}/popup`);
 
       // Closing the last tab is allowed here; the session then has no screen.
@@ -426,14 +425,11 @@ describe('screens', () => {
     });
   });
 
-  it('screens.open with no tab open opens the first tab before it, so two calls give two tabs and neither is the first', async () => {
+  it('refuses to add a background tab after the last screen closed', async () => {
     await withHandle(async ({ handle }) => {
       await close(handle, FIRST_SCREEN);
+      await expect(handle.screens.open!(at())).rejects.toMatchObject({ code: 'INVALID_STATE' });
       expect(await list(handle)).toEqual([]);
-      const [one, two] = await Promise.all([handle.screens.open!(at()), handle.screens.open!(at())]);
-      expect(one.id).not.toBe(two.id);
-      expect([one, two].map(({ focused, first }) => ({ focused, first }))).toEqual([{ focused: false, first: false }, { focused: false, first: false }]);
-      expect((await list(handle)).map(({ focused, first }) => ({ focused, first }))).toEqual([{ focused: true, first: true }, { focused: false, first: false }, { focused: false, first: false }]);
     });
   });
 
@@ -472,7 +468,8 @@ describe('screens', () => {
       expect((await handle.locate(screen.locator('h1'), at(popup.id))).map((node) => node.name)).toEqual(['Popup']);
       expect(() => screen.locator('')).toThrow(/screen\.locator\(\) requires a nonempty selector/);
 
-      await screen.navigate('/other', { waitUntil: 'domcontentloaded' });
+      await expect(screen.navigate('/other', { waitUntil: 'domcontentloaded' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await screen.navigate('/other');
       expect(await screen.url()).toBe(`${url}/other`);
       expect(await members(FIRST_SCREEN).url()).toBe(`${url}/opener`);
       expect(await browser.url()).toBe(`${url}/opener`);

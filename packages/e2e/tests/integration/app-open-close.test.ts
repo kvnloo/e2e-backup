@@ -2,6 +2,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { expect as expectScreen } from 'e2e';
 import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web';
 
@@ -29,11 +30,13 @@ describe('app.open() and app.close() on web', { timeout: 60_000 }, () => {
       await context.newScreen('/other');
       expect(await context.screens()).toHaveLength(2);
 
-      // An open with a tab open goes back to the app's URL on the first one, and opens no other.
+      // A running app keeps the page and brings the first tab forward.
       await context.screen.navigate('/elsewhere');
+      await (await context.screens())[1]!.activate();
       await context.app.open();
       expect(await context.screens()).toHaveLength(2);
-      expect(await context.screen.url()).toBe(`${url}/`);
+      expect(await context.screen.url()).toBe(`${url}/elsewhere`);
+      expect(await context.screen.isActive()).toBe(true);
 
       const { screen } = context;
       await context.app.close();
@@ -55,6 +58,41 @@ describe('app.open() and app.close() on web', { timeout: 60_000 }, () => {
       expect((await context.cookies()).map((cookie) => cookie.name)).toEqual(['kept']);
     } finally {
       await context.close();
+    }
+  });
+
+  it('requires an open app before adding a tab and revives the first tab beside a popup', async () => {
+    await using context = await launch(web(), { app: { url } });
+    const { screen, app } = context;
+    await expect(context.newScreen('/n')).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
+    expect(await context.screens()).toHaveLength(0);
+    await app.open();
+    await screen.close();
+    await expect(context.newScreen('/n')).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
+    expect(await context.screens()).toHaveLength(0);
+    await app.open();
+    const popup = await context.newScreen('/popup');
+    await screen.close();
+    await app.open();
+    expect(await screen.url()).toBe(`${url}/`);
+    await screen.close();
+    await screen.navigate('/orders');
+    expect(await screen.url()).toBe(`${url}/orders`);
+    expect(await popup.url()).toBe(`${url}/popup`);
+    expect(await context.screens()).toHaveLength(2);
+    await app.open({ restart: true });
+    expect(await context.screens()).toHaveLength(1);
+    expect(await screen.url()).toBe(`${url}/`);
+  });
+
+  it('rejects class assertions with a locator from another tab or context', async () => {
+    await using context = await launch(web(), { app: { url } });
+    await context.app.open();
+    const popup = await context.newScreen('/popup');
+    const other = await context.create();
+    await other.app.open();
+    for (const foreign of [popup, other.screen]) {
+      await expect(expectScreen(foreign).toHaveClass(context.screen.locator('h1'), 'paid')).rejects.toMatchObject({ code: 'INVALID_LOCATOR' });
     }
   });
 

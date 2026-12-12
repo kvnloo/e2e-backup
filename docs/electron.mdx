@@ -349,7 +349,7 @@ first window loads. A name already taken there gets a number, as
 Run with `--video on`, or set `video` in the config, to record every test.
 The video follows the window `screen` reads, through `app.open({ restart: true })` too, and
 is saved as one `.webm` with the test's results. To record part of a test,
-call `screen.startRecording()` and `screen.stopRecording()`.
+call `context.startRecording()` and `context.stopRecording()`.
 
 Encoding needs ffmpeg: the engine finds one, or downloads it on the first
 recording. Set `E2E_FFMPEG_PATH` to use your own.
