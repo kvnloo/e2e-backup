@@ -6,7 +6,7 @@
  */
 
 import type { EngineStorageData, EngineWorker } from '../engine/index.ts';
-import { diagnosticCall, type TargetSession, type EngineCall, type SessionVideoSegment } from '../engine/surface.ts';
+import type { TargetSession, EngineCall, SessionVideoSegment } from '../engine/surface.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
 import { classifyError, ConfigurationError, InfrastructureError, serializeError, translateEngineError, type SerializedError } from '../internal/errors.ts';
 import { DebugTrace } from '../internal/debug.ts';
@@ -449,7 +449,7 @@ export class WorkerEngine {
         this.config.cleanupTimeout,
         'CLEANUP_TIMEOUT',
         NEVER_ABORTS,
-        (signal) => recordings.stopSpan(diagnosticCall(this.op(this.config.cleanupTimeout, signal)), artifactSink),
+        (signal) => recordings.stopSpan(this.op(this.config.cleanupTimeout, signal), artifactSink),
       );
     } catch (cause) {
       record.cleanup = 'failed';

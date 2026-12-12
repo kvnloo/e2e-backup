@@ -186,28 +186,23 @@ describe('BackgroundHandlers', () => {
     expect(bareReported).toEqual([expect.objectContaining({ message: expect.stringContaining('a dialog and route handler was still running') })]);
   });
 
-  it('waits for nothing once a failure was reported, so a hung handler never holds the cleanup', async () => {
+  it('waits for a handler running beside one that failed, which may still fail or hang', async () => {
     const reported: unknown[] = [];
     const handlers = new BackgroundHandlers((error) => reported.push(error));
-    handlers.track('route', new Promise<void>(() => undefined));
+    let release!: () => void;
+    handlers.track('dialog', new Promise<void>((resolve) => {
+      release = resolve;
+    }));
     handlers.fail(new TestError('ASSERTION_FAILED', 'the route handler threw'));
-    // A wait for the hung handler would outlive the test's own timeout.
-    await expect(handlers.flush({ timeoutMs: 60_000, signal: new AbortController().signal })).resolves.toBeUndefined();
+    // A test caught the failure, so the flush waits for the dialog handler still running.
+    const flushing = handlers.flush(budget());
+    let flushed = false;
+    void flushing.then(() => (flushed = true));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(flushed).toBe(false);
+    release();
+    await flushing;
     expect(reported).toEqual([expect.objectContaining({ code: 'ASSERTION_FAILED' })]);
-  });
-
-  it('still waits for a handler that starts after a failure, which a test may have caught', async () => {
-    const reported: unknown[] = [];
-    const handlers = new BackgroundHandlers((error) => reported.push(error));
-    handlers.track('dialog', new Promise<void>(() => undefined));
-    handlers.fail(new TestError('ASSERTION_FAILED', 'the route handler threw'));
-    handlers.track('route', new Promise<void>(() => undefined));
-    await handlers.flush({ timeoutMs: 20, signal: new AbortController().signal });
-    // Only the route handler that started after the failure is named: the dialog handler running alongside it is not waited for.
-    expect(reported).toEqual([
-      expect.objectContaining({ code: 'ASSERTION_FAILED' }),
-      expect.objectContaining({ code: 'CLEANUP_TIMEOUT', message: expect.stringContaining('a route handler was still running') }),
-    ]);
   });
 
   it('never fails the engine when its report listener throws', async () => {

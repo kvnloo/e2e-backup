@@ -1,6 +1,7 @@
 /** Runner-owned query polling, strictness, and action retry. */
 
 import {
+  diagnosticCall,
   type TargetSession,
   type LocatorAction,
   type LocatorExpression,
@@ -302,17 +303,23 @@ export class LocatorEngine {
    * deadline. With `missingFrame: 'empty'` a retryable `FRAME_NOT_FOUND` is
    * zero matches instead: nothing under a frame that is not in the document
    * matches, and a read that promised not to wait must not wait for it.
+   * A `diagnostic` resolve (`SessionCall.diagnostic`) leaves a pending
+   * `error` event for the step it fails.
    */
   private async resolveOnce(
     expression: LocatorExpression,
     reads: ReadWindow,
     missingFrame: MissingFrame = 'wait',
+    diagnostic = false,
   ): Promise<readonly NodeRef[]> {
     let retried: unknown;
     const startedMs = Date.now();
     for (;;) {
       try {
-        return await reads.read((timeoutMs) => this.session.locate(expression, this.readOperation(timeoutMs)));
+        return await reads.read((timeoutMs) => {
+          const operation = this.readOperation(timeoutMs);
+          return this.session.locate(expression, diagnostic ? diagnosticCall(operation) : operation);
+        });
       } catch (cause) {
         // A retry the deadline cut off saw nothing new: the wait ends on the failure it was retrying.
         if (retried !== undefined && reads.cutOff(cause)) throw translateLocatorError(retried, expression);
@@ -393,7 +400,8 @@ if (sampled && reads.cutOff(cause)) throw await notFound(cause);
     try {
       for (const prefix of spine) {
         if (deadline.expired()) break;
-        const refs = await this.resolveNow(prefix, new ReadWindow(deadline));
+        // Diagnostic: a failure an engine reported stays for the step's next read or the settle, not swallowed with a count.
+        const refs = await this.resolveOnce(prefix, new ReadWindow(deadline), 'empty', true);
         lines.push(`${describeExpression(prefix)}: ${refs.length}`);
       }
     } catch {

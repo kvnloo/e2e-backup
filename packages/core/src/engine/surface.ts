@@ -227,11 +227,9 @@ export interface SessionArtifacts {
    * Stops video recording and returns the segments, each recording written
    * under the attempt's artifact directory. With `discard`, a recording the
    * engine hands over as data is dropped unwritten, and only links return.
-   * Its pending `error` events are thrown once the recording is written,
-   * unless the call is diagnostic (`SessionCall.diagnostic`), as the
-   * harness's own stop at the attempt's end is.
+   * Never throws a pending `error` event, so one never costs the recording.
    */
-  readonly stopVideo?: ((operation: SessionCall, options?: { readonly discard?: boolean }) => Promise<readonly SessionVideoSegment[]>) | undefined;
+  readonly stopVideo?: ((operation: EngineCall, options?: { readonly discard?: boolean }) => Promise<readonly SessionVideoSegment[]>) | undefined;
 }
 
 /**
@@ -316,7 +314,7 @@ export interface TargetSession {
   /** Captures one atomic agent observation; the harness redacts it downstream. */
   observe(operation: SessionCall, options?: EngineObserveOptions): Promise<Observation>;
   /** Resolves immediately; the runner owns query polling and strictness. */
-  locate(expression: LocatorExpression, operation: EngineCall): Promise<readonly NodeRef[]>;
+  locate(expression: LocatorExpression, operation: SessionCall): Promise<readonly NodeRef[]>;
   /** Reads one node from the resolution that minted its ref. */
   read(ref: NodeRef, operation: EngineCall): Promise<SemanticNode>;
   /** Reads requested rendered properties without changing app state. */
@@ -360,6 +358,12 @@ export interface TargetSession {
   readonly captureState?: ((operation: EngineCall) => Promise<EngineStorageData>) | undefined;
   /** Replaces the handle's persisted storage with what `captureState` read. */
   readonly restoreState?: ((state: EngineStorageData, operation: EngineCall) => Promise<void>) | undefined;
+  /**
+   * Throws the first failure the engine reported as an `error` event that no
+   * step threw yet, as a step does before it starts: `app.stopRecording()`
+   * does once its recording is saved.
+   */
+  throwPending(): void;
   /**
    * Waits for the engine's background handlers (`EngineSessionHandle.flush`), then
    * rethrows the first failure the engine reported as an `error` event that

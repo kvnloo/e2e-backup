@@ -6,6 +6,7 @@
  * `withinCleanupBudget` never outlives its budget.
  */
 
+import { getEventListeners } from 'node:events';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CallBudget, EngineError, raceAbort, sleep, TestError, translateCallFailure, withinCleanupBudget, type EngineCall } from '@e2e-dev/core/lib/engine/index';
 
@@ -173,6 +174,15 @@ describe('CallBudget', () => {
     cancelling.abort();
     await expect(waiting).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('removes its abort listener from the call\'s signal once its timer ends work that hangs', async () => {
+    const controller = new AbortController();
+    const budget = new CallBudget(call(20, controller.signal), 'tap');
+    await expect(budget.run(() => new Promise<never>(() => undefined))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
+    await expect(new CallBudget(call(1_000, controller.signal), 'tap').run(async () => 'done')).resolves.toBe('done');
+    expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
   });
 
   it('keeps a classified failure as it is, and makes an unclassified one ENGINE_FAILURE', async () => {

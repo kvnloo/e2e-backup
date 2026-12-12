@@ -424,7 +424,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const typeRaw = guard('keyboard input', (h) => h.keyboard?.type, (h, call, typeOptions: EngineTypeOptions) => h.keyboard?.type(typeOptions, call));
   const pressRaw = guard('keyboard input', (h) => h.keyboard?.press, (h, call, pressOptions: EnginePressOptions) => h.keyboard?.press(pressOptions, call));
   const startVideoRaw = guard('video recording', (h) => h.artifacts?.startVideo, (h, call) => h.artifacts?.startVideo?.(call));
-  // A failure left for the settle never costs the recording: `stopVideo` throws it once the recording is written.
+  // Never a step: a pending failure never costs the recording (`throwPending`).
   const stopVideoRaw = guard('video recording', (h) => h.artifacts?.stopVideo, (h, call) => h.artifacts?.stopVideo?.(call), false);
   const flushRaw = guard('flushing background handlers', (h) => h.flush, (h, call) => h.flush?.(call), false);
   const infoRaw = guard('handle facts', (h) => h.info, (h, call) => h.info?.(call), false);
@@ -499,7 +499,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
 
   let screenshots = 0;
   let videos = 0;
-  const stopVideo = async (operation: SessionCall, stopOptions?: { readonly discard?: boolean }): Promise<readonly SessionVideoSegment[]> => {
+  const stopVideo = async (operation: EngineCall, stopOptions?: { readonly discard?: boolean }): Promise<readonly SessionVideoSegment[]> => {
     const segments: readonly VideoSegment[] = await stopVideoRaw(operation);
     const written: SessionVideoSegment[] = [];
     for (const segment of segments) {
@@ -522,8 +522,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       }
       written.push({ path: relative, startedAt: segment.startedAt });
     }
-    // A test's `app.stopRecording()` is a step: it fails with what the engine reported, the harness's own stop leaves it.
-    if (operation.diagnostic !== true) pending.throwFirst();
     return written;
   };
   const startVideo = (operation: SessionCall): Promise<void> => startVideoRaw(operation);
@@ -671,6 +669,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     environment,
     downloads,
+    throwPending: () => pending.throwFirst(),
     // Present only while the open handle declares storage.
     get captureState() {
       return handle?.storage === undefined ? undefined : captureState;
@@ -828,7 +827,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       // Again here, not only at open: some facts exist once the attempt ran, such as a page's user agent or a launched app's versions.
       await readFacts(operation.signal);
       let flushed: { readonly failure: unknown } | undefined;
-      if (handle?.flush !== undefined) {
+      // With a failure already waiting the verdict is that failure, and a handler that hangs would only delay it, so the flush is skipped.
+      if (handle?.flush !== undefined && !pending.waiting) {
         try {
           await flushRaw(operation);
         } catch (cause) {

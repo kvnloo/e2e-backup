@@ -159,12 +159,60 @@ describe('HandleSession pending error events', () => {
     const { session, fail } = await failing({ flush: async () => void flushed.push('flush'), info: async () => ({ browser: 'toy' }), reset: noop });
     fail(new Error('first'));
     fail(new Error('second'));
-    // The harness's own reads leave them: the facts, the flush.
+    // The harness's own reads leave them, and the flush is skipped: the failure is the verdict already.
     await expect(session.settle(OP)).rejects.toThrow('first');
+    expect(flushed).toEqual([]);
     // Nothing of the cascade is left to fail what runs after the settle, such as an afterEach.
     await expect(session.app.reset(OP)).resolves.toBeUndefined();
     await expect(session.settle(OP)).resolves.toBeUndefined();
-    expect(flushed).toEqual(['flush', 'flush']);
+    expect(flushed).toEqual(['flush']);
+  });
+
+  it('flushes again once a step threw the failure, so a handler still running is waited for', async () => {
+    const flushed: string[] = [];
+    const { session, fail } = await failing({ flush: async () => void flushed.push('flush'), reset: noop });
+    fail(new Error('route handler broke'));
+    // The test caught it.
+    await expect(session.app.reset(OP)).rejects.toThrow('route handler broke');
+    await expect(session.settle(OP)).resolves.toBeUndefined();
+    expect(flushed).toEqual(['flush']);
+  });
+
+  it('settles with a failure handed to a wait that ignores its signal and never ends', async () => {
+    let fail: (error: unknown) => void = () => undefined;
+    const opened = await failing({
+      extend: (step: EngineStepFactory) => ({
+        context: { waitForURL: step({ name: 'context.waitForURL', verifies: true }, () => new Promise<void>(() => undefined)) },
+      }),
+    });
+    fail = opened.fail;
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
+    const { waitForURL } = opened.session.extend(steps, {} as Screen)!.context as { waitForURL: () => Promise<void> };
+    void waitForURL();
+    const broke = new Error('unhandled confirm dialog: Leave?');
+    fail(broke);
+    await expect(opened.session.settle(OP)).rejects.toBe(broke);
+  });
+
+  it('keeps ACTION_MAY_HAVE_COMMITTED from a step that verifies, and leaves the failure handed to it queued', async () => {
+    const committed = new EngineError('ACTION_MAY_HAVE_COMMITTED', 'submit timed out; its input may have reached the app', { retryable: false });
+    const broke = new Error('route handler broke');
+    let fail: (error: unknown) => void = () => undefined;
+    const opened = await failing({
+      extend: (step: EngineStepFactory) => ({
+        context: {
+          submitAndWait: step({ name: 'context.submitAndWait', verifies: true }, async () => {
+            fail(broke);
+            throw committed;
+          }),
+        },
+      }),
+    });
+    fail = opened.fail;
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
+    const { submitAndWait } = opened.session.extend(steps, {} as Screen)!.context as { submitAndWait: () => Promise<void> };
+    await expect(submitAndWait()).rejects.toBe(committed);
+    await expect(opened.session.settle(OP)).rejects.toBe(broke);
   });
 
   it('leaves it pending through the harness\'s diagnostic reads, which still answer', async () => {
@@ -245,15 +293,16 @@ describe('HandleSession pending error events', () => {
     expect(Object.keys(extension.screen!({} as Screen, { id: 'first', title: '', focused: true, first: true }, steps))).toEqual(['cookies']);
   });
 
-  it('never costs the attempt its video: the harness\'s stop leaves the failure, a test\'s stop throws it once stopped', async () => {
+  it('never costs a video: a stop leaves the failure, which throwPending throws once the recording is saved', async () => {
     const stopped: string[] = [];
     const { session, fail } = await failing({
       artifacts: { screenshot: async () => new Blob(['png'], { type: 'image/png' }), startVideo: noop, stopVideo: async () => (stopped.push('stop'), []) },
     });
     fail(new Error('handler broke'));
-    await expect(session.artifacts.stopVideo!(diagnosticCall(OP))).resolves.toEqual([]);
-    await expect(session.artifacts.stopVideo!(OP)).rejects.toThrow('handler broke');
-    expect(stopped).toEqual(['stop', 'stop']);
+    await expect(session.artifacts.stopVideo!(OP)).resolves.toEqual([]);
+    expect(stopped).toEqual(['stop']);
+    expect(() => session.throwPending()).toThrow('handler broke');
+    expect(() => session.throwPending()).not.toThrow();
     await expect(session.artifacts.screenshot!('after', OP)).resolves.toMatch(/after\.png$/);
   });
 

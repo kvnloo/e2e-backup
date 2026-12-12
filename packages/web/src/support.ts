@@ -286,16 +286,8 @@ export function cancelled(text: string): EngineError {
  * still running.
  */
 export class BackgroundHandlers {
-  /** Each running handler's kind, under the order it started in. */
-  private readonly running = new Map<Promise<void>, { readonly kind: string; readonly order: number }>();
-  private started = 0;
-  /**
-   * The handlers that started up to this one were running when a failure was
-   * reported, so `flush` waits for none of them: the failure is what went
-   * wrong, and one of them that hangs never delays it. A handler that starts
-   * later, after a test caught the failure, is waited for again.
-   */
-  private failedThrough = 0;
+  /** Each running handler, by its kind. */
+  private readonly running = new Map<Promise<void>, string>();
   private abandoned = false;
 
   constructor(private readonly report: (error: unknown) => void = () => undefined) {}
@@ -303,34 +295,32 @@ export class BackgroundHandlers {
   /** Reports one handler's failure. Dropped once `flush` gave up on a handler. */
   fail(error: Error): void {
     if (this.abandoned) return;
-    this.failedThrough = this.started;
     this.send(error);
   }
 
   /** Tracks one unawaited `kind` of path (a route or dialog handler) until it settles, so `flush` can wait for it. Its own rejection is the caller's to report. */
   track(kind: string, work: Promise<void>): void {
     const tracked: Promise<void> = work.then(() => undefined, () => undefined);
-    this.started += 1;
-    this.running.set(tracked, { kind, order: this.started });
+    this.running.set(tracked, kind);
     void tracked.then(() => this.running.delete(tracked));
   }
 
   /**
-   * Waits, within the call's budget, for the handlers running when it was
-   * called, save those that were running when a failure was reported. One
-   * that outlives the budget fails closed: a `CLEANUP_TIMEOUT` naming it is
-   * reported, and whatever it fails with afterwards is dropped here on
-   * purpose rather than landing on a verdict already reached. A handler that
-   * starts during the wait is left to the next flush. Never throws.
+   * Waits, within the call's budget, for every handler running when it was
+   * called. Core flushes only while no failure waits for the settle, so a
+   * handler that hangs never delays one. One that outlives the budget fails
+   * closed: a `CLEANUP_TIMEOUT` naming it is reported, and whatever it fails
+   * with afterwards is dropped here on purpose rather than landing on a
+   * verdict already reached. A handler that starts during the wait is left
+   * to the next flush. Never throws.
    */
   async flush(call: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<void> {
-    if (this.abandoned) return;
-    const waited = [...this.running].filter(([, { order }]) => order > this.failedThrough).map(([path]) => path);
-    if (waited.length === 0) return;
+    if (this.abandoned || this.running.size === 0) return;
+    const waited = [...this.running.keys()];
     await withinCleanupBudget(Promise.all(waited), call);
     const outlived = waited.filter((path) => this.running.has(path));
     if (outlived.length === 0) return;
-    const kinds = [...new Set(outlived.map((path) => this.running.get(path)?.kind))].toSorted().join(' and ');
+    const kinds = [...new Set(outlived.map((path) => this.running.get(path)))].toSorted().join(' and ');
     this.running.clear();
     this.send(new InfrastructureError('CLEANUP_TIMEOUT', `a ${kinds} handler was still running when the cleanup budget ended; anything it throws now is dropped`));
     this.abandoned = true;

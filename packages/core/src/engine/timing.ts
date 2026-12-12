@@ -171,12 +171,20 @@ export class CallBudget {
    * translated into engine errors. A call that already ended never runs it.
    */
   async run<T>(work: () => Promise<T>): Promise<T> {
+    const { signal } = this.call;
+    let listener: (() => void) | undefined;
     try {
       this.check();
-      // The abort race sits inside the timeout, so a cancellation settles both and clears the timer.
-      return await withTimeout(withAbort(work, this.call.signal, () => this.aborted()), Math.max(1, this.deadline.remaining()), () => this.end());
+      const aborted = new Promise<never>((_, reject) => {
+        listener = () => reject(abortError(signal, () => this.aborted()));
+        signal.addEventListener('abort', listener, { once: true });
+      });
+      // One race and one cleanup: whichever of the work, the abort, and the timer ends the call, the timer and the listener both go, so work that never settles holds neither.
+      return await withTimeout(Promise.race([work(), aborted]), Math.max(1, this.deadline.remaining()), () => this.end());
     } catch (cause) {
-      throw this.translate(abortedCause(cause, this.call.signal, () => this.aborted()), this.label, this.committed);
+      throw this.translate(abortedCause(cause, signal, () => this.aborted()), this.label, this.committed);
+    } finally {
+      if (listener !== undefined) signal.removeEventListener('abort', listener);
     }
   }
 

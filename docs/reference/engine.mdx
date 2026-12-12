@@ -786,8 +786,9 @@ failures in the engine to throw from a later call: core already does that.
 `flush(call)` waits for handlers still running, so the failure they
 report lands before core captures failure evidence and fixes the verdict.
 Core calls it after the body has settled and again after teardown, within
-the cleanup budget. Report failures as `error` events, never by throwing from
-`flush`.
+the cleanup budget, but not while a reported failure waits, since that
+failure is the verdict already. Report failures as `error` events, never by
+throwing from `flush`.
 
 ```ts
 async flush() {

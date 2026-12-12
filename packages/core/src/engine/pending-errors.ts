@@ -11,13 +11,21 @@
 import { asEngineError } from '../internal/errors.ts';
 import { EngineError, type EngineCall } from './contract.ts';
 
-/** Failures held for a step or the settle, at most; past it the rest are dropped, so a handler that throws on every event cannot grow the queue without bound. */
+/** Failures held for a step or the settle, at most; past it the rest are dropped, so a handler that throws on every event cannot grow the queue without bound. One handed to a running step is always held. */
 export const MAX_UNSETTLED = 16;
 
-/** One step that runs now: its own call's signal, and what aborts the call it hands the engine when a failure is reported. */
+/** One failure no step threw yet. */
+interface Entry {
+  readonly error: unknown;
+  /** The running step that verifies it was handed to, which alone may throw it while it still runs and was not given up on. */
+  holder?: RunningStep | undefined;
+}
+
+/** One step that runs now: its own call's signal, what aborts the call it hands the engine when a failure is reported, and the failure it was handed. */
 interface RunningStep {
   readonly given: AbortSignal;
   readonly reported: AbortController;
+  handed?: Entry;
 }
 
 /**
@@ -31,29 +39,45 @@ function delivered(error: unknown): unknown {
   return new EngineError(engineError.code, engineError.message, { retryable: false, cause: error });
 }
 
+function mayHaveCommitted(cause: unknown): boolean {
+  return asEngineError(cause)?.code === 'ACTION_MAY_HAVE_COMMITTED';
+}
+
 export class PendingErrors {
-  /** Failures no step threw yet, oldest first. */
-  private readonly queue: unknown[] = [];
-  /** The engine steps that verify, running now, oldest first. */
+  /**
+   * Failures no step threw yet, oldest first. One handed to a running step
+   * stays here until that step throws it, so the settle still finds it
+   * when the step never ends.
+   */
+  private readonly queue: Entry[] = [];
+  /** The engine steps that verify, running now and handed nothing yet, oldest first. */
   private readonly running = new Set<RunningStep>();
 
   /**
    * Takes one failure the handle reported. The oldest running step that
-   * verifies, and was neither given up on nor handed a failure already,
-   * fails with it; with no such step it waits in the queue.
+   * verifies, and was not given up on, is handed it and its call aborted;
+   * with no such step it waits for the next step or the settle.
    */
   report(error: unknown): void {
+    const entry: Entry = { error };
     for (const step of this.running) {
-      if (step.given.aborted || step.reported.signal.aborted) continue;
+      if (step.given.aborted) continue;
+      this.running.delete(step);
+      entry.holder = step;
+      step.handed = entry;
+      this.queue.push(entry);
       step.reported.abort(error);
       return;
     }
-    if (this.queue.length < MAX_UNSETTLED) this.queue.push(error);
+    if (this.queue.length < MAX_UNSETTLED) this.queue.push(entry);
   }
 
-  /** Throws the oldest failure no step threw yet, if any. */
+  /** Throws the oldest failure no step threw yet, if any, save one a running step holds. */
   throwFirst(): void {
-    if (this.queue.length > 0) throw delivered(this.queue.shift());
+    const index = this.queue.findIndex((entry) => entry.holder === undefined || entry.holder.given.aborted);
+    if (index === -1) return;
+    const [entry] = this.queue.splice(index, 1);
+    throw delivered(entry?.error);
   }
 
   /**
@@ -65,15 +89,19 @@ export class PendingErrors {
    * may have reached the app. Either way it stays queued.
    */
   throwOver(cause: unknown, signal: AbortSignal): void {
-    if (signal.aborted || asEngineError(cause)?.code === 'ACTION_MAY_HAVE_COMMITTED') return;
+    if (signal.aborted || mayHaveCommitted(cause)) return;
     this.throwFirst();
   }
 
-  /** Empties the queue for the settle; the first failure, if any, is what went wrong and the rest its cascade. */
+  /** Whether a failure waits that no step threw yet, held ones included. */
+  get waiting(): boolean {
+    return this.queue.length > 0;
+  }
+
+  /** Empties the queue for the settle, held failures included; the first, if any, is what went wrong and the rest its cascade. */
   drain(): { readonly error: unknown } | undefined {
-    if (this.queue.length === 0) return undefined;
-    const [error] = this.queue.splice(0);
-    return { error };
+    const [entry] = this.queue.splice(0);
+    return entry === undefined ? undefined : { error: entry.error };
   }
 
   /**
@@ -82,7 +110,7 @@ export class PendingErrors {
    * `verifies`, one reported while it runs aborts the call `run` was handed
    * and is thrown in place of whatever `run` ends with, success included, so
    * a wait ends at once and a read that matched while the app failed does
-   * not pass.
+   * not pass. Over `ACTION_MAY_HAVE_COMMITTED` it stays queued instead.
    */
   async step<R>(call: EngineCall, run: (call: EngineCall) => Promise<R>, verifies: boolean): Promise<R> {
     this.throwFirst();
@@ -96,25 +124,29 @@ export class PendingErrors {
     }
     const step: RunningStep = { given: call.signal, reported: new AbortController() };
     this.running.add(step);
-    const { signal } = step.reported;
     let result: R;
     try {
-      result = await run({ ...call, signal: AbortSignal.any([call.signal, signal]) });
+      result = await run({ ...call, signal: AbortSignal.any([call.signal, step.reported.signal]) });
     } catch (cause) {
-      if (signal.aborted) this.handOn(signal.reason, call.signal);
+      if (!mayHaveCommitted(cause)) this.handOn(step);
       this.throwOver(cause, call.signal);
       throw cause;
     } finally {
       this.running.delete(step);
+      if (step.handed !== undefined) step.handed.holder = undefined;
     }
-    if (signal.aborted) this.handOn(signal.reason, call.signal);
+    this.handOn(step);
     if (!call.signal.aborted) this.throwFirst();
     return result;
   }
 
-  /** Throws the failure a step was handed; one given up on meanwhile leaves it first in the queue, for the next step or the settle. */
-  private handOn(error: unknown, given: AbortSignal): void {
-    if (!given.aborted) throw delivered(error);
-    this.queue.unshift(error);
+  /** Throws the failure a step was handed, unless it was given up on or the settle took the failure meanwhile; one given up on leaves it queued, for the next step or the settle. */
+  private handOn(step: RunningStep): void {
+    const entry = step.handed;
+    if (entry === undefined || step.given.aborted) return;
+    const index = this.queue.indexOf(entry);
+    if (index === -1) return;
+    this.queue.splice(index, 1);
+    throw delivered(entry.error);
   }
 }

@@ -12,6 +12,7 @@ import {
   type NodeRef,
   type SemanticNode,
   type EngineCall,
+  type SessionCall,
 } from '@e2e-dev/core/lib/engine/surface';
 import { LocatorEngine, translateLocatorError } from '@e2e-dev/core/lib/locator/engine';
 import { E2EError } from '@e2e-dev/core/lib/internal/errors';
@@ -831,11 +832,13 @@ describe('locator failure candidate counts', () => {
   function makeCountingEngine(answers: ReadonlyMap<string, readonly NodeRef[] | Error>, options: { actionTimeout?: number } = {}) {
     const resolved: string[] = [];
     const resolveTimeouts: number[] = [];
+    const diagnostics: boolean[] = [];
     const session = {
-      async locate(expression: LocatorExpression, operation: EngineCall) {
+      async locate(expression: LocatorExpression, operation: SessionCall) {
         const key = describeExpression(expression);
         resolved.push(key);
         resolveTimeouts.push(operation.timeoutMs);
+        diagnostics.push(operation.diagnostic === true);
         const answer = answers.get(key);
         if (answer === undefined) throw new Error(`unexpected locate: ${key}`);
         if (answer instanceof Error) throw answer;
@@ -857,7 +860,7 @@ describe('locator failure candidate counts', () => {
       actionTimeout: options.actionTimeout ?? 20,
       assertionTimeout: 1_000,
     });
-    return { engine, resolved, resolveTimeouts };
+    return { engine, resolved, resolveTimeouts, diagnostics };
   }
 
   function answersFor(...entries: Array<[LocatorExpression, readonly NodeRef[] | Error]>): ReadonlyMap<string, readonly NodeRef[] | Error> {
@@ -895,6 +898,19 @@ describe('locator failure candidate counts', () => {
       expect(timeoutMs).toBeGreaterThan(0);
       expect(timeoutMs).toBeLessThanOrEqual(500);
     }
+  });
+
+  it('counts on diagnostic reads, so a failure the engine reported stays for the step or the settle', async () => {
+    const { engine, diagnostics } = makeCountingEngine(
+      answersFor(
+        [chain, [REF, { id: 'node-2', revision: 'rev-1' }]],
+        [base, [REF, REF]],
+        [texted, [REF, REF]],
+      ),
+    );
+    await expect(engine.read(chain)).rejects.toMatchObject({ code: 'LOCATOR_AMBIGUOUS', message: expect.stringContaining('counted after the failure') });
+    // The locator's own resolve is a step; the walk's three are diagnostic.
+    expect(diagnostics).toEqual([false, true, true, true]);
   });
 
   it('keeps a locator with no filter step unlisted', async () => {

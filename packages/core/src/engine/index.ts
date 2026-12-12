@@ -252,6 +252,7 @@ export interface EngineSessionHandle<Extension extends AnyEngineExtension = AnyE
    * Waits for in-flight background handlers (a route or dialog callback)
    * before the harness captures failure evidence and fixes the verdict.
    * Failures go to `onEvent` as `error` events, never out of this call.
+   * Not called while a reported failure waits: it is the verdict already.
    */
   flush?(call: EngineCall): Promise<void>;
 
