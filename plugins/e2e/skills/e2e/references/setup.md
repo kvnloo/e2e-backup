@@ -334,6 +334,7 @@ export default {
   device and sign in separately on a second device opened by `context.create()`.
   Requires a reverse-DNS `app.bundleId` with the app installed on each worker device
   beforehand; saved and restored state is cleared when the handle closes.
+  Keep the iOS app installed until cleanup finishes so the worker can clear App Groups.
   Omitted for hosted `DeviceProvider`s without `storage`, physical iOS devices,
   non-macOS iOS hosts, and remote daemons; a `DeviceProvider` with `storage`
   determines its own device support (topic `writing-tests`, "Sign-in
