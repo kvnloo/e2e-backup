@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineCall } from '../../src/engine/index.ts';
+import { timeoutOption } from '../../src/internal/options.ts';
 import { Deadline } from '../../src/internal/time.ts';
 import type { LocatorEngine } from '../../src/locator/engine.ts';
 import { AttemptBudget } from '../../src/run/budget.ts';
@@ -24,6 +25,10 @@ async function lifecycleBudget(lifecycleTimeout: number | undefined, deadlineMs:
 }
 
 describe('a lifecycle step', () => {
+  it.each([false, 'test', 'lifecycle', null, Number.NaN, -1])('rejects a raw %s timeout before budget selection', (timeout) => {
+    expect(() => timeoutOption({ timeout })).toThrow(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+  });
+
   it('gets the config timeout, 120000 by default, in a session with no deadline', async () => {
     expect(await lifecycleBudget(undefined, Number.POSITIVE_INFINITY)).toBe(120_000);
   });

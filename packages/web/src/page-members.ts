@@ -7,6 +7,7 @@
  */
 
 import {
+  navigationLabel,
   timeoutOption,
   customLocator,
   expectable,
@@ -96,7 +97,7 @@ export function pageMembers(surface: PlaywrightSurface, step: EngineStepFactory,
 export function gotoStep(surface: PlaywrightSurface, step: EngineStepFactory) {
   const name = 'browser.goto';
   return step<[url: string, options?: unknown], void>(
-    { name, label: (url) => String(url), timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
+    { name, label: (url) => navigationLabel(url, surface.worker.app.base?.href), timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
     async (call, url, options) => {
       if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${name} takes the URL to open, as a string`);
       if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', `${name} options must be a plain object`);

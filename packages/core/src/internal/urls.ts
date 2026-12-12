@@ -240,7 +240,6 @@ function withScheme(raw: string): string {
   return `${isLoopbackHost(probe.hostname) ? 'http' : 'https'}://${raw}`;
 }
 
-/** True for loopback hosts where plain HTTP is allowed. */
 /** `url` without userinfo, query, or fragment, any of which may carry a credential: safe to print. */
 export function printableUrl(url: string): string {
   const parsed = new URL(url);
@@ -251,6 +250,24 @@ export function printableUrl(url: string): string {
 // Keep the URL itself unchanged so origin serialization remains WHATWG-based.
 const withoutRootDot = (hostname: string): string => hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
 
+/** Keep relative paths as written unless the URL parser found credentials in the authority. */
+export function navigationLabel(input: unknown, base?: string): string {
+  if (typeof input !== 'string') return '';
+  // A device without an HTTP base may join the first segment onto a bare scheme as userinfo.
+  if (base === undefined && /^\/[^/?#]*:[^/?#]*@/.test(input)) return '';
+  const parsed = URL.parse(input, base ?? 'https://example.invalid/');
+  if (parsed === null) return '';
+  if (parsed.username !== '' || parsed.password !== '') {
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.href;
+  }
+  return input.split(/[?#]/, 1)[0] ?? '';
+}
+
+/** True for loopback hosts where plain HTTP is allowed. */
 export function isLoopbackHost(hostname: string): boolean {
   const host = withoutRootDot(hostname);
   if (host === 'localhost' || host.endsWith('.localhost')) return true;

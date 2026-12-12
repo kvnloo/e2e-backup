@@ -39,7 +39,7 @@ export { resolveExpression, type ResolveExpressionOptions } from './resolve.ts';
 export type { TestContext, TestWindowContext, TextMatch } from '../types.ts';
 export { callAborted, CallBudget, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from './timing.ts';
 export { Deadline, pollCondition, sleep, withTimeout, withinCleanupBudget, type PollConditionOptions } from '../internal/time.ts';
-export { resolveNavigationUrl, sameSite, urlMatches, type NormalizedBaseUrl } from '../internal/urls.ts';
+export { navigationLabel, resolveNavigationUrl, sameSite, urlMatches, type NormalizedBaseUrl } from '../internal/urls.ts';
 export { assertScreenLocator, customLocator, expectable, scopeScreen, type CustomLocatorOptions } from './extend.ts';
 import type { NormalizedBaseUrl } from '../internal/urls.ts';
 import type { AgentTool, App, Keyboard, Screen, ScreenScope, Secret } from '../types.ts';
@@ -100,7 +100,7 @@ export {
 } from './contract.ts';
 export type { AppPermissionState, Expectable, JsonValue, Locator, Screen, ScreenScope, Secret, WebResponse } from '../types.ts';
 export { isSecret } from '../secrets.ts';
-export { keyLabel } from '../internal/keys.ts';
+export { guardKeyboard, keyLabel } from '../internal/keys.ts';
 
 // =====================================================================
 // The engine

@@ -1395,17 +1395,17 @@ export interface EngineNavigateOptions {
 | `reset` | Clears persisted storage and leaves the app closed. Reject an unsupported reset before closing the app. |
 | `closeApp` | Closes the app and keeps the handle: every tab on a browser, the app process elsewhere. Storage stays for the next `app.open()`. Without it, `app.close()` throws `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0. |
 
-- `restart` and `reset` open nothing on an addressable surface. They end at a
-  fresh surface with no location shown, and `app.open()` opens it through
-  `navigate`.
-- A surface without `navigate`, such as a device with a pinned app,
-  relaunches the app inside `restart` itself.
-- Nothing launches the app until the test calls `app.open()` or
-  `screen.navigate()`: what the test sets up before that, such as
-  permissions or a location, is in place for the launch. Until then, and
-  after `app.close()` or `reset`, every screen operation fails with
-  `APP_NOT_OPEN` before it reaches the engine.
-- Node actions never live here; they are `perform`.
+- Leave the app closed until `app.open()` or `screen.navigate()` so the test
+  can set permissions or a location before launch.
+- Core checks `restart` and uses `timeout` to set the call's budget.
+  It forwards the remaining options to `openApp`, including `restart`.
+  Validate engine-specific options there. Type them through the
+  [extension's `AppType`](#extensions).
+- Check the actual tab, process, or device session on screen reads and
+  actions. When the app is closed, throw an `EngineError` with code
+  `INVALID_STATE` and `retryable: false`. Core reports `APP_NOT_OPEN`.
+- Omitting `openApp` or `closeApp` makes the corresponding call fail with
+  `UNSUPPORTED_CAPABILITY`.
 
 ### Screens
 
@@ -2155,7 +2155,11 @@ it with [`customLocator`](#context-and-screen-members). `ScreenScope` is
 available from `e2e` 0.27.0: earlier releases pass a `Screen`.
 
 ```ts
-export interface EngineExtension<
+type AppExtension<Members extends object> = {} extends Members
+  ? { readonly app?: Members & object }
+  : { readonly app: Members };
+
+export type EngineExtension<
   Context extends object = Record<string, unknown>,
   Metadata extends object = Readonly<Record<string, unknown>>,
   Aliases extends EngineContextAliases = EngineContextAliases,
@@ -2163,11 +2167,9 @@ export interface EngineExtension<
   Windowed extends EngineWindowing = EngineWindowing,
   AppType extends App = App,
   MultiContext extends boolean = boolean,
-> {
+> = AppExtension<Omit<AppType, keyof App>> & {
   readonly context?: Context;
   readonly metadata?: Metadata;
-  readonly app?: object;
-  readonly appOpen?: (options?: unknown) => Promise<void>;
   readonly screen?: (screen: Screen, info: EngineScreen, step: EngineStepFactory) => Record<string, unknown>;
   readonly keyboard?: (core: Keyboard, info: EngineScreen, step: EngineStepFactory) => Keyboard;
   readonly agentTools?: Readonly<Record<string, AgentTool>>;
@@ -2182,10 +2184,8 @@ export type AnyEngineExtension = EngineExtension<object, object, EngineContextAl
 | Member | Description |
 | --- | --- |
 | `context` | Members copied flat onto the test's `context` and a context `launch()` returns, such as `context.cookies()` or `context.setLocale()`. An expectation surface attached with [`expectable`](#expectations) comes along, so `expect(context)` reaches it. |
-| `app` | Members copied flat onto `app` beside `open` and `close`, such as `app.baseUrl` or `app.install()`. Available from `e2e` 0.27.0. |
-| `appOpen` | What `app.open(options)` runs, for an app that is no URL to open or that takes options of its own beside `restart` and `timeout`, such as a device's pinned app or Electron's launch arguments. It checks its options itself. Build it with `step` and `opens: true`, so the open is recorded and the app counts as open. Without it, `app.open()` opens the first screen at the app's URL through `navigate`, or relaunches the app through `restart`. Available from `e2e` 0.27.0. |
-| `metadata` | What `context.metadata` reads: facts about what the context runs on, such as `{ browser: 'chromium', version: '141.0' }`. A getter is read on each access, so a fact the engine learns late is current. Without it, `context.metadata` is `{}`. |
-| [`screen`](#context-and-screen-members) | Members copied onto each screen of the handle. Only `navigate` and `back` can replace core members. Specialize them here, built with `step` and `opens: true` on `navigate`. |
+| `app` | Members copied flat onto `app` beside `open` and `close`, such as `app.baseUrl` or `app.install()`. Supply every required member that `AppType` adds to `App`. Available from `e2e` 0.27.0. |
+| [`screen`](#context-and-screen-members) | Members copied onto each screen of the handle. Only `navigate` can replace a core member. Build the replacement with `step`. |
 | `keyboard` | Builds each screen's `screen.keyboard` from core's (`core`): core's with keys of the engine's own beside it, such as a device's `isShown`, or a keyboard of the engine's own, such as a browser's that takes every key name. Without it, a screen has core's. Available from `e2e` 0.27.0. |
 | [`agentTools`](#agent-tools) | Platform-specific tools offered to the agent beside the built-in grammar. |
 | `aliases` | The deprecated top-level fixtures the engine keeps for tests written before its members moved onto `context`: `{ browser }` makes `({ browser })` and `session.browser` read that object. Only `browser` and `device` are supported. New engines declare none. One the engine does not keep reads `undefined`. |
@@ -2302,8 +2302,7 @@ extend(step) {
 
 - Every screen of the handle gets them: the context's own screen on a
   handle with one, each tab or window on one that declares `screens`.
-- Only `navigate` and `back` can replace core members. Build `navigate`
-  with `opens: true`. Other name collisions fail with `INVALID_CONFIG`.
+- Only `navigate` can replace a core member. Other name collisions fail with `INVALID_CONFIG`.
 - `screen.keyboard` comes from the `keyboard` hook beside `screen`, built
   once per screen with that screen's `step`. Available from `e2e` 0.27.0.
 

@@ -119,7 +119,8 @@ examples live at https://github.com/e2e-inc/e2e/tree/main/examples.
   deprecated `browser` and `device` fixtures.
 - **Open the app first:** nothing launches on its own. Start every test with
   `await app.open()` (or `await screen.navigate('/path')` on web); a screen
-  call before it fails with `APP_NOT_OPEN`.
+  call before it fails with `APP_NOT_OPEN`. In older tests, reports show
+  `app.open(path)` as `screen.navigate` and `app.restart()` as `app.open`.
 - **Secrets:** never put secrets in test code. Declare them under
   `credentials` or `secrets` and pass `credentials.user(name).password` or
   `secrets.get(name)` only to `fill()` or `agent.act` `params`.

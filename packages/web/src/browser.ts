@@ -19,6 +19,7 @@ import path from 'node:path';
 import type { Download, Page, Request, Response, Route } from 'playwright-core';
 import type { ActionOptions, JsonValue, Locator, TextMatch } from '@e2e-dev/core';
 import {
+  guardKeyboard,
   timeoutOption,
   expectable,
   raceAbort,
@@ -1137,7 +1138,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
         return collectDownloads(surface, call, trigger, count, 'context.waitForDownloads');
       },
     ),
-    keyboard: tabKeyboard(surface, step, 'browser'),
+    keyboard: guardKeyboard(tabKeyboard(surface, step, 'browser'), 'browser'),
     mouse: tabMouse(surface, step, 'browser'),
     webmcp: createWebMcp(surface, step),
     // Steps, so an argument a check refuses rejects like a failed call.

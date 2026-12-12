@@ -13,7 +13,7 @@ export function screenLifecycle(build: () => AppLifecycle): Pick<Screen, ScreenL
     screenshot: (labelOrOptions?: string | AppScreenshotOptions, options?: AppScreenshotOptions) => lifecycle().screenshot('screen.screenshot', labelOrOptions, options),
     startRecording: (options) => lifecycle().startRecording('screen.startRecording', options),
     stopRecording: () => lifecycle().stopRecording('screen.stopRecording'),
-    navigate: (url, options) => lifecycle().openPath('screen.navigate', url, options),
+    navigate: (url, options) => lifecycle().navigate(url, options),
     back: (options) => lifecycle().back('screen.back', options),
   };
 }

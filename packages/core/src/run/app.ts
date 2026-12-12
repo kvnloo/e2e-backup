@@ -9,7 +9,7 @@ import { addMembers } from './context.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, isE2EError, TestError } from '../internal/errors.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { stepTimeout } from '../internal/time.ts';
-import { baseUrlOf } from '../internal/urls.ts';
+import { baseUrlOf, navigationLabel, printableUrl } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { launchesPinnedApp } from '../config/targets.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
@@ -31,7 +31,7 @@ export interface AppLifecycle extends App {
   /** Whether `open()` opens something: the app URL, or a pinned app to launch. */
   opens(): boolean;
   /** Opens `url` as written on the first screen, as the engine's `navigate` resolves it. */
-  openPath(api: string, url: string, options?: ActionOptions): Promise<void>;
+  navigate(url: string, options?: ActionOptions): Promise<void>;
   /** Closes the app when it runs and clears persisted storage; the app stays closed. */
   clear(api: string): Promise<void>;
   back(api: string, options?: ActionOptions): Promise<void>;
@@ -71,22 +71,17 @@ function unreachableApp(cause: unknown, url: string, command: CommandConfig | un
   return new InfrastructureError(
     'APP_UNREACHABLE',
     `nothing answered at ${url} (${match[0]}); ${hint}`,
-    { cause },
+    // Driver errors and nested causes can echo the original URL.
+    { cause: new Error(match[0]) },
   );
 }
 
 /** What an open of `url` on `target` that failed with `cause` throws: a refused connection as the app being down, at the URL resolved against the app's for display; else `cause`. */
 function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unknown): unknown {
   const { base } = target.app;
-  if (base === undefined && !/^https?:\/\//i.test(url)) return cause;
-  const shown = base !== undefined && URL.canParse(url, base.href) ? new URL(url, base.href).href : url;
-  return unreachableApp(cause, shown, target.app.command) ?? cause;
-}
-
-/** A relative path can become userinfo when an engine joins it to a scheme. */
-function navigationLabel(url: unknown): string {
-  if (typeof url !== 'string' || url.includes('@')) return '';
-  return url.split(/[?#]/, 1)[0] ?? '';
+  const resolved = URL.parse(url, base?.href);
+  if (resolved === null || !['http:', 'https:'].includes(resolved.protocol)) return cause;
+  return unreachableApp(cause, printableUrl(resolved.href), target.app.command) ?? cause;
 }
 
 /** What the app lifecycle of a session is built from. */
@@ -135,8 +130,9 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
       const timeout = stepTimeout(options?.timeout, 'app.close') ?? lifecycleMs();
       await steps.run('app', 'app.close', '', () => engine.session.app.close(engine.operation(timeout)));
     },
-    openPath: (api, url, options) =>
-      steps.run('app', api, navigationLabel(url), async () => {
+    navigate: (url, options) => {
+      const api = 'screen.navigate';
+      return steps.run('app', api, navigationLabel(url, target.app.base?.href), async () => {
         if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${api} takes the URL to open, as a string`);
         rejectUnknownOptions(api, options, ['timeout']);
         if (!engine.session.verbs.has('navigate')) {
@@ -150,7 +146,8 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
         } catch (cause) {
           throw failedOpen(target, url, cause);
         }
-      }),
+      });
+    },
     // Like restore, reset owns the close so a refused operation leaves the running app alone.
     clear: (api) => steps.run('app', api, '', () => engine.session.app.reset(engine.operation(lifecycleMs()))),
     back: (api, options) => steps.run('app', api, '', async () => {
@@ -223,8 +220,8 @@ export function createApp(lifecycle: AppLifecycle, members: object | undefined):
 
 /**
  * The test's `app` fixture: the context's `app` with the members kept for
- * tests written for 0.26 (`DeprecatedAppMembers`), each a step named
- * `app.<member>`. A member the engine adds of the same name, as the web's
+ * tests written for 0.26 (`DeprecatedAppMembers`), with path opens and restarts
+ * recorded under the API they forward to. A member the engine adds of the same name, as the web's
  * `baseUrl`, is the engine's.
  */
 export function withDeprecatedMembers(app: App, lifecycle: AppLifecycle, screen: () => Screen): TestApp {

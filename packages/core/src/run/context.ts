@@ -5,11 +5,11 @@
  */
 
 import { isRegExp } from 'node:util/types';
-import { isSecret } from '../secrets.ts';
 import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { EngineScreen } from '../engine/surface.ts';
 import { expectationBrand } from '../internal/brands.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
+import { guardKeyboard } from '../internal/keys.ts';
 import { rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
 import { POLL_INTERVAL_MS, sleep } from '../internal/time.ts';
@@ -141,21 +141,6 @@ function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, k
         }
       }),
   };
-}
-
-/** Reject secrets before an engine method can label or dispatch a keystroke. */
-function guardKeyboard(keyboard: Keyboard): Keyboard {
-  const guarded = { ...keyboard };
-  for (const [name, method] of Object.entries(keyboard)) {
-    if (typeof method !== 'function') continue;
-    Object.defineProperty(guarded, name, {
-      value: async (...args: unknown[]) => {
-        if (args.some(isSecret)) throw new ConfigurationError('POLICY_DENIED', `screen.keyboard.${name} cannot take a secret: fill it into a field with locator.fill`);
-        return Reflect.apply(method, keyboard, args);
-      },
-    });
-  }
-  return guarded;
 }
 
 /**

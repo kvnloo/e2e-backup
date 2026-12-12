@@ -701,13 +701,39 @@ describe('app steering hooks', () => {
     expect(JSON.stringify(steps.all())).not.toContain('secret');
   });
 
+  it('keeps URL credentials out of navigation steps, unreachable errors and their causes', async () => {
+    const engine = engineOf({ navigate: async ({ url }) => { throw new Error(`ECONNREFUSED ${url}`, { cause: new Error(url) }); } });
+    const { fixtures, steps } = await runtime(engine, {}, { url: 'https://example.test' });
+    const link = 'https://user:pw@example.test/verify?token=private#test';
+    const error = await fixtures.screen.navigate(link).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ code: 'APP_UNREACHABLE', message: expect.stringContaining('https://example.test/verify (ECONNREFUSED)') });
+    expect(String((error as Error).cause)).not.toMatch(/user:pw|private|#test/);
+    for (const route of ['/@oskar', '/users/a@b.co']) await expect(fixtures.screen.navigate(route)).rejects.toMatchObject({ code: 'APP_UNREACHABLE' });
+    expect(steps.all().map((step) => step.label)).toEqual(['https://example.test/verify', '/@oskar', '/users/a@b.co']);
+    expect(JSON.stringify(steps.all())).not.toMatch(/user:pw|private|#test/);
+  });
+
+  it('guards prototype methods and preserves the keyboard receiver', async () => {
+    class Keys {
+      #sent: string[] = [];
+      async press(key: string) { this.#sent.push(key); }
+      async type(text: string) { this.#sent.push(text); }
+      get sent() { return this.#sent; }
+    }
+    const keys = new Keys();
+    const { fixtures } = await runtime(engineOf({ extend: () => ({ keyboard: () => keys }) }));
+    await fixtures.screen.keyboard.press('Enter');
+    await expect(fixtures.screen.keyboard.type(secrets.get('token') as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    expect(keys.sent).toEqual(['Enter']);
+  });
+
   it('keeps credentials out of default navigation labels without changing the URL sent to the engine', async () => {
     const { engine, calls } = device();
     const { fixtures, steps } = await runtime(engine);
     const links = ['myapp://user:secret@example/test', '/user:secret@example/test', '/test?token=secret#secret'];
     for (const link of links) await fixtures.app.open(link);
     expect(calls).toEqual(links.map((link) => `navigate ${link}`));
-    expect(steps.all().map((step) => step.label)).toEqual(['', '', '/test']);
+    expect(steps.all().map((step) => step.label)).toEqual(['myapp://example/test', '', '/test']);
   });
 
   it('app.open(path) on a device hands the path to the engine as written, which resolves it against its link base', async () => {

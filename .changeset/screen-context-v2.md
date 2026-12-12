@@ -16,6 +16,8 @@
 | `app.restart()` | `app.open({ restart: true })` |
 | `app.clearState()` | `context.storage.clear()`, then `app.open()` |
 
+Reports show `app.open(path)` as `screen.navigate` and `app.restart()` as `app.open`.
+
 #### Migration
 
 ```diff

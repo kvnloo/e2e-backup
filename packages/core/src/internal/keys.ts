@@ -1,7 +1,8 @@
 /** The harness-side check of a `press` key against the contract's key grammar. */
 
 import { KEY_MODIFIERS, KEY_NAMES, parseKey } from '../engine/contract.ts';
-import { TestError } from './errors.ts';
+import { isSecret } from '../secrets.ts';
+import { ConfigurationError, TestError } from './errors.ts';
 
 /** Throws `INVALID_ARGUMENT` for anything but a key in the grammar `parseKey` accepts. */
 export function requireKey(key: unknown): asserts key is string {
@@ -48,4 +49,18 @@ export function keyLabel(key: unknown): string {
   if (parts.length > 0 && parts.every((part) => MODIFIER.test(part)) && (NAMED_KEY.test(last) || [...last].length === 1)) return key;
   const length = [...key].length;
   return `${String(length)} ${length === 1 ? 'char' : 'chars'}`;
+}
+
+/** Check every key before dispatch, including prototype methods that use private fields. */
+export function guardKeyboard<T extends object>(keyboard: T, owner = 'screen'): T {
+  return new Proxy(keyboard, {
+    get(target, name) {
+      const method: unknown = Reflect.get(target, name);
+      if (typeof method !== 'function') return method;
+      return async (...args: unknown[]) => {
+        if (args.some(isSecret)) throw new ConfigurationError('POLICY_DENIED', `${owner}.keyboard.${String(name)} cannot take a secret: fill it into a field with locator.fill`);
+        return Reflect.apply(method, target, args);
+      };
+    },
+  });
 }

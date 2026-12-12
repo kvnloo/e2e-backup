@@ -6,6 +6,7 @@
  */
 
 import { ConfigurationError, TestError } from './errors.ts';
+import { checkStepTimeout } from './time.ts';
 import { didYouMean } from './suggest.ts';
 
 /**
@@ -75,7 +76,9 @@ export function rejectUnknownKeys(
   throw code === 'INVALID_CONFIG' ? new ConfigurationError(code, message) : new TestError(code, message);
 }
 
-/** Reads a step's optional timeout from unchecked arguments. The step validates the budget. */
+/** Reads a step's optional timeout from unchecked arguments. Reject internal budget selectors supplied as option values. */
 export function timeoutOption(options: unknown): number | undefined {
-  return typeof options === 'object' && options !== null ? (options as { readonly timeout?: number }).timeout : undefined;
+  const timeout = typeof options === 'object' && options !== null && 'timeout' in options ? options.timeout : undefined;
+  checkStepTimeout(timeout, 'step');
+  return timeout;
 }
