@@ -6,7 +6,7 @@ import { createFakeClient } from '../helpers/fake-client.ts';
 const created = vi.hoisted(() => vi.fn());
 vi.mock('agent-device', async (original) => ({
   ...await original<typeof import('agent-device')>(),
-  createAgentDeviceClient: (config: unknown) => { created(config); return createFakeClient().client; },
+  createAgentDeviceClient: (config: unknown, deps: unknown) => { created(config, deps); return createFakeClient().client; },
 }));
 afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
 
@@ -30,9 +30,11 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
   await worker.dispose({ signal: new AbortController().signal });
   expect(created).toHaveBeenCalledWith({
     stateDir: '/leased-daemon', leaseId: 'lease-1', session: 'e2e-lease-lease-1',
-    daemonBaseUrl: remote ? 'https://leased.example' : '',
-    daemonAuthToken: remote ? 'lease-token' : '',
-    ...(remote ? {} : { daemonTransport: 'auto' }),
-  });
+    ...(remote ? { daemonBaseUrl: 'https://leased.example', daemonAuthToken: 'lease-token' } : {}),
+  }, remote ? {} : { host: { env: expect.any(Object), cwd: process.cwd() } });
+  if (!remote) {
+    const { env } = (created.mock.calls[0]![1] as { host: { env: NodeJS.ProcessEnv } }).host;
+    for (const key of ['AGENT_DEVICE_DAEMON_BASE_URL', 'AGENT_DEVICE_DAEMON_AUTH_TOKEN', 'AGENT_DEVICE_DAEMON_TRANSPORT']) expect(env).not.toHaveProperty(key);
+  }
   expect(process.env.AGENT_DEVICE_DAEMON_BASE_URL).toBe('http://127.0.0.1:1');
 });

@@ -2,16 +2,17 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { startHeartbeat } from '../../src/lease/heartbeat.ts';
 
 const mocks = vi.hoisted(() => ({ heartbeat: vi.fn(), create: vi.fn() }));
-vi.mock('agent-device', () => ({ createAgentDeviceClient: (config: unknown) => { mocks.create(config); return { leases: { heartbeat: mocks.heartbeat } }; } }));
+vi.mock('agent-device', () => ({ createAgentDeviceClient: (config: unknown, deps: unknown) => { mocks.create(config, deps); return { leases: { heartbeat: mocks.heartbeat } }; } }));
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
 
+const host = { env: { PATH: '/bin' }, cwd: '/project' };
 const scope = { tenant: 'browserstack', runId: 'run', leaseId: 'lease-2', leaseBackend: 'android-instance' as const, leaseProvider: 'browserstack' };
 
 it("renews the lease on the lease's own daemon until stopped", async () => {
   vi.useFakeTimers();
   mocks.heartbeat.mockResolvedValue({});
-  const stop = await startHeartbeat('/state', scope, vi.fn());
-  expect(mocks.create).toHaveBeenCalledWith({ stateDir: '/state', session: expect.stringMatching(/^e2e-lease-[0-9a-f]{8}$/), daemonBaseUrl: '', daemonAuthToken: '', daemonTransport: 'auto' });
+  const stop = await startHeartbeat('/state', scope, host, vi.fn());
+  expect(mocks.create).toHaveBeenCalledWith({ stateDir: '/state', session: expect.stringMatching(/^e2e-lease-[0-9a-f]{8}$/) }, { host });
   await vi.advanceTimersByTimeAsync(140_000);
   expect(mocks.heartbeat).toHaveBeenCalledTimes(8);
   expect(mocks.heartbeat).toHaveBeenLastCalledWith({ ...scope, ttlMs: 60_000, signal: expect.any(AbortSignal) });
@@ -24,7 +25,7 @@ it('logs a failed renewal and retries, surviving a closed log, and cancels an in
   vi.useFakeTimers();
   const log = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => { throw new Error('reporter closed'); });
   mocks.heartbeat.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('transport unavailable')).mockRejectedValueOnce(new Error('daemon gone'));
-  const stop = await startHeartbeat('/state', scope, log);
+  const stop = await startHeartbeat('/state', scope, host, log);
   await vi.advanceTimersByTimeAsync(40_000);
   expect(log).toHaveBeenCalledWith('lease lease-2: renewal failed: transport unavailable');
   expect(log).toHaveBeenCalledTimes(2);

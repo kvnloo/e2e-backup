@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => {
   const endpoints = () => ({ create: vi.fn(), get: vi.fn(), delete: vi.fn<(id: string, options: { signal: AbortSignal }) => Promise<void>>(async () => {}) });
   return {
     plugin: vi.fn(), home: vi.fn(async (_home: string) => {}),
-    heartbeat: vi.fn(), stopHeartbeat: vi.fn(async () => {}), ios: endpoints(), android: endpoints(), options: vi.fn(), start: vi.fn(), stop: vi.fn(async () => {}), version: vi.fn(), androidTools: vi.fn(async () => {}),
+    heartbeat: vi.fn(), stopHeartbeat: vi.fn(async () => {}), ios: endpoints(), android: endpoints(), options: vi.fn(), start: vi.fn(), stop: vi.fn(async (_daemon: unknown, _options: { signal: AbortSignal }) => {}), version: vi.fn(), androidTools: vi.fn(async () => {}),
+    ensure: vi.fn(async ({ stateDir }: { stateDir: string }) => ({ stateDir, daemon: { pid: 1 }, started: true })),
     NotFoundError: class NotFoundError extends Error {},
   };
 });
@@ -16,9 +17,17 @@ vi.mock('@limrun/api', () => ({ default: class {
   androidInstances = mocks.android;
   constructor(options: unknown) { mocks.options(options); }
 } }));
-vi.mock('@e2e-dev/mobile/lease', () => ({ agentDevicePlugin: () => ({ assertVersion: mocks.plugin, prepareHome: mocks.home }) }));
-vi.mock('../../src/heartbeat.ts', () => ({ startHeartbeat: mocks.heartbeat }));
-vi.mock('../../src/daemon.ts', () => ({ assertAndroidTools: mocks.androidTools, assertDriverVersion: mocks.version, startDriver: mocks.start, stopDriver: mocks.stop }));
+vi.mock('agent-device', () => ({ ensureDaemon: mocks.ensure, stopDaemon: mocks.stop }));
+vi.mock('@e2e-dev/mobile/lease', () => ({
+  agentDevicePlugin: () => ({ assertVersion: mocks.plugin, prepareHome: mocks.home }),
+  localHost: (env: NodeJS.ProcessEnv) => ({ env, cwd: '/project' }),
+  startHeartbeat: mocks.heartbeat,
+}));
+vi.mock('../../src/daemon.ts', () => ({ assertAndroidTools: mocks.androidTools, assertDriverVersion: mocks.version, attach: mocks.start }));
+type Host = { env: NodeJS.ProcessEnv };
+/** The state directory, host, and request one daemon was started and allocated from. */
+const started = () => mocks.start.mock.calls.map(([daemon, host, attached]) => ({ stateDir: (daemon as { stateDir: string }).stateDir, env: (host as Host).env, request: attached as { platform: string } }));
+const scope = { tenant: 'e2e', runId: 'run-a', leaseId: 'driver-lease', leaseBackend: 'ios-instance', leaseProvider: 'limrun' };
 
 const instance = (id = 'ios-test') => ({ metadata: { id }, status: { state: 'ready', apiUrl: 'https://device.example', token: 'instance-secret', adbWebSocketUrl: 'wss://adb.example' } });
 const request = (overrides: Partial<DeviceRequest> = {}): DeviceRequest => ({
@@ -34,7 +43,7 @@ beforeEach(() => {
   mocks.ios.get.mockResolvedValue(instance());
   mocks.android.create.mockResolvedValue(instance('android-test'));
   mocks.android.get.mockResolvedValue(instance('android-test'));
-  mocks.start.mockResolvedValue({ client: { stateDir: '/state', leaseId: 'driver-lease' }, deviceId: 'limrun:ios:driver-lease' });
+  mocks.start.mockResolvedValue({ binding: { client: { stateDir: '/state', leaseId: 'driver-lease' }, deviceId: 'limrun:ios:driver-lease' }, scope });
 
 });
 
@@ -69,15 +78,19 @@ it('isolates concurrent slots and targets, uses run credentials, and never mutat
     expect(mocks.options).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'run-key', maxRetries: 0 }));
     expect(mocks.ios.create).toHaveBeenCalledWith(expect.objectContaining({ spec: { region: 'eu', hardTimeout: '30m', model: 'ipad' } }));
     expect(mocks.android.create).toHaveBeenCalledWith(expect.objectContaining({ spec: { region: 'eu', hardTimeout: '30m', clues: [{ kind: 'OSVersion', osVersion: '16' }] } }));
-    const calls = mocks.start.mock.calls.toSorted((a,b) => b[0].platform.localeCompare(a[0].platform));
-    expect(calls[0]![0].stateDir).not.toBe(calls[1]![0].stateDir);
-    expect(calls[0]![1]).toMatchObject({ LIMRUN_API_KEY: 'run-key', LIM_IOS_INSTANCE_URL: 'https://device.example', LIM_IOS_INSTANCE_TOKEN: 'instance-secret' });
-    expect(calls[1]![1].LIM_IOS_INSTANCE_URL).toBeUndefined();
-    expect(calls[0]![1].AGENT_DEVICE_STATE_DIR).toBeUndefined();
+    const calls = started().toSorted((a, b) => b.request.platform.localeCompare(a.request.platform));
+    expect(calls[0]!.stateDir).not.toBe(calls[1]!.stateDir);
+    expect(calls[0]!.env).toMatchObject({ LIMRUN_API_KEY: 'run-key', LIM_IOS_INSTANCE_URL: 'https://device.example', LIM_IOS_INSTANCE_TOKEN: 'instance-secret' });
+    expect(calls[1]!.env.LIM_IOS_INSTANCE_URL).toBeUndefined();
+    expect(calls[0]!.env.AGENT_DEVICE_STATE_DIR).toBeUndefined();
     // Each daemon loads the Limrun plugin from a home of its own, never the user's.
-    expect(calls[0]![1].AGENT_DEVICE_HOME).not.toBe(calls[1]![1].AGENT_DEVICE_HOME);
-    expect(mocks.home.mock.calls.map(([home]) => home).toSorted()).toEqual([calls[0]![1].AGENT_DEVICE_HOME, calls[1]![1].AGENT_DEVICE_HOME].toSorted());
-    expect(calls[0]![1].AGENT_DEVICE_DAEMON_POLICY).toBe('/policy.json');
+    expect(calls[0]!.env.AGENT_DEVICE_HOME).not.toBe(calls[1]!.env.AGENT_DEVICE_HOME);
+    expect(mocks.home.mock.calls.map(([home]) => home).toSorted()).toEqual([calls[0]!.env.AGENT_DEVICE_HOME, calls[1]!.env.AGENT_DEVICE_HOME].toSorted());
+    expect(calls[0]!.env.AGENT_DEVICE_DAEMON_POLICY).toBe('/policy.json');
+    // The daemon starts with the same host its lease is allocated and renewed through.
+    expect(mocks.ensure.mock.calls.map(([options]) => options).toSorted((a, b) => a.stateDir.localeCompare(b.stateDir)))
+      .toEqual(calls.map(({ stateDir, env }) => ({ stateDir, host: { env, cwd: '/project' } })).toSorted((a, b) => a.stateDir.localeCompare(b.stateDir)));
+    expect(mocks.heartbeat).toHaveBeenCalledWith(calls[0]!.stateDir, scope, { env: calls[0]!.env, cwd: '/project' }, expect.any(Function));
     expect(process.env).toEqual(before);
   } finally {
     await provider.release(ios, cleanup());
@@ -86,24 +99,35 @@ it('isolates concurrent slots and targets, uses run credentials, and never mutat
   expect(mocks.ios.delete).toHaveBeenCalledWith('ios-test', expect.anything());
   expect(mocks.stopHeartbeat).toHaveBeenCalledTimes(2);
   expect(mocks.android.delete).toHaveBeenCalledWith('android-test', expect.anything());
+  expect(mocks.stop).toHaveBeenCalledTimes(2);
+  expect(mocks.stop).toHaveBeenCalledWith(expect.objectContaining({ started: true }), { clean: true, host: expect.objectContaining({ cwd: '/project' }), signal: expect.any(AbortSignal) });
 });
 
-it('hands installation to the driver and reports only the installed identity', async () => {
-  mocks.start.mockResolvedValueOnce({ client: { stateDir: '/state' }, deviceId: 'device', installedApp: 'dev.example' });
+it("installs through the lease's daemon and reports only the installed identity", async () => {
+  mocks.start.mockResolvedValueOnce({ binding: { client: { stateDir: '/state' }, deviceId: 'device', installedApp: 'dev.example' }, scope });
   const provider = limrun();
   const lease = await provider.acquire(request({ appPath: '/project/build/App.app', app: 'dev.example' }));
   expect(lease.installedApp).toBe('dev.example');
-  expect(mocks.start.mock.calls[0]![0]).toMatchObject({ appPath: '/project/build/App.app', app: 'dev.example' });
+  expect(started()[0]!.request).toMatchObject({ appPath: '/project/build/App.app', app: 'dev.example' });
   await provider.release(lease, cleanup());
 });
 
-it('cleans a device when driver setup or install fails, using a fresh cleanup signal', async () => {
+it('cleans a device when allocation or install fails, using a fresh cleanup signal', async () => {
   const controller = new AbortController();
   mocks.start.mockImplementationOnce(async () => { controller.abort(); throw new Error('install failed'); });
   await expect(limrun().acquire(request({ signal: controller.signal }))).rejects.toThrow(/install failed/);
   expect(mocks.stop).toHaveBeenCalled();
+  expect(mocks.stop.mock.calls[0]![1].signal.aborted).toBe(false);
   expect(mocks.ios.delete).toHaveBeenCalledWith('ios-test', { signal: expect.any(AbortSignal) });
   expect(mocks.ios.delete.mock.calls[0]![1].signal.aborted).toBe(false);
+});
+
+it('deletes the device without stopping anything when the daemon did not start', async () => {
+  mocks.ensure.mockRejectedValueOnce(new Error('daemon did not start'));
+  await expect(limrun().acquire(request())).rejects.toThrow('daemon did not start');
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(mocks.stop).not.toHaveBeenCalled();
+  expect(mocks.ios.delete).toHaveBeenCalledWith('ios-test', { signal: expect.any(AbortSignal) });
 });
 
 it('tolerates a read-model 404 while waiting for readiness', async () => {

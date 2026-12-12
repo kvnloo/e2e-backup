@@ -10,9 +10,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceRequest } from '../../src/index.ts';
 import { agentDeviceLeases, installLeasedApp, type AgentDeviceLeaseRequest } from '../../src/lease/index.ts';
-import type { DriverRequest } from '../../src/lease/driver.ts';
 
 const mocks = vi.hoisted(() => ({
+  ensure: vi.fn(async ({ stateDir }: { stateDir: string }) => ({ stateDir, daemon: { pid: 1 }, started: true })),
   start: vi.fn(),
   stop: vi.fn(async () => {}),
   stopHeartbeat: vi.fn(async () => {}),
@@ -20,11 +20,12 @@ const mocks = vi.hoisted(() => ({
   install: vi.fn(async (): Promise<Record<string, string>> => ({ package: 'com.example.local' })),
   close: vi.fn(async () => {}),
 }));
-vi.mock('../../src/lease/daemon.ts', async (original) => ({ ...(await original<typeof import('../../src/lease/daemon.ts')>()), startDriver: mocks.start, stopDriver: mocks.stop }));
+vi.mock('../../src/lease/daemon.ts', async (original) => ({ ...(await original<typeof import('../../src/lease/daemon.ts')>()), allocateLease: mocks.start, stopLeaseDaemon: mocks.stop }));
 vi.mock('../../src/lease/heartbeat.ts', () => ({ LEASE_TTL_MS: 60_000, startHeartbeat: async () => mocks.stopHeartbeat }));
 vi.mock('agent-device', () => ({
-  createAgentDeviceClient: (config: unknown) => {
-    mocks.client(config);
+  ensureDaemon: mocks.ensure,
+  createAgentDeviceClient: (config: unknown, deps: unknown) => {
+    mocks.client(config, deps);
     return { apps: { install: mocks.install }, sessions: { close: mocks.close } };
   },
 }));
@@ -39,11 +40,11 @@ const APP_PATH = '/project/build/app.apk';
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.start.mockImplementation(async ({ allocate }: DriverRequest) => ({ leaseId: 'lease-1', tenantId: allocate.tenant, runId: allocate.runId, retainOnClose: true }));
+  mocks.start.mockImplementation(async (_daemon: unknown, _host: unknown, allocate: { tenant: string; runId: string }) => ({ leaseId: 'lease-1', tenantId: allocate.tenant, runId: allocate.runId, retainOnClose: true }));
 });
 
 afterEach(() => {
-  for (const [call] of mocks.start.mock.calls) rmSync(join((call as DriverRequest).stateDir, '..'), { recursive: true, force: true });
+  for (const [{ stateDir }] of mocks.ensure.mock.calls) rmSync(join(stateDir, '..'), { recursive: true, force: true });
 });
 
 function request(overrides: Partial<DeviceRequest> = {}): DeviceRequest {
@@ -69,7 +70,7 @@ const leases = () => agentDeviceLeases({ provider: 'cloud', label: 'Cloud' });
 describe('agentDeviceLeases() installAppPath', () => {
   it("installs app.appPath through the lease's own daemon and reports the installed app", async () => {
     const lease = await leases().acquire(request(), allocation);
-    const stateDir = (mocks.start.mock.calls[0]![0] as DriverRequest).stateDir;
+    const { stateDir } = mocks.ensure.mock.calls[0]![0];
     expect(mocks.client).toHaveBeenCalledWith({
       stateDir,
       tenant: 'cloud',
@@ -80,10 +81,7 @@ describe('agentDeviceLeases() installAppPath', () => {
       platform: 'android',
       target: 'mobile',
       session: 'e2e-install-lease-1',
-      daemonBaseUrl: '',
-      daemonAuthToken: '',
-      daemonTransport: 'auto',
-    });
+    }, { host: { env: expect.not.objectContaining({ AGENT_DEVICE_DAEMON_BASE_URL: expect.anything() }), cwd: process.cwd() } });
     expect(mocks.install).toHaveBeenCalledWith(expect.objectContaining({ appPath: APP_PATH, platform: 'android', app: 'com.example.app' }));
     expect(mocks.close).toHaveBeenCalledOnce();
     expect(lease.installedApp).toBe('com.example.local');
@@ -120,7 +118,7 @@ describe('installLeasedApp()', () => {
 
   it("installs app.appPath through the daemon the lease names, on the lease's device", async () => {
     await expect(installLeasedApp(request(), lease)).resolves.toEqual({ ...lease, installedApp: 'com.example.local' });
-    expect(mocks.client).toHaveBeenCalledWith({ session: 'e2e-install-s1', daemonBaseUrl: 'https://s1.example', daemonAuthToken: 'daemon-token' });
+    expect(mocks.client).toHaveBeenCalledWith({ session: 'e2e-install-s1', daemonBaseUrl: 'https://s1.example', daemonAuthToken: 'daemon-token' }, {});
     expect(mocks.install).toHaveBeenCalledWith(expect.objectContaining({ appPath: APP_PATH, platform: 'android', serial: 'emulator-5554', app: 'com.example.app' }));
     expect(mocks.close).toHaveBeenCalledOnce();
   });

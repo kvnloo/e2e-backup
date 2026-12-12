@@ -1,12 +1,16 @@
 import { createAgentDeviceClient, type LeaseScopedOptions } from 'agent-device';
+import type { AgentDeviceHost } from '../local-host.ts';
 import { leaseSession } from './session.ts';
 
 export const LEASE_TTL_MS = 60_000;
 
-/** Renew idle leases while other targets run; session retention alone does not prevent expiry. */
-export async function startHeartbeat(stateDir: string, scope: LeaseScopedOptions, log: (line: string) => void): Promise<() => Promise<void>> {
-  // An explicit empty URL selects the local stateDir instead of an ambient remote daemon.
-  const client = createAgentDeviceClient({ stateDir, session: leaseSession(stateDir), daemonBaseUrl: '', daemonAuthToken: '', daemonTransport: 'auto' });
+/**
+ * Renews the lease on the daemon in `stateDir` every 20 s until the returned
+ * function stops it; session retention alone does not prevent expiry. `host`
+ * must select no remote daemon (see `localHost`).
+ */
+export async function startHeartbeat(stateDir: string, scope: LeaseScopedOptions, host: AgentDeviceHost, log: (line: string) => void): Promise<() => Promise<void>> {
+  const client = createAgentDeviceClient({ stateDir, session: leaseSession(stateDir) }, { host });
   const controller = new AbortController();
   const beat = () => client.leases.heartbeat({ ...scope, ttlMs: LEASE_TTL_MS, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) });
   await beat();

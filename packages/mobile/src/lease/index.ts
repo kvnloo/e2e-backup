@@ -9,14 +9,18 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAgentDeviceClient, isAgentDeviceError, type LeaseScopedOptions } from 'agent-device';
+import { createAgentDeviceClient, ensureDaemon, isAgentDeviceError, type LeaseScopedOptions } from 'agent-device';
 import { deviceSelection, type DeviceClientConfig } from '../bindings.ts';
 import type { DeviceLease, DeviceReleaseContext, DeviceRequest } from '../provider.ts';
+import { localHost, type AgentDeviceHost } from '../local-host.ts';
 import { installedIdentity } from '../support.ts';
-import { ProviderReleaseWarningError, releaseLease, startDriver, stopDriver } from './daemon.ts';
+import { allocateLease, ProviderReleaseWarningError, releaseLease, stopLeaseDaemon, type LeaseDaemon } from './daemon.ts';
 import { LEASE_TTL_MS, startHeartbeat } from './heartbeat.ts';
 
+export { localHost, type AgentDeviceHost } from '../local-host.ts';
+export { startHeartbeat } from './heartbeat.ts';
 export { agentDevicePlugin, type AgentDevicePlugin } from './plugin.ts';
+export { leaseSession } from './session.ts';
 
 type ProviderSelector = Extract<keyof DeviceClientConfig, `provider${string}`>;
 
@@ -63,9 +67,9 @@ export interface AgentDeviceLeases {
 
 const DEFAULT_RELEASE_BUDGET_MS = 30_000;
 const RELEASE_RPC_TIMEOUT_MS = 12_000;
-/** Skip the RPC when less than this remains, because a cancelled RPC can delete the daemon's lease record just before `daemon stop` inspects it. */
+/** Skip the RPC when less than this remains, because a cancelled RPC can delete the daemon's lease record just before the daemon stop inspects it. */
 const MIN_RELEASE_RPC_MS = 5_000;
-/** Reserve time `daemon stop` may need after a hung provider DELETE: graceful drain, then SIGTERM and SIGKILL. */
+/** Reserve time the daemon stop may need after a hung provider DELETE: graceful drain, then SIGTERM and SIGKILL. */
 const STOP_RESERVE_MS = 15_000;
 
 function releaseRpcBudgetMs(timeoutMs: number | undefined): number {
@@ -87,7 +91,10 @@ type LeaseLifecycle =
 interface Held {
   readonly dir: string;
   readonly stateDir: string;
-  readonly env: NodeJS.ProcessEnv;
+  /** The service's credentials and the lease's own agent-device home, without remote-daemon settings. */
+  readonly host: AgentDeviceHost;
+  /** Set once the lease's daemon started; without it nothing was granted and nothing runs to stop. */
+  daemon?: LeaseDaemon;
   lifecycle: LeaseLifecycle;
   stopHeartbeat?: () => Promise<void>;
   releasing?: Promise<void> | undefined;
@@ -122,33 +129,32 @@ export function agentDeviceLeases({ provider, label }: AgentDeviceLeaseOptions):
       request.signal.throwIfAborted();
       const dir = await mkdtemp(join(tmpdir(), `e2e-${provider}-`));
       const home = join(dir, 'home');
-      const resource: Held = { dir, stateDir: join(dir, 'state'), env: daemonEnv({ ...request.env, ...env }, home), lifecycle: { stage: 'acquiring' } };
+      const resource: Held = { dir, stateDir: join(dir, 'state'), host: localHost(daemonEnv({ ...request.env, ...env }, home)), lifecycle: { stage: 'acquiring' } };
       const leaseBackend: 'ios-instance' | 'android-instance' = request.platform === 'ios' ? 'ios-instance' : 'android-instance';
       const allocated = { platform: request.platform, target: 'mobile' as const, ...selectors };
       let id: string | undefined;
       try {
         await prepareHome?.(home);
-        const grant = await startDriver({
-          stateDir: resource.stateDir,
-          allocate: {
-            tenant: provider,
-            runId: request.runId,
-            leaseBackend,
-            leaseProvider: provider,
-            ttlMs: LEASE_TTL_MS,
-            // Retain the provider lease when closeApp or cleanup closes the engine session.
-            // The provider releases the lease at run end.
-            retainOnClose: true,
-            ...allocated,
-          },
-        }, resource.env, label);
+        // `host` applies only to a daemon this call starts, so the fresh state directory gets one with the lease's credentials and home.
+        resource.daemon = await ensureDaemon({ stateDir: resource.stateDir, host: resource.host });
+        const grant = await allocateLease(resource.daemon, resource.host, {
+          tenant: provider,
+          runId: request.runId,
+          leaseBackend,
+          leaseProvider: provider,
+          ttlMs: LEASE_TTL_MS,
+          // Retain the provider lease when closeApp or cleanup closes the engine session.
+          // The provider releases the lease at run end.
+          retainOnClose: true,
+          ...allocated,
+        });
         id = grant.leaseId;
         const scope = { tenant: grant.tenantId, runId: grant.runId, leaseId: grant.leaseId, leaseBackend, leaseProvider: provider };
         resource.lifecycle = { stage: 'held', scope };
         held.set(id, resource);
         if (request.signal.aborted) throw new Error('cancelled');
         if (!grant.retainOnClose) throw new Error(`agent-device did not acknowledge retainOnClose. Closing the engine session could end the ${label} lease before run-end release`);
-        resource.stopHeartbeat = await startHeartbeat(resource.stateDir, scope, request.log);
+        resource.stopHeartbeat = await startHeartbeat(resource.stateDir, scope, resource.host, request.log);
         request.log(`lease ${id}: ${summary}`);
         // The worker's client is created with these fields: the scope picks the lease, and the selectors match the session it holds.
         const { device: _device, ...clientSelectors } = allocated;
@@ -186,11 +192,9 @@ export async function installLeasedApp(request: DeviceRequest, lease: DeviceLeas
   const installer = createAgentDeviceClient({
     ...lease.client,
     session: `e2e-install-${lease.id}`,
-    // Without a daemon address, an explicit empty URL selects the lease's stateDir instead of an ambient remote daemon.
-    ...(daemon === undefined
-      ? { daemonBaseUrl: '', daemonAuthToken: '', daemonTransport: 'auto' as const }
-      : { daemonBaseUrl: daemon.baseUrl, ...(daemon.authToken === undefined ? {} : { daemonAuthToken: daemon.authToken }) }),
-  });
+    ...(daemon === undefined ? {} : { daemonBaseUrl: daemon.baseUrl, ...(daemon.authToken === undefined ? {} : { daemonAuthToken: daemon.authToken }) }),
+  // Without a daemon address, a local host selects the lease's stateDir instead of an ambient remote daemon.
+  }, daemon === undefined ? { host: localHost() } : {});
   try {
     const installed = await installer.apps.install({
       ...deviceSelection(request.platform, lease),
@@ -223,11 +227,12 @@ async function endLeaseDaemon(
   signal: AbortSignal,
   timeoutMs: number | undefined,
 ): Promise<void> {
+  const { daemon, lifecycle } = resource;
+  if (daemon === undefined) return;
   let releaseError: unknown;
-  const { lifecycle } = resource;
   const rpcBudgetMs = releaseRpcBudgetMs(timeoutMs);
   if (lifecycle.stage === 'held' && rpcBudgetMs > 0) {
-    // Reserve STOP_RESERVE_MS for `stopDriver` so a hung provider DELETE never exhausts `signal` before `daemon stop` spawns and exits.
+    // Reserve STOP_RESERVE_MS for the daemon stop so a hung provider DELETE never exhausts `signal` before the daemon exits.
     const rpcTimeout = new AbortController();
     const timer = setTimeout(
       () => rpcTimeout.abort(new DOMException('Timed out waiting for lease RPC release', 'TimeoutError')),
@@ -236,7 +241,7 @@ async function endLeaseDaemon(
     timer.unref?.();
     const rpcSignal = AbortSignal.any([signal, rpcTimeout.signal]);
     try {
-      if (await releaseLease(resource.stateDir, lifecycle.scope, rpcSignal)) {
+      if (await releaseLease(resource.stateDir, resource.host, lifecycle.scope, rpcSignal)) {
         lifecycle.stage = 'session-ended';
       }
     } catch (error) {
@@ -248,11 +253,11 @@ async function endLeaseDaemon(
     }
   }
   try {
-    await stopDriver(resource.stateDir, resource.env, id, label, signal, {
+    await stopLeaseDaemon(daemon, resource.host, id, label, signal, {
       sessionEnded: lifecycle.stage === 'session-ended',
     });
   } catch (stopError) {
-    // When the daemon died mid-run, `stopDriver` already reports the missing daemon for the lease.
+    // When the daemon died mid-run, `stopLeaseDaemon` already reports the missing daemon for the lease.
     const daemonNotRunning =
       isAgentDeviceError(releaseError) && releaseError.details?.reason === 'daemon-not-running';
     if (releaseError !== undefined && !daemonNotRunning) {
