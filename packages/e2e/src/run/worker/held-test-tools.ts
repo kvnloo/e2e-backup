@@ -362,7 +362,7 @@ export class HeldTestTools {
           }
 
           if (sessionRecordings(session, this.options.target.name).spanRunning) {
-            throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'The test already has a recording started by context.startRecording().');
+            throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'The test already has a recording started by screen.startRecording().');
           }
         },
         startVideo,

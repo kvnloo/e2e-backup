@@ -551,7 +551,7 @@ export interface SwipePathOptions {
 export type ScreenScope = Omit<Screen, ScreenLifecycleMember>;
 
 /** The members of a screen that drive the whole screen, which a locator and a frame scope leave out. */
-export type ScreenLifecycleMember = 'screenshot' | 'navigate' | 'back';
+export type ScreenLifecycleMember = 'screenshot' | 'startRecording' | 'stopRecording' | 'navigate' | 'back';
 
 export interface Screen {
   /** Opens a URL or path on this screen, or a deep link on mobile. Rejects with UNSUPPORTED_CAPABILITY on engines without navigation. */
@@ -623,6 +623,13 @@ export interface Screen {
    */
   screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
   screenshot(options: AppScreenshotOptions): Promise<string>;
+  /**
+   * Records the active tab or window until `stopRecording`. All screens in a
+   * context share one recorder. Set `{ video: 'off' }` on the test to use it.
+   */
+  startRecording(options?: RecordingOptions): Promise<void>;
+  /** Returns the videos in play order. On the web, switching tabs or replacing the page starts another video. */
+  stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
 }
 
 /** Keyboard input to one screen. */
@@ -847,9 +854,9 @@ export interface DeprecatedAppMembers {
   screenshot(label?: string, options?: AppScreenshotOptions): Promise<string>;
   /** @deprecated Use `screen.screenshot()`. */
   screenshot(options: AppScreenshotOptions): Promise<string>;
-  /** @deprecated Use `context.startRecording()`. */
+  /** @deprecated Use `screen.startRecording()`. */
   startRecording(options?: RecordingOptions): Promise<void>;
-  /** @deprecated Use `context.stopRecording()`. */
+  /** @deprecated Use `screen.stopRecording()`. */
   stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
 }
 
@@ -883,13 +890,13 @@ export interface AppScreenshotOptions {
   clip?: ScreenshotClip;
 }
 
-/** How `context.startRecording` names its file. */
+/** How `screen.startRecording` names its file. */
 export interface RecordingOptions {
   /** File name stem, `recordings/001-<name>.<ext>`; defaults to `recording`. */
   readonly name?: string;
 }
 
-/** One video `context.stopRecording` returns: a file, or a link to a recording a hosted service keeps. */
+/** One video `screen.stopRecording` returns: a file, or a link to a recording a hosted service keeps. */
 export type RecordedVideo = RecordedVideoFile | RecordedVideoLink;
 
 /** A video file under the attempt's `recordings/` directory. */

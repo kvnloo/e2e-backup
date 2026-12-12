@@ -212,7 +212,7 @@ declares `platforms: ['ios', 'android']` on those tests.
 | `driver.getPageSource()` | `screen.tree()`, or `screen.debug()` to print it |
 | `driver.getWindowSize()` | [`context.viewport()`](/reference/mobile#viewport), `{ width, height }` in CSS pixels |
 | `driver.takeScreenshot()`, `element.takeScreenshot()` | `screen.screenshot('label')`, `locator.screenshot('label')`, secure fields masked |
-| `startRecordingScreen()`, `stopRecordingScreen()` | `context.startRecording()`, `context.stopRecording()`, or `npx e2e run --video` |
+| `startRecordingScreen()`, `stopRecordingScreen()` | `screen.startRecording()`, `screen.stopRecording()`, or `npx e2e run --video` |
 | `mobile: setPermission`, `mobile: changePermissions` | `context.setPermission('camera', 'grant')`, one per call, before the app launches |
 | `driver.acceptAlert()`, `driver.dismissAlert()` | `context.alert('accept')`, `context.alert('dismiss')` |
 | `driver.setGeoLocation({ latitude, longitude })` | `context.setLocation({ latitude, longitude })` |

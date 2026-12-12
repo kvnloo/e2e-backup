@@ -38,7 +38,7 @@ export interface ContextParts {
   readonly app: () => App;
   /** The screen context whose engine names no screen, which every other screen's is made from. */
   readonly base: ScreenContext;
-  /** The app lifecycle over the screen an engine names: each screen's screenshots and navigation, and the context's storage and recording. */
+  /** The app lifecycle over the screen an engine names: each screen's captures and navigation, and the context's storage. */
   readonly lifecycle: (engine: LocatorEngine) => AppLifecycle;
   /** What the engine adds to the context (`EngineExtension.context`): a plain object, as `addMembers` copies own properties only. */
   readonly members?: (() => object) | undefined;
@@ -212,7 +212,7 @@ function describeMatcher(match: ScreenMatcher): string {
  * members are every other name on it.
  */
 export const CORE_CONTEXT_MEMBERS: ReadonlySet<string> = new Set<Exclude<keyof TestWindowContext, symbol> | 'newScreen'>([
-  'startRecording', 'stopRecording', 'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'create', 'close', 'screens', 'waitForScreen', 'newScreen',
+  'name', 'target', 'platform', 'metadata', 'app', 'agent', 'screen', 'storage', 'create', 'close', 'screens', 'waitForScreen', 'newScreen',
 ]);
 
 /** The members a context has only with an owner (`ContextOwnerParts`); an engine's member may take none of their names anywhere. */
@@ -228,10 +228,9 @@ function compose<T extends object>(...parts: readonly object[]): T {
   return built as T;
 }
 
-/** Storage targets the first screen. Recordings follow the active screen. */
-function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata' | 'app' | 'screen' | 'storage' | 'startRecording' | 'stopRecording'> {
+/** The context's shared members. Storage targets the first screen. */
+function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata' | 'app' | 'screen' | 'storage'> {
   const lifecycle = parts.lifecycle(pinnedEngine(parts.base.engine));
-  const recordings = parts.lifecycle(parts.base.engine);
   const storage: ContextStorage = {
     get: () => lifecycle.readStorage('context.storage.get'),
     set: (data) => lifecycle.writeStorage('context.storage.set', data),
@@ -246,8 +245,6 @@ function baseMembers(parts: ContextParts): Pick<Context, 'platform' | 'metadata'
       return parts.app();
     },
     screen: parts.screen.screen,
-    startRecording: (options) => recordings.startRecording('context.startRecording', options),
-    stopRecording: () => recordings.stopRecording('context.stopRecording'),
     storage,
   };
 }

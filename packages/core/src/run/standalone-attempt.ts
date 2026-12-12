@@ -35,9 +35,9 @@ export interface StandaloneSessionOptions {
   readonly mirror?: (progress: StepProgress, record: StepRecord) => void;
   /** Called when a screenshot artifact is registered in this session, while its file is on disk. */
   readonly onScreenshot?: (screenshot: SessionScreenshot) => void;
-  /** Called when a recording of `app.startRecording` is registered in this session, while its file is on disk. */
+  /** Called when a recording of `screen.startRecording` is registered in this session, while its file is on disk. */
   readonly onRecording?: (recording: SessionRecording) => void;
-  /** Called when a recording of `app.startRecording` that a hosted service keeps is linked in this session. */
+  /** Called when a recording of `screen.startRecording` that a hosted service keeps is linked in this session. */
   readonly onRecordingLink?: (recording: SessionRecordingLink) => void;
   /** Called when a download the app made is registered in this session, while its file is on disk. */
   readonly onDownload?: (download: SessionDownload) => void;

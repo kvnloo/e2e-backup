@@ -439,18 +439,18 @@ tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
 
 ### Record a transition
 
-[`context.startRecording()` and `context.stopRecording()`](/reference/context#startrecording)
+[`screen.startRecording()` and `screen.stopRecording()`](/reference/screen#screen-startrecording)
 record one span of the screen as an `.mp4`. A locator's `boundingBox()`
 gives an element's frame in points (physical pixels on Android).
 
 ```ts
-test('the sheet slides up', { video: 'off' }, async ({ app, context, screen }) => {
+test('the sheet slides up', { video: 'off' }, async ({ app, screen }) => {
   await app.open();
   await expect(screen.getByRole('button', 'Open sheet')).toBeVisible();
-  await context.startRecording({ name: 'sheet' });
+  await screen.startRecording({ name: 'sheet' });
   await screen.getByRole('button', 'Open sheet').tap();
   await expect(screen.getByText('Sheet title')).toBeVisible();
-  const [video] = await context.stopRecording();
+  const [video] = await screen.stopRecording();
 });
 ```
 

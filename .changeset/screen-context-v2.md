@@ -12,7 +12,7 @@
 | `app.open(path)` | `screen.navigate(path)` (web, bidi, mobile) |
 | `app.back()` | `screen.back()` (web, bidi, mobile) |
 | `app.screenshot()` | `screen.screenshot()` |
-| `app.startRecording()`, `app.stopRecording()` | `context.startRecording()`, `context.stopRecording()` |
+| `app.startRecording()`, `app.stopRecording()` | `screen.startRecording()`, `screen.stopRecording()` |
 | `app.restart()` | `app.open({ restart: true })` |
 | `app.clearState()` | `context.storage.clear()`, then `app.open()` |
 

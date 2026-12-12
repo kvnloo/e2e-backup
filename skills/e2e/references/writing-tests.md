@@ -379,7 +379,7 @@ values the config's services yield (topic `setup`); `session` only in `test.setu
 opens and closes the app (`open()`, `close()`); `screen` opens a URL or deep
 link (`navigate(url)`), goes `back()`, and takes screenshots. Navigation and
 back reject with `UNSUPPORTED_CAPABILITY` on Electron and desktop.
-`context.startRecording()` and `context.stopRecording()` record the active
+`screen.startRecording()` and `screen.stopRecording()` record the active
 screen across tab or window changes. Set `video: 'off'` for manual recording.
 Full reference: docs/fixtures.mdx, docs/reference/app.mdx,
 docs/reference/screen.mdx, docs/reference/request.mdx.

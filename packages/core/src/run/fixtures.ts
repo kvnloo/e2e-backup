@@ -50,7 +50,7 @@ export interface ArtifactLink {
   readonly actor?: string | undefined;
   /** The step that produced it, when not the recorder's currently running own step. */
   readonly stepId?: string | undefined;
-  /** A video `app.startRecording` recorded, which the sink tells its owner of (`onRecordingLink`). */
+  /** A video `screen.startRecording` recorded, which the sink tells its owner of (`onRecordingLink`). */
   readonly recording?: boolean;
 }
 
@@ -62,7 +62,7 @@ export interface ArtifactRegistration {
   readonly actor?: string;
   /** The step that produced it, when not the recorder's currently running own step. */
   readonly stepId?: string;
-  /** A video `app.startRecording` recorded, which the sink tells its owner of (`onRecording`). */
+  /** A video `screen.startRecording` recorded, which the sink tells its owner of (`onRecording`). */
   readonly recording?: boolean;
   /**
    * A file that could not be kept: listed without a path and never measured,

@@ -89,6 +89,11 @@ export type LifecycleEnvironment = Pick<AttemptEnvironment, 'config' | 'steps' |
 export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorEngine): AppLifecycle {
   const { config, steps, target } = environment;
   const recordings = sessionRecordings(environment.session, target.name);
+  /** The session recorder follows the active screen even when called on a background tab. */
+  const recordingOperation = () => {
+    const { screenId: _screen, ...operation } = engine.operation();
+    return operation;
+  };
   /** What bounds an open or a close: the default a program set, else the test's timeout. */
   const lifecycleMs = (): number => engine.lifecycleTimeout ?? config.timeout;
 
@@ -160,12 +165,12 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
     startRecording: (api, options) => {
       const name = options?.name;
       return steps.run('app', api, typeof name === 'string' ? name : '', async () => {
-        await recordings.startSpan(name, engine.operation());
+        await recordings.startSpan(name, recordingOperation());
       });
     },
     stopRecording: (api) =>
       steps.run('app', api, '', async () => {
-        const { ids, videos } = await recordings.stopSpan(engine.operation(), environment.artifacts);
+        const { ids, videos } = await recordings.stopSpan(recordingOperation(), environment.artifacts);
         for (const id of ids) environment.steps.attachArtifact(id);
         // Save the recording before surfacing a pending engine error.
         engine.session.throwPending();

@@ -110,13 +110,13 @@ function contextLine(session: RunCodeSession): string {
     // Members that cannot be built now fail where the code first calls one, with their own error.
   }
   const windows = ['screens', 'waitForScreen', 'newScreen'].filter((name) => context !== undefined && name in context).map((name) => `${name}()`);
-  const core = ['platform', 'metadata', 'app', 'screen', 'storage', 'startRecording()', 'stopRecording()', ...windows].join(', ');
+  const core = ['platform', 'metadata', 'app', 'screen', 'storage', ...windows].join(', ');
   return `context: a test body's context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`;
 }
 
 const RUN_CODE_API: readonly string[] = [
   'These are the objects an e2e test body gets; there is no page.',
-  "screen: getByRole(role, name?), getByLabel(text), getByText(text), getByPlaceholder(text), getByTestId(id), getByDisplayValue(value), each returning a locator; scrollUntilVisible(locator), scrollTo('bottom'), swipe({ direction: 'down' }), tapAt({ x, y }), tree(), keyboard.type(text), keyboard.press(key), screenshot(label?); on a browser or a device navigate(url) and back(), on a browser url() and waitForURL(url) too.",
+  "screen: getByRole(role, name?), getByLabel(text), getByText(text), getByPlaceholder(text), getByTestId(id), getByDisplayValue(value), each returning a locator; scrollUntilVisible(locator), scrollTo('bottom'), swipe({ direction: 'down' }), tapAt({ x, y }), tree(), keyboard.type(text), keyboard.press(key), screenshot(label?), startRecording(options?), stopRecording(); on a browser or a device navigate(url) and back(), on a browser url() and waitForURL(url) too.",
   "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(screen): the matchers its engine attaches, such as toHaveURL and toHaveTitle on a browser. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
   'app: open(), open({ restart: true }), close(). context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().',

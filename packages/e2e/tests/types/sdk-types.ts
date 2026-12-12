@@ -2591,10 +2591,14 @@ test.extend<{}, {}, typeof nativeConfig>()('opens either native app', async ({ a
 test('navigates with the shared screen', async ({ screen: shared, context }) => {
   await shared.navigate('/orders');
   await shared.back();
-  await context.startRecording();
-  await context.stopRecording();
-  // @ts-expect-error a recording belongs to the whole context
-  void shared.startRecording();
+  await shared.startRecording({ name: 'orders' });
+  await context.screen.stopRecording();
+  // @ts-expect-error start recordings on a screen
+  void context.startRecording();
+  // @ts-expect-error stop recordings on a screen
+  void context.stopRecording();
+  // @ts-expect-error locators cannot record video
+  void shared.getByText('Order').startRecording();
 });
 const webConfig = { targets: [{ engine: webEngine(), app: { url: 'http://localhost:3000' } }] } satisfies E2EConfig;
 test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, context, screen: tab }) => {
@@ -2604,6 +2608,8 @@ test.extend<{}, {}, typeof webConfig>()('reads the web screens', async ({ app, c
   void ((await context.newScreen()).frameLocator('iframe') satisfies FrameScreen);
   void (tab.locator('#save') satisfies Locator);
   void (tab.frameLocator('iframe') satisfies FrameScreen);
+  // @ts-expect-error frame scopes cannot record video
+  void tab.frameLocator('iframe').stopRecording();
   void (context.screen satisfies WebScreen);
   void (context satisfies WebFixtures['context']);
   const guest = await context.create({ name: 'guest', session: 'signed-in' });
