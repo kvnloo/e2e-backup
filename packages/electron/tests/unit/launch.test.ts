@@ -7,6 +7,23 @@ import { Windows } from '../../src/windows.ts';
 import { AppProcess, launchEnv } from '../../src/app-process.ts';
 import { processArguments } from '../../src/launcher.ts';
 
+it('does not wait for exit when a blocked main process never confirmed a quit', async () => {
+  vi.useFakeTimers();
+  try {
+    const app = new AppProcess(resolveOptions({}), new Windows(), new DialogRouter());
+    const blocked = new Promise<never>(() => undefined);
+    const evaluate = vi.fn(() => blocked);
+    Object.assign(app, { app: { main: { evaluate }, process: { exited: blocked } } });
+    const budget = new Budget({ timeoutMs: 3_000, signal: new AbortController().signal, origin: 'test' }, 'app.open');
+    const wait = expect(budget.run(() => app.waitForPendingExit(budget))).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await wait;
+    expect(evaluate).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('keeps waiting for a confirmed quit past two seconds, until exit, veto or caller timeout', async () => {
   vi.useFakeTimers();
   try {

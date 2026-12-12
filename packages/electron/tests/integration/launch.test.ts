@@ -315,7 +315,7 @@ describe('quit', () => {
     const budget = new Budget({ signal: new AbortController().signal, timeoutMs: 2_000, origin: 'test' }, 'app.open');
     await budget.run(() => app.waitForPendingExit(budget));
     expect(app.running).toBe(true);
-    expect(await app.evaluate(() => (globalThis as { e2eQuitting?: boolean }).e2eQuitting, undefined)).toBe(false);
+    expect(await app.evaluate(() => Reflect.get(globalThis, Symbol.for('e2e.quitting')), undefined)).toBe(false);
   });
 
   it('notices an app that quits on its own, and says how', async () => {
