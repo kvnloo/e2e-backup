@@ -19,11 +19,11 @@ import path from 'node:path';
 import type { Download, Page, Request, Response, Route } from 'playwright-core';
 import type { ActionOptions, JsonValue, Locator, TextMatch } from '@e2e-dev/core';
 import {
+  timeoutOption,
   expectable,
   raceAbort,
   rejectUnknownOptions,
   TestError,
-  toTextPattern,
   withTimeout,
   type EngineCall,
   type Expectable,
@@ -32,7 +32,6 @@ import {
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
-import { classifyInputError } from './actions.ts';
 import {
   clockInstallLabel,
   clockTicks,
@@ -49,8 +48,8 @@ import type { AttemptTab } from './attempt-session.ts';
 import type { DialogHandler } from './dialogs.ts';
 import { onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
 import { message as causeMessage, sanitizeFilename, translatePwError, traverseHistory } from './support.ts';
-import { callTimedOut, timeoutOption, waitDeadline } from './operation-budget.ts';
-import { gotoStep, historyStep, pageMembers, type GotoOptions } from './page-members.ts';
+import { callTimedOut, waitDeadline } from './operation-budget.ts';
+import { gotoStep, historyStep, pageMembers, tabKeyboard, tabMouse, type GotoOptions } from './page-members.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type WebMedia } from './media.ts';
 import { lowercaseNames } from './protected-app.ts';
@@ -64,7 +63,7 @@ import {
   type NormalizedRoutePattern,
 } from './route-pattern.ts';
 import { urlPattern } from './url-glob.ts';
-import { pageExpectation, poll } from './expectation.ts';
+import { pageExpectation, readUrl, waitForUrlStep } from './expectation.ts';
 import type { BrowserName } from './browser-connection.ts';
 import type { PlaywrightSurface } from './surface.ts';
 import { createWebMcp, type WebMcp } from './webmcp.ts';
@@ -715,22 +714,6 @@ export interface WebBrowserParts {
   readonly browser: Browser;
 }
 
-/** A wait for the URL of the tab a call names to match, recorded as `name`: `screen.waitForURL`, and the deprecated `browser.waitForURL`. */
-export function waitForUrlStep(surface: PlaywrightSurface, step: EngineStepFactory, name: string, resolveUrl: (url: string) => string): Browser['waitForURL'] {
-  return step<[url: string | RegExp, options?: Options], void>(
-    { name, label: (pattern) => patternLabel(pattern), verifies: true, timeout: (_url, options) => timeoutOption(options) ?? 'test' },
-    async (call, url, options) => {
-      rejectUnknownOptions(name, options, ['timeout']);
-      // A string is a URL glob (`url-glob.ts`), printed resolved against the base URL when the wait fails.
-      const { matches, label } = urlPattern(toTextPattern(url), () => resolveUrl(''));
-      await poll(call, { name, negated: false }, `URL ${label}`, async (read) => {
-        const current = await surface.guard(read, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url()));
-        return { matches: matches(current), observed: `URL ${current}` };
-      });
-    },
-  );
-}
-
 /** Builds what a web handle adds over a context: the members `context` and the deprecated `browser` share. */
 export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactory, resolveUrl: (url: string) => string): WebBrowserParts {
   const { handlers } = surface;
@@ -786,7 +769,6 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
    */
   const baseHref = (): string => resolveUrl('');
 
-  const currentUrl = (call: EngineCall): Promise<string> => surface.guard(call, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url()));
   const currentTitle = (call: EngineCall): Promise<string> => surface.guard(call, 'title', () => surface.requirePage().title());
 
   /** A navigation step of the shown tab: the lifecycle budget unless its options name one. */
@@ -861,12 +843,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     };
   };
 
-  const expectation = pageExpectation(step, { url: currentUrl, title: currentTitle, baseHref });
-
-  /** One input step on the page shown, classified as input. */
-  const input = <Args extends unknown[]>(name: string, label: ((...args: Args) => string) | undefined, send: (page: Page, ...args: Args) => Promise<void>) =>
-    step<Args, void>({ name: `context.${name}`, ...(label === undefined ? {} : { label }) }, (call, ...args) =>
-      surface.guard(call, name, () => send(surface.requirePage(), ...args), classifyInputError));
+  const expectation = pageExpectation(step, { url: (call) => readUrl(surface, call), title: currentTitle, baseHref });
 
   const route = (pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>, call: EngineCall): Promise<void> => {
     const wirePattern = toRoutePattern('context.route', pattern);
@@ -1160,18 +1137,8 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
         return collectDownloads(surface, call, trigger, count, 'context.waitForDownloads');
       },
     ),
-    keyboard: {
-      down: input('keyboard.down', (key: string) => key, (page, key) => page.keyboard.down(key)),
-      up: input('keyboard.up', (key: string) => key, (page, key) => page.keyboard.up(key)),
-      press: input('keyboard.press', (key: string) => key, (page, key) => page.keyboard.press(key)),
-      type: input('keyboard.type', (text: string) => `${text.length} chars`, (page, text) => page.keyboard.type(text)),
-    },
-    mouse: {
-      move: input('mouse.move', undefined, (page, x: number, y: number) => page.mouse.move(x, y)),
-      wheel: input('mouse.wheel', undefined, (page, deltaX: number, deltaY: number) => page.mouse.wheel(deltaX, deltaY)),
-      down: input('mouse.down', undefined, (page) => page.mouse.down()),
-      up: input('mouse.up', undefined, (page) => page.mouse.up()),
-    },
+    keyboard: tabKeyboard(surface, step, 'browser'),
+    mouse: tabMouse(surface, step, 'browser'),
     webmcp: createWebMcp(surface, step),
     // Steps, so an argument a check refuses rejects like a failed call.
     clock: {

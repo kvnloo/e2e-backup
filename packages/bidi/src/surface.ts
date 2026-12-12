@@ -14,6 +14,7 @@
 import {
   Deadline,
   FIRST_SCREEN,
+  OperationQueue,
   rejectUnknownOptions,
   resolveNavigationUrl,
   sleep,
@@ -81,8 +82,6 @@ export class BidiSurface implements EngineDisposable {
    */
   private creating = 0;
   private heldCreations: CreatedTab[] = [];
-  /** The tab being opened for a navigation that had none to go to, shared by the calls that wait for it. */
-  private pendingTab: Promise<Tab> | undefined;
   /** Tabs the engine opened for itself (a restore's storage seeding): never the handle's. */
   private readonly ownContexts = new Set<string>();
   private readonly dialogs: DialogRouter;
@@ -315,7 +314,11 @@ export class BidiSurface implements EngineDisposable {
   private async setUpTab(generation: number, background: boolean): Promise<Tab> {
     if (generation !== this.generation) throw superseded();
     const context = await this.createContext(background);
-    if (generation !== this.generation) throw superseded();
+    if (generation !== this.generation) {
+      // A timed-out create may answer after close, which keeps this user context alive.
+      await this.connection().send('browsingContext.close', { context, promptUnload: false }).catch(() => undefined);
+      throw superseded();
+    }
     const tab = new Tab(this.connection(), context, (atOrigin) => this.worker.foreground.notePointer(atOrigin));
     this.tabs.add(tab, background ? 'blank' : 'attempt');
     try {
@@ -383,54 +386,45 @@ export class BidiSurface implements EngineDisposable {
     await withBudget(call, 'back', (budget) => tab.exclusive(() => tab.navigating(() => traverseHistory(() => this.connection(), tab, -1, budget))));
   }
 
-  /** Activate the first tab or open the configured URL, keeping this user context on restart. */
-  async openApp(given: unknown, call: EngineCall): Promise<void> {
-    const options = given as AppOpenOptions | undefined;
-    rejectUnknownOptions('app.open', options, ['restart', 'timeout']);
-    if (!options?.restart && this.tabs.firstOpen) {
-      const first = this.tabs.named(FIRST_SCREEN);
-      if (first !== this.tabs.shown) await this.showTab(first, call);
-      return;
-    }
-    const url = resolveNavigationUrl(this.app.base?.href ?? '', this.app.base).url;
-    const deadline = new Deadline(call.timeoutMs);
-    if (options?.restart) await this.restart(call);
-    await this.navigate(url, 'complete', { ...call, screenId: FIRST_SCREEN, timeoutMs: deadline.remaining() }, 'app.open');
-  }
+  private readonly lifecycle = new OperationQueue();
 
-  /** `restart`: closes every tab of the handle and opens a blank one, keeping cookies and storage. */
-  async restart(call: EngineCall): Promise<void> {
-    await withBudget(call, 'app.restart', async (budget) => {
-      const { generation } = this;
-      const old = [...this.tabs.open];
-      // Each command goes through the budget: once the step ended, nothing more reaches the browser.
-      const tab = await budget.send(() => this.newTab(generation, false, budget));
-      // A teardown can land between the tab's last check and here: then the handle has moved on.
-      if (generation !== this.generation) throw superseded();
-      try {
-        // The step may have ended while the tab opened: then it shows nothing and keeps no tab the step did not finish.
-        budget.check();
-      } catch (cause) {
-        this.tabs.drop(tab);
-        await this.closeContext(tab).catch(() => undefined);
-        throw cause;
+  /** Activate the first tab or open the configured URL, keeping this user context on restart. */
+  openApp(given: unknown, call: EngineCall): Promise<void> {
+    return this.lifecycle.run(async () => {
+      const options = given as AppOpenOptions | undefined;
+      rejectUnknownOptions('app.open', options, ['restart']);
+      if (!options?.restart && this.tabs.firstOpen) {
+        const first = this.tabs.named(FIRST_SCREEN);
+        if (first !== this.tabs.shown) await this.showTab(first, call);
+        return;
       }
-      this.tabs.startOver(tab);
-      for (const each of old) await budget.send(() => this.closeContext(each));
+      const url = resolveNavigationUrl(this.app.base?.href ?? '', this.app.base).url;
+      const deadline = new Deadline(call.timeoutMs);
+      if (options?.restart) await this.closeTabs(call);
+      await this.navigateTab(url, 'complete', { ...call, screenId: FIRST_SCREEN, timeoutMs: deadline.remaining() }, 'app.open');
     });
   }
 
   /** `closeApp`: closes every tab of the handle and keeps its user context, cookies and storage with it; the next navigation opens a fresh first tab. */
-  async closeApp(call: EngineCall): Promise<void> {
+  closeApp(call: EngineCall): Promise<void> {
+    return this.lifecycle.run(() => this.closeTabs(call));
+  }
+
+  /** Close the tabs as part of a close or restart already in the queue. */
+  private async closeTabs(call: EngineCall): Promise<void> {
     this.failOnDialog();
     await withBudget(call, 'context.close', async (budget) => {
+      this.generation += 1;
       for (const each of this.tabs.open.slice()) await budget.send(() => this.closeContext(each));
     });
   }
 
   /** `reset`: a fresh user context, with nothing of the handle's cookies, storage, or tabs. */
-  async reset(call: EngineCall): Promise<void> {
-    await withBudget(call, 'app.clearState', () => this.replaceUserContext());
+  reset(call: EngineCall): Promise<void> {
+    return this.lifecycle.run(async () => {
+      this.failOnDialog();
+      await withBudget(call, 'app.clearState', () => this.replaceUserContext());
+    });
   }
 
   /** `resize`: the viewport of every open tab, and of each one that opens after it. */
@@ -448,7 +442,14 @@ export class BidiSurface implements EngineDisposable {
   }
 
   /** `goto()` and `navigate`: the call's tab navigates to `url` and the step named `label` ends once the page loaded (`complete`) or its DOM is parsed (`interactive`). */
-  async navigate(url: string, wait: 'complete' | 'interactive', call: EngineCall, label: string): Promise<void> {
+  navigate(url: string, wait: 'complete' | 'interactive', call: EngineCall, label: string): Promise<void> {
+    const run = () => this.navigateTab(url, wait, call, label);
+    return call.screenId === undefined || call.screenId === FIRST_SCREEN ? this.lifecycle.run(run) : run();
+  }
+
+  /** Navigate inside the lifecycle queue when this call can open the first tab. */
+  private async navigateTab(url: string, wait: 'complete' | 'interactive', call: EngineCall, label: string): Promise<void> {
+    this.failOnDialog();
     await withBudget(call, label, async (budget) => {
       const tab = await this.tabToNavigate(call, budget);
       await tab.exclusive(() =>
@@ -597,18 +598,12 @@ export class BidiSurface implements EngineDisposable {
   private async tabToNavigate(call: Pick<EngineCall, 'screenId'>, budget: Budget): Promise<Tab> {
     const none = call.screenId === undefined ? this.tabs.shown === undefined : call.screenId === FIRST_SCREEN && !this.tabs.firstOpen;
     if (!none) return this.tabFor(call);
-    if (this.pendingTab !== undefined) return await this.pendingTab;
-    const pending = budget.send(() => this.newTab(this.generation, false, budget)).then((tab) => {
-      if (call.screenId === FIRST_SCREEN) this.tabs.startOver(tab);
-      else this.tabs.show(tab);
-      return tab;
-    });
-    const settled = (): void => {
-      if (this.pendingTab === pending) this.pendingTab = undefined;
-    };
-    this.pendingTab = pending;
-    pending.then(settled, settled);
-    return await pending;
+    const { generation } = this;
+    const tab = await budget.send(() => this.newTab(generation, false, budget));
+    if (generation !== this.generation) throw superseded();
+    if (call.screenId === FIRST_SCREEN) this.tabs.startOver(tab);
+    else this.tabs.show(tab);
+    return tab;
   }
 
   /**

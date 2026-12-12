@@ -66,7 +66,7 @@ async function logShows(dir: string, text: string): Promise<void> {
 /** Starts `e2e run --step next` in `dir` and kills it once step `/two` has run, while it waits. */
 async function nextKilledAfterTwo(dir: string): Promise<void> {
   const killed = spawn(process.execPath, [CLI, 'run', '--step', 'next'], { cwd: dir, env: { ...process.env, CI: '', NO_COLOR: '1' }, stdio: 'ignore' });
-  await logShows(dir, '✓ app.open "/two"');
+  await logShows(dir, '✓ screen.navigate "/two"');
   killed.kill('SIGKILL');
 }
 
@@ -84,19 +84,19 @@ describe('e2e run --step without a terminal', () => {
     const started = e2e(dir, ['run', '--step', '--', 'tests/pages.e2e.ts']);
     expect(started.exitCode).toBe(0);
     const id = printedPauseId(started.stdout);
-    expect(started.stdout).toMatch(/✓ app\.open "\/one" \d+ms\nPaused \([a-hjkmnp-z2-9]{4}\) before step 2 of opens three pages \[fake\]:/);
-    expect(started.stdout).toContain('app.open "/two" (tests/pages.e2e.ts:5)');
+    expect(started.stdout).toMatch(/✓ screen\.navigate "\/one" \d+ms\nPaused \([a-hjkmnp-z2-9]{4}\) before step 2 of opens three pages \[fake\]:/);
+    expect(started.stdout).toContain('screen.navigate "/two" (tests/pages.e2e.ts:5)');
     expect(started.stdout).toContain('button "Submit"');
 
     const next = e2e(dir, ['run', '--step', 'next']);
     expect(next.exitCode).toBe(0);
-    expect(next.stdout).toContain('✓ app.open "/two"');
+    expect(next.stdout).toContain('✓ screen.navigate "/two"');
     expect(next.stdout).toContain(`Paused (${id}) before step 3 of opens three pages [fake]:`);
-    expect(next.stdout).toContain('app.open "/three"');
+    expect(next.stdout).toContain('screen.navigate "/three"');
 
     const last = e2e(dir, ['run', '--step', 'rest']);
     expect(last.exitCode).toBe(0);
-    expect(last.stdout).toContain('✓ app.open "/three"');
+    expect(last.stdout).toContain('✓ screen.navigate "/three"');
     expect(last.stdout).toContain('1 passed (1)');
     expect(last.stdout).toMatch(/The stepped run has ended\.\n$/);
 
@@ -195,7 +195,7 @@ test('holds before a slow teardown', async ({ app }) => {
     const exited = new Promise<number | null>((resolve) => run.once('exit', resolve));
 
     for (let tries = 0; tries < 600; tries += 1) {
-      if (fs.readFileSync(log, 'utf8').includes('✓ app.open "/one"')) {
+      if (fs.readFileSync(log, 'utf8').includes('✓ screen.navigate "/one"')) {
         break;
       }
 
@@ -243,10 +243,10 @@ test('waits between pages', async ({ app }) => {
     expect(missed.exitCode).toBe(0);
     expect(missed.stdout).toContain('e2e run --step next was not applied: the step below was held while no command waited');
     expect(missed.stdout).toContain(`Paused (${printedPauseId(missed.stdout)}) before step 3`);
-    expect(missed.stdout).not.toContain('✓ app.open "/three"');
+    expect(missed.stdout).not.toContain('✓ screen.navigate "/three"');
 
     const last = e2e(dir, ['run', '--step', 'next']);
-    expect(last.stdout).toContain('✓ app.open "/three"');
+    expect(last.stdout).toContain('✓ screen.navigate "/three"');
     expect(last.stdout).toContain('1 passed (1)');
   });
 

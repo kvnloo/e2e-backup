@@ -669,12 +669,53 @@ describe('app steering hooks', () => {
     expect(steps.all().map((step) => [step.api, step.status])).toEqual([['app.open', 'passed']]);
   });
 
+  it('refuses a secret in any argument before dispatching an engine keyboard method', async () => {
+    const press = vi.fn(async () => undefined);
+    const { fixtures } = await runtime(engineOf({ extend: () => ({ keyboard: (core) => ({ ...core, press }) }) }));
+    const secret = secrets.get('pin');
+    for (const args of [[secret], ['Enter', secret]]) {
+      await expect(Reflect.apply(fixtures.screen.keyboard.press, fixtures.screen.keyboard, args)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    }
+    expect(press).not.toHaveBeenCalled();
+  });
+
+  it('validates core open options and spends the timeout before passing engine options on', async () => {
+    const openApp = vi.fn(async (_given: unknown, _call: { timeoutMs: number }) => undefined);
+    const { fixtures } = await runtime(engineOf({ openApp }));
+    for (const invalid of [null, [], { restart: 'yes' }, { timeout: -1 }]) {
+      await expect(fixtures.app.open(invalid as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    }
+    expect(openApp).not.toHaveBeenCalled();
+    await fixtures.app.open({ timeout: 123, restart: true });
+    expect(openApp).toHaveBeenCalledWith({ restart: true }, expect.objectContaining({ timeoutMs: 123 }));
+  });
+
+  it('routes deprecated path opens through the screen hook without labeling raw credentials', async () => {
+    const navigate = vi.fn(async (_url: string) => undefined);
+    const { fixtures, steps } = await runtime(engineOf({ extend: () => ({ screen: () => ({ navigate }) }) }));
+    for (const link of ['myapp://user:secret@example/test', '/user:secret@example/test']) {
+      await fixtures.app.open(link);
+      expect(navigate).toHaveBeenCalledWith(link);
+      await expect(Reflect.apply(fixtures.app.open, fixtures.app, [link, {}])).rejects.toThrow(/^((?!secret).)*$/);
+    }
+    expect(JSON.stringify(steps.all())).not.toContain('secret');
+  });
+
+  it('keeps credentials out of default navigation labels without changing the URL sent to the engine', async () => {
+    const { engine, calls } = device();
+    const { fixtures, steps } = await runtime(engine);
+    const links = ['myapp://user:secret@example/test', '/user:secret@example/test', '/test?token=secret#secret'];
+    for (const link of links) await fixtures.app.open(link);
+    expect(calls).toEqual(links.map((link) => `navigate ${link}`));
+    expect(steps.all().map((step) => step.label)).toEqual(['', '', '/test']);
+  });
+
   it('app.open(path) on a device hands the path to the engine as written, which resolves it against its link base', async () => {
     const { engine, calls } = device();
     const { fixtures, steps } = await runtime(engine, {}, { bundleId: 'com.example.app' });
     await fixtures.app.open('/orders');
     expect(calls).toEqual(['navigate /orders']);
-    expect(steps.all().map((step) => [step.api, step.label, step.status])).toEqual([['app.open', '/orders', 'passed']]);
+    expect(steps.all().map((step) => [step.api, step.label, step.status])).toEqual([['screen.navigate', '/orders', 'passed']]);
   });
 
   it('exposes the same public error codes to a test and its step report', async () => {
@@ -705,7 +746,7 @@ describe('app steering hooks', () => {
     const { fixtures } = await runtime(engine);
     await expect(fixtures.app.open()).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
-      message: expect.stringContaining('does not implement openApp'),
+      message: expect.stringContaining('no engine capability for opening the app'),
     });
   });
 

@@ -7,11 +7,13 @@
 
 import type { ScreenScope } from '@e2e-dev/core/engine';
 import type { Locator, TextMatch } from '@e2e-dev/core';
-import { assertScreenLocator, describePattern, EngineError, matchesText, pollCondition, rejectUnknownOptions, TestError, toTextPattern, urlMatches, withTimeout, type EngineCall, type EngineStepFactory } from '@e2e-dev/core/engine';
-import type { BrowserExpectation } from './browser.ts';
-import { timeoutOption, waitDeadline } from './operation-budget.ts';
+import { timeoutOption, assertScreenLocator, describePattern, EngineError, matchesText, pollCondition, rejectUnknownOptions, TestError, toTextPattern, urlMatches, withTimeout, type EngineCall, type EngineStepFactory } from '@e2e-dev/core/engine';
+import type { PlaywrightSurface } from './surface.ts';
+import { patternLabel } from './route-pattern.ts';
+import type { Browser, BrowserExpectation } from './browser.ts';
+import { waitDeadline } from './operation-budget.ts';
 import { isTestErrorCode } from './support.ts';
-import { describeExpectedUrl } from './url-glob.ts';
+import { describeExpectedUrl, urlPattern } from './url-glob.ts';
 
 type Options = { timeout?: number } | undefined;
 
@@ -22,7 +24,7 @@ interface BrowserSample {
 }
 
 /** What names one poll: the heading of its failure, and whether it is negated. */
-export interface PollCall {
+interface PollCall {
   readonly name: string;
   readonly negated: boolean;
 }
@@ -33,7 +35,7 @@ export interface PollCall {
  * and `screen.waitForURL`. Every read is bounded by what is left of the
  * poll, so a page that stops answering ends it at its own timeout.
  */
-export async function poll(call: EngineCall, what: PollCall, label: string, read: (call: EngineCall) => Promise<BrowserSample>): Promise<void> {
+async function poll(call: EngineCall, what: PollCall, label: string, read: (call: EngineCall) => Promise<BrowserSample>): Promise<void> {
   const deadline = waitDeadline(call.timeoutMs);
   // pollCondition calls onTimeout only after a read completed, so a sample is always there.
   let last: BrowserSample | undefined;
@@ -133,4 +135,25 @@ export function pageExpectation(step: EngineStepFactory, readers: PageReaders): 
 async function readClass(target: Locator): Promise<string | null | undefined> {
   if ((await target.count()) === 0) return undefined;
   return target.getAttribute('class');
+}
+
+/** Read the named tab, or the active one for the browser fixture. */
+export function readUrl(surface: PlaywrightSurface, call: EngineCall): Promise<string> {
+  return surface.guard(call, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url()));
+}
+
+/** A wait for the URL of the tab a call names to match, recorded as `name`: `screen.waitForURL`, and the deprecated `browser.waitForURL`. */
+export function waitForUrlStep(surface: PlaywrightSurface, step: EngineStepFactory, name: string, resolveUrl: (url: string) => string): Browser['waitForURL'] {
+  return step<[url: string | RegExp, options?: Options], void>(
+    { name, label: (pattern) => patternLabel(pattern), verifies: true, timeout: (_url, options) => timeoutOption(options) ?? 'test' },
+    async (call, url, options) => {
+      rejectUnknownOptions(name, options, ['timeout']);
+      // A string is a URL glob (`url-glob.ts`), printed resolved against the base URL when the wait fails.
+      const { matches, label } = urlPattern(toTextPattern(url), () => resolveUrl(''));
+      await poll(call, { name, negated: false }, `URL ${label}`, async (read) => {
+        const current = await readUrl(surface, read);
+        return { matches: matches(current), observed: `URL ${current}` };
+      });
+    },
+  );
 }

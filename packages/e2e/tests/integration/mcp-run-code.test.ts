@@ -92,6 +92,11 @@ describe('e2e mcp run_code', { timeout: 120_000 }, () => {
     await app?.close();
   });
 
+  it('shares the session screen and app with context', async () => {
+    const result = await runCode('return screen === context.screen && app === context.app;');
+    expect(result.text).toContain('true');
+  });
+
   it("runs lines on the session's fixtures with the test API's semantics, shows reads, and reports what changed", async () => {
     const result = await runCode(`await app.open('/');
 await screen.getByRole('button', 'Increment').tap();

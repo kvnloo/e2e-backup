@@ -465,11 +465,11 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     await turn;
   };
 
-  const openApp = guard('opening the app', onHandle, (h) => h.openApp);
   const app: SessionApp = {
-    get open(): SessionApp['open'] {
-      return handle?.openApp === undefined ? undefined : (given, operation) => openApp(operation, given);
+    get hasOpen() {
+      return handle?.openApp !== undefined;
     },
+    open: guard('opening the app', onHandle, (h) => h.openApp),
     close: guard('closing the app', onHandle, (h) => h.closeApp),
     navigate: (url, operation) => navigateRaw(operation, { url }),
     back: guard('back navigation', onHandle, (h) => h.back),

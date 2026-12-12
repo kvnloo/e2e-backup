@@ -161,7 +161,7 @@ describe('hold.ask on the worker path', () => {
     expect(held.find((step) => step.label === '/body')).toMatchObject({
       target: 'fake',
       title: 'holds beforeEach and body steps, never teardown',
-      api: 'app.open',
+      api: 'screen.navigate',
       source: { file: 'tests/hooks.e2e.ts' },
     });
   });
@@ -723,7 +723,7 @@ describe('hold.ask ending a hold', () => {
     project.cleanup();
     const attempt = resultByTitle(outcome, 'forgets to await').attempts[0];
     expect(attempt?.error?.code).toBe('STEP_NOT_AWAITED');
-    expect(attempt?.steps).toMatchObject([{ api: 'app.open', label: '/never', status: 'failed', error: { code: 'STEP_NOT_AWAITED' } }]);
+    expect(attempt?.steps).toMatchObject([{ api: 'screen.navigate', label: '/never', status: 'failed', error: { code: 'STEP_NOT_AWAITED' } }]);
     expect(attempt?.secondaryErrors).toEqual([]);
     expect(signals.map((signal) => signal.aborted)).toEqual([true]);
   }, 60_000);
@@ -799,7 +799,7 @@ describe('hold.ask ending a hold', () => {
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
-    expect(written.stderr).toMatch(/^paused \(\w+\) at step 1 of waits \[.+\]: app\.open "\/held" \(tests\/held\.e2e\.ts:2\) · press enter to run this step, q to quit$/m);
+    expect(written.stderr).toMatch(/^paused \(\w+\) at step 1 of waits \[.+\]: screen\.navigate "\/held" \(tests\/held\.e2e\.ts:2\) · press enter to run this step, q to quit$/m);
     expect(JSON.parse(written.stdout)).toMatchObject({ schemaVersion: 'report-1', run: { status: 'passed' } });
   }, 60_000);
 
@@ -849,8 +849,8 @@ describe('hold.ask ending a hold', () => {
     project.cleanup();
     expect(outcome.exitCode).toBe(0);
     expect(seen).toEqual([
-      'paused step 1:app.open:tests/held.e2e.ts keys=',
-      'paused step 1:app.open:tests/held.e2e.ts keys=enter,q',
+      'paused step 1:screen.navigate:tests/held.e2e.ts keys=',
+      'paused step 1:screen.navigate:tests/held.e2e.ts keys=enter,q',
       'resumed true',
     ]);
   }, 60_000);

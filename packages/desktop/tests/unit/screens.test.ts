@@ -397,6 +397,12 @@ describe('DesktopSurface: screens', () => {
     expect(await surface.screens(operation())).toEqual([]);
   });
 
+  it('checks the running app before resolving a screen to activate', async () => {
+    const { surface } = await launched([MAIN]);
+    await surface.closeApp(signal, 2_000);
+    await expect(surface.activateScreen(FIRST_SCREEN, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
   it('launches the app once per handle, and again after the handle closed it', async () => {
     const { scenario } = scriptedApp([MAIN]);
     const fake = fakeDriver(scenario);

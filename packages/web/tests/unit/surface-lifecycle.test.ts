@@ -103,6 +103,7 @@ it.each(['dialog', 'route'] as const)('keeps a late %s failure on the handle tha
 
 it('collects saved video segments after ordinary context replacement fails', async () => {
   await surface.artifacts.startVideo!(operation());
+  await surface.navigate({ url: 'https://example.test/' }, operation());
   vi.mocked(browser.newContext).mockRejectedValueOnce(new Error('replacement failed'));
   await expect(surface.reset(operation())).rejects.toThrow(/replacement failed/);
   const videos = await surface.artifacts.stopVideo!(operation());

@@ -7,10 +7,9 @@
  */
 
 import {
-  ConfigurationError,
+  timeoutOption,
   customLocator,
   expectable,
-  isSecret,
   keyLabel,
   rejectUnknownOptions,
   resolveNavigationUrl,
@@ -31,8 +30,7 @@ import type { ActionOptions } from '@e2e-dev/core';
 import type { Page } from 'playwright-core';
 import { classifyInputError } from './actions.ts';
 import { compileEvaluation, decodeEvaluation, pageFunctionSource } from './evaluation.ts';
-import { pageExpectation } from './expectation.ts';
-import { timeoutOption } from './operation-budget.ts';
+import { pageExpectation, readUrl, waitForUrlStep } from './expectation.ts';
 import type { BrowserExpectation } from './browser.ts';
 import type { FrameScreen, WebExtension, WebKeyboard, WebMouse, WebScreenMembers, WebTypeOptions } from './fixtures.ts';
 import { frameNode, selectorNode } from './locators.ts';
@@ -89,7 +87,7 @@ export function pageMembers(surface: PlaywrightSurface, step: EngineStepFactory,
     return decodeEvaluation(report) as JsonValue;
   });
   return {
-    url: step({ name: `${owner}.url` }, (call) => surface.guard(call, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url()))),
+    url: step({ name: `${owner}.url` }, (call) => readUrl(surface, call)),
     evaluate: evaluate as PageMembers['evaluate'],
   };
 }
@@ -171,60 +169,62 @@ interface TabInput<Args extends unknown[]> {
   readonly send: (tab: TabTarget, signal: AbortSignal, ...args: Args) => Promise<void>;
 }
 
-/**
- * The keyboard and the mouse of one tab, on that tab whichever one is shown:
- * Playwright's own, so every key name it has works, and a character no US
- * key types is pressed as the locator's `press` presses it. Each input
- * leaves the trace the screen it led to.
- */
-function tabInput(surface: PlaywrightSurface, step: EngineStepFactory): { readonly keyboard: WebKeyboard; readonly mouse: WebMouse } {
-  const input = <Args extends unknown[]>(name: string, { label, timeout, check, send }: TabInput<Args>) =>
-    step<Args, void>({ name: `screen.${name}`, ...(label === undefined ? {} : { label }), ...(timeout === undefined ? {} : { timeout }) }, async (call, ...args) => {
+/** Each input is dispatched to the tab named by its step, or the shown tab for the browser. */
+function tabInput(surface: PlaywrightSurface, step: EngineStepFactory, owner: 'screen' | 'browser') {
+  return <Args extends unknown[]>(name: string, { label, timeout, check, send }: TabInput<Args>) =>
+    step<Args, void>({ name: `${owner}.${name}`, ...(label === undefined ? {} : { label }), ...(timeout === undefined ? {} : { timeout }) }, async (call, ...args) => {
       check?.(...args);
       await surface.acted(call, surface.guard(call, name, (operation) => surface.onTab(operation, (tab) => send(tab, operation.signal, ...args)), classifyInputError));
     });
+}
+
+/** Playwright keys and character presses on the step's tab. */
+export function tabKeyboard(surface: PlaywrightSurface, step: EngineStepFactory, owner: 'screen' | 'browser'): WebKeyboard {
+  const input = tabInput(surface, step, owner);
   const plainText = (value: unknown, method: string): void => {
-    if (isSecret(value)) throw new ConfigurationError('POLICY_DENIED', `screen.keyboard.${method} cannot take a secret: fill it into a field with locator.fill`);
-    if (typeof value !== 'string') throw new TestError('INVALID_ARGUMENT', `screen.keyboard.${method} takes a string`);
+    if (typeof value !== 'string') throw new TestError('INVALID_ARGUMENT', `${owner}.keyboard.${method} takes a string`);
   };
   const charsLabel = (value: unknown): string => `${typeof value === 'string' ? [...value].length : 0} chars`;
   return {
-    keyboard: {
-      press: input<[key: string, options?: ActionOptions]>('keyboard.press', {
-        label: keyLabel,
-        timeout: (_key, options) => timeoutOption(options),
-        check: (key, options) => {
-          plainText(key, 'press');
-          rejectUnknownOptions('screen.keyboard.press', options, ['timeout']);
-        },
-        send: (tab, signal, key) => {
-          const character = requireCharacterPress(key, surface.browserName);
-          if (character !== undefined) return pressCharacter(tab.page, character, tab.checkpoint(signal, 'keyboard.press'));
-          return sendKey('screen.keyboard.press', () => tab.page.keyboard.press(key));
-        },
-      }),
-      down: input<[key: string]>('keyboard.down', { label: keyLabel, check: (key) => plainText(key, 'down'), send: ({ page }, _signal, key) => sendKey('screen.keyboard.down', () => page.keyboard.down(key)) }),
-      up: input<[key: string]>('keyboard.up', { label: keyLabel, check: (key) => plainText(key, 'up'), send: ({ page }, _signal, key) => sendKey('screen.keyboard.up', () => page.keyboard.up(key)) }),
-      type: input<[text: string, options?: WebTypeOptions]>('keyboard.type', {
-        label: charsLabel,
-        // A delay per character can outlast the action timeout: paced typing gets the test's.
-        timeout: (_text, options) => timeoutOption(options) ?? (paced(options) ? 'test' : 'action'),
-        check: (text, options) => {
-          plainText(text, 'type');
-          rejectUnknownOptions('screen.keyboard.type', options, ['delay', 'timeout']);
-          const delay = options?.delay ?? 0;
-          if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) throw new TestError('INVALID_ARGUMENT', 'screen.keyboard.type({ delay }) takes a number of milliseconds');
-        },
-        send: ({ page }, signal, text, options) => typeText(page, text, options?.delay ?? 0, signal),
-      }),
-      insertText: input<[text: string]>('keyboard.insertText', { label: charsLabel, check: (text) => plainText(text, 'insertText'), send: ({ page }, _signal, text) => page.keyboard.insertText(text) }),
-    },
-    mouse: {
-      move: input<[x: number, y: number]>('mouse.move', { send: ({ page }, _signal, x, y) => page.mouse.move(x, y) }),
-      wheel: input<[deltaX: number, deltaY: number]>('mouse.wheel', { send: ({ page }, _signal, deltaX, deltaY) => page.mouse.wheel(deltaX, deltaY) }),
-      down: input<[]>('mouse.down', { send: ({ page }) => page.mouse.down() }),
-      up: input<[]>('mouse.up', { send: ({ page }) => page.mouse.up() }),
-    },
+    press: input<[key: string, options?: ActionOptions]>('keyboard.press', {
+      label: keyLabel,
+      timeout: (_key, options) => timeoutOption(options),
+      check: (key, options) => {
+        plainText(key, 'press');
+        rejectUnknownOptions(`${owner}.keyboard.press`, options, ['timeout']);
+      },
+      send: (tab, signal, key) => {
+        const character = requireCharacterPress(key, surface.browserName);
+        if (character !== undefined) return pressCharacter(tab.page, character, tab.checkpoint(signal, 'keyboard.press'));
+        return sendKey(`${owner}.keyboard.press`, () => tab.page.keyboard.press(key));
+      },
+    }),
+    down: input<[key: string]>('keyboard.down', { label: keyLabel, check: (key) => plainText(key, 'down'), send: ({ page }, _signal, key) => sendKey(`${owner}.keyboard.down`, () => page.keyboard.down(key)) }),
+    up: input<[key: string]>('keyboard.up', { label: keyLabel, check: (key) => plainText(key, 'up'), send: ({ page }, _signal, key) => sendKey(`${owner}.keyboard.up`, () => page.keyboard.up(key)) }),
+    type: input<[text: string, options?: WebTypeOptions]>('keyboard.type', {
+      label: charsLabel,
+      // A delay per character can outlast the action timeout: paced typing gets the test's.
+      timeout: (_text, options) => timeoutOption(options) ?? (paced(options) ? 'test' : 'action'),
+      check: (text, options) => {
+        plainText(text, 'type');
+        rejectUnknownOptions(`${owner}.keyboard.type`, options, ['delay', 'timeout']);
+        const delay = options?.delay ?? 0;
+        if (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0) throw new TestError('INVALID_ARGUMENT', `${owner}.keyboard.type({ delay }) takes a number of milliseconds`);
+      },
+      send: ({ page }, signal, text, options) => typeText(page, text, options?.delay ?? 0, signal),
+    }),
+    insertText: input<[text: string]>('keyboard.insertText', { label: charsLabel, check: (text) => plainText(text, 'insertText'), send: ({ page }, _signal, text) => page.keyboard.insertText(text) }),
+  };
+}
+
+/** Pointer input on the step's tab. */
+export function tabMouse(surface: PlaywrightSurface, step: EngineStepFactory, owner: 'screen' | 'browser'): WebMouse {
+  const input = tabInput(surface, step, owner);
+  return {
+    move: input<[x: number, y: number]>('mouse.move', { send: ({ page }, _signal, x, y) => page.mouse.move(x, y) }),
+    wheel: input<[deltaX: number, deltaY: number]>('mouse.wheel', { send: ({ page }, _signal, deltaX, deltaY) => page.mouse.wheel(deltaX, deltaY) }),
+    down: input<[]>('mouse.down', { send: ({ page }) => page.mouse.down() }),
+    up: input<[]>('mouse.up', { send: ({ page }) => page.mouse.up() }),
   };
 }
 
@@ -233,22 +233,22 @@ function tabInput(surface: PlaywrightSurface, step: EngineStepFactory): { readon
  * so every key name it has works), and `expect(screen)`'s `toHaveURL`,
  * `toHaveTitle`, and `toHaveClass` on its own tab.
  */
-export function screenHooks(surface: PlaywrightSurface, waitForURL: (step: EngineStepFactory) => WebScreenMembers['waitForURL'], resolveUrl: (url: string) => string): Pick<WebExtension, 'screen' | 'keyboard'> {
+export function screenHooks(surface: PlaywrightSurface, resolveUrl: (url: string) => string): Pick<WebExtension, 'screen' | 'keyboard'> {
   return {
     screen: (screen, _info, step) => {
       const expectation = pageExpectation(step, {
         screen,
-        url: (call) => surface.guard(call, 'url', (operation) => surface.onTab(operation, async ({ page }) => page.url())),
+        url: (call) => readUrl(surface, call),
         title: (call) => surface.guard(call, 'title', (operation) => surface.onTab(operation, ({ page }) => page.title())),
         baseHref: () => resolveUrl(''),
       });
       const members: Omit<WebScreenMembers, 'keyboard' | keyof Expectable<BrowserExpectation>> = {
         ...screenMembers(surface, screen, step),
-        waitForURL: waitForURL(step),
+        waitForURL: waitForUrlStep(surface, step, 'screen.waitForURL', resolveUrl),
       };
       return expectable<Record<string, unknown>, BrowserExpectation>({ ...members }, () => expectation(false));
     },
-    keyboard: (_core, _info, step) => tabInput(surface, step).keyboard,
+    keyboard: (_core, _info, step) => tabKeyboard(surface, step, 'screen'),
   };
 }
 
@@ -258,7 +258,7 @@ export function screenMembers(surface: PlaywrightSurface, screen: ScreenScope, s
     ...pageMembers(surface, step, 'screen'),
     reload: historyStep(surface, step, 'screen.reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),
     forward: historyStep(surface, step, 'screen.forward', (page, call) => traverseHistory(page, 'forward', surface.browserName, call)),
-    mouse: tabInput(surface, step).mouse,
+    mouse: tabMouse(surface, step, 'screen'),
     locator(selector: string, options?: { within?: Locator }) {
       const valid = requireSelector('screen.locator', selector);
       rejectUnknownOptions('screen.locator', options, ['within'], 'INVALID_LOCATOR');

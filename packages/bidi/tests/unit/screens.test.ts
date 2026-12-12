@@ -381,7 +381,7 @@ describe('BidiSurface screens', () => {
   it('makes the tab a restart opens the first one', async () => {
     const { surface, second } = await withTwoTabs();
     await surface.focusScreen(second.id, operation());
-    await surface.restart(named(second.id));
+    await surface.openApp({ restart: true }, named(second.id));
     const [only] = await surface.listScreens(operation());
     expect(only).toMatchObject({ id: 'tab-3', focused: true, first: true });
     expect((await surface.observe({}, named(FIRST_SCREEN))).location).toBe(`http://app/${surface.shownTab()!.context}`);

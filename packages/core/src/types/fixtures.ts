@@ -45,7 +45,9 @@ type WindowedOf<Engine, Windowed = SurfaceOf<Engine>['windowed']> = EngineWindow
  * engine with tabs or windows, with what the engine adds to each screen
  * (`EngineExtension.screen`).
  */
-export type EngineScreenOf<Engine> = (WindowedOf<Engine> extends true ? WindowScreen : Screen) & SurfaceOf<Engine>['screen'];
+export type EngineScreenOf<Engine> = Engine extends unknown
+  ? (WindowedOf<Engine> extends true ? WindowScreen : Screen) & SurfaceOf<Engine>['screen']
+  : never;
 
 /** An engine's `app`, from its handle's type: `App`, or the engine's own, such as the web's with `baseUrl`. */
 export type EngineAppOf<Engine> = SurfaceOf<Engine>['app'];
@@ -66,11 +68,11 @@ type EngineScreensOf<Engine, S = EngineScreenOf<Engine>> = WindowedOf<Engine> ex
  * (`EngineExtension.context`), `metadata`, `platform` as the target's
  * label, so a union of targets narrows on it, its `app`, and its screens.
  */
-export type EngineContextOf<Engine, Platform extends string = EnginePlatformOf<Engine>> = {
-  readonly platform: Platform;
+export type EngineContextOf<Engine, Platform extends string = never> = Engine extends unknown ? {
+  readonly platform: [Platform] extends [never] ? EnginePlatformOf<Engine> : Platform;
   readonly metadata: ExtensionMember<Engine, 'metadata', Readonly<Record<string, unknown>>>;
   readonly app: EngineAppOf<Engine>;
-} & EngineScreensOf<Engine> & ExtensionMember<Engine, 'context', {}>;
+} & EngineScreensOf<Engine> & ExtensionMember<Engine, 'context', {}> : never;
 
 /**
  * Keep TestContext's polymorphic `this` so a sibling has the same engine

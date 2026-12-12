@@ -64,10 +64,10 @@ export type LaunchEngine = EngineHandle<unknown, string, AnyEngineExtension>;
  * The context returned by `launch()`. Pass the engine type to keep its
  * platform, metadata, app, screens, and engine-specific methods on siblings.
  */
-export type Context<Engine extends LaunchEngine = LaunchEngine> = ContextBase & EngineContextOf<Engine> & {
+export type Context<Engine extends LaunchEngine = LaunchEngine> = Engine extends LaunchEngine ? ContextBase & EngineContextOf<Engine> & {
   /** Opens another context on the same worker, with storage of its own: a second user. Any number may be open at once. */
   create(options?: ContextOptions): Promise<Context<Engine>>;
-};
+} : never;
 
 /** Screen operations shared by launched and test contexts on windowed engines. */
 export interface WindowScreens<S extends WindowScreen> {

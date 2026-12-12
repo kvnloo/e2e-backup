@@ -413,7 +413,7 @@ test('pauses after a wait', { timeout: 30_000 }, async ({ app, screen }) => {
     expect(paused.stdout).toContain('tests/pause.e2e.ts:5');
 
     const next = e2e(dir, ['run', '--step', 'next']);
-    expect(next.stdout).toContain('✓ app.open "/two"');
+    expect(next.stdout).toContain('✓ screen.navigate "/two"');
   }, 60_000);
 
   it('pauses the test again once the other run in the directory has ended', async () => {
@@ -455,7 +455,7 @@ test('pauses later', { timeout: 30_000 }, async ({ app, screen }) => {
     const started = e2e(dir, ['run', '--step']);
     expect(started.exitCode).toBe(0);
     expect(started.stdout).toMatch(new RegExp(
-      String.raw`✓ app\.open "\/one" \d+ms\n` +
+      String.raw`✓ screen\.navigate "\/one" \d+ms\n` +
       String.raw`Paused \(${PAUSE_ID_PATTERN.source}\) in pauses past its timeout \[fake\]:\n {2}` +
       String.raw`screen\.pause\(\) \(tests\/pause\.e2e\.ts:5\)`,
     ));
@@ -486,7 +486,7 @@ test('steps past two pauses', async ({ app, screen }) => {
 
     const rest = e2e(dir, ['run', '--step', 'rest']);
     expect(rest.stdout).toMatch(new RegExp(
-      String.raw`✓ app\.open "\/two" \d+ms\n✓ app\.open "\/three" \d+ms\n` +
+      String.raw`✓ screen\.navigate "\/two" \d+ms\n✓ screen\.navigate "\/three" \d+ms\n` +
       String.raw`Paused \(${PAUSE_ID_PATTERN.source}\) in steps past two pauses \[fake\]:\n {2}` +
       String.raw`screen\.pause\(\) \(tests\/pause\.e2e\.ts:7\)`,
     ));
@@ -494,7 +494,7 @@ test('steps past two pauses', async ({ app, screen }) => {
 
     const later = e2e(dir, ['run', '--step', 'rest']);
     expect(later.stdout).toMatch(new RegExp(
-      String.raw`✓ app\.open "\/four" \d+ms\n` +
+      String.raw`✓ screen\.navigate "\/four" \d+ms\n` +
       String.raw`Paused \(${PAUSE_ID_PATTERN.source}\) in steps past two pauses \[fake\]:\n {2}` +
       String.raw`screen\.pause\(\) \(tests\/pause\.e2e\.ts:9\)`,
     ));

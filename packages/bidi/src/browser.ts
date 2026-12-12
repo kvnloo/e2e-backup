@@ -5,6 +5,7 @@
  */
 
 import {
+  timeoutOption,
   describePattern,
   EngineError,
   assertScreenLocator,
@@ -28,7 +29,6 @@ import type { BrowserCookie } from './cookie-store.ts';
 import type { DialogHandler } from './dialogs.ts';
 import type { BidiContextExpectation, BidiContextMembers, BidiScreenMembers, BidiMetadata, Cookie, CookieFilter } from './fixtures.ts';
 import { isSize } from './options.ts';
-import { timeoutOption } from './page-members.ts';
 import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
 import { urlPattern, describeExpectedUrl } from './url-glob.ts';

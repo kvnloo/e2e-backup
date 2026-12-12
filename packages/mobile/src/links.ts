@@ -1,6 +1,6 @@
 /**
  * The links a device opens: `app.linkBase` as a target declares it, the
- * link `navigate` (`app.open(path)`, the agent's `navigate` verb) opens, the
+ * link `navigate` (the agent's `navigate` verb) opens, the
  * scheme rule `screen.navigate` applies, the label a link enters the report
  * under, and the guard that keeps a link out of `app.open`.
  *
@@ -154,8 +154,7 @@ export function joinLink(linkBase: string, link: string): string {
 const WEB_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:']);
 
 /**
- * The link `navigate` opens for `input`, as `app.open(path)` or the agent
- * wrote it. With a link base, a path joins it, and a link may take http(s)
+ * The link `navigate` opens for `input`, as the agent wrote it. With a link base, a path joins it, and a link may take http(s)
  * or the base's own scheme; without one, a path is `APP_URL_REQUIRED` and a
  * link may take http(s) alone. A link with credentials is refused: they
  * would reach the report and the cache. The agent names the link and a screen can
@@ -166,7 +165,7 @@ const WEB_SCHEMES: ReadonlySet<string> = new Set(['http:', 'https:']);
 export function navigationLink(input: string, linkBase: string | undefined): URL {
   const trimmed = input.trim();
   if (linkBase === undefined && !HAS_SCHEME.test(trimmed)) {
-    throw new ConfigurationError('APP_URL_REQUIRED', `navigation to "${trimmed}" needs app.linkBase to join a path to; the target declares none`);
+    throw new ConfigurationError('APP_URL_REQUIRED', `navigation needs app.linkBase to join a path to; the target declares none`);
   }
   let url: URL;
   try {
@@ -196,19 +195,14 @@ export function screenLink(input: string, linkBase: string | undefined): URL {
   const trimmed = input.trim();
   if (HAS_SCHEME.test(trimmed)) return linkTarget(trimmed);
   if (linkBase === undefined) {
-    throw new ConfigurationError('APP_URL_REQUIRED', `screen.navigate("${pathLabel(trimmed)}") needs app.linkBase to join a path to; the target declares none`);
+    throw new ConfigurationError('APP_URL_REQUIRED', `screen.navigate() needs app.linkBase to join a path to; the target declares none`);
   }
   return linkTarget(joinLink(linkBase, trimmed));
 }
 
-/** The label of a `screen.navigate` step: a link as `linkLabel` shows it, a path without its query or fragment. */
-export function screenLinkLabel(input: string): string {
+/** Resolve first: joining a path to a bare scheme can turn its first segment into userinfo. */
+export function screenLinkLabel(input: string, linkBase?: string): string {
   if (typeof input !== 'string') return typeof input;
   const trimmed = input.trim();
-  return HAS_SCHEME.test(trimmed) ? linkLabel(trimmed) : pathLabel(trimmed);
-}
-
-/** A path without its query or fragment, either of which may carry a token. */
-function pathLabel(path: string): string {
-  return path.replace(/[?#].*$/s, '');
+  return linkLabel(linkBase === undefined ? trimmed : joinLink(linkBase, trimmed));
 }

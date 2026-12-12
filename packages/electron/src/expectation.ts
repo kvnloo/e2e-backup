@@ -1,6 +1,7 @@
 /** Screen assertions and URL waits poll the named window and report the last read. */
 
 import {
+  timeoutOption,
   assertScreenLocator,
   type ScreenScope,
   describePattern,
@@ -19,7 +20,6 @@ import {
   type EngineStepFactory,
   type Locator,
 } from '@e2e-dev/core/engine';
-import { timeoutOption } from './fixture-arguments.ts';
 import type { ElectronExpectation } from './fixtures.ts';
 import type { ElectronSurface } from './surface.ts';
 

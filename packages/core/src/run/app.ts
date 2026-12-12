@@ -6,14 +6,14 @@
 
 import path from 'node:path';
 import { addMembers } from './context.ts';
-import { ConfigurationError, errorMessage, InfrastructureError, TestError } from '../internal/errors.ts';
+import { ConfigurationError, errorMessage, InfrastructureError, isE2EError, TestError } from '../internal/errors.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { stepTimeout } from '../internal/time.ts';
 import { baseUrlOf } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { launchesPinnedApp } from '../config/targets.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { ActionOptions, App, AppOpenOptions, AppScreenshotOptions, CommandConfig, DeprecatedAppMembers, RecordedVideo, RecordingOptions, TestApp } from '../types.ts';
+import type { ActionOptions, App, AppOpenOptions, AppScreenshotOptions, CommandConfig, DeprecatedAppMembers, RecordedVideo, RecordingOptions, Screen, TestApp } from '../types.ts';
 import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from './app-screenshot.ts';
 import type { AttemptEnvironment } from './fixtures.ts';
 import { sessionRecordings } from './recordings.ts';
@@ -30,7 +30,7 @@ export interface AppLifecycle extends App {
   readonly baseUrl: string | undefined;
   /** Whether `open()` opens something: the app URL, or a pinned app to launch. */
   opens(): boolean;
-  /** Opens `url` as written on the first screen, as the engine's `navigate` resolves it: the deprecated `app.open(path)`. */
+  /** Opens `url` as written on the first screen, as the engine's `navigate` resolves it. */
   openPath(api: string, url: string, options?: ActionOptions): Promise<void>;
   /** Closes the app when it runs and clears persisted storage; the app stays closed. */
   clear(api: string): Promise<void>;
@@ -59,6 +59,7 @@ const NOTHING_LISTENING =
  * holds, so its hint does not promise that output.
  */
 function unreachableApp(cause: unknown, url: string, command: CommandConfig | undefined): InfrastructureError | undefined {
+  if (isE2EError(cause)) return undefined;
   const match = NOTHING_LISTENING.exec(errorMessage(cause));
   if (match === null) return undefined;
   const hint =
@@ -80,6 +81,12 @@ function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unk
   if (base === undefined && !/^https?:\/\//i.test(url)) return cause;
   const shown = base !== undefined && URL.canParse(url, base.href) ? new URL(url, base.href).href : url;
   return unreachableApp(cause, shown, target.app.command) ?? cause;
+}
+
+/** A relative path can become userinfo when an engine joins it to a scheme. */
+function navigationLabel(url: unknown): string {
+  if (typeof url !== 'string' || url.includes('@')) return '';
+  return url.split(/[?#]/, 1)[0] ?? '';
 }
 
 /** What the app lifecycle of a session is built from. */
@@ -110,15 +117,14 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
     baseUrl: target.app.base === undefined ? undefined : baseUrlOf(target.app.base),
     opens: () => target.app.base !== undefined || launchesPinnedApp(target, engine.session),
     async open(options) {
-      if (typeof options === 'string') throw new TestError('INVALID_ARGUMENT', `app.open() takes options, not a path: open one with screen.navigate(${JSON.stringify(options)})`);
+      if (typeof options === 'string') throw new TestError('INVALID_ARGUMENT', `app.open() takes options, not a path: open one with screen.navigate(path)`);
       if (options !== undefined && !isPlainObject(options)) throw new TestError('INVALID_ARGUMENT', 'app.open() takes an options object');
       if (options?.restart !== undefined && typeof options.restart !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'app.open() option restart must be a boolean');
-      const timeout = stepTimeout(options?.timeout, 'app.open') ?? lifecycleMs();
+      const { timeout: requested, ...given } = options ?? {};
+      const timeout = stepTimeout(requested, 'app.open') ?? lifecycleMs();
       await steps.run('app', 'app.open', options?.restart === true ? '{ restart: true }' : '', async () => {
-        const { open } = engine.session.app;
-        if (open === undefined) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `app.open() cannot run on target "${target.name}": engine ${target.engine.name} does not implement openApp`);
         try {
-          await open(options, engine.operation(timeout));
+          await engine.session.app.open(engine.operation(timeout), options === undefined ? undefined : given);
         } catch (cause) {
           throw target.app.base === undefined ? cause : failedOpen(target, target.app.base.href, cause);
         }
@@ -130,13 +136,13 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
       await steps.run('app', 'app.close', '', () => engine.session.app.close(engine.operation(timeout)));
     },
     openPath: (api, url, options) =>
-      steps.run('app', api, String(url), async () => {
+      steps.run('app', api, navigationLabel(url), async () => {
         if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${api} takes the URL to open, as a string`);
         rejectUnknownOptions(api, options, ['timeout']);
         if (!engine.session.verbs.has('navigate')) {
           throw new ConfigurationError(
             'UNSUPPORTED_CAPABILITY',
-            `${api}("${url}") cannot run on target "${target.name}": engine ${target.engine.name} opens no URL or link, it launches the app and takes no path`,
+            `${api}() cannot run on target "${target.name}": engine ${target.engine.name} opens no URL or link, it launches the app and takes no path`,
           );
         }
         try {
@@ -221,7 +227,7 @@ export function createApp(lifecycle: AppLifecycle, members: object | undefined):
  * `app.<member>`. A member the engine adds of the same name, as the web's
  * `baseUrl`, is the engine's.
  */
-export function withDeprecatedMembers(app: App, lifecycle: AppLifecycle): TestApp {
+export function withDeprecatedMembers(app: App, lifecycle: AppLifecycle, screen: () => Screen): TestApp {
   const open = app.open.bind(app);
   const shims: DeprecatedAppMembers = {
     baseUrl: lifecycle.baseUrl,
@@ -229,9 +235,9 @@ export function withDeprecatedMembers(app: App, lifecycle: AppLifecycle): TestAp
     open: async (pathOrOptions?: unknown, ...rest: readonly unknown[]): Promise<void> => {
       if (typeof pathOrOptions !== 'string') return open(pathOrOptions as AppOpenOptions | undefined);
       if (rest.some((each) => each !== undefined)) {
-        throw new TestError('INVALID_ARGUMENT', `app.open(path) takes no options: use screen.navigate(${JSON.stringify(pathOrOptions)}, options)`);
+        throw new TestError('INVALID_ARGUMENT', `app.open(path) takes no options: use screen.navigate(path, options)`);
       }
-      await lifecycle.openPath('app.open', pathOrOptions);
+      await screen().navigate(pathOrOptions);
     },
     restart: () => open({ restart: true }),
     clearState: async () => {

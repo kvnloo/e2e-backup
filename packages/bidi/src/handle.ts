@@ -49,11 +49,10 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     },
     extend(step) {
       const { members, metadata } = contextMembers(surface, step, resolveUrl);
-      const base = surface.app.base;
       return {
         context: members,
         metadata,
-        app: { baseUrl: base?.href.replace(/\/$/, '') },
+        app: { get baseUrl() { return resolveUrl('').replace(/\/$/, ''); } },
         screen: (screen, _info, screenStep) => {
           const expectation = browserExpectation(surface, screenStep, resolveUrl, screen);
           const screenParts: Omit<BidiScreenMembers, 'keyboard' | keyof Expectable<BidiContextExpectation>> = {

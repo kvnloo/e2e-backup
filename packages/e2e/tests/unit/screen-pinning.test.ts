@@ -33,6 +33,12 @@ async function failure(act: () => unknown): Promise<unknown> {
 }
 
 describe('the screen an operation names', () => {
+  it('preserves a navigation policy refusal even when the malformed URL names a transport error', async () => {
+    const { fixtures } = await attemptFixtures(createFakeEngine(BEHAVIOR).engine, { app: FAKE_APP });
+    await expect(fixtures.screen.navigate('https://[ENOTFOUND')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    await expect(fixtures.app.open({ restart: 'yes' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
   it('is the first screen for every screen and app call on an engine that declares screens', async () => {
     const operations = await driveScreenAndApp({ screens: {} });
     const methods = operations.map((operation) => operation.method.replace(/\(.*$/, ''));

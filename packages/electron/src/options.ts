@@ -169,7 +169,7 @@ export function checkCwd(label: string, projectRoot: string, cwd: string | undef
   if (statSync(resolved, { throwIfNoEntry: false })?.isDirectory() !== true) throw refusal(code, `${label} names ${resolved}, which is not a directory`);
 }
 
-const LAUNCH_KEYS = ['launchArguments', 'env', 'cwd', 'timeout', 'restart'];
+const LAUNCH_KEYS = ['launchArguments', 'env', 'cwd', 'restart'];
 
 /** What `app.open()` was given, checked: the arguments, variables, and directory one test adds to its launches. */
 export function checkLaunchOptions(
@@ -178,11 +178,9 @@ export function checkLaunchOptions(
 ): { restart: boolean; extra?: LaunchExtra } {
   const label = 'app.open()';
   if (options === undefined) return { restart: false };
-  if (typeof options !== 'object' || options === null || Array.isArray(options)) throw refusal('INVALID_ARGUMENT', `${label} takes an object of options`);
-  rejectUnknownKeys(`${label} options`, options, LAUNCH_KEYS, 'INVALID_ARGUMENT');
+  rejectUnknownKeys(`${label} options`, options as object, LAUNCH_KEYS, 'INVALID_ARGUMENT');
   if (holdsSecret(options)) throw new ConfigurationError('POLICY_DENIED', 'app.open() cannot take a secret in its arguments or variables');
-  const { restart = false, launchArguments, env, cwd } = options as Record<string, unknown>;
-  if (typeof restart !== 'boolean') throw refusal('INVALID_ARGUMENT', 'app.open() option restart must be a boolean');
+  const { restart = false, launchArguments, env, cwd } = options as Record<string, unknown> & { restart?: boolean };
   if (launchArguments === undefined && env === undefined && cwd === undefined) return { restart };
   const args = launchArguments === undefined ? [] : launchArguments;
   if (!Array.isArray(args) || args.some((argument) => typeof argument !== 'string')) throw refusal('INVALID_ARGUMENT', 'app.open({ launchArguments }) must be a list of strings');

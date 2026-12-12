@@ -4,7 +4,7 @@ import { validateParams } from '@e2e-dev/core/lib/agent/act-validation';
 import { loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
 import type { StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { AgentContext } from '@e2e-dev/core/lib/agent/invocation';
-import { OperationQueue } from '@e2e-dev/core/lib/agent/operation-queue';
+import { OperationQueue } from '@e2e-dev/core/lib/internal/operation-queue';
 import { executorRedactors } from '@e2e-dev/core/lib/agent/redaction';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import { createStepExecution } from '@e2e-dev/core/lib/agent/step-execution';
@@ -418,21 +418,17 @@ export class HeldTestTools {
     const statementBudget = new AttemptBudget(signal, new Deadline(Number.POSITIVE_INFINITY));
     const buildCodeAttempt = () => {
       const steps = new StepRecorder(this.attemptId, { redact });
-      const locator = this.locator(statementBudget);
       const target = this.options.target;
       const runId = this.options.runId;
       const attemptId = this.attemptId;
       // Its `app` is on the first screen, as `run_code`'s `screen` is, so `app.open()` and `screen` never act on two windows.
       const members = createEngineMembers({ config, target, session, steps, budget: statementBudget, runId, attemptId, artifacts });
       return {
-        agentRuntime: { ...runtime, engine: locator, steps },
+        agentRuntime: { ...runtime, engine: members.engine, steps },
         budget: statementBudget,
         session,
-        runId,
-        attemptId,
         engineAliases: () => members.aliases,
-        fixtures: { app: members.app, services: this.options.services, context: members.context },
-        fixtureBase: { config, steps, target, session, artifacts },
+        fixtures: { app: members.app, screen: members.context.screen, services: this.options.services, context: members.context },
       };
     };
     let codeAttempt: ReturnType<typeof buildCodeAttempt> | undefined;

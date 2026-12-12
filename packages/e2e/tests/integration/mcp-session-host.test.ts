@@ -647,6 +647,21 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(summaries[0]).toMatchObject({ projectToolCalls: 2, failedCalls: 1, errorCodes: new Map([['CANCELLED', 1]]) });
   });
 
+  it('uses one extension for run_code and its context, and scopes open timeouts to the call', async () => {
+    let extensions = 0;
+    const fake = createFakeEngine({ extend: () => () => { extensions += 1; return {}; } });
+    const coded = host(() => fake);
+    const id = sessionId(await coded.open({}));
+    const signal = new AbortController().signal;
+    for (const timeout of [1234, 2345]) {
+      const result = await coded.call(id, 'run_code', { code: 'await app.open(); return context.screen === screen;', timeout }, { signal });
+      expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('Returned: true') })]);
+      expect(fake.operations.findLast(({ method }) => method.startsWith('navigate('))?.timeoutMs).toBe(timeout);
+    }
+    expect(extensions).toBe(1);
+    await coded.close('done');
+  });
+
   it("gives run_code an engine's deprecated alias by name and its members through context, and lists none of core's own", async () => {
     const fake = createFakeEngine({ screens: { open: true }, extend: () => () => ({ context: { default: 'kept', 'my-api': 'kept too', gadget: 'gadget' }, aliases: { device: { name: 'device' } } }) });
     const coded = host(() => fake);

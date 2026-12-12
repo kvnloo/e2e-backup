@@ -1,10 +1,13 @@
 /** `app.open()` and `app.close()` on the web engine: close ends every tab and keeps the browser context, open opens the app again. */
+import { statSync } from 'node:fs';
+import path from 'node:path';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { expect as expectScreen } from 'e2e';
 import { launch } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web';
+import { resultByTitle, runProject } from '../helpers/run-project.ts';
 
 describe('app.open() and app.close() on web', { timeout: 60_000 }, () => {
   let server: Server;
@@ -18,6 +21,50 @@ describe('app.open() and app.close() on web', { timeout: 60_000 }, () => {
     url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
   });
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
+
+  it('arms automatic video without opening the app, including after storage.clear()', async () => {
+    const suite = `import { expect, test } from 'e2e';
+test('closed while recording', { video: 'on' }, async ({ app, screen, context }) => {
+  const closed = async () => {
+    for (const read of [() => screen.title(), () => screen.tree(), () => context.newScreen()]) {
+      expect(await read().then(() => 'opened', (error) => error.code)).toBe('APP_NOT_OPEN');
+    }
+  };
+  await closed();
+  await app.open();
+  expect(await screen.title()).toBe('Page /');
+  await context.storage.clear();
+  await closed();
+  await app.open();
+  expect(await screen.title()).toBe('Page /');
+});`;
+    const { outcome, project } = await runProject({ 'tests/video.e2e.ts': suite }, { appUrl: url, config: { cache: 'off' } });
+    try {
+      const attempt = resultByTitle(outcome, 'closed while recording').attempts[0]!;
+      expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
+      const videos = attempt.artifacts.filter((artifact) => artifact.kind === 'video');
+      expect(videos).toHaveLength(2);
+      for (const video of videos) expect(statSync(path.join(project.dir, '.e2e', 'results', video.path!)).size).toBeGreaterThan(0);
+    } finally {
+      project.cleanup();
+    }
+  });
+
+  it('serializes overlapping opens and first-screen navigations', async () => {
+    await using context = await launch(web(), { app: { url } });
+    const { app, screen } = context;
+    await Promise.all([app.open(), app.open()]);
+    expect(await context.screens()).toHaveLength(1);
+    await app.close();
+    await Promise.all([screen.navigate('/slow'), app.open()]);
+    expect(await screen.url()).toBe(`${url}/slow`);
+    await context.storage.clear();
+    await Promise.all([app.open(), screen.navigate('/other')]);
+    expect(await screen.url()).toBe(`${url}/other`);
+    await screen.navigate('about:blank');
+    await app.open();
+    expect(await screen.url()).toBe('about:blank');
+  });
 
   it('opens the app at its URL, closes every tab keeping cookies, and opens it again on the same screen', async () => {
     const context = await launch(web(), { app: { url } });

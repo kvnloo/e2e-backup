@@ -42,12 +42,11 @@ describe('launch options', () => {
     expect(extras.map((extra) => extra?.env)).toEqual([{ FOO: 'bar' }, { FOO: 'baz' }]);
     await surface.closeApp({ signal: new AbortController().signal, timeoutMs: 5_000, origin: 'test' });
     // What an earlier open added stays for an open that adds nothing.
-    await surface.openApp({ timeout: 5_000 }, call);
+    await surface.openApp({}, call);
     expect(extras.map((extra) => extra?.env)).toEqual([{ FOO: 'bar' }, { FOO: 'baz' }, { FOO: 'baz' }]);
     await surface.closeApp({ signal: new AbortController().signal, timeoutMs: 5_000, origin: 'test' });
     await surface.openApp({ env: {} }, call);
     expect(extras.at(-1)?.env).toEqual({});
-    await expect(surface.openApp({ restart: 'yes' }, call)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
   it('relaunches on restart, keeping what app.open(options) added', async () => {

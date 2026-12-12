@@ -145,7 +145,7 @@ describe('HandleSession app lifecycle', () => {
       openApp: () => opening,
       observe: async () => ({ root: { ref: { id: 'root', revision: '1' }, role: 'window' }, viewport: { width: 1, height: 1 } }),
     });
-    const pending = session.app.open!(undefined, OP);
+    const pending = session.app.open(OP, undefined);
     await expect(session.observe(OP)).resolves.toMatchObject({ root: { id: 'root' } });
     finish();
     await pending;

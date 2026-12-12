@@ -166,6 +166,8 @@ describe('navigationLine', () => {
   const base = { href: 'http://127.0.0.1:4100/', origin: 'http://127.0.0.1:4100' };
 
   it("writes a URL on the app's origin as its path, so the line holds on the next run's port", () => {
+    const doubled = 'http://127.0.0.1:4100//other.test/path';
+    expect(navigationLine(doubled, base)).toBe('await screen.navigate("http://127.0.0.1:4100//other.test/path");');
     expect(navigationLine('/forms', base)).toBe('await screen.navigate("/forms");');
     expect(navigationLine('http://127.0.0.1:4100/forms?tab=2#top', base)).toBe('await screen.navigate("/forms?tab=2#top");');
     expect(navigationLine('http://127.0.0.1:4100/', base)).toBe('await screen.navigate("/");');
@@ -558,6 +560,20 @@ describe('SessionTestLines', () => {
       const draft = await session.run('test_lines', {});
       expect(draft).toContain('\n// press_at: no test line: no listed control is at the point: it was tapped');
     });
+  });
+
+  it('keeps likely fixtures in a draft with duplicate declarations or incomplete syntax', async () => {
+    for (const last of ['const row = context.screen;', 'const row = (']) {
+      const { lines } = await harness({ screen: [], matches: {} });
+      lines.ran(['await app.open();', 'const row = context.screen;', last]);
+      expect(lines.draft()).toContain('async ({ screen, app, context }) =>');
+    }
+  });
+
+  it('omits back on engines without screen navigation', async () => {
+    const session = await harness({ screen: [], matches: {}, verbs: ['back'] });
+    expect(await session.run('back', {})).toContain('No test line');
+    expect(session.lines.draft()).not.toContain('await screen.back();');
   });
 
   it('records the opening of the app at a path as screen.navigate() and drafts the lines in order', async () => {

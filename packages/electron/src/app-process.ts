@@ -147,6 +147,18 @@ export class AppProcess {
     return this.app !== undefined;
   }
 
+  /** A quit initiated in app.evaluate can return before the child process exits. */
+  async waitForPendingExit(budget: Budget): Promise<void> {
+    const app = this.app;
+    if (app === undefined) return;
+    const main = await app.main;
+    if (main === undefined) return;
+    // The inspector can disconnect before it answers while the process shuts down.
+    const quitting = await answerWithin(main.evaluate(() => (globalThis as { e2eQuitting?: boolean }).e2eQuitting === true, undefined), ANSWER_MS);
+    if (quitting !== false) await answerWithin(app.process.exited, Math.min(EXIT_WAIT_MS, budget.deadline.remaining()));
+    budget.check();
+  }
+
   /** The directory the running app's own pages are in, once it launched; see `appDirectory`. */
   get appDirectory(): string | undefined {
     return this.directory;
@@ -743,6 +755,9 @@ async function placeDownloads(main: MainProcess, directory: string, withinMs: nu
 async function keepWindowsDrawing(main: MainProcess, withinMs: number): Promise<void> {
   await answerWithin(
     main.evaluate(({ app: electronApp, webContents }) => {
+      electronApp.on('before-quit', (event) => {
+        (globalThis as { e2eQuitting?: boolean }).e2eQuitting = !event.defaultPrevented;
+      });
       for (const contents of webContents.getAllWebContents()) contents.setBackgroundThrottling(false);
       electronApp.on('browser-window-created', (_event, window) => window.webContents.setBackgroundThrottling(false));
     }, undefined),

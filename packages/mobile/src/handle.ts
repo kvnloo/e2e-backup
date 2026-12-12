@@ -5,14 +5,13 @@
  * and carries the next one, so a stale handle must never reach it again.
  */
 
-import type { ActionOptions } from '@e2e-dev/core';
-import { customLocator, rejectUnknownOptions, type EngineCall, type EngineSessionHandle, type RevocableHandle } from '@e2e-dev/core/engine';
+import { timeoutOption, customLocator, type EngineCall, type EngineSessionHandle, type RevocableHandle } from '@e2e-dev/core/engine';
 import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
 import { createDevice, deviceMetadata } from './device.ts';
 import type { MobileExtension } from './engine.ts';
 import { appLabel, navigationLink, screenLink, screenLinkLabel } from './links.ts';
 import type { MobileNavigateOptions } from './fixtures.ts';
-import { navigateOptions, openOptions, timeoutOf } from './launch-options.ts';
+import { navigateOptions, openOptions } from './launch-options.ts';
 import type { AgentDeviceSurface, InstallAppOptions } from './surface.ts';
 import type { InputBudget } from './support.ts';
 
@@ -63,7 +62,7 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     info: async () => held.value.info(),
     // A device app has no URL: `navigate` opens a link (a path joined on
     // `app.linkBase`, or an http(s) link) in the pinned app, as `screen.navigate` would.
-    navigate: ({ url }, call) => operate(held, 'open link', call, (surface, budget) => surface.deliverLink(navigationLink(url, surface.linkBase), undefined, call.signal, budget)),
+    navigate: ({ url }, call) => operate(held, 'open link', call, (surface, budget) => surface.navigate(navigationLink(url, surface.linkBase), undefined, call.signal, budget)),
     back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
     openApp: (options, call) => operate(held, 'app.open', call, (surface) => surface.openPinnedApp(openOptions(options), call.signal), true),
     reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
@@ -110,18 +109,13 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
         screen: (own, _info, screenStep) => ({
           // Cold-starts the pinned app when it is the handle's first open, so the link reaches a fresh process.
           navigate: screenStep(
-            { name: 'screen.navigate', label: (url: string) => screenLinkLabel(url), timeout: (_url, options?: MobileNavigateOptions) => timeoutOf(options) ?? 'lifecycle' },
+            { name: 'screen.navigate', label: (url: string) => screenLinkLabel(url, held.current?.linkBase), timeout: (_url, options?: MobileNavigateOptions) => timeoutOption(options) ?? 'lifecycle' },
             async (call, url: string, options?: MobileNavigateOptions) => {
               const checked = navigateOptions(options);
               const surface = held.value;
               await surface.navigate(screenLink(url, surface.linkBase), checked.app, call.signal);
             },
           ),
-          // An action's budget, as the system back button is one press.
-          back: screenStep({ name: 'screen.back', timeout: (options?: ActionOptions) => timeoutOf(options) ?? 'action' }, async (call, options?: ActionOptions) => {
-            rejectUnknownOptions('screen.back', options, ['timeout']);
-            await held.value.back(call, held.value.inputBudget('screen.back', call));
-          }),
           locator: (selector: string) => customLocator(own, { kind: 'custom', type: 'selector', value: selector }),
         }),
         keyboard: (core, _info, screenStep) => ({

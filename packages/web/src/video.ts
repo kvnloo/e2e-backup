@@ -26,16 +26,14 @@ import type { WebScreencastOptions } from './options.ts';
 import { currentViewport, message } from './support.ts';
 
 /**
- * An attempt's video as its session drives it: armed once the attempt's page
- * is open, told when pages open and close, stopped for its segments when the
+ * An attempt's video as its session drives it: armed before or after the first page
+ * opens, told when pages open and close, stopped for its segments when the
  * attempt collects its video, and abandoned when the attempt ends without
  * collecting. `VideoRecorder` is the screencast; `ProviderVideo` is the
  * browser provider's own recording.
  */
 export interface AttemptVideo {
-  /** True while pages the attempt opens start segments of their own. */
-  readonly isArmed: boolean;
-  arm(page: Page, signal: AbortSignal): Promise<void>;
+  arm(page: Page | null, signal: AbortSignal): Promise<void>;
   pageOpened(page: Page): Promise<void>;
   pageClosing(): Promise<void>;
   /** The recorded page closed on its own (a tab the app closed): what its segment wrote is kept, and one that could not flush is dropped, not reported lost. */
@@ -86,8 +84,8 @@ export class VideoRecorder implements AttemptVideo {
   }
 
   /** Starts the recording on `page`, unless a segment already records, and arms it. */
-  async arm(page: Page): Promise<void> {
-    if (this.current === null) await this.begin(page);
+  async arm(page: Page | null): Promise<void> {
+    if (page !== null && this.current === null) await this.begin(page);
     this.armed = true;
   }
 

@@ -197,6 +197,7 @@ export class ElectronSurface {
     const budget = new Budget(operation, 'app.open');
     return await this.app.serialized(async () => {
       budget.check();
+      if (!restart) await budget.run(() => this.app.waitForPendingExit(budget));
       if (this.app.running && !restart) {
         if (extra !== undefined) throw new TestError('INVALID_ARGUMENT', 'the app is already running; pass { restart: true } or call app.close() first');
         return;
@@ -324,6 +325,7 @@ export class ElectronSurface {
   }
 
   async observe(options: EngineObserveOptions, operation: EngineCall): Promise<EngineSnapshot> {
+    if (!this.app.running) throw this.app.notRunning();
     return await withBudget(operation, 'observe', async () => {
       // An observation (the agent's, failure evidence) never waits on a crashed window.
       const raw = await this.readTarget(operation.screenId, new Deadline(0));

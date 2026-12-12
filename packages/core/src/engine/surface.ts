@@ -186,8 +186,10 @@ export interface SessionApp {
   switchTab(index: number, operation: EngineCall): Promise<void>;
   /** Closes the open screen at a zero-based index, in the order the screens opened. */
   closeTab(index: number, operation: EngineCall): Promise<void>;
-  /** Present when the handle can launch or foreground an app. */
-  readonly open: ((options: unknown, operation: EngineCall) => Promise<void>) | undefined;
+  /** Whether the handle can launch or foreground an app. */
+  readonly hasOpen: boolean;
+  /** Launches or foregrounds the app. */
+  open(operation: EngineCall, options: unknown): Promise<void>;
   /** Closes the app and keeps the handle and storage. */
   close(operation: EngineCall): Promise<void>;
   /** Clears storage and leaves the app closed. */

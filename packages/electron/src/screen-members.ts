@@ -7,9 +7,9 @@
  * the core screen.
  */
 
-import { ConfigurationError, expectable, type EngineStepFactory, type Expectable, type ScreenScope } from '@e2e-dev/core/engine';
+import { timeoutOption, ConfigurationError, expectable, type EngineStepFactory, type Expectable, type ScreenScope } from '@e2e-dev/core/engine';
 import { WindowConditions } from './expectation.ts';
-import { holdsSecret, selectorLocator, timeoutOption } from './fixture-arguments.ts';
+import { holdsSecret, selectorLocator } from './fixture-arguments.ts';
 import type { ElectronExpectation, ElectronScreen } from './fixtures.ts';
 import { createMouse } from './input-members.ts';
 import type { ElectronSurface } from './surface.ts';

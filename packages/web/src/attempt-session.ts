@@ -818,7 +818,6 @@ export class AttemptSession {
       return { browser: previous.browser, context, page: null };
     }, { storageState });
     if (storageState !== undefined) await previous.context.close();
-    if (this.video.isArmed) await this.ensurePage();
   }
 
   /**
@@ -845,12 +844,9 @@ export class AttemptSession {
     return this.options.persistent === undefined ? binding.context.close() : binding.browser.close();
   }
 
-  /**
-   * Starts video once the page is open, so a provider's recording of the
-   * browser starts on the attempt's own tab.
-   */
-  async startVideo(signal: AbortSignal): Promise<void> {
-    await this.video.arm(await this.ensurePage(), signal);
+  /** Arm without opening a tab. The first page attaches its recorder before navigation. */
+  startVideo(signal: AbortSignal): Promise<void> {
+    return this.video.arm(this.current().page, signal);
   }
 
   /** Collects this attempt's video independently of a failed connection. */

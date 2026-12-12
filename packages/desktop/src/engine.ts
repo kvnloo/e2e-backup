@@ -12,7 +12,6 @@ import {
   EngineError,
   revocableHandle,
   rejectUnknownOptions,
-  TestError,
   type EngineHandle,
   type EngineSessionHandle,
   type LocatorActionKind,
@@ -136,8 +135,7 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     info: async () => held.value.info(),
     async openApp(given, call) {
       const options = given as AppOpenOptions | undefined;
-      rejectUnknownOptions('app.open', options, ['restart', 'timeout']);
-      if (options?.restart !== undefined && typeof options.restart !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'app.open() option restart must be a boolean');
+      rejectUnknownOptions('app.open', options, ['restart']);
       await held.value.openApp(call, options?.restart);
     },
     closeApp: async (call) => held.value.closeApp(call.signal, call.timeoutMs),

@@ -30,7 +30,7 @@ function target(app?: TargetApp) {
 
 /** A session whose handle restarts, or not, and answers `verbs`. */
 function session(canOpen: boolean, verbs: readonly GrammarVerb[]): Pick<TargetSession, 'app' | 'verbs'> {
-  const app: Partial<TargetSession['app']> = canOpen ? { open: () => Promise.resolve() } : {};
+  const app: Partial<TargetSession['app']> = { hasOpen: canOpen };
   return { app: app as TargetSession['app'], verbs: new Set(verbs) };
 }
 

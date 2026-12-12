@@ -539,6 +539,7 @@ export class DesktopSurface {
 
   /** The open window a screen id names; `ACTION_FAILED` for one that closed, and for the first one while the app has no window. */
   private async openScreen(screen: string, operation: EngineCall): Promise<string> {
+    this.requireApp();
     const where = this.named({ screenId: screen }, await this.ownWindows(operation, 'appMustRun'));
     if (where.kind !== 'window') throw closedWindow(screen);
     return where.id;

@@ -159,10 +159,12 @@ export class LocatorEngine {
   /**
    * Replaces the default timeouts of the operations that start from now on,
    * for `launch({ timeout })` of `@e2e-dev/core`. A running operation keeps
-   * the deadline it started with.
+   * the deadline it started with. Returns a function restoring the previous defaults.
    */
-  setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle: number }): void {
-    this.options = { ...this.options, actionTimeout: timeouts.action, assertionTimeout: timeouts.assertion, lifecycleTimeout: timeouts.lifecycle };
+  setDefaultTimeouts(timeouts: { readonly action: number; readonly assertion: number; readonly lifecycle: number }): () => void {
+    const previous = this.options;
+    this.options = { ...previous, actionTimeout: timeouts.action, assertionTimeout: timeouts.assertion, lifecycleTimeout: timeouts.lifecycle };
+    return () => { this.options = previous; };
   }
 
   /** The default timeout of an app open, restart, or link open, when a program set one. */

@@ -20,4 +20,4 @@ Replace `context.launch()` or `electron.launch()` with `app.open()`. Use `Electr
   });
 ```
 
-Use `context.screens()` and `context.waitForScreen()` for window lookup. Each screen has its own `keyboard`, `mouse`, `evaluate()`, and `waitForURL()`. Call `activate()` to switch the agent to that window. Electron screens have no `navigate()` or `back()`.
+Use `context.screens()` and `context.waitForScreen()` for window lookup. Each screen has its own `keyboard`, `mouse`, `evaluate()`, and `waitForURL()`. Call `activate()` to switch the agent to that window. On Electron, `screen.navigate()` and `screen.back()` reject with `UNSUPPORTED_CAPABILITY`.

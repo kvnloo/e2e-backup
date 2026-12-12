@@ -32,7 +32,7 @@ import type { engineExtension, engineSurfaceTypes } from '../internal/brands.ts'
 // matching, assertion polling, option-bag validation, the JSON-value rules,
 // and the unknown-key check config options get.
 export { ConfigurationError, InfrastructureError, isE2EError, TestError } from '../internal/errors.ts';
-export { rejectUnknownKeys, rejectUnknownOptions } from '../internal/options.ts';
+export { rejectUnknownKeys, rejectUnknownOptions, timeoutOption } from '../internal/options.ts';
 export { validateJsonValue, type JsonValueRules } from '../internal/json-value.ts';
 export { describePattern, matchesText, toTextPattern } from '../internal/text.ts';
 export { resolveExpression, type ResolveExpressionOptions } from './resolve.ts';
@@ -866,6 +866,9 @@ export type AnyEngineExtension = EngineExtension<object, object, EngineContextAl
  */
 export type EngineWindowing = boolean | 'opens';
 
+/** Members copied onto the app. An engine advertising required methods must supply them. */
+type AppExtension<Members extends object> = {} extends Members ? { readonly app?: Members & object } : { readonly app: Members };
+
 /**
  * What `handle.extend(step, screen)` returns. `Context` is what the engine
  * adds to the test's `context`, `Metadata` what `context.metadata` reads,
@@ -876,7 +879,7 @@ export type EngineWindowing = boolean | 'opens';
  * whether `context.create()` is supported (`false` omits `create()` from the
  * context type, as `desktop()` does).
  */
-export interface EngineExtension<
+export type EngineExtension<
   Context extends object = Record<string, unknown>,
   Metadata extends object = Readonly<Record<string, unknown>>,
   Aliases extends EngineContextAliases = EngineContextAliases,
@@ -884,7 +887,7 @@ export interface EngineExtension<
   Windowed extends EngineWindowing = EngineWindowing,
   AppType extends App = App,
   MultiContext extends boolean = boolean,
-> {
+> = AppExtension<Omit<AppType, keyof App>> & {
   /**
    * Members copied onto the test's `context`, flat: `context.cookies()`,
    * `context.setLocale()`. A member may not shadow a core one
@@ -899,26 +902,11 @@ export interface EngineExtension<
    */
   readonly metadata?: Metadata;
   /**
-   * Members copied onto `app` beside `open` and `close`, flat:
-   * `app.baseUrl`, `app.install()`. A member may not shadow a core one
-   * (`INVALID_CONFIG`).
-   */
-  readonly app?: object;
-  /**
-   * The app's `open`, for an engine whose app is no URL to open or that
-   * takes options of its own beside `restart` and `timeout`: a device's
-   * pinned app, Electron's launch arguments. It checks its options itself.
-   * Left out, `app.open()` opens the first screen at the app's URL, or
-   * relaunches the pinned app through `restart`. Build it with `step`, so
-   * the open is recorded.
-   */
-  readonly appOpen?: (options?: unknown) => Promise<void>;
-  /**
    * Members copied onto each screen of the handle, built once per screen.
    * `step` there is bound to that screen's `screenId`. The context's own
    * screen gets `info.id` `FIRST_SCREEN`, with `first` set. Other members may
    * not shadow core ones (`INVALID_CONFIG`), `keyboard` included: it has
-   * a hook of its own. An engine may specialize `navigate` and `back`
+   * a hook of its own. An engine may specialize `navigate`
    * here; an expectation surface attached with `expectable` comes along, so
    * `expect(screen)` reaches it.
    */
@@ -950,7 +938,7 @@ export interface EngineExtension<
     readonly app: AppType;
     readonly multiContext: MultiContext;
   };
-}
+};
 
 /**
  * The step builder `extend` and `EngineExtension.screen` receive, bound to
@@ -1012,5 +1000,6 @@ export interface EngineHandle<WorkerData = unknown, Platform extends string = st
   readonly [engineExtension]?: Extension;
 }
 
+export { OperationQueue } from '../internal/operation-queue.ts';
 export { defineEngine } from './manifest.ts';
 export { revocableHandle, type RevocableHandle } from './revocable.ts';

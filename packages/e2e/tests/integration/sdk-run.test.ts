@@ -106,7 +106,7 @@ test('waits', async ({ app, screen }) => {
       cwd: fixture.dir,
       config: { targets: [webTarget('web', app.url)] },
       interruptSignal: controller.signal,
-      onEvent: (event) => { if (event.type === 'step' && event.progress.api === 'app.open' && event.progress.phase === 'end') controller.abort(); },
+      onEvent: (event) => { if (event.type === 'step' && event.progress.api === 'screen.navigate' && event.progress.phase === 'end') controller.abort(); },
     });
     expect(outcome.exitCode).toBe(130);
     expect(outcome.status).toBe('interrupted');

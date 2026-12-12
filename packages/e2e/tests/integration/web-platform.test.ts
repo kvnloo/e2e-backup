@@ -802,7 +802,7 @@ export default { targets: [{ name: 'scaled', engine: web({ deviceScaleFactor: 2 
     expect(result.status).toBe('failed');
     const attempt = result.attempts[0]!;
     expect(attempt.error).toMatchObject({ code: 'ASSERTION_FAILED', phase: 'body' });
-    expect(attempt.steps.map((step) => step.api)).toEqual(['context.route', 'app.open', 'app.open']);
+    expect(attempt.steps.map((step) => step.api)).toEqual(['context.route', 'screen.navigate', 'screen.navigate']);
     const failure = attempt.failure!;
     expect(failure.url).toMatch(/\/script-flags$/);
     const screen = attempt.artifacts.find((artifact) => artifact.id === failure.screen)!;

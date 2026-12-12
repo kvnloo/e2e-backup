@@ -5,7 +5,7 @@ import { AppError } from 'agent-device';
 import { ANDROID_APP_PACKAGE, SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { screenLinkLabel } from '../../src/links.ts';
 import { cleanup, harness, navigatorFor, openHandle, operation, recordedDevices, stepFactory, UNREAD_SCREEN } from '../helpers/harness.ts';
-import { remoteTool } from '../helpers/engine.ts';
+import { deferred, remoteTool } from '../helpers/engine.ts';
 
 // The harness's project root, `/project`, is not on disk: a build under it
 // counts as present, so `installApp` reaches the fake client.
@@ -29,13 +29,44 @@ describe('context apps and settings', () => {
     expect(Object.keys(extension.app ?? {})).toEqual(['install', 'uninstall', 'isInstalled']);
     const info = { id: 'first', title: '', first: true, focused: true };
     const screen = extension.screen!(UNREAD_SCREEN, info, stepFactory()) as { locator(selector: string): unknown };
-    expect(Object.keys(screen)).toEqual(['navigate', 'back', 'locator']);
+    expect(Object.keys(screen)).toEqual(['navigate', 'locator']);
     expect(() => screen.locator('id=ABOUT')).toThrow(expect.objectContaining({ code: 'INVALID_LOCATOR' }));
     // The keyboard keeps core's keys and adds isShown beside them.
     const core = { type: async () => undefined, press: async () => undefined };
     const keyboard = extension.keyboard!(core, info, stepFactory());
     expect(Object.keys(keyboard)).toEqual(['type', 'press', 'isShown']);
     expect(keyboard.type).toBe(core.type);
+  });
+
+  it('forgets every launch alias when reinstalling by bundle id', async () => {
+    const h = harness();
+    h.fake.respond('apps.open', () => ({ appName: 'Settings', appBundleId: 'com.apple.Preferences' }));
+    const handle = await openHandle(h);
+    h.fake.respond('apps.reinstall', () => ({ bundleId: 'com.apple.Preferences' }));
+    await deviceFor(h).installApp('/project/b/App.app', { app: 'com.apple.Preferences', reinstall: true });
+    await expect(handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await handle.openApp!({ launchArguments: ['--fresh'] }, operation());
+    expect(h.fake.lastArgs('apps.open')).toMatchObject({ app: 'Settings', relaunch: true });
+  });
+
+  it('closes only a pinned app the handle launched, once, even across an unfinished launch', async () => {
+    const h = harness();
+    await h.start();
+    await h.open();
+    await h.handle.closeApp!(operation());
+    const launch = deferred<object>();
+    h.fake.respond('apps.open', () => launch.promise);
+    const opened = h.handle.openApp!(undefined, operation());
+    await vi.waitFor(() => expect(h.fake.methods()).toContain('apps.open'));
+    const closed = h.handle.closeApp!(operation());
+    expect(h.fake.methods()).not.toContain('apps.close');
+    launch.resolve({ appName: 'Settings', appBundleId: 'com.apple.Preferences' });
+    await Promise.all([opened, closed]);
+    await h.handle.closeApp!(operation());
+    expect(h.fake.methods().filter((method) => method === 'apps.close')).toHaveLength(1);
+    await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await deviceFor(h).closeApp();
+    expect(h.fake.methods().filter((method) => method === 'apps.close')).toHaveLength(2);
   });
 
   it('launches a reinstalled app with new launch arguments', async () => {
@@ -284,14 +315,14 @@ describe('context apps and settings', () => {
     expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'android', setting: 'location', state: 'set', latitude: -90, longitude: 180 });
   });
 
-  it('does not expose a failed deep link echoed by the device', async () => {
-    const h = harness();
+  it.each(['myapp://reset?token=SECRET#HASH', 'myapp://user:secret@example/test', '/user:secret@example/test'])('redacts the label and driver failure for %s', async (link) => {
+    const h = harness({ linkBase: 'myapp://' });
     await openHandle(h);
-    const link = 'myapp://reset?token=SECRET#HASH';
+    expect(screenLinkLabel(link, 'myapp://')).toBe(link.includes('example') ? 'myapp://example/test' : 'myapp://reset');
     h.fake.respond('apps.open', () => { throw new Error(`ECONNREFUSED ${link}`); });
     const error = await navigatorFor(h)(link).catch((cause: unknown) => cause);
     expect(error).toMatchObject({ code: 'ENGINE_FAILURE' });
-    expect(String(error)).not.toMatch(/SECRET|HASH|app\.url|app\.command/);
+    expect(String(error)).not.toMatch(/secret|HASH|app\.url|app\.command/i);
     expect(error).not.toHaveProperty('cause');
   });
 
@@ -784,7 +815,7 @@ describe('context apps and settings', () => {
     expect(labelOf('device.openApp', 'com.apple.Preferences')).toBe('com.apple.Preferences');
     expect(screenLinkLabel('myapp://orders/42?ref=mail')).toBe('myapp://orders/42');
     expect(screenLinkLabel('https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('https://app.example.com/magic');
-    expect(screenLinkLabel('/verify?token=s3cret#frag')).toBe('/verify');
+    expect(screenLinkLabel('/verify?token=s3cret#frag', 'myapp://')).toBe('myapp://verify');
     // Clipboard text is often a code or token the test copied, never a configured secret the ledger would redact.
     expect(labelOf('context.setClipboard', '482913')).toBe('6 chars');
   });

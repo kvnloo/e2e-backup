@@ -192,7 +192,7 @@ describe('checkLaunchOptions', () => {
 
   it('gives a test\'s launch its arguments, variables, and directory, with nothing by default', () => {
     expect(checkLaunchOptions(undefined, root)).toEqual({ restart: false });
-    expect(checkLaunchOptions({ launchArguments: ['--flag'], env: { A: '1' }, cwd: '.', timeout: 1000 }, root)).toEqual({ restart: false, extra: { args: ['--flag'], env: { A: '1' }, cwd: '.' } });
+    expect(checkLaunchOptions({ launchArguments: ['--flag'], env: { A: '1' }, cwd: '.' }, root)).toEqual({ restart: false, extra: { args: ['--flag'], env: { A: '1' }, cwd: '.' } });
   });
 
   it('refuses what the config refuses, as the test\'s own mistake', () => {
@@ -207,7 +207,6 @@ describe('checkLaunchOptions', () => {
     refused({ env: { node_options: '--inspect' } }, /node_options: the engine starts the app with its own Node\.js switches/);
     refused({ cwd: '' }, /cwd \}\) must be a path/);
     refused({ cwd: 'no-such-directory' }, /not a directory/);
-    refused(null, /takes an object/);
   });
 
   it('refuses owned switches with one dash, surrounding whitespace, any letter case, or other inspector flags', () => {

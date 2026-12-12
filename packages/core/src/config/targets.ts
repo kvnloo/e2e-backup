@@ -134,7 +134,7 @@ export function bindTargets(targets: readonly ResolvedTarget[], projectRoot: str
  */
 export function launchesPinnedApp(target: Pick<ResolvedTarget, 'app'>, session: Pick<TargetSession, 'app' | 'verbs'>): boolean {
   const { app } = target;
-  if (app.base !== undefined || session.app.open === undefined) return false;
+  if (app.base !== undefined || !session.app.hasOpen) return false;
   return app.appIdentity !== undefined || !session.verbs.has('navigate');
 }
 

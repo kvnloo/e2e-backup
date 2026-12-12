@@ -25,7 +25,7 @@ describe('BidiSurface handles', () => {
     const fake = fakeBrowser();
     const worker = await startedWorker(fake);
     // The handle closes right after `newTab` made its last check, before its caller resumes: nothing is shown.
-    for (const run of [(surface: BidiSurface) => surface.openTab(operation()), (surface: BidiSurface) => surface.restart(operation())]) {
+    for (const run of [(surface: BidiSurface) => surface.openTab(operation()), (surface: BidiSurface) => surface.openApp({ restart: true }, operation())]) {
       const surface = await withTab(worker);
       const inner = surface as unknown as { newTab: (generation?: number) => Promise<unknown> };
       const original = inner.newTab.bind(surface);
@@ -381,18 +381,38 @@ describe('BidiSurface budgets', () => {
     stalled.resolve({ result: {} });
   });
 
-  it('shows and keeps no tab a restart opened after its step timed out', async () => {
+  it('closes the tab of a pending first navigation before reporting the app closed', async () => {
+    const fake = fakeBrowser();
+    const surface = await (await startedWorker(fake)).openSurface(listening());
+    const created = deferred<Answer>();
+    const requested = deferred<void>();
+    fake.answers.set('browsingContext.create', () => {
+      requested.resolve();
+      return created.promise;
+    });
+    const opening = surface.openApp(undefined, operation());
+    await requested.promise;
+    const closing = surface.closeApp(operation());
+    created.resolve({ result: { context: 'pending' } });
+    await Promise.all([opening, closing]);
+    expect(surface.openTabs()).toEqual([]);
+    expect(fake.calls('browsingContext.close').at(-1)?.params['context']).toBe('pending');
+  });
+
+  it('disposes a timed-out create that answers after close without reviving the first tab', async () => {
     const fake = fakeBrowser();
     const surface = await started(fake);
-    const shown = surface.shownTab()!.context;
     const created = deferred<Answer>();
     fake.answers.set('browsingContext.create', () => created.promise);
-    await expect(surface.restart(operation(BUDGET_MS))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp({ restart: true }, operation(BUDGET_MS))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await surface.closeApp(operation());
     fake.answers.delete('browsingContext.create');
     created.resolve({ result: { context: 'late' } });
     await vi.waitFor(() => expect(fake.calls('browsingContext.close').map((each) => each.params['context'])).toContain('late'));
-    expect(surface.shownTab()!.context).toBe(shown);
-    expect(surface.openTabs().map((tab) => tab.context)).toEqual([shown]);
+    expect(surface.shownTab()).toBeUndefined();
+    expect(surface.openTabs()).toEqual([]);
+    await surface.openApp(undefined, operation());
+    expect(surface.openTabs()).toHaveLength(1);
   });
 
   it('sizes the user context in one command and reports ACTION_MAY_HAVE_COMMITTED on timeout', async () => {

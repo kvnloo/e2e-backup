@@ -469,8 +469,8 @@ ${CONFIG.replace('  video: true,', `  video: true,
     expect(await held.exited).toBe(0);
     const report: Report1Document = JSON.parse(readFileSync(path.join(dir, '.e2e/report.json'), 'utf8'));
     expect(report.run.results[0]?.attempts[0]?.steps.map(({ api, label }) => ({ api, label }))).toEqual([
-      { api: 'app.open', label: '/checkout' },
-      { api: 'app.open', label: '/after' },
+      { api: 'screen.navigate', label: '/checkout' },
+      { api: 'screen.navigate', label: '/after' },
     ]);
     expect(JSON.stringify(report)).not.toContain('/attached-only');
     const pages = contentsUnder(path.join(dir, '.e2e/results')).filter(([file]) => file.endsWith('trace.md'));

@@ -34,9 +34,13 @@ Available from `e2e` 0.27.0. `context.app` is the same object without the
 
 ### `open`
 
-Opens the app or brings it forward if it's running. On web and bidi the
-first call opens `app.url`. Calling it again activates the first tab and
-keeps its current URL. To go home, call `screen.navigate('/')`.
+Opens the app. On web and bidi the first call opens `app.url`. Calling it
+again activates the first tab and keeps its current URL. To go home, call
+`screen.navigate('/')`.
+
+On mobile, calling `app.open()` again brings the pinned app forward.
+On Electron and desktop, it returns without changing focus if the app is
+already running.
 
 ```ts
 await app.open();

@@ -227,7 +227,7 @@ describe('desktop(): worker and handles', () => {
     expect(Object.keys(extension).toSorted()).toEqual(['metadata']);
     expect(extension.metadata?.driverVersion).toBeTypeOf('string');
     await expect(handle.openApp!([], call())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(handle.openApp!({ restart: 42 }, call())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(handle.openApp!({ unknown: true }, call())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(handle.observe!({}, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await handle.openApp!(undefined, call());
     await handle.keyboard?.press({ key: 'Enter' }, call());

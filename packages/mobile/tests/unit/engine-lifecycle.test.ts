@@ -74,7 +74,6 @@ describe('lifecycle', () => {
     await handle.closeApp!(operation());
     expect(h.fake.lastArgs('apps.close')).toMatchObject({ app: 'Settings' });
     await expect(handle.openApp!({ app: 'com.apple.Preferences' }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(handle.openApp!({ restart: 'yes' }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await handle.dispose(cleanup());
 
     // Nothing pinned: nothing to launch.

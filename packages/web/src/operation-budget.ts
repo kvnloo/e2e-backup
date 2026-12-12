@@ -105,8 +105,3 @@ export function waitDeadline(timeoutMs: number): Deadline {
 export function callTimedOut(call: EngineCall): boolean {
   return call.signal.aborted && isTimeoutReason(call.signal.reason);
 }
-
-/** The timeout a call's options name, for a step whose budget they may set. */
-export function timeoutOption(options: unknown): number | undefined {
-  return typeof options === 'object' && options !== null ? (options as { readonly timeout?: number }).timeout : undefined;
-}

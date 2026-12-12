@@ -2529,6 +2529,21 @@ void blurTarget.blur('input');
 void (true satisfies (Exclude<import('e2e/engine').LocatorActionKind, (typeof import('@e2e-dev/core/lib/engine/contract').KNOWN_LOCATOR_ACTION_KINDS)[number]> extends never ? true : false));
 
 // An engine's extension types its screens and app too, so launch() and a config's test.extend read them without a hand-written type.
+const mixedContext = await launch(Math.random() > 0.5 ? webEngine() : mobile({ platform: 'ios' }));
+// @ts-expect-error A mobile context cannot open tabs.
+void mixedContext.newScreen();
+// @ts-expect-error A mobile screen has no document title.
+void mixedContext.screen.title();
+if (mixedContext.platform === 'ios') {
+  await mixedContext.app.install();
+  // @ts-expect-error Mobile has no URL reader.
+  void mixedContext.screen.url();
+} else if (mixedContext.platform === 'web') {
+  await mixedContext.screen.url();
+  await mixedContext.newScreen();
+  // @ts-expect-error Web has no app installation.
+  void mixedContext.app.install();
+}
 const webContext = await launch(webEngine());
 const plainWeb: Context = await launch(webEngine());
 void ((await plainWeb.create()).storage.get() satisfies Promise<Blob>);

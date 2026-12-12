@@ -1,7 +1,7 @@
 import { types } from 'node:util';
-import { ConfigurationError, TestError, type EngineStepFactory } from '@e2e-dev/core/engine';
+import { timeoutOption, ConfigurationError, TestError, type EngineStepFactory } from '@e2e-dev/core/engine';
 import type { DialogHandler } from './dialogs.ts';
-import { holdsSecret, timeoutOption } from './fixture-arguments.ts';
+import { holdsSecret } from './fixture-arguments.ts';
 import type { ElectronApp, ElectronContextMembers, ElectronExtension, ElectronMainModule, ElectronMenu, ElectronMetadata } from './fixtures.ts';
 import { createKeyboard } from './input-members.ts';
 import { createScreenMembers } from './screen-members.ts';

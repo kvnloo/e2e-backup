@@ -85,6 +85,7 @@ own: every test calls `await app.open()` first, or on web
 `APP_NOT_OPEN`. On a device `screen.navigate()` opens a deep link or a path
 under `app.linkBase`, launching the app first. `app.close()` closes it again
 and `app.open({ restart: true })` starts it fresh with its data kept.
+On Electron and desktop, `app.open()` leaves a running app's focus unchanged.
 
 ## Structure: one describe, arrange-act-assert, one behavior
 

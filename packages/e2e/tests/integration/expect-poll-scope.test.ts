@@ -484,7 +484,7 @@ describe('expect.poll not awaited, in a run', () => {
   it.each(['poll', 'toPass'])('refuses a %s step started after its cutoff before it can navigate', (kind) => {
     const result = resultByTitle(outcome, `${kind} refuses navigation started after its cutoff`);
     expect(result.status).toBe('passed');
-    expect(result.attempts[0]?.steps).toMatchObject([{ api: 'app.open', status: 'passed' }]);
+    expect(result.attempts[0]?.steps).toMatchObject([{ api: 'screen.navigate', status: 'passed' }]);
     const navigations = readFileSync(path.join(project.dir, 'navigations.txt'), 'utf8');
     expect(navigations).toContain(`/live-${kind}\n`);
     expect(navigations).not.toContain(`/late-${kind}`);

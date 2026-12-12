@@ -74,3 +74,8 @@ export function rejectUnknownKeys(
   if (message === undefined) return;
   throw code === 'INVALID_CONFIG' ? new ConfigurationError(code, message) : new TestError(code, message);
 }
+
+/** Reads a step's optional timeout from unchecked arguments. The step validates the budget. */
+export function timeoutOption(options: unknown): number | undefined {
+  return typeof options === 'object' && options !== null ? (options as { readonly timeout?: number }).timeout : undefined;
+}

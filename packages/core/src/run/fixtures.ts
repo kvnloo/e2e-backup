@@ -339,7 +339,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
       const lifecycle = lifecycleOf(pinned.engine);
       const app = createApp(lifecycle, extension()?.app);
       // A program's context holds the app alone; a test's keeps what tests written for 0.26 call.
-      return environment.contextOwner.kind === 'launched' ? app : withDeprecatedMembers(app, lifecycle);
+      return environment.contextOwner.kind === 'launched' ? app : withDeprecatedMembers(app, lifecycle, () => context.builtInScreen().screen);
     }),
   };
   // Not enumerable, so a spread of the fixtures leaves the deprecated aliases out. One the engine does not keep reads undefined, as ConfigFixtures types it.
@@ -623,6 +623,8 @@ type EngineMemberEnvironment = Pick<AttemptEnvironment, 'config' | 'target' | 's
 
 /** A context over one session, outside any attempt's fixtures. */
 export interface EngineMembers {
+  /** The shared defaults for every step on these fixtures. */
+  readonly engine: LocatorEngine;
   /**
    * The session's context as a `launch()` session holds it: `platform`,
    * `metadata`, `app`, `screen`, the other screens where the engine has
@@ -663,12 +665,13 @@ export function createEngineMembers(environment: EngineMemberEnvironment): Engin
   const lifecycle = (engine: LocatorEngine): AppLifecycle => appLifecycle(environment, engine);
   const pinned = pinnedScreenContext(screenContext);
   const appLife = lifecycle(pinned.engine);
-  const app = withDeprecatedMembers(createApp(appLife, extension?.app), appLife);
+  const screen = ownScreen(pinned, screenExtension, lifecycle);
+  const app = withDeprecatedMembers(createApp(appLife, extension?.app), appLife, () => screen.screen);
   const context = createSessionContext({
     name: DEFAULT_CONTEXT,
     target: target.name,
     platform: target.platform,
-    screen: ownScreen(pinned, screenExtension, lifecycle),
+    screen,
     app: () => app,
     base: screenContext,
     lifecycle,
@@ -676,7 +679,7 @@ export function createEngineMembers(environment: EngineMemberEnvironment): Engin
     metadata: () => extension?.metadata,
     screenExtension,
   });
-  return { context, app, aliases: extension?.aliases ?? {} };
+  return { engine: screenContext.engine, context, app, aliases: extension?.aliases ?? {} };
 }
 
 /**

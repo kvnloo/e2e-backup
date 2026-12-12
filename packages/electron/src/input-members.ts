@@ -1,15 +1,13 @@
-import { ConfigurationError, isSecret, keyLabel, rejectUnknownOptions, TestError, type EngineStepFactory } from '@e2e-dev/core/engine';
+import { timeoutOption, keyLabel, rejectUnknownOptions, TestError, type EngineStepFactory } from '@e2e-dev/core/engine';
 import { keyChord, sendWheel, typeKeys } from './actions.ts';
 import { hasKey, type MouseButton } from './cdp/input.ts';
 import { unsupported } from './errors.ts';
-import { timeoutOption } from './fixture-arguments.ts';
 import type { ElectronKeyboard, ElectronMouse, ElectronPressOptions, ElectronTypeOptions } from './fixtures.ts';
 import type { ElectronSurface } from './surface.ts';
 
 /** Keyboard steps bound to one screen. */
 export function createKeyboard(surface: ElectronSurface, step: EngineStepFactory): ElectronKeyboard {
   const plainText = (value: unknown, method: string): string => {
-    if (isSecret(value)) throw new ConfigurationError('POLICY_DENIED', `screen.keyboard.${method} cannot take a secret: fill it into a field with locator.fill`);
     if (typeof value !== 'string') throw new TestError('INVALID_ARGUMENT', `screen.keyboard.${method} takes a string`);
     return value;
   };

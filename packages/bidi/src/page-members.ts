@@ -6,6 +6,7 @@
  */
 
 import {
+  timeoutOption,
   ConfigurationError,
   customLocator,
   isSecret,
@@ -32,11 +33,6 @@ import type { BidiSurface } from './surface.ts';
 import type { Tab } from './tab.ts';
 
 type Options = { timeout?: number } | undefined;
-
-/** The timeout a call's options name, for a step whose budget they may set. */
-export function timeoutOption(options: unknown): number | undefined {
-  return typeof options === 'object' && options !== null ? (options as { readonly timeout?: number }).timeout : undefined;
-}
 
 /** Resolves a URL a test wrote against the app's: relative to `app.url` on the run's port, refused for a scheme the harness refuses. */
 export function urlResolver(app: EngineApp): (url: string) => string {
@@ -114,7 +110,6 @@ function tabInput<Args extends unknown[]>(
 /** A screen's `keyboard`: the browser's keys, sent to that screen's tab for whatever holds focus there. None takes a secret. */
 export function screenKeyboard(surface: BidiSurface, step: EngineStepFactory): BidiKeyboard {
   const plainText = (value: unknown, method: string): string => {
-    if (isSecret(value)) throw new ConfigurationError('POLICY_DENIED', `screen.keyboard.${method} cannot take a secret: fill it into a field with locator.fill`);
     if (typeof value !== 'string') throw new TestError('INVALID_ARGUMENT', `screen.keyboard.${method} takes a string`);
     return value;
   };

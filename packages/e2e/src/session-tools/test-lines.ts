@@ -433,6 +433,7 @@ export class SessionTestLines {
       case 'navigate':
         return { line: navigationLine(stringField(input, 'url') ?? '', this.options.appBase) };
       case 'back':
+        if (!this.context?.target.verbs.has('navigate')) return { reason: 'this engine does not support screen.back() in a test' };
         return { line: 'await screen.back();' };
       case 'resize_viewport':
         return { reason: `set ${String(input['width'])}x${String(input['height'])} with the engine fixture's viewport call` };
@@ -707,7 +708,7 @@ export function nodeQueries(node: ExecutorNode): readonly LineQuery[] {
 export function navigationLine(url: string, base: { readonly href: string; readonly origin: string } | undefined): string {
   if (base !== undefined && URL.canParse(url, base.href)) {
     const resolved = new URL(url, base.href);
-    if (resolved.origin === base.origin) return `await screen.navigate(${JSON.stringify(`${resolved.pathname}${resolved.search}${resolved.hash}`)});`;
+    if (resolved.origin === base.origin && !resolved.pathname.startsWith('//')) return `await screen.navigate(${JSON.stringify(`${resolved.pathname}${resolved.search}${resolved.hash}`)});`;
   }
   return `await screen.navigate(${JSON.stringify(url)});`;
 }
@@ -890,9 +891,12 @@ function fixturesIn(body: readonly string[], engine: readonly string[]): readonl
   const source = body.join('\n');
   const names = [...DECLARED_BUILT_INS.names, ...engine];
   const inject = Object.fromEntries(names.map((name) => [name, 'fixtures']));
-  const { code } = transform.transformSync('draft.ts', `${source}\n;void screen;`, { inject });
+  const { code, errors } = transform.transformSync('draft.ts', `${source}\n;void screen;`, { inject });
+  const ordered = [...new Set(['screen', ...(source.match(/[\w$]+/g) ?? [])])];
+  // A draft can have duplicate bindings across calls. Keep plausible fixtures until the author splits it.
+  if (errors.length > 0) return ordered.filter((name) => names.includes(name));
   const { staticImports } = parser.parseSync('draft.js', code).module;
   const used = new Set(staticImports.filter((entry) => entry.moduleRequest.value === 'fixtures').flatMap((entry) => entry.entries.map(({ localName }) => localName.value)));
   // Injection order is unspecified. Only use the source for ordering, never for deciding which names are free.
-  return [...new Set(['screen', ...(source.match(/[\w$]+/g) ?? [])])].filter((name) => used.has(name));
+  return ordered.filter((name) => used.has(name));
 }

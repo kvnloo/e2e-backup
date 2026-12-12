@@ -5,7 +5,7 @@ import { OBSERVED_NAME_LIMIT, OBSERVED_TEXT_LIMIT } from '@e2e-dev/core/lib/engi
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { describeDelta } from '@e2e-dev/core/lib/cache/anchors';
 import { ObservationFeed } from '@e2e-dev/core/lib/agent/observation-feed';
-import { OperationQueue } from '@e2e-dev/core/lib/agent/operation-queue';
+import { OperationQueue } from '@e2e-dev/core/lib/internal/operation-queue';
 import type { AgentContext } from '@e2e-dev/core/lib/agent/invocation';
 import type { StepAccounting } from '@e2e-dev/core/lib/agent/step-accounting';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';

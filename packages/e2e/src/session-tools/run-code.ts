@@ -23,16 +23,10 @@ import type { StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import { asEngineError, classifyError, codedMessage, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { cancelledError, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
-import { createScreen, type ScreenContext } from '@e2e-dev/core/lib/locator/screen';
 import { contextMembers } from './engine-context.ts';
-import { ownScreen } from '@e2e-dev/core/lib/run/context';
-import { engineStepFactory } from '@e2e-dev/core/lib/run/engine-steps';
-import { appLifecycle, type LifecycleEnvironment } from '@e2e-dev/core/lib/run/app';
-import { createScreenContext, engineScreenExtender, pinnedScreenContext } from '@e2e-dev/core/lib/run/fixtures';
-import { lazily } from '@e2e-dev/core/lib/run/screen-lifecycle';
 import type { StandaloneAttempt } from '@e2e-dev/core/lib/run/standalone-attempt';
 import { credentialIn, secrets } from '@e2e-dev/core/lib/secrets';
-import type { Credentials, Screen } from '@e2e-dev/core/lib/types';
+import type { Credentials } from '@e2e-dev/core/lib/types';
 import { SoftFailures } from '@e2e-dev/core/lib/expect/soft';
 import { expect } from '../expect/index.ts';
 import { KeptFailure, Recorder, type Outcome } from './code-recorder.ts';
@@ -48,13 +42,11 @@ const PROGRAM_TIMEOUT_MS = 300_000;
 const FILENAME = 'run_code';
 
 /** The parts of the attempt the code's objects are built from. */
-type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'session' | 'runId' | 'attemptId' | 'engineAliases'> & {
-  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'services'> & {
+type RunCodeAttempt = Pick<StandaloneAttempt, 'agentRuntime' | 'budget' | 'session' | 'engineAliases'> & {
+  readonly fixtures: Pick<StandaloneAttempt['fixtures'], 'app' | 'services' | 'screen'> & {
     /** The session's context, as a test body's: `platform`, `metadata`, `app`, `screen`, and what the engine adds (`EngineSessionHandle.extend`). */
     readonly context?: object;
   };
-  /** What the screen's screenshots and recording are built over, as a test's are. */
-  readonly fixtureBase: LifecycleEnvironment;
 };
 
 /** What the session hands `run_code`. */
@@ -173,7 +165,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const stray: { readonly cause: unknown }[] = [];
   const soft = new SoftFailures();
   const plain = (value: unknown): unknown => redacted(value, redact, (item) => recorder.textOf(item));
-  const own = { ...objects(options, attempt, args.timeout, recorder, soft), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
+  const own = { ...objects(attempt, recorder, soft), console: logging(logs, plain), queueMicrotask: queueRunCodeMicrotask };
   // In scope, but never named to the code: what it is told it has is `context`.
   const aliases = memberAliases(own, attempt, recorder);
   const scope = { ...aliases, ...own };
@@ -189,6 +181,9 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   let end = (): void => undefined;
   // The limit holds for the lines the code left running too, which the call waits for after the code returned.
   const deadline = setTimeout(() => stop.abort(), PROGRAM_TIMEOUT_MS);
+  const { engine, config } = attempt.agentRuntime;
+  const wait = (configured: number): number => args.timeout ?? Math.min(configured, RUN_CODE_TIMEOUT_MS);
+  const restore = engine.setDefaultTimeouts({ action: wait(config.actionTimeout), assertion: wait(config.assertionTimeout), lifecycle: wait(config.timeout) });
   try {
     const body = compile(args.code, Object.keys(own), Object.keys(aliases));
     const call = asRunCodeCall(
@@ -213,6 +208,8 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   } catch (cause) {
     thrown = { cause };
     if (stray.length > 0 && stray[0]?.cause === cause) stop.abort();
+  } finally {
+    restore();
   }
   // A promise the code left rejected in its last turn is reported once that turn is over.
   await new Promise((resolve) => setImmediate(resolve));
@@ -238,32 +235,10 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
 
 /**
  * The objects the code has in scope, each wrapped so its calls are recorded:
- * the attempt's `app`, `services`, and `context`, a `screen` wired
- * like the attempt's, with lines that wait `timeout` by default, and
- * `expect`, `credentials`, and `secrets` as a test imports them.
+ * the same app, screen, services and context as the session's fixtures.
  */
-function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: number | undefined, recorder: Recorder, soft: SoftFailures): Record<string, unknown> {
-  // The call's own timeout is the default it asked for; without one a line waits as the config says, or the tool's default when that is shorter.
-  const wait = (configured: number): number => timeout ?? Math.min(configured, RUN_CODE_TIMEOUT_MS);
-  const runtime = attempt.agentRuntime;
-  const { config } = runtime;
-  const screenContext = createScreenContext({
-    session: attempt.session,
-    budget: attempt.budget,
-    runId: attempt.runId,
-    attemptId: attempt.attemptId,
-    config: { ...config, actionTimeout: wait(config.actionTimeout), assertionTimeout: wait(config.assertionTimeout) },
-    steps: runtime.steps,
-    secrets: runtime.secrets,
-    artifacts: runtime.artifacts,
-    redaction: { redact: runtime.redact, redactCut: runtime.redactCut },
-    appOrigin: runtime.app.base?.origin,
-  });
-  // A navigation waits as long as an action does: `screen.navigate()` and `screen.back()` take the call's timeout too.
-  screenContext.engine.setDefaultTimeouts({ action: wait(config.actionTimeout), assertion: wait(config.assertionTimeout), lifecycle: wait(config.timeout) });
-  // On the first screen, as a test's `screen` is, so a line the agent ran and the same line in the test it writes reach one window.
-  const pinned = pinnedScreenContext(screenContext);
-  const screen = codeScreen(pinned, attempt);
+function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures): Record<string, unknown> {
+  const { config } = attempt.agentRuntime;
   // Credentials come from the session's own config, not the registry the process holds: with several sessions open that is the newest one's.
   // `secrets.get()` returns pure references that resolve against this session's config at fill time.
   const credentials: Credentials = { user: (name) => credentialIn(config, name) };
@@ -271,7 +246,7 @@ function objects(options: RunCodeSession, attempt: RunCodeAttempt, timeout: numb
   const softly = (actual: unknown, message?: string): unknown => softened(Reflect.apply(expect, undefined, [actual, message]) as object, soft);
 
   const real: Record<string, unknown> = {
-    screen,
+    screen: attempt.fixtures.screen,
     app: attempt.fixtures.app,
     expect: Object.assign((actual: unknown, message?: string): unknown => Reflect.apply(expect, undefined, [actual, message]), expect, { soft: softly }),
     credentials,
@@ -322,20 +297,6 @@ function memberAliases(scope: Readonly<Record<string, unknown>>, attempt: RunCod
     aliases[name] = recorder.wrap(alias, context === undefined ? name : 'context', false, (key) => owner(key, name));
   }
   return aliases;
-}
-
-/**
- * The code's `screen`, built as a test's is (`ownScreen`): where the engine
- * addresses screens, a window screen on the first one, its `title()` and the
- * rest with it, and what the engine adds to a screen (`EngineExtension.screen`),
- * such as the web engine's `locator` and `frameLocator`. The engine's members
- * run their steps in this call's budget.
- */
-function codeScreen(pinned: ScreenContext, attempt: Pick<RunCodeAttempt, 'session' | 'budget' | 'agentRuntime' | 'fixtureBase'>): Screen {
-  const stepOf = (engine: ScreenContext['engine']) => engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget, config: attempt.fixtureBase.config }, engine);
-  const extension = lazily(() => attempt.session.extend(stepOf(pinned.engine), createScreen(pinned)));
-  const extender = engineScreenExtender(extension, stepOf, attempt.fixtureBase.target);
-  return ownScreen(pinned, extender, (engine) => appLifecycle(attempt.fixtureBase, engine)).screen;
 }
 
 /**

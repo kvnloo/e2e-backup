@@ -1119,7 +1119,7 @@ describe('web engine lifecycle', () => {
         await paint.settle(surfaceOf(engine)!.page());
         // A state reset recreates the context; the recording continues in a third.
         await handle.reset(operation());
-        expect(surfaceOf(engine)!.page().url()).toBe('about:blank');
+        expect(surfaceOf(engine)!.context().pages()).toHaveLength(0);
         await handle.navigate({ url: `${app.url}/` }, operation());
         await paint.settle(surfaceOf(engine)!.page());
         const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
@@ -1198,12 +1198,11 @@ describe('web engine lifecycle', () => {
     });
   });
 
-  it('opens the handle page when the video starts', async () => {
+  it('waits for a navigation to attach video to the first page', async () => {
     const engine = web();
     await withHandle(engine, app, async (handle) => {
       await handle.artifacts.startVideo!(operation());
-      // The page exists before any navigation: the recording owns its screencast.
-      expect(surfaceOf(engine)!.page().url()).toBe('about:blank');
+      expect(surfaceOf(engine)!.context().pages()).toHaveLength(0);
       await handle.navigate({ url: `${app.url}/` }, operation());
       const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
       const file = path.join(handle.dir, 'video.webm');

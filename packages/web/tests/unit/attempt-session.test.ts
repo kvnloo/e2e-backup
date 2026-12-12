@@ -554,11 +554,13 @@ describe('AttemptSession', () => {
     const next = session({ videoDir: path.join(directory, 'next') });
     try {
       await first.start(new AbortController().signal);
+      await first.ensurePage();
       const oldRecording = first.startVideo(new AbortController().signal);
       await started.promise;
       await first.close(cleanup());
       await next.start(new AbortController().signal);
       await next.startVideo(new AbortController().signal);
+      await next.ensurePage();
       resume.resolve();
       await oldRecording;
       await first.collectVideo(operation());

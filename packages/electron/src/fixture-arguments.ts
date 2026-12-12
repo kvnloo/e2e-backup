@@ -16,12 +16,3 @@ export function holdsSecret(value: unknown, seen = new Set<unknown>()): boolean 
   seen.add(value);
   return (Array.isArray(value) ? value : Object.values(value)).some((item) => holdsSecret(item, seen));
 }
-
-/**
- * The `timeout` option of an options bag, whatever else the bag holds. Typed
- * as milliseconds, not checked: the step builder fails a call whose timeout
- * is no number of milliseconds.
- */
-export function timeoutOption(options: unknown): number | undefined {
-  return typeof options === 'object' && options !== null ? (options as { readonly timeout?: number }).timeout : undefined;
-}

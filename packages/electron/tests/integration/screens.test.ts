@@ -103,6 +103,18 @@ afterEach(async () => {
 });
 
 describe('screens', () => {
+  it('relaunches immediately after the app quits on its own and refuses observations after close', async () => {
+    const { handle, call, screens } = await launchApp();
+    const { app } = handle.extend!(testSteps(10_000), {} as Screen);
+    const pid = await app.evaluate(() => process.pid);
+    await app.evaluate(({ app: main }) => main.quit());
+    await handle.openApp!(undefined, call());
+    expect(await app.evaluate(() => process.pid)).not.toBe(pid);
+    await screens(3);
+    await handle.closeApp!(call());
+    await expect(handle.observe!({}, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
   it('lists the open windows in the order they opened, with the first and the focused one', async () => {
     const { handle, call, screens } = await launchApp();
     const listed = await screens(3);
@@ -225,6 +237,7 @@ describe('screens', () => {
     // With no window left none has closed under the name: it reads as an app with no window does, and the next window to open is first.
     await handle.screens!.close({ id: left!.id }, call());
     await screens(0);
+    expect(await handle.observe!({}, call())).toMatchObject({ viewport: { width: 0, height: 0 } });
     expect(await handle.locate!(role('heading'), call(FIRST_SCREEN))).toEqual([]);
   });
 
