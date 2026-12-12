@@ -68,7 +68,7 @@ export default {
         open: async () => ({
           async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
           async locate() { return [node]; },
-          restart: async () => undefined,
+          openApp: async () => undefined,
           dispose: async () => undefined,
         }),
         dispose: async () => undefined,
@@ -102,7 +102,7 @@ export default {
         open: async () => ({
           async observe() { return { location: 'app://fake/Home', root: node, viewport: { width: 1280, height: 720 } }; },
           async locate() { return [node]; },
-          restart: async () => undefined,
+          openApp: async () => undefined,
           dispose: async () => undefined,
         }),
         dispose: async () => undefined,
@@ -208,7 +208,7 @@ function toyEngine(
                     );
                   },
                 }),
-            async restart() {
+            async openApp() {
               lifecycle.push('restart');
             },
             async dispose() {

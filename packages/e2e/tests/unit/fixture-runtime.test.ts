@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { customLocator, defineEngine, EngineError, expectable, LOCATOR_ACTION_KINDS, TestError, type EngineHandle, type EngineSessionHandle, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
+import { ConfigurationError, customLocator, defineEngine, EngineError, expectable, LOCATOR_ACTION_KINDS, TestError, type EngineHandle, type EngineSessionHandle, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { credentials, secrets, setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { expect as expectFixture } from '../../src/expect/index.ts';
@@ -603,13 +603,17 @@ describe('app steering hooks', () => {
     const engine = engineOf({
       observe: async () => snapshot([]),
       navigate: async ({ url }) => { calls.push(`open ${url}`); },
-      restart: async () => { calls.push('restart'); },
+      openApp: async (options) => {
+        if (app.url === undefined) throw new ConfigurationError('APP_URL_REQUIRED', 'no app.url');
+        if ((options as { restart?: boolean } | undefined)?.restart) calls.push('restart');
+        calls.push(`open ${new URL(app.url).href}`);
+      },
       reset: async () => { calls.push('reset'); },
     });
     return { engine, calls, app };
   }
 
-  it('the deprecated restart and clearState run the hook, then reopen the app at its base URL through app.open', async () => {
+  it('the deprecated restart and clearState pass restart and reset through to openApp and reset', async () => {
     const { engine, calls, app } = steerable({ url: 'http://127.0.0.1:4599' });
     const { fixtures, steps } = await runtime(engine, {}, app);
     await fixtures.app.restart();
@@ -618,7 +622,7 @@ describe('app steering hooks', () => {
     expect(steps.all().map((step) => [step.api, step.label])).toEqual([['app.open', '{ restart: true }'], ['app.clearState', ''], ['app.open', '']]);
   });
 
-  it('baseUrl has no trailing slash, so a template joins a path onto it; app.open hands the engine the base URL, or the path as written', async () => {
+  it('baseUrl has no trailing slash, so a template joins a path onto it; app.open dispatches a path to navigate and options to openApp', async () => {
     const origin = steerable({ url: 'http://127.0.0.1:4599' });
     expect((await runtime(origin.engine, {}, origin.app)).fixtures.app.baseUrl).toBe('http://127.0.0.1:4599');
     const nested = steerable({ url: 'http://127.0.0.1:4599/app/' });
@@ -639,7 +643,7 @@ describe('app steering hooks', () => {
     expect(calls).toEqual(['reset']);
   });
 
-  /** A device: no address, a pinned app `restart` launches fresh, and links it opens (`navigate`); `links: false` is a desktop app's engine, which opens none. */
+  /** A device: no address, a pinned app `openApp` launches fresh, and links it opens (`navigate`); `links: false` is a desktop app's engine, which opens none. */
   function device(pinned = true, links = true) {
     const calls: string[] = [];
     const engine = defineEngine({
@@ -650,29 +654,19 @@ describe('app steering hooks', () => {
       validate: (app) => (typeof app.bundleId === 'string' ? { appIdentity: app.bundleId } : {}),
       start: startWith({
         observe: async () => snapshot([]),
-        ...(pinned ? { restart: async () => { calls.push('restart'); } } : {}),
+        ...(pinned ? { openApp: async () => { calls.push('restart'); } } : {}),
         ...(links ? { navigate: async ({ url }) => { calls.push(`navigate ${url}`); } } : {}),
       }),
     });
     return { engine, calls };
   }
 
-  it('app.open() on a device launches the pinned app fresh through restart, as one app.open step', async () => {
+  it('app.open() on a device launches the pinned app through openApp, as one app.open step', async () => {
     const { engine, calls } = device();
     const { fixtures, steps } = await runtime(engine, {}, { bundleId: 'com.example.app' });
     await fixtures.app.open();
     expect(calls).toEqual(['restart']);
     expect(steps.all().map((step) => [step.api, step.status])).toEqual([['app.open', 'passed']]);
-  });
-
-  it('app.open() on an engine that navigates and relaunches, with no app URL and no pinned app, is APP_URL_REQUIRED and launches nothing', async () => {
-    const { engine, calls } = device();
-    const { fixtures } = await runtime(engine);
-    await expect(fixtures.app.open()).rejects.toMatchObject({
-      code: 'APP_URL_REQUIRED',
-      message: expect.stringContaining('the target pins no app to launch'),
-    });
-    expect(calls).toEqual([]);
   });
 
   it('app.open(path) on a device hands the path to the engine as written, which resolves it against its link base', async () => {
@@ -681,6 +675,18 @@ describe('app steering hooks', () => {
     await fixtures.app.open('/orders');
     expect(calls).toEqual(['navigate /orders']);
     expect(steps.all().map((step) => [step.api, step.label, step.status])).toEqual([['app.open', '/orders', 'passed']]);
+  });
+
+  it('exposes the same public error codes to a test and its step report', async () => {
+    const engine = engineOf({
+      navigate: async () => undefined,
+      back: async () => { throw new EngineError('NOT_ACTIONABLE', 'no earlier page', { retryable: false }); },
+      closeApp: async () => { throw new EngineError('INVALID_STATE', 'already closed', { retryable: false }); },
+    });
+    const { fixtures, steps } = await runtime(engine);
+    await expect(fixtures.screen.back()).rejects.toMatchObject({ code: 'ACTION_FAILED', message: 'no earlier page' });
+    await expect(fixtures.app.close()).rejects.toMatchObject({ code: 'APP_NOT_OPEN', message: 'already closed' });
+    expect(steps.all().map((step) => step.error?.code)).toEqual(['ACTION_FAILED', 'APP_NOT_OPEN']);
   });
 
   it('rejects navigation and back with UNSUPPORTED_CAPABILITY on engines without them', async () => {
@@ -699,7 +705,7 @@ describe('app steering hooks', () => {
     const { fixtures } = await runtime(engine);
     await expect(fixtures.app.open()).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
-      message: expect.stringContaining('does not relaunch a pinned app'),
+      message: expect.stringContaining('does not implement openApp'),
     });
   });
 
@@ -707,7 +713,7 @@ describe('app steering hooks', () => {
     const reason = 'launching the app needs the build installed first with device.installApp()';
     const engine = engineOf({
       observe: async () => snapshot([]),
-      restart: async () => { throw new EngineError('UNSUPPORTED_CAPABILITY', reason, { retryable: false }); },
+      openApp: async () => { throw new EngineError('UNSUPPORTED_CAPABILITY', reason, { retryable: false }); },
     });
     const { fixtures } = await runtime(engine);
     await expect(fixtures.app.open()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: reason });

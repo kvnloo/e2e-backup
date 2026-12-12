@@ -30,7 +30,7 @@ describe('electron()', () => {
   it('opens a plain handle with the operations of a Chromium window driven over the DevTools protocol', async () => {
     const handle = await (await startWorker()).open({ signal });
     expect(Object.getPrototypeOf(handle)).toBe(Object.prototype);
-    // No `navigate`: the app loads its own pages, so the runner serves app.open() with restart. No `resize` or `storage` either.
+    // No `navigate`: the app loads its own pages, so openApp launches the process. No `resize` or `storage` either.
     expect(Object.keys(handle).toSorted()).toEqual([
       'actions',
       'artifacts',
@@ -44,11 +44,11 @@ describe('electron()', () => {
       'locate',
       'measureViewportIntersection',
       'observe',
+      'openApp',
       'perform',
       'performAt',
       'pointerActions',
       'reset',
-      'restart',
       'screens',
     ]);
     expect(handle.actions?.kinds).toContain('setInputFiles');
@@ -125,7 +125,7 @@ describe('electron()', () => {
     const extension = handle.extend!(testSteps(1_000), {} as Screen);
     expect(Object.keys(extension.app ?? {}).toSorted()).toEqual(['evaluate', 'menu', 'userDataDir']);
     expect(Object.keys(extension.context ?? {}).toSorted()).toEqual(['onDialog', 'waitForDownload']);
-    expect(typeof extension.appOpen).toBe('function');
+    expect(typeof handle.openApp).toBe('function');
     expect(extension.aliases).toBeUndefined();
     // Before the app first launched, only an installed binary's version is known.
     expect(Object.keys(extension.metadata ?? {}).toSorted()).toEqual(['chromium', 'version']);
@@ -191,8 +191,8 @@ describe('checkLaunchOptions', () => {
   const root = import.meta.dirname;
 
   it('gives a test\'s launch its arguments, variables, and directory, with nothing by default', () => {
-    expect(checkLaunchOptions(undefined, root)).toEqual({ args: [], env: {} });
-    expect(checkLaunchOptions({ launchArguments: ['--flag'], env: { A: '1' }, cwd: '.', timeout: 1000 }, root)).toEqual({ args: ['--flag'], env: { A: '1' }, cwd: '.' });
+    expect(checkLaunchOptions(undefined, root)).toEqual({ restart: false });
+    expect(checkLaunchOptions({ launchArguments: ['--flag'], env: { A: '1' }, cwd: '.', timeout: 1000 }, root)).toEqual({ restart: false, extra: { args: ['--flag'], env: { A: '1' }, cwd: '.' } });
   });
 
   it('refuses what the config refuses, as the test\'s own mistake', () => {

@@ -4,10 +4,10 @@
  * and state stay the engine's.
  */
 
-import { baseUrlOf, expectable, LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, type EngineSessionHandle, type Expectable } from '@e2e-dev/core/engine';
+import { expectable, LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS, type EngineSessionHandle, type Expectable } from '@e2e-dev/core/engine';
 import { browserExpectation, contextMembers, waitForUrlStep } from './browser.ts';
 import type { BidiContextExpectation, BidiExtension, BidiScreenMembers } from './fixtures.ts';
-import { navigation, screenKeyboard, screenMembers, urlResolver } from './page-members.ts';
+import { screenKeyboard, screenMembers, urlResolver } from './page-members.ts';
 import type { BidiSurface } from './surface.ts';
 
 export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExtension> {
@@ -21,11 +21,11 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
     pointerActions: { kinds: POINTER_ACTION_KINDS },
     measureViewportIntersection: (ref, call) => surface.measureViewportIntersection(ref, call),
     info: async () => surface.info(),
-    // Resolved here, so every caller (`app.open`, the agent's `navigate`) meets the scheme rule `screen.navigate` does.
+    // Resolved here, so screen and agent navigations follow the same scheme policy.
     navigate: async ({ url }, call) => surface.navigate(resolveUrl(url), 'complete', call, 'navigation'),
     back: (call) => surface.back(call),
     resize: (size, call) => surface.resize(size, call),
-    restart: (call) => surface.restart(call),
+    openApp: (options, call) => surface.openApp(options, call),
     closeApp: (call) => surface.closeApp(call),
     reset: (call) => surface.reset(call),
     flush: (call) => surface.flush(call),
@@ -53,12 +53,11 @@ export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExt
       return {
         context: members,
         metadata,
-        app: { baseUrl: base === undefined ? undefined : baseUrlOf(base) },
+        app: { baseUrl: base?.href.replace(/\/$/, '') },
         screen: (screen, _info, screenStep) => {
           const expectation = browserExpectation(surface, screenStep, resolveUrl, screen);
           const screenParts: Omit<BidiScreenMembers, 'keyboard' | keyof Expectable<BidiContextExpectation>> = {
             ...screenMembers(surface, screen, screenStep),
-            navigate: navigation(surface, screenStep, resolveUrl, 'screen.navigate'),
             waitForURL: waitForUrlStep(surface, screenStep, resolveUrl),
           };
           return expectable<Record<string, unknown>, BidiContextExpectation>({ ...screenParts }, () => expectation(false));

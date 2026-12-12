@@ -142,7 +142,7 @@ describe.each(browsers)('context.setNetwork in $name', ({ name, installed }) => 
       // Before the first page: the page that opens next is offline from its first request.
       await browser.setNetwork('offline');
       await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-      await handle.restart(operation());
+      await expect(handle.openApp({ restart: true }, operation())).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await handle.reset(operation());
       await expect(browser.goto('/')).rejects.toMatchObject({ code: 'ACTION_FAILED' });

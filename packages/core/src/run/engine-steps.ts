@@ -5,19 +5,17 @@
  */
 import type { EngineCall, EngineStepBudget, EngineStepFactory, EngineStepOptions } from '../engine/index.ts';
 import { engineCall } from '../engine/timing.ts';
-import type { SessionApp } from '../engine/surface.ts';
 import { asEngineError, ConfigurationError, TestError, translateEngineError } from '../internal/errors.ts';
 import { stepTimeout, withAbort, withTimeout } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import type { ResolvedConfig } from '../config/resolve.ts';
-import { failedOpen } from './app.ts';
 import type { AttemptEnvironment } from './fixtures.ts';
 
 /** Step names: a dotted path of lower-camel identifiers, such as `context.goto`. */
 const STEP_NAME_PATTERN = /^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/;
 
-/** What a step builder runs its steps in; `config.timeout` bounds a lifecycle step no program default bounds, and `target`'s app names where an `opens` step found nothing. */
-export type StepEnvironment = Pick<AttemptEnvironment, 'steps' | 'budget'> & { readonly config: Pick<ResolvedConfig, 'timeout'>; readonly target?: Pick<AttemptEnvironment['target'], 'app'> | undefined };
+/** What a step builder runs its steps in; `config.timeout` bounds a lifecycle step no program default bounds. */
+export type StepEnvironment = Pick<AttemptEnvironment, 'steps' | 'budget'> & { readonly config: Pick<ResolvedConfig, 'timeout'> };
 
 /**
  * The step builder over one locator engine: the attempt's own, or one
@@ -25,7 +23,7 @@ export type StepEnvironment = Pick<AttemptEnvironment, 'steps' | 'budget'> & { r
  * Timeouts are read per call, so the defaults `launch({ timeout })` sets
  * apply to every member.
  */
-export function engineStepFactory(environment: StepEnvironment, engine: LocatorEngine, scope: 'context' | 'screen' = 'context'): EngineStepFactory {
+export function engineStepFactory(environment: StepEnvironment, engine: LocatorEngine): EngineStepFactory {
   return <Args extends unknown[], Result>(options: EngineStepOptions<Args>, run: (call: EngineCall, ...args: Args) => Promise<Result>) => {
     const { name } = options;
     if (typeof name !== 'string' || !STEP_NAME_PATTERN.test(name)) {
@@ -40,16 +38,11 @@ export function engineStepFactory(environment: StepEnvironment, engine: LocatorE
         const body = async (): Promise<Result> => {
           const declared = typeof options.timeout === 'function' ? options.timeout(...args) : options.timeout;
           const timeoutMs = declared === false ? false : resolvedBudget(declared, engine, environment, name);
-          const url = options.browserUrl?.(...args);
           const operation = engine.operation(timeoutMs === false ? undefined : timeoutMs);
           const { call, done } = engineCall(timeoutMs === false ? { ...operation, timeoutMs: environment.budget.deadline.remaining() } : operation);
-          const target = environment.target;
-          const { app } = engine.session;
-          const running = options.opens === true ? openStep(app, () => opening(run(call, ...args), url, target)) : screenOnly(scope, app, () => run(call, ...args));
-          const bounded = timeoutMs === false ? running : withTimeout(running, timeoutMs, () => new TestError('ACTION_FAILED', `${name} exceeded its timeout of ${timeoutMs}ms`));
           try {
-            const result = await bounded;
-            if (options.closes === true) app.markClosed();
+            const running = run(call, ...args);
+            const result = await (timeoutMs === false ? running : withTimeout(running, timeoutMs, () => new TestError('ACTION_FAILED', `${name} exceeded its timeout of ${timeoutMs}ms`)));
             if (viewport !== undefined) environment.steps.attachViewport(viewport);
             return result;
           } finally {
@@ -60,30 +53,6 @@ export function engineStepFactory(environment: StepEnvironment, engine: LocatorE
       }, { verifies: options.verifies ?? kind === 'assertion' });
     };
   };
-}
-
-/** A step that opens the app: a refused connection is the app being down, reported inside the step, so the step records and redacts the error the caller gets. */
-function opening<Result>(running: Promise<Result>, url: string | undefined, target: StepEnvironment['target']): Promise<Result> {
-  return typeof url === 'string' && target !== undefined ? running.catch((cause: unknown) => Promise.reject(failedOpen(target, url, cause))) : running;
-}
-
-/** A step that opens the app: the app counts as open while it runs, so a read alongside it reaches the app, and stays open only if it succeeds. */
-async function openStep<Result>(app: Pick<SessionApp, 'opening'>, run: () => Promise<Result>): Promise<Result> {
-  const settle = app.opening();
-  try {
-    const result = await run();
-    settle(true);
-    return result;
-  } catch (cause) {
-    settle(false);
-    throw cause;
-  }
-}
-
-/** A screen's step reads or acts on the open app, so it fails fast with `APP_NOT_OPEN` before one opened; a context's step needs no app. */
-async function screenOnly<Result>(scope: 'context' | 'screen', app: Pick<SessionApp, 'requireOpen'>, run: () => Promise<Result>): Promise<Result> {
-  if (scope === 'screen') app.requireOpen();
-  return run();
 }
 
 /** Copy only the fields a report can carry. Optional metadata must not change the step's outcome. */

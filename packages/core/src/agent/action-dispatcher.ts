@@ -861,7 +861,7 @@ export class ActionDispatcher {
     }
     await this.runAction('navigate', async () => {
       // The engine's `navigate` resolves the URL and enforces its scheme policy.
-      await this.session.app.open(trimmed, this.accounting.operation());
+      await this.session.app.navigate(trimmed, this.accounting.operation());
       // Recorded without the app's origin, so replay opens the same path wherever the app runs then.
       return { name: 'navigate', url: appNavigation(trimmed, this.runtime.app.base?.origin) };
     });

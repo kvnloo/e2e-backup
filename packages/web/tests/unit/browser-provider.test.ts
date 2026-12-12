@@ -207,7 +207,7 @@ describe('web({ browser: provider })', () => {
       expect(preparation.engine.prepare).toBeTypeOf('function');
       const worker = await started(preparation);
       const handle = await opened(worker);
-      expect(handle.restart).toBeTypeOf('function');
+      expect(handle.openApp).toBeTypeOf('function');
       if (scope === 'worker') {
         expect(handle.storage).toBeDefined();
       } else {

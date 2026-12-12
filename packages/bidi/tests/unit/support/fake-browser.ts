@@ -109,5 +109,12 @@ export async function startedWorker(fake: ReturnType<typeof fakeBrowser>, option
 /** A handle open on a worker started on the fake, with what it reports kept in `heard`. */
 export async function started(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}, open: EngineOpenOptions = listening()): Promise<BidiSurface> {
   const worker = await startedWorker(fake, options);
-  return await worker.openSurface(open);
+  return await withTab(worker, open);
+}
+
+/** A surface with one tab ready for input. */
+export async function withTab(worker: BidiWorker, open: EngineOpenOptions = listening()): Promise<BidiSurface> {
+  const surface = await worker.openSurface(open);
+  await surface.openTab(operation());
+  return surface;
 }

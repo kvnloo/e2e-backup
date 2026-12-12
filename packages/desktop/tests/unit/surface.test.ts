@@ -131,7 +131,7 @@ describe('DesktopSurface: launching', () => {
     writeFileSync(path.join(bundle, 'Contents', 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.e2e.built</string><key>CFBundleExecutable</key><string>Built</string></dict></plist>');
     writeFileSync(path.join(bundle, 'Contents', 'MacOS', 'Built'), '', { mode: 0o755 });
     const { surface, fake } = await startedSurface({}, { projectRoot: directory, app: { appPath: 'Built.app', bundleId: 'dev.e2e.built' } });
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(last<{ path: string }>(fake, 'launch')?.path).toBe(realpathSync(bundle));
     await expect(startedSurface({}, { projectRoot: directory, app: { appPath: 'Built.app', bundleId: 'com.example.other' } })).rejects.toThrow(/is not the CFBundleIdentifier "dev.e2e.built"/);
   });
@@ -145,7 +145,7 @@ describe('DesktopSurface: launching', () => {
   it('says which app is missing when the bundle id names none, and takes nothing as its own', async () => {
     const theirs = standIn();
     const { surface } = await startedSurface({ launch: [failure('APP_NOT_FOUND', 'not_delivered', 'no installed app has the name or bundle id "dev.e2e.spike.form"')] });
-    await expect(surface.restart(operation())).rejects.toThrow(/no installed app has the name or bundle id "dev.e2e.spike.form"; check the target/);
+    await expect(surface.openApp(operation(), true)).rejects.toThrow(/no installed app has the name or bundle id "dev.e2e.spike.form"; check the target/);
     await surface.close(signal, 5_000);
     expect(await gone(theirs, 300)).toBe(false);
   });
@@ -154,13 +154,13 @@ describe('DesktopSurface: launching', () => {
     const { surface, fake } = await startedSurface({});
     const controller = new AbortController();
     controller.abort();
-    await expect(surface.restart({ ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(surface.openApp({ ...operation(), signal: controller.signal }, true)).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.of('launch')).toEqual([]);
   });
 
   it('reports an open LaunchServices refused as a failure that started nothing', async () => {
     const { surface } = await startedSurface({ launch: [failure('ACTION_FAILED', 'not_delivered', 'open could not start Built.app: its executable is missing', { kind: 'not_started' })] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/its executable is missing$/) });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/its executable is missing$/) });
     const started = Date.now();
     await surface.close(signal, 5_000);
     expect(Date.now() - started).toBeLessThan(1_000);
@@ -171,7 +171,7 @@ describe('DesktopSurface: launching', () => {
     const { surface } = await startedSurface({
       launch: [failure('ACTION_FAILED', 'not_delivered', 'open could not start Finder.app: Launchd job spawn failed', { kind: 'not_started', running_before: [running] })],
     });
-    await expect(surface.restart(operation())).rejects.toMatchObject({
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: expect.stringMatching(new RegExp(`^launch dev\\.e2e\\.spike\\.form: open could not start Finder\\.app: Launchd job spawn failed; a copy of it is already running \\(process ${running}\\)`)),
     });
@@ -179,7 +179,7 @@ describe('DesktopSurface: launching', () => {
 
   it('reports a launch whose process could not be told apart as one that may have committed, and quits the copy carrying its token', async () => {
     const { surface, fake } = await startedSurface({ launch: [spawnApp({ answer: failure('TIMEOUT', 'delivered_unverified', 'no new process carries the token', { kind: 'unclaimed' }) })] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', message: expect.stringMatching(/looks for it again/) });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', message: expect.stringMatching(/looks for it again/) });
     await surface.close(signal, 5_000);
     expect(await gone(fake.pid)).toBe(true);
   });
@@ -187,7 +187,7 @@ describe('DesktopSurface: launching', () => {
   it('keeps a launch that ran out of time pending, and the next quit kills the process the driver then reports', async () => {
     // The process carries no token: only the driver's late answer names it.
     const { surface, fake } = await startedSurface({ launch: [spawnApp({ token: false, sleepMs: 1_500 })] });
-    await expect(surface.restart({ ...operation(), timeoutMs: 600 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp({ ...operation(), timeoutMs: 600 }, true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     // The cut-off launch is cancelled, so a driver whose `open` had not run yet starts nothing.
     const { inputId } = last(fake, 'launch') as { inputId: number };
     expect(fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
@@ -200,7 +200,7 @@ describe('DesktopSurface: launching', () => {
   it('quits the process carrying the token of a launch that failed after it may have started the app', async () => {
     const theirs = standIn();
     const { surface, fake } = await startedSurface({ launch: [spawnApp({ answer: failure('TIMEOUT', 'delivered_unverified') })] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     await surface.close(signal, 5_000);
     expect(await gone(fake.pid)).toBe(true);
     expect(await gone(theirs, 300)).toBe(false);
@@ -208,7 +208,7 @@ describe('DesktopSurface: launching', () => {
 
   it('quits an app a launch that answered without one starts a moment later, by its token', async () => {
     const { surface, fake } = await startedSurface({ launch: [failure('TIMEOUT', 'delivered_unverified', 'no new process carries the token', { kind: 'unclaimed' })] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     const { token } = last<{ token: string }>(fake, 'launch')!;
     const late = standIn();
     setTimeout(() => fake.carriers.set(late, token), 350);
@@ -219,7 +219,7 @@ describe('DesktopSurface: launching', () => {
   it('ends a launch the driver gave up before open ran without looking for an app it never started', async () => {
     // The answer comes well after the cut-off, which comes well after the launch is sent, even on a loaded machine.
     const { surface } = await startedSurface({ launch: [{ ...failure('TIMEOUT', 'not_delivered', 'the launch was given up before open ran'), sleepMs: 3_000 }] });
-    await expect(surface.restart({ ...operation(), timeoutMs: 1_500 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp({ ...operation(), timeoutMs: 1_500 }, true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     const started = Date.now();
     await surface.close(signal, 5_000);
     // The quit waits only for the late answer (about 1.5 s after the cut-off), never for the look for a late app.
@@ -228,7 +228,7 @@ describe('DesktopSurface: launching', () => {
 
   it('keeps a launch pending when the quit has no time left to look for its late app, so the next quit still finds it', async () => {
     const { surface, fake } = await startedSurface({ launch: [failure('TIMEOUT', 'delivered_unverified', 'no new process carries the token', { kind: 'unclaimed' })] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     const { token } = last<{ token: string }>(fake, 'launch')!;
     await expect(surface.close(signal, 400)).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/ran out of time/) });
     const late = standIn();
@@ -239,7 +239,7 @@ describe('DesktopSurface: launching', () => {
 
   it('keeps a launch pending when the look for its late app is cancelled, so the next quit still finds it', async () => {
     const { surface, fake } = await startedSurface({ launch: [failure('TIMEOUT', 'delivered_unverified', 'no new process carries the token', { kind: 'unclaimed' })] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     const { token } = last<{ token: string }>(fake, 'launch')!;
     await expect(surface.close(AbortSignal.timeout(150), 5_000)).rejects.toMatchObject({ code: 'CANCELLED' });
     const late = standIn();
@@ -265,7 +265,7 @@ describe('DesktopSurface: launching', () => {
     // The launch answers late with a process and its start; by the quit, that id is a process that started at another time.
     const fake = fakeDriver({ launch: [(driver) => ({ ok: true, data: { app: 'SpikeForm', pid: driver.spawn({}), started: 7 }, sleepMs: 3_000 })] });
     const { surface } = await startedSurface(fake);
-    await expect(surface.restart({ ...operation(), timeoutMs: 1_500 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp({ ...operation(), timeoutMs: 1_500 }, true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     const pid = fake.pid;
     await expect(surface.close(signal, 5_000)).rejects.toThrow(/no process it started was found/);
     expect(await gone(pid, 300)).toBe(false);
@@ -274,7 +274,7 @@ describe('DesktopSurface: launching', () => {
   it('never takes a running copy without its launch token, and says the launch left nothing it could find', async () => {
     const theirs = standIn();
     const { surface } = await startedSurface({ launch: [failure('TIMEOUT', 'delivered_unverified')] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     // A budget the whole look for a late app fits in: one cut short proves nothing and keeps the launch pending.
     await expect(surface.close(signal, 5_000)).rejects.toThrow(/no process it started was found/);
     expect(await gone(theirs, 300)).toBe(false);
@@ -283,7 +283,7 @@ describe('DesktopSurface: launching', () => {
   it('keeps a launch whose process it could not look for, so the next quit looks again', async () => {
     const fake = fakeDriver({ launch: [spawnApp({ answer: failure('TIMEOUT', 'delivered_unverified') })] });
     const { surface } = await startedSurface(fake);
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     fake.lookupFails = true;
     await expect(surface.close(signal, 1_000)).rejects.toThrow(/could not tell whether a launch/);
     fake.lookupFails = false;
@@ -296,7 +296,7 @@ describe('DesktopSurface: launching', () => {
     const { surface } = await startedSurface(fake);
     const home = workerHome(surface);
     try {
-      await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+      await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
       fake.lookupFails = true;
       await expect(surface.dispose(signal, 1_000)).rejects.toThrow(/could not tell/);
       expect(readdirSync(home).toSorted()).toEqual(['app.json', 'owner']);
@@ -309,22 +309,22 @@ describe('DesktopSurface: launching', () => {
 
   it('leaves nothing to look for after an open whose budget ran out before it launched', async () => {
     const { surface, fake } = await startedSurface({});
-    await expect(surface.restart({ ...operation(), timeoutMs: 0 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    await expect(surface.openApp({ ...operation(), timeoutMs: 0 }, true)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
     expect(fake.of('launch')).toHaveLength(0);
     await surface.close(signal, 5_000);
   });
 
   it('opens again after a failed launch that left no process, rather than fail on the launch it cannot find', async () => {
     const { surface, fake } = await startedSurface({ launch: [failure('TIMEOUT', 'delivered_unverified'), spawnApp()] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
-    await surface.restart(operation());
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await surface.openApp(operation(), true);
     expect(fake.spawned).toHaveLength(1);
   });
 
   it("starts a reused handle's next host clean, though the last one left a launch it could not settle", async () => {
     const fake = fakeDriver({ launch: [failure('TIMEOUT', 'delivered_unverified')] });
     const { surface } = await startedSurface(fake);
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     fake.lookupFails = true;
     await expect(surface.close(signal, 1_000)).rejects.toThrow(/could not tell/);
     await expect(surface.dispose(signal, 1_000)).rejects.toThrow(/could not tell/);
@@ -332,13 +332,13 @@ describe('DesktopSurface: launching', () => {
     fake.lookupFails = false;
     fake.rescript({});
     await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.second' } }, env: {}, headed: false, signal, onEvent: () => undefined });
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(last(fake, 'launch')).toMatchObject({ bundleId: 'dev.e2e.spike.second' });
   });
 
   it('runs two overlapping opens one after the other, and leaves no copy running', async () => {
     const { surface, fake } = await startedSurface({});
-    await Promise.all([surface.restart(operation()), surface.restart(operation())]);
+    await Promise.all([surface.openApp(operation(), true), surface.openApp(operation(), true)]);
     await surface.close(signal, 5_000);
     expect(fake.spawned).toHaveLength(2);
     for (const pid of fake.spawned) expect(await gone(pid)).toBe(true);
@@ -376,7 +376,7 @@ describe('DesktopSurface: launching', () => {
   it('names the copy that was already running when no new process could be claimed', async () => {
     const running = standIn();
     const { surface } = await startedSurface({ launch: [failure('TIMEOUT', 'delivered_unverified', 'Form.app was opened, but no new process carries this launch\'s token', { kind: 'unclaimed', running_before: [running] })] });
-    await expect(surface.restart(operation())).rejects.toMatchObject({
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({
       code: 'ACTION_MAY_HAVE_COMMITTED',
       message: expect.stringMatching(new RegExp(`looks for it again; a copy of it was already running \\(process ${running}\\).*quit the running copy first, or drive it with desktop\\(\\{ attach: true \\}\\): otherwise the engine drives only a copy it launched$`)),
     });
@@ -407,10 +407,10 @@ describe('DesktopSurface: attaching to a running copy', () => {
 
   it('neither looks for nor attaches to a running copy once the open has no budget left', async () => {
     const { surface, fake } = await startedSurface({ runningCopies: [runningCopy()] }, attach);
-    await expect(surface.restart({ ...operation(), timeoutMs: 0 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false });
+    await expect(surface.openApp({ ...operation(), timeoutMs: 0 }, true)).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT', retryable: false });
     expect(fake.of('runningCopies')).toEqual([]);
     expect(fake.of('launch')).toEqual([]);
-    expect((await surface.observe(operation(), undefined)).root.children ?? []).toEqual([]);
+    await expect(surface.observe(operation(), undefined)).rejects.toMatchObject({ code: 'INVALID_STATE' });
   });
 
   it('launches its own copy when none runs, and quits it at the end as a test does', async () => {
@@ -427,16 +427,15 @@ describe('DesktopSurface: attaching to a running copy', () => {
     const { fake } = await launched({ runningCopies: [runningCopy(false, true)] }, attach);
     expect(last(fake, 'snapshot')).toMatchObject({ pid: fake.pid });
     const { surface: unsure, fake: other } = await startedSurface({ runningCopies: [runningCopy(false, false)] }, attach);
-    await expect(unsure.restart(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^2 copies of dev\.e2e\.spike\.form are running .*none is in front/) });
+    await expect(unsure.openApp(operation(), true)).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/^2 copies of dev\.e2e\.spike\.form are running .*none is in front/) });
     expect(other.of('launch')).toEqual([]);
   });
 
   it("refuses a running copy when the target declares launch arguments, which it cannot be given, and drives nothing", async () => {
     const { surface, fake } = await startedSurface({ runningCopies: [runningCopy()] }, { ...attach, launchArguments: { AppleLanguages: ['fr'] } });
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/cannot give a running copy the target's launchArguments/) });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/cannot give a running copy the target's launchArguments/) });
     expect(fake.of('launch')).toEqual([]);
-    // The copy it found is not the session's: the screen is empty, and nothing of the copy was read.
-    expect((await surface.observe(operation(), undefined)).root.children ?? []).toEqual([]);
+    await expect(surface.observe(operation(), undefined)).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect(fake.of('snapshot')).toEqual([]);
     expect(alive(fake.pid)).toBe(true);
   });
@@ -445,14 +444,14 @@ describe('DesktopSurface: attaching to a running copy', () => {
     const { surface, fake } = await launched({ runningCopies: [runningCopy()] }, attach);
     const copy = fake.pid;
     await expect(surface.closeApp(signal, 2_000)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/never quits it/) });
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(fake.of('runningCopies')).toHaveLength(2);
     expect(alive(copy)).toBe(true);
   });
 
   it('refuses app.close() while still looking for the copy to attach to', async () => {
     const { surface, fake } = await startedSurface({ runningCopies: [slowly(runningCopy(), 200)] }, attach);
-    const opening = surface.restart(operation());
+    const opening = surface.openApp(operation(), true);
     const closing = surface.closeApp(signal, 2_000);
     await opening;
     await expect(closing).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
@@ -464,7 +463,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
     const { surface, fake } = await startedSurface({ runningCopies: [runningCopy()], listWindows: [ok([])] }, attach);
     fake.locked = true;
     const started = Date.now();
-    await expect(surface.restart(operation())).rejects.toMatchObject(LOCKED);
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject(LOCKED);
     // The open fails anyway, so the user's app is not sent the reopen event first.
     expect(fake.of('reopen')).toEqual([]);
     expect(Date.now() - started).toBeLessThan(5_000);
@@ -475,7 +474,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
   it("waits for the attached copy's window to become readable, and fails as a launch does when it never does", async () => {
     const { surface } = await startedSurface({ runningCopies: [runningCopy()], listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, accessible: false }])] }, attach);
     useFakeClock();
-    await expect(onFakeClock(() => surface.restart({ ...operation(), timeoutMs: 15_000 }))).rejects.toMatchObject({
+    await expect(onFakeClock(() => surface.openApp({ ...operation(), timeoutMs: 15_000 }, true))).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       message: 'SpikeForm runs, but its window cannot be read through accessibility: the last read listed 1 window, 1 unreadable. The window may be off screen',
     });
@@ -484,7 +483,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
   it('opens an attached copy that opens no window on the reopen event with no window, without waiting for one', async () => {
     const { surface, fake, logs } = await startedSurface({ runningCopies: [runningCopy()], reopen: [ok({ sent: true, window: false })], listWindows: [ok([])] }, attach);
     const started = Date.now();
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(last(fake, 'reopen')).toBe(fake.pid);
     const [, copyStarted, inputId] = fake.of('reopen').at(-1)?.args ?? [];
@@ -497,7 +496,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
 
   it('sends an attached copy with no window the reopen event, and opens on the window it shows', async () => {
     const { surface, fake, logs } = await startedSurface({ runningCopies: [runningCopy()], reopen: [ok({ sent: true, window: true })] }, attach);
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(fake.of('reopen')).toHaveLength(1);
     expect(logs.at(-1)).toBe('SpikeForm showed no window, so the session sent it the reopen event a click on its Dock icon sends, and it opened one in the background');
     expect((await surface.observe(operation(), undefined)).root.children ?? []).not.toEqual([]);
@@ -506,7 +505,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
   it('opens with no window and says why when the reopen event could not be sent', async () => {
     const refused = failure('ACTION_NOT_SUPPORTED', 'not_delivered', '2 copies of dev.e2e.spike.form run, and the reopen event names the app by its bundle id, so it could reach another copy');
     const { surface, logs } = await startedSurface({ runningCopies: [runningCopy()], reopen: [refused], listWindows: [ok([])] }, attach);
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(logs.at(-1)).toBe(
       'SpikeForm shows no window, and the session could not send it the reopen event that opens one (2 copies of dev.e2e.spike.form run, and the reopen event names the app by its bundle id, so it could reach another copy); it opens with no window',
     );
@@ -516,7 +515,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
   it('never says the reopen event was not sent when the driver cannot tell whether it went', async () => {
     const unconfirmed = failure('TIMEOUT', 'delivered_unverified', 'reopening dev.e2e.spike.form did not finish in time');
     const { surface, logs } = await startedSurface({ runningCopies: [runningCopy()], reopen: [unconfirmed], listWindows: [ok([])] }, attach);
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(logs.at(-1)).toBe(
       'SpikeForm shows no window, and the reopen event the session sent may or may not have reached it (reopening dev.e2e.spike.form did not finish in time); it opens on the screen it shows now',
     );
@@ -526,7 +525,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
     const { surface, fake } = await startedSurface({ runningCopies: [runningCopy()], reopen: [{ ...ok({ sent: true, window: true }), sleepMs: 2_000 }] }, attach);
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 100);
-    await expect(surface.restart({ ...operation(), signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(surface.openApp({ ...operation(), signal: controller.signal }, true)).rejects.toMatchObject({ code: 'CANCELLED' });
     const [, , inputId] = fake.of('reopen').at(-1)?.args ?? [];
     expect(fake.of('cancelInput').map((entry) => entry.args)).toEqual([[inputId]]);
   });
@@ -538,7 +537,7 @@ describe('DesktopSurface: attaching to a running copy', () => {
 
   it('says which app is missing when the bundle id names none', async () => {
     const { surface } = await startedSurface({ runningCopies: [failure('APP_NOT_FOUND', 'not_delivered', 'no installed app has the name or bundle id "dev.e2e.spike.form"')] }, attach);
-    await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/check the target's app\.bundleId or app\.appPath$/) });
+    await expect(surface.openApp(operation(), true)).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/check the target's app\.bundleId or app\.appPath$/) });
   });
 });
 
@@ -637,8 +636,7 @@ describe('DesktopSurface: reading', () => {
     const { surface, fake } = await launched({}, { observe: false });
     await surface.closeApp(signal, 5_000);
     const before = fake.calls.filter((call) => call.method === 'snapshot' || call.method === 'listWindows').length;
-    const observed = await surface.observe(operation(), undefined);
-    expect(observed.root.children).toBeUndefined();
+    await expect(surface.observe(operation(), undefined)).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/open it with app\.open\(\)/) });
     await expect(surface.pressKey('Enter', operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await expect(surface.typeText('x', { replace: false }, operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/open it with app\.open\(\)/) });
@@ -1470,7 +1468,7 @@ describe('DesktopSurface: acting', () => {
   it('scrolls the window on a root swipe right after a restart, by its momentum', async () => {
     const scrollable = screen('w-mine', { name: 'List', bounds: { x: 0, y: 0, width: 100, height: 100 }, children: [{ role: 'scrollarea', ref_id: '@s9:e1', available_actions: ['Scroll'], scroll_axes: ['vertical', 'horizontal'] }] });
     const { surface, fake } = await launched({ snapshot: [scrollable] }, { observe: false });
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     await surface.perform({ id: 'root', revision: '' }, { kind: 'swipe', direction: 'down' }, operation());
     expect(last(fake, 'act')).toMatchObject({ ref: '@s9:e1', action: 'scroll', direction: 'down', pages: 0.5 });
     await surface.perform({ id: 'root', revision: '' }, { kind: 'swipe', direction: 'up', momentum: 'fast' }, operation());
@@ -1587,7 +1585,7 @@ describe('DesktopSurface: keys', () => {
     const { surface, fake } = await launched({});
     await surface.pressKey('ControlOrMeta+c', operation());
     await surface.close(signal, 5_000);
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     await surface.pressKey('ControlOrMeta+c', operation());
     await surface.close(signal, 5_000);
     const holders = fake.of('press').map((call) => (call.args[0] as { clipboardHolder?: number }).clipboardHolder);
@@ -1630,7 +1628,7 @@ describe('DesktopSurface: keys', () => {
     expect(paste(fake)).toBe('hello');
     await surface.close(signal, 5_000);
     surface.open({});
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     await surface.pressKey('ControlOrMeta+v', operation());
     expect(paste(fake)).toBeUndefined();
   });
@@ -1648,7 +1646,7 @@ describe('DesktopSurface: keys', () => {
     await vi.waitFor(() => expect(fake.of('press')).toHaveLength(1));
     await surface.close(signal, 5_000);
     surface.open({});
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     // The Copy answers only now, after the next handle opened.
     answer();
     await copy;
@@ -1673,7 +1671,7 @@ describe('DesktopSurface: keys', () => {
     const copy = surface.pressKey('ControlOrMeta+c', operation());
     await surface.close(signal, 5_000);
     surface.open({});
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     answer();
     await expect(copy).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/closed before the key went to the driver; nothing was sent/) });
     expect(fake.of('press')).toEqual([]);
@@ -2279,7 +2277,7 @@ describe('DesktopSurface: quitting', () => {
     const first = fake.pid;
     await surface.closeApp(signal, 5_000);
     expect(await gone(first)).toBe(true);
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(fake.pid).not.toBe(first);
   });
 

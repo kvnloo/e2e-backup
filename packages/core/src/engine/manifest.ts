@@ -28,7 +28,7 @@ const HANDLE_MEMBERS: readonly string[] = [
   'navigate',
   'back',
   'resize',
-  'restart',
+  'openApp',
   'reset',
   'closeApp',
   'flush',

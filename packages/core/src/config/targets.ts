@@ -129,16 +129,12 @@ export function bindTargets(targets: readonly ResolvedTarget[], projectRoot: str
 
 /**
  * Whether `app.open()` on the target launches a pinned app instead of
- * opening a URL: the target has no app URL, the session's handle relaunches
- * an app in `restart`, and there is an app to relaunch. That is one the
- * engine's `validate` named (`appIdentity`), as on a device, or, on a handle
- * that cannot navigate, the one it launches itself. A browser restarts too,
- * but with no URL it has nothing to open. Explore and an MCP session launch
- * the app before their first observation, the way a test does.
+ * opening a URL. Engines that can also navigate need an app identity
+ * to distinguish a pinned app from a browser without a configured URL.
  */
 export function launchesPinnedApp(target: Pick<ResolvedTarget, 'app'>, session: Pick<TargetSession, 'app' | 'verbs'>): boolean {
   const { app } = target;
-  if (app.base !== undefined || session.app.restart === undefined) return false;
+  if (app.base !== undefined || session.app.open === undefined) return false;
   return app.appIdentity !== undefined || !session.verbs.has('navigate');
 }
 

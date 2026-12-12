@@ -48,25 +48,8 @@ function requireSelector(method: string, selector: unknown): string {
   return selector;
 }
 
-/**
- * A navigation of the tab the call names to an allowed URL, recorded as
- * `api`: `screen.navigate`. It waits for the page to load.
- */
-export function navigation(surface: BidiSurface, step: EngineStepFactory, resolveUrl: (url: string) => string, api: string): (url: string, options?: unknown) => Promise<void> {
-  // Options of any type: core passes `screen.navigate` whatever the test gave it.
-  return step<[url: string, options?: unknown], void>(
-    { name: api, label: (url) => String(url), opens: true, browserUrl: (url) => url, timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
-    async (call, url, options) => {
-      if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${api} takes the URL to open, as a string`);
-      if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', `${api} options must be a plain object`);
-      rejectUnknownOptions(api, options, ['timeout']);
-      await surface.navigate(resolveUrl(url), 'complete', call, api);
-    },
-  );
-}
-
 /** The page members of one screen, on that screen's tab whichever one is shown: its page calls, history, mouse, and selector queries. */
-export function screenMembers(surface: BidiSurface, screen: ScreenScope, step: EngineStepFactory): Omit<BidiScreenMembers, 'navigate' | 'keyboard' | 'waitForURL' | keyof Expectable<BidiContextExpectation>> {
+export function screenMembers(surface: BidiSurface, screen: ScreenScope, step: EngineStepFactory): Omit<BidiScreenMembers, 'keyboard' | 'waitForURL' | keyof Expectable<BidiContextExpectation>> {
   /** A history step of the call's tab: the lifecycle budget unless its options name one. */
   const history = (name: 'reload' | 'forward', run: (tab: Tab, call: EngineCall) => Promise<void>) =>
     step<[options?: Options], void>({ name: `screen.${name}`, timeout: (options) => timeoutOption(options) ?? 'lifecycle' }, async (call, options) => {
@@ -80,11 +63,6 @@ export function screenMembers(surface: BidiSurface, screen: ScreenScope, step: E
   return {
     url: currentUrl(surface, step, 'screen.url'),
     evaluate: evaluation(surface, step, 'screen.evaluate'),
-    // An action's budget, as a tap that goes back is: a page that never finishes loading the entry before fails at the action timeout.
-    back: step<[options?: Options], void>({ name: 'screen.back', timeout: (options) => timeoutOption(options) ?? 'action' }, async (call, options) => {
-      rejectUnknownOptions('screen.back', options, ['timeout']);
-      await surface.traverse(surface.tabFor(call), -1, call);
-    }),
     reload: history('reload', (tab, call) => surface.reload(tab, call)),
     forward: history('forward', (tab, call) => surface.traverse(tab, 1, call)),
     mouse: {

@@ -456,8 +456,7 @@ describe('trace cache: the recorded end state gates self-finalization', () => {
 
 const TOOLS_ONLY_SUITE = `import { test } from 'e2e';
 
-test('tools-only step', async ({ agent, app }) => {
-  await app.open();
+test('tools-only step', async ({ agent }) => {
   await agent.act('do the work with your own tools');
 });
 `;
@@ -476,7 +475,7 @@ describe('trace cache: an engine-independent executor is not gated by the cache'
       const outcome = await runExisting(project, {
         appUrl: FAKE_APP_URL,
         config: {
-          targets: [{ name: 'toy', engine, app: { url: FAKE_APP_URL } }],
+          targets: [{ name: 'toy', engine }],
           cache: 'read-write',
           agents: {
             default: {

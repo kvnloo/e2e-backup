@@ -89,7 +89,7 @@ export type OwnScreen =
  * expectation surface `expectable` attached comes along, so `expect()` of
  * the core object reaches it.
  */
-function addMembers<T extends object>(core: T, members: object, what: string, reserved: readonly string[] = []): T {
+export function addMembers<T extends object>(core: T, members: object, what: string, reserved: readonly string[] = []): T {
   for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(members))) {
     const navigation = what === 'screen' && (name === 'navigate' || name === 'back') && typeof descriptor.value === 'function';
     if ((!navigation && name in core) || reserved.includes(name)) {
@@ -109,16 +109,17 @@ function addMembers<T extends object>(core: T, members: object, what: string, re
 function windowMembers(context: ScreenContext, id: string): Omit<WindowScreen, keyof Screen> {
   const { engine, steps } = context;
   const { windows } = engine.session;
-  const find = async (): Promise<EngineScreen | undefined> =>
-    (await windows.list(engine.operation())).find((each) => (id === FIRST_SCREEN ? each.first : each.id === id));
+  const find = async (readTitle = false): Promise<EngineScreen | undefined> => {
+    // Only a title reads the named screen. A closed screen can still report isClosed() and accept close().
+    const { screenId: _screen, ...operation } = engine.operation();
+    const listed = await windows.list(readTitle ? { ...operation, screenId: id } : operation);
+    return listed.find((each) => (id === FIRST_SCREEN ? each.first : each.id === id));
+  };
   return {
     async title(): Promise<string> {
       try {
-        engine.session.app.requireOpen();
-        const found = await find();
+        const found = await find(true);
         if (found !== undefined) return found.title;
-        // The app can quit while the engine lists its windows.
-        engine.session.app.requireOpen();
       } catch (cause) {
         throw translateEngineError(cause);
       }

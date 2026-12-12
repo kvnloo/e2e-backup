@@ -12,7 +12,10 @@
  */
 
 import {
+  Deadline,
   FIRST_SCREEN,
+  rejectUnknownOptions,
+  resolveNavigationUrl,
   sleep,
   TestError,
   type EngineApp,
@@ -35,6 +38,7 @@ import {
   type ViewportPoint,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
+import type { AppOpenOptions } from '@e2e-dev/core';
 import { prefersBase64Transfer } from '@e2e-dev/dom';
 import { performAtPoint, performOnNode, pressKey, scrollTabTo, swipeTab, typeText, type ActionContext } from './actions.ts';
 import { Budget, answerOr, answerWithin, withBudget } from './budget.ts';
@@ -109,7 +113,7 @@ export class BidiSurface implements EngineDisposable {
 
   // --- the handle's lifecycle ---
 
-  /** Opens the handle's user context and its first tab. */
+  /** Opens the handle's user context. */
   async open(): Promise<void> {
     await this.openUserContext(this.generation);
   }
@@ -253,7 +257,7 @@ export class BidiSurface implements EngineDisposable {
   }
 
   /**
-   * Makes the handle's user context and its first tab, for `generation`: once
+   * Makes the handle's user context, for `generation`: once
    * a newer one took over (the handle closed, or its state was cleared again),
    * it removes what it made and changes nothing.
    */
@@ -279,9 +283,6 @@ export class BidiSurface implements EngineDisposable {
     this.pendingUserContext = undefined;
     // From here the context is sized and owned by the surface: whoever takes over removes it.
     this.userContext = userContext;
-    const tab = await this.newTab(generation);
-    if (generation !== this.generation) throw superseded();
-    this.tabs.startOver(tab);
   }
 
   /**
@@ -380,6 +381,21 @@ export class BidiSurface implements EngineDisposable {
   async back(call: EngineCall): Promise<void> {
     const tab = this.tabFor(call);
     await withBudget(call, 'back', (budget) => tab.exclusive(() => tab.navigating(() => traverseHistory(() => this.connection(), tab, -1, budget))));
+  }
+
+  /** Activate the first tab or open the configured URL, keeping this user context on restart. */
+  async openApp(given: unknown, call: EngineCall): Promise<void> {
+    const options = given as AppOpenOptions | undefined;
+    rejectUnknownOptions('app.open', options, ['restart', 'timeout']);
+    if (!options?.restart && this.tabs.firstOpen) {
+      const first = this.tabs.named(FIRST_SCREEN);
+      if (first !== this.tabs.shown) await this.showTab(first, call);
+      return;
+    }
+    const url = resolveNavigationUrl(this.app.base?.href ?? '', this.app.base).url;
+    const deadline = new Deadline(call.timeoutMs);
+    if (options?.restart) await this.restart(call);
+    await this.navigate(url, 'complete', { ...call, screenId: FIRST_SCREEN, timeoutMs: deadline.remaining() }, 'app.open');
   }
 
   /** `restart`: closes every tab of the handle and opens a blank one, keeping cookies and storage. */
@@ -703,6 +719,7 @@ export class BidiSurface implements EngineDisposable {
   async listScreens(call: EngineCall): Promise<readonly EngineScreen[]> {
     return await withBudget(call, 'screens', async () => {
       const read = await Promise.all(this.tabs.open.map((tab) => this.describe(tab, call)));
+      if (call.screenId !== undefined && !read.some(Boolean)) throw invalidState(NO_TAB_OPEN);
       return read.filter((screen) => screen !== undefined);
     });
   }

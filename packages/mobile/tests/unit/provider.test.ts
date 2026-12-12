@@ -286,7 +286,7 @@ describe('device provider', () => {
     await h.start({ worker: workerData(prepared, 0) });
     expect(h.fake.methods().filter((method) => method === 'apps.install')).toEqual([]);
     await h.open();
-    await h.handle.restart!({ signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' });
+    await h.handle.openApp!({ restart: true }, { signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' });
     expect(h.fake.lastArgs('apps.open')).toMatchObject({ app: 'com.example.app', device: 'sim-0', relaunch: true });
   });
 
@@ -386,6 +386,7 @@ describe('device provider', () => {
     await h.start({ worker: workerData(prepared, 0) });
     await h.open();
     const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 30_000, origin: 'test' };
+    await h.handle.openApp!(undefined, operation);
     const before = h.fake.calls.length;
     const pressed = h.handle.keyboard!.press({ key: 'Backspace' }, operation);
     // A WebDriver session types the \b as text, so Android refuses it there;

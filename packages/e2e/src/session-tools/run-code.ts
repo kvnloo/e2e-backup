@@ -332,9 +332,9 @@ function memberAliases(scope: Readonly<Record<string, unknown>>, attempt: RunCod
  * run their steps in this call's budget.
  */
 function codeScreen(pinned: ScreenContext, attempt: Pick<RunCodeAttempt, 'session' | 'budget' | 'agentRuntime' | 'fixtureBase'>): Screen {
-  const stepOf = (engine: ScreenContext['engine'], scope?: 'context' | 'screen') => engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget, config: attempt.fixtureBase.config, target: attempt.fixtureBase.target }, engine, scope);
+  const stepOf = (engine: ScreenContext['engine']) => engineStepFactory({ steps: attempt.agentRuntime.steps, budget: attempt.budget, config: attempt.fixtureBase.config }, engine);
   const extension = lazily(() => attempt.session.extend(stepOf(pinned.engine), createScreen(pinned)));
-  const extender = engineScreenExtender(extension, (engine) => stepOf(engine, 'screen'), attempt.fixtureBase.target);
+  const extender = engineScreenExtender(extension, stepOf, attempt.fixtureBase.target);
   return ownScreen(pinned, extender, (engine) => appLifecycle(attempt.fixtureBase, engine)).screen;
 }
 

@@ -5,15 +5,15 @@
  */
 
 import path from 'node:path';
-import { FIRST_SCREEN } from '../engine/contract.ts';
+import { addMembers } from './context.ts';
 import { ConfigurationError, errorMessage, InfrastructureError, TestError } from '../internal/errors.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
-import { Deadline, stepTimeout } from '../internal/time.ts';
+import { stepTimeout } from '../internal/time.ts';
 import { baseUrlOf } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { launchesPinnedApp } from '../config/targets.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { ActionOptions, App, AppOpenOptions, AppScreenshotOptions, CommandConfig, DeprecatedAppMembers, NavigateOptions, RecordedVideo, RecordingOptions, TestApp } from '../types.ts';
+import type { ActionOptions, App, AppOpenOptions, AppScreenshotOptions, CommandConfig, DeprecatedAppMembers, RecordedVideo, RecordingOptions, TestApp } from '../types.ts';
 import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from './app-screenshot.ts';
 import type { AttemptEnvironment } from './fixtures.ts';
 import { sessionRecordings } from './recordings.ts';
@@ -26,18 +26,12 @@ import { rememberStorage, restorableStorage } from './storage-blob.ts';
  * members of the test's `app`, `screen`, and `context` share one
  * implementation.
  */
-export interface AppLifecycle {
+export interface AppLifecycle extends App {
   readonly baseUrl: string | undefined;
   /** Whether `open()` opens something: the app URL, or a pinned app to launch. */
   opens(): boolean;
-  /** Records an open the engine's own `appOpen` did. */
-  opened(): void;
-  /** `app.open()` where the engine has no open of its own: the first screen at the app's URL, else the pinned app launched fresh. */
-  open(api: string, options: { readonly restart: boolean; readonly timeout: number | undefined }): Promise<void>;
   /** Opens `url` as written on the first screen, as the engine's `navigate` resolves it: the deprecated `app.open(path)`. */
-  openPath(api: string, url: string, options?: NavigateOptions): Promise<void>;
-  /** `app.close()`: the engine's `closeApp`; `timeout` replaces the lifecycle timeout. */
-  close(api: string, timeout: number | undefined): Promise<void>;
+  openPath(api: string, url: string, options?: ActionOptions): Promise<void>;
   /** Closes the app when it runs and clears persisted storage; the app stays closed. */
   clear(api: string): Promise<void>;
   back(api: string, options?: ActionOptions): Promise<void>;
@@ -81,7 +75,7 @@ function unreachableApp(cause: unknown, url: string, command: CommandConfig | un
 }
 
 /** What an open of `url` on `target` that failed with `cause` throws: a refused connection as the app being down, at the URL resolved against the app's for display; else `cause`. */
-export function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unknown): unknown {
+function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unknown): unknown {
   const { base } = target.app;
   if (base === undefined && !/^https?:\/\//i.test(url)) return cause;
   const shown = base !== undefined && URL.canParse(url, base.href) ? new URL(url, base.href).href : url;
@@ -97,44 +91,6 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
   const recordings = sessionRecordings(environment.session, target.name);
   /** What bounds an open or a close: the default a program set, else the test's timeout. */
   const lifecycleMs = (): number => engine.lifecycleTimeout ?? config.timeout;
-  const navigates = (): boolean => engine.session.verbs.has('navigate');
-
-  /**
-   * Opens `url` as written through the engine's `navigate`, which resolves
-   * it and enforces its scheme policy; a refused connection is reported as
-   * the app being down, at the URL resolved against the app's for display.
-   */
-  const openAt = async (url: string, timeoutMs: number): Promise<void> => {
-    try {
-      await engine.session.app.open(url, engine.operation(timeoutMs));
-    } catch (cause) {
-      throw failedOpen(target, url, cause);
-    }
-  };
-
-  /**
-   * Launches the pinned app fresh through the engine's `restart`, on a
-   * target with no URL. An engine without `restart` is refused here; one
-   * with it reports its own reason it cannot launch, such as a build not
-   * installed yet.
-   */
-  const relaunchPinnedApp = async (api: string, timeoutMs: number): Promise<void> => {
-    const restart = engine.session.app.restart;
-    if (restart === undefined) {
-      throw new ConfigurationError(
-        'UNSUPPORTED_CAPABILITY',
-        `${api}() has nothing to open on target "${target.name}": it has no app URL, and engine ${target.engine.name} does not relaunch a pinned app`,
-      );
-    }
-    // An engine that navigates opens a URL; only a pinned app (a bundle id or app path) gives it something to launch instead.
-    if (!launchesPinnedApp(target, engine.session)) {
-      throw new ConfigurationError(
-        'APP_URL_REQUIRED',
-        `${api}() needs an app URL and target "${target.name}" has none: engine ${target.engine.name} navigates, and the target pins no app to launch`,
-      );
-    }
-    await restart(engine.operation(timeoutMs));
-  };
 
   /** The engine's storage capability, or `UNSUPPORTED_CAPABILITY` naming `api`. */
   const storage = (api: string) => {
@@ -148,54 +104,47 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
   return {
     baseUrl: target.app.base === undefined ? undefined : baseUrlOf(target.app.base),
     opens: () => target.app.base !== undefined || launchesPinnedApp(target, engine.session),
-    opened: () => engine.session.app.opened(),
-    open: (api, { restart, timeout }) =>
-      steps.run('app', api, restart ? '{ restart: true }' : '', async () => {
-        const deadline = new Deadline(timeout ?? lifecycleMs());
-        const base = target.app.base;
-        if (base === undefined || !navigates()) return relaunchPinnedApp(api, deadline.remaining());
-        const { app, windows } = engine.session;
-        if (!restart && app.isOpen && windows.addressable) {
-          const first = (await windows.list(engine.operation(deadline.remaining()))).find((each) => each.first);
-          if (first !== undefined) {
-            if (!first.focused) await windows.focus(FIRST_SCREEN, engine.operation(deadline.remaining()));
-            return;
-          }
+    async open(options) {
+      if (typeof options === 'string') throw new TestError('INVALID_ARGUMENT', `app.open() takes options, not a path: open one with screen.navigate(${JSON.stringify(options)})`);
+      if (options !== undefined && !isPlainObject(options)) throw new TestError('INVALID_ARGUMENT', 'app.open() takes an options object');
+      if (options?.restart !== undefined && typeof options.restart !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'app.open() option restart must be a boolean');
+      const timeout = stepTimeout(options?.timeout, 'app.open') ?? lifecycleMs();
+      await steps.run('app', 'app.open', options?.restart === true ? '{ restart: true }' : '', async () => {
+        const { open } = engine.session.app;
+        if (open === undefined) throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `app.open() cannot run on target "${target.name}": engine ${target.engine.name} does not implement openApp`);
+        try {
+          await open(options, engine.operation(timeout));
+        } catch (cause) {
+          throw target.app.base === undefined ? cause : failedOpen(target, target.app.base.href, cause);
         }
-        if (restart) {
-          const recreate = engine.session.app.restart;
-          if (recreate === undefined) {
-            throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api}({ restart: true }) cannot run on target "${target.name}": engine ${target.engine.name} does not restart its app`);
-          }
-          await recreate(engine.operation(deadline.remaining()));
-        }
-        await openAt(base.href, deadline.remaining());
-      }),
+      });
+    },
+    async close(options) {
+      rejectUnknownOptions('app.close', options, ['timeout']);
+      const timeout = stepTimeout(options?.timeout, 'app.close') ?? lifecycleMs();
+      await steps.run('app', 'app.close', '', () => engine.session.app.close(engine.operation(timeout)));
+    },
     openPath: (api, url, options) =>
       steps.run('app', api, String(url), async () => {
         if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${api} takes the URL to open, as a string`);
         rejectUnknownOptions(api, options, ['timeout']);
-        if (!navigates()) {
+        if (!engine.session.verbs.has('navigate')) {
           throw new ConfigurationError(
             'UNSUPPORTED_CAPABILITY',
             `${api}("${url}") cannot run on target "${target.name}": engine ${target.engine.name} opens no URL or link, it launches the app and takes no path`,
           );
         }
-        await openAt(url, stepTimeout(options?.timeout, api) ?? lifecycleMs());
-      }),
-    close: (api, timeout) =>
-      steps.run('app', api, '', async () => {
-        const close = engine.session.app.close;
-        if (close === undefined) {
-          throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api}() cannot run on target "${target.name}": engine ${target.engine.name} does not close its app`);
+        try {
+          await engine.session.app.navigate(url, engine.operation(stepTimeout(options?.timeout, api) ?? lifecycleMs()));
+        } catch (cause) {
+          throw failedOpen(target, url, cause);
         }
-        await close(engine.operation(timeout ?? lifecycleMs()));
       }),
     // Like restore, reset owns the close so a refused operation leaves the running app alone.
     clear: (api) => steps.run('app', api, '', () => engine.session.app.reset(engine.operation(lifecycleMs()))),
     back: (api, options) => steps.run('app', api, '', async () => {
       rejectUnknownOptions(api, options, ['timeout']);
-      if (!engine.session.verbs.has('back') || (api === 'screen.back' && !navigates())) {
+      if (!engine.session.verbs.has('back') || (api === 'screen.back' && !engine.session.verbs.has('navigate'))) {
         throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `${api}() is unavailable on target "${target.name}"`);
       }
       await engine.session.app.back(engine.operation(stepTimeout(options?.timeout, api) ?? engine.actionTimeout));
@@ -242,75 +191,23 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
   };
 }
 
-/** What an `app` is built from: the lifecycle of its session, and what the engine adds (`EngineExtension.app` and `appOpen`). */
-export interface AppParts {
-  readonly lifecycle: AppLifecycle;
-  /** Read on the first call or member read: the engine's extension is built lazily. */
-  readonly extension: () => { readonly app?: object | undefined; readonly appOpen?: ((options?: unknown) => Promise<void>) | undefined } | undefined;
-  readonly engineName: string;
-}
-
-/** The core members of `app`, which an engine's may not replace. */
-const CORE_APP_MEMBERS = ['open', 'close'] as const satisfies readonly (keyof App)[];
-
 /** Each `app` built here, with whether its `open()` opens anything (`opensApp`). */
 const appsOpening = new WeakMap<object, () => boolean>();
 
 /**
  * Whether `app.open()` opens something on the app's session: the target's
- * app URL, or the pinned app its handle launches (`launchesPinnedApp`), or
- * an engine's own open. False for an app built elsewhere.
+ * app URL, or the pinned app its handle launches (`launchesPinnedApp`). False for an app built elsewhere.
  */
 export function opensApp(app: object): boolean {
   return appsOpening.get(app)?.() ?? false;
 }
 
-/** Checks what every `app.open()` takes before an engine's open reads it: nothing, or an options object. */
-function checkOpenOptions(options: unknown): void {
-  if (options === undefined) return;
-  if (typeof options === 'string') throw new TestError('INVALID_ARGUMENT', `app.open() takes options, not a path: open one with screen.navigate(${JSON.stringify(options)})`);
-  if (!isPlainObject(options)) throw new TestError('INVALID_ARGUMENT', 'app.open() takes { restart, timeout } and the options the engine adds');
-}
-
-/** The `app` of a context: `open` and `close`, and what the engine adds beside them. */
-export function createApp(parts: AppParts): App {
-  const { lifecycle } = parts;
-  // Async, so a refused argument rejects as every other failure of the call does.
-  const core: App = {
-    open: async (options?: AppOpenOptions) => {
-      checkOpenOptions(options);
-      const engineOpen = parts.extension()?.appOpen;
-      if (engineOpen !== undefined) {
-        if (typeof engineOpen !== 'function') throw new ConfigurationError('INVALID_CONFIG', `engine ${parts.engineName}: extend().appOpen must be a function`);
-        await engineOpen(options);
-        // An engine's own open is an open whether or not it built it as a step with `opens`.
-        lifecycle.opened();
-        return;
-      }
-      rejectUnknownOptions('app.open', options, ['restart', 'timeout']);
-      const restart = options?.restart;
-      if (restart !== undefined && typeof restart !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'app.open() option restart must be a boolean');
-      stepTimeout(options?.timeout, 'app.open');
-      await lifecycle.open('app.open', { restart: restart === true, timeout: options?.timeout });
-    },
-    close: async (options?: ActionOptions) => {
-      rejectUnknownOptions('app.close', options, ['timeout']);
-      stepTimeout(options?.timeout, 'app.close');
-      await lifecycle.close('app.close', options?.timeout);
-    },
-  };
-  const members = parts.extension()?.app;
-  if (members !== undefined) {
-    if (typeof members !== 'object' || members === null) throw new ConfigurationError('INVALID_CONFIG', `engine ${parts.engineName}: extend().app must be an object of members`);
-    for (const [name, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(members))) {
-      if ((CORE_APP_MEMBERS as readonly string[]).includes(name)) {
-        throw new ConfigurationError('INVALID_CONFIG', `the engine's app member "${name}" would replace the core one of that name; rename it`);
-      }
-      Object.defineProperty(core, name, descriptor);
-    }
-  }
-  appsOpening.set(core, () => parts.extension()?.appOpen !== undefined || lifecycle.opens());
-  return core;
+/** Bind the handle's lifecycle and copy the engine's additional app members. */
+export function createApp(lifecycle: AppLifecycle, members: object | undefined): App {
+  const app: App = { open: lifecycle.open, close: lifecycle.close };
+  if (members !== undefined) addMembers(app, members, 'app');
+  appsOpening.set(app, lifecycle.opens);
+  return app;
 }
 
 /**

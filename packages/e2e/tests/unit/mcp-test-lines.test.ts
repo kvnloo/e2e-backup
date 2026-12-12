@@ -584,7 +584,7 @@ describe('SessionTestLines', () => {
 
   it('records a launch with no path as app.open(), so the test\'s first screen call finds the app open', async () => {
     const desktop = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });
-    desktop.lines.launched();
+    desktop.lines.opened();
     await desktop.run('tap', { target: 'n2' });
     const draft = desktop.lines.draft();
     expect(draft.split('\n').slice(2, 4)).toEqual(['await app.open();', 'await screen.getByRole("button", "Save").tap();']);

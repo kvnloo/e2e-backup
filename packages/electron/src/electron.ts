@@ -2,9 +2,8 @@ import { types } from 'node:util';
 import { ConfigurationError, TestError, type EngineStepFactory } from '@e2e-dev/core/engine';
 import type { DialogHandler } from './dialogs.ts';
 import { holdsSecret, timeoutOption } from './fixture-arguments.ts';
-import type { ElectronApp, ElectronAppOpenOptions, ElectronContextMembers, ElectronExtension, ElectronMainModule, ElectronMenu, ElectronMetadata } from './fixtures.ts';
+import type { ElectronApp, ElectronContextMembers, ElectronExtension, ElectronMainModule, ElectronMenu, ElectronMetadata } from './fixtures.ts';
 import { createKeyboard } from './input-members.ts';
-import { checkLaunchOptions } from './options.ts';
 import { createScreenMembers } from './screen-members.ts';
 import type { ElectronSurface } from './surface.ts';
 
@@ -56,39 +55,10 @@ export function electronExtension(surface: ElectronSurface, step: EngineStepFact
     context,
     metadata: electronMetadata(surface),
     app,
-    appOpen: step(
-      { name: 'app.open', label: (options?: unknown) => (isRecord(options) && options['restart'] === true ? '{ restart: true }' : ''), opens: true, timeout: (options?: unknown) => timeoutOption(options) ?? 'lifecycle' },
-      async (call, options?: unknown) => {
-        if (options !== undefined && !isRecord(options)) throw new TestError('INVALID_ARGUMENT', 'app.open() takes { restart, timeout, launchArguments, env, cwd }');
-        const { restart, ...launch } = (options ?? {}) as ElectronAppOpenOptions;
-        if (restart !== undefined && typeof restart !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'app.open() option restart must be a boolean');
-        await surface.openApp(launchExtra(surface, launch), restart === true, call);
-      },
-    ),
     screen: (screen, _info, screenStep) => createScreenMembers(surface, screen, screenStep),
     keyboard: (_core, _info, screenStep) => createKeyboard(surface, screenStep),
   };
 }
-
-/** Whether the argument is an options object. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * What a launch adds to the target's arguments and variables, checked, or
- * undefined for options that add nothing, which keep what an earlier
- * launch added.
- */
-function launchExtra(surface: ElectronSurface, options: ElectronAppOpenOptions) {
-  // A secret would reach the app's command line or environment, where any process can read it.
-  if (holdsSecret(options)) throw new ConfigurationError('POLICY_DENIED', 'app.open() cannot take a secret in its arguments or variables');
-  const checked = checkLaunchOptions(options, surface.root);
-  return LAUNCH_EXTRA_KEYS.some((key) => options[key] !== undefined) ? checked : undefined;
-}
-
-/** The options that add to a launch, beside its `timeout`. */
-const LAUNCH_EXTRA_KEYS = ['launchArguments', 'env', 'cwd'] as const satisfies readonly (keyof ElectronAppOpenOptions)[];
 
 /** `context.metadata` for one handle: the versions its last launch reported, else the installed binary's, read on each access. */
 function electronMetadata(surface: ElectronSurface): ElectronMetadata {

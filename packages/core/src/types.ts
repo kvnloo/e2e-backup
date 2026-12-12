@@ -553,15 +553,9 @@ export type ScreenScope = Omit<Screen, ScreenLifecycleMember>;
 /** The members of a screen that drive the whole screen, which a locator and a frame scope leave out. */
 export type ScreenLifecycleMember = 'screenshot' | 'navigate' | 'back';
 
-/** What an engine's `screen.navigate` takes beside the URL, at least. */
-export interface NavigateOptions {
-  /** Deadline in milliseconds; defaults to the test's timeout, or `launch`'s `timeout`. */
-  timeout?: number;
-}
-
 export interface Screen {
   /** Opens a URL or path on this screen, or a deep link on mobile. Rejects with UNSUPPORTED_CAPABILITY on engines without navigation. */
-  navigate(url: string, options?: NavigateOptions): Promise<void>;
+  navigate(url: string, options?: ActionOptions): Promise<void>;
   /** Goes back once, using the action timeout. Rejects with UNSUPPORTED_CAPABILITY where unavailable. */
   back(options?: ActionOptions): Promise<void>;
   /** Creates a lazy role query. An alias such as `img` is rewritten to its role. */

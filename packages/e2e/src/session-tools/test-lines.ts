@@ -22,7 +22,6 @@
  */
 
 import type { ToolSet } from 'ai';
-import type { ParamPattern } from 'oxc-parser';
 import { z } from 'zod';
 import { describeTarget } from '@e2e-dev/core/lib/agent/actions';
 import type { ExecutorNode, ExecutorObservation, ExecutorObserveOptions, PointHit, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
@@ -221,14 +220,9 @@ export class SessionTestLines {
     });
   }
 
-  /** Records the session's opening of `path`, as a `screen.navigate` line. */
-  opened(path: string): void {
-    this.entries.push({ tool: 'open_session', line: navigationLine(path, this.options.appBase) });
-  }
-
-  /** Records the session's opening of the app, at its URL or its pinned app, as a test opens it. */
-  launched(): void {
-    this.entries.push({ tool: 'open_session', line: 'await app.open();' });
+  /** Records the session's first navigation or launch. */
+  opened(path?: string): void {
+    this.entries.push({ tool: 'open_session', line: path === undefined ? 'await app.open();' : navigationLine(path, this.options.appBase) });
   }
 
   /** Records the lines `run_code` ran and passed, as its recorder wrote them. */
@@ -253,7 +247,7 @@ export class SessionTestLines {
           : 'Split the draft into tests, one behavior each. Arrange the starting state, act, then check the outcome at the end. A check of a screen the flow later leaves belongs to its own test. Name a locator a test repeats.';
     return {
       description:
-        "The test lines this session's actions printed so far, in order, as a draft test body. They are the screen.* calls that repeat each action, with a comment where an action has none, and the lines run_code passed. " +
+        "The test lines this session's actions printed so far, in order, as a draft test body. They are the screen.* and app.* calls that repeat each action, with a comment where an action has none, and the lines run_code passed. " +
         guidance +
         ' See topic writing-tests, Structure.',
       inputSchema: z.object({}).strict(),
@@ -886,114 +880,19 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === 'object' && value !== null;
 }
 
-/** A block or function in the draft, before its local bindings are resolved. */
-interface DraftScope {
-  readonly bindings: Set<string>;
-  readonly used: Set<string>;
-  readonly functionScope: boolean;
-}
-
-/** Collect only the names a pattern binds, leaving property keys and default values alone. */
-function bind(pattern: ParamPattern | null, bindings: Set<string>): void {
-  switch (pattern?.type) {
-    case 'Identifier':
-      bindings.add(pattern.name);
-      break;
-    case 'AssignmentPattern':
-      bind(pattern.left, bindings);
-      break;
-    case 'RestElement':
-      bind(pattern.argument, bindings);
-      break;
-    case 'ObjectPattern':
-      for (const property of pattern.properties) bind(property.type === 'RestElement' ? property.argument : property.value, bindings);
-      break;
-    case 'ArrayPattern':
-      for (const element of pattern.elements) bind(element, bindings);
-      break;
-    case 'TSParameterProperty':
-      bind(pattern.parameter, bindings);
-  }
-}
-
 /**
- * Read the receivers and arguments from the draft so text in a locator,
- * regular expression or comment cannot request a fixture such as `agent`.
+ * Oxc injects imports only for unbound references. It handles local bindings,
+ * destructuring and nested scopes without treating strings or property names
+ * as fixtures. Keep screen first, then the names in draft order.
  */
 function fixturesIn(body: readonly string[], engine: readonly string[]): readonly string[] {
-  const { parser } = oxc();
-  const { program } = parser.parseSync('draft.ts', body.join('\n'));
-  const fixtures = new Set([...DECLARED_BUILT_INS.names, ...engine]);
-  let scope: DraftScope = { bindings: new Set(), used: new Set(['screen']), functionScope: true };
-  const parents: DraftScope[] = [];
-
-  /** A nested scope can hide a fixture only from its own references. */
-  const enter = (): void => {
-    parents.push(scope);
-    scope = { bindings: new Set(), used: new Set(), functionScope: false };
-  };
-  /** Resolve uses on exit so a declaration also covers references earlier in the scope. */
-  const leave = (): void => {
-    const child = scope;
-    scope = parents.pop()!;
-    for (const name of child.used) {
-      if (!child.bindings.has(name)) scope.used.add(name);
-    }
-  };
-  /** A function owns its parameters, its local name and its var declarations. */
-  const enterFunction = ({ id, params }: { id: ParamPattern | null; params: ParamPattern[] }): void => {
-    parents.push(scope);
-    scope = { bindings: new Set(), used: new Set(), functionScope: true };
-    bind(id, scope.bindings);
-    for (const param of params) bind(param, scope.bindings);
-  };
-
-  new parser.Visitor({
-    BlockStatement: enter,
-    'BlockStatement:exit': leave,
-    ForStatement: enter,
-    'ForStatement:exit': leave,
-    ForInStatement: enter,
-    'ForInStatement:exit': leave,
-    ForOfStatement: enter,
-    'ForOfStatement:exit': leave,
-    SwitchStatement: enter,
-    'SwitchStatement:exit': leave,
-    CatchClause({ param }) {
-      enter();
-      bind(param, scope.bindings);
-    },
-    'CatchClause:exit': leave,
-    FunctionDeclaration(node) {
-      bind(node.id, scope.bindings);
-      enterFunction(node);
-    },
-    'FunctionDeclaration:exit': leave,
-    FunctionExpression: enterFunction,
-    'FunctionExpression:exit': leave,
-    ArrowFunctionExpression: enterFunction,
-    'ArrowFunctionExpression:exit': leave,
-    ClassDeclaration({ id }) {
-      bind(id, scope.bindings);
-    },
-    ClassExpression({ id }) {
-      enter();
-      bind(id, scope.bindings);
-    },
-    'ClassExpression:exit': leave,
-    VariableDeclaration({ kind, declarations }) {
-      const owner = kind === 'var' && !scope.functionScope ? parents.findLast((parent) => parent.functionScope)! : scope;
-      for (const { id } of declarations) bind(id, owner.bindings);
-    },
-    MemberExpression({ object }) {
-      if (object.type === 'Identifier' && fixtures.has(object.name)) scope.used.add(object.name);
-    },
-    CallExpression({ callee, arguments: args }) {
-      if (callee.type === 'Identifier' && fixtures.has(callee.name)) scope.used.add(callee.name);
-      for (const arg of args) {
-        if (arg.type === 'Identifier' && fixtures.has(arg.name)) scope.used.add(arg.name);
-      }
-    },
-  }).visit(program);
-  return [...scope.used].filter((name) => !scope.bindings.has(name));
+  const { transform, parser } = oxc();
+  const source = body.join('\n');
+  const names = [...DECLARED_BUILT_INS.names, ...engine];
+  const inject = Object.fromEntries(names.map((name) => [name, 'fixtures']));
+  const { code } = transform.transformSync('draft.ts', `${source}\n;void screen;`, { inject });
+  const { staticImports } = parser.parseSync('draft.js', code).module;
+  const used = new Set(staticImports.filter((entry) => entry.moduleRequest.value === 'fixtures').flatMap((entry) => entry.entries.map(({ localName }) => localName.value)));
+  // Injection order is unspecified. Only use the source for ordering, never for deciding which names are free.
+  return [...new Set(['screen', ...(source.match(/[\w$]+/g) ?? [])])].filter((name) => used.has(name));
 }

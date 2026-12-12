@@ -40,6 +40,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
   it('fails screen.navigate() and the history steps at the launch timeout', async () => {
     const context = await open(TIMEOUT_MS);
     try {
+      await expect(context.screen.navigate('/other', { waitUntil: 'domcontentloaded' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
       const started = Date.now();
       await expect(context.screen.navigate('/hangs')).rejects.toMatchObject({ category: 'test' });
       expect(Date.now() - started).toBeLessThan(TIMEOUT_MS + 2_000);

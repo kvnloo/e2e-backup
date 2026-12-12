@@ -50,8 +50,7 @@ const ROUNDS = 5;
 const BODY = `import { test } from 'e2e';
 
 for (let round = 1; round <= ${ROUNDS}; round++) {
-  test(\`waits past its timeout, round \${round}\`, { timeout: 300 }, async ({ app, screen }) => {
-    await app.open();
+  test(\`waits past its timeout, round \${round}\`, { timeout: 300 }, async ({ screen }) => {
     await test.step('Wait for a button', async () => {
       await screen.getByRole('button', { name: 'Never' }).waitFor({ timeout: 60_000 });
     });
@@ -61,8 +60,7 @@ for (let round = 1; round <= ${ROUNDS}; round++) {
 
 const ONE = `import { test } from 'e2e';
 
-test('waits past its timeout', { timeout: 300 }, async ({ app, screen }) => {
-  await app.open();
+test('waits past its timeout', { timeout: 300 }, async ({ screen }) => {
   await screen.getByRole('button', { name: 'Never' }).waitFor({ timeout: 60_000 });
 });
 `;
@@ -73,9 +71,7 @@ afterEach(async ({ screen }) => {
   await screen.getByRole('button', { name: 'Never' }).waitFor({ timeout: 60_000 });
 });
 
-test('passes, then waits in afterEach', async ({ app }) => {
-  await app.open();
-});
+test('passes, then waits in afterEach', async () => {});
 `;
 
 describe('a step waiting on the engine at its deadline', () => {
@@ -92,7 +88,6 @@ describe('a step waiting on the engine at its deadline', () => {
         expect(result.status, JSON.stringify(attempt.error)).toBe('timed-out');
         expect(attempt.error).toMatchObject({ code: 'TEST_TIMEOUT' });
         expect(attempt.steps.map((step) => [step.api, step.status, step.error?.code])).toEqual([
-          ['app.open', 'passed', undefined],
           ['test.step', 'cancelled', undefined],
           ['locator.waitFor', 'cancelled', 'CANCELLED'],
         ]);
@@ -109,7 +104,7 @@ describe('a step waiting on the engine at its deadline', () => {
       for (const budget of locateBudgets(fake)) expect(budget).toBeLessThanOrEqual(300);
       const attempt = resultByTitle(outcome, 'passes, then waits in afterEach').attempts[0]!;
       expect(attempt.error).toMatchObject({ code: 'TEST_TIMEOUT', phase: 'afterEach', message: 'afterEach hook timed out' });
-      expect(attempt.steps.map((step) => [step.api, step.status, step.error?.code])).toEqual([['app.open', 'passed', undefined], ['locator.waitFor', 'cancelled', 'CANCELLED']]);
+      expect(attempt.steps.map((step) => [step.api, step.status, step.error?.code])).toEqual([['locator.waitFor', 'cancelled', 'CANCELLED']]);
     } finally {
       project.cleanup();
     }
@@ -131,7 +126,7 @@ describe('a step waiting on the engine at its deadline', () => {
     });
     try {
       const opened = await sessions.open({ test: 'tests/one.e2e.ts' });
-      expect(opened).toMatch(/^Test "waits past its timeout" .* timed out after \S+; 2 steps ran\.\nTEST_TIMEOUT: test timed out after 300 ms in phase body\n/);
+      expect(opened).toMatch(/^Test "waits past its timeout" .* timed out after \S+; 1 step ran\.\nTEST_TIMEOUT: test timed out after 300 ms in phase body\n/);
       for (const budget of locateBudgets(fake)) expect(budget).toBeLessThanOrEqual(300);
     } finally {
       await sessions.close('done');

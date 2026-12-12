@@ -6,14 +6,14 @@
  * for one reads the same on the other.
  */
 
-import type { ActionOptions, App, DeprecatedAppMembers, Keyboard, NavigateOptions, ScreenScope, WindowScreen } from '@e2e-dev/core';
-import type { EngineExtension, Expectable, TestWindowContext, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
+import type { ActionOptions, App, Keyboard, WindowScreen } from '@e2e-dev/core';
+import type { EngineExtension, ScreenScope, Expectable, TestWindowContext, JsonValue, Locator, TextMatch } from '@e2e-dev/core/engine';
 import type { DialogHandler } from './dialogs.ts';
 import type { BrowserName } from './install/index.ts';
 
 /** What a session on a `bidi()` target holds, typed for it. */
 export interface BidiFixtures {
-  readonly app: BidiApp & DeprecatedAppMembers;
+  readonly app: BidiApp;
   readonly context: BidiContext;
   readonly screen: BidiScreen;
 }
@@ -28,30 +28,20 @@ export interface BidiApp extends App {
   readonly baseUrl: string;
 }
 
-/** What `screen.navigate` takes beside the URL on a bidi target. */
-export type BidiNavigateOptions = NavigateOptions;
-
 /** What a bidi target adds to each screen: the tab's page calls, its history, keys, and mouse, and its selector queries. */
 export interface BidiScreenMembers extends Expectable<BidiContextExpectation> {
-  /**
-   * Opens a URL in this tab: a path against `app.url`, or an absolute URL.
-   * Waits for the page to load.
-   */
-  navigate(url: string, options?: BidiNavigateOptions): Promise<void>;
   /** Returns the tab's current URL. */
   url(): Promise<string>;
   /** Waits for this tab's URL to match: a string is a URL glob, resolved against the base URL. */
-  waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
+  waitForURL(url: string | RegExp, options?: ActionOptions): Promise<void>;
   /** Evaluates trusted test code in the tab: a function, or a string expression whose value is returned, called first if it is a function. */
   evaluate<T extends JsonValue>(fn: string | (() => T | Promise<T>)): Promise<T>;
   /** Evaluates trusted test code with one required JSON-safe argument. */
   evaluate<T extends JsonValue, Arg extends JsonValue>(fn: string | ((arg: Arg) => T | Promise<T>), arg: Arg): Promise<T>;
   /** Reloads the tab's document. */
-  reload(options?: { timeout?: number }): Promise<void>;
-  /** Navigates the tab's history back once, within the action timeout. */
-  back(options?: ActionOptions): Promise<void>;
+  reload(options?: ActionOptions): Promise<void>;
   /** Navigates the tab's history forward once. */
-  forward(options?: { timeout?: number }): Promise<void>;
+  forward(options?: ActionOptions): Promise<void>;
   /** Keys sent to this tab, for whatever holds focus there. */
   readonly keyboard: BidiKeyboard;
   /** Pointer input on this tab, in viewport CSS pixels. */
@@ -93,7 +83,7 @@ export interface BidiKeyboard extends Keyboard {
  */
 export interface BidiScreen extends WindowScreen, BidiScreenMembers {
   readonly keyboard: BidiKeyboard;
-  navigate: BidiScreenMembers['navigate'];
+  navigate(url: string, options?: ActionOptions): Promise<void>;
 }
 
 /**
@@ -176,9 +166,9 @@ export interface BidiContextExpectation {
   /** Waits for the current URL to match; `ignoreCase` compares a string case-insensitively and adds the `i` flag to a RegExp, `false` removes it. */
   toHaveURL(expected: string | RegExp, options?: { ignoreCase?: boolean; timeout?: number }): Promise<void>;
   /** Waits for the current title to match. */
-  toHaveTitle(expected: TextMatch, options?: { timeout?: number }): Promise<void>;
+  toHaveTitle(expected: TextMatch, options?: ActionOptions): Promise<void>;
   /** Waits for the target's `class` attribute to match: a string is the whole normalized class list, a RegExp is tested against it. */
-  toHaveClass(target: Locator, expected: TextMatch, options?: { timeout?: number }): Promise<void>;
+  toHaveClass(target: Locator, expected: TextMatch, options?: ActionOptions): Promise<void>;
 }
 
 /**

@@ -1,7 +1,7 @@
 /** What a `web()` target adds to a test's `context` and each `screen`, as types only. */
 
-import type { ActionOptions, App, DeprecatedAppMembers, JsonValue, Keyboard, Locator, NavigateOptions, ScreenScope, WindowScreen } from '@e2e-dev/core';
-import type { EngineExtension, Expectable, TestWindowContext } from '@e2e-dev/core/engine';
+import type { ActionOptions, App, JsonValue, Keyboard, Locator, WindowScreen } from '@e2e-dev/core';
+import type { EngineExtension, ScreenScope, Expectable, TestWindowContext } from '@e2e-dev/core/engine';
 import type { Browser, BrowserExpectation, BrowserMembers, WebMetadata } from './browser.ts';
 
 /**
@@ -39,13 +39,6 @@ export interface WebScreenMembers extends Expectable<BrowserExpectation> {
   url(): Promise<string>;
   /** Waits for this tab's URL to match: a glob against `app.url`, or a RegExp. */
   waitForURL(url: string | RegExp, options?: { timeout?: number }): Promise<void>;
-  /**
-   * Opens a URL in this tab: a path against `app.url`, or an absolute URL.
-   * Waits for the page to load.
-   */
-  navigate(url: string, options?: NavigateOptions): Promise<void>;
-  /** Navigates the tab's history back once. */
-  back(options?: ActionOptions): Promise<void>;
   /** Reloads the tab's document. */
   reload(options?: ActionOptions): Promise<void>;
   /** Navigates the tab's history forward once. */
@@ -114,7 +107,7 @@ export interface WebMouse {
  */
 export interface WebScreen extends WindowScreen, WebScreenMembers {
   readonly keyboard: WebKeyboard;
-  navigate(url: string, options?: NavigateOptions): Promise<void>;
+  navigate(url: string, options?: ActionOptions): Promise<void>;
 }
 
 /**
@@ -155,7 +148,7 @@ export interface WebContext extends TestWindowContext<WebScreen, 'web', WebMetad
  * `screen` with what a tab adds.
  */
 export interface WebFixtures {
-  readonly app: WebApp & DeprecatedAppMembers;
+  readonly app: WebApp;
   readonly context: WebContext;
   readonly screen: WebScreen;
   /**

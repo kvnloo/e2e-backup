@@ -8,7 +8,7 @@ import { launchBrowser } from '../../src/launch/launch.ts';
 import type { BidiSurface } from '../../src/surface.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { BidiWorker } from '../../src/worker.ts';
-import { cleanup, deferred, fakeBrowser, listening, operation, signal, started, startedWorker, type Answer, type Heard } from './support/fake-browser.ts';
+import { cleanup, deferred, fakeBrowser, listening, operation, signal, started, startedWorker, withTab, type Answer, type Heard } from './support/fake-browser.ts';
 
 vi.mock('../../src/launch/launch.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/launch/launch.ts')>()), launchBrowser: vi.fn() }));
 
@@ -26,7 +26,7 @@ describe('BidiSurface handles', () => {
     const worker = await startedWorker(fake);
     // The handle closes right after `newTab` made its last check, before its caller resumes: nothing is shown.
     for (const run of [(surface: BidiSurface) => surface.openTab(operation()), (surface: BidiSurface) => surface.restart(operation())]) {
-      const surface = await worker.openSurface(listening());
+      const surface = await withTab(worker);
       const inner = surface as unknown as { newTab: (generation?: number) => Promise<unknown> };
       const original = inner.newTab.bind(surface);
       let ending: Promise<void> | undefined;
@@ -42,13 +42,13 @@ describe('BidiSurface handles', () => {
     }
 
     // A clear that outlived its budget: the user context it got after its handle closed is removed, and the next handle's stands.
-    const surface = await worker.openSurface(listening());
+    const surface = await withTab(worker);
     const created = deferred<Answer>();
     fake.answers.set('browser.createUserContext', () => created.promise);
     await expect(surface.reset(operation(50))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
     fake.answers.delete('browser.createUserContext');
     await surface.dispose(cleanup);
-    const next = await worker.openSurface(listening());
+    const next = await withTab(worker);
     const shown = next.shownTab()!.context;
     created.resolve({ result: { userContext: 'late' } });
     await vi.waitFor(() => expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toContain('late'));
@@ -79,7 +79,7 @@ describe('BidiSurface handles', () => {
   it('opens a tab in front only once the gesture under way on Firefox ended, so the new tab takes none of its input', async () => {
     const fake = fakeBrowser('firefox');
     const worker = await startedWorker(fake, { browser: 'firefox' });
-    const first = await worker.openSurface(listening());
+    const first = await withTab(worker);
     const pressed = deferred<Answer>();
     const before = fake.calls('input.performActions').length;
     fake.answers.set('input.performActions', () => pressed.promise);
@@ -87,7 +87,7 @@ describe('BidiSurface handles', () => {
     await vi.waitFor(() => expect(fake.calls('input.performActions')).toHaveLength(before + 1));
     fake.answers.delete('input.performActions');
     const tabs = fake.calls('browsingContext.create').length;
-    const opening = worker.openSurface(listening());
+    const opening = withTab(worker);
     await vi.waitFor(() => expect(fake.calls('browser.createUserContext').length).toBeGreaterThan(1));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fake.calls('browsingContext.create')).toHaveLength(tabs);
@@ -131,27 +131,27 @@ describe('BidiSurface handles', () => {
   it('skips pointer reset on Chromium and resets on Firefox only after a pointer move', async () => {
     const chromiumFake = fakeBrowser('chromium');
     const chromiumWorker = await startedWorker(chromiumFake, { browser: 'chromium' });
-    const c1 = await chromiumWorker.openSurface(listening());
+    const c1 = await withTab(chromiumWorker);
     await c1.openTabs()[0]!.mouse.move(50, 50);
-    const c2 = await chromiumWorker.openSurface(listening());
+    const c2 = await withTab(chromiumWorker);
     expect(chromiumFake.calls('input.performActions')).toHaveLength(1);
     await c1.dispose(cleanup);
     await c2.dispose(cleanup);
 
     const firefoxFake = fakeBrowser('firefox');
     const firefoxWorker = await startedWorker(firefoxFake, { browser: 'firefox' });
-    const f1 = await firefoxWorker.openSurface(listening());
+    const f1 = await withTab(firefoxWorker);
     // First tab in a fresh Firefox window resets the pointer once.
     expect(firefoxFake.calls('input.performActions')).toHaveLength(1);
     // Next handle skips the reset because the pointer is still at (0, 0).
-    const f2 = await firefoxWorker.openSurface(listening());
+    const f2 = await withTab(firefoxWorker);
     expect(firefoxFake.calls('input.performActions')).toHaveLength(1);
     // Moving the pointer marks it dirty, so the next handle resets it again.
     await f2.openTabs()[0]!.mouse.move(80, 40);
-    const f3 = await firefoxWorker.openSurface(listening());
+    const f3 = await withTab(firefoxWorker);
     expect(firefoxFake.calls('input.performActions')).toHaveLength(3);
     // Subsequent handle without another move skips the reset again.
-    const f4 = await firefoxWorker.openSurface(listening());
+    const f4 = await withTab(firefoxWorker);
     expect(firefoxFake.calls('input.performActions')).toHaveLength(3);
     await f1.dispose(cleanup);
     await f2.dispose(cleanup);
@@ -169,8 +169,8 @@ describe('BidiSurface handles', () => {
       signal,
       onEvent: () => undefined,
     });
-    const h1 = await worker.openSurface(listening());
-    const h2 = await worker.openSurface(listening());
+    const h1 = await withTab(worker);
+    const h2 = await withTab(worker);
     expect(fake.calls('input.performActions')).toHaveLength(2);
     await h1.dispose(cleanup);
     await h2.dispose(cleanup);
@@ -211,10 +211,10 @@ describe('BidiSurface handles', () => {
     await (await worker.open(listening())).dispose(cleanup);
     fake.answers.delete('browser.removeUserContext');
     await (await worker.open(listening())).dispose(cleanup);
-    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc1', 'uc3']);
+    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc1', 'uc2']);
     await (await worker.open(listening())).dispose(cleanup);
     // Confirmed gone, it is not asked for again.
-    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc1', 'uc3', 'uc5']);
+    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc1', 'uc1', 'uc2', 'uc3']);
   });
 
   it('adopts no popup that closed while the engine opened a tab', async () => {
@@ -236,8 +236,8 @@ describe('BidiSurface handles', () => {
     const worker = await startedWorker(fake);
     const heardFirst: Heard = { events: [], errors: [] };
     const heardSecond: Heard = { events: [], errors: [] };
-    const first = await worker.openSurface(listening(heardFirst));
-    const second = await worker.openSurface(listening(heardSecond));
+    const first = await withTab(worker, listening(heardFirst));
+    const second = await withTab(worker, listening(heardSecond));
     expect(vi.mocked(launchBrowser)).toHaveBeenCalledTimes(1);
     expect(fake.calls('browser.createUserContext')).toHaveLength(2);
     expect(first.openTabs().map((tab) => tab.context)).toEqual(['tab2']);

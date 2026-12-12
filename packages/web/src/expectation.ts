@@ -5,7 +5,8 @@
  * tab shown.
  */
 
-import type { Locator, ScreenScope, TextMatch } from '@e2e-dev/core';
+import type { ScreenScope } from '@e2e-dev/core/engine';
+import type { Locator, TextMatch } from '@e2e-dev/core';
 import { assertScreenLocator, describePattern, EngineError, matchesText, pollCondition, rejectUnknownOptions, TestError, toTextPattern, urlMatches, withTimeout, type EngineCall, type EngineStepFactory } from '@e2e-dev/core/engine';
 import type { BrowserExpectation } from './browser.ts';
 import { timeoutOption, waitDeadline } from './operation-budget.ts';

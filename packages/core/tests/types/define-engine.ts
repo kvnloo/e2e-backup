@@ -43,7 +43,7 @@ const bare = defineEngine({
   platform: 'ios',
   async start({ worker }) {
     assertType<Equal<typeof worker, undefined>>();
-    return { open: async () => ({ restart: async () => undefined, dispose: async () => undefined }), dispose: async () => undefined };
+    return { open: async () => ({ openApp: async () => undefined, dispose: async () => undefined }), dispose: async () => undefined };
   },
 });
 assertType<Equal<typeof bare, EngineHandle<undefined, 'ios'>>>();

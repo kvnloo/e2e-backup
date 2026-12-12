@@ -73,7 +73,7 @@ describe('app.open({ restart: true }) and context.storage.clear() in their time'
     const cancelled = new AbortController();
     cancelled.abort();
     await expect(surface.reset(operation(1000, cancelled.signal))).rejects.toMatchObject({ code: 'CANCELLED', message: expect.stringMatching(/^context\.storage\.clear/) });
-    await expect(surface.restart(operation(1000, cancelled.signal))).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(surface.openApp({ restart: true }, operation(1000, cancelled.signal))).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(quit).not.toHaveBeenCalled();
     expect(existsSync(file)).toBe(true);
   });
@@ -95,18 +95,18 @@ describe('app.open({ restart: true }) and context.storage.clear() in their time'
 
   it('launches with no quit first, and quits on close() so the next launch starts fresh', async () => {
     const { surface, quit, budgets } = surfaceWith(0);
-    await surface.openApp(undefined, false, operation(1000));
+    await surface.openApp(undefined, operation(1000));
     expect(budgets).toHaveLength(1);
     expect(quit).not.toHaveBeenCalled();
     await surface.closeApp(operation(1000));
     expect(quit).toHaveBeenCalledTimes(1);
-    await surface.openApp(undefined, false, operation(1000));
+    await surface.openApp(undefined, operation(1000));
     expect(budgets).toHaveLength(2);
   });
 
   it('gives the launch after a restart\'s quit what the quit left of the time, not all of it', async () => {
     const { surface, budgets } = surfaceWith(200);
-    await surface.restart(operation(1000));
+    await surface.openApp({ restart: true }, operation(1000));
     expect(budgets).toHaveLength(1);
     expect(budgets[0]!.deadline.remaining()).toBeLessThan(850);
   });

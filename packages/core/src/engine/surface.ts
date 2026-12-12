@@ -177,7 +177,7 @@ interface ObservationMetadata {
 
 export interface SessionApp {
   /** Opens the app at one resolved URL, or one checked link into it (`EngineSessionHandle.navigate`). */
-  open(url: string, operation: EngineCall): Promise<void>;
+  navigate(url: string, operation: EngineCall): Promise<void>;
   /** Navigates back once. */
   back(operation: EngineCall): Promise<void>;
   /** Sets the viewport size in CSS pixels. */
@@ -186,26 +186,12 @@ export interface SessionApp {
   switchTab(index: number, operation: EngineCall): Promise<void>;
   /** Closes the open screen at a zero-based index, in the order the screens opened. */
   closeTab(index: number, operation: EngineCall): Promise<void>;
-  /**
-   * Recreates the app context without clearing persisted state; shows nothing
-   * until `open`. Present only while the open handle declares `restart`: what
-   * `app.open()` launches a pinned app with.
-   */
-  readonly restart?: ((operation: EngineCall) => Promise<void>) | undefined;
-  /** Clears persisted client state and recreates the context; shows nothing until `open`. */
+  /** Present when the handle can launch or foreground an app. */
+  readonly open: ((options: unknown, operation: EngineCall) => Promise<void>) | undefined;
+  /** Closes the app and keeps the handle and storage. */
+  close(operation: EngineCall): Promise<void>;
+  /** Clears storage and leaves the app closed. */
   reset(operation: EngineCall): Promise<void>;
-  /** Closes the app and keeps the handle (`EngineSessionHandle.closeApp`); present only while the open handle declares it. */
-  readonly close?: ((operation: EngineCall) => Promise<void>) | undefined;
-  /** Whether the app is open in this handle: since an open, navigation, or launch, and no close, reset, or storage restore after it. */
-  readonly isOpen: boolean;
-  /** Records an open the engine did through its own members (`appOpen`, a step with `opens`). */
-  opened(): void;
-  /** Records a successful close through an engine extension. */
-  markClosed(): void;
-  /** Marks the app open while an open the engine runs through its own members is under way, so a read alongside it reaches the app. Call what it returns with whether the open succeeded: a failed one puts back what it found, unless something changed it since. */
-  opening(): (succeeded: boolean) => void;
-  /** Throws `INVALID_STATE` (`APP_NOT_OPEN`) unless the app is open. */
-  requireOpen(): void;
 }
 
 /**

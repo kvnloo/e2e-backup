@@ -1,6 +1,6 @@
 /** What a `mobile()` target adds to a test's fixtures, as types only. */
 
-import type { ActionOptions, App, AppOpenOptions, DeprecatedAppMembers, Keyboard, LaunchArguments, Locator, Screen } from '@e2e-dev/core';
+import type { ActionOptions, App, AppOpenOptions, Keyboard, LaunchArguments, Locator, Screen } from '@e2e-dev/core';
 import type { TestContext } from '@e2e-dev/core/engine';
 import type { Device, MobileMetadata } from './device.ts';
 import type { InstallAppOptions, InstalledApp } from './surface.ts';
@@ -111,7 +111,7 @@ export interface MobileContext<Platform extends MobilePlatform = MobilePlatform>
 
 /** The fixtures a test on a `mobile()` target reads with mobile types: its `context` and `screen`. */
 export interface MobileFixtures {
-  readonly app: MobileApp & DeprecatedAppMembers;
+  readonly app: MobileApp;
   readonly context: MobileContext;
   readonly screen: MobileScreen;
   /**

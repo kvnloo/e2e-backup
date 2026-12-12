@@ -49,37 +49,39 @@ describe('lifecycle', () => {
     const handle = await h.open();
     const extension = handle.extend!(stepFactory(), UNREAD_SCREEN);
     const opens = () => h.fake.methods().filter((m) => m === 'apps.open').length;
-    await extension.appOpen!();
+    await expect(handle.keyboard!.press({ key: 'Enter' }, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await handle.openApp!(undefined, operation());
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
-    await extension.appOpen!();
+    await handle.openApp!(undefined, operation());
     expect(opens()).toBe(2);
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios' });
     // A running app takes no new launch options without restart.
-    await expect(extension.appOpen!({ launchArguments: ['-flag'] })).rejects.toMatchObject({
+    await expect(handle.openApp!({ launchArguments: ['-flag'] }, operation())).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: expect.stringContaining('the app is already running; pass { restart: true } or call app.close() first'),
     });
     expect(opens()).toBe(2);
-    await extension.appOpen!({ restart: true, launchArguments: ['-flag'] });
+    await handle.openApp!({ restart: true, launchArguments: ['-flag'] }, operation());
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true, launchArgs: ['-flag'] });
     await handle.closeApp!(operation());
     expect(h.fake.methods()).toContain('apps.close');
-    await extension.appOpen!({ launchArguments: ['-flag'] });
+    await expect(handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await handle.openApp!({ launchArguments: ['-flag'] }, operation());
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true, launchArgs: ['-flag'] });
     // Another app opens with device.openApp; app.open() takes no app.
     await extension.aliases!.device.openApp('com.apple.Preferences');
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.apple.Preferences', platform: 'ios' });
     await handle.closeApp!(operation());
     expect(h.fake.lastArgs('apps.close')).toMatchObject({ app: 'Settings' });
-    await expect(extension.appOpen!({ app: 'com.apple.Preferences' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(extension.appOpen!({ restart: 'yes' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(handle.openApp!({ app: 'com.apple.Preferences' }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(handle.openApp!({ restart: 'yes' }, operation())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await handle.dispose(cleanup());
 
     // Nothing pinned: nothing to launch.
     const unpinned = harness({}, false);
     await unpinned.start();
     const bare = await unpinned.open();
-    await expect(bare.extend!(stepFactory(), UNREAD_SCREEN).appOpen!()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(bare.openApp!(undefined, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(unpinned.fake.methods()).not.toContain('apps.open');
   });
 
@@ -87,13 +89,13 @@ describe('lifecycle', () => {
     const h = harness();
     await h.start();
     const handle = await h.open();
-    const extension = handle.extend!(stepFactory(), UNREAD_SCREEN);
-    await extension.appOpen!();
+    await handle.openApp!(undefined, operation());
     await handle.reset!(operation());
     expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'ios', setting: 'clear-app-state', state: 'clear', app: 'Settings' });
+    await expect(handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     // The clear launches nothing: what follows reads a closed app until the test opens it.
     expect(h.fake.methods().filter((m) => m === 'apps.open')).toHaveLength(1);
-    await extension.appOpen!();
+    await handle.openApp!(undefined, operation());
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', relaunch: true });
   });
 
@@ -152,7 +154,7 @@ describe('lifecycle', () => {
     expect(second.sessions).toEqual([`qa-${OWNER}-run_1-${IOS_TARGET}-1`]);
     expect(second.fake.lastArgs('devices.boot')).toEqual({ platform: 'ios', device: 'iPhone 17 Pro' });
     await second.open();
-    await second.handle.restart!(operation());
+    await second.handle.openApp!({ restart: true }, operation());
     expect(second.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'Settings', platform: 'ios', device: 'iPhone 17 Pro', relaunch: true });
   });
 
@@ -438,7 +440,7 @@ describe('lifecycle', () => {
     expect(await h.surface.installApp(undefined, {}, signal)).toEqual({ app: 'com.example.app', bundleId: 'com.example.app' });
     expect(h.fake.lastArgs('apps.install')).toEqual({ platform: 'ios', appPath: '/project/build/App.app' });
     // From here on the installed bundle is the pinned app: app.open() launches it, reset clears it.
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'com.example.app', platform: 'ios', relaunch: true });
     await h.handle.reset!(operation());
     expect(h.fake.lastArgs('settings.update')).toEqual({ platform: 'ios', setting: 'clear-app-state', state: 'clear', app: 'com.example.app' });
@@ -464,7 +466,7 @@ describe('lifecycle', () => {
     expect(await h.surface.uninstallApp(undefined, signal)).toBe(true);
     expect(h.fake.lastArgs('apps.uninstall')).toEqual({ platform: 'ios', app: 'com.example.app' });
     expect(h.surface.pinnedApp).toBeUndefined();
-    await expect(h.handle.restart!(operation())).rejects.toMatchObject({
+    await expect(h.handle.openApp!({ restart: true }, operation())).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: expect.stringContaining('app.install()'),
     });
@@ -519,7 +521,7 @@ describe('lifecycle', () => {
     await h.start();
     await h.open();
     expect(await h.surface.installApp(undefined, {}, signal)).toEqual({ app: 'dev.example.app', bundleId: 'dev.example.app' });
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     expect(h.fake.lastArgs('apps.open')).toEqual({ snapshot: false, app: 'dev.example.app', platform: 'android', relaunch: true });
 
     // agent-device 0.21.18 echoes the path as `app` when it cannot read the
@@ -533,7 +535,7 @@ describe('lifecycle', () => {
       message: expect.stringContaining('reported no bundle id or package'),
     });
     expect(unnamed.surface.pinnedApp).toBeUndefined();
-    await expect(unnamed.handle.restart!(operation())).rejects.toMatchObject({
+    await expect(unnamed.handle.openApp!({ restart: true }, operation())).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: expect.stringContaining('app.install()'),
     });

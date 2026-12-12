@@ -872,7 +872,7 @@ export type EngineWindowing = boolean | 'opens';
  * and `Aliases` the deprecated top-level fixtures it keeps. The rest are
  * types only, for `launch` and `test.extend`: `ScreenMembers` is what
  * each screen has beyond `Screen`, as `screen` adds it, `Windowed` the screens the handle holds
- * (`EngineWindowing`), `AppType` the `app` its tests read, and `MultiContext`
+ * (`EngineWindowing`), `AppType` the app's members and open options, and `MultiContext`
  * whether `context.create()` is supported (`false` omits `create()` from the
  * context type, as `desktop()` does).
  */

@@ -50,7 +50,7 @@ import { outsideApp } from './file-bound.ts';
 import { menuItems, pressMenuPath } from './menu.ts';
 import { nativeCombo } from './native-keys.ts';
 import { locateIn, readWindow, snapshotOf, type ReadContext, type WindowRead } from './locate.ts';
-import type { ElectronAppDeclaration, ResolvedElectronOptions } from './options.ts';
+import { checkLaunchOptions, type ElectronAppDeclaration, type ResolvedElectronOptions } from './options.ts';
 import { Recorder } from './video.ts';
 import { closedScreen, ROOT_ID, Windows, type AppWindow } from './windows.ts';
 
@@ -132,7 +132,6 @@ export class ElectronSurface {
     this.windowList.onShown = (window) => this.recorder?.follow(window?.page);
     this.events = {
       log: (event) => this.emit(event),
-      exited: () => this.emit({ type: 'appClosed', reason: this.app.notRunning().message }),
       navigated: (url) => this.emit({ type: 'navigation', line: url }),
       versions: (facts) => {
         this.versions = facts;
@@ -191,24 +190,9 @@ export class ElectronSurface {
 
   // --- the app ---
 
-  /** `app.open()` with `restart: true`: quits the app if it runs and launches it again on the handle's app data. */
-  async restart(operation: EngineCall): Promise<void> {
-    // Started now: the quit, and a launch or quit ahead in the queue, spend the operation's time too.
-    const budget = new Budget(operation, 'app.open');
-    return await this.app.serialized(async () => {
-      // A call cancelled, or out of time, while it waited for its turn does nothing to the app.
-      budget.check();
-      await this.app.quit(operation, RESTART_CLOSE_MS);
-      await this.launch(operation, budget);
-    });
-  }
-
-  /**
-   * `app.open()`: launches the app unless it runs, with `extra` in place of
-   * what an earlier launch added when the call gives it. A running app is
-   * left as it is and takes no new options, unless `restart` relaunches it.
-   */
-  async openApp(extra: LaunchExtra | undefined, restart: boolean, operation: EngineCall): Promise<void> {
+  /** Launch once, or relaunch with the last launch options unless the caller replaces them. */
+  async openApp(options: unknown, operation: EngineCall): Promise<void> {
+    const { restart, extra } = checkLaunchOptions(options, this.root);
     this.failOnDialog();
     const budget = new Budget(operation, 'app.open');
     return await this.app.serialized(async () => {
@@ -218,7 +202,7 @@ export class ElectronSurface {
         return;
       }
       if (extra !== undefined) this.launchExtra = extra;
-      if (this.app.running) await this.app.quit(operation, RESTART_CLOSE_MS);
+      if (restart) await this.app.quit(operation, RESTART_CLOSE_MS);
       await this.launch(operation, budget);
     });
   }
@@ -526,9 +510,11 @@ export class ElectronSurface {
   // --- windows as screens ---
 
   /** `screens.list`: the open windows in the order they opened, each with the id that names it in an operation. */
-  screens(operation: EngineCall): Promise<readonly EngineScreen[]> {
+  async screens(operation: EngineCall): Promise<readonly EngineScreen[]> {
     // No title of a window that left the app's directory: nothing of it is read, and a listed title reaches errors and reports.
-    return this.windowList.screens(async (window) => (this.leftApp(window) === undefined ? this.windowTitle(window, operation) : ''));
+    const screens = await this.windowList.screens(async (window) => (this.leftApp(window) === undefined ? this.windowTitle(window, operation) : ''));
+    if (operation.screenId !== undefined && !this.app.running) throw this.app.notRunning();
+    return screens;
   }
 
   /**
@@ -536,6 +522,7 @@ export class ElectronSurface {
    * `close`), by the screen its operation names. A missing window is `ACTION_FAILED`.
    */
   screenWindow(screen: string | undefined): AppWindow {
+    if (!this.app.running) throw this.app.notRunning();
     const where = this.windowList.resolve(screen);
     switch (where.kind) {
       case 'window':
@@ -543,7 +530,7 @@ export class ElectronSurface {
       case 'closed':
         throw closedScreen(where.screen);
       case 'none':
-        throw new TestError('ACTION_FAILED', this.app.running ? 'the app has no open window; context.screens() lists the open ones' : this.app.notRunning().message);
+        throw new TestError('ACTION_FAILED', 'the app has no open window; context.screens() lists the open ones');
     }
   }
 

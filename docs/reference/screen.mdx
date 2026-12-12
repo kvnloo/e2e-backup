@@ -1765,10 +1765,6 @@ export type Momentum = 'none' | 'slow' | 'fast';
 
 export type ScreenScope = Omit<Screen, 'navigate' | 'back' | 'screenshot'>;
 
-export interface NavigateOptions {
-  timeout?: number;
-}
-
 export interface ScreenshotClip {
   x: number;
   y: number;

@@ -90,7 +90,7 @@ describe('media emulation', () => {
     const expected = loadedWith({ dark: true, reduce: true });
     try {
       expect(await openMedia(booted)).toEqual(expected);
-      await booted.handle.restart(operation());
+      await booted.handle.openApp({ restart: true }, operation());
       expect(await openMedia(booted)).toEqual(expected);
       await booted.handle.reset(operation());
       expect(await openMedia(booted)).toEqual(expected);
@@ -118,7 +118,7 @@ describe('media emulation', () => {
       await browser.emulateMedia({ colorScheme: 'light' });
       expect(await read(booted)).toEqual({ ...loadedWith({ dark: false, reduce: true }), atLoad: { dark: true, reduce: true } });
       const expected = loadedWith({ dark: false, reduce: true });
-      await booted.handle.restart(operation());
+      await booted.handle.openApp({ restart: true }, operation());
       expect(await openMedia(booted)).toEqual(expected);
       await booted.handle.reset(operation());
       expect(await openMedia(booted)).toEqual(expected);

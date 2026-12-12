@@ -1,6 +1,6 @@
 /** What a `desktop()` target adds to a test, as types only. */
 
-import type { App, DeprecatedAppMembers, WindowScreen } from '@e2e-dev/core';
+import type { App, WindowScreen } from '@e2e-dev/core';
 import type { EngineExtension, TestWindowContext } from '@e2e-dev/core/engine';
 import type { DesktopPlatform } from './options.ts';
 
@@ -26,7 +26,7 @@ export interface DesktopContext<Platform extends DesktopPlatform = DesktopPlatfo
 
 /** What a session on a `desktop()` target holds: `context` and `screen` typed with the window members. */
 export interface DesktopFixtures {
-  readonly app: App & DeprecatedAppMembers;
+  readonly app: App;
   readonly context: DesktopContext;
   /** The app's first window, for the whole test. */
   readonly screen: WindowScreen;

@@ -12,8 +12,7 @@ import { startWith } from '../helpers/fake-engine.ts';
 describe('reported model usage', () => {
   it('keeps run totals representable when separate steps overflow their sum', async () => {
     const project = createProject({ 'tests/usage.e2e.ts': `import { test } from 'e2e';
-      test('judge twice', async ({ app, agent }) => {
-        await app.open();
+      test('judge twice', async ({ agent }) => {
         await agent.assert('ready');
         await agent.assert('still ready');
       });` });
@@ -25,7 +24,7 @@ describe('reported model usage', () => {
     try {
       const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
         targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
-          name: 'fake', version: '1', start: startWith({ restart: async () => undefined, observe: async () => snapshot([]) }),
+          name: 'fake', version: '1', start: startWith({ observe: async () => snapshot([]) }),
         }) }], agents: { default: { model } }, cache: 'off',
       } });
       expect(outcome.status).toBe('passed');
@@ -33,7 +32,7 @@ describe('reported model usage', () => {
       assertValidReport(JSON.parse(readFileSync(path.join(project.dir, '.e2e/report.json'), 'utf8')));
       expect(outcome.report.run.usage.modelTokens).toBe(Number.MAX_SAFE_INTEGER);
       expect(outcome.report.run.usage).not.toHaveProperty('estimatedCostUsd');
-      expect(outcome.results[0]!.attempts[0]!.steps.filter((step) => step.api === 'agent.assert').map((step) => step.model?.estimatedCostUsd))
+      expect(outcome.results[0]!.attempts[0]!.steps.map((step) => step.model?.estimatedCostUsd))
         .toEqual([Number.MAX_VALUE, Number.MAX_VALUE]);
     } finally {
       project.cleanup();
@@ -42,7 +41,7 @@ describe('reported model usage', () => {
 
   it.each([-1, 0.5, NaN])('sanitizes malformed judgment counters (%s) before recording events', async (invalid) => {
     const project = createProject({ 'tests/usage.e2e.ts': `import { test } from 'e2e';
-      test('judge', async ({ app, agent }) => { await app.open(); await agent.assert('ready'); });` });
+      test('judge', async ({ agent }) => { await agent.assert('ready'); });` });
     const model = createScriptedInstance('test', 'usage', async () => ({
       ...scriptedResult([{ type: 'text', text: JSON.stringify(judgment(true, 'ready')) }], 'stop'),
       usage: { inputTokens: { total: invalid }, outputTokens: { total: 3 } },
@@ -51,13 +50,13 @@ describe('reported model usage', () => {
     try {
       const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
         targets: [{ name: 'fake', engine: defineEngine({ platform: 'custom',
-          name: 'fake', version: '1', start: startWith({ restart: async () => undefined, observe: async () => snapshot([]) }),
+          name: 'fake', version: '1', start: startWith({ observe: async () => snapshot([]) }),
         }) }], agents: { default: { model } }, cache: 'off',
       } });
       expect(outcome.status).toBe('passed');
       assertValidReport(outcome.report);
       assertValidReport(JSON.parse(readFileSync(path.join(project.dir, '.e2e/report.json'), 'utf8')));
-      const step = outcome.results[0]!.attempts[0]!.steps.find((entry) => entry.api === 'agent.assert')!;
+      const step = outcome.results[0]!.attempts[0]!.steps[0]!;
       expect(step.events.find((event) => event.kind === 'model')?.count).toBe(3);
       expect(step.model).toMatchObject({ calls: 1, inputTokens: 0, outputTokens: 3, peakTokensPerCall: 3,
         tokenAccounting: 'adapter-upper-bound', estimatedCostUsd: 0.25 });

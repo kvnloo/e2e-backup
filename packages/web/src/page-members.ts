@@ -94,22 +94,14 @@ export function pageMembers(surface: PlaywrightSurface, step: EngineStepFactory,
   };
 }
 
-/**
- * A navigation of the tab the call names to an allowed URL, recorded as
- * `name`: `screen.navigate`, and the deprecated `browser.goto`.
- * Only the latter accepts `waitUntil`.
- */
-export function navigation(surface: PlaywrightSurface, step: EngineStepFactory, name: string) {
-  // Options of any type: core passes `screen.navigate` whatever the test gave it.
+/** The deprecated browser.goto also accepts a load event. */
+export function gotoStep(surface: PlaywrightSurface, step: EngineStepFactory) {
+  const name = 'browser.goto';
   return step<[url: string, options?: unknown], void>(
-    { name, label: (url) => String(url), opens: true, browserUrl: (url) => url, timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
+    { name, label: (url) => String(url), timeout: (_url, options) => timeoutOption(options) ?? 'lifecycle' },
     async (call, url, options) => {
       if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', `${name} takes the URL to open, as a string`);
       if (options !== undefined && (typeof options !== 'object' || options === null)) throw new TestError('INVALID_ARGUMENT', `${name} options must be a plain object`);
-      if (name !== 'browser.goto') {
-        rejectUnknownOptions(name, options, ['timeout']);
-        return surface.navigate({ url }, call);
-      }
       rejectUnknownOptions(name, options, ['waitUntil', 'timeout']);
       const wanted = (options !== undefined && 'waitUntil' in options ? options.waitUntil : undefined) ?? 'load';
       const waitUntil = NAVIGATION_EVENTS.find((event) => event === wanted);
@@ -123,14 +115,10 @@ export function navigation(surface: PlaywrightSurface, step: EngineStepFactory, 
 
 const NAVIGATION_EVENTS: readonly NavigationEvent[] = ['load', 'domcontentloaded', 'networkidle'];
 
-/**
- * A history step of the tab `owner`'s calls name (the shown one for
- * `context`, its own for a screen): `budget`, the lifecycle timeout unless
- * given, unless its options name one.
- */
-export function historyStep(surface: PlaywrightSurface, step: EngineStepFactory, name: string, run: (page: Page, call: EngineCall) => Promise<unknown>, budget: 'lifecycle' | 'action' = 'lifecycle') {
+/** A history step on the tab the call names, or the shown tab for browser calls. */
+export function historyStep(surface: PlaywrightSurface, step: EngineStepFactory, name: string, run: (page: Page, call: EngineCall) => Promise<unknown>) {
   // Through `acted`, as `back` is: a traced run keeps the screen the navigation led to.
-  return step<[options?: ActionOptions], void>({ name, timeout: (options) => timeoutOption(options) ?? budget }, async (call, options) => {
+  return step<[options?: ActionOptions], void>({ name, timeout: (options) => timeoutOption(options) ?? 'lifecycle' }, async (call, options) => {
     rejectUnknownOptions(name, options, ['timeout']);
     await surface.acted(call, surface.guard(call, 'navigation', (operation) => surface.navigating(operation, (page) => run(page, operation))));
   });
@@ -241,7 +229,7 @@ function tabInput(surface: PlaywrightSurface, step: EngineStepFactory): { readon
 }
 
 /**
- * What `extend()` gives each screen: its members, with `navigate`, `back`, and `waitForURL`, its keyboard (Playwright's,
+ * What `extend()` gives each screen: its members, with `waitForURL`, its keyboard (Playwright's,
  * so every key name it has works), and `expect(screen)`'s `toHaveURL`,
  * `toHaveTitle`, and `toHaveClass` on its own tab.
  */
@@ -256,8 +244,6 @@ export function screenHooks(surface: PlaywrightSurface, waitForURL: (step: Engin
       });
       const members: Omit<WebScreenMembers, 'keyboard' | keyof Expectable<BrowserExpectation>> = {
         ...screenMembers(surface, screen, step),
-        navigate: navigation(surface, step, 'screen.navigate'),
-        back: historyStep(surface, step, 'screen.back', (page, call) => traverseHistory(page, 'back', surface.browserName, call), 'action'),
         waitForURL: waitForURL(step),
       };
       return expectable<Record<string, unknown>, BrowserExpectation>({ ...members }, () => expectation(false));
@@ -267,7 +253,7 @@ export function screenHooks(surface: PlaywrightSurface, waitForURL: (step: Engin
 }
 
 /** The page members of one screen, on that screen's tab whichever one is shown: its page calls, `reload` and `forward`, mouse, and selector queries. */
-export function screenMembers(surface: PlaywrightSurface, screen: ScreenScope, step: EngineStepFactory): Omit<WebScreenMembers, 'keyboard' | 'navigate' | 'back' | 'waitForURL' | keyof Expectable<BrowserExpectation>> {
+export function screenMembers(surface: PlaywrightSurface, screen: ScreenScope, step: EngineStepFactory): Omit<WebScreenMembers, 'keyboard' | 'waitForURL' | keyof Expectable<BrowserExpectation>> {
   return {
     ...pageMembers(surface, step, 'screen'),
     reload: historyStep(surface, step, 'screen.reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),

@@ -471,10 +471,10 @@ export function createDevice(held: RevocableHandle<AgentDeviceSurface>, step: En
     uninstallApp: resource('uninstallApp', (call, app?: string) => held.value.uninstallApp(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
     isAppInstalled: resource('isAppInstalled', (call, app?: string) => held.value.isAppInstalled(app, call.signal), (app) => appLabel(app ?? held.current?.pinnedApp ?? 'app')),
     // Opens an app in the session, so screen reads and actions run on it after.
-    openApp: step({ name: 'device.openApp', label: (app: string) => appLabel(app), opens: true }, async (call, app: string, options?: OpenAppOptions) => {
+    openApp: step({ name: 'device.openApp', label: (app: string) => appLabel(app) }, async (call, app: string, options?: OpenAppOptions) => {
       await held.value.openApp(app, options ?? {}, call.signal, 'device.openApp');
     }),
-    closeApp: step({ name: 'device.closeApp', closes: true }, (call) => held.value.closeApp(call.signal, true)),
+    closeApp: step({ name: 'device.closeApp' }, (call) => held.value.closeApp(call.signal, true)),
     clearKeychain: resource('clearKeychain', (call) => held.value.clearKeychain(call.signal)),
     foregroundApp: resource('foregroundApp', async (call): Promise<ForegroundApp> => {
       const state = await held.value.command('context.foregroundApp', (client) => client.command.appState({}), call.signal);

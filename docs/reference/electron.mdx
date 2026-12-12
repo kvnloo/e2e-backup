@@ -261,7 +261,7 @@ Neither layer can set `ELECTRON_RUN_AS_NODE` or `NODE_OPTIONS`.
 | `locate` | Every `screen` query, and CSS selectors through [`screen.locator()`](/reference/context#screen-locator). |
 | `measureViewportIntersection` | [`toBeInViewport`](/reference/expect#tobeinviewport). |
 | `validate` | See [The app under test](#the-app-under-test). |
-| `back`, `restart`, `reset` | And the agent's tab verbs, which switch between and close windows. No `navigate`: screens have no `navigate()`, and `app.open({ restart: true })` launches fresh. The agent cannot close the app's only window. |
+| `back`, `openApp`, `closeApp`, `reset` | `app.open()` launches the app. `app.open({ restart: true })` launches fresh. `app.close()` quits the app. The agent can switch windows and close all but the last one. |
 | `artifacts` | Screenshots of the window, or with `fullPage` of the whole page, with password fields painted black, and video as `video/video.webm`. A recording a test starts later in the same attempt is `video/video-part<n>.webm`. |
 | `storage` | Not declared. `test.setup` and `session:` are unavailable. |
 

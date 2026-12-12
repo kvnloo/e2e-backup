@@ -2204,7 +2204,7 @@ The last four parameters are types only, with no member behind them:
 | --- | --- |
 | `ScreenMembers` | What each screen has beyond `Screen`, such as the members `screen` adds. |
 | `Windowed` | `true` when the handle holds the windows the app opens, so `context` has `screens()` and `waitForScreen()` and each screen is a `WindowScreen`; `'opens'` when `context.newScreen()` opens one too; `false`, or left unset, for one screen. |
-| `AppType` | The `app` tests read, as `app` and `appOpen` make it, such as one with `baseUrl` always set. |
+| `AppType` | The `app` tests read, such as one with `baseUrl` always set or `open()` options of its own. |
 | `MultiContext` | Whether the engine supports `context.create()` (`boolean` by default). Set it to `false` on a single-context engine so `createTest` and `test.extend` omit `context.create()` from the context type instead of letting calls compile and fail at run time with `UNSUPPORTED_CAPABILITY`. Available from `e2e` 0.27.0. |
 
 #### Steps

@@ -20,7 +20,6 @@ import { formatPinnedRef, type CaptureSnapshotResult } from 'agent-device';
 import type { LaunchArguments } from '@e2e-dev/core';
 import {
   EngineError,
-  obj,
   raceAbort,
   rejectUnknownKeys,
   type EngineCall,
@@ -44,6 +43,7 @@ import {
   ConfigurationError,
   TestError,
 } from '@e2e-dev/core/engine';
+import { obj } from './objects.ts';
 import type { MobileAppDeclaration } from './app.ts';
 import { isAppNotRunning, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr } from './errors.ts';
 import { pointerInteraction, DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT } from './actions.ts';
@@ -309,7 +309,7 @@ interface OpenHandle {
   /** Every recording started on the handle, whose stops the close waits for before it removes the directory. */
   readonly recordings: Recording[];
   /** The apps this handle launched and has not closed since, by the id the test named each: `app.open()` brings the pinned one forward rather than starting it again. */
-  readonly launched: Set<string>;
+  readonly launched: Set<string | undefined>;
 }
 
 /** One recording of the device: agent-device's screen recording, or the device provider's own. */
@@ -885,6 +885,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   // --- video ---
 
+  /** A new handle must never read or drive the screen the previous test left behind. */
+  private requireApp(): void {
+    if (!this.handle?.launched.size) throw invalidState('the app is not open; call app.open() or screen.navigate() first');
+  }
+
   /** The open handle; INVALID_STATE outside one. */
   private openHandle(what: string): OpenHandle {
     if (this.handle === undefined) throw invalidState(`${what} outside an open handle`);
@@ -1190,7 +1195,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       throw cause;
     });
-    if (target !== undefined) this.handle?.launched.add(target);
+    this.handle?.launched.add(target ?? result.appBundleId ?? result.appName);
     this.launched(result.appBundleId ?? (target === undefined ? undefined : (result.appName ?? target)));
   }
 
@@ -1304,8 +1309,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // The identity may be a display name no id comparison matches, so it always goes: the next snapshot fills it again.
     this.appIdentity = undefined;
     this.launching = false;
-    // A screen read after removing the pinned app shows what is left, the home screen, not a launch of the app the test
-    // just removed. Removing another app leaves the pinned one to launch as it would have.
+    // Removing a different app leaves the pinned one running.
     this.handle?.launched.delete(target);
     this.handle?.launched.delete(removed);
     this.screenReplaced();
@@ -1503,6 +1507,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   async observe(operation: EngineCall, options: EngineObserveOptions | undefined, budget: InputBudget): Promise<EngineSnapshot> {
+    this.requireApp();
     if (options?.pixels === true && options.fullPage === true) throw unsupported('a device observation captures the screen; there is no page beyond it to capture');
     const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots, budget);
     const projected = this.project(raw);
@@ -1524,6 +1529,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /** Retains only action bindings for matches, independently of the observation generation. */
   async locate(expression: LocatorExpression, operation: EngineCall, budget: InputBudget): Promise<readonly SemanticNode[]> {
+    this.requireApp();
     const raw = await this.locateSnapshot(operation, budget);
     if (raw === undefined) return [];
     const projected = this.project(raw);
@@ -1571,6 +1577,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * than guessed at.
    */
   async viewportIntersection(ref: NodeRef, operation: EngineCall, budget: InputBudget): Promise<ViewportIntersection> {
+    this.requireApp();
     const entry = this.resolveRef(ref);
     const rect = entry.node.rect;
     if (entry.originUnknown) {
@@ -1795,6 +1802,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   async perform(ref: NodeRef, action: LocatorAction, operation: EngineCall, input: InputBudget): Promise<void> {
+    this.requireApp();
     // A test's step verifies its outcome with `expect`, so it never waits for
     // the screen to settle afterwards; it only lets a control that came with
     // the last action finish arriving. The agent reads the screen right after
@@ -2070,6 +2078,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * for the UI to go quiet, as the node taps do.
    */
   async performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall, input: InputBudget): Promise<void> {
+    this.requireApp();
     const settle = operation.origin === 'test' ? {} : this.settleOptions;
     const before = this.latestScreen;
     const label = `${action.kind} at point`;
@@ -2088,6 +2097,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * the model clears a listed field by filling it by id.
    */
   async typeText(text: string, options: { readonly replace: boolean }, operation: EngineCall, input: InputBudget): Promise<void> {
+    this.requireApp();
     if (options.replace) {
       throw unsupported('agent-device cannot clear the focused field without a node; type into a listed field by id to replace its value');
     }
@@ -2101,6 +2111,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * {@link softKey}.
    */
   async pressFocusedKey(key: string, operation: EngineCall, input: InputBudget): Promise<void> {
+    this.requireApp();
     const sent = this.softKey(key);
     const before = this.latestScreen;
     await this.command('keyboard.press', (client) => input.send(() => sendSoftKey(client, sent)), operation.signal);
@@ -2115,6 +2126,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * Changes nothing on the device.
    */
   async keyboardShown(signal: AbortSignal, input: InputBudget): Promise<boolean> {
+    this.requireApp();
     const { shown } = await this.keyboardReading(signal, input);
     if (typeof shown === 'boolean') return shown;
     throw new EngineError(shown.code, shown.message, { retryable: false });
@@ -2152,6 +2164,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * in {@link dismissKeyboardByGesture}.
    */
   async dismissKeyboard(signal: AbortSignal, input: InputBudget): Promise<void> {
+    this.requireApp();
     const before = this.latestScreen;
     try {
       await this.command('keyboard.dismiss', (client) => input.send(() => client.command.keyboard({ action: 'dismiss' })), signal);
@@ -2239,16 +2252,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   async back(operation: EngineCall, input: InputBudget): Promise<void> {
+    this.requireApp();
     const settle = operation.origin === 'test' ? {} : this.settleOptions;
     const before = this.latestScreen;
     await this.command('back', (client) => input.send(() => client.command.back({ ...settle })), operation.signal);
     this.markAction(before);
-  }
-
-  async restart(operation: EngineCall): Promise<void> {
-    const app = this.pinnedApp;
-    if (app === undefined) throw unsupported(`launching the app needs the target's \`app.bundleId\`, or ${UNINSTALLED_BUILD}`);
-    await this.openApp(app, { relaunch: true }, operation.signal);
   }
 
   /** Clears the pinned app's persisted state and leaves it closed: the device equivalent of a fresh context. */
@@ -2261,7 +2269,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       operation.signal,
     );
     // Cleared state is closed: the next `app.open()` launches it fresh.
-    this.handle?.launched.delete(app);
+    this.handle?.launched.clear();
     this.screenReplaced();
   }
 
@@ -2302,6 +2310,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * `UNSUPPORTED_CAPABILITY`.
    */
   async screenshot(options: EngineScreenshotOptions, operation: EngineCall, budget: InputBudget): Promise<Blob> {
+    this.requireApp();
     if (options.fullPage === true) throw unsupported('a device screenshot captures the screen; there is no page beyond it to capture');
     if (options.clip !== undefined) throw unsupported('a device screenshot captures the whole screen; it takes no clip');
     const masked = await this.maskedScreenshot(operation, budget);

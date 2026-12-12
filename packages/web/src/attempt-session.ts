@@ -792,12 +792,6 @@ export class AttemptSession {
     });
   }
 
-  /** Restarts the document while retaining this context's storage. */
-  async restart(): Promise<void> {
-    await this.closeTabs();
-    await this.ensurePage();
-  }
-
   /** Closes every tab while retaining this context's storage; the next page the attempt opens is the first. */
   async closeTabs(): Promise<void> {
     const binding = this.current();

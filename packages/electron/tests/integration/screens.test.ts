@@ -80,7 +80,7 @@ async function launchApp(): Promise<Running> {
   const worker = await engine.start({ app: { declared: { appPath: '.' } }, projectRoot: directory, headed: false, signal, onEvent: () => undefined });
   disposables.push(() => worker.dispose({ signal }));
   const handle = await worker.open({ signal, traced: true, onEvent: (event) => void (event.type === 'snapshot' && traced.push(event.snapshot)) });
-  await handle.restart!({ ...callOf(), timeoutMs: 20_000 });
+  await handle.openApp!({ restart: true }, { ...callOf(), timeoutMs: 20_000 });
   const screens = async (count: number): Promise<readonly EngineScreen[]> => {
     await expect.poll(async () => (await handle.screens!.list(callOf())).length, { timeout: 10_000 }).toBe(count);
     return await handle.screens!.list(callOf());

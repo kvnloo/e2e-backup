@@ -258,6 +258,6 @@ export async function openHandle(h: Harness, options: StartOptions = {}): Promis
   await h.start(options);
   const handle = await h.open();
   const { declared } = h.app;
-  if (declared['bundleId'] !== undefined || declared['appPath'] !== undefined) await handle.restart!(operation());
+  if (declared['bundleId'] !== undefined || declared['appPath'] !== undefined) await handle.openApp!(undefined, operation());
   return handle;
 }

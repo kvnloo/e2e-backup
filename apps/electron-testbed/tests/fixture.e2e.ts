@@ -80,7 +80,7 @@ test.describe('app.open', () => {
 
 test.describe('the app not running', () => {
   test('refuses screen reads before app.open()', async ({ screen }) => {
-    expect(await failure(screen.url())).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('the app is not open: call app.open()') });
+    expect(await failure(screen.url())).toMatchObject({ code: 'APP_NOT_OPEN', message: expect.stringContaining('the app is not running: open it with app.open()') });
     expect(await failure(screen.navigate('/orders'))).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     expect(await failure(screen.back())).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });

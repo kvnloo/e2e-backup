@@ -55,7 +55,7 @@ async function launched(initial: readonly Window[], { physicalInput = false, kee
   const surface = new DesktopSurface(resolveOptions({ settle: false, physicalInput }), 'macos', () => fake);
   surfaces.push(surface);
   await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.form' } }, env: {}, headed: false, signal, onEvent: () => undefined });
-  await surface.restart(operation());
+  await surface.openApp(operation(), true);
   return { surface, fake, app, scenario };
 }
 
@@ -209,7 +209,7 @@ describe('DesktopSurface: the screen a call names', () => {
     await expect(surface.observe(operation(FIRST_SCREEN), undefined)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     app.open = [{ id: '201', title: 'Tools' }, { id: '202', title: 'Main', is_focused: true }];
     // `app.open()` from the test's `app` carries the first screen, which a launch does not read by.
-    await surface.restart(operation(FIRST_SCREEN));
+    await surface.openApp(operation(FIRST_SCREEN), true);
     await surface.observe(operation(FIRST_SCREEN), undefined);
     expect(read(fake)).toBe('202');
     expect((await surface.screens(operation())).map((screen) => [screen.id, screen.first])).toEqual([['202', true], ['201', false]]);
@@ -231,7 +231,7 @@ describe('DesktopSurface: the screen a call names', () => {
     const surface = new DesktopSurface(resolveOptions({ settle: false }), 'macos', () => fake);
     surfaces.push(surface);
     await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.form' } }, env: {}, headed: false, signal, onEvent: () => undefined });
-    await surface.restart(operation());
+    await surface.openApp(operation(), true);
     expect(await surface.screens(operation())).toEqual([{ id: '2', title: 'Main', location: 'SpikeForm › Main', focused: true, first: true }]);
     await surface.observe(operation(FIRST_SCREEN), undefined);
     expect(read(fake)).toBe('2');
@@ -404,11 +404,11 @@ describe('DesktopSurface: screens', () => {
     surfaces.push(surface);
     await surface.start({ projectRoot: process.cwd(), app: { declared: { bundleId: 'dev.e2e.spike.form' } }, env: {}, headed: false, signal, onEvent: () => undefined });
     surface.open({});
-    await surface.launch(operation());
-    await surface.launch(operation());
+    await surface.openApp(operation());
+    await surface.openApp(operation());
     expect(fake.of('launch')).toHaveLength(1);
     await surface.closeApp(signal, 2_000);
-    await surface.launch(operation());
+    await surface.openApp(operation());
     expect(fake.of('launch')).toHaveLength(2);
     await surface.close(signal, 2_000);
   });

@@ -180,7 +180,7 @@ describe('web engine lifecycle', () => {
     expect(engine.name).toBe('web');
     await withHandle(engine, app, async (handle) => {
       const { actions, pointerActions } = handle;
-      const members = ['back', 'closeApp', 'flush', 'info', 'locate', 'measureViewportIntersection', 'navigate', 'observe', 'perform', 'performAt', 'reset', 'resize', 'restart'] as const;
+      const members = ['back', 'closeApp', 'flush', 'info', 'locate', 'measureViewportIntersection', 'navigate', 'observe', 'perform', 'performAt', 'openApp', 'reset', 'resize'] as const;
       expect(members.filter((member) => typeof handle[member] !== 'function')).toEqual([]);
       const hooks = (group: object | undefined) => Object.entries(group ?? {}).filter(([, value]) => typeof value === 'function').map(([name]) => name).toSorted();
       expect(hooks(handle.artifacts)).toEqual(['screenshot', 'startVideo', 'stopVideo']);
@@ -914,10 +914,9 @@ describe('web engine lifecycle', () => {
       await handle.navigate({ url: `${app.url}/state` }, operation());
       expect(await token()).toBe('abc');
 
-      // A restart keeps the persisted state and shows nothing until the harness reopens the app.
-      await handle.restart(operation());
-      expect(surfaceOf(engine)!.page().url()).toBe('about:blank');
-      expect((await handle.observe({}, operation())).location).toBe('about:blank');
+      // A restart keeps the persisted state and opens the app URL.
+      await handle.openApp({ restart: true }, operation());
+      expect((await handle.observe({}, operation())).location).toBe(`${app.url}/`);
       await handle.navigate({ url: `${app.url}/state` }, operation());
       expect(await token()).toBe('abc');
 
@@ -1112,11 +1111,10 @@ describe('web engine lifecycle', () => {
         await handle.perform(textbox!.ref, { kind: 'fill', value: 'recorded', sensitive: false }, operation());
         await handle.artifacts.screenshot({}, operation());
         await paint.settle(surfaceOf(engine)!.page());
-        // A restart closes the page and opens another, blank until the harness
-        // reopens the app: the recording continues in a second segment.
-        await handle.restart(operation());
+        // A restart opens a new page and the recording continues in a second segment.
+        await handle.openApp({ restart: true }, operation());
         expect(surfaceOf(engine)!.page()).not.toBe(page);
-        expect(surfaceOf(engine)!.page().url()).toBe('about:blank');
+        expect(surfaceOf(engine)!.page().url()).toBe(`${app.url}/`);
         await handle.navigate({ url: `${app.url}/form` }, operation());
         await paint.settle(surfaceOf(engine)!.page());
         // A state reset recreates the context; the recording continues in a third.

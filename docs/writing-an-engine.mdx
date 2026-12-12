@@ -66,7 +66,7 @@ export function hyperdrive(options: { device: string }) {
       return {
         // One isolated app instance per test, and one more per context.create().
         async open({ signal, onEvent }) {
-          const session = await device.launch(bundleId, { signal });
+          const session = await device.createSession({ signal });
           session.onLog((text) => onEvent?.({ type: 'console', level: 'info', text }));
           return {
             async observe() {
@@ -91,7 +91,8 @@ export function hyperdrive(options: { device: string }) {
               }
             },
             async back() { await session.back(); },
-            async restart() { await session.relaunch(); },
+            async openApp(options, call) { await session.open(bundleId, options, { signal: call.signal }); },
+            async closeApp(call) { await session.quit({ signal: call.signal }); },
             async dispose() { await session.close(); },
           };
         },
@@ -136,7 +137,7 @@ these:
 | `observe(options, call)` | Agent observations and the replay cache |
 | `perform(ref, action, call)` + `actions` | Node actions of the declared kinds, including viewport scrolling through `swipe` |
 | `locate(expression, call)` | `screen`, `Locator`, and `expect(locator)` |
-| `navigate`, `back`, `resize`, `restart`, `reset` | `app.open()`, `context.storage.clear()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs |
+| `navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset` | `app.open()`, `app.close()`, `context.storage.clear()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs |
 | `closeApp(call)` | `app.close()`: closing the app while the handle stays open |
 | `info(call)` | Facts about the device or browser on the trace page, such as `{ device: 'iPhone 16' }` |
 
@@ -156,14 +157,15 @@ one node can't do a declared action, throw `UNSUPPORTED_CAPABILITY`.
 
 `navigate` receives `{ url }` as written by the test or agent; the engine
 resolves relative paths against `app.base` (or its own link base) and
-enforces its platform's URL scheme rules. If your engine has no
-`navigate`, relaunch the app in `restart`.
+enforces its platform's URL scheme rules.
 
-Nothing launches the app on its own: a test calls `app.open()`, which opens
-`app.url` through `navigate` on an engine with it and reaches `restart` on
-one without. Until then every screen operation fails with `APP_NOT_OPEN`
-before it reaches your handle. Implement `closeApp`, available from `e2e`
-0.27.0, so `app.close()` can close the app and keep the handle.
+From `e2e` 0.27.0, implement `openApp(options, call)` and `closeApp(call)`
+on the handle for `app.open()` and `app.close()`. Leave the app closed
+until the test opens it or navigates. Bring a running app to the front
+unless `options.restart` is true, then relaunch it. Keep storage on close
+and restart. Check the app on every screen read and action. If it is
+closed, throw a non-retryable `EngineError` with code `INVALID_STATE`.
+Core reports `APP_NOT_OPEN`.
 
 ## Lifecycle
 
@@ -344,14 +346,10 @@ Only `navigate` and `back` may replace core members. `agentTools`
 is a record of `defineTool` values by the name the model calls. An engine
 with keys of its own returns a `keyboard(core, info, step)` hook that
 builds each screen's `screen.keyboard`, such as core's with `isShown`
-beside it, or a browser's that takes every key name. An engine that
-navigates can specialize `navigate` and `back` through `screen`, with `navigate`
-built with `step` and `opens: true`. Members of the app, such as a device's
-`install`, go in `app`. An engine whose app opens with options of its own,
-as Electron's takes launch arguments, returns an `appOpen(options)` member,
-built with `step` and `opens: true`, that `app.open(options)` calls, and
-types it through the `AppType` parameter of its `EngineExtension`. See
-[`extend` in `e2e/engine`](/reference/engine#extensions).
+beside it, or a browser's that takes every key name. Add app members such
+as a device's `install` through `app`. Type custom launch options through
+the `AppType` parameter of `EngineExtension` and validate them in `openApp`.
+See [`extend` in `e2e/engine`](/reference/engine#extensions).
 
 ## Tabs, windows, and a second user
 

@@ -144,7 +144,7 @@ describe('desktop(): worker and handles', () => {
     await first.dispose({ signal });
     // A disposed handle is closed for good, and the worker serves the next one.
     await expect(first.info?.(call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
-    await expect(first.restart?.(call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(first.openApp?.({ restart: true }, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     const second = await worker.open({ signal });
     await second.dispose({ signal });
   });
@@ -168,7 +168,7 @@ describe('desktop(): worker and handles', () => {
   it('opens a handle whose own keys are contract members only', async () => {
     const { worker } = await started(undefined, { physicalInput: true });
     const handle = await worker.open({ signal });
-    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'perform', 'performAt', 'pointerActions', 'restart', 'screens']);
+    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'screens']);
     await handle.dispose({ signal });
   });
 
@@ -178,7 +178,7 @@ describe('desktop(): worker and handles', () => {
     const { width, height } = (form as Answer & { data: { tree: { bounds: { width: number; height: number } } } }).data.tree.bounds;
     const { worker } = await started(fakeDriver({ snapshot: [form], screenshot: [{ ok: true, writePng: { width, height }, data: { scale_factor: 1 } }] }));
     const handle = await worker.open({ signal });
-    await handle.restart?.(call());
+    await handle.openApp?.({ restart: true }, call());
     const shot = await handle.artifacts?.screenshot({ clip: { x: 0, y: 0, width: 100, height: 50 } }, call());
     expect(shot).toBeInstanceOf(Blob);
     expect(shot?.type).toBe('image/png');
@@ -189,13 +189,13 @@ describe('desktop(): worker and handles', () => {
     const { worker } = await started();
     const events: EngineEvent[] = [];
     const traced = await worker.open({ signal, traced: true, onEvent: (event) => events.push(event) });
-    await traced.restart?.(call());
+    await traced.openApp?.({ restart: true }, call());
     const button = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true } } } as const;
     await traced.locate?.(button, call());
     expect(events.map((event) => event.type)).toEqual(['snapshot']);
     await traced.dispose({ signal });
     const quiet = await worker.open({ signal, onEvent: (event) => events.push(event) });
-    await quiet.restart?.(call());
+    await quiet.openApp?.({ restart: true }, call());
     await quiet.locate?.(button, call());
     expect(events).toHaveLength(1);
   });
@@ -203,7 +203,7 @@ describe('desktop(): worker and handles', () => {
   it('presses a key with its modifiers held, and refuses a full-page screenshot and observation', async () => {
     const { worker, fake } = await started();
     const handle = await worker.open({ signal });
-    await handle.restart?.(call());
+    await handle.openApp?.({ restart: true }, call());
     await handle.keyboard?.press({ key: 'a', modifiers: ['ControlOrMeta'] }, call());
     expect(fake.of('press').at(-1)?.args[0]).toMatchObject({ combo: 'cmd+a' });
     await expect(handle.artifacts?.screenshot({ fullPage: true }, call())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
@@ -217,20 +217,23 @@ describe('desktop(): worker and handles', () => {
     const { worker } = await started();
     const handle = await worker.open({ signal });
     const spent = AbortSignal.abort(new EngineError('OPERATION_TIMEOUT', 'the operation exceeded its budget', { retryable: false }));
-    await expect(handle.restart?.(call({ signal: spent }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    await expect(handle.openApp?.({ restart: true }, call({ signal: spent }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
   });
 
   it('adds only app.open and driver metadata, both revoked when the handle closes', async () => {
     const { worker, fake } = await started();
     const handle = await worker.open({ signal });
     const extension = handle.extend!(steps, {} as Screen);
-    expect(Object.keys(extension).toSorted()).toEqual(['appOpen', 'metadata']);
+    expect(Object.keys(extension).toSorted()).toEqual(['metadata']);
     expect(extension.metadata?.driverVersion).toBeTypeOf('string');
-    await extension.appOpen!();
+    await expect(handle.openApp!([], call())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(handle.openApp!({ restart: 42 }, call())).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(handle.observe!({}, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await handle.openApp!(undefined, call());
     await handle.keyboard?.press({ key: 'Enter' }, call());
     expect(fake.of('press').at(-1)?.args[0]).toMatchObject({ combo: 'return' });
     await handle.dispose({ signal });
-    await expect(extension.appOpen!()).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(handle.openApp!(undefined, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     expect(() => extension.metadata?.driverVersion).toThrow(/closed|disposed/);
   });
 });

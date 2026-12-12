@@ -116,7 +116,7 @@ describe('context.clock', () => {
       const expected = { loaded: iso(paused + 500), now: paused + 500, timer: 'waiting' };
       await open(engine, handle);
       expect(await read(handle)).toEqual(expected);
-      await handle.restart(operation());
+      await handle.openApp({ restart: true }, operation());
       await open(engine, handle);
       expect(await read(handle)).toEqual(expected);
       await handle.reset(operation());

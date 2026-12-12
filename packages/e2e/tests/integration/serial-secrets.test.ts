@@ -7,8 +7,7 @@ const SENTINEL = 'synthetic-serial-secret-2718';
 
 const suite = `import { test, credentials } from 'e2e';
 test.describe('shared', { serial: true, retries: 1 }, () => {
-  test('fill', async ({ app, screen, agent }) => {
-    await app.open();
+  test('fill', async ({ screen, agent }) => {
     await agent.act('before fill');
     await screen.getByRole('textbox').fill(credentials.user('audit').password);
     await agent.act('after fill');
@@ -40,7 +39,6 @@ describe('serial session secrecy', () => {
             locate: async () => [{ ref: { id: 'field', revision: '' }, role: 'textbox' }],
             actions: { kinds: LOCATOR_ACTION_KINDS },
             perform: async (_ref, action) => { if (action.kind === 'fill') echo = action.value; },
-            navigate: async () => undefined,
             dispose: async () => undefined,
           };
         },
@@ -50,7 +48,7 @@ describe('serial session secrecy', () => {
     const project = createProject({ 'tests/serial.e2e.ts': suite });
     try {
       const outcome = await runExisting(project, { appUrl: 'http://127.0.0.1:4599', config: {
-        targets: [{ name: 'fake', engine, app: { url: 'http://127.0.0.1:4599' } }], cache: 'off',
+        targets: [{ name: 'fake', engine }], cache: 'off',
         credentials: { audit: { username: 'audit', password: source === 'static' ? SENTINEL : () => SENTINEL } },
         agents: {
           default: { executor: { name: 'probe', async runStep(context) {

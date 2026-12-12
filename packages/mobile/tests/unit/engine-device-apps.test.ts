@@ -43,7 +43,8 @@ describe('context apps and settings', () => {
     const handle = await openHandle(h);
     h.fake.respond('apps.reinstall', () => ({ app: 'Settings', appPath: '/b/App.app', platform: 'ios', identifiers: {} }));
     await deviceFor(h).installApp('/project/b/App.app', { reinstall: true });
-    await handle.extend!(stepFactory(), UNREAD_SCREEN).appOpen!({ launchArguments: ['--onboarding'] });
+    await expect(handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await handle.openApp!({ launchArguments: ['--onboarding'] }, operation());
     expect(h.fake.lastArgs('apps.open')).toMatchObject({ app: 'Settings', relaunch: true, launchArgs: ['--onboarding'] });
   });
 
@@ -136,6 +137,8 @@ describe('context apps and settings', () => {
     await device.enrollBiometrics('touchid', true);
     await device.openApp('Reminders', { relaunch: true });
     await device.closeApp();
+    await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await h.handle.openApp!(undefined, operation());
     expect(await device.foregroundApp()).toEqual({ name: 'Settings', bundleId: 'com.apple.Preferences' });
     await device.home();
     await device.back();
@@ -159,6 +162,7 @@ describe('context apps and settings', () => {
       ['apps.open', { snapshot: false, app: 'Reminders', platform: 'ios', relaunch: true }],
       // The close names the app the session observed, so agent-device terminates it before the session ends.
       ['apps.close', { platform: 'ios', app: 'com.apple.Preferences' }],
+      ['apps.open', { snapshot: false, app: 'Settings', platform: 'ios', relaunch: true }],
       ['command.appState', {}],
       ['command.home', { platform: 'ios' }],
       ['command.back', { settle: true, settleQuietMs: 150 }],
@@ -204,6 +208,7 @@ describe('context apps and settings', () => {
     await device.setAppearance('dark');
     await h.handle.artifacts!.startVideo!(operation());
     await h.handle.reset!(operation());
+    await h.handle.openApp!(undefined, operation());
     // These read the app the session has open: with a selection, Android would answer for the launcher after a closeApp.
     await device.foregroundApp();
     await h.handle.observe!({}, operation());
@@ -218,6 +223,7 @@ describe('context apps and settings', () => {
       ['recording.record', expect.objectContaining({ ...selection, action: 'start' })],
       // A state clear leaves the app closed.
       ['settings.update', { ...selection, setting: 'clear-app-state', state: 'clear', app: 'Settings' }],
+      ['apps.open', { snapshot: false, ...selection, app: 'Settings', relaunch: true }],
       ['command.appState', {}],
       ['capture.snapshot', { interactiveOnly: false }],
       ['sessions.close', undefined],
@@ -451,13 +457,13 @@ describe('context apps and settings', () => {
     await h.open();
     const device = deviceFor(h);
     const before = h.fake.calls.length;
-    await h.handle.restart!(operation());
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
+    await h.handle.openApp!({ restart: true }, operation());
     await h.handle.reset!(operation());
     await device.openApp('com.example.app');
     await device.openApp('com.other', { relaunch: true });
     await device.closeApp();
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     const open = (extra: Record<string, unknown>): [string, unknown] => ['apps.open', { snapshot: false, platform: 'ios', ...extra }];
     const permission = (name: string, state: string): [string, unknown] => [
       'settings.update',
@@ -492,7 +498,7 @@ describe('context apps and settings', () => {
       await h.open();
       const device = deviceFor(h);
       const before = h.fake.calls.length;
-      await h.handle.restart!(operation());
+      await h.handle.openApp!({ restart: true }, operation());
       await h.handle.reset!(operation());
       await device.openApp('com.other', { relaunch: true, permissions: 'all' });
       // agent-device expands `all` itself: the app's declared permissions on Android, each privacy service on iOS.
@@ -511,7 +517,7 @@ describe('context apps and settings', () => {
   it('passes configured Android launch arguments as extras when restarting the pinned app', async () => {
     const h = harness({ platform: 'android', bundleId: ANDROID_APP_PACKAGE, launchArguments: { e2e: true } });
     await openHandle(h);
-    await h.handle.restart!(operation());
+    await h.handle.openApp!({ restart: true }, operation());
     expect(h.fake.lastArgs('apps.open')).toEqual({
       snapshot: false,
       platform: 'android',

@@ -36,7 +36,7 @@ import type {
   ViewportPoint,
 } from '@e2e-dev/core/lib/engine/index';
 import type { Locator, Screen } from '@e2e-dev/core/lib/types';
-import { ConfigurationError, customLocator, defineEngine, engineFailure, expectable, LOCATOR_ACTION_KINDS, rejectUnknownOptions, resolveNavigationUrl, scopeScreen, TestError } from './engine-runtime.ts';
+import { ConfigurationError, customLocator, defineEngine, engineFailure, expectable, LOCATOR_ACTION_KINDS, resolveNavigationUrl, scopeScreen } from './engine-runtime.ts';
 import { createFakeScreens, type FakeScreens } from './fake-screens.ts';
 import { createScene, type Scene, type ScriptedNode, type Stage } from './scripted-scene.ts';
 
@@ -63,38 +63,6 @@ export function startWith(members: Omit<EngineSessionHandle, 'dispose'> | (() =>
   return async () => ({
     open: async () => ({ ...(typeof members === 'function' ? members() : members), dispose: async () => undefined }),
     dispose: async () => undefined,
-  });
-}
-
-/**
- * The `navigate` and `back` a navigating engine adds to each screen
- * (`EngineExtension.screen`), over the handle's own; undefined on a handle
- * that does neither.
- */
-function navigationMembers(operations: Pick<EngineSessionHandle, 'navigate' | 'back'>): EngineExtension['screen'] {
-  const { navigate, back } = operations;
-  if (navigate === undefined && back === undefined) return undefined;
-  return (_screen, _info, step) => ({
-    ...(navigate === undefined
-      ? {}
-      : {
-          navigate: step(
-            { name: 'screen.navigate', opens: true, label: (url: string) => url, timeout: (_url: string, options?: { readonly timeout?: number }) => options?.timeout ?? 'lifecycle' },
-            async (call, url: string, options?: { readonly timeout?: number }) => {
-              if (typeof url !== 'string') throw new TestError('INVALID_ARGUMENT', 'screen.navigate takes the URL to open, as a string');
-              rejectUnknownOptions('screen.navigate', options, ['timeout']);
-              await navigate.call(operations, { url }, call);
-            },
-          ),
-        }),
-    ...(back === undefined
-      ? {}
-      : {
-          back: step({ name: 'screen.back', timeout: (options?: { readonly timeout?: number }) => options?.timeout ?? 'action' }, async (call, options?: { readonly timeout?: number }) => {
-            rejectUnknownOptions('screen.back', options, ['timeout']);
-            await back.call(operations, call);
-          }),
-        }),
   });
 }
 
@@ -472,7 +440,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
       },
       ...(behavior.device === true
         ? {
-            async restart(call: EngineCall) {
+            async openApp(_options: unknown, call: EngineCall) {
               record('restart', handle, call);
               calls.push({ kind: 'session', handle: index, method: 'restart' });
               sceneOf(handle, call)?.open(location);
@@ -493,6 +461,15 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
               : {}),
           }
         : {
+            async openApp(options: unknown, call: EngineCall) {
+              if ((options as { restart?: boolean } | undefined)?.restart) {
+                record('restart', handle, call);
+                calls.push({ kind: 'session', handle: index, method: 'restart' });
+                sceneOf(handle, call)?.close();
+              }
+              const base = starts.at(-1)?.app.base;
+              await this.navigate!({ url: base?.href ?? '' }, call);
+            },
             async navigate({ url }: { readonly url: string }, call: EngineCall) {
               const resolved = resolveNavigationUrl(url, starts.at(-1)?.app.base).url;
               record(`navigate(${resolved})`, handle, call);
@@ -507,11 +484,6 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
                   async back(call: EngineCall) {
                     record('back', handle, call);
                     calls.push({ kind: 'session', handle: index, method: 'back' });
-                  },
-                  async restart(call: EngineCall) {
-                    record('restart', handle, call);
-                    calls.push({ kind: 'session', handle: index, method: 'restart' });
-                    sceneOf(handle, call)?.close();
                   },
                   async reset(call: EngineCall) {
                     record('reset', handle, call);
@@ -630,16 +602,15 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
     if (behavior.scene !== undefined) scenes.set(String(index), createScene(behavior.scene, location));
     const self: FakeHandle = { index };
     const handleOperations = operationsOf(index, options);
-    const navigation = navigationMembers(handleOperations);
     const handle: EngineSessionHandle = {
       ...handleOperations,
-      ...(extend === undefined && behavior.gadget !== true && navigation === undefined
+      ...(extend === undefined && behavior.gadget !== true
         ? {}
         : {
             extend: (step: EngineStepFactory, focused: Screen): AnyEngineExtension => {
               const own = extend?.(self, step) ?? {};
               const added = behavior.gadget === true ? gadget(self, step, focused) : {};
-              const screenHooks = [navigation, own.screen, added.screen].filter((each) => each !== undefined);
+              const screenHooks = [own.screen, added.screen].filter((each) => each !== undefined);
               return {
                 ...own,
                 ...(added.context === undefined ? {} : { context: { ...own.context, ...added.context } }),

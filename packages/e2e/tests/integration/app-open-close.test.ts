@@ -22,7 +22,7 @@ describe('app.open() and app.close() on web', { timeout: 60_000 }, () => {
   it('opens the app at its URL, closes every tab keeping cookies, and opens it again on the same screen', async () => {
     const context = await launch(web(), { app: { url } });
     try {
-      // Nothing is open before the first open: a read fails fast.
+      await expect(context.screen.title()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
       await expect(context.screen.url()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
       await context.app.open();
       expect(await context.screen.url()).toBe(`${url}/`);

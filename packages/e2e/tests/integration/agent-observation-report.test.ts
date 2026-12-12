@@ -10,13 +10,11 @@ import { startWith } from '../helpers/fake-engine.ts';
 
 const SUITE = `import { test } from 'e2e';
 
-test('reports a truncated act observation', async ({ app, agent }) => {
-  await app.open();
+test('reports a truncated act observation', async ({ agent }) => {
   await agent.act('inspect the visible result');
 });
 
-test('reports a truncated judgment observation', async ({ app, agent }) => {
-  await app.open();
+test('reports a truncated judgment observation', async ({ agent }) => {
   await agent.assert('the Save button is visible');
 });
 `;
@@ -42,7 +40,7 @@ describe('agent observation report fields', () => {
     const engine = defineEngine({
       name: 'truncated-observation-fixture',
       version: '1',
-      start: startWith({ restart: async () => undefined, observe: async () => truncatedSnapshot() }),
+      start: startWith({ observe: async () => truncatedSnapshot() }),
       platform: 'fixture',
     });
     const model = installFakeLoopModel(() => [

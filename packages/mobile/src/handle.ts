@@ -12,7 +12,7 @@ import { createDevice, deviceMetadata } from './device.ts';
 import type { MobileExtension } from './engine.ts';
 import { appLabel, navigationLink, screenLink, screenLinkLabel } from './links.ts';
 import type { MobileNavigateOptions } from './fixtures.ts';
-import { navigateOptions, openOptions, restarts, timeoutOf } from './launch-options.ts';
+import { navigateOptions, openOptions, timeoutOf } from './launch-options.ts';
 import type { AgentDeviceSurface, InstallAppOptions } from './surface.ts';
 import type { InputBudget } from './support.ts';
 
@@ -65,7 +65,7 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     // `app.linkBase`, or an http(s) link) in the pinned app, as `screen.navigate` would.
     navigate: ({ url }, call) => operate(held, 'open link', call, (surface, budget) => surface.deliverLink(navigationLink(url, surface.linkBase), undefined, call.signal, budget)),
     back: (call) => operate(held, 'back', call, (surface, budget) => surface.back(call, budget)),
-    restart: (call) => operate(held, 'restart', call, (surface) => surface.restart(call), true),
+    openApp: (options, call) => operate(held, 'app.open', call, (surface) => surface.openPinnedApp(openOptions(options), call.signal), true),
     reset: (call) => operate(held, 'reset', call, (surface) => surface.reset(call), true),
     closeApp: (call) => operate(held, 'close', call, (surface) => surface.closeApp(call.signal), true),
     keyboard: {
@@ -107,14 +107,10 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
           uninstall: step({ name: 'app.uninstall', label: appId }, (call, app?: string) => held.value.uninstallApp(app, call.signal)),
           isInstalled: step({ name: 'app.isInstalled', label: appId }, (call, app?: string) => held.value.isAppInstalled(app, call.signal)),
         },
-        appOpen: step(
-          { name: 'app.open', label: (options?: unknown) => (restarts(options) ? '{ restart: true }' : ''), opens: true, timeout: (options?: unknown) => timeoutOf(options) ?? 'lifecycle' },
-          async (call, options?: unknown) => held.value.openPinnedApp(openOptions(options), call.signal),
-        ),
         screen: (own, _info, screenStep) => ({
           // Cold-starts the pinned app when it is the handle's first open, so the link reaches a fresh process.
           navigate: screenStep(
-            { name: 'screen.navigate', label: (url: string) => screenLinkLabel(url), opens: true, timeout: (_url, options?: MobileNavigateOptions) => timeoutOf(options) ?? 'lifecycle' },
+            { name: 'screen.navigate', label: (url: string) => screenLinkLabel(url), timeout: (_url, options?: MobileNavigateOptions) => timeoutOf(options) ?? 'lifecycle' },
             async (call, url: string, options?: MobileNavigateOptions) => {
               const checked = navigateOptions(options);
               const surface = held.value;

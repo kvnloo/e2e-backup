@@ -1,6 +1,7 @@
 /** The options `app.open()` and `screen.navigate()` take on a device, checked before anything reaches it. */
 
-import { obj, rejectUnknownOptions, TestError } from '@e2e-dev/core/engine';
+import { obj } from './objects.ts';
+import { rejectUnknownOptions, TestError } from '@e2e-dev/core/engine';
 import type { MobileAppOpenOptions, MobileNavigateOptions } from './fixtures.ts';
 import type { OpenPinnedAppOptions } from './surface.ts';
 
@@ -9,11 +10,6 @@ export function timeoutOf(options: unknown): number | undefined {
   if (typeof options !== 'object' || options === null) return undefined;
   const { timeout } = options as { readonly timeout?: unknown };
   return timeout as number | undefined;
-}
-
-/** Whether `app.open()` was asked to relaunch a running app: its step label. */
-export function restarts(options: unknown): boolean {
-  return typeof options === 'object' && options !== null && (options as { readonly restart?: unknown }).restart === true;
 }
 
 /** `app.open()`'s options without its timeout, which the step spends. */

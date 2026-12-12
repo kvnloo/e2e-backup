@@ -15,7 +15,13 @@
 
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { asEngineError, ConfigurationError, errorMessage, isE2EError, TestError } from '../internal/errors.ts';
+import {
+  asEngineError,
+  ConfigurationError,
+  errorMessage,
+  isE2EError,
+  TestError,
+} from '../internal/errors.ts';
 import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
 import { pollDelay, sleep, withAbort } from '../internal/time.ts';
@@ -75,7 +81,7 @@ export interface HandleSessionOptions {
   readonly redact?: ((text: string) => string) | undefined;
 }
 
-/** The engine events a program's `onEvent` hears. */
+/** What the engine or the app did on its own, as a program's `onEvent` hears it: an engine event other than a download or a snapshot. */
 export type SessionEvent = Extract<
   EngineEvent,
   { readonly type: 'notice' | 'console' | 'pageError' | 'network' | 'system' | 'navigation' | 'error' }
@@ -367,59 +373,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return step(stepOptions, (call, ...args) => pending.step(call, (watched) => run(watched, ...args), verifies));
     };
 
-  /**
-   * Whether the app is open in this handle: set by an open, a navigation,
-   * or a launch, cleared by a close, a reset, or a storage restore. A screen
-   * read or action before it fails fast, whatever the engine still shows.
-   */
-  let appState = { open: false, pending: 0, reason: undefined as string | undefined };
-  /** Replace the state so an earlier open cannot undo a later close or reset. */
-  const markOpen = (open: boolean, reason?: string): void => {
-    appState = { open, pending: 0, reason };
-  };
-  /** Allow reads during navigation, even when several opens overlap and one fails. */
-  const isOpen = (): boolean => appState.open || appState.pending > 0;
-  const beginOpen = (): ((succeeded: boolean) => void) => {
-    const state = appState;
-    state.pending += 1;
-    return (succeeded) => {
-      state.pending -= 1;
-      if (succeeded) state.open = true;
-    };
-  };
-  const requireOpen = (): void => {
-    if (isOpen()) return;
-    const hint = handle?.navigate === undefined ? 'the app is not open: call app.open()' : 'the app is not open: call app.open() or screen.navigate() first';
-    throw new EngineError('INVALID_STATE', appState.reason ?? hint, { retryable: false });
-  };
-  const gated =
-    <A extends unknown[], R>(raw: (operation: EngineCall, ...args: A) => Promise<R>) =>
-    async (operation: EngineCall, ...args: A): Promise<R> => {
-      requireOpen();
-      return raw(operation, ...args);
-    };
-  /** A close takes effect once it is done: until then the app still answers reads. */
-  const closing =
-    <A extends unknown[], R>(raw: (operation: EngineCall, ...args: A) => Promise<R>) =>
-    async (operation: EngineCall, ...args: A): Promise<R> => {
-      const result = await raw(operation, ...args);
-      markOpen(false);
-      return result;
-    };
-  const opens =
-    <A extends unknown[], R>(raw: (operation: EngineCall, ...args: A) => Promise<R>) =>
-    async (operation: EngineCall, ...args: A): Promise<R> => {
-      const settle = beginOpen();
-      try {
-        const result = await raw(operation, ...args);
-        settle(true);
-        return result;
-      } catch (cause) {
-        settle(false);
-        throw cause;
-      }
-    };
-
   let locateRevision = 0;
 
   const stale = (ref: NodeRef): EngineError =>
@@ -442,20 +395,20 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
   const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close);
   const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open);
-  const locateRaw = gated(guard('locators (screen)', onHandle, (h) => h.locate));
-  const observeRaw = gated(guard('observation', onHandle, (h) => h.observe));
-  const viewportIntersectionRaw = gated(guard('viewport geometry (toBeInViewport)', onHandle, (h) => h.measureViewportIntersection));
-  const performRaw = gated(guard('actions', onHandle, (h) => h.perform));
-  const performAtRaw = gated(guard('point actions', onHandle, (h) => h.performAt));
+  const locateRaw = guard('locators (screen)', onHandle, (h) => h.locate);
+  const observeRaw = guard('observation', onHandle, (h) => h.observe);
+  const viewportIntersectionRaw = guard('viewport geometry (toBeInViewport)', onHandle, (h) => h.measureViewportIntersection);
+  const performRaw = guard('actions', onHandle, (h) => h.perform);
+  const performAtRaw = guard('point actions', onHandle, (h) => h.performAt);
   const screenshotRaw = guard('screenshots', (h) => h.artifacts, (artifacts) => artifacts.screenshot);
-  const navigateRaw = opens(guard('navigation', onHandle, (h) => h.navigate));
+  const navigateRaw = guard('navigation', onHandle, (h) => h.navigate);
   // Read into memory inside the call: a Blob backed by the engine's file would fail to read once the handle is disposed.
   const storageGetRaw = guard('storage read', (h) => h.storage, (storage) => storage.get, {
     read: (state) => inMemory(checkStorage(state, engine.name)),
   });
-  const storageSetRaw = closing(guard('storage restore', (h) => h.storage, (storage) => storage.set));
-  const typeRaw = gated(guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.type));
-  const pressRaw = gated(guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.press));
+  const storageSetRaw = guard('storage restore', (h) => h.storage, (storage) => storage.set);
+  const typeRaw = guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.type);
+  const pressRaw = guard('keyboard input', (h) => h.keyboard, (keyboard) => keyboard.press);
   const startVideoRaw = guard('video recording', (h) => h.artifacts, (artifacts) => artifacts.startVideo);
   // Never a step: a pending failure never costs the recording (`throwPending`).
   const stopVideoRaw = guard('video recording', (h) => h.artifacts, (artifacts) => artifacts.stopVideo, { steps: false });
@@ -512,11 +465,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     await turn;
   };
 
-  const restart = opens(guard('app restart', onHandle, (h) => h.restart));
-  const closeApp = closing(guard('closing the app', onHandle, (h) => h.closeApp));
+  const openApp = guard('opening the app', onHandle, (h) => h.openApp);
   const app: SessionApp = {
-    open: (url, operation) => navigateRaw(operation, { url }),
-    back: gated(guard('back navigation', onHandle, (h) => h.back)),
+    get open(): SessionApp['open'] {
+      return handle?.openApp === undefined ? undefined : (given, operation) => openApp(operation, given);
+    },
+    close: guard('closing the app', onHandle, (h) => h.closeApp),
+    navigate: (url, operation) => navigateRaw(operation, { url }),
+    back: guard('back navigation', onHandle, (h) => h.back),
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {
       const startedMs = Date.now();
@@ -524,23 +480,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       await focusScreenRaw(leftSince(operation, startedMs), { id });
     },
     closeTab,
-    // Present only while the open handle declares it.
-    get restart() {
-      return handle?.restart === undefined ? undefined : restart;
-    },
-    get close() {
-      return handle?.closeApp === undefined ? undefined : closeApp;
-    },
-    reset: closing(guard('app state reset', onHandle, (h) => h.reset)),
-    get isOpen() {
-      return isOpen();
-    },
-    opened() {
-      markOpen(true);
-    },
-    markClosed: () => markOpen(false),
-    opening: beginOpen,
-    requireOpen,
+    reset: guard('app state reset', onHandle, (h) => h.reset),
   };
 
   let screenshots = 0;
@@ -670,9 +610,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const route = (event: EngineEvent): void => {
     if (typeof event !== 'object' || event === null) return;
     switch (event.type) {
-      case 'appClosed':
-        if (typeof event.reason === 'string') markOpen(false, event.reason);
-        return;
       case 'notice':
         hear({ type: 'notice', message: String(event.message) });
         return;
@@ -884,7 +821,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         await closeScreenRaw(operation, { id });
         memories.delete(id);
       },
-      open: gated(async (operation) => checkScreen(await openScreenRaw(operation))),
+      open: async (operation) => checkScreen(await openScreenRaw(operation)),
     },
     keyboard: {
       type: (text, typeOptions, operation) => typeRaw(operation, { text, ...(typeOptions.replace ? { replace: true } : {}) }),
@@ -892,7 +829,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         requireKey(key);
         return pressRaw(operation, { key });
       },
-      dismiss: gated(guard('keyboard dismissal', (h) => h.keyboard, (keyboard) => keyboard.dismiss)),
+      dismiss: guard('keyboard dismissal', (h) => h.keyboard, (keyboard) => keyboard.dismiss),
     },
     async settle(operation) {
       // Again here, not only at open: some facts exist once the attempt ran, such as a page's user agent or a launched app's versions.
@@ -974,7 +911,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         throw new EngineError('INVALID_STATE', `the session on target "${targetName}" closed while its handle was opening`, { retryable: false });
       }
       handle = opening;
-      markOpen(false);
       declared = declaredOf(opening);
       await readFacts(openOptions.signal);
       if (ended) {

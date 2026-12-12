@@ -82,7 +82,6 @@ describe('e2e/core', { timeout: 60_000 }, () => {
     const fake = createFakeEngine({ scene: shop, screens: {} });
     const context = (await host(fake.engine, { app: FAKE_APP })) as FakeContext & WindowContext;
     expect([context.platform, context.metadata]).toEqual(['fake', {}]);
-    await expect(context.screen.title()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
     await context.screen.navigate('/');
     fake.screens!.add('Popup');
     const [first, popup] = await context.screens();

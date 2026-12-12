@@ -17,7 +17,7 @@ describe('manifest', () => {
     const handle = await h.open();
     expect(Object.keys(handle).toSorted()).toEqual([
       'actions', 'artifacts', 'back', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'measureViewportIntersection',
-      'navigate', 'observe', 'perform', 'performAt', 'pointerActions', 'reset', 'restart',
+      'navigate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'reset',
     ]);
     expect(Object.keys(handle.keyboard!).toSorted()).toEqual(['dismiss', 'press', 'type']);
     expect(Object.keys(handle.artifacts!).toSorted()).toEqual(['screenshot', 'startVideo', 'stopVideo']);

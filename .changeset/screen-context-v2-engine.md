@@ -2,21 +2,16 @@
 '@e2e-dev/core': minor
 ---
 
-**Breaking:** Open the app before running a screen step. Use `appOpen` for custom launches and mark navigation steps with `opens: true`.
+**Breaking:** Engines now handle `app.open()` and `app.close()` directly. Replace `EngineSessionHandle.restart` with `openApp` and `closeApp`.
 
 #### Migration
 
-If your engine adds navigation through `extend().screen`, mark that step with `opens: true`. A successful step leaves the app open. Screen reads before an open fail with `APP_NOT_OPEN`.
-
 ```diff
-  screen: (_screen, _info, step) => ({
--   navigate: step({ name: 'screen.navigate' }, run),
-+   navigate: step({ name: 'screen.navigate', opens: true }, run),
-  }),
+- restart: (call) => session.relaunch(call),
++ openApp: (options, call) => session.open(options, call),
++ closeApp: (call) => session.quit(call),
 ```
 
-A handle with neither `navigate` nor `restart` has no way to open its app, so every screen call on it fails with `APP_NOT_OPEN`: add one, or an `appOpen` hook.
+Launch or foreground the app in `openApp`. With `{ restart: true }`, relaunch it and keep storage. Validate custom options here and type them through `EngineExtension`'s `AppType`.
 
-If your app can quit on its own, report `{ type: 'appClosed', reason }` through `onEvent` when it exits. Screen reads then fail with `APP_NOT_OPEN` until the next open.
-
-A step's `timeout` may be `'lifecycle'`, the budget of an open. `keyLabel(key)` labels a `press` step as core's `screen.keyboard.press` does.
+Check the live tab or process on screen reads and actions. If the app is closed, throw a non-retryable `EngineError` with code `INVALID_STATE` so core reports `APP_NOT_OPEN`.

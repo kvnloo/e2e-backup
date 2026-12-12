@@ -50,7 +50,7 @@ import type { DialogHandler } from './dialogs.ts';
 import { onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
 import { message as causeMessage, sanitizeFilename, translatePwError, traverseHistory } from './support.ts';
 import { callTimedOut, timeoutOption, waitDeadline } from './operation-budget.ts';
-import { historyStep, navigation as navigationStep, pageMembers, type GotoOptions } from './page-members.ts';
+import { gotoStep, historyStep, pageMembers, type GotoOptions } from './page-members.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type WebMedia } from './media.ts';
 import { lowercaseNames } from './protected-app.ts';
@@ -990,7 +990,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
 
   const members: Omit<Browser, 'name' | 'version' | keyof Expectable<BrowserExpectation>> = {
     ...pageMembers(surface, step, 'browser'),
-    goto: navigationStep(surface, step, 'browser.goto'),
+    goto: gotoStep(surface, step),
     reload: navigation('reload', (page, call) => page.reload({ waitUntil: 'load', timeout: call.timeoutMs })),
     back: navigation('back', (page, call) => traverseHistory(page, 'back', surface.browserName, call)),
     forward: navigation('forward', (page, call) => traverseHistory(page, 'forward', surface.browserName, call)),

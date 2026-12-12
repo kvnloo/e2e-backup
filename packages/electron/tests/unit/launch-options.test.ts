@@ -24,43 +24,42 @@ function launching(): { readonly surface: ElectronSurface; readonly extras: (Lau
 }
 
 describe('launch options', () => {
+  const call = { signal: new AbortController().signal, timeoutMs: 5_000, origin: 'test' } as const;
   it('opens once, keeps a running app as it is, refuses new options until close() or restart, and relaunches on restart', async () => {
     const { surface, extras } = launching();
     const extension = electronExtension(surface, testSteps(5_000));
     const context = extension.context as unknown as { close?: unknown; launch?: unknown };
     expect(context.close).toBeUndefined();
     expect(context.launch).toBeUndefined();
-    await extension.appOpen!({ env: { FOO: 'bar' } });
-    await extension.appOpen!();
+    await surface.openApp({ env: { FOO: 'bar' } }, call);
+    await surface.openApp(undefined, call);
     expect(extras).toHaveLength(1);
-    await expect(extension.appOpen!({ env: { FOO: 'baz' } })).rejects.toMatchObject({
+    await expect(surface.openApp({ env: { FOO: 'baz' } }, call)).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
       message: expect.stringContaining('the app is already running; pass { restart: true } or call app.close() first'),
     });
-    await extension.appOpen!({ restart: true, env: { FOO: 'baz' } });
+    await surface.openApp({ restart: true, env: { FOO: 'baz' } }, call);
     expect(extras.map((extra) => extra?.env)).toEqual([{ FOO: 'bar' }, { FOO: 'baz' }]);
     await surface.closeApp({ signal: new AbortController().signal, timeoutMs: 5_000, origin: 'test' });
     // What an earlier open added stays for an open that adds nothing.
-    await extension.appOpen!({ timeout: 5_000 });
+    await surface.openApp({ timeout: 5_000 }, call);
     expect(extras.map((extra) => extra?.env)).toEqual([{ FOO: 'bar' }, { FOO: 'baz' }, { FOO: 'baz' }]);
     await surface.closeApp({ signal: new AbortController().signal, timeoutMs: 5_000, origin: 'test' });
-    await extension.appOpen!({ env: {} });
+    await surface.openApp({ env: {} }, call);
     expect(extras.at(-1)?.env).toEqual({});
-    await expect(extension.appOpen!({ restart: 'yes' })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(surface.openApp({ restart: 'yes' }, call)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
   it('relaunches on restart, keeping what app.open(options) added', async () => {
     const { surface, extras } = launching();
-    const extension = electronExtension(surface, testSteps(5_000));
-    await extension.appOpen!({ env: { FOO: 'bar' } });
-    await extension.appOpen!({ restart: true });
+    await surface.openApp({ env: { FOO: 'bar' } }, call);
+    await surface.openApp({ restart: true }, call);
     expect(extras.map((extra) => extra?.env)).toEqual([{ FOO: 'bar' }, { FOO: 'bar' }]);
   });
 
   it('names the call in what it refuses', async () => {
     const { surface } = launching();
-    const extension = electronExtension(surface, testSteps(5_000));
-    await expect(extension.appOpen!({ bogus: true })).rejects.toThrow(/app\.open\(\) options/);
+    await expect(surface.openApp({ bogus: true }, call)).rejects.toThrow(/app\.open\(\) options/);
   });
 
   it('rejects invalid download triggers, URLs and key names before input', async () => {

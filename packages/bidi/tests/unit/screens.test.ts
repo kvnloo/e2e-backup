@@ -9,9 +9,9 @@ import { afterEach, assert, describe, expect, it, vi } from 'vitest';
 import { bidi } from '../../src/engine.ts';
 import { sessionHandle } from '../../src/handle.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
-import { navigation, screenMembers } from '../../src/page-members.ts';
+import { screenMembers } from '../../src/page-members.ts';
 import type { BidiSurface } from '../../src/surface.ts';
-import { cleanup, deferred, fakeBrowser, listening, operation, started, startedWorker, type Answer } from './support/fake-browser.ts';
+import { cleanup, deferred, fakeBrowser, operation, started, startedWorker, withTab, type Answer } from './support/fake-browser.ts';
 
 vi.mock('../../src/launch/launch.ts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/launch/launch.ts')>()), launchBrowser: vi.fn() }));
 
@@ -112,6 +112,23 @@ describe('browser step records', () => {
     ]);
   });
 
+  it('navigates the named tab and validates the options before sending a command', async () => {
+    const fake = fakeBrowser();
+    await using context = await launchBrowserFixture(fake);
+    await context.app.open();
+    const behind = await context.newScreen();
+    await behind.navigate('/next');
+    await behind.navigate('/later', { timeout: 1_000 });
+    await expect(behind.navigate('/next', { waitUntil: 'domcontentloaded' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/^screen\.navigate/) });
+    await expect(behind.navigate('/next', { referer: 'x' } as never)).rejects.toThrow(/screen\.navigate/);
+    expect(fake.calls('browsingContext.navigate').map((each) => each.params)).toEqual([
+      { context: 'tab2', url: 'http://localhost/', wait: 'complete' },
+      { context: 'tab3', url: 'http://localhost/next', wait: 'complete' },
+      { context: 'tab3', url: 'http://localhost/later', wait: 'complete' },
+    ]);
+    expect(await context.screen.isActive()).toBe(true);
+  });
+
   it('rejects a class assertion with a locator from another tab', async () => {
     await using context = await launchBrowserFixture();
     await expect(context.newScreen('/other')).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
@@ -191,13 +208,13 @@ describe('BidiSurface screens', () => {
     const fake = fakeBrowser();
     withPages(fake);
     const worker = await startedWorker(fake);
-    const surface = await worker.openSurface(listening());
+    const surface = await withTab(worker);
     const second = await surface.openScreen(operation());
     await surface.closeScreen(second.id, operation());
     expect((await surface.openScreen(operation())).id).toBe('tab-3');
     await expect(surface.observe({}, named(second.id))).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await surface.dispose(cleanup);
-    const next = await worker.openSurface(listening());
+    const next = await withTab(worker);
     expect((await next.listScreens(operation())).map((screen) => screen.id)).toEqual(['tab-1']);
   });
 
@@ -480,8 +497,8 @@ describe('BidiSurface input on Firefox', () => {
     const fake = fakeBrowser('firefox');
     withPages(fake);
     const worker = await startedWorker(fake, { browser: 'firefox' });
-    const one = await worker.openSurface(listening());
-    const two = await worker.openSurface(listening());
+    const one = await withTab(worker);
+    const two = await withTab(worker);
     const mine = one.openTabs()[0]!.context;
     const theirs = two.openTabs()[0]!.context;
     expect(fake.front()).toBe(theirs);
@@ -498,11 +515,11 @@ describe('BidiSurface input on Firefox', () => {
     const fake = fakeBrowser('firefox');
     withPages(fake);
     const worker = await startedWorker(fake, { browser: 'firefox' });
-    const one = await worker.openSurface(listening());
+    const one = await withTab(worker);
     const mine = one.openTabs()[0]!.context;
     const created = deferred<Answer>();
     fake.answers.set('browsingContext.create', () => created.promise);
-    const opening = worker.openSurface(listening());
+    const opening = withTab(worker);
     await settled();
     const from = fake.sent.length;
     const tapping = one.performAt({ x: 10, y: 10 }, { kind: 'tap' }, operation());
@@ -700,10 +717,7 @@ describe('the screen members', () => {
 
   async function screens() {
     const { fake, surface, second, first, other } = await withTwoTabs();
-    const members = (screen: string) => ({
-      ...screenMembers(surface, noScreen, stepsOn(screen)),
-      navigate: navigation(surface, stepsOn(screen), (url) => new URL(url, 'http://app/').href, 'screen.navigate'),
-    });
+    const members = (screen: string) => screenMembers(surface, noScreen, stepsOn(screen));
     return { fake, surface, second, first, other, pinned: members(FIRST_SCREEN), behind: members(second.id) };
   }
 
@@ -712,19 +726,6 @@ describe('the screen members', () => {
     expect(await behind.url()).toBe(`http://app/${other}`);
     await surface.focusScreen(second.id, operation());
     expect(await pinned.url()).toBe(`http://app/${first}`);
-  });
-
-  it('navigate their own tab, with a timeout', async () => {
-    const { fake, surface, first, other, behind } = await screens();
-    await behind.navigate('/next');
-    await behind.navigate('/later', { timeout: 1_000 });
-    expect(fake.calls('browsingContext.navigate').map((each) => each.params)).toEqual([
-      { context: other, url: 'http://app/next', wait: 'complete' },
-      { context: other, url: 'http://app/later', wait: 'complete' },
-    ]);
-    expect(surface.shownTab()!.context).toBe(first);
-    await expect(behind.navigate('/next', { waitUntil: 'domcontentloaded' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.stringMatching(/^screen\.navigate/) });
-    await expect(behind.navigate('/next', { referer: 'x' } as never)).rejects.toThrow(/screen\.navigate/);
   });
 
   it('evaluate in their own tab, and name themselves in a failure', async () => {
@@ -747,7 +748,7 @@ describe('the screen members', () => {
     await surface.closeScreen(FIRST_SCREEN, operation());
     await expect(pinned.url()).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(pinned.evaluate('1')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-    await pinned.navigate('/next');
+    await surface.navigate('http://app/next', 'complete', named(FIRST_SCREEN), 'navigation');
     expect(await pinned.url()).toBe('http://app/tab4');
   });
 });
@@ -774,7 +775,7 @@ describe('BidiSurface tabs on core\'s observations', () => {
     const { session, open } = createHandleSession({ engine: bidi(), targetName: 'bidi', artifactsDir: tmpdir() });
     await open({
       open: async (options) => {
-        surface = await worker.openSurface(options);
+        surface = await withTab(worker, options);
         const handle = sessionHandle(surface);
         return {
           ...handle,
@@ -790,8 +791,6 @@ describe('BidiSurface tabs on core\'s observations', () => {
       },
       dispose: async () => undefined,
     }, { signal: new AbortController().signal });
-    // As a test's app.open() would: core reads no screen of an app that is not open.
-    session.app.opened();
     return {
       fake,
       session,

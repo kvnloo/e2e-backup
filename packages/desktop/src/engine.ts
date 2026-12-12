@@ -11,13 +11,15 @@ import {
   defineEngine,
   EngineError,
   revocableHandle,
+  rejectUnknownOptions,
+  TestError,
   type EngineHandle,
   type EngineSessionHandle,
   type LocatorActionKind,
   type PointerActionKind,
 } from '@e2e-dev/core/engine';
 import { validateDesktopApp } from './app.ts';
-import { createDesktop } from './desktop.ts';
+import type { AppOpenOptions } from '@e2e-dev/core';
 import { loadNativeDriver, type DesktopDriver } from './driver.ts';
 import type { DesktopExtension } from './fixtures.ts';
 import { hostPlatform, requireSupportedOS, resolveOptions, unsupportedPlatform, type DesktopOptions, type DesktopPlatform, type ResolvedDesktopOptions } from './options.ts';
@@ -132,7 +134,12 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     actions: { kinds: physical ? PHYSICAL_ACTIONS : ACTIONS },
     ...(physical ? { performAt: async (point, action, call) => held.value.performAt(point, action, call), pointerActions: { kinds: PHYSICAL_POINTER_ACTIONS } } : {}),
     info: async () => held.value.info(),
-    restart: async (call) => held.value.restart(call),
+    async openApp(given, call) {
+      const options = given as AppOpenOptions | undefined;
+      rejectUnknownOptions('app.open', options, ['restart', 'timeout']);
+      if (options?.restart !== undefined && typeof options.restart !== 'boolean') throw new TestError('INVALID_ARGUMENT', 'app.open() option restart must be a boolean');
+      await held.value.openApp(call, options?.restart);
+    },
     closeApp: async (call) => held.value.closeApp(call.signal, call.timeoutMs),
     // Keystrokes into whatever has focus: into the app's event queue, or with `physicalInput` through the real keyboard.
     keyboard: {
@@ -148,7 +155,13 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
       focus: async ({ id }, call) => held.value.activateScreen(id, call),
       close: async ({ id }, call) => held.value.closeScreen(id, call),
     },
-    extend: (step) => createDesktop(held, step),
+    extend: () => ({
+      metadata: {
+        get driverVersion() {
+          return held.value.driverVersion;
+        },
+      },
+    }),
     dispose: (options) => held.dispose(options),
   };
 }

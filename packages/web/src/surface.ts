@@ -16,6 +16,9 @@ import {
   callAborted,
   Deadline,
   EngineError,
+  FIRST_SCREEN,
+  matchesText,
+  rejectUnknownOptions,
   LOCATOR_ACTION_KINDS,
   POINTER_ACTION_KINDS,
   TestError,
@@ -46,7 +49,7 @@ import {
   type ViewportPoint,
   type ViewportSize,
 } from '@e2e-dev/core/engine';
-import { baseUrlOf, matchesText } from '@e2e-dev/core/engine';
+import type { AppOpenOptions } from '@e2e-dev/core';
 import { classifyActionError, classifyInputError, dispatchLocatorAction, dispatchPointerAction } from './actions.ts';
 import { isBrowserName, type BrowserName } from './browser-connection.ts';
 import { grantedPermissions, grantPermissions } from './permissions.ts';
@@ -334,7 +337,7 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     return {
       context: members,
       metadata,
-      app: { baseUrl: base === undefined ? undefined : baseUrlOf(base) },
+      app: { baseUrl: base?.href.replace(/\/$/, '') },
       aliases: { browser },
       ...screenHooks(this, (screenStep) => waitForUrlStep(this, screenStep, 'screen.waitForURL', resolveUrl), resolveUrl),
     };
@@ -696,9 +699,20 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     return result;
   }
 
-  /** Restarts the document while retaining this attempt's context and storage. */
-  restart(operation: EngineCall): Promise<void> {
-    return this.guard(operation, 'restart', () => this.requireSession().restart());
+  /** Foreground the first tab or open the configured URL, replacing all tabs on restart. */
+  async openApp(options: AppOpenOptions | undefined, call: EngineCall): Promise<void> {
+    rejectUnknownOptions('app.open', options, ['restart', 'timeout']);
+    const session = this.requireSession();
+    const first = session.openTabs().find((tab) => session.isFirst(tab) && session.isOpen(tab));
+    // Recording can create a blank page before the app opens.
+    if (!options?.restart && first !== undefined && first.page.url() !== 'about:blank') {
+      if (first !== session.shownTab()) await this.showTab(first, call);
+      return;
+    }
+    const url = this.worker.app.base?.href ?? urlResolver(this.worker.app)('');
+    const deadline = new Deadline(call.timeoutMs);
+    if (options?.restart) await this.closeApp(call);
+    await this.navigate({ url }, { ...call, screenId: FIRST_SCREEN, timeoutMs: deadline.remaining() });
   }
 
   /** Closes every tab and keeps the context, its storage, routes, and scripts with it: the next navigation opens a fresh first tab. */

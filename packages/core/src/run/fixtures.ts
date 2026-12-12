@@ -329,7 +329,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
   const pinned = pinnedScreenContext(screenContext);
   const fixtures = {};
   installFixtureGetters(fixtures, () => context);
-  const screenExtension = engineScreenExtender(extension, (over) => engineStepFactory(environment, over, 'screen'), environment.target);
+  const screenExtension = engineScreenExtender(extension, (over) => engineStepFactory(environment, over), environment.target);
   const lifecycleOf = (over: LocatorEngine): AppLifecycle => appLifecycle(environment, over);
   const context: CoreFixtureContext = {
     environment, engine, screenContext, pinned, agentRuntime, fixtures, extension, screenExtension,
@@ -337,7 +337,7 @@ export function createFixtures(environment: AttemptEnvironment): AttemptFixtures
     lifecycleOf,
     builtInApp: lazily(() => {
       const lifecycle = lifecycleOf(pinned.engine);
-      const app = createApp({ lifecycle, extension, engineName: environment.target.engine.name });
+      const app = createApp(lifecycle, extension()?.app);
       // A program's context holds the app alone; a test's keeps what tests written for 0.26 call.
       return environment.contextOwner.kind === 'launched' ? app : withDeprecatedMembers(app, lifecycle);
     }),
@@ -659,11 +659,11 @@ export function createEngineMembers(environment: EngineMemberEnvironment): Engin
     appOrigin: target.app.base?.origin,
   });
   const extension = environment.session.extend(engineStepFactory(environment, screenContext.engine), createScreen(screenContext));
-  const screenExtension = engineScreenExtender(() => extension, (engine) => engineStepFactory(environment, engine, 'screen'), target);
+  const screenExtension = engineScreenExtender(() => extension, (engine) => engineStepFactory(environment, engine), target);
   const lifecycle = (engine: LocatorEngine): AppLifecycle => appLifecycle(environment, engine);
   const pinned = pinnedScreenContext(screenContext);
   const appLife = lifecycle(pinned.engine);
-  const app = withDeprecatedMembers(createApp({ lifecycle: appLife, extension: () => extension, engineName: target.engine.name }), appLife);
+  const app = withDeprecatedMembers(createApp(appLife, extension?.app), appLife);
   const context = createSessionContext({
     name: DEFAULT_CONTEXT,
     target: target.name,
