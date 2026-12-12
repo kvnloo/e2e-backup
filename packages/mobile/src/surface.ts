@@ -800,7 +800,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           env: process.env,
           runner: this.stateRunner,
         }),
-        { slot },
+        { slot: { ...slot, session: `${this.options.platform}:${booted.id}` } },
       );
     }
     await this.stateLifecycle.drainAndScrub({ signal });
