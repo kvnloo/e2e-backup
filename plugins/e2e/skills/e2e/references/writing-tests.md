@@ -635,10 +635,9 @@ test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] 
 ```
 
 - `session` names a saved session, and the test must list it in `sessions`
-  (or `session`), else `INVALID_CONFIG`. Without it, browser and Electron
-  contexts start signed out; mobile takes another free device from the
-  pool with its existing app data. Hosted devices can save sessions when
-  their provider implements `storage`, but a leased pool can't open a second device.
+  (or `session`), else `INVALID_CONFIG`. On supported mobile targets, it
+  restores app data on another free device in the local pool. Electron
+  doesn't support saved sessions.
 - `storage` restores a Blob from a launched context on the same app and engine.
   Choose either `storage` or `session`. Omit both to start signed out in a
   browser or keep the device's existing app data on mobile.
