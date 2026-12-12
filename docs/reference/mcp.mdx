@@ -335,7 +335,7 @@ Test lines: 2, 1 failed.
   or the config's [`actionTimeout`](/reference/config#actiontimeout),
   [`expect.timeout`](/reference/config#expect-timeout), or (for a
   navigation) [`timeout`](/reference/config#timeout) when that is
-  shorter. `app` and the engine's members wait as they do in a test.
+  shorter. `app`, `context.storage`, and engine members keep their test timeouts.
 - `await import()` takes a Node built-in or a file's absolute path. A
   relative path resolves from e2e's own install, not the project.
 - The whole call may run 5 minutes, the lines it left running included. Code that never yields, such as
@@ -392,7 +392,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 
 | Action | Line |
 | --- | --- |
-| Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` at a `path`. Without one, a web session with an app URL prints `screen.navigate("/")`, and a pinned app prints none, since the session opens it before the first call |
+| Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` for an explicit path or the configured URL. A pinned app starts with `app.open()`. |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, with any `modifiers` |
 | `type` into a node | `fill(value)`; a credential's username as `credentials.user(name).username` |
 | `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))`, never the value |

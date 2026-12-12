@@ -426,17 +426,13 @@ export class BidiSurface implements EngineDisposable {
 
   /** Close the tabs as part of a close or restart already in the queue. */
   private async closeTabs(budget: Budget): Promise<void> {
-    this.failOnDialog();
     this.generation += 1;
     for (const each of this.tabs.open.slice()) await budget.send(() => this.closeContext(each));
   }
 
   /** `reset`: a fresh user context, with nothing of the handle's cookies, storage, or tabs. */
   reset(call: EngineCall): Promise<void> {
-    return this.mutate(call, 'app.clearState', async () => {
-      this.failOnDialog();
-      await this.replaceUserContext();
-    });
+    return this.mutate(call, 'app.clearState', () => this.replaceUserContext());
   }
 
   /** `resize`: the viewport of every open tab, and of each one that opens after it. */
@@ -461,7 +457,6 @@ export class BidiSurface implements EngineDisposable {
 
   /** Navigate inside the lifecycle queue when this call can open the first tab. */
   private async navigateTab(url: string, wait: 'complete' | 'interactive', call: EngineCall, budget: Budget): Promise<void> {
-    this.failOnDialog();
     const tab = await this.tabToNavigate(call, budget);
     await tab.exclusive(() =>
       tab.navigating(async () => {

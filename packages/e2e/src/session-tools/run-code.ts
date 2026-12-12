@@ -183,7 +183,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const deadline = setTimeout(() => stop.abort(), PROGRAM_TIMEOUT_MS);
   const { engine, config } = attempt.agentRuntime;
   const wait = (configured: number): number => args.timeout ?? Math.min(configured, RUN_CODE_TIMEOUT_MS);
-  const restore = engine.setDefaultTimeouts({ action: wait(config.actionTimeout), assertion: wait(config.assertionTimeout), lifecycle: wait(config.timeout) });
+  const restore = engine.setDefaultTimeouts({ action: wait(config.actionTimeout), assertion: wait(config.assertionTimeout), navigation: wait(config.timeout) });
   try {
     const body = compile(args.code, Object.keys(own), Object.keys(aliases));
     const call = asRunCodeCall(

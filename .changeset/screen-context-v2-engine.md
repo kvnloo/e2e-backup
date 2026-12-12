@@ -4,6 +4,8 @@
 
 **Breaking:** Engines now handle `app.open()` and `app.close()` directly. Replace `EngineSessionHandle.restart` with `openApp` and `closeApp`.
 
+Use `OperationQueue` to serialize operations, `guardKeyboard` to reject secrets, `timeoutOption` to validate timeouts, and `navigationLabel` to omit URL credentials, queries, and fragments from step labels. Import them from `@e2e-dev/core/engine` or `e2e/engine`.
+
 #### Migration
 
 ```diff

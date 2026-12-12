@@ -28,8 +28,8 @@ import { rememberStorage, restorableStorage } from './storage-blob.ts';
  */
 export interface AppLifecycle extends App {
   readonly baseUrl: string | undefined;
-  /** Whether `open()` opens something: the app URL, or a pinned app to launch. */
-  opens(): boolean;
+  /** Opens the configured URL or pinned app before the first observation. */
+  openInitial(): Promise<void>;
   /** Opens `url` as written on the first screen, as the engine's `navigate` resolves it. */
   navigate(url: string, options?: ActionOptions): Promise<void>;
   /** Closes the app when it runs and clears persisted storage; the app stays closed. */
@@ -110,7 +110,16 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
 
   return {
     baseUrl: target.app.base === undefined ? undefined : baseUrlOf(target.app.base),
-    opens: () => target.app.base !== undefined || launchesPinnedApp(target, engine.session),
+    async openInitial() {
+      const { base } = target.app;
+      if (base === undefined) {
+        if (launchesPinnedApp(target, engine.session)) await this.open();
+      } else if (engine.session.app.hasOpen) {
+        await this.open();
+      } else if (engine.session.verbs.has('navigate')) {
+        await this.navigate(base.href);
+      }
+    },
     async open(options) {
       if (typeof options === 'string') throw new TestError('INVALID_ARGUMENT', `app.open() takes options, not a path: open one with screen.navigate(path)`);
       if (options !== undefined && !isPlainObject(options)) throw new TestError('INVALID_ARGUMENT', 'app.open() takes an options object');
@@ -142,7 +151,7 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
           );
         }
         try {
-          await engine.session.app.navigate(url, engine.operation(stepTimeout(options?.timeout, api) ?? lifecycleMs()));
+          await engine.session.app.navigate(url, engine.operation(stepTimeout(options?.timeout, api) ?? engine.navigationTimeout ?? lifecycleMs()));
         } catch (cause) {
           throw failedOpen(target, url, cause);
         }
@@ -199,22 +208,19 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
   };
 }
 
-/** Each `app` built here, with whether its `open()` opens anything (`opensApp`). */
-const appsOpening = new WeakMap<object, () => boolean>();
+/** The lifecycle behind each app fixture, including the handle's opening capabilities. */
+const lifecycles = new WeakMap<object, AppLifecycle>();
 
-/**
- * Whether `app.open()` opens something on the app's session: the target's
- * app URL, or the pinned app its handle launches (`launchesPinnedApp`). False for an app built elsewhere.
- */
-export function opensApp(app: object): boolean {
-  return appsOpening.get(app)?.() ?? false;
+/** Opens the exploration target when its handle can launch the app or navigate to its URL. */
+export async function openInitialApp(app: App): Promise<void> {
+  await lifecycles.get(app)?.openInitial();
 }
 
 /** Bind the handle's lifecycle and copy the engine's additional app members. */
 export function createApp(lifecycle: AppLifecycle, members: object | undefined): App {
   const app: App = { open: lifecycle.open, close: lifecycle.close };
   if (members !== undefined) addMembers(app, members, 'app');
-  appsOpening.set(app, lifecycle.opens);
+  lifecycles.set(app, lifecycle);
   return app;
 }
 

@@ -1272,7 +1272,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   closeApp(signal: AbortSignal, foreground = false): Promise<void> {
     return this.lifecycle(signal, async () => {
       const app = foreground ? this.appIdentity ?? this.handle?.session?.id ?? this.pinnedApp : this.pinnedApp;
-      if (!foreground && (app === undefined || !this.handle?.launched.has(app))) return;
+      if (!foreground && (app === undefined || !this.handle?.launched.has(app))) {
+        if (this.handle?.session === undefined) return;
+        // A link may have opened a session on another app. Leave that process running.
+        await this.appCommand('app.close', (client) => client.sessions.close(), signal);
+        this.forgetRemovedApp(undefined, undefined, true);
+        return;
+      }
       await this.appCommand(foreground ? 'device.closeApp' : 'app.close', (client) => client.apps.close({ ...this.selection(), ...(app === undefined ? {} : { app }) }), signal);
       this.forgetRemovedApp(app, app, true);
     });

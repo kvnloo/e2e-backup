@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { EngineError } from '../engine/contract.ts';
+import { asEngineError } from './errors.ts';
 import { withAbort } from './time.ts';
 
 interface QueueFrame {
@@ -22,7 +23,11 @@ export class OperationQueue {
       if (frame.queue !== this || !frame.active) continue;
       return Promise.reject(new EngineError('INVALID_STATE', 'an operation cannot wait on its own queue', { retryable: false }));
     }
-    const cancelled = () => signal?.reason instanceof EngineError ? signal.reason : new EngineError('CANCELLED', 'operation cancelled', { retryable: false });
+    /** The engine that supplied the reason can load a separate copy of the contract. */
+    const cancelled = (): Error => {
+      const reason: unknown = signal?.reason;
+      return reason instanceof Error && asEngineError(reason) !== undefined ? reason : new EngineError('CANCELLED', 'operation cancelled', { retryable: false });
+    };
     const run = this.chain.then(async () => {
       if (signal?.aborted) throw cancelled();
       const turn = { queue: this, active: true, parent };

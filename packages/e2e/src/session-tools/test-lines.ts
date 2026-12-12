@@ -433,7 +433,7 @@ export class SessionTestLines {
       case 'navigate':
         return { line: navigationLine(stringField(input, 'url') ?? '', this.options.appBase) };
       case 'back':
-        if (!this.context?.target.verbs.has('navigate')) return { reason: 'this engine does not support screen.back() in a test' };
+        if (!this.context?.target.verbs.has('back') || this.context.target.platform === 'electron') return { reason: 'this engine does not support screen.back() in a test' };
         return { line: 'await screen.back();' };
       case 'resize_viewport':
         return { reason: `set ${String(input['width'])}x${String(input['height'])} with the engine fixture's viewport call` };

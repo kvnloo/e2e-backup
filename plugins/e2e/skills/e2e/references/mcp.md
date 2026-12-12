@@ -120,10 +120,11 @@ Full reference: docs/reference/mcp.mdx.
 
 Use `run_code` for most of the work in a session. One call reads the
 screen, computes on what it read, acts, and asserts, where single actions
-take one call each and an `observe` between them. `screen`,
+take one call each and an `observe` between them. `app`, `screen`,
 `expect`, `credentials`, `secrets`, `services`, and `context` with the
 engine's members flat on it (`context.cookies()`, `context.setLocale()`) are
-in scope; there is no `page`.
+in scope. The tool's `timeout` applies to screen actions, navigation, and
+matchers. `app` and `context.storage` keep their test timeouts.
 
 - A step that repeats (rows of a list, a form with many fields): loop over
   it in one call.

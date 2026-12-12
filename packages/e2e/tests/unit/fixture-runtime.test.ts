@@ -8,6 +8,7 @@ import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { credentials, secrets, setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { expect as expectFixture } from '../../src/expect/index.ts';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
+import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import { createFixtures } from '@e2e-dev/core/lib/run/fixtures';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
@@ -612,6 +613,16 @@ describe('app steering hooks', () => {
     });
     return { engine, calls, app };
   }
+
+  it('explores a URL through navigate when the handle has no openApp', async () => {
+    const navigate = vi.fn(async () => undefined);
+    const url = 'https://app.example.test/nested/';
+    const { fixtures, steps } = await runtime(engineOf({ navigate }), {}, { url });
+    await openInitialApp(fixtures.app);
+    expect(navigate).toHaveBeenCalledWith({ url }, expect.objectContaining({ origin: 'test' }));
+    expect(steps.all().map((step) => step.api)).toEqual(['screen.navigate']);
+    await expect(fixtures.app.open()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
 
   it('the deprecated restart and clearState pass restart and reset through to openApp and reset', async () => {
     const { engine, calls, app } = steerable({ url: 'http://127.0.0.1:4599' });

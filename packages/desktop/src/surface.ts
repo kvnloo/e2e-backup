@@ -169,6 +169,8 @@ export class DesktopSurface {
   private launchTarget: LaunchTarget | undefined;
   /** Whether the app is launched in the foreground: with `desktop({ physicalInput })`, or a run that asked for a visible surface (`--headed`). Physical input stays with `desktop({ physicalInput })` alone, since the engine declares it when it is created. */
   private foreground = false;
+  /** A launch owns the process before its first window is readable. */
+  private opened = false;
   /** The app process the engine launched, its launch record, and the launches and quits of it. */
   private readonly appProcess = new AppProcess({ driver: () => this.driver, requireDriver: () => this.requireDriver(), onGone: () => this.forget() });
   /** The one handle a desktop worker serves at a time: two would share one screen and one app. */
@@ -383,8 +385,9 @@ export class DesktopSurface {
     await this.appProcess.lifecycle.run(async () => {
       // Check after earlier launches and quits in the queue have finished.
       const pid = this.appProcess.pid;
-      if (!restart && pid !== undefined && await this.appProcess.running(pid)) return;
+      if (!restart && this.opened && pid !== undefined && await this.appProcess.running(pid)) return;
       await this.launchFresh(operation);
+      this.opened = true;
     }, operation.signal);
   }
 
@@ -516,7 +519,7 @@ export class DesktopSurface {
   /** `screens.list`: the windows a test can name, the first one first and the rest in the order they were first listed. A listing that failed, or a locked screen's, is never none: it would pass for every window having closed. */
   async screens(operation: Pick<EngineCall, 'signal' | 'timeoutMs' | 'screenId'>): Promise<readonly EngineScreen[]> {
     if (operation.screenId !== undefined) this.requireApp();
-    const windows = await this.ownWindows(operation, 'whileRunning');
+    const windows = await this.ownWindows(operation, operation.screenId === undefined ? 'whileRunning' : 'appMustRun');
     const listed = this.openWindows.inOrder(windows);
     const { pid } = this.appProcess;
     if (listed.length === 0 && pid !== undefined && (await this.appProcess.running(pid))) this.unlessLocked();
@@ -582,6 +585,7 @@ export class DesktopSurface {
 
   /** Every binding of the screen before: after a launch or a quit, none names a control that still exists. */
   private forget(): void {
+    this.opened = false;
     this.points.clear();
     this.chosenWindow = undefined;
     this.openWindows.reset();

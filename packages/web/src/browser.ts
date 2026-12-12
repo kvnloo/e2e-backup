@@ -23,6 +23,7 @@ import {
   timeoutOption,
   expectable,
   raceAbort,
+  waitDeadline,
   rejectUnknownOptions,
   TestError,
   withTimeout,
@@ -49,7 +50,7 @@ import type { AttemptTab } from './attempt-session.ts';
 import type { DialogHandler } from './dialogs.ts';
 import { onDownloads, saveDownloadsTo, saveFromBrowser, saveLocally } from './downloads.ts';
 import { message as causeMessage, sanitizeFilename, translatePwError, traverseHistory } from './support.ts';
-import { callTimedOut, waitDeadline } from './operation-budget.ts';
+import { callTimedOut } from './operation-budget.ts';
 import { gotoStep, historyStep, pageMembers, tabKeyboard, tabMouse, type GotoOptions } from './page-members.ts';
 import { initScriptLabel, testInitScriptSource } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaLabel, mediaProblem, type WebMedia } from './media.ts';

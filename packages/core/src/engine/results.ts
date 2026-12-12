@@ -3,9 +3,10 @@
  * fails where the engine produced it, not as a missing member later.
  */
 
+import type { engineSurfaceTypes } from '../internal/brands.ts';
 import { DEPRECATED_CONTEXT_ALIASES } from '../internal/context-aliases.ts';
 import { EngineError, KNOWN_LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS } from './contract.ts';
-import type { EngineExtension, EngineSessionHandle, EngineStorageData } from './index.ts';
+import type { EngineExtension, EngineSessionHandle, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { ViewportIntersection } from './surface.ts';
 
 /**
@@ -60,13 +61,15 @@ export function checkExtension(value: unknown, engineName: string): EngineExtens
 }
 
 /**
- * `extension` with `screen` in place of its own. Every other member is read
+ * Wraps the steps of each screen and keyboard. Every other member is read
  * off `extension` on each access, so a class-based extension keeps its
  * getters, their `this` (private fields included), and their late facts.
  */
-export function withScreen(extension: EngineExtension, screen: NonNullable<EngineExtension['screen']>): EngineExtension {
+export function withScreenSteps(extension: EngineExtension, wrap: (step: EngineStepFactory) => EngineStepFactory): EngineExtension {
+  const { screen, keyboard } = extension;
+  if (screen === undefined && keyboard === undefined) return extension;
   // A member the engine left out reads as undefined, as every reader of an extension takes it.
-  const forwarded: { readonly [Key in 'context' | 'metadata' | 'agentTools' | 'aliases' | 'screen']-?: EngineExtension[Key] | undefined } = {
+  const forwarded: { readonly [Key in Exclude<keyof EngineExtension, typeof engineSurfaceTypes>]-?: EngineExtension[Key] | undefined } = {
     get context() {
       return extension.context;
     },
@@ -79,7 +82,11 @@ export function withScreen(extension: EngineExtension, screen: NonNullable<Engin
     get aliases() {
       return extension.aliases;
     },
-    screen,
+    get app() {
+      return extension.app;
+    },
+    screen: screen === undefined ? undefined : (shown, info, step) => screen.call(extension, shown, info, wrap(step)),
+    keyboard: keyboard === undefined ? undefined : (core, info, step) => keyboard.call(extension, core, info, wrap(step)),
   };
   return forwarded as EngineExtension;
 }

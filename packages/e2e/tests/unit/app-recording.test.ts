@@ -167,7 +167,7 @@ describe('screen recordings', () => {
   });
 });
 
-describe('app.stopRecording with a failure the engine reported', () => {
+describe('screen.stopRecording with a failure the engine reported', () => {
   let dir: string;
 
   beforeEach(() => {
@@ -213,10 +213,10 @@ describe('app.stopRecording with a failure the engine reported', () => {
       link: () => 'link',
     };
     const { fixtures, steps } = await attemptFixtures(engine, { artifacts });
-    await fixtures.app.startRecording({ name: 'span' });
-    await expect(fixtures.app.stopRecording()).rejects.toBe(broke);
+    await fixtures.screen.startRecording({ name: 'span' });
+    await expect(fixtures.screen.stopRecording()).rejects.toBe(broke);
     expect(registered).toEqual([{ kind: 'video', path: path.join('recordings', '001-span.webm') }]);
     expect(readFileSync(path.join(dir, 'recordings', '001-span.webm'), 'utf8')).toBe('webm');
-    expect(steps.completed().at(-1)).toMatchObject({ api: 'app.stopRecording', status: 'failed', artifacts: ['artifact-1'] });
+    expect(steps.completed().at(-1)).toMatchObject({ api: 'screen.stopRecording', status: 'failed', artifacts: ['artifact-1'] });
   });
 });

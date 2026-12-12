@@ -187,6 +187,8 @@ export interface FakeEngineBehavior {
   fullPage?: boolean;
   /** Declares `back`, `restart`, and `reset` beside `navigate`; with a scene, the last two close the app. */
   navigation?: boolean;
+  /** A URL handle that accepts navigate but has no app lifecycle hook. */
+  navigateOnly?: boolean;
   /** The platform the engine declares it drives; default `fake`. */
   platform?: string;
   /** The engine's version. Default: `1.0.0`. */
@@ -636,6 +638,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
       await handle.dispose({ signal: options.signal });
       throw cause;
     }
+    if (behavior.navigateOnly) delete handle.openApp;
     return handle;
   };
 

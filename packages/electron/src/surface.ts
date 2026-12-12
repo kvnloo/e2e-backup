@@ -193,7 +193,6 @@ export class ElectronSurface {
   /** Launch once, or relaunch with the last launch options unless the caller replaces them. */
   async openApp(options: unknown, operation: EngineCall): Promise<void> {
     const { restart, extra } = checkLaunchOptions(options, this.root);
-    this.failOnDialog();
     const budget = new Budget(operation, 'app.open');
     return await this.app.lifecycle.run(async () => {
       budget.check();

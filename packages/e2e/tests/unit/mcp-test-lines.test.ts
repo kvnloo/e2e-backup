@@ -82,6 +82,7 @@ async function harness(options: {
   readonly tabs?: () => ExecutorObservation['tabs'];
   /** The verbs the target declares; the whole grammar by default. */
   readonly verbs?: readonly ExecutorVerb[];
+  readonly platform?: string;
 }): Promise<Harness> {
   let root: Fake = { id: 'root', role: 'document', name: 'Page', y: 0, children: options.screen };
   const base = fakeExecutorContext({
@@ -106,7 +107,7 @@ async function harness(options: {
     // A screenshot at twice the CSS pixels, as on a high-density display.
     ...(asked.pixels === true ? { pixels: { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' as const, width: 1600, height: 1200, scale: 2, maskedRegionCount: 0 } } : {}),
   });
-  const context: StepExecutorContext = { ...base, actions, observe };
+  const context: StepExecutorContext = { ...base, target: { ...base.target, platform: options.platform ?? base.target.platform }, actions, observe };
   let resolves = 0;
   const presenter = new ScreenPresenter();
   const lines = new SessionTestLines({
@@ -570,8 +571,14 @@ describe('SessionTestLines', () => {
     }
   });
 
-  it('omits back on engines without screen navigation', async () => {
+  it('drafts screen.back() on a handle that supports only back', async () => {
     const session = await harness({ screen: [], matches: {}, verbs: ['back'] });
+    await session.run('back', {});
+    expect(session.lines.draft()).toContain('await screen.back();');
+  });
+
+  it('omits back on Electron where only the agent can go back', async () => {
+    const session = await harness({ screen: [], matches: {}, verbs: ['back'], platform: 'electron' });
     expect(await session.run('back', {})).toContain('No test line');
     expect(session.lines.draft()).not.toContain('await screen.back();');
   });
@@ -592,9 +599,10 @@ describe('SessionTestLines', () => {
     expect(session.tools.test_lines?.description).not.toContain('pause point');
   });
 
-  it('records the opening at the app\'s base URL as screen.navigate("/")', async () => {
-    const browser = await harness({ screen: [save], matches: {} });
+  it('records the base URL as screen.navigate("/") on a navigation-only handle', async () => {
+    const browser = await harness({ screen: [save], matches: {}, verbs: ['navigate'] });
     browser.lines.opened('http://127.0.0.1:4100/');
+    expect(browser.lines.draft()).not.toContain('app.open()');
     expect(browser.lines.draft()).toContain('\nawait screen.navigate("/");\n');
   });
 

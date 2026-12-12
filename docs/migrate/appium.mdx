@@ -47,7 +47,7 @@ For a migration that spans several sessions, the [`migrate-to-e2e` skill](/migra
 | `platformName`, `appium:automationName` | `mobile({ platform: 'ios' })` or `'android'` |
 | `appium:deviceName`, `appium:udid` | `mobile({ device: 'iPhone 17' })`: a name, a simulator UDID, or an `emulator-5554` serial. A phone goes by its name |
 | `appium:app` | `app: { appPath }`. Install the build yourself, see [Point at your app](/mobile#point-at-your-app) |
-| `appium:bundleId`, `appium:appPackage` | `app: { bundleId }`, the app each test launches |
+| `appium:bundleId`, `appium:appPackage` | `app: { bundleId }`, the app `app.open()` launches |
 | `appium:processArguments`, `appium:optionalIntentArguments` | `app.launchArguments`, a list of strings or an object of argument name to value |
 | `appium:permissions` | `app.permissions: { camera: 'grant' }`. Each [`DevicePermission`](/reference/mobile#device-fixture) name takes `grant`, `deny`, or `reset` |
 | `appium:autoGrantPermissions` (Android) | `app.permissions: 'all'`, which grants every runtime permission the app declares |
@@ -196,7 +196,7 @@ declares `platforms: ['ios', 'android']` on those tests.
 
 | Appium | e2e |
 | --- | --- |
-| The launch at session start | a fresh launch of the target's app before the test's first `screen` or `agent` step |
+| The launch at session start | Call `await app.open()` before the first `screen` or `agent` step |
 | `driver.activateApp(id)` | `app.open()`. `{ restart: true }` restarts it |
 | `driver.terminateApp(id)` on the app under test | `app.close()`. It ends the session, so open an app next |
 | `terminateApp`, then `activateApp` | `app.open({ restart: true })` |

@@ -43,7 +43,7 @@ import type {
 } from './index.ts';
 import { FIRST_SCREEN, type EngineCall, type LocatorAction } from './contract.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
-import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreen } from './results.ts';
+import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreenSteps } from './results.ts';
 import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell } from './session-routes.ts';
 import { engineCall, raceAbort } from './timing.ts';
 import {
@@ -856,9 +856,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       const current = requireHandle();
       if (current.extend === undefined) return undefined;
       const extension = checkExtension(current.extend(pendingFirst(step), screen), engine.name);
-      const members = extension.screen;
-      if (members === undefined) return extension;
-      return withScreen(extension, (shown, info, screenStep) => members.call(extension, shown, info, pendingFirst(screenStep)));
+      return withScreenSteps(extension, pendingFirst);
     },
     // Only this handle ends here, exactly once; the worker belongs to the
     // worker's owner. A close while one runs waits for that one.

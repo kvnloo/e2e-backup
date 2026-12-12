@@ -1594,6 +1594,12 @@ carrying a copy.
 | [`raceAbort`, `callAborted`, `withTimeout`, `sleep`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `EngineError`, `Promise<T>`, `Promise<void>`, `Promise<void>` |
 | [`CallBudget`, `waitDeadline`, `translateCallFailure`](#callbudget) | `CallBudget`, `Deadline`, `Error` |
 | [`isSecret`](#issecret) | `boolean` |
+| `OperationQueue` | Call `queue.run(work, signal?)` on the same queue to run async functions in order. Aborting skips a waiting call. Work already running keeps its turn until it settles. |
+| `guardKeyboard(keyboard, owner?)` | A keyboard that rejects secret arguments with `POLICY_DENIED`. The owner defaults to `screen`. |
+| `timeoutOption(options)` | The validated `timeout` in milliseconds, or `undefined` when omitted. |
+| `navigationLabel(input, base?)` | A step label without URL credentials, query, or fragment. |
+
+`OperationQueue`, `guardKeyboard`, `timeoutOption`, and `navigationLabel` are available from `e2e` 0.27.0.
 
 #### Text patterns
 

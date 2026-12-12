@@ -27,6 +27,14 @@ it('cancels a waiter immediately without releasing a mutation already in progres
   expect(skipped).not.toHaveBeenCalled();
 });
 
+it('preserves a timeout from a different copy of the engine contract', async () => {
+  const reason = Object.assign(new Error('operation timed out'), { name: 'EngineError', code: 'OPERATION_TIMEOUT', retryable: false });
+  const queue = new OperationQueue();
+  const work = vi.fn(async () => undefined);
+  await expect(queue.run(work, AbortSignal.abort(reason))).rejects.toBe(reason);
+  expect(work).not.toHaveBeenCalled();
+});
+
 it('rejects a reentrant operation without deadlocking its queue', async () => {
   const queue = new OperationQueue();
   await expect(queue.run(() => queue.run(async () => undefined))).rejects.toMatchObject({ code: 'INVALID_STATE' });

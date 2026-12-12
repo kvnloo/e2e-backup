@@ -689,7 +689,7 @@ export class SessionHost {
         return `Opening ${url} failed: ${errorMessage(cause)}\nUse navigate once the app is reachable.`;
       }
       // The base URL takes a line too: a test's browser opens on a blank page, not at the app.
-      live.catalog.lines.opened(path);
+      live.catalog.lines.opened(url);
     } else if (launchesPinnedApp(live.target, live.attempt.session)) {
       live.catalog.lines.opened();
     } else {

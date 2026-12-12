@@ -7,11 +7,10 @@
 
 import type { ScreenScope } from '@e2e-dev/core/engine';
 import type { Locator, TextMatch } from '@e2e-dev/core';
-import { timeoutOption, assertScreenLocator, describePattern, EngineError, matchesText, pollCondition, rejectUnknownOptions, TestError, toTextPattern, urlMatches, withTimeout, type EngineCall, type EngineStepFactory } from '@e2e-dev/core/engine';
+import { timeoutOption, assertScreenLocator, describePattern, EngineError, matchesText, pollCondition, raceAbort, rejectUnknownOptions, TestError, toTextPattern, urlMatches, waitDeadline, withTimeout, type EngineCall, type EngineStepFactory } from '@e2e-dev/core/engine';
 import type { PlaywrightSurface } from './surface.ts';
 import { patternLabel } from './route-pattern.ts';
 import type { Browser, BrowserExpectation } from './browser.ts';
-import { waitDeadline } from './operation-budget.ts';
 import { isTestErrorCode } from './support.ts';
 import { describeExpectedUrl, urlPattern } from '@e2e-dev/dom';
 
@@ -109,8 +108,8 @@ export function pageExpectation(step: EngineStepFactory, readers: PageReaders): 
           await poll(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (read) => {
             let value: string | null | undefined;
             try {
-              // A locator read takes the action timeout; the poll's deadline is the tighter bound.
-              value = await withTimeout(readClass(target), read.timeoutMs, () => new EngineError('OPERATION_TIMEOUT', 'class read timed out', { retryable: false }));
+              // A locator read takes the action timeout; the poll's deadline and verifier abort signal are the tighter bounds.
+              value = await withTimeout(raceAbort(() => readClass(target), call.signal, 'class read'), read.timeoutMs, () => new EngineError('OPERATION_TIMEOUT', 'class read timed out', { retryable: false }));
             } catch (error) {
               if (isTestErrorCode(error, 'LOCATOR_NOT_FOUND')) return { matches: undefined, observed: 'no node' };
               throw error;

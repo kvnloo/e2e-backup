@@ -164,7 +164,7 @@ await screen.getByRole('button', 'Increment').tap();`,
   it('adds the lines that passed to test_lines, reads and failures aside, and keeps the ids its screen listed', async () => {
     const drafted = await call('test_lines');
     expect(drafted.text.split('\n').filter((line) => line.startsWith('await '))).toEqual([
-      "await app.open();",
+      'await screen.navigate("/");',
       "await app.open('/');",
       "await screen.getByRole('button', 'Increment').tap();",
       "await expect(screen.getByRole('status', 'Counter')).toHaveText('1');",

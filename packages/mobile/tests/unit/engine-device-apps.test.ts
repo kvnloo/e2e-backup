@@ -69,6 +69,20 @@ describe('context apps and settings', () => {
     expect(h.fake.methods().filter((method) => method === 'apps.close')).toHaveLength(2);
   });
 
+  it('ends a session opened by a link to another app without terminating either app', async () => {
+    const h = harness();
+    await h.start();
+    await h.open();
+    h.fake.respond('apps.open', () => ({ appBundleId: 'com.example.other' }));
+    await navigatorFor(h)('https://example.com', { app: 'com.example.other' });
+    const before = h.fake.calls.length;
+    await h.handle.closeApp!(operation());
+    await h.handle.closeApp!(operation());
+    expect(h.fake.methods().slice(before)).toEqual(['sessions.close']);
+    await expect(h.handle.observe!({}, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(h.handle.keyboard!.press({ key: 'Enter' }, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
   it('keeps the pinned process when device.closeApp ends another app and the session', async () => {
     const h = harness();
     const handle = await openHandle(h);

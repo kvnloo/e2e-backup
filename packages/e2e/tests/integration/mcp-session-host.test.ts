@@ -138,6 +138,14 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(fake.stats()).toMatchObject({ opens: 2, closes: 2, disposes: 2 });
   });
 
+  it('drafts the configured URL on a handle with navigate and no openApp', async () => {
+    const browser = host(engines({ navigateOnly: true }).next, { app: { url: 'https://example.test/store/' } });
+    const id = sessionId(await browser.open({}));
+    const draft = await browser.call(id, 'test_lines', {}, { signal: new AbortController().signal });
+    expect(draft.content).toEqual([expect.objectContaining({ text: expect.stringContaining('await screen.navigate("/store/");') })]);
+    await browser.close('done');
+  });
+
   it('says how the engine opened the pinned app when it logged that, not that it launched it fresh', async () => {
     const fake = createFakeEngine({ device: true, restartLog: 'attached to the copy of Greeter the user already runs (process 42)' });
     const device = host(() => fake, { app: { bundleId: 'com.example.greeter' } });
@@ -647,16 +655,18 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(summaries[0]).toMatchObject({ projectToolCalls: 2, failedCalls: 1, errorCodes: new Map([['CANCELLED', 1]]) });
   });
 
-  it('uses one extension for run_code and its context, and scopes open timeouts to the call', async () => {
+  it('keeps the app timeout while run_code overrides screen navigation on the same context', async () => {
     let extensions = 0;
     const fake = createFakeEngine({ extend: () => () => { extensions += 1; return {}; } });
     const coded = host(() => fake);
     const id = sessionId(await coded.open({}));
     const signal = new AbortController().signal;
-    for (const timeout of [1234, 2345]) {
-      const result = await coded.call(id, 'run_code', { code: 'await app.open(); return context.screen === screen;', timeout }, { signal });
+    for (const timeout of [undefined, 1234]) {
+      const code = "await app.open(); await screen.navigate('/next'); return context.screen === screen;";
+      const result = await coded.call(id, 'run_code', { code, timeout }, { signal });
       expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('Returned: true') })]);
-      expect(fake.operations.findLast(({ method }) => method.startsWith('navigate('))?.timeoutMs).toBe(timeout);
+      const calls = fake.operations.filter(({ method }) => method.startsWith('navigate('));
+      expect(calls.slice(-2).map((call) => call.timeoutMs)).toEqual([120_000, timeout ?? 5_000]);
     }
     expect(extensions).toBe(1);
     await coded.close('done');

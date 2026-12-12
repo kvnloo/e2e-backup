@@ -1,5 +1,5 @@
 /** One deadline for connection recovery and the operation it precedes. */
-import { callAborted, Deadline, EngineError, isTimeoutReason, raceAbort, type EngineCall } from '@e2e-dev/core/engine';
+import { callAborted, EngineError, isTimeoutReason, raceAbort, type EngineCall } from '@e2e-dev/core/engine';
 
 export interface ConnectionBudget {
   readonly timeoutMs: number;
@@ -91,14 +91,6 @@ export async function withConnectionBudget<T>(
   } finally {
     clearTimeout(timer);
   }
-}
-
-/** How much earlier than its call a wait inside it gives up, so it reports what it waited for rather than the step's bare timeout. */
-const WAIT_MARGIN_MS = 250;
-
-/** The deadline a wait inside a call of `timeoutMs` gives up at: a little before the call's own. */
-export function waitDeadline(timeoutMs: number): Deadline {
-  return new Deadline(Math.max(0, timeoutMs - Math.min(WAIT_MARGIN_MS, timeoutMs / 10)));
 }
 
 /**

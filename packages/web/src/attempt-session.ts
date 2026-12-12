@@ -450,8 +450,10 @@ export class AttemptSession {
     tab.needsNavigation = origin === 'first';
     const { page } = tab;
     try {
-      await this.inTurn(() => this.show(tab), true);
+      await this.inTurn(() => this.show(tab, signal), true);
     } catch (cause) {
+      // An unpublished replacement must disappear even if the browser refuses to close it.
+      if (this.shownTab() !== tab) this.tabs.drop(tab);
       // Closed as a tab, so a screen already moved to it moves back.
       await page.close().catch(() => undefined);
       await this.tabsSettled();
@@ -685,11 +687,13 @@ export class AttemptSession {
   }
 
   /** Shows a tab once its page is set up; then the recording moves to it. */
-  private async show(tab: AttemptTab): Promise<void> {
+  private async show(tab: AttemptTab, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const binding = this.current();
     if (binding.page === tab.page) return;
     const page = tab.page;
     await this.prepare(tab, binding);
+    signal?.throwIfAborted();
     const now = this.state.kind === 'ready' ? this.state.binding : undefined;
     if (now?.context !== binding.context || !this.tabs.has(tab) || page.isClosed()) return;
     this.publish(now, tab);

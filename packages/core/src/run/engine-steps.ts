@@ -85,9 +85,10 @@ function resolvedBudget(
       return engine.assertionTimeout;
     case 'test':
       return Math.max(0, environment.budget.deadline.remaining());
-    case 'lifecycle':
-      // As `appLifecycle` bounds an open: a session with no deadline of its own still has one for each navigation.
-      return Math.min(engine.lifecycleTimeout ?? environment.config.timeout, Math.max(0, environment.budget.deadline.remaining()));
+    case 'lifecycle': {
+      const navigation = name === 'screen.navigate' ? engine.navigationTimeout : undefined;
+      return Math.min(navigation ?? engine.lifecycleTimeout ?? environment.config.timeout, Math.max(0, environment.budget.deadline.remaining()));
+    }
     default:
       return stepTimeout(declared, name) ?? engine.actionTimeout;
   }

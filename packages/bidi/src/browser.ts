@@ -60,7 +60,7 @@ function within(call: EngineCall, remaining: number): EngineCall {
 
 
 /** Polls `read` until it matches, or fails with the last read a little before the call's own timeout. */
-async function pollBrowser(surface: BidiSurface, call: EngineCall, what: PollCall, label: string, read: (remaining: number) => Promise<Sample>): Promise<void> {
+async function pollBrowser(call: EngineCall, what: PollCall, label: string, read: (remaining: number) => Promise<Sample>): Promise<void> {
   const deadline = waitDeadline(call.timeoutMs);
   let last: Sample | undefined;
   await pollCondition({
@@ -68,8 +68,6 @@ async function pollBrowser(surface: BidiSurface, call: EngineCall, what: PollCal
     signal: call.signal,
     negated: what.negated,
     evaluate: async () => {
-      // A dialog nothing answered fails this step, as it fails any other: one that opens under the wait, too.
-      surface.failOnDialog();
       try {
         last = await read(deadline.remaining());
       } catch (cause) {
@@ -77,8 +75,6 @@ async function pollBrowser(surface: BidiSurface, call: EngineCall, what: PollCal
         if (!(cause instanceof EngineError && cause.retryable)) throw cause;
         last = { matches: undefined, observed: last?.observed ?? 'nothing: the page was loading' };
       }
-      // One that opened while the read ran is this step's too. Outside the catch: it is no read to wait through.
-      surface.failOnDialog();
       return last.matches;
     },
     onTimeout: (cause) =>
@@ -93,7 +89,7 @@ export function waitForUrlStep(surface: BidiSurface, step: EngineStepFactory, re
     async (call, url, options) => {
       rejectUnknownOptions('screen.waitForURL', options, ['timeout']);
       const { matches, label } = urlPattern(toTextPattern(url), () => resolveUrl(''));
-      await pollBrowser(surface, call, { name: 'screen.waitForURL', negated: false }, `URL ${label}`, async (remaining) => {
+      await pollBrowser(call, { name: 'screen.waitForURL', negated: false }, `URL ${label}`, async (remaining) => {
         const current = await surface.currentUrl(surface.tabFor(call), within(call, remaining));
         return { matches: matches(current), observed: `URL ${current}` };
       });
@@ -110,7 +106,6 @@ export function browserExpectation(surface: BidiSurface, step: EngineStepFactory
   const shown = (call: EngineCall): Tab => surface.tabFor(call);
   /** Relative URLs and URL matching need the configured base; resolving the empty reference yields it, or raises `APP_URL_REQUIRED`. */
   const baseHref = (): string => resolveUrl('');
-  const poll = (call: EngineCall, what: PollCall, label: string, read: (remaining: number) => Promise<Sample>): Promise<void> => pollBrowser(surface, call, what, label, read);
 
   const expectation = (negated: boolean): BidiContextExpectation => {
     const prefix = `expect.${negated ? 'not.' : ''}`;
@@ -127,7 +122,7 @@ export function browserExpectation(surface: BidiSurface, step: EngineStepFactory
           const ignoreCase = options?.ignoreCase;
           if (ignoreCase !== undefined && typeof ignoreCase !== 'boolean') throw new TestError('INVALID_ARGUMENT', `${prefix}toHaveURL option ignoreCase must be a boolean`);
           const target = baseHref();
-          await poll(call, what('toHaveURL'), `URL ${describeExpectedUrl(expected, target)}${ignoreCase === true ? ' (ignoring case)' : ''}`, async (remaining) => {
+          await pollBrowser(call, what('toHaveURL'), `URL ${describeExpectedUrl(expected, target)}${ignoreCase === true ? ' (ignoring case)' : ''}`, async (remaining) => {
             const url = await surface.currentUrl(shown(call), within(call, remaining));
             return { matches: urlMatches(url, expected, target, ignoreCase), observed: `URL ${url}` };
           });
@@ -138,7 +133,7 @@ export function browserExpectation(surface: BidiSurface, step: EngineStepFactory
         async (call, expected, options) => {
           validate('toHaveTitle', options);
           const pattern = toTextPattern(expected, { exact: true });
-          await poll(call, what('toHaveTitle'), `title ${describePattern(pattern)}`, async (remaining) => {
+          await pollBrowser(call, what('toHaveTitle'), `title ${describePattern(pattern)}`, async (remaining) => {
             const title = await surface.titleOf(shown(call), within(call, remaining));
             return { matches: matchesText(title, pattern), observed: `title ${JSON.stringify(title)}` };
           });
@@ -150,7 +145,7 @@ export function browserExpectation(surface: BidiSurface, step: EngineStepFactory
           validate('toHaveClass', options);
           assertScreenLocator(screen, target, 'expect(screen).toHaveClass');
           const pattern = toTextPattern(expected, { exact: true });
-          await poll(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (remaining) => {
+          await pollBrowser(call, what('toHaveClass'), `class ${describePattern(pattern)}`, async (remaining) => {
             let value: string | null | undefined;
             try {
               // A locator read takes the action timeout; the poll's deadline and verifier abort signal are the tighter bounds.

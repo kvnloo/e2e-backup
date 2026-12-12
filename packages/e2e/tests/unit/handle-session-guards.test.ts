@@ -99,9 +99,9 @@ describe('HandleSession operations', () => {
         return async () => { sent += 1; };
       },
     });
-    await session.app.open('/example', OP);
+    await session.app.navigate('/example', OP);
     expect(sent).toBe(1);
-    await expect(session.app.open('/again', OP)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    await expect(session.app.navigate('/again', OP)).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 
   it('reads a grouped operation once and keeps its class receiver', async () => {
@@ -291,7 +291,7 @@ describe('HandleSession pending error events', () => {
       },
     });
     fail = opened.fail;
-    await expect(opened.session.app.open('/', OP)).rejects.toBe(refused);
+    await expect(opened.session.app.navigate('/', OP)).rejects.toBe(refused);
     await expect(opened.session.settle(OP)).resolves.toBeUndefined();
   });
 
@@ -454,6 +454,23 @@ describe('HandleSession pending error events', () => {
     const extension = session.extend(steps, {} as Screen)!;
     await expect((extension.context as Extension['context']).cookies()).resolves.toBe('cookies');
     expect(Object.keys(extension.screen!({} as Screen, { id: 'first', title: '', focused: true, first: true }, steps))).toEqual(['cookies']);
+  });
+
+  it('keeps app members and delivers a pending failure to a keyboard step', async () => {
+    const app = { build: 'debug' };
+    const { session, fail } = await failing({
+      extend: () => ({
+        app,
+        keyboard: (core, _info, step) => ({ ...core, press: step({ name: 'screen.keyboard.press' }, noop) }),
+      }),
+    });
+    const steps: EngineStepFactory = (_options, run) => (...args) => run(OP, ...args);
+    const extension = session.extend(steps, {} as Screen)!;
+    expect(extension.app).toBe(app);
+    const keyboard = extension.keyboard!({ type: noop, press: noop }, { id: 'first', title: '', focused: true, first: true }, steps);
+    fail(new Error('handler broke'));
+    await expect(keyboard.press('Enter')).rejects.toThrow('handler broke');
+    await expect(keyboard.press('Enter')).resolves.toBeUndefined();
   });
 
   it('never costs a video: a stop leaves the failure, which throwPending throws once the recording is saved', async () => {

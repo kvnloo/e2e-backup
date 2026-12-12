@@ -554,6 +554,13 @@ describe('DesktopSurface: the launch wait', () => {
     );
   });
 
+  it('waits for a readable window again after a failed open left the process running', async () => {
+    const { surface } = await startedSurface({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, accessible: false }])] });
+    const open = () => onFakeClock(() => surface.openApp({ ...operation(), timeoutMs: 15_000 }));
+    await expect(open()).rejects.toThrow(/window cannot be read/);
+    await expect(open()).rejects.toThrow(/window cannot be read/);
+  });
+
   it('names the failure the last read of an unreadable window answered with', async () => {
     const scenario = { listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel', accessible: false }])], snapshot: [failure('WINDOW_NOT_FOUND', 'not_delivered', 'window w-mine has no accessibility element.')] };
     await expect(onFakeClock(() => launched(scenario, { openTimeoutMs: 15_000 }))).rejects.toThrow(
@@ -920,6 +927,15 @@ describe('DesktopSurface: reading', () => {
     process.kill(fake.pid, 'SIGKILL');
     expect(await gone(fake.pid)).toBe(true);
     await expect(surface.locate(testId('nowhere'), operation())).rejects.toMatchObject({ code: 'INVALID_STATE', message: expect.stringMatching(/quit/) });
+  });
+
+  it('rejects named screen reads and activation after the app quits but lists no screens', async () => {
+    const { surface, fake } = await launched({}, { observe: false });
+    process.kill(fake.pid, 'SIGKILL');
+    expect(await gone(fake.pid)).toBe(true);
+    await expect(surface.screens({ ...operation(), screenId: FIRST_SCREEN })).rejects.toMatchObject({ code: 'INVALID_STATE', retryable: false });
+    await expect(surface.activateScreen(FIRST_SCREEN, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    await expect(surface.screens(operation())).resolves.toEqual([]);
   });
 
   it('takes a process whose start time changed as the app quit, as when another process took its id, and kills nothing', async () => {
