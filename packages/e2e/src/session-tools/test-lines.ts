@@ -892,8 +892,9 @@ function fixturesIn(body: readonly string[], engine: readonly string[]): readonl
   const names = [...DECLARED_BUILT_INS.names, ...engine];
   const inject = Object.fromEntries(names.map((name) => [name, 'fixtures']));
   const { code, errors } = transform.transformSync('draft.ts', `${source}\n;void screen;`, { inject });
-  const ordered = [...new Set(['screen', ...(source.match(/[\w$]+/g) ?? [])])];
-  // A draft can have duplicate bindings across calls. Keep plausible fixtures until the author splits it.
+  // Duplicate bindings across calls can leave a draft unparseable. Skip quoted text and member names then.
+  const candidates = errors.length === 0 ? source : source.replace(/"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`|\.\s*[\w$]+/g, ' ');
+  const ordered = [...new Set(['screen', ...(candidates.match(/[\w$]+/g) ?? [])])];
   if (errors.length > 0) return ordered.filter((name) => names.includes(name));
   const { staticImports } = parser.parseSync('draft.js', code).module;
   const used = new Set(staticImports.filter((entry) => entry.moduleRequest.value === 'fixtures').flatMap((entry) => entry.entries.map(({ localName }) => localName.value)));

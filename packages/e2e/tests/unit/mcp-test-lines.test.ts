@@ -675,6 +675,7 @@ describe('SessionTestLines', () => {
     expect(drafted('/* agent.act() */ await screen.getByText(`Ask the agent.`).tap();')).toBe('screen');
     expect(drafted('await agent.act("Open settings");')).toBe('screen, agent');
     expect(drafted('await app.context.open();')).toBe('screen, app');
+    expect(drafted('const x = "agent"; const x = app.context;')).toBe('screen, app');
   });
 
   it("asks the draft's test body for services, whether a line starts from them or only passes them along", () => {
