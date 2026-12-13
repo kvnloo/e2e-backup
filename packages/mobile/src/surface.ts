@@ -44,7 +44,7 @@ import {
   TestError,
 } from '@e2e-dev/core/engine';
 import type { MobileApp } from './app.ts';
-import { appNotInstalled, isAppNotRunning, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr } from './errors.ts';
+import { appNotInstalled, isAppNotRunning, isNoSession, isSnapshotPresentationFailure, isUnreadableCapture, ORIGIN_UNKNOWN_BOUNDS, ORIGIN_WARNING, refusedSwipePath, runCommand, staleOr } from './errors.ts';
 import { pointerInteraction, DEFAULT_LONG_PRESS_MS, MAX_TAP_COUNT } from './actions.ts';
 import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
@@ -70,7 +70,7 @@ import { above, clipTo, dragToEdge, EDGE_DIRECTION, regionSignature } from './sc
 import { deviceKey, deviceLabel, deviceSelection, pinnedApp, type DeviceSelection, type MobileWorkerData, type SlotBinding } from './bindings.ts';
 import { assertAppId } from './links.ts';
 import { previousLocale, requireLocale } from './locale.ts';
-import type { DevicePool } from './pool.ts';
+import { attachedDevice, claimAttachment, type DevicePool } from './pool.ts';
 import { bootRequest, untilAborted } from './warm.ts';
 import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
 import {
@@ -310,11 +310,23 @@ type Recording = ScreenRecording | LeaseRecording;
 async function discardVideos(directory: string | undefined, recordings: readonly Recording[]): Promise<void> {
   if (directory === undefined) return;
   await Promise.allSettled(recordings.map((recording) => recording.stopping));
+  removeDirectory(directory);
+}
+
+/** Removes a closed handle's video directory, leaving it to the system's temp cleanup when that fails. */
+function removeDirectory(directory: string): void {
   try {
     rmSync(directory, { recursive: true, force: true });
   } catch {
     // Left for the system's temp cleanup.
   }
+}
+
+/** Removes the video directory a closed handle left with `video`, once nothing records into it. */
+function dropKeptDirectory(video: ScreenRecording): void {
+  const directory = video.keptDirectory;
+  video.keptDirectory = undefined;
+  if (directory !== undefined) removeDirectory(directory);
 }
 
 /** agent-device's screen recording: where its file lands, and when the device confirmed it was on. */
@@ -328,6 +340,10 @@ interface ScreenRecording {
   recordOnlySession?: boolean;
   /** Shared finalization survives a caller's cancelled wait, including its successful result. */
   stopping?: Promise<void> | undefined;
+  /** On an externally managed session, the start request once it went out, settled either way: its stop goes out after it. */
+  starting?: Promise<void> | undefined;
+  /** The closed handle's video directory, kept while a failed stop on an attached session left this recording running; removed once it stops. */
+  keptDirectory?: string | undefined;
 }
 
 /** The device provider's recording of the leased device, as its `record` is starting it or started it. */
@@ -404,6 +420,7 @@ const MOBILE_OPTION_KEYS: readonly string[] = Object.keys({
   platform: true,
   device: true,
   session: true,
+  externallyManaged: true,
   snapshot: true,
   settle: true,
   transition: true,
@@ -464,6 +481,15 @@ function hideTouches(videoTouches: MobileOptions['videoTouches']): boolean {
     throw new ConfigurationError('INVALID_CONFIG', `mobile: \`videoTouches\` must be true or false, got ${JSON.stringify(videoTouches)}`);
   }
   return videoTouches !== true;
+}
+
+/**
+ * Whether a failed stop on an attached session found nothing to stop:
+ * agent-device's `no active recording`, or the session itself gone, which
+ * took its recording with it.
+ */
+function nothingRecords(cause: unknown): boolean {
+  return cause instanceof Error && (/no active recording/i.test(cause.message) || isNoSession(cause.cause ?? cause));
 }
 
 /** Calls the harness's event hook; a hook that throws never fails the device's work. */
@@ -540,6 +566,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private bound: BoundDevice | undefined;
   /** The session `start` was handed and the device keys it drives: the binding's, then the id its boot reported. */
   private driving: { readonly session: string; readonly devices: string[] } | undefined;
+  /** Gives back this surface's claim on an externally managed session; set in `start`, called in `dispose`. */
+  private releaseAttachment: (() => void) | undefined;
   /** How this surface's device records through its provider: set in `start` when the pool's provider records and the device rides one of its leases. */
   private leaseRecorder: LeaseRecorder | undefined;
   /**
@@ -723,7 +751,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * worker's own, which `prepare` warmed, or another the pool acquired.
    * Nothing is installed here: a device provider that installed the build
    * from `appPath` says so on the binding, and otherwise the suite installs
-   * it where it wants to, with `context.installApp()`.
+   * it where it wants to, with `context.installApp()`. An externally managed
+   * session is not booted: the surface claims it for its run's target,
+   * binds to the device it lists, and fails when it is not open.
    */
   async start({ app, projectRoot, worker, signal }: SurfaceStart): Promise<void> {
     this.projectRoot = projectRoot;
@@ -738,6 +768,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const provider = this.pool.recorder;
     const lease = travelledLease(binding);
     this.leaseRecorder = provider === undefined || lease === undefined ? undefined : { provider, lease, runId: worker.runId, targetName: worker.targetName };
+    if (this.pool.attached !== undefined) {
+      this.releaseAttachment = claimAttachment(session, binding, `${worker.runId}\n${worker.targetName}`);
+      const listed = await this.command('session list', (client) => client.sessions.list(), signal);
+      const device = attachedDevice(listed, session, this.options.platform, binding);
+      this.device = { ...binding, deviceId: device.id };
+      this.bound = { session, deviceId: device.id, deviceName: device.name };
+      if (!this.driving.devices.includes(device.id)) this.driving.devices.push(device.id);
+      this.installedApp = binding.installedApp;
+      return;
+    }
     let boot: Promise<unknown> | undefined;
     let booted: Awaited<ReturnType<AgentDeviceClient['devices']['boot']>>;
     try {
@@ -763,7 +803,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * test that wants it fresh calls `app.open()`, which is `restart` below. The bindings
    * are forgotten, the screen is not, so a control still in place is acted
    * on at once. A recording a closed handle could not stop is reset first,
-   * so the device never records into this one.
+   * so the device never records into this one: by ending the session, or,
+   * for an externally managed one, by stopping the recording, whose failure
+   * fails the open.
    */
   async open(options: EngineOpenOptions): Promise<void> {
     if (this.handle !== undefined) throw invalidState('a handle is already open on this agent-device session');
@@ -773,7 +815,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // asked for another locale.
     await this.restoreLocale(options.signal);
     const recording = this.recording;
-    if (recording?.kind === 'screen') {
+    if (recording?.kind === 'screen' && this.pool.attached !== undefined) {
+      // A stop that found nothing recording dropped the mark, and the open goes on.
+      await this.stopScreenRecording(recording, options.signal).catch((cause: unknown) => {
+        if (!nothingRecords(cause)) throw cause;
+      });
+    } else if (recording?.kind === 'screen') {
       await this.command('reset video recording', (client) => client.sessions.close(), options.signal);
       if (this.recording === recording) this.recording = undefined;
       this.screenReplaced();
@@ -808,11 +855,17 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.located.clear();
     if (dangling?.kind === 'lease') {
       await this.stopLeaseRecording(dangling, signal).catch(() => undefined);
+    } else if (dangling !== undefined && this.pool.attached !== undefined && this.client !== undefined) {
+      // Sent even past the budget, so the video directory below waits for it.
+      await untilAborted(this.beginScreenStop(dangling, this.client).catch(() => undefined), signal);
     } else if (dangling !== undefined) {
       await this.settleInflight(signal).catch(() => undefined);
       await this.stopScreenRecording(dangling, signal).catch(() => undefined);
     }
-    await untilAborted(discardVideos(videoDir, recordings), signal);
+    // A stop on an attached session that failed leaves the recording running for the next open to stop: its file stays put
+    // until that stop, or the dispose, settles.
+    if (this.pool.attached !== undefined && dangling?.kind === 'screen' && this.recording === dangling) dangling.keptDirectory = videoDir;
+    else await untilAborted(discardVideos(videoDir, recordings), signal);
     await this.restoreLocale(signal);
   }
 
@@ -904,20 +957,37 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const recording: ScreenRecording = { kind: 'screen', absolute, startedAt: new Date().toISOString() };
     this.recording = recording;
     handle.recordings.push(recording);
+    const attached = this.pool.attached !== undefined;
+    let dispatched = false;
     const started = await this.command(
       'start video recording',
       // The whole screen: an app scope refuses to start while no app is open, before `app.open()` and after `closeApp()`.
-      (client) =>
-        client.recording.record({
-          ...this.selection(),
+      (client) => {
+        dispatched = true;
+        const start = client.recording.record({
+          ...this.recordingSelection(),
           action: 'start',
           path: absolute,
           quality: 'medium',
           recordingScope: 'device',
           ...(this.hideTouches ? { hideTouches: true } : {}),
-        }),
+        });
+        // A start the daemon refused never recorded, even one its caller gave up on: on an attached session a later stop
+        // would end a recording its owner started, so the mark goes.
+        if (!attached) return start;
+        const answered = start.catch((cause: unknown) => {
+          if (this.recording === recording) this.recording = undefined;
+          throw cause;
+        });
+        recording.starting = answered.then(() => undefined, () => undefined);
+        return answered;
+      },
       operation.signal,
-    );
+    ).catch((cause: unknown) => {
+      // Cancelled before it reached the device: nothing records.
+      if (attached && !dispatched && this.recording === recording) this.recording = undefined;
+      throw cause;
+    });
     // The device confirmed: it is recording from about now.
     recording.startedAt = new Date().toISOString();
     recording.recordOnlySession = 'recordOnlySession' in started && started.recordOnlySession === true;
@@ -948,20 +1018,51 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * `closeApp` leaves it.
    */
   private async stopScreenRecording(video: ScreenRecording, signal: AbortSignal): Promise<void> {
-    return raceAbort(() => {
-      // Cleanup must wait for this bookkeeping as well as the SDK request.
-      video.stopping ??= this.track(this.command('stop video recording', (client) => client.recording.record({ ...this.selection(), action: 'stop' })).then((result) => {
-        // A stop after an Android reboot ended the recording carries no `outPath`: there is no video to read.
-        const exported = 'outPath' in result ? result : undefined;
-        video.written = exported?.outPath ?? video.absolute;
-        if (this.recording === video) this.recording = undefined;
-        if (video.recordOnlySession === true || exported?.recordOnlySession === true) this.screenReplaced();
-      }, (cause: unknown) => {
-        video.stopping = undefined;
-        throw cause;
-      }));
-      return video.stopping;
-    }, signal, 'stop video recording');
+    return raceAbort(() => this.beginScreenStop(video, this.requireClient()), signal, 'stop video recording');
+  }
+
+  /**
+   * The recording's one stop, started on the first call and shared by every
+   * later one, through `client`. Cleanup must wait for this bookkeeping as
+   * well as the SDK request. On an externally managed session the stop goes
+   * out only once the recording's own start was answered, and only while the
+   * recording is still this surface's: a start the daemon refused, or one
+   * still on its way, must not let a stop reach a recording the session's
+   * owner started. A stop there that finds nothing recording drops the mark.
+   */
+  private beginScreenStop(video: ScreenRecording, client: AgentDeviceClient): Promise<void> {
+    if (video.stopping !== undefined) return video.stopping;
+    const stop = () => runCommand('stop video recording', () => client.recording.record({ ...this.recordingSelection(), action: 'stop' }), new AbortController().signal, this.where);
+    const request = this.pool.attached === undefined
+      ? stop()
+      : Promise.resolve(video.starting).then(() => (this.recording === video ? stop() : undefined));
+    video.stopping = this.track(request.then((result) => {
+      // A stop after an Android reboot ended the recording carries no `outPath`: there is no video to read.
+      const exported = result !== undefined && 'outPath' in result ? result : undefined;
+      video.written = exported?.outPath ?? video.absolute;
+      if (this.recording === video) this.recording = undefined;
+      dropKeptDirectory(video);
+      if (video.recordOnlySession === true || exported?.recordOnlySession === true) this.screenReplaced();
+    }, (cause: unknown) => {
+      video.stopping = undefined;
+      // Nothing records any more on an attached session (the recording ended, or the owner closed the session): the mark goes.
+      if (this.pool.attached !== undefined && nothingRecords(cause) && this.recording === video) {
+        this.recording = undefined;
+        dropKeptDirectory(video);
+      }
+      throw cause;
+    }));
+    return video.stopping;
+  }
+
+  /**
+   * The device selection a recording command carries. An attached session's
+   * carries none: agent-device then refuses a session that is no longer
+   * open, where a selection would let it open a recording-only one under
+   * the owner's name.
+   */
+  private recordingSelection(): DeviceSelection | Record<never, never> {
+    return this.pool.attached === undefined ? this.selection() : {};
   }
 
   /**
@@ -1008,7 +1109,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * replacement (a live `reuseSignal`) and no screen recording needs the
    * session reset, so the replacement resumes it; the run's end closes it.
    * A permission revoked before the dispose settles (a forced interrupt, the
-   * parent gone) closes the kept session after all.
+   * parent gone) closes the kept session after all. An externally managed
+   * session is never closed: a screen recording still running is stopped
+   * instead.
    */
   async dispose({ signal, timeoutMs, reuseSignal }: EngineDisposeOptions): Promise<void> {
     // The last chance to put back a locale a failed restore left set: the
@@ -1026,7 +1129,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const client = this.client;
     const recording = this.recording;
     const handle = this.handle;
-    const keepSession = restoreFailure === undefined && reuseSignal !== undefined && !reuseSignal.aborted && this.device?.leaseId !== undefined && recording?.kind !== 'screen';
+    const attached = this.pool.attached !== undefined;
+    const releaseAttachment = this.releaseAttachment;
+    this.releaseAttachment = undefined;
+    const keepSession = !attached && restoreFailure === undefined && reuseSignal !== undefined && !reuseSignal.aborted && this.device?.leaseId !== undefined && recording?.kind !== 'screen';
     this.client = undefined;
     this.bound = undefined;
     this.driving = undefined;
@@ -1038,9 +1144,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.knownViewport = undefined;
     // A restore that failed above is thrown below; the next start may bind another device.
     this.localeToRestore = undefined;
+    // Sent whatever the budget, so the video directory below waits for it, and settled before the claim goes.
+    // A directory a failed stop kept goes too, whatever this stop does: no worker is left to read it.
+    const finalStop = recording?.kind === 'screen' && attached && client !== undefined
+      ? this.beginScreenStop(recording, client).then(() => undefined, () => undefined).finally(() => dropKeptDirectory(recording))
+      : undefined;
+    // Device calls a caller gave up on may still be landing; the claim outlives them, so a next driver never overlaps one.
+    const outstanding = attached ? [...this.inflight, ...this.localeChanges, ...(finalStop === undefined ? [] : [finalStop])] : [];
     let closing: Promise<void> | undefined;
     const close = (): void => {
-      if (client === undefined) return;
+      if (client === undefined || attached) return;
       closing ??= client.sessions.close().then(() => {
         if (recording?.kind === 'screen' && this.recording === recording) this.recording = undefined;
       }).catch(() => undefined);
@@ -1048,13 +1161,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (keepSession) reuseSignal.addEventListener('abort', close, { once: true });
     else close();
     try {
-      const stopping = recording?.kind === 'lease' ? this.stopLeaseRecording(recording, signal).catch(() => undefined) : undefined;
+      const stopping = recording?.kind === 'lease' ? this.stopLeaseRecording(recording, signal).catch(() => undefined) : finalStop;
       const videos = discardVideos(handle?.videoDir, handle?.recordings ?? []);
       await untilAborted(Promise.all([stopping, videos]), signal);
       // Revocation may have started a close while the recording was stopping.
       if (closing !== undefined) await untilAborted(closing, signal);
     } finally {
       reuseSignal?.removeEventListener('abort', close);
+      // A provider's stop that outlived the budget is still running: the claim waits for it too.
+      if (attached && recording?.kind === 'lease' && recording.stopping !== undefined) outstanding.push(recording.stopping);
+      // Held until the last stop and device call settled, past this budget if need be: another driver in this process must not meet them.
+      if (outstanding.length === 0) releaseAttachment?.();
+      else if (releaseAttachment !== undefined) void Promise.allSettled(outstanding).then(releaseAttachment);
     }
     if (restoreFailure !== undefined) throw restoreFailure.cause;
   }
@@ -1207,9 +1325,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * `openApp` would resume it mid-flow; a close that names the app
    * terminates it first. The app is the one the session last observed, else
    * the pinned one; with neither known there is nothing to terminate and
-   * only the session ends.
+   * only the session ends. `UNSUPPORTED_CAPABILITY` on an externally managed
+   * session, which is not the engine's to end.
    */
   async closeApp(signal: AbortSignal): Promise<void> {
+    if (this.pool.attached !== undefined) {
+      throw new EngineError('UNSUPPORTED_CAPABILITY', `context.closeApp() ends the agent-device session, and session ${this.pool.attached} is externally managed: relaunch the app with app.open() instead`, { retryable: false });
+    }
     const app = this.appIdentity ?? this.pinnedApp;
     await this.command('context.closeApp', (client) => client.apps.close({ ...this.selection(), ...(app === undefined ? {} : { app }) }), signal);
     this.screenReplaced();

@@ -54,10 +54,10 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
     version: ownVersion(),
     platform,
     validate: (app, options) => validateApp(app, options.fileApp === true, platform),
-    // Under the `session` option or a session of its own: the checks bind no worker's device.
+    // Under the `session` option or a session of its own: the checks bind no worker's device. An attached session is its owner's, not the doctor's.
     doctor: async (options) => {
       if (runtime.pool.drivesLocalDevices) await runtime.ensureDaemon(options.signal);
-      return mobileDoctor(runtime.options, runtime.createClient, runtime.options.session ?? 'e2e-doctor', {
+      return mobileDoctor(runtime.options, runtime.createClient, runtime.pool.attached === undefined ? (runtime.options.session ?? 'e2e-doctor') : 'e2e-doctor', {
         app: mobileApp(options.app.declared),
         projectRoot: options.projectRoot,
         signal: options.signal,
@@ -78,6 +78,8 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
       const { provider } = runtime.pool;
       // A provider's lease brings its own daemon.
       if (provider !== undefined) return prepareLeased(runtime, provider, info);
+      // An externally managed session's daemon is its owner's to start.
+      if (runtime.pool.attached !== undefined) return runtime.pool.prepareAttached(info);
       // A target with no runnable unit gets no workers, and needs no daemon.
       if (options.maxWorkers > 0) await runtime.ensureDaemon(options.signal);
       return runtime.pool.prepareLocal(info);
