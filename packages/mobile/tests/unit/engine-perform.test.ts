@@ -612,6 +612,29 @@ describe("fillMode: 'focused'", () => {
     expect(inputs(h, before)).toEqual([['interactions.fill', { ref: '@e2', text: '' }]]);
   });
 
+  it('never takes a sibling for a box with a shared test id that is gone after the clear', async () => {
+    const h = harness({ fillMode: 'focused', platform: 'android' });
+    const root = { ref: 'e1', index: 0, depth: 0, type: 'android.widget.FrameLayout' };
+    const box = (ref: string, index: number, x: number, digit: string) => ({
+      ref, index, parentIndex: 0, depth: 1, type: 'android.widget.EditText', identifier: 'digit', label: digit, value: digit,
+      rect: { x, y: 220, width: 48, height: 48 },
+    });
+    // The cleared box drops out of the snapshot; of its siblings, only the 7 does not show 4, but it is not where the 4 was.
+    h.fake.respond('capture.snapshot', () => ({
+      nodes: h.fake.methods().includes('interactions.fill')
+        ? [root, box('e3', 2, 60, '4'), box('e4', 3, 120, '7')]
+        : [root, box('e2', 1, 0, '4'), box('e3', 2, 60, '4'), box('e4', 3, 120, '7')],
+    }));
+    await openHandle(h);
+    const first = await observed(h, '4');
+    const before = h.fake.calls.length;
+    await expect(h.handle.perform!(first.ref, { kind: 'fill', value: '9', sensitive: false }, testCall())).rejects.toMatchObject({
+      code: 'ACTION_MAY_HAVE_COMMITTED',
+      retryable: false,
+    });
+    expect(inputs(h, before)).toEqual([['interactions.fill', { ref: '@e2', text: '' }]]);
+  });
+
   it('still types into an iOS element it took by its value once the clear removes that value', async () => {
     const h = harness({ fillMode: 'focused' });
     const field = { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'Other', label: 'Code', rect: { x: 0, y: 220, width: 390, height: 44 } };
@@ -662,7 +685,7 @@ describe("fillMode: 'focused'", () => {
     expect(h.fake.methods()).not.toContain('interactions.type');
   });
 
-  it('fails as possibly committed when the device rejects the typing after the clear', async () => {
+  it('keeps a device failure after the clear an engine failure, saying the field was cleared', async () => {
     const h = harness({ fillMode: 'focused' });
     focusAfterClear(h);
     await openHandle(h);
@@ -670,11 +693,11 @@ describe("fillMode: 'focused'", () => {
     h.fake.respond('interactions.type', () => {
       throw new AppError('COMMAND_FAILED', 'Text entry failed');
     });
-    // An ENGINE_FAILURE would not tell the caller the field was already cleared.
+    // Infrastructure, not a test failure; no caller repeats it.
     await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '483920', sensitive: false }, testCall())).rejects.toMatchObject({
-      code: 'ACTION_MAY_HAVE_COMMITTED',
+      code: 'ENGINE_FAILURE',
       retryable: false,
-      message: expect.stringContaining('typing into it failed'),
+      message: expect.stringContaining('fill cleared the field, then could not type into it'),
     });
   });
 
