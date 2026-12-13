@@ -238,7 +238,8 @@ owns it.
 - In one process, one target or `launch()` drives the session at a time,
   across every copy of `@e2e-dev/mobile` loaded there. A worker holds it
   until its last recording stop and the device calls the engine made have
-  settled, past its cleanup budget if need be. Calls a custom tool makes
+  settled, and the run until the session lookup and the provider's
+  `release` have, past the cleanup budget if need be. Calls a custom tool makes
   through `context.unstable_raw` are its own to await before the test ends.
   Nothing keeps another process off it.
 - The session decides the device: a provider's lease names the daemon,

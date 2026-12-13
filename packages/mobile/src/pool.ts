@@ -622,8 +622,17 @@ export class DevicePool {
     if (this.attached === undefined || this.provider !== undefined) throw new EngineError('ENGINE_FAILURE', 'only an externally managed session without a device provider prepares by attaching', { retryable: false });
     const slots = this.attachedSlots(info);
     if (slots <= 0) return {};
-    const { worker, release } = await this.attach(this.attachedBinding(), info);
-    return { workers: [worker], dispose: async () => release() };
+    const claims: (() => void)[] = [];
+    const release = (): void => {
+      for (const releaseClaim of claims.splice(0)) releaseClaim();
+    };
+    try {
+      const worker = await this.attach(this.attachedBinding(), info, (releaseClaim) => claims.push(releaseClaim));
+      return { workers: [worker], dispose: async () => release() };
+    } catch (cause) {
+      release();
+      throw cause;
+    }
   }
 
   /** How many workers an attached session runs: one, or none for a target nothing runs on; logs the workers it drops. */
@@ -634,25 +643,34 @@ export class DevicePool {
 
   /**
    * Slot 0's worker, bound to the device the externally managed session
-   * drives on `binding`'s daemon (`attachedDevice`), with the claim
-   * (`claimAttachment`) the caller releases once the run is done with the
-   * session. A provider's lease keeps the device it reported, which its
-   * `record` is handed back. Neither warmed nor closed: the session's owner
-   * booted its device, and the first attempt opens the app.
+   * drives on `binding`'s daemon (`attachedDevice`). The session's claim
+   * (`claimAttachment`) goes to `hold` before the lookup is sent, for the
+   * caller to release once the run is done with the session, failed or not;
+   * a lookup still in flight then, such as a cancelled one, keeps it until
+   * that lookup settles. A provider's lease keeps the device it reported,
+   * which its `record` is handed back. Neither warmed nor closed: the
+   * session's owner booted its device, and the first attempt opens the app.
    */
-  async attach(binding: SlotBinding, info: PoolPrepareInfo): Promise<{ readonly worker: MobileWorkerData; readonly release: () => void }> {
+  async attach(binding: SlotBinding, info: PoolPrepareInfo, hold: (release: () => void) => void): Promise<MobileWorkerData> {
     const session = this.sessionFor(info.runId, 0, info.targetName);
-    const release = claimAttachment(session, binding, `${info.runId}\n${info.targetName}`);
-    try {
-      const listed = await runCommand('session list', () => this.createClient(session, binding).sessions.list(), info.signal, `session ${session}`);
-      const device = attachedDevice(listed, session, this.options.platform, binding);
-      const bound = binding.leaseId === undefined ? { ...binding, deviceId: device.id } : binding;
-      info.log(`attached to session ${session} on ${deviceLabel(bound) ?? 'its device'}`);
-      return { worker: { binding: obj({ ...bound, session }), session, runId: info.runId, targetName: info.targetName }, release };
-    } catch (cause) {
-      release();
-      throw cause;
-    }
+    const claimed = claimAttachment(session, binding, `${info.runId}\n${info.targetName}`);
+    const lookups = new Set<Promise<unknown>>();
+    hold(() => {
+      if (lookups.size === 0) claimed();
+      else void Promise.allSettled(lookups).then(claimed);
+    });
+    const list = (): Promise<unknown> => {
+      const lookup = this.createClient(session, binding).sessions.list();
+      lookups.add(lookup);
+      const settle = (): void => void lookups.delete(lookup);
+      lookup.then(settle, settle);
+      return lookup;
+    };
+    const listed = await runCommand('session list', list, info.signal, `session ${session}`);
+    const device = attachedDevice(listed, session, this.options.platform, binding);
+    const bound = binding.leaseId === undefined ? { ...binding, deviceId: device.id } : binding;
+    info.log(`attached to session ${session} on ${deviceLabel(bound) ?? 'its device'}`);
+    return { binding: obj({ ...bound, session }), session, runId: info.runId, targetName: info.targetName };
   }
 
   /** Places and warms every slot in order, moving a slot whose device another session holds. */

@@ -138,15 +138,20 @@ describe('prepare on an attached session', () => {
     expect(h.fake.methods()).toEqual(['sessions.list']);
   });
 
-  it('leaves the session alone when the run is cancelled while it looks the session up', async () => {
+  it('leaves the session alone when the run is cancelled while it looks the session up, and keeps its claim until that lookup settles', async () => {
     const h = attached();
     const controller = new AbortController();
+    const answer = deferred<unknown>();
     h.fake.respond('sessions.list', () => {
       controller.abort();
-      return new Promise(() => undefined);
+      return answer.promise;
     });
     await expect(h.prepare({ signal: controller.signal })).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(owning(h)).toEqual([]);
+    const other = attached();
+    await expect(other.prepare({ targetName: 'ios-2' })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    answer.resolve(LISTED);
+    await vi.waitFor(async () => release(await other.prepare({ targetName: 'ios-2' })));
   });
 
   it('refuses a second target or launch on the same session while one holds it, and frees it when that one ends', async () => {
@@ -179,6 +184,35 @@ describe('prepare on an attached session', () => {
     await disposing;
     expect(toy.released).toHaveLength(1);
     await release(await other.prepare({ targetName: 'ios-2' }));
+  });
+
+  it('keeps the claim past the cleanup budget until the provider\'s release settles', async () => {
+    const releasing = deferred();
+    const toy = provider(releasing.promise);
+    const h = attached({ device: toy.impl });
+    const prepared = await h.prepare();
+    // The deadline has passed: the dispose stops waiting on the release, which goes on.
+    await expect(prepared.dispose!({ signal: AbortSignal.abort(), timeoutMs: 1 })).rejects.toMatchObject({ message: expect.stringMatching(/did not release device lease-0/) });
+    const other = harness({ session: SESSION, externallyManaged: true, device: provider().impl });
+    other.fake.respond('sessions.list', () => LISTED);
+    await expect(other.prepare({ targetName: 'ios-2' })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    releasing.resolve();
+    await vi.waitFor(() => expect(toy.released).toHaveLength(1));
+    await release(await other.prepare({ targetName: 'ios-2' }));
+  });
+
+  it('keeps the claim of a lookup that failed until its lease is given back', async () => {
+    const releasing = deferred();
+    const toy = provider(releasing.promise);
+    const h = attached({ device: toy.impl }, []);
+    const preparing = h.prepare();
+    await vi.waitFor(() => expect(h.fake.methods()).toContain('sessions.list'));
+    const other = harness({ session: SESSION, externallyManaged: true, device: provider().impl });
+    other.fake.respond('sessions.list', () => LISTED);
+    await expect(other.prepare({ targetName: 'ios-2' })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    releasing.resolve();
+    await expect(preparing).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/\(none is open\)/) });
+    await vi.waitFor(async () => release(await other.prepare({ targetName: 'ios-2' })));
   });
 
   it('tells daemons apart the way the client reaches them', () => {

@@ -58,13 +58,16 @@ export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProv
       return lease as DeviceLease;
     }),
   );
-  const release = ({ signal, timeoutMs }: EngineDisposeOptions): Promise<void> => releaseAll(provider, held.splice(0), { runId, targetName, env, signal, timeoutMs, log });
+  /** Every provider release under way, even one the cleanup deadline stopped waiting on. */
+  const releasing: Promise<unknown>[] = [];
+  const release = ({ signal, timeoutMs }: EngineDisposeOptions): Promise<void> =>
+    releaseAll(provider, held.splice(0), { runId, targetName, env, signal, timeoutMs, log }, (releases) => releasing.push(releases));
   const failed = settled.find((result) => result.status === 'rejected');
   if (failed !== undefined) throw await rollback(acquireFailure(provider, failed.reason), release, info.log);
   const leases = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
 
   const sessions = new WarmedSessions(info.log);
-  /** An attached session's claims, released once the leases are: the lease's daemon may still be driving it until then. */
+  /** An attached session's claims, released once every lease's release settled: the lease's daemon may still drive the session until then. */
   const claims: (() => void)[] = [];
   /** Closes the warmed sessions and releases the leases at once, so a hung close does not delay a release. */
   const closeAndRelease = async (options: EngineDisposeOptions): Promise<{ closes: readonly SessionClose[]; failure?: { cause: unknown } }> => {
@@ -76,7 +79,12 @@ export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProv
       const [closes] = await Promise.all([sessions.close(options.signal, options.timeoutMs), released]);
       return failure === undefined ? { closes } : { closes, failure };
     } finally {
-      for (const releaseClaim of claims.splice(0)) releaseClaim();
+      const claimed = claims.splice(0);
+      if (claimed.length > 0) {
+        void Promise.allSettled(releasing).then(() => {
+          for (const releaseClaim of claimed) releaseClaim();
+        });
+      }
     }
   };
   // A close refused once the provider released its daemon is expected, so only a failed release fails the dispose.
@@ -103,9 +111,7 @@ export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProv
     const workers: MobileWorkerData[] = [];
     for (const [slot, binding] of bindings.entries()) {
       if (attached) {
-        const { worker, release: releaseClaim } = await runtime.pool.attach(binding, info);
-        claims.push(releaseClaim);
-        workers.push(worker);
+        workers.push(await runtime.pool.attach(binding, info, (releaseClaim) => claims.push(releaseClaim)));
         continue;
       }
       const session = runtime.pool.sessionFor(runId, slot, targetName);
@@ -131,9 +137,10 @@ function acquireFailure(provider: DeviceProvider, cause: unknown): Error {
  * Releases every lease at once. Rejects once every release settled or
  * `context.signal` aborted, naming each lease that rejected and each still
  * pending; a provider's configuration error keeps its class when every
- * release failed with one.
+ * release failed with one. `track` is handed the releases themselves, which
+ * may outlast the signal.
  */
-async function releaseAll(provider: DeviceProvider, leases: readonly DeviceLease[], context: DeviceReleaseContext): Promise<void> {
+async function releaseAll(provider: DeviceProvider, leases: readonly DeviceLease[], context: DeviceReleaseContext, track: (releases: Promise<unknown>) => void): Promise<void> {
   if (leases.length === 0) return;
   // By position, so a provider that returns one lease object twice has each tracked on its own.
   const pending = new Map(leases.map((lease, index) => [index, lease]));
@@ -150,6 +157,7 @@ async function releaseAll(provider: DeviceProvider, leases: readonly DeviceLease
       }
     }),
   );
+  track(releases);
   await raceAbort(releases, context.signal, `releasing devices of "${provider.name}"`).catch(() => undefined);
   if (pending.size === 0 && rejected.length === 0) {
     context.log(`released ${leases.length} device(s)`);

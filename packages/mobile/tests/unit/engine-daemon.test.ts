@@ -1,6 +1,6 @@
 /** When the engine starts this machine's agent-device daemon, and that an interrupt during the start settles at once. */
 
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildEngine, mobileRuntime } from '../../src/engine.ts';
 import { createFakeClient } from '../helpers/fake-client.ts';
 import { PROJECT_ROOT } from '../helpers/harness.ts';
@@ -11,6 +11,10 @@ const common = { app, projectRoot: PROJECT_ROOT, headed: false, onEvent: () => u
 function engine(startDaemon: () => Promise<void>) {
   return buildEngine(mobileRuntime({ platform: 'ios' }, () => createFakeClient().client, startDaemon));
 }
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe('agent-device daemon start', () => {
   it('starts no daemon for a target with no workers', async () => {
@@ -29,6 +33,8 @@ describe('agent-device daemon start', () => {
   });
 
   it('starts no daemon for an externally managed session, whose daemon is its owner\'s', async () => {
+    // A device the shell names (`e2e run --device`) would be checked against the listed session's.
+    vi.stubEnv('E2E_DEVICE', undefined);
     const startDaemon = vi.fn(async () => undefined);
     const listed = [{ name: 'qa-session', device: { platform: 'ios', id: 'U-ATT', name: 'iPhone 17' } }];
     const handle = buildEngine(mobileRuntime({ platform: 'ios', session: 'qa-session', externallyManaged: true }, () => createFakeClient({ 'sessions.list': () => listed }).client, startDaemon));
