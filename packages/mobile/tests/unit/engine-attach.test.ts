@@ -11,13 +11,18 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs
 import path from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { AppError } from 'agent-device';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnginePrepareResult } from '@e2e-dev/core/engine';
 import type { MobileWorkerData } from '../../src/bindings.ts';
 import { claimAttachment } from '../../src/pool.ts';
 import type { DeviceLease, DeviceProvider } from '../../src/provider.ts';
 import { deferred } from '../helpers/engine.ts';
 import { cleanup, deviceOn, harness, openHandle, operation, type Harness, type HarnessOptions, IOS_TARGET, OWNER } from '../helpers/harness.ts';
+
+beforeEach(() => {
+  // A device the shell names (`e2e run --device`) would be checked against every fixture's session.
+  vi.stubEnv('E2E_DEVICE', undefined);
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
