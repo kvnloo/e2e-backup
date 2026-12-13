@@ -28,6 +28,18 @@ describe('agent-device daemon start', () => {
     expect(startDaemon).not.toHaveBeenCalled();
   });
 
+  it('starts no daemon for an externally managed session, whose daemon is its owner\'s', async () => {
+    const startDaemon = vi.fn(async () => undefined);
+    const listed = [{ name: 'qa-session', device: { platform: 'ios', id: 'U-ATT', name: 'iPhone 17' } }];
+    const handle = buildEngine(mobileRuntime({ platform: 'ios', session: 'qa-session', externallyManaged: true }, () => createFakeClient({ 'sessions.list': () => listed }).client, startDaemon));
+    const signal = new AbortController().signal;
+    const prepared = await handle.prepare!({ ...common, runId: 'run-1', targetName: 'ios', maxWorkers: 1, signal });
+    const worker = await handle.start({ ...common, worker: prepared.workers![0]!, signal });
+    await worker.dispose({ signal, timeoutMs: 5_000 });
+    await prepared.dispose!({ signal, timeoutMs: 5_000 });
+    expect(startDaemon).not.toHaveBeenCalled();
+  });
+
   it.each(['prepare', 'doctor', 'start'] as const)('%s settles as cancelled when interrupted during the daemon start', async (step) => {
     const startDaemon = vi.fn(() => new Promise<void>(() => undefined));
     const handle = engine(startDaemon);

@@ -6,7 +6,9 @@
  * closes those sessions and releases the leases at once; a `prepare` that
  * fails part-way does the same within 30 seconds before it rethrows. The
  * leases are held by the run, never by the engine: one engine shared by two
- * hosts prepares twice, and each run releases only its own.
+ * hosts prepares twice, and each run releases only its own. An externally
+ * managed session leases one device, whose daemon holds the session: it is
+ * attached to, never warmed or closed, and its claim outlasts the release.
  */
 
 import path from 'node:path';
@@ -24,9 +26,11 @@ const REJECTED_LEASE = 'returned a lease without an id and a daemon baseUrl or J
 
 /** Leases, warms, and hands each worker its slot's lease. */
 export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProvider, info: PoolPrepareInfo): Promise<EnginePrepareResult<MobileWorkerData>> {
-  if (info.slots <= 0) return {};
+  const attached = runtime.pool.attached !== undefined;
+  const slots = attached ? runtime.pool.attachedSlots(info) : info.slots;
+  if (slots <= 0) return {};
   const { platform } = runtime.options;
-  const { runId, targetName, env, slots } = info;
+  const { runId, targetName, env } = info;
   const log = (line: string): void => info.log(`${provider.name}: ${line}`);
   const appPath = info.app.appPath === undefined ? undefined : path.resolve(info.projectRoot, info.app.appPath);
   info.log(`leasing ${slots} ${platform} device(s) from ${provider.name}`);
@@ -60,14 +64,20 @@ export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProv
   const leases = settled.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
 
   const sessions = new WarmedSessions(info.log);
+  /** An attached session's claims, released once the leases are: the lease's daemon may still be driving it until then. */
+  const claims: (() => void)[] = [];
   /** Closes the warmed sessions and releases the leases at once, so a hung close does not delay a release. */
   const closeAndRelease = async (options: EngineDisposeOptions): Promise<{ closes: readonly SessionClose[]; failure?: { cause: unknown } }> => {
     let failure: { cause: unknown } | undefined;
     const released = release(options).catch((cause: unknown) => {
       failure = { cause };
     });
-    const [closes] = await Promise.all([sessions.close(options.signal, options.timeoutMs), released]);
-    return failure === undefined ? { closes } : { closes, failure };
+    try {
+      const [closes] = await Promise.all([sessions.close(options.signal, options.timeoutMs), released]);
+      return failure === undefined ? { closes } : { closes, failure };
+    } finally {
+      for (const releaseClaim of claims.splice(0)) releaseClaim();
+    }
   };
   // A close refused once the provider released its daemon is expected, so only a failed release fails the dispose.
   const dispose = async (options: EngineDisposeOptions): Promise<void> => {
@@ -92,6 +102,12 @@ export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProv
     const bindings = leases.map((lease) => leaseBinding(provider, lease, appPath, log));
     const workers: MobileWorkerData[] = [];
     for (const [slot, binding] of bindings.entries()) {
+      if (attached) {
+        const { worker, release: releaseClaim } = await runtime.pool.attach(binding, info);
+        claims.push(releaseClaim);
+        workers.push(worker);
+        continue;
+      }
       const session = runtime.pool.sessionFor(runId, slot, targetName);
       await warmSession(sessions, runtime.createClient(session, binding), { platform, binding, session, slot, slots, movable: false }, info);
       workers.push({ binding: obj({ ...binding, session }), session, runId, targetName });

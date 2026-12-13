@@ -86,8 +86,10 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
   const app = mobileApp(options.app.declared);
   const { signal, projectRoot, worker } = options;
   const notice = (message: string): void => options.onEvent({ type: 'notice', message });
-  // A worker without `prepare`'s data drives a local device when the pool does; a provider's lease brings its own daemon.
-  if (worker === undefined ? runtime.pool.drivesLocalDevices : isLocal(worker.binding)) await runtime.ensureDaemon(signal);
+  // A worker without `prepare`'s data drives a local device when the pool does; a provider's lease brings its own daemon,
+  // and an externally managed session's daemon is its owner's to start.
+  const localDaemon = worker === undefined ? runtime.pool.drivesLocalDevices : isLocal(worker.binding);
+  if (localDaemon && runtime.pool.attached === undefined) await runtime.ensureDaemon(signal);
   if (worker === undefined) return startUnprepared(runtime, app, projectRoot, signal, notice);
   const primary = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings);
   try {

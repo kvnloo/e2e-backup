@@ -92,9 +92,24 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * default), and a second context beside it under the worker's session
    * with `-ctx-<id>` added, owned by the worker's own pid. Every run and
    * nested `launch()` has its own run id, and a later run on the same
-   * machine closes sessions left by a killed pid.
+   * machine closes sessions left by a killed pid. With `externallyManaged`,
+   * the exact name of the session to attach to instead.
    */
   readonly session?: string | undefined;
+  /**
+   * Attaches to the agent-device session `session` names, which something
+   * outside the run opened and owns, instead of opening sessions of its own.
+   * The engine drives that exact session through the daemon that holds it (a
+   * provider's lease, when `device` is a `DeviceProvider`, whose release must
+   * leave the session open), never starts or replaces that daemon, never
+   * boots the device, starts the iOS runner, or opens the app before a test
+   * does, and never closes the session: not at the end of a worker or the
+   * run, and not to recover from a failure. The target runs one worker; a
+   * second context, a second target or `launch()` on the same session in
+   * the process, and `context.closeApp()` are `UNSUPPORTED_CAPABILITY`.
+   * Default `false`.
+   */
+  readonly externallyManaged?: boolean | undefined;
   /**
    * What an observation captures. `full` (default) includes static text, so
    * judgments can read values; `interactive` keeps only actionable nodes and
