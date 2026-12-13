@@ -2007,6 +2007,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const cancelled = (): void => {
       if (operation.signal.aborted) throw new EngineError('CANCELLED', 'fill cancelled', { retryable: false });
     };
+    // The screen the target was just read from, before the clear can take a
+    // node out of the snapshot and leave a sibling looking unique.
+    const { role, testId } = target.node;
+    const uniqueTestId = testId !== undefined &&
+      this.latestScreen?.index.filter((candidate) => candidate.node.role === role && candidate.node.testId === testId).length === 1;
     // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- agent-device fill, not Array#fill
     await input.send((signal) => client.interactions.fill({ ...this.actionTarget(target), text: '', ...settle, signal }));
     let step = 'could not find it again to type';
@@ -2014,7 +2019,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       cancelled();
       // The value goes wherever focus is, so the field is read again, with the
       // checks a fill makes before it types, and pressed unless it holds focus.
-      const cleared = await this.clearedField(target, operation, input);
+      const cleared = await this.clearedField(target, uniqueTestId, operation, input);
       if (cleared.node.states?.focused !== true) {
         cancelled();
         step = 'could not focus it to type';
@@ -2034,14 +2039,17 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       // Once the clear has landed the field has changed: a stale field would
       // be retried, clearing whatever the locator finds next, and a refused
       // press or typing would read as a fill that changed nothing, so those
-      // are reported as possibly committed. A cancel, a lost device, or a
-      // command the device lacks keeps its code, which no caller repeats.
+      // are reported as possibly committed. A lost device or a command the
+      // device lacks keeps its code, which sets how the run exits, over a
+      // possibly-committed cause, which a cached replay looks for to warn the
+      // agent before it acts again. A cancel keeps its code.
       const failure = staleOr(cause, 'fill', this.where);
       const code = failure instanceof EngineError ? failure.code : undefined;
       if (code === 'CANCELLED' || code === 'ACTION_MAY_HAVE_COMMITTED') throw failure;
       const message = `fill cleared the field, then ${step} (${failure.message})`;
-      if (code === 'ENGINE_FAILURE' || code === 'UNSUPPORTED_CAPABILITY') throw new EngineError(code, message, { retryable: false, cause: failure });
-      throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `${message}; observe the screen before you retry`, { retryable: false, cause: failure });
+      const committed = new EngineError('ACTION_MAY_HAVE_COMMITTED', `${message}; observe the screen before you retry`, { retryable: false, cause: failure });
+      if (code === 'ENGINE_FAILURE' || code === 'UNSUPPORTED_CAPABILITY') throw new EngineError(code, message, { retryable: false, cause: committed });
+      throw committed;
     }
   }
 
@@ -2052,27 +2060,28 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * value. Such a field keeps only the role, test id, and whichever of name
    * and text it was not named by, so a node still showing the old value, such
    * as the next box of a code that holds the same digit, is never taken for
-   * it, wherever it moved; it is the one node with its test id, counting any
-   * that still show the value, else the one exactly where it was. The input facts `relocated` checks must still hold, and it must
+   * it, wherever it moved; it is the one node with its test id, here and in
+   * the screen before the clear (`uniqueTestId`), counting any that still show
+   * the value, else the one exactly where it was. The input facts `relocated` checks must still hold, and it must
    * still take text: an iOS `Other` that qualified by its value or text may
    * be left with nothing, never with another control.
    */
-  private async clearedField(entry: NodeBinding, operation: EngineCall, budget: InputBudget): Promise<NodeBinding> {
+  private async clearedField(entry: NodeBinding, uniqueTestId: boolean, operation: EngineCall, budget: InputBudget): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
     const { name, text, value, testId } = entry.node;
     const held = (was: string | undefined): boolean => value !== undefined && was === value;
     let found: ProjectedNode | undefined;
     if (held(name) || held(text)) {
-      // Whether the test id is unique is judged before any node is left out
-      // for its value, so a box missing from the snapshot never makes its
-      // sibling look like the only one.
+      // The test id must have been unique before the clear too, and is judged
+      // before any node is left out for its value, so a box missing from the
+      // snapshot never makes its sibling look like the only one.
       const same = projected.index.filter((candidate) =>
         candidate.node.role === entry.node.role &&
         candidate.node.testId === testId &&
         (held(name) || candidate.node.name === name) &&
         (held(text) || candidate.node.text === text));
-      const at = testId !== undefined && same.length === 1 ? same[0] : same.find((candidate) => sameRect(candidate.node.rect, entry.node.rect));
+      const at = uniqueTestId && same.length === 1 ? same[0] : same.find((candidate) => sameRect(candidate.node.rect, entry.node.rect));
       found = at?.node.value === value ? undefined : at;
     } else {
       found = this.refind(entry, projected.index);

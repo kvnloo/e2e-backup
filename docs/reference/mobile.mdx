@@ -301,9 +301,9 @@ next as each character lands, such as a verification code: under
   before it types, and must still take text. A labeled field is found by
   name and text, even if the keyboard moved it. A field named by the value it
   held (Android names a field by its text) loses that name to the clear, so
-  it is found by role and test id only: the one node with its test id, else
-  the node exactly where it was, never another field that still shows the
-  same text.
+  it is found by role and test id only: the one node with its test id both
+  before and after the clear, else the node exactly where it was, never
+  another field that still shows the same text.
 - Once the clear has landed, a field not found again or no longer taking
   the fill, a refused press or typing, or a step out of time is
   `ACTION_MAY_HAVE_COMMITTED`, which the runner never repeats. A device
