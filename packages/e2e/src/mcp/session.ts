@@ -22,6 +22,7 @@ import { isAgentError } from '@e2e-dev/core/lib/agent/error';
 import { classifyError, ConfigurationError, errorMessage, InfrastructureError, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { checkAgentTools, resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
 import { NEVER_ABORTS, abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
+import { navigationLabel, redactUrlsInText } from '@e2e-dev/core/lib/internal/urls';
 import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { allocateTargetPorts } from '../run/app-ports.ts';
 import { NO_HELD_TEST, type HeldTestAttachment } from '../run/step-attachment-wire.ts';
@@ -685,7 +686,8 @@ export class SessionHost {
         // The action reports the engine's refusal as its own failure, with what the engine threw as its cause.
         const refusal = isAgentError(cause) && cause.cause !== undefined ? cause.cause : cause;
         if (base === undefined && classifyError(refusal).category === 'configuration') throw refusal;
-        return `Opening ${url} failed: ${errorMessage(cause)}\nUse navigate once the app is reachable.`;
+        const shown = navigationLabel(url, base) || 'the app';
+        return `Opening ${shown} failed: ${redactUrlsInText(errorMessage(cause))}\nUse navigate once the app is reachable.`;
       }
       // The base URL takes a line too: a test's browser opens on a blank page, not at the app.
       live.catalog.lines.opened(url);

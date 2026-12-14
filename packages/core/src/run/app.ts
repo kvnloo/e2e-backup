@@ -9,7 +9,7 @@ import { addMembers } from './context.ts';
 import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError, isE2EError, TestError } from '../internal/errors.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { stepTimeout } from '../internal/time.ts';
-import { navigationLabel, printableUrl } from '../internal/urls.ts';
+import { containsSensitiveUrl, navigationLabel, printableUrl } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { launchesPinnedApp } from '../config/targets.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
@@ -70,6 +70,18 @@ function unreachableApp(cause: unknown, url: string, command: CommandConfig | un
   );
 }
 
+/** True when an error message, stack, or nested cause quotes a URL carrying credentials, query parameters, or a fragment. */
+function causeHasSensitiveUrl(cause: unknown, depth = 0): boolean {
+  if (depth > 5 || cause === null || cause === undefined) return false;
+  if (containsSensitiveUrl(errorMessage(cause))) return true;
+  if (cause instanceof Error) {
+    if (cause.stack !== undefined && containsSensitiveUrl(cause.stack)) return true;
+    if ('cause' in cause && cause.cause !== undefined && causeHasSensitiveUrl(cause.cause, depth + 1)) return true;
+    if (cause instanceof AggregateError && cause.errors.some((each) => causeHasSensitiveUrl(each, depth + 1))) return true;
+  }
+  return false;
+}
+
 /** Preserve the error category without carrying a credential-bearing driver log, stack or nested cause into the report. */
 function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unknown): unknown {
   const { base } = target.app;
@@ -79,7 +91,9 @@ function failedOpen(target: Pick<ResolvedTarget, 'app'>, url: string, cause: unk
     if (unreachable !== undefined) return unreachable;
   }
   const label = navigationLabel(url, base?.href);
-  if (label === url) return cause;
+  const resolvedSensitive =
+    resolved !== null && (resolved.username !== '' || resolved.password !== '' || resolved.search !== '' || resolved.hash !== '');
+  if (label === url && !resolvedSensitive && !causeHasSensitiveUrl(cause)) return cause;
   const { category, code, retryable } = classifyError(cause);
   return new E2EError(category, code, label === '' ? 'navigation failed' : `navigation to ${label} failed`, { retryable });
 }

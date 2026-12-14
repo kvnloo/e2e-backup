@@ -3,14 +3,18 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
+import { launch } from '@e2e-dev/core';
+import { createFakeEngine } from '../helpers/fake-engine.ts';
 import {
   checkObservedLocation,
+  containsSensitiveUrl,
   isFileBase,
   isImplicitTestHost,
   isLoopbackHost,
   normalizeBaseUrl,
   portOf,
   printableUrl,
+  redactUrlsInText,
   requestsFreePort,
   resolveNavigationUrl,
   sameSite,
@@ -90,6 +94,38 @@ describe('printableUrl', () => {
   it('drops userinfo, query, and fragment, any of which may carry a credential', () => {
     expect(printableUrl('http://user:pw@127.0.0.1:4310/health?token=abc#x')).toBe('http://127.0.0.1:4310/health');
     expect(printableUrl('http://127.0.0.1:4310')).toBe('http://127.0.0.1:4310/');
+  });
+});
+
+describe('redactUrlsInText', () => {
+  it('strips userinfo, query strings, and fragments from URLs inside error text', () => {
+    expect(containsSensitiveUrl('navigating to https://user:secret@app.test/cb?token=xyz#frag failed.')).toBe(true);
+    expect(redactUrlsInText('navigating to https://user:secret@app.test/cb?token=xyz#frag failed.')).toBe('navigating to https://app.test/cb failed.');
+    expect(redactUrlsInText('failed (myapp://callback?code=123), retry')).toBe('failed (myapp://callback), retry');
+  });
+
+  it('leaves clean URLs and @-prefixed path segments untouched', () => {
+    const clean = 'page.goto: net::ERR_ABORTED at https://app.test/users/@ada';
+    expect(containsSensitiveUrl(clean)).toBe(false);
+    expect(redactUrlsInText(clean)).toBe(clean);
+  });
+
+  it('scrubs driver errors carrying redirected credential or token URLs even for a clean relative path', async () => {
+    let failMode: 'redirect' | 'clean' = 'redirect';
+    const { engine } = createFakeEngine({
+      onNavigate: () => {
+        if (failMode === 'redirect') throw new Error('page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://user:hunter2@sso.test/cb?token=secret123#frag');
+        throw new Error('page.goto: net::ERR_ABORTED at http://127.0.0.1:8080/ok');
+      },
+    });
+    await using context = await launch(engine, { app: { url: 'http://127.0.0.1:8080' } });
+    const redacted = await context.screen.navigate('/auth').then(() => undefined, (cause: unknown) => cause as Error);
+    expect(redacted?.message).toBe('navigation to /auth failed');
+    expect(`${redacted?.message ?? ''}\n${redacted?.stack ?? ''}`).not.toMatch(/hunter2|secret123|frag/);
+
+    failMode = 'clean';
+    const clean = await context.screen.navigate('/ok').then(() => undefined, (cause: unknown) => cause as Error);
+    expect(clean?.message).toContain('ERR_ABORTED');
   });
 });
 

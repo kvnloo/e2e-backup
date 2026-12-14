@@ -825,4 +825,22 @@ require('./server.cjs');
       await shared.close('done', first).catch(() => undefined);
     }
   });
+
+  it('redacts URL credentials, query strings, and fragments when open_session fails to navigate', async () => {
+    const failing = host(
+      engines({
+        onNavigate: () => {
+          throw new Error('net::ERR_ABORTED at https://user:hunter2@app.test/login?token=secret123#frag');
+        },
+      }).next,
+    );
+    const opened = await failing.open({ path: '/login?token=secret123#frag' });
+    const id = sessionId(opened);
+    try {
+      expect(opened).toContain('Opening /login failed:');
+      expect(opened).not.toMatch(/hunter2|secret123|frag/);
+    } finally {
+      await failing.close('done', id);
+    }
+  });
 });

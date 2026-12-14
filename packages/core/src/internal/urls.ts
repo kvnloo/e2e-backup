@@ -249,6 +249,30 @@ export function printableUrl(url: string): string {
 // Keep the URL itself unchanged so origin serialization remains WHATWG-based.
 const withoutRootDot = (hostname: string): string => hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
 
+/** Matches a URL in free-form text that carries userinfo, a query string, or a fragment. */
+const SENSITIVE_URL_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/(?:[^\s"'`<>/?#]*@|[^\s"'`<>]*[?#])[^\s"'`<>]*/gi;
+
+/** True when free-form text contains a URL carrying userinfo, a query string, or a fragment. */
+export function containsSensitiveUrl(text: string): boolean {
+  SENSITIVE_URL_IN_TEXT.lastIndex = 0;
+  return SENSITIVE_URL_IN_TEXT.test(text);
+}
+
+/** Strips userinfo, query strings, and fragments from any URL appearing inside free-form error text. */
+export function redactUrlsInText(text: string): string {
+  return text.replace(SENSITIVE_URL_IN_TEXT, (match) => {
+    const trimmed = match.replace(/[),.;:!?]+$/, '');
+    const suffix = match.slice(trimmed.length);
+    const parsed = URL.parse(trimmed);
+    if (parsed === null) return '<redacted-url>' + suffix;
+    parsed.username = '';
+    parsed.password = '';
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.href + suffix;
+  });
+}
+
 /** Keep relative paths as written unless the URL parser found credentials in the authority. */
 export function navigationLabel(input: unknown, base?: string): string {
   if (typeof input !== 'string') return '';

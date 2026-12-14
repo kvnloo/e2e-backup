@@ -5,7 +5,7 @@
 
 **Breaking:** Open the app explicitly with `app.open()` or `screen.navigate()`: a screen read or action before it, or after `app.close()`, fails with `APP_NOT_OPEN`.
 
-The `app` fixture and `context.app` now share one `App` type. Passing a string to `app.open()` throws `INVALID_ARGUMENT`.
+The `app` fixture and `context.app` now share one `App` type. Passing a string to `app.open()` throws `INVALID_ARGUMENT`. The six-month deprecation window in `CONTRIBUTING.md` is waived for the removed `app.*` methods in this release; the released `browser` and `device` fixtures remain deprecated.
 
 #### Migration
 
