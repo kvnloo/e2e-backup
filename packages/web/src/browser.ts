@@ -1140,7 +1140,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
         return surface.guard(call, 'trackRequests', async () => {
           // Ensure the handle is still open before attaching a new tracker.
           surface.requireContext();
-          return createRequestTracker(surface.requestTrackers, step, () => latch.throwPending(), compiled, parsed);
+          return createRequestTracker(surface.requestTrackers, step, compiled, parsed);
         });
       },
     ),
