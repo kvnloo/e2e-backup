@@ -134,6 +134,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
+      published: ${{ steps.changesets.outputs.published }}
       e2e-version: ${{ steps.published.outputs.e2e-version }}
     permissions:
       contents: write
@@ -233,6 +234,30 @@ jobs:
       version: ${{ needs.release.outputs.e2e-version }}
     secrets:
       CLAWHUB_TOKEN: ${{ secrets.CLAWHUB_TOKEN }}
+
+  # Resets the `docs-live` branch to this released commit on `main`, replacing
+  # any interim cherry-picked commits that are already on `main`, so e2e.com
+  # ships docs in lockstep with every npm release.
+  sync-docs:
+    needs: release
+    if: ${{ needs.release.outputs.published == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Force-push docs-live branch to released main
+        run: git push --force origin HEAD:refs/heads/docs-live
+
+  # Redeploys e2e.com after `sync-docs` updates the `docs-live` branch (a push
+  # with GITHUB_TOKEN does not trigger site.yml's `on: push`).
+  site:
+    needs: sync-docs
+    permissions: {}
+    uses: ./.github/workflows/site.yml
+    secrets:
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
 
   # A changesets snapshot of every public package, published to the `nightly`
   # dist-tag as `<next version>-nightly-<datetime>`. Same filename as the

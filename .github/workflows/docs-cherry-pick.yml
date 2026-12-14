@@ -1,0 +1,177 @@
+name: docs cherry-pick
+
+# Evaluates new commits on `main` that touch docs/ or the examples registry and
+# cherry-picks changes unrelated to unreleased package changes onto the
+# `docs-live` branch using `anthropics/claude-code-action`, then validates and
+# redeploys e2e.com. Commits tied to unreleased package changes are left on
+# `main` and ship when `release.yml` force-pushes `docs-live` to `main` on the
+# next release.
+#
+# Triggered via `workflow_run` after `main-docs-pushed.yml` (claude-code-action
+# does not support `push` events directly), or manually via `workflow_dispatch`.
+# Needs either `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`, plus
+# `VERCEL_DEPLOY_HOOK` to redeploy the site.
+on:
+  workflow_run:
+    workflows: [main-docs-pushed]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: 'Single commit SHA on main to evaluate (leave empty to evaluate commits since the last run)'
+        required: false
+        type: string
+      dry-run:
+        description: 'Evaluate and cherry-pick locally without pushing to docs-live or redeploying'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  cherry-pick:
+    if: >-
+      ${{
+        github.event_name == 'workflow_dispatch'
+          || (
+            github.event.workflow_run.conclusion == 'success'
+              && github.event.workflow_run.head_branch == 'main'
+              && github.event.workflow_run.head_repository.full_name == github.repository
+          )
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
+
+      - uses: ./.github/actions/node
+        with:
+          node-version: 26
+          cache: pnpm
+
+      # Keep the sync helper outside the workspace so it comes from `main` even
+      # when `docs-live` predates it and never dirties `git status` during the run.
+      - name: Stage sync scripts
+        run: |
+          rm -rf "$RUNNER_TEMP/docs-sync"
+          cp -R scripts/docs-sync "$RUNNER_TEMP/docs-sync"
+          printf '{"type":"module"}\n' > "$RUNNER_TEMP/docs-sync/package.json"
+
+      - name: Check out docs-live branch
+        run: |
+          if ! git fetch origin refs/heads/docs-live:refs/remotes/origin/docs-live; then
+            echo "::error::The docs-live branch does not exist on origin. Create it from the latest release commit first."
+            exit 1
+          fi
+          git checkout -B docs-live origin/docs-live
+
+      - name: Load last evaluation checkpoint
+        if: ${{ inputs.commit == '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -rf "$RUNNER_TEMP/docs-sync-checkpoint"
+          run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow docs-cherry-pick.yml --branch main --status success \
+            --limit 50 --json databaseId,event \
+            --jq '[.[] | select(.event == "workflow_run")][0].databaseId // empty')"
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name docs-sync-checkpoint --dir "$RUNNER_TEMP/docs-sync-checkpoint" 2>/dev/null || true
+          fi
+
+      - name: Plan cherry-pick candidates
+        id: plan
+        env:
+          TARGET_SHA: ${{ github.sha }}
+          CHECKPOINT_FILE: ${{ runner.temp }}/docs-sync-checkpoint/checkpoint.json
+          COMMIT_SHA: ${{ inputs.commit }}
+        run: node "$RUNNER_TEMP/docs-sync/cli.ts" plan
+
+      - name: Require Claude credential
+        if: ${{ steps.plan.outputs.has-candidates == 'true' }}
+        env:
+          HAS_API_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+          HAS_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: |
+          if [ "$HAS_API_KEY" != true ] && [ "$HAS_OAUTH_TOKEN" != true ]; then
+            echo "::error::Set ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN to run docs cherry-pick."
+            exit 1
+          fi
+
+      - name: Install dependencies on docs-live
+        if: ${{ steps.plan.outputs.has-candidates == 'true' }}
+        run: pnpm install --frozen-lockfile
+
+      - name: Cherry-pick release-independent docs changes
+        if: ${{ steps.plan.outputs.has-candidates == 'true' }}
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          allowed_bots: 'github-merge-queue[bot]'
+          prompt: ${{ steps.plan.outputs.prompt }}
+          claude_args: >-
+            --permission-mode default
+            --max-turns 30
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git status:*),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git cherry-pick:*),Bash(git checkout:*),Bash(git restore:*),Bash(git reset:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git rev-parse:*),Bash(git rev-list:*),Bash(pnpm docs:check),Bash(pnpm run docs:check),Bash(pnpm check:examples),Bash(pnpm run check:examples)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*)"
+
+      - name: Verify cherry-picked commits
+        id: verify
+        if: ${{ steps.plan.outputs.has-candidates == 'true' }}
+        run: node "$RUNNER_TEMP/docs-sync/cli.ts" verify
+
+      - name: Check docs on docs-live branch
+        if: ${{ steps.verify.outputs.has-commits == 'true' }}
+        run: |
+          pnpm run docs:check
+          pnpm run check:examples
+
+      - name: Push docs-live branch
+        id: push
+        if: ${{ steps.verify.outputs.has-commits == 'true' && inputs.dry-run != true }}
+        run: |
+          git push origin HEAD:refs/heads/docs-live
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      # Record the docs-live baseline together with the evaluated main commit so
+      # a later run rescans from the new merge-base if a release moved docs-live.
+      - name: Write evaluation checkpoint
+        if: ${{ github.event_name == 'workflow_run' }}
+        env:
+          TARGET_SHA: ${{ github.sha }}
+          CHECKPOINT_OUT_FILE: ${{ runner.temp }}/docs-sync-checkpoint-out/checkpoint.json
+        run: node "$RUNNER_TEMP/docs-sync/cli.ts" checkpoint
+
+      - name: Upload evaluation checkpoint
+        if: ${{ github.event_name == 'workflow_run' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docs-sync-checkpoint
+          path: ${{ runner.temp }}/docs-sync-checkpoint-out/checkpoint.json
+          if-no-files-found: error
+          retention-days: 90
+
+  site:
+    needs: cherry-pick
+    if: ${{ needs.cherry-pick.outputs.pushed == 'true' }}
+    permissions: {}
+    uses: ./.github/workflows/site.yml
+    secrets:
+      VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}

@@ -1,0 +1,22 @@
+name: main-docs-pushed
+
+# Starts docs-cherry-pick.yml through workflow_run whenever a push to `main`
+# touches docs/ or the examples registry. `anthropics/claude-code-action` does
+# not accept `push` events directly, so this lightweight trigger workflow
+# bridges `push` to `workflow_run` (the same pattern pr-pushed-docs.yml uses).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'examples/examples.json'
+      - 'examples/icons/**'
+
+permissions: {}
+
+jobs:
+  pushed:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - run: 'true'
