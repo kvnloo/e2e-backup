@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AppError } from 'agent-device';
 import { EngineError, TestError } from '@e2e-dev/core/engine';
-import { isAppNotInstalled, isRunnerFailure, isSnapshotPresentationFailure, staleOr, translateError } from '../../src/errors.ts';
+import { isAppNotInstalled, isCoveredRefusal, isRunnerFailure, isSnapshotPresentationFailure, staleOr, translateError } from '../../src/errors.ts';
 import { SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { harness, operation, openHandle, IOS_TARGET, OWNER } from '../helpers/harness.ts';
 import { walk } from '../helpers/engine.ts';
@@ -94,6 +94,15 @@ describe('error translation', () => {
     expect(staleOr(new AppError('COMMAND_FAILED', text, { reason, hint, dispatched: 'unknown' }), 'perform tap')).toMatchObject({
       code: 'ENGINE_FAILURE',
     });
+  });
+
+  it('tells a cover a moving screen can clear from refusals it cannot', () => {
+    const refusal = (reason: string, dispatched: 'no' | 'unknown'): AppError => new AppError('COMMAND_FAILED', 'refused', { reason, dispatched });
+    expect(isCoveredRefusal(refusal('target_covered', 'no'))).toBe(true);
+    expect(isCoveredRefusal(refusal('tap_keyboard_occludes_target', 'no'))).toBe(true);
+    expect(isCoveredRefusal(refusal('target_covered', 'unknown'))).toBe(false);
+    expect(isCoveredRefusal(refusal('window-origin-unknown', 'no'))).toBe(false);
+    expect(isCoveredRefusal(new EngineError('NOT_ACTIONABLE', 'covered', { retryable: false }))).toBe(false);
   });
 
   it('fails an action agent-device refused as window-origin-unknown with NOT_ACTIONABLE, the offset bounds, and the tapAt move', () => {

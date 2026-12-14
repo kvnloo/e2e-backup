@@ -51,14 +51,20 @@ export const ORIGIN_WARNING =
 export const ORIGIN_UNKNOWN_BOUNDS =
   "app's window has no known position on the screen, so node bounds, boundingBox() included, may be offset from screen coordinates.";
 
+const COVER_REASONS: ReadonlySet<string> = new Set(['target_covered', 'tap_keyboard_occludes_target']);
+
 const NOT_ACTIONABLE_REASONS: ReadonlyMap<string, string | undefined> = new Map([
-  ['target_covered', undefined],
-  ['tap_keyboard_occludes_target', undefined],
+  ...[...COVER_REASONS].map((reason): [string, string | undefined] => [reason, undefined]),
   [
     'window-origin-unknown',
     `Nothing was sent. The ${ORIGIN_UNKNOWN_BOUNDS} For a tap, tap a screen point with screen.tapAt(), not one taken from those bounds.`,
   ],
 ]);
+
+export function isCoveredRefusal(cause: unknown): boolean {
+  const { reason, dispatched } = details(cause);
+  return typeof reason === 'string' && COVER_REASONS.has(reason) && dispatched === 'no';
+}
 
 const RUNNER_STATE: ReadonlyMap<string, { readonly headline: string; readonly firstMove: string }> = new Map([
   [
