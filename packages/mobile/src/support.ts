@@ -1,4 +1,4 @@
-import type { CaptureScreenshotResult, PressOptions } from 'agent-device';
+import { isAgentDeviceError, type CaptureScreenshotResult, type PressOptions } from 'agent-device';
 import { EngineError, isTimeoutReason, withTimeout, type ScrollDirection, type ViewportSize } from '@e2e-dev/core/engine';
 import type { AgentDeviceClient } from './options.ts';
 
@@ -50,10 +50,11 @@ export class InputBudget {
     return this.send(dispatch, holdMs, 'swipe');
   }
 
-  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, minimumMs = 0, kind: 'input' | 'swipe' = 'input'): Promise<T> {
+  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, minimumMs = 0, kind: 'input' | 'swipe' = 'input', tooLong?: () => Error): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
     if (minimumMs >= remaining) {
+      if (tooLong !== undefined) return Promise.reject(tooLong());
       const left = `needs more than ${minimumMs} ms, but only ${Math.floor(remaining)} ms of its timeout are left`;
       return Promise.reject(
         this.sent
@@ -67,7 +68,14 @@ export class InputBudget {
     const answerMs = Math.max(remaining, MIN_ANSWER_MS);
     const deadline = new AbortController();
     const requestSignal = AbortSignal.any([this.signal, deadline.signal]);
-    const pending = this.track(dispatch(requestSignal), kind);
+    const sentBefore = this.sent;
+    const pending = this.track(
+      dispatch(requestSignal).catch((cause: unknown) => {
+        if (isAgentDeviceError(cause) && cause.details?.dispatched === 'no') this.sent = sentBefore;
+        throw cause;
+      }),
+      kind,
+    );
     this.sent = true;
     return withTimeout(pending, answerMs, () => {
       deadline.abort();
