@@ -249,28 +249,92 @@ export function printableUrl(url: string): string {
 // Keep the URL itself unchanged so origin serialization remains WHATWG-based.
 const withoutRootDot = (hostname: string): string => hostname.endsWith('.') ? hostname.slice(0, -1) : hostname;
 
-/** Matches a URL in free-form text that carries userinfo, a query string, or a fragment. */
-const SENSITIVE_URL_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/(?:[^\s"'`<>/?#]*@|[^\s"'`<>]*[?#])[^\s"'`<>]*/gi;
+const SCHEME_CHAR = /[a-zA-Z0-9+.-]/;
+const SCHEME_START = /[a-zA-Z]/;
+
+/**
+ * Finds URL spans (`scheme://...`) in `text` in linear time (`indexOf('://')`),
+ * avoiding regex backtracking on long messages while preserving apostrophes
+ * inside URL passwords and fragments.
+ */
+function findUrlSpans(text: string): { readonly start: number; readonly end: number; readonly raw: string }[] {
+  const spans: { readonly start: number; readonly end: number; readonly raw: string }[] = [];
+  let search = 0;
+  while (search < text.length) {
+    const sep = text.indexOf('://', search);
+    if (sep === -1) break;
+    let start = sep;
+    while (start > search && SCHEME_CHAR.test(text[start - 1]!)) start -= 1;
+    if (start === sep || !SCHEME_START.test(text[start]!)) {
+      search = sep + 3;
+      continue;
+    }
+    const openQuote = start > 0 ? text[start - 1] : undefined;
+    let end = sep + 3;
+    while (end < text.length) {
+      const ch = text[end]!;
+      if (/\s/.test(ch) || ch === '"' || ch === '`' || ch === '<' || ch === '>') break;
+      if (ch === "'" && openQuote === "'" && (end + 1 === text.length || /[\s),.;:!?]/.test(text[end + 1]!))) break;
+      end += 1;
+    }
+    while (end > sep + 3 && /[),.;:!?]/.test(text[end - 1]!)) end -= 1;
+    spans.push({ start, end, raw: text.slice(start, end) });
+    search = end;
+  }
+  return spans;
+}
+
+/** True when a parsed URL carries userinfo, or (for non-file URLs) a query string or fragment. */
+function isSensitiveParsedUrl(parsed: URL): boolean {
+  if (parsed.username !== '' || parsed.password !== '') return true;
+  if (parsed.protocol === 'file:') return false;
+  return parsed.search !== '' || parsed.hash !== '';
+}
+
+/** Fallback check when a candidate URL fails `URL.parse` (e.g. malformed brackets with credentials or query). */
+function isSensitiveRawUrl(raw: string): boolean {
+  const sep = raw.indexOf('://');
+  if (sep === -1) return false;
+  const scheme = raw.slice(0, sep).toLowerCase();
+  const body = raw.slice(sep + 3);
+  const slash = body.indexOf('/');
+  const authority = slash === -1 ? body : body.slice(0, slash);
+  if (authority.includes('@')) return true;
+  if (scheme === 'file') return false;
+  return body.includes('?') || body.includes('#');
+}
 
 /** True when free-form text contains a URL carrying userinfo, a query string, or a fragment. */
 export function containsSensitiveUrl(text: string): boolean {
-  SENSITIVE_URL_IN_TEXT.lastIndex = 0;
-  return SENSITIVE_URL_IN_TEXT.test(text);
+  for (const { raw } of findUrlSpans(text)) {
+    const parsed = URL.parse(raw);
+    if (parsed !== null ? isSensitiveParsedUrl(parsed) : isSensitiveRawUrl(raw)) return true;
+  }
+  return false;
 }
 
 /** Strips userinfo, query strings, and fragments from any URL appearing inside free-form error text. */
 export function redactUrlsInText(text: string): string {
-  return text.replace(SENSITIVE_URL_IN_TEXT, (match) => {
-    const trimmed = match.replace(/[),.;:!?]+$/, '');
-    const suffix = match.slice(trimmed.length);
-    const parsed = URL.parse(trimmed);
-    if (parsed === null) return '<redacted-url>' + suffix;
-    parsed.username = '';
-    parsed.password = '';
-    parsed.search = '';
-    parsed.hash = '';
-    return parsed.href + suffix;
-  });
+  const spans = findUrlSpans(text);
+  if (spans.length === 0) return text;
+  let out = '';
+  let cursor = 0;
+  for (const { start, end, raw } of spans) {
+    const parsed = URL.parse(raw);
+    if (parsed !== null) {
+      if (!isSensitiveParsedUrl(parsed)) continue;
+      parsed.username = '';
+      parsed.password = '';
+      parsed.search = '';
+      parsed.hash = '';
+      out += text.slice(cursor, start) + parsed.href;
+    } else {
+      if (!isSensitiveRawUrl(raw)) continue;
+      out += text.slice(cursor, start) + '<redacted-url>';
+    }
+    cursor = end;
+  }
+  return cursor === 0 ? text : out + text.slice(cursor);
 }
 
 /** Keep relative paths as written unless the URL parser found credentials in the authority. */

@@ -102,6 +102,16 @@ describe('redactUrlsInText', () => {
     expect(containsSensitiveUrl('navigating to https://user:secret@app.test/cb?token=xyz#frag failed.')).toBe(true);
     expect(redactUrlsInText('navigating to https://user:secret@app.test/cb?token=xyz#frag failed.')).toBe('navigating to https://app.test/cb failed.');
     expect(redactUrlsInText('failed (myapp://callback?code=123), retry')).toBe('failed (myapp://callback), retry');
+    // Apostrophes inside passwords and fragments must stay part of the sensitive component.
+    expect(containsSensitiveUrl("navigating to https://user:p'ass@app.test/ failed")).toBe(true);
+    expect(redactUrlsInText("navigating to https://user:p'ass@app.test/ failed")).toBe('navigating to https://app.test/ failed');
+    expect(redactUrlsInText("failed at https://app.test/cb#alpha'SECRET")).toBe('failed at https://app.test/cb');
+    expect(redactUrlsInText("failed at 'https://user:p'ass@app.test/x?t=1' now")).toBe("failed at 'https://app.test/x' now");
+    // Linear scan on very long non-matching URL paths.
+    const longClean = `navigation failed at https://app.test/${'a'.repeat(64_000)}`;
+    const started = performance.now();
+    expect(containsSensitiveUrl(longClean)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(200);
   });
 
   it('leaves clean URLs and @-prefixed path segments untouched', () => {
