@@ -6,8 +6,9 @@
  * read when a step fails because the app broke rather than the test.
  */
 
-import type { BrowserContext, ConsoleMessage, Frame, Page, Response } from 'playwright-core';
+import type { BrowserContext, ConsoleMessage, Frame, Page } from 'playwright-core';
 import type { EngineEvent } from '@e2e-dev/core/engine';
+import { installNetworkTrace, type NetworkTraceHandle } from './network.ts';
 
 /** Console message types worth a line; `debug` and the rest are the app talking to itself. */
 const CONSOLE_LEVELS: Readonly<Record<string, 'error' | 'warning' | 'info'>> = {
@@ -32,17 +33,13 @@ export interface NavigationLog {
 /** Chrome's console echo of a failed load, which the network lines already tell. */
 const LOAD_ECHO = 'Failed to load resource:';
 
-/**
- * Whether a failed request is one the browser cancelled because the page
- * moved on, not the app failing: Chromium's and Firefox's abort codes, and
- * WebKit's text, read the way Playwright reads each browser's cancellation.
- */
-function isCancelled(errorText: string): boolean {
-  return errorText === 'net::ERR_ABORTED' || errorText === 'NS_BINDING_ABORTED' || errorText.includes('cancelled');
-}
-
-/** Reports the context's console output, uncaught exceptions, failed requests, and navigations to `emit`, from now on. */
-export function installAppLog(context: BrowserContext, emit: (event: EngineEvent) => void, navigation: NavigationLog): void {
+/** Reports the context's console output, uncaught exceptions, network requests, and navigations to `emit`, from now on. */
+export function installAppLog(
+  context: BrowserContext,
+  emit: (event: EngineEvent) => void,
+  navigation: NavigationLog,
+  options: { readonly traced?: boolean } = {},
+): NetworkTraceHandle {
   const report = (event: EngineEvent): void => {
     try {
       emit(event);
@@ -60,17 +57,7 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
     const top = error.stack?.split('\n').find((line) => line.trim().startsWith('at '))?.trim();
     report({ type: 'pageError', text: `${error.name}: ${error.message}${top === undefined ? '' : ` ${top}`}` });
   });
-  context.on('requestfailed', (request) => {
-    const failure = request.failure()?.errorText ?? 'failed';
-    if (isCancelled(failure)) return;
-    report({ type: 'network', method: request.method(), url: request.url(), error: failure });
-  });
-  context.on('response', (response) => {
-    const status = response.status();
-    if (status < 400 || isMissingFavicon(response)) return;
-    const statusText = response.statusText();
-    report({ type: 'network', method: response.request().method(), url: response.url(), status, ...(statusText === '' ? {} : { statusText }) });
-  });
+  const network = installNetworkTrace(context, report, { traced: options.traced === true });
   /** The URL each tab the app opened was told at, which its first navigation commits and need not tell again. */
   const announced = new WeakMap<Page, string>();
   /** Tabs the app opened with no document yet, told once one commits; a download leaves its tab so for good. */
@@ -108,6 +95,7 @@ export function installAppLog(context: BrowserContext, emit: (event: EngineEvent
   };
   for (const page of context.pages()) watch(page);
   context.on('page', watch);
+  return network;
 }
 
 /**
@@ -130,9 +118,4 @@ function navigationLine(page: Page, frame: Frame, background: boolean, navigatio
 function consoleText(message: ConsoleMessage): string {
   const { url, lineNumber } = message.location();
   return url === '' ? message.text() : `${message.text()} (at ${url}:${lineNumber + 1})`;
-}
-
-/** A browser's own request for a site icon the app never served: noise on every page of most apps. */
-function isMissingFavicon(response: Response): boolean {
-  return response.status() === 404 && new URL(response.url()).pathname === '/favicon.ico';
 }

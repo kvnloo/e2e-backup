@@ -44,7 +44,7 @@ import type {
 import { FIRST_SCREEN, type EngineCall, type LocatorAction } from './contract.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreen } from './results.ts';
-import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell } from './session-routes.ts';
+import { appLogEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, normalizeNetworkEvent, redactHeardEvent, tell } from './session-routes.ts';
 import { engineCall, raceAbort } from './timing.ts';
 import {
   EngineError,
@@ -620,10 +620,20 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         return;
       case 'console':
       case 'pageError':
-      case 'network':
       case 'system': {
         const entry = appLogEntry(event);
         if (entry !== undefined) appLog.push(entry);
+        hear(event);
+        return;
+      }
+      case 'network': {
+        if (traced) {
+          const normalized = normalizeNetworkEvent(event);
+          if (normalized !== undefined) appLog.network(normalized);
+        } else {
+          const entry = appLogEntry(event);
+          if (entry !== undefined) appLog.push(entry);
+        }
         hear(event);
         return;
       }

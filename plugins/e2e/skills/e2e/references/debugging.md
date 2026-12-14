@@ -27,7 +27,8 @@ default.
    not a flake), then every step: the node an action landed on, what an
    assertion read while it waited (one value throughout means a wrong
    expectation or a broken app; changing values mean a race), what the app
-   logged (`✗ network error: POST /api/save 500`), where the page went, how
+   logged, the network requests a step triggered (`✗ POST /api/save 500 (48ms)`
+   with timing and redacted response bodies on traced runs), where the page went, how
    the screen changed (`unchanged` after an action means it had no visible
    effect), the cache's decision for an agent step, the agent's last turns,
    and `## Screen at failure`.
