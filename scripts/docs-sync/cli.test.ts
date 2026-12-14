@@ -54,6 +54,7 @@ function makeRepo(): FixtureRepo {
   };
 
   runGit('remote', 'add', 'origin', remote);
+  runGit('config', 'core.quotePath', 'true');
   mkdirSync(join(work, '.changeset'), { recursive: true });
   writeFileSync(join(work, '.changeset/README.md'), '# Changesets\n');
   mkdirSync(join(work, 'docs'), { recursive: true });
@@ -171,6 +172,7 @@ describe('docs-sync cli', () => {
   it('verifies clean fast-forward docs commits and rejects disallowed paths per commit or dirty trees', () => {
     const repo = makeRepo();
     const goodSha = repo.commitFile('docs/typo.mdx', 'fixed\n', 'docs: fix typo');
+    const unicodeSha = repo.commitFile('docs/日本語.mdx', '# 日本語\n', 'docs: add non-ascii page');
     const badSha = repo.commitFile('packages/core/index.ts', 'export const v = 99;\n', 'feat: bad');
     repo.runGit('push', 'origin', 'main');
     repo.runGit('fetch', 'origin');
@@ -181,12 +183,13 @@ describe('docs-sync cli', () => {
     assert.equal(empty.status, 0, empty.stderr);
     assert.match(empty.output, /^has-commits=false$/m);
 
-    // Allowed docs commit -> passes.
+    // Allowed docs commits (including non-ASCII paths with default core.quotePath=true) -> pass.
     repo.runGit('cherry-pick', '-x', goodSha);
+    repo.runGit('cherry-pick', '-x', unicodeSha);
     const ok = runCli(repo.work, 'verify');
     assert.equal(ok.status, 0, ok.stderr);
     assert.match(ok.output, /^has-commits=true$/m);
-    assert.match(ok.output, /^commit-count=1$/m);
+    assert.match(ok.output, /^commit-count=2$/m);
 
     // Dirty working tree -> fails.
     writeFileSync(join(repo.work, 'docs/untracked.mdx'), 'dirty\n');

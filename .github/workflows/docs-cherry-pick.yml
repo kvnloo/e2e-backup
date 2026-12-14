@@ -146,6 +146,9 @@ jobs:
       - name: Push docs-live branch
         id: push
         if: ${{ steps.verify.outputs.has-commits == 'true' && inputs.dry-run != true }}
+        env:
+          # claude-code-action clears checkout auth and installs a GH_TOKEN helper when allowed_bots is set.
+          GH_TOKEN: ${{ github.token }}
         run: |
           git push origin HEAD:refs/heads/docs-live
           echo "pushed=true" >> "$GITHUB_OUTPUT"

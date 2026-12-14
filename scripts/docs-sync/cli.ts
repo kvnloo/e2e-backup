@@ -82,10 +82,16 @@ function lines(output: string): string[] {
   return output ? output.split('\n').filter((line) => line.length > 0) : [];
 }
 
+/** Runs a git command producing `-z` NUL-delimited records and returns raw unquoted paths. */
+function gitNullRecords(...args: string[]): string[] {
+  const raw = execFileSync('git', args, { encoding: 'utf8' });
+  return raw ? raw.split('\0').filter((entry) => entry.length > 0) : [];
+}
+
 /** Collects file metadata for each candidate commit SHA. */
 function describeCommit(sha: string): CandidateCommit {
   const subject = git('show', '-s', '--format=%s', sha);
-  const files = lines(git('diff-tree', '--no-commit-id', '--name-only', '-r', '--root', sha));
+  const files = gitNullRecords('diff-tree', '--no-commit-id', '--name-only', '-z', '-r', '--root', sha);
   const docFiles = files.filter((file) => isAllowedDocsPath(file));
   const otherFiles = files.filter((file) => !isAllowedDocsPath(file));
   return { sha, subject, docFiles, otherFiles };
@@ -118,7 +124,17 @@ function runPlan(): void {
       writeOutput('candidate-count', '0');
       return;
     }
-    const touched = lines(git('diff-tree', '--no-commit-id', '--name-only', '-r', '--root', resolved, '--', ...DOCS_PATHSPECS));
+    const touched = gitNullRecords(
+      'diff-tree',
+      '--no-commit-id',
+      '--name-only',
+      '-z',
+      '-r',
+      '--root',
+      resolved,
+      '--',
+      ...DOCS_PATHSPECS,
+    );
     candidateShas = touched.length > 0 ? [resolved] : [];
   } else {
     const checkpoint = loadCheckpoint();
@@ -145,7 +161,7 @@ function runPlan(): void {
     return;
   }
 
-  const pendingChangesets = lines(git('ls-tree', '--name-only', `${targetSha}:.changeset`))
+  const pendingChangesets = gitNullRecords('ls-tree', '--name-only', '-z', `${targetSha}:.changeset`)
     .filter((name) => name.endsWith('.md') && name !== 'README.md')
     .map((name) => `.changeset/${name}`);
 
@@ -197,7 +213,7 @@ function runVerify(): void {
 
   const allTouched = new Set<string>();
   for (const sha of outgoing) {
-    const commitFiles = lines(git('diff-tree', '--no-commit-id', '--name-only', '-r', '--root', sha));
+    const commitFiles = gitNullRecords('diff-tree', '--no-commit-id', '--name-only', '-z', '-r', '--root', sha);
     const bad = disallowedPaths(commitFiles);
     if (bad.length > 0) {
       throw new Error(
