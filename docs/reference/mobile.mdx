@@ -485,6 +485,7 @@ test('offline banner', { platforms: ['android'] }, async ({ app, screen, context
 | [`shake`](#shake) | `Promise<void>` |
 | [`lock`](#lock) | `Promise<void>` |
 | [`unlock`](#unlock) | `Promise<void>` |
+| [`isLocked`](#islocked) | `Promise<boolean>` |
 | [`alert`](#alert) | `Promise<void>` |
 | [`dismissKeyboard`](#dismisskeyboard) | `Promise<void>` |
 | [`isKeyboardShown`](#iskeyboardshown) | `Promise<boolean>` |
@@ -1120,6 +1121,41 @@ await context.unlock();
 | `UNSUPPORTED_CAPABILITY` | The device is not one agent-device can lock: a physical iPhone or iPad, an Android TV or Apple TV, or a device a provider drives through its own backend with no lock command. An Android device whose screen lock is set to None is not refused: `unlock()` wakes it. |
 | `ENGINE_FAILURE` | The device still reported the screen locked after the unlock. |
 | `ENGINE_FAILURE` | Android 10 or older, on a locked screen: agent-device cannot read the lock type (`Unable to read the screen lock type`), and no key is sent. |
+
+#### `isLocked`
+
+Available from `@e2e-dev/mobile` 0.14.0.
+
+```ts
+isLocked(): Promise<boolean>;
+```
+
+```ts
+try {
+  await context.lock();
+  expect(await context.isLocked()).toBe(true);
+} finally {
+  await context.unlock();
+}
+expect(await context.isLocked()).toBe(false);
+```
+
+- Returns `true` when the screen is locked and `false` when it is unlocked,
+  reading Android's keyguard state on a phone or tablet and SpringBoard's
+  lock state on an iOS simulator.
+- Changes nothing on the device and does not count as an action for the
+  [`transition`](#transition) budget.
+- Returns `false` when no lock screen is up, including an Android device
+  whose screen lock is set to None or an iOS simulator whose display turned
+  off without locking.
+- Runs on the app session, like `lock` and `unlock`: after
+  [`closeApp`](#closeapp) it fails with `APP_NOT_OPEN` until `openApp` opens
+  an app.
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The device is not one agent-device can lock (a physical iPhone or iPad, an Android TV or Apple TV, or a device a provider drives through its own backend without lock-screen status support), or the provider runs an agent-device daemon older than 0.21.47. |
+| `ENGINE_FAILURE` | The device could not report its lock state, or reported a state other than locked or unlocked. |
 
 #### `alert`
 

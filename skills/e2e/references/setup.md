@@ -291,7 +291,8 @@ Run `npx e2e doctor` to check. Name a phone in `device` by the name or the id
 `npx agent-device devices` lists: its UDID on iOS, its adb serial on Android.
 Use the id to tell two phones of the same model apart. On an iPhone,
 device settings (permissions, `clearState`, network, location, appearance,
-biometrics, keychain) and the clipboard are simulator-only.
+biometrics, keychain), the clipboard, and screen lock controls (`lock`,
+`unlock`, `isLocked`) are simulator-only.
 
 ```ts
 import type { E2EConfig } from 'e2e';
@@ -331,7 +332,7 @@ export default {
   "Sign-in sessions").
 - `test` from `@e2e-dev/mobile` types the device methods on `context`
   (`installApp`, `openLink`, `setPermission`, `setNetwork`, `clearKeychain`,
-  and more).
+  `lock`, `unlock`, `isLocked`, and more).
   Portable suites declare `platforms: ['ios', 'android']`; a check for one
   platform takes `{ platforms: ['ios'] }`.
 - Raising `mobile()`'s `transition` gives moving controls longer to settle.
