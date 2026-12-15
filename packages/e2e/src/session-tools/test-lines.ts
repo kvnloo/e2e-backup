@@ -13,7 +13,7 @@
  * point tools print the line of the listed control they act on by id, or
  * `screen.tapAt` for a bare tap, and say why there is none otherwise. An id
  * an earlier screen listed is found on the newest one as the step finds it
- * for the action: by what it read as, when exactly one node there reads so. The
+ * for the action (`refind`): by what told it apart on that screen. The
  * session keeps the lines in order, with the lines `run_code` passed
  * among them, and `test_lines` returns them as a draft test body, lines that
  * continue a resumed test, or lines for a held test's pause point. Only the session
@@ -24,7 +24,6 @@
 import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
-import { describeTarget } from '@e2e-dev/core/lib/agent/actions';
 import type { ExecutorNode, ExecutorObservation, ExecutorObserveOptions, PointHit, ActionContext } from '@e2e-dev/core/lib/agent/executor';
 import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
 import { typedThroughKeyboard } from '@e2e-dev/core/lib/agent/primitives';
@@ -36,7 +35,7 @@ import { codedMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/er
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
 import { filterExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
-import { relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
+import { refind } from '@e2e-dev/core/lib/agent/observation-feed';
 import { BUILT_IN_NAMES } from '../collect/built-ins.ts';
 import type { Role } from '@e2e-dev/core/lib/types';
 import { oxcParser, oxcTransform } from '../config/typescript.ts';
@@ -334,9 +333,7 @@ export class SessionTestLines {
   /**
    * The node an id names on the newest screen, with its ancestors. An id only
    * an earlier screen listed (an engine that numbers every screen afresh) is
-   * found as the step finds it for the action: the node it named on the
-   * newest screen that listed it, if exactly one node on the newest screen
-   * reads like it.
+   * found as the step finds it for the action (`refound`).
    */
   private listed(id: string): Listed | undefined {
     const screen = this.screen;
@@ -356,18 +353,15 @@ export class SessionTestLines {
   /**
    * The newest screen's entry for what `id` named on the latest earlier
    * screen that listed it, re-found by the rule the step's action uses
-   * (`describeTarget` and `relocateDescriptor`, as `refound` in the
-   * observation feed): role, name, test id, placeholder, and input purpose,
-   * the text only for a node with neither a name nor a test id.
+   * (`refind`, as `refound` in the observation feed).
    */
   private refound(id: string, screen: Screen): ScreenEntry | undefined {
     for (let index = this.earlier.length - 1; index >= 0; index -= 1) {
-      const was = this.earlier[index]!.nodes.get(id)?.node;
+      const seenOn = this.earlier[index]!.redacted;
+      const was = seenOn.get(id);
       if (was === undefined) continue;
-      const descriptor = describeTarget(asRedacted(was));
-      if (descriptor === undefined) return undefined;
-      const relocated = relocateDescriptor(descriptor, screen.redacted);
-      return relocated.kind === 'found' ? screen.nodes.get(relocated.id) : undefined;
+      const found = refind(was, seenOn, screen.redacted);
+      return found === undefined ? undefined : screen.nodes.get(found.ref.id);
     }
     return undefined;
   }
@@ -928,12 +922,13 @@ function indexScreen(root: ExecutorNode): Screen {
 
 /**
  * A listed node in the shape the relocation rule reads. The listing is
- * already redacted, and the rule reads the fields both shapes share; a
- * node's children are not read, since a re-found target names no container.
+ * already redacted, and the rule reads the fields both shapes share; each
+ * child carries its id too, so the rule finds the row a node sits in.
  */
 function asRedacted(node: ExecutorNode): RedactedNode {
+  const children = node.children?.map((child) => ({ ...child, ref: { id: child.id, revision: '' } }));
   // oxlint-disable-next-line e2e/no-chained-type-assertions -- mints the phantom REDACTED brand for a node the listing already redacted, as `redactNode` does
-  return { ...node, ref: { id: node.id, revision: '' } } as unknown as RedactedNode;
+  return { ...node, ref: { id: node.id, revision: '' }, ...(children === undefined ? {} : { children }) } as unknown as RedactedNode;
 }
 
 /** Text in the one-line form a locator matches against, or undefined for none. */

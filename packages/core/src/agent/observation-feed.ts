@@ -15,7 +15,7 @@ import { checkObservedLocation } from '../internal/urls.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import type { TraceTargetDescriptor } from '../cache/trace.ts';
-import { describeTarget, withinKey, type Placement } from './actions.ts';
+import { containerText, describeTarget, parentsOf, withinKey, type Placement } from './actions.ts';
 import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
 import type { ExecutorObservation, ExecutorObserveOptions, ExecutorTarget } from './executor.ts';
@@ -252,10 +252,11 @@ export class ObservationFeed {
   /**
    * Resolves an executor target against the newest observation. An id the
    * newest observation no longer carries, but a recent one did, is re-found
-   * in the newest one by its descriptor: a turn that batches actions keeps
-   * addressing the screen it saw while each action's own look re-observes,
-   * and an engine that mints ids per observation renumbers the tree between
-   * them. Exactly one match, or the id counts as gone.
+   * in the newest one by the rule a stale node is relocated by (`refind`):
+   * a turn that batches actions keeps addressing the screen it saw while
+   * each action's own look re-observes, and an engine that mints ids per
+   * observation renumbers the tree between them. The id counts as gone when
+   * the rule finds nothing.
    */
   resolve(target: ExecutorTarget): Resolved {
     const { id, node, observation } = this.lookup(target);
@@ -305,21 +306,8 @@ export class ObservationFeed {
     placement?: Placement,
     allowGlobalStrict = true,
   ): Promise<{ node: RedactedNode; observation: SemanticAgentObservation } | undefined> {
-    const base = describeTarget(stale);
-    if (base === undefined) return undefined;
-    const wasUniqueGlobal =
-      relocateDescriptor(base, previous.nodes).kind === 'found' && matchedTierRank(base, previous.nodes) === 0;
-    const rawWithin = placement?.within === undefined ? undefined : withinKey(placement.within);
-    // Reject bare positional row labels ("1", "2") as a container discriminator: they stay put when rows reorder.
-    const within = rawWithin !== undefined && !POSITIONAL_CONTAINER_KEY.test(rawWithin) ? rawWithin : undefined;
-    const scopedBase: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
-    // Check scoped uniqueness directly on the previous observation rather than via describePosition (which caps at 1,000
-    // twins and counts shape-tier twins even when an exact testId is unique).
-    const wasUniqueScoped =
-      within !== undefined &&
-      relocateDescriptor(scopedBase, previous.nodes).kind === 'found' &&
-      matchedTierRank(scopedBase, previous.nodes) === 0;
-    if (!wasUniqueGlobal && !wasUniqueScoped) return undefined;
+    const plan = relocationPlan(stale, previous.nodes, placement);
+    if (plan === undefined) return undefined;
     this.accounting.checkpoint();
     const observation = await instrumentPhase(
       this.runtime,
@@ -329,39 +317,7 @@ export class ObservationFeed {
     );
     this.publish(observation);
     if (observation.kind === 'pixels') return undefined;
-    // A globally unique testId checks strict matches across the screen first: a unique match follows the control across
-    // container labels, and an ambiguous strict match stops instead of falling back to a semantic neighbor in the old container.
-    if (base.testId !== undefined && wasUniqueGlobal) {
-      const globalRank = matchedTierRank(base, observation.nodes);
-      if (globalRank === 0) {
-        const strictGlobal = relocateDescriptor(base, observation.nodes);
-        if (strictGlobal.kind !== 'found') return undefined;
-        if (allowGlobalStrict) {
-          const node = observation.nodes.get(strictGlobal.id);
-          return node === undefined ? undefined : { node, observation };
-        }
-      }
-    }
-    const twinsWithoutTestId =
-      placement?.twinsWithoutTestId === true ||
-      hasTwinsWithoutTestId(stale, undefined, previous.nodes) ||
-      hasTwinsWithoutTestId(stale, undefined, observation.nodes);
-    const descriptor: TraceTargetDescriptor = {
-      ...scopedBase,
-      ...(twinsWithoutTestId ? { twinsWithoutTestId: true } : {}),
-    };
-    const relocated = relocateDescriptor(descriptor, observation.nodes);
-    if (relocated.kind === 'found') {
-      const node = observation.nodes.get(relocated.id);
-      return node === undefined ? undefined : { node, observation };
-    }
-    // A control without a testId that has been globally unique on every look so far keeps relocating
-    // if its container label changes during the same re-render (e.g. "Loading..." -> "Results").
-    if (relocated.failure !== 'target-not-found' || base.testId !== undefined || within === undefined) return undefined;
-    if (!wasUniqueGlobal || !allowGlobalStrict) return undefined;
-    const globalStrict = relocateDescriptor(base, observation.nodes);
-    if (globalStrict.kind !== 'found' || matchedTierRank(base, observation.nodes) !== 0) return undefined;
-    const node = observation.nodes.get(globalStrict.id);
+    const node = relocatedNode(plan, stale, previous.nodes, observation.nodes, placement, allowGlobalStrict);
     return node === undefined ? undefined : { node, observation };
   }
 
@@ -565,16 +521,101 @@ export class ObservationFeed {
     recordPolicyEvent(this.runtime.steps, 'vision.pixels', decision, code);
   }
 
-  /** The newest node matching the descriptor of what `id` named in a recent observation, if exactly one. */
+  /** The newest node `refind` finds for what `id` named in the most recent observation that carried it. */
   private refound(id: string, latest: SemanticAgentObservation): RedactedNode | undefined {
-    const earlier = this.lastSeen(id)?.node;
-    if (earlier === undefined) return undefined;
-    const descriptor = describeTarget(earlier);
-    if (descriptor === undefined) return undefined;
-    const relocated = relocateDescriptor(descriptor, latest.nodes);
-    return relocated.kind === 'found' ? latest.nodes.get(relocated.id) : undefined;
+    const seen = this.lastSeen(id);
+    return seen === undefined ? undefined : refind(seen.node, seen.observation.nodes, latest.nodes);
   }
 
+}
+
+/** What `relocate` settles from the screen a stale node was listed on, before it looks again. */
+interface RelocationPlan {
+  readonly base: TraceTargetDescriptor;
+  readonly within: string | undefined;
+  readonly scopedBase: TraceTargetDescriptor;
+  readonly wasUniqueGlobal: boolean;
+}
+
+/** The descriptors `stale` is relocated by, or nothing when neither told it apart on `previous`. */
+function relocationPlan(
+  stale: RedactedNode,
+  previous: ReadonlyMap<string, RedactedNode>,
+  placement: Placement | undefined,
+): RelocationPlan | undefined {
+  const base = describeTarget(stale);
+  if (base === undefined) return undefined;
+  const wasUniqueGlobal = relocateDescriptor(base, previous).kind === 'found' && matchedTierRank(base, previous) === 0;
+  const rawWithin = placement?.within === undefined ? undefined : withinKey(placement.within);
+  // Reject bare positional row labels ("1", "2") as a container discriminator: they stay put when rows reorder.
+  const within = rawWithin !== undefined && !POSITIONAL_CONTAINER_KEY.test(rawWithin) ? rawWithin : undefined;
+  const scopedBase: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
+  // Check scoped uniqueness directly on the previous observation rather than via describePosition (which caps at 1,000
+  // twins and counts shape-tier twins even when an exact testId is unique).
+  const wasUniqueScoped =
+    within !== undefined && relocateDescriptor(scopedBase, previous).kind === 'found' && matchedTierRank(scopedBase, previous) === 0;
+  if (!wasUniqueGlobal && !wasUniqueScoped) return undefined;
+  return { base, within, scopedBase, wasUniqueGlobal };
+}
+
+/** The node of `nodes`, a later look, that `plan` relocates `stale` to, if any. */
+function relocatedNode(
+  plan: RelocationPlan,
+  stale: RedactedNode,
+  previous: ReadonlyMap<string, RedactedNode>,
+  nodes: ReadonlyMap<string, RedactedNode>,
+  placement: Placement | undefined,
+  allowGlobalStrict: boolean,
+): RedactedNode | undefined {
+  const { base, within, scopedBase, wasUniqueGlobal } = plan;
+  // A globally unique testId checks strict matches across the screen first: a unique match follows the control across
+  // container labels, and an ambiguous strict match stops instead of falling back to a semantic neighbor in the old container.
+  if (base.testId !== undefined && wasUniqueGlobal) {
+    const globalRank = matchedTierRank(base, nodes);
+    if (globalRank === 0) {
+      const strictGlobal = relocateDescriptor(base, nodes);
+      if (strictGlobal.kind !== 'found') return undefined;
+      if (allowGlobalStrict) return nodes.get(strictGlobal.id);
+    }
+  }
+  const twinsWithoutTestId =
+    placement?.twinsWithoutTestId === true ||
+    hasTwinsWithoutTestId(stale, undefined, previous) ||
+    hasTwinsWithoutTestId(stale, undefined, nodes);
+  const descriptor: TraceTargetDescriptor = {
+    ...scopedBase,
+    ...(twinsWithoutTestId ? { twinsWithoutTestId: true } : {}),
+  };
+  const relocated = relocateDescriptor(descriptor, nodes);
+  if (relocated.kind === 'found') return nodes.get(relocated.id);
+  // A control without a testId that has been globally unique on every look so far keeps relocating
+  // if its container label changes during the same re-render (e.g. "Loading..." -> "Results").
+  if (relocated.failure !== 'target-not-found' || base.testId !== undefined || within === undefined) return undefined;
+  if (!wasUniqueGlobal || !allowGlobalStrict) return undefined;
+  const globalStrict = relocateDescriptor(base, nodes);
+  if (globalStrict.kind !== 'found' || matchedTierRank(base, nodes) !== 0) return undefined;
+  return nodes.get(globalStrict.id);
+}
+
+/**
+ * The node of `nodes` that `seen`, as `seenOn` listed it, is re-found as
+ * when a turn that batches actions addresses an id an earlier action's look
+ * dropped: the node `relocate`'s rule finds, with the row taken from
+ * `seenOn`, when it is also the only node of `nodes` that reads like `seen`.
+ * The earlier action may have moved the text that keys a row onto another.
+ */
+export function refind(
+  seen: RedactedNode,
+  seenOn: ReadonlyMap<string, RedactedNode>,
+  nodes: ReadonlyMap<string, RedactedNode>,
+): RedactedNode | undefined {
+  const whole = containerText(seen.ref.id, seenOn, parentsOf(seenOn));
+  const placement: Placement = whole === undefined ? {} : { within: whole };
+  const plan = relocationPlan(seen, seenOn, placement);
+  if (plan === undefined) return undefined;
+  const node = relocatedNode(plan, seen, seenOn, nodes, placement, true);
+  const alone = relocateDescriptor(plan.base, nodes);
+  return node !== undefined && alone.kind === 'found' && alone.id === node.ref.id ? node : undefined;
 }
 
 /** A node whose name or text is what was put into it, not what the screen says. */
