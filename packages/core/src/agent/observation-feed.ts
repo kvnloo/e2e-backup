@@ -5,7 +5,7 @@ import { checkObservedLocation } from '../internal/urls.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import type { TraceTargetDescriptor } from '../cache/trace.ts';
-import { describeTarget, withinKey, type Placement } from './actions.ts';
+import { containerText, describeTarget, parentsOf, withinKey, type Placement } from './actions.ts';
 import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
 import type { ExecutorObservation, ExecutorObserveOptions, ExecutorTarget } from './executor.ts';
@@ -201,18 +201,8 @@ export class ObservationFeed {
     placement?: Placement,
     allowGlobalStrict = true,
   ): Promise<{ node: RedactedNode; observation: SemanticAgentObservation } | undefined> {
-    const base = describeTarget(stale);
-    if (base === undefined) return undefined;
-    const wasUniqueGlobal =
-      relocateDescriptor(base, previous.nodes).kind === 'found' && matchedTierRank(base, previous.nodes) === 0;
-    const rawWithin = placement?.within === undefined ? undefined : withinKey(placement.within);
-    const within = rawWithin !== undefined && !POSITIONAL_CONTAINER_KEY.test(rawWithin) ? rawWithin : undefined;
-    const scopedBase: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
-    const wasUniqueScoped =
-      within !== undefined &&
-      relocateDescriptor(scopedBase, previous.nodes).kind === 'found' &&
-      matchedTierRank(scopedBase, previous.nodes) === 0;
-    if (!wasUniqueGlobal && !wasUniqueScoped) return undefined;
+    const plan = relocationPlan(stale, previous.nodes, placement);
+    if (plan === undefined) return undefined;
     this.accounting.checkpoint();
     const observation = await instrumentPhase(
       this.runtime,
@@ -222,35 +212,7 @@ export class ObservationFeed {
     );
     this.publish(observation);
     if (observation.kind === 'pixels') return undefined;
-    if (base.testId !== undefined && wasUniqueGlobal) {
-      const globalRank = matchedTierRank(base, observation.nodes);
-      if (globalRank === 0) {
-        const strictGlobal = relocateDescriptor(base, observation.nodes);
-        if (strictGlobal.kind !== 'found') return undefined;
-        if (allowGlobalStrict) {
-          const node = observation.nodes.get(strictGlobal.id);
-          return node === undefined ? undefined : { node, observation };
-        }
-      }
-    }
-    const twinsWithoutTestId =
-      placement?.twinsWithoutTestId === true ||
-      hasTwinsWithoutTestId(stale, undefined, previous.nodes) ||
-      hasTwinsWithoutTestId(stale, undefined, observation.nodes);
-    const descriptor: TraceTargetDescriptor = {
-      ...scopedBase,
-      ...(twinsWithoutTestId ? { twinsWithoutTestId: true } : {}),
-    };
-    const relocated = relocateDescriptor(descriptor, observation.nodes);
-    if (relocated.kind === 'found') {
-      const node = observation.nodes.get(relocated.id);
-      return node === undefined ? undefined : { node, observation };
-    }
-    if (relocated.failure !== 'target-not-found' || base.testId !== undefined || within === undefined) return undefined;
-    if (!wasUniqueGlobal || !allowGlobalStrict) return undefined;
-    const globalStrict = relocateDescriptor(base, observation.nodes);
-    if (globalStrict.kind !== 'found' || matchedTierRank(base, observation.nodes) !== 0) return undefined;
-    const node = observation.nodes.get(globalStrict.id);
+    const node = relocatedNode(plan, stale, previous.nodes, observation.nodes, placement, allowGlobalStrict);
     return node === undefined ? undefined : { node, observation };
   }
 
@@ -413,14 +375,82 @@ export class ObservationFeed {
   }
 
   private refound(id: string, latest: SemanticAgentObservation): RedactedNode | undefined {
-    const earlier = this.lastSeen(id)?.node;
-    if (earlier === undefined) return undefined;
-    const descriptor = describeTarget(earlier);
-    if (descriptor === undefined) return undefined;
-    const relocated = relocateDescriptor(descriptor, latest.nodes);
-    return relocated.kind === 'found' ? latest.nodes.get(relocated.id) : undefined;
+    const seen = this.lastSeen(id);
+    return seen === undefined ? undefined : refind(seen.node, seen.observation.nodes, latest.nodes);
   }
 
+}
+
+interface RelocationPlan {
+  readonly base: TraceTargetDescriptor;
+  readonly within: string | undefined;
+  readonly scopedBase: TraceTargetDescriptor;
+  readonly wasUniqueGlobal: boolean;
+}
+
+function relocationPlan(
+  stale: RedactedNode,
+  previous: ReadonlyMap<string, RedactedNode>,
+  placement: Placement | undefined,
+): RelocationPlan | undefined {
+  const base = describeTarget(stale);
+  if (base === undefined) return undefined;
+  const wasUniqueGlobal = relocateDescriptor(base, previous).kind === 'found' && matchedTierRank(base, previous) === 0;
+  const rawWithin = placement?.within === undefined ? undefined : withinKey(placement.within);
+  const within = rawWithin !== undefined && !POSITIONAL_CONTAINER_KEY.test(rawWithin) ? rawWithin : undefined;
+  const scopedBase: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
+  const wasUniqueScoped =
+    within !== undefined && relocateDescriptor(scopedBase, previous).kind === 'found' && matchedTierRank(scopedBase, previous) === 0;
+  if (!wasUniqueGlobal && !wasUniqueScoped) return undefined;
+  return { base, within, scopedBase, wasUniqueGlobal };
+}
+
+function relocatedNode(
+  plan: RelocationPlan,
+  stale: RedactedNode,
+  previous: ReadonlyMap<string, RedactedNode>,
+  nodes: ReadonlyMap<string, RedactedNode>,
+  placement: Placement | undefined,
+  allowGlobalStrict: boolean,
+): RedactedNode | undefined {
+  const { base, within, scopedBase, wasUniqueGlobal } = plan;
+  if (base.testId !== undefined && wasUniqueGlobal) {
+    const globalRank = matchedTierRank(base, nodes);
+    if (globalRank === 0) {
+      const strictGlobal = relocateDescriptor(base, nodes);
+      if (strictGlobal.kind !== 'found') return undefined;
+      if (allowGlobalStrict) return nodes.get(strictGlobal.id);
+    }
+  }
+  const twinsWithoutTestId =
+    placement?.twinsWithoutTestId === true ||
+    hasTwinsWithoutTestId(stale, undefined, previous) ||
+    hasTwinsWithoutTestId(stale, undefined, nodes);
+  const descriptor: TraceTargetDescriptor = {
+    ...scopedBase,
+    ...(twinsWithoutTestId ? { twinsWithoutTestId: true } : {}),
+  };
+  const relocated = relocateDescriptor(descriptor, nodes);
+  if (relocated.kind === 'found') return nodes.get(relocated.id);
+  if (relocated.failure !== 'target-not-found' || base.testId !== undefined || within === undefined) return undefined;
+  if (!wasUniqueGlobal || !allowGlobalStrict) return undefined;
+  const globalStrict = relocateDescriptor(base, nodes);
+  if (globalStrict.kind !== 'found' || matchedTierRank(base, nodes) !== 0) return undefined;
+  return nodes.get(globalStrict.id);
+}
+
+export function refind(
+  seen: RedactedNode,
+  seenOn: ReadonlyMap<string, RedactedNode>,
+  nodes: ReadonlyMap<string, RedactedNode>,
+): RedactedNode | undefined {
+  const whole = containerText(seen.ref.id, seenOn, parentsOf(seenOn));
+  const placement: Placement = whole === undefined ? {} : { within: whole };
+  const plan = relocationPlan(seen, seenOn, placement);
+  if (plan === undefined) return undefined;
+  const node = relocatedNode(plan, seen, seenOn, nodes, placement, true);
+  const alone = relocateDescriptor(plan.base, nodes);
+  return node !== undefined && alone.kind === 'found' && alone.id === node.ref.id ? node : undefined;
 }
 
 function echoesInput(node: SemanticNode): boolean {

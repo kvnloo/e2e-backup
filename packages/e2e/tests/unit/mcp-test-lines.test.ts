@@ -547,6 +547,15 @@ describe('SessionTestLines', () => {
     expect(noteOf(await session.run('tap', { target: 'n2' }))).toBe('No test line: #n2 is not on the newest screen.');
   });
 
+  it('does not re-find an earlier id as the one left of two nodes that read alike, as the step does not', async () => {
+    const first: Fake = { id: 'n3', role: 'button', name: 'Delete', y: 40 };
+    const second: Fake = { id: 'n4', role: 'button', name: 'Delete', y: 80 };
+    const session = await harness({ screen: [first, second], matches: { 'getByRole("button", name: "Delete")': [second] } });
+    session.show([second]);
+    await session.context.observe();
+    expect(noteOf(await session.run('tap', { target: 'n3' }))).toBe('No test line: #n3 is not on the newest screen.');
+  });
+
   it('re-finds an earlier id by the test id the action goes by, so the line names the node the action touched', async () => {
     const first: Fake = { id: 'n3', role: 'button', name: 'Delete', testId: 'delete-1', y: 40 };
     const second: Fake = { id: 'n4', role: 'button', name: 'Delete', testId: 'delete-2', y: 80 };
