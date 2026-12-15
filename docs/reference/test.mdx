@@ -974,7 +974,8 @@ describe('checkout', { serial: true }, () => {
 | Throws | When |
 | --- | --- |
 | `COLLECTION_ERROR` | A member sets `retries`, `trace`, `video`, `session`, `sessions`, `platforms`, `targets`, `skip`, `only`, or a nested `serial`. |
-| `COLLECTION_ERROR` | A `describe` inside the group sets `only`, `fail`, `skip`, `platforms`, `targets`, `session`, `sessions`, `retries`, `trace`, or `video`. |
+| `COLLECTION_ERROR` | A `describe` inside the group sets `only`, `fail`, `targets`, `sessions`, `trace`, or `video`. |
+| `COLLECTION_ERROR` | A `describe` inside the group sets `skip`, `platforms`, or `session`. Available from `e2e` 0.27.0; earlier releases accepted them. |
 | `COLLECTION_ERROR` | A member registers through `test.skip(title, fn)`, `test.todo(title)`, `test.skipIf`, `test.runIf`, or `test.fixme(title, fn)`. |
 
 #### `parallel`

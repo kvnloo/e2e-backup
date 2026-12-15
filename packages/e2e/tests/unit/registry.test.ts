@@ -773,7 +773,6 @@ describe('serial groups', () => {
   it.each([
     ['skip', true],
     ['platforms', ['web']],
-    ['retries', 1],
     ['session', 'author'],
   ] as const)('rejects %s on a describe nested in a serial group, which runs as one unit', async (key, value) => {
     await expect(

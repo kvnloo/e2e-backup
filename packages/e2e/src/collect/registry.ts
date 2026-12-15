@@ -638,7 +638,7 @@ function validateDescribeOptions(options: DescribeOptions, parent: GroupNode | u
     throw new CollectionError('a serial group cannot sit inside a group marked fail; its members cannot be expected to fail');
   }
   // A describe inside a serial group cannot skip, filter, or reconfigure part of the unit.
-  for (const key of ['skip', 'platforms', 'retries', 'session'] as const) {
+  for (const key of ['skip', 'platforms', 'session'] as const) {
     if (options[key] !== undefined && insideSerial(parent)) {
       throw new CollectionError(`describe option "${key}" cannot be set inside a serial group, which runs as one unit; set it on the serial group or a group around it`);
     }
