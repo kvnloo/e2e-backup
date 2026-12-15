@@ -7,7 +7,6 @@ import {
   exitCodeForCategory,
   InfrastructureError,
   messageWithCauses,
-  redactErrorDetails,
   redactSerializedError,
   sanitizeRecordedText,
   sanitizeText,
@@ -19,6 +18,7 @@ import {
   truncateUtf8,
 } from '@e2e-dev/core/lib/internal/errors';
 import { EngineError } from '@e2e-dev/core/lib/engine/surface';
+import { redactedCopy } from '@e2e-dev/core/lib/run/redact-opening';
 
 describe('translateProvisioningError', () => {
   it('never yields a test error: an engine error of any code is infrastructure', () => {
@@ -274,17 +274,13 @@ describe('redacting an error a program catches itself', () => {
 
   it('rewrites the text fields of its details and keeps the counts', () => {
     const error = new TestError('LOCATOR_NOT_FOUND', 'nothing matched', { details: { locator: 'getByText("hunter2-secret")', name: 'hunter2-secret', matches: 0 } });
-    redactErrorDetails(error, redact);
-    expect(error.details).toEqual({ locator: 'getByText("<secret:pw>")', name: '<secret:pw>', matches: 0 });
+    expect(redactedCopy(error, redact).details).toEqual({ locator: 'getByText("<secret:pw>")', name: '<secret:pw>', matches: 0 });
   });
 
   it('drops details of a shape it cannot read, which it cannot redact either', () => {
     const foreign = Object.assign(new Error('from another copy'), { details: { screenText: 'hunter2-secret' } });
-    redactErrorDetails(foreign, redact);
-    expect('details' in foreign).toBe(false);
-    const plain = new Error('no details');
-    redactErrorDetails(plain, redact);
-    expect('details' in plain).toBe(false);
+    expect(redactedCopy(foreign, redact).details).toBeUndefined();
+    expect(redactedCopy(new Error('no details'), redact).details).toBeUndefined();
   });
 
   it('rewrites the message, details, and stack of a serialized error taken from another session\'s record', () => {

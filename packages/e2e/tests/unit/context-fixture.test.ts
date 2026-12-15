@@ -1,5 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { isE2EError, launch, type WindowContext as LaunchedWindowContext } from '@e2e-dev/core';
 import { defineEngine, FIRST_SCREEN, type EngineExtension, type EngineStepFactory } from '@e2e-dev/core/lib/engine/index';
 import type { TestWindowContext as WindowContext } from '../../src/types/context.ts';
 import type { Locator, WindowScreen } from '@e2e-dev/core/lib/types';
@@ -189,6 +190,20 @@ describe('context.screens', () => {
     expect(await context.screens({ title: 'Main', url: /receipt/ })).toEqual([]);
     expect(await failure(() => context.screens({ url: 5 } as never))).toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
+});
+
+it.each(['screens', 'isActive', 'isClosed', 'title'] as const)('redacts failures from a launched context\'s %s() read', async (method) => {
+  const TOKEN = 'private-window-token';
+  const fake = createFakeEngine({ screens: {} });
+  await using context = await launch(fake.engine, { secrets: { TOKEN } }) as LaunchedWindowContext;
+  fake.screens!.relist(() => {
+    throw Object.assign(engineFailure('ENGINE_FAILURE', `cannot list ${TOKEN}`), { cause: { TOKEN } });
+  });
+  const error = await failure(() => method === 'screens' ? context.screens() : context.screen[method]());
+  expect(isE2EError(error)).toBe(true);
+  expect(error).toMatchObject({ code: 'ENGINE_FAILURE', message: 'cannot list <secret:TOKEN>' });
+  expect(error).not.toHaveProperty('cause');
+  expect((error as Error).stack).not.toContain(TOKEN);
 });
 
 describe('a listing the engine says to retry', () => {
