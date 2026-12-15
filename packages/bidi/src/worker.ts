@@ -4,10 +4,10 @@
  */
 
 import path from 'node:path';
+import type { BrowserApp } from '@e2e-dev/dom';
 import {
   EngineError,
   raceAbort,
-  type EngineApp,
   type EngineDisposeOptions,
   rejectUnknownOptions,
   type EngineLaunchOptions,
@@ -19,7 +19,7 @@ import {
 import type { Budget } from './budget.ts';
 import { appLogEvent, consoleEvent, type AppLogBody } from './app-log.ts';
 import { consoleLevel, consoleText, exceptionError } from './console-text.ts';
-import { invalidState, unsupported } from './errors.ts';
+import { invalidState } from './errors.ts';
 import type { BidiExtension } from './fixtures.ts';
 import { sessionHandle } from './handle.ts';
 import { ensureBrowser, installedExecutable, pinnedVersion, type BrowserName } from './install/index.ts';
@@ -94,7 +94,7 @@ export class BidiWorker implements EngineRuntime<BidiExtension> {
 
   private constructor(
     readonly options: ResolvedBidiOptions,
-    readonly app: EngineApp,
+    readonly app: BrowserApp,
     readonly projectRoot: string,
     headed: boolean,
     private readonly spawn: (signal: AbortSignal) => Promise<LaunchedBrowser>,
@@ -103,14 +103,14 @@ export class BidiWorker implements EngineRuntime<BidiExtension> {
   }
 
   /** Launches the worker's browser: the pinned build, installed first when `provision` did not run here, or `executablePath`. */
-  static async start(options: ResolvedBidiOptions, start: EngineStartOptions<undefined>): Promise<BidiWorker> {
+  static async start(options: ResolvedBidiOptions, start: EngineStartOptions<undefined>, app: BrowserApp): Promise<BidiWorker> {
     const executable =
       options.executablePath !== undefined
         ? path.resolve(start.projectRoot, options.executablePath)
         : (installedExecutable(options.browser, start.headed, process.env) ?? (await ensureBrowser(options.browser, start.headed, { env: process.env, log: (message) => start.onEvent({ type: 'notice', message }), signal: start.signal })));
     const launch = (signal: AbortSignal): Promise<LaunchedBrowser> =>
       launchBrowser({ browser: options.browser, executable, headed: start.headed, args: options.args, env: process.env, timeoutMs: LAUNCH_TIMEOUT_MS, signal });
-    const worker = new BidiWorker(options, start.app, start.projectRoot, start.headed, launch);
+    const worker = new BidiWorker(options, app, start.projectRoot, start.headed, launch);
     const browser = await worker.run(launch, start.signal);
     if (options.executablePath === undefined && !browser.version.startsWith(pinnedVersion(options.browser).split('.')[0]!)) {
       start.onEvent({ type: 'notice', message: `${options.browser} reports version ${browser.version}` });
@@ -144,7 +144,6 @@ export class BidiWorker implements EngineRuntime<BidiExtension> {
    */
   async openSurface(options: EngineLaunchOptions): Promise<BidiSurface> {
     if (this.disposed) throw invalidState('the worker has closed');
-    if (options.basicAuth !== undefined) throw unsupported('a bidi() target sends no HTTP Basic credentials yet: remove app.basicAuth');
     await raceAbort(() => this.ensureRunning(), options.signal, 'relaunching the browser');
     if (this.disposed) throw invalidState('the worker has closed');
     const surface = new BidiSurface(this, options);

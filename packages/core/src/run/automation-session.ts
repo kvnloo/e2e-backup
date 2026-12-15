@@ -9,7 +9,7 @@ import { uuidv7 } from '../internal/ids.ts';
 import { Deadline, MAX_TIMER_MS, withTimeout } from '../internal/time.ts';
 import { createAttemptArtifacts, type AttemptArtifacts, type ContextArtifacts } from './artifacts.ts';
 import { AttemptBudget } from './budget.ts';
-import type { EngineHost, RestoredState, SessionPlan } from './engine-host.ts';
+import type { EngineHost, SessionPlan } from './engine-host.ts';
 import { createClient, type Client, type ClientEnvironment } from './client.ts';
 import { routeDownloads } from './downloads.ts';
 import { redactForSession, sessionLedger } from './secrecy.ts';
@@ -43,8 +43,8 @@ export interface StandaloneSessionOptions {
   };
   /** Classifies and redacts the errors the session's operations throw; see `StepRecorderOptions.redactThrown`. */
   readonly redactThrown?: boolean;
-  /** A state an earlier session captured, restored at launch. */
-  readonly state?: RestoredState | undefined;
+  /** A state an earlier session captured, or a deferred loader resolved after the handle opens. */
+  readonly state?: SessionPlan['session'];
   /** The video this session records; absent records none. Kept always: a session's close records it as passed. */
   readonly video?: SessionPlan['video'] | undefined;
   /**

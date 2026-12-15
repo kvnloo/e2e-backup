@@ -88,7 +88,7 @@ describe('browser step records', () => {
   async function launchBrowserFixture(fake = fakeBrowser()) {
     withPages(fake);
     vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
-    return launch(bidi({ executablePath: process.execPath }), { app: { url: 'http://localhost/' } });
+    return launch(bidi({ executablePath: process.execPath, app: { url: 'http://localhost/' } }));
   }
 
   it('rejects empty selectors and unsupported locator options', async () => {
@@ -841,7 +841,7 @@ describe('BidiSurface tabs on core\'s observations', () => {
     let surface: BidiSurface | undefined;
     let listed = 0;
     let hook: (() => Promise<void>) | undefined;
-    const { session, open } = createHandleSession({ engine: bidi(), targetName: 'bidi', artifactsDir: tmpdir() });
+    const { session, open } = createHandleSession({ engine: bidi({ app: { url: 'http://localhost/' } }), targetName: 'bidi', artifactsDir: tmpdir() });
     await open({
       launch: async (options) => {
         surface = await withTab(worker, options);

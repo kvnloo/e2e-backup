@@ -407,8 +407,6 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         ownStep: isOwnStep(steps.all().findLast((step) => step.status !== 'passed') ?? {}),
         ledger: sessionLedger(env.session, config.allSecrets),
         config,
-        appOrigin: env.target.app.base?.origin,
-        appBase: env.target.app.base,
         artifacts: env.artifacts,
         operation,
         interrupt: env.signal,

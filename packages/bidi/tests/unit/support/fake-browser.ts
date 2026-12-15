@@ -3,6 +3,7 @@
 import type { EngineCall, EngineEvent, EngineLaunchOptions, EngineStartOptions } from '@e2e-dev/core/engine';
 import { vi } from 'vitest';
 import { launchBrowser, type LaunchedBrowser } from '../../../src/launch/launch.ts';
+import { browserApp } from '@e2e-dev/dom';
 import { resolveOptions, type BidiOptions } from '../../../src/options.ts';
 import { BidiConnection, type BidiTransport } from '../../../src/protocol/connection.ts';
 import type { BidiSurface } from '../../../src/surface.ts';
@@ -85,7 +86,7 @@ export function deferred<T>() {
 }
 
 export const signal = new AbortController().signal;
-const startOptions: EngineStartOptions<undefined> = { projectRoot: process.cwd(), app: { declared: {}, base: { origin: 'http://localhost', href: 'http://localhost/', basePath: '/' } }, headed: false, signal, onEvent: () => undefined };
+const startOptions: EngineStartOptions<undefined> = { projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined };
 export const operation = (timeoutMs = 5_000, screenId?: string): EngineCall => ({ signal, timeoutMs, origin: 'test', ...(screenId === undefined ? {} : { screenId }) });
 export const cleanup = { signal };
 
@@ -101,13 +102,13 @@ export function listening(heard: Heard = { events: [], errors: [] }, extra: Part
 }
 
 /** A worker started on the fake. The test file mocks `launchBrowser`. */
-export async function startedWorker(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}): Promise<BidiWorker> {
+export async function startedWorker(fake: ReturnType<typeof fakeBrowser>, options: Omit<BidiOptions, 'app'> = {}): Promise<BidiWorker> {
   vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
-  return await BidiWorker.start(resolveOptions({ executablePath: process.execPath, ...options }), startOptions);
+  return await BidiWorker.start(resolveOptions({ executablePath: process.execPath, ...options }), startOptions, browserApp('http://localhost/'));
 }
 
 /** A handle open on a worker started on the fake, with what it reports kept in `heard`. */
-export async function started(fake: ReturnType<typeof fakeBrowser>, options: BidiOptions = {}, open: EngineLaunchOptions = listening()): Promise<BidiSurface> {
+export async function started(fake: ReturnType<typeof fakeBrowser>, options: Omit<BidiOptions, 'app'> = {}, open: EngineLaunchOptions = listening()): Promise<BidiSurface> {
   const worker = await startedWorker(fake, options);
   return await withTab(worker, open);
 }

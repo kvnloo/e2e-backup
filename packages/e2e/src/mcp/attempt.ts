@@ -90,7 +90,7 @@ export async function openStandaloneAttempt(options: StandaloneAttemptOptions): 
       const testBudget = new AttemptBudget(attempt.signal, new Deadline(test.pair.options.timeout));
       const recordings = config.cache.mode === 'off' ? undefined : new ContextRecordings({
         cache: config.cache, projectRoot: config.projectRoot, projectId: config.projectId, testId: test.pair.test.id,
-        target: replayIdentity(target), recordings: storedRecordingsFor(config.cache),
+        target: replayIdentity(target, undefined, attempt.session.baseUrl), recordings: storedRecordingsFor(config.cache),
       });
       const cache = recordings?.cache();
       guests = new AttemptGuestSessions(attempt.steps, attempt.artifacts, { keep: undefined, videoPrefix: '', cleanupTimeout: config.cleanupTimeout });

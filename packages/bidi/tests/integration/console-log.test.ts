@@ -58,7 +58,7 @@ describe('console output on Chromium', () => {
     writeFileSync(path.join(project, 'console.e2e.ts'), TEST);
     result = await run({
       cwd: project,
-      config: { tests: ['console.e2e.ts'], secrets: { token: SECRET, database: DATABASE }, targets: [{ name: 'chromium', engine: bidi({ browser: 'chromium' }), app: { url: origin } }] },
+      config: { tests: ['console.e2e.ts'], secrets: { token: SECRET, database: DATABASE }, targets: [{ name: 'chromium', engine: bidi({ browser: 'chromium', app: { url: origin } }) }] },
     });
   });
 

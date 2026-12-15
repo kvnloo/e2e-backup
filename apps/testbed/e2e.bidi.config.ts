@@ -1,6 +1,6 @@
 import type { E2EConfig } from 'e2e';
 import { bidi } from '@e2e-dev/bidi';
-import base from './e2e.config.ts';
+import base, { TESTBED_APP } from './e2e.config.ts';
 
 /**
  * The part of the local suite the experimental WebDriver BiDi engine covers,
@@ -61,5 +61,5 @@ export default {
     'tests/console.e2e.ts',
   ],
   // The target keeps the name `web`: tests/screenshot.e2e.ts writes the stored screenshots it compares against under `-web-`.
-  targets: base.targets.map((target) => ({ ...target, engine: bidi({ browser }) })),
+  targets: base.targets.map((target) => ({ ...target, engine: bidi({ browser, app: TESTBED_APP }) })),
 } satisfies E2EConfig;

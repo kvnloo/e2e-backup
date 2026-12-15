@@ -3,11 +3,12 @@ import { bidi } from '../../src/engine.ts';
 import { resolveOptions, type BidiOptions } from '../../src/options.ts';
 
 it('keeps default BiDi recordings and partitions non-default profiles', () => {
+  const app = { url: 'https://shop.test' };
   const viewport = { width: 1280, height: 720 };
-  expect(bidi().replayProfile?.()).toBeUndefined();
-  expect(bidi({ browser: 'chromium', viewport }).replayProfile?.()).toBeUndefined();
-  expect(bidi({ browser: 'firefox' }).replayProfile?.()).toEqual({ browser: 'firefox', viewport });
-  expect(bidi({ viewport: { ...viewport, width: 640 } }).replayProfile?.()).toMatchObject({ viewport: { width: 640 } });
+  expect(bidi({ app }).replayProfile?.()).toBeUndefined();
+  expect(bidi({ app, browser: 'chromium', viewport }).replayProfile?.()).toBeUndefined();
+  expect(bidi({ app, browser: 'firefox' }).replayProfile?.()).toEqual({ browser: 'firefox', viewport });
+  expect(bidi({ app, viewport: { ...viewport, width: 640 } }).replayProfile?.()).toMatchObject({ viewport: { width: 640 } });
 });
 
 describe('resolveOptions', () => {
@@ -68,23 +69,23 @@ describe('resolveOptions', () => {
   });
 });
 
-describe('bidi().validate', () => {
-  const { validate } = bidi();
+describe('bidi app', () => {
+  const validate = (app: object) => bidi({ app: app as BidiOptions['app'] });
   const url = 'http://localhost:3000';
   const refused = (message: RegExp) => expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(message) });
 
   it('takes an http(s) app.url and refuses an app it cannot open as declared', () => {
-    expect(() => validate!({ url }, {})).not.toThrow();
-    expect(() => validate!({}, {})).toThrow(refused(/needs app\.url/));
-    expect(() => validate!({ url, bundleId: 'com.example' }, {})).toThrow(refused(/declares app\.bundleId/));
-    expect(() => validate!({ url, permissions: { geolocation: 'grant' } }, {})).toThrow(refused(/app\.permissions/));
-    expect(() => validate!({ url, linkBase: 'myapp://' }, {})).toThrow(refused(/app\.linkBase/));
-    expect(() => validate!({ url, identity: 'shop', environment: 'staging' }, {})).not.toThrow();
-    expect(() => validate!({ url, ulr: 'http://localhost:3001' }, {})).toThrow(refused(/app has unknown key "ulr"/));
+    expect(() => validate({ url })).not.toThrow();
+    expect(() => validate({})).toThrow(refused(/needs app\.url/));
+    expect(() => validate({ url, bundleId: 'com.example' })).toThrow(refused(/declares app\.bundleId/));
+    expect(() => validate({ url, permissions: { geolocation: 'grant' } })).toThrow(refused(/app\.permissions/));
+    expect(() => validate({ url, linkBase: 'myapp://' })).toThrow(refused(/app\.linkBase/));
+    expect(() => validate({ url, identity: 'shop', environment: 'staging' })).toThrow(/unknown key/);
+    expect(() => validate({ url, ulr: 'http://localhost:3001' })).toThrow(refused(/app has unknown key "ulr"/));
   });
 
   it('refuses a file app and basic-auth credentials rather than open the one or drop the other', () => {
-    expect(() => validate!({ url: 'file:///tmp/site/index.html' }, { fileApp: true })).toThrow(refused(/names a file for app\.url/));
-    expect(() => validate!({ url, basicAuth: { username: 'ada', password: 'synthetic' } }, {})).toThrow(refused(/app\.basicAuth/));
+    expect(() => validate({ url: 'file:///tmp/site/index.html' })).toThrow(refused(/names a file for app\.url/));
+    expect(() => validate({ url, basicAuth: { username: 'ada', password: 'synthetic' } })).toThrow(refused(/app\.basicAuth/));
   });
 });

@@ -10,6 +10,7 @@
  * same names, and `locator` and `frameLocator` on each screen.
  */
 
+import { browserApp, type BrowserApp } from '@e2e-dev/dom';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import {
@@ -17,10 +18,8 @@ import {
   defineEngine,
   rejectUnknownKeys,
   type Engine,
-  type EngineAppDeclaration,
   type EngineDoctorCheck,
   type EngineDoctorOptions,
-  type EngineValidateOptions,
 } from '@e2e-dev/core/engine';
 import type { BidiExtension } from './fixtures.ts';
 import { describeBrowser, ensureBrowser } from './install/index.ts';
@@ -38,9 +37,6 @@ export interface BidiEngine extends Engine<undefined, 'web', BidiExtension> {}
 /** App fields that describe an installed native app, which a browser target cannot open. */
 const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments'] as const;
 
-/** Every field a bidi target's app takes; `command` and `readyUrl` are core's and never reach `validate`. */
-const APP_KEYS = ['url', 'basicAuth', 'identity', 'environment', 'command', 'readyUrl'];
-
 /**
  * Creates one WebDriver BiDi engine: one browser per worker, launched from a
  * pinned build the engine downloads (or `executablePath`), and one user
@@ -50,13 +46,13 @@ const APP_KEYS = ['url', 'basicAuth', 'identity', 'environment', 'command', 'rea
  * keyboard and mouse, cookies, the viewport, dialogs, and tabs; routes, the
  * clock, downloads, and video are not implemented yet.
  */
-export function bidi(options: BidiOptions = {}): BidiEngine {
+export function bidi(options: BidiOptions): BidiEngine {
   const resolved = resolveOptions(options);
+  const app = validateApp(options.app);
   return defineEngine<undefined, 'web', BidiExtension>({
     name: 'bidi',
     version: ownVersion(),
     platform: 'web',
-    validate: (app, validateOptions) => validate(app, validateOptions),
     replayProfile() {
       const { browser, viewport } = resolved;
       if (browser === 'chromium' && viewport.width === DEFAULT_VIEWPORT.width && viewport.height === DEFAULT_VIEWPORT.height) return undefined;
@@ -68,21 +64,23 @@ export function bidi(options: BidiOptions = {}): BidiEngine {
       if (resolved.executablePath === undefined) await ensureBrowser(resolved.browser, headed, { env: process.env, log: (message) => onEvent({ type: 'notice', message }), signal });
       return {};
     },
-    start: (startOptions) => BidiWorker.start(resolved, startOptions),
+    start: (startOptions) => BidiWorker.start(resolved, startOptions, app),
   });
 }
 
 /** A bidi target opens its app at `app.url`, over http(s): it has no installed app, sets no permissions, and reads no local file yet. */
-function validate(app: EngineAppDeclaration, { fileApp }: EngineValidateOptions): void {
+function validateApp(app: BidiOptions['app']): BrowserApp {
+  if (typeof app !== 'object' || app === null || Array.isArray(app)) throw new ConfigurationError('INVALID_CONFIG', 'bidi() needs app.url');
   for (const key of NATIVE_APP_KEYS) {
-    if (app[key] !== undefined) throw new ConfigurationError('INVALID_CONFIG', `declares app.${key}, which describes an installed device app; a bidi() target opens app.url`);
+    if (Object.hasOwn(app, key)) throw new ConfigurationError('INVALID_CONFIG', `declares app.${key}, which describes an installed device app; a bidi() target opens app.url`);
   }
-  if (app['permissions'] !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.permissions, which a bidi() target cannot set yet');
-  if (app['linkBase'] !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.linkBase, which opens links on a device; a bidi() target opens paths against app.url');
-  rejectUnknownKeys('app', app, APP_KEYS);
-  if (app.url === undefined) throw new ConfigurationError('INVALID_CONFIG', "needs app.url: bidi() opens the app at a URL, such as app: { url: 'http://localhost:3000' }");
-  if (fileApp === true) throw new ConfigurationError('INVALID_CONFIG', 'names a file for app.url, which a bidi() target cannot open yet: serve it over http(s)');
-  if (app.basicAuth !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'declares app.basicAuth, which a bidi() target cannot send yet');
+  if ('permissions' in app) throw new ConfigurationError('INVALID_CONFIG', 'declares app.permissions, which a bidi() target cannot set yet');
+  if ('linkBase' in app) throw new ConfigurationError('INVALID_CONFIG', 'declares app.linkBase, which opens links on a device; a bidi() target opens paths against app.url');
+  if ('basicAuth' in app) throw new ConfigurationError('INVALID_CONFIG', 'declares app.basicAuth, which a bidi() target cannot send yet');
+  rejectUnknownKeys('app', app, ['url']);
+  const parsed = browserApp(app.url);
+  if (parsed.file) throw new ConfigurationError('INVALID_CONFIG', 'names a file for app.url, which a bidi() target cannot open yet: serve it over http(s)');
+  return parsed;
 }
 
 /** For `e2e doctor`: whether a run has a browser to start. */

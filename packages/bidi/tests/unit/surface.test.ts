@@ -7,6 +7,7 @@ import { contextMembers } from '../../src/browser.ts';
 import { bidi } from '../../src/engine.ts';
 import { launchBrowser } from '../../src/launch/launch.ts';
 import type { BidiSurface } from '../../src/surface.ts';
+import { browserApp } from '@e2e-dev/dom';
 import { resolveOptions } from '../../src/options.ts';
 import { BidiWorker } from '../../src/worker.ts';
 import { cleanup, deferred, fakeBrowser, listening, operation, signal, started, startedWorker, withTab, type Answer, type Heard } from './support/fake-browser.ts';
@@ -146,7 +147,7 @@ describe('BidiSurface handles', () => {
     fake.answers.set('script.addPreloadScript', () => stalled.promise);
     vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
     const controller = new AbortController();
-    const starting = BidiWorker.start(resolveOptions({ executablePath: process.execPath }), { projectRoot: process.cwd(), app: { declared: {} }, headed: false, signal: controller.signal, onEvent: () => undefined });
+    const starting = BidiWorker.start(resolveOptions({ executablePath: process.execPath }), { projectRoot: process.cwd(), headed: false, signal: controller.signal, onEvent: () => undefined }, browserApp('http://localhost/'));
     await vi.waitFor(() => expect(fake.calls('script.addPreloadScript').length).toBeGreaterThan(0));
     controller.abort(new Error('cancelled'));
     await expect(starting).rejects.toMatchObject({ code: 'CANCELLED' });
@@ -189,11 +190,10 @@ describe('BidiSurface handles', () => {
     vi.mocked(launchBrowser).mockResolvedValue(fake.browser);
     const worker = await BidiWorker.start(resolveOptions({ browser: 'firefox', executablePath: process.execPath }), {
       projectRoot: process.cwd(),
-      app: { declared: {} },
       headed: true,
       signal,
       onEvent: () => undefined,
-    });
+    }, browserApp('http://localhost/'));
     const h1 = await withTab(worker);
     const h2 = await withTab(worker);
     expect(fake.calls('input.performActions')).toHaveLength(2);
@@ -1075,18 +1075,18 @@ describe('Firefox client window sizing', () => {
 });
 
 describe('bidi().doctor', () => {
-  const doctorOptions = (headed: boolean) => ({ app: { declared: {} }, projectRoot: process.cwd(), headed, signal, onEvent: () => undefined });
+  const doctorOptions = (headed: boolean) => ({ projectRoot: process.cwd(), headed, signal, onEvent: () => undefined });
 
   it('fails an executablePath that names no executable file', async () => {
-    const [check] = await bidi({ executablePath: '/nowhere/chrome' }).doctor!(doctorOptions(false));
+    const [check] = await bidi({ app: { url: 'http://localhost/' }, executablePath: '/nowhere/chrome' }).doctor!(doctorOptions(false));
     expect(check).toMatchObject({ id: 'browser', status: 'fail' });
-    const [found] = await bidi({ executablePath: process.execPath }).doctor!(doctorOptions(false));
+    const [found] = await bidi({ app: { url: 'http://localhost/' }, executablePath: process.execPath }).doctor!(doctorOptions(false));
     expect(found).toMatchObject({ id: 'browser', status: 'pass' });
   });
 
   it.runIf(['darwin-arm64', 'darwin-x64', 'linux-x64', 'linux-arm64', 'win32-x64'].includes(`${process.platform}-${process.arch}`))('describes the build the run takes: the headless shell, or full Chrome when headed', async () => {
     vi.stubEnv('E2E_BIDI_BROWSERS_PATH', path.join(tmpdir(), `e2e-bidi-doctor-${process.pid}`));
-    const engine = bidi();
+    const engine = bidi({ app: { url: 'http://localhost/' } });
     const [headless] = await engine.doctor!(doctorOptions(false));
     expect(headless?.message).toContain('headless shell');
     const [headed] = await engine.doctor!(doctorOptions(true));

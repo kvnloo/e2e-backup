@@ -16,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Report1Document } from '../../src/report/build.ts';
 import type { RunOptions } from '../../src/run/runner.ts';
 import type { E2EConfig, TestFilter, TestFilterCandidate } from '../../src/run-types.ts';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { commitFiles, initRepo, runGit } from '../helpers/git-repo.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, listExisting, runExisting, type FixtureProject } from '../helpers/run-project.ts';
@@ -124,11 +124,11 @@ function edit(project: FixtureProject, file: string, content: string): void {
 
 /** A file-backed config on the fake engine, one worker, for the built CLI. */
 const CLI_CONFIG = `import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine }],
   workers: 1,
   cache: 'off',
 } satisfies E2EConfig;
@@ -417,7 +417,7 @@ describe('--since-last-run', () => {
   it('still fails once nothing changed, when the run failed for the cleanup of a setup that passed', () => {
     // The setup marks its own attempt, so the engine fails only that attempt's cleanup, while the fault is on.
     const config = `import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 const marks = globalThis as { failNextCleanup?: boolean };
 const { engine } = createFakeEngine({
@@ -431,7 +431,7 @@ const { engine } = createFakeEngine({
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine }],
   workers: 1,
   cache: 'off',
 } satisfies E2EConfig;
@@ -461,14 +461,14 @@ export default {
 
   it('owes a run to the tests a run without the flag selected and never started, since its engine failed to prepare', () => {
     const config = `import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 const fake = createFakeEngine({ storage: true }).engine;
 const engine = { ...fake, async provision() { if (process.env['SINCE_LAST_RUN_PREPARE'] === '1') throw new Error('prepare broke'); return {}; } };
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine }],
   workers: 1,
   cache: 'off',
 } satisfies E2EConfig;
@@ -563,7 +563,7 @@ export default {
 
   it('lists what a run would leave out without moving the record, through the public list() and run()', async () => {
     const project = fixture();
-    const config = { targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }] } satisfies E2EConfig;
+    const config = { targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine }] } satisfies E2EConfig;
     const ran = await publicRunner.run({ cwd: project.dir, config, sinceLastRun: true });
     expect(ran.exitCode).toBe(0);
     const file = path.join(project.dir, '.e2e', 'since-last-run.json');

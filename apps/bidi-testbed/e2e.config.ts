@@ -4,13 +4,15 @@ import { bidi } from '@e2e-dev/bidi';
 const PORT = process.env.PORT ?? '4281';
 const CROSS_PORT = process.env.CROSS_PORT ?? '4282';
 
-const app = {
-  url: `http://127.0.0.1:${PORT}`,
+const APP_URL = `http://127.0.0.1:${PORT}`;
+const app = { url: APP_URL };
+const server = {
   command: {
     executable: 'node',
     args: ['app/server.mjs'],
     env: { PORT, CROSS_PORT },
   },
+  readyUrl: APP_URL,
 };
 
 const rawBrowser = process.env.E2E_BIDI_BROWSER;
@@ -18,12 +20,12 @@ const rawBrowser = process.env.E2E_BIDI_BROWSER;
 function selectTargets(): E2EConfig['targets'] {
   if (rawBrowser === undefined || rawBrowser === 'all') {
     return [
-      { name: 'chromium', engine: bidi({ browser: 'chromium' }), app },
-      { name: 'firefox', engine: bidi({ browser: 'firefox' }), app },
+      { name: 'chromium', engine: bidi({ browser: 'chromium', app }), ...server },
+      { name: 'firefox', engine: bidi({ browser: 'firefox', app }), ...server },
     ];
   }
   if (rawBrowser === 'chromium' || rawBrowser === 'firefox') {
-    return [{ name: rawBrowser, engine: bidi({ browser: rawBrowser }), app }];
+    return [{ name: rawBrowser, engine: bidi({ browser: rawBrowser, app }), ...server }];
   }
   throw new Error(`Invalid E2E_BIDI_BROWSER: ${JSON.stringify(rawBrowser)}. Expected "chromium", "firefox", or "all".`);
 }

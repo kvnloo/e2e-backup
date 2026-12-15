@@ -127,7 +127,6 @@ interface ScreenWiring {
   readonly artifacts: ArtifactSink;
   /** The session's secret ledger, which `screen.tree()` passes its text through. */
   readonly redaction: NodeRedaction;
-  readonly appBase: ResolvedTarget['app']['base'];
   /** Where `toHaveScreenshot` keeps screenshots; only a test has them. */
   readonly screenshots?: ScreenshotContext | undefined;
 }
@@ -156,13 +155,13 @@ export function createScreenContext(wiring: ScreenWiring): ScreenContext {
     secrets: wiring.secrets,
     artifacts: wiring.artifacts,
     projectRoot: config.projectRoot,
-    appBase: wiring.appBase?.href,
+    appBase: wiring.session.baseUrl?.href,
     renderTree: (observation) =>
       prepareObservation(observation, {
         redact: wiring.redaction.redact,
         redactCut: wiring.redaction.redactCut,
         maxBytes: config.limits.maxObservationBytes,
-        appOrigin: wiring.appBase?.origin,
+        appOrigin: wiring.session.baseUrl?.origin,
       }).text,
     ...(wiring.screenshots === undefined ? {} : { screenshots: wiring.screenshots }),
   };
@@ -196,7 +195,6 @@ function clientSurface(environment: EngineMemberEnvironment) {
     secrets,
     artifacts: environment.artifacts,
     redaction: ledger,
-    appBase: environment.target.app.base,
     screenshots: environment.screenshots,
   });
   const { engine } = screenContext;
@@ -284,7 +282,6 @@ export function createClient(environment: ClientEnvironment): Client {
       verbs: environment.session.verbs,
       tapModifiers: environment.session.tapModifiers,
     },
-    app: environment.target.app,
     attempt: environment.attempt,
     priorSteps: environment.priorSteps,
     secrets,

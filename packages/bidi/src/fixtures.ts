@@ -19,7 +19,7 @@ import type { BrowserName } from './install/index.ts';
  * A bidi target declares `app.url`, so `baseUrl` is always set.
  */
 export interface BidiApp extends App {
-  /** The target's `app.url` with the run's port and no trailing slash: `${app.baseUrl}/api/users`. */
+  /** The engine's normalized `app.url` without a trailing slash: `${app.baseUrl}/api/users`. */
   readonly baseUrl: string;
 }
 

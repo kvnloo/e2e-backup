@@ -8,7 +8,7 @@ export { bidi } from './engine.ts';
 export type { BidiEngine } from './engine.ts';
 /** The engine factory again, as the default export: what `e2e mcp` calls when `open_session` names this package as its `engine`. */
 export { bidi as default } from './engine.ts';
-export type { BidiOptions, ViewportSize } from './options.ts';
+export type { BidiAppOptions, BidiOptions, ViewportSize } from './options.ts';
 export type { BrowserName } from './install/index.ts';
 export type { Dialog, DialogHandler } from './dialogs.ts';
 export type { BidiApp, BidiContext, BidiContextMembers, BidiExtension, BidiKeyboard, BidiMetadata, BidiMouse, BidiScreen, BidiScreenMembers, Cookie, CookieFields, CookieFilter, FrameScreen } from './fixtures.ts';

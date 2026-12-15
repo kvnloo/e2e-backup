@@ -1,11 +1,9 @@
-/**
- * What the BiDi engine is given: its options, checked once at config load.
- * The app under test is the target's `app` (`url`); these options only say
- * which browser the engine launches and how it reads pages.
- */
-
 import { ConfigurationError, rejectUnknownKeys } from '@e2e-dev/core/engine';
 import type { BrowserName } from './install/index.ts';
+
+export interface BidiAppOptions {
+  readonly url: string;
+}
 
 /** A viewport size in CSS pixels. */
 export interface ViewportSize {
@@ -18,6 +16,7 @@ export interface ViewportSize {
  * so values read straight from `process.env` need no conditional spread.
  */
 export interface BidiOptions {
+  readonly app: BidiAppOptions;
   /** The browser to launch: `'chromium'` (Chrome for Testing, through the chromium-bidi mapper) or `'firefox'`. Default `'chromium'`. */
   readonly browser?: BrowserName | undefined;
   /**
@@ -40,6 +39,7 @@ export interface BidiOptions {
 }
 
 const OPTION_KEYS = Object.keys({
+  app: true,
   browser: true,
   executablePath: true,
   args: true,
@@ -87,7 +87,7 @@ function windowsTrim(argument: string): string {
 }
 
 /** Checks the options and applies the defaults. */
-export function resolveOptions(options: BidiOptions): ResolvedBidiOptions {
+export function resolveOptions(options: Omit<BidiOptions, 'app'>): ResolvedBidiOptions {
   if (typeof options !== 'object' || options === null) throw new ConfigurationError('INVALID_CONFIG', 'bidi() takes an options object');
   rejectUnknownKeys('bidi()', options, OPTION_KEYS);
   // Only a missing value defaults: a null one (from JSON an agent wrote for e2e mcp) is a config error.

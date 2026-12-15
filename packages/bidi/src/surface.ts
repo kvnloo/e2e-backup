@@ -11,6 +11,7 @@
  * protocol with no automation library between.
  */
 
+import type { BrowserApp } from '@e2e-dev/dom';
 import {
   FIRST_SCREEN,
   OperationQueue,
@@ -19,7 +20,6 @@ import {
   resolveNavigationUrl,
   sleep,
   TestError,
-  type EngineApp,
   type EngineCall,
   type EngineDisposable,
   type EngineDisposeOptions,
@@ -128,7 +128,7 @@ export class BidiSurface implements EngineDisposable {
   }
 
   /** The app the worker was started for. */
-  get app(): EngineApp {
+  get app(): BrowserApp {
     return this.worker.app;
   }
 
@@ -482,7 +482,7 @@ export class BidiSurface implements EngineDisposable {
         }
         await budget.send(() => this.closeContext(first));
       }
-      const url = resolveNavigationUrl(this.app.base?.href ?? '', this.app.base).url;
+      const url = resolveNavigationUrl(this.app.base.href, this.app.base).url;
       if (options?.restart) await this.closeTabs(budget);
       await this.navigateTab(url, 'interactive', { ...call, screenId: FIRST_SCREEN }, budget);
     });

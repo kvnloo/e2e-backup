@@ -16,7 +16,7 @@ import {
   scopeScreen,
   TestError,
   validateJsonValue,
-  type EngineApp,
+  type NormalizedBaseUrl,
   type EngineCall,
   type EngineStepFactory,
   type JsonValue,
@@ -35,7 +35,7 @@ import type { Tab } from './tab.ts';
 type Options = { timeout?: number } | undefined;
 
 /** Resolves a URL a test wrote against the app's: relative to `app.url` on the run's port, refused for a scheme the harness refuses. */
-export function urlResolver(app: EngineApp): (url: string) => string {
+export function urlResolver(app: { readonly base?: NormalizedBaseUrl }): (url: string) => string {
   return (url) => resolveNavigationUrl(url, app.base).url;
 }
 

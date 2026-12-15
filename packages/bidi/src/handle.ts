@@ -13,6 +13,7 @@ import type { BidiSurface } from './surface.ts';
 export function sessionHandle(surface: BidiSurface): EngineSessionHandle<BidiExtension> {
   const resolveUrl = urlResolver(surface.app);
   return {
+    baseUrl: surface.app.base.href,
     domClasses: true,
     observe: (options, call) => surface.observe(options, call),
     locate: (expression, call) => surface.locate(expression, call),
