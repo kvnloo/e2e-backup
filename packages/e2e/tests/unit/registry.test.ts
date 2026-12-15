@@ -771,6 +771,23 @@ describe('serial groups', () => {
   });
 
   it.each([
+    ['skip', true],
+    ['platforms', ['web']],
+    ['retries', 1],
+    ['session', 'author'],
+  ] as const)('rejects %s on a describe nested in a serial group, which runs as one unit', async (key, value) => {
+    await expect(
+      collectModule(async () => {
+        test.describe('unit', { serial: true }, () => {
+          test.describe('inner', { [key]: value }, () => {
+            test('x', noop);
+          });
+        });
+      }),
+    ).rejects.toThrow(`describe option "${key}" cannot be set inside a serial group`);
+  });
+
+  it.each([
     ['retries', 1],
     ['trace', 'on'],
     ['video', 'on'],
