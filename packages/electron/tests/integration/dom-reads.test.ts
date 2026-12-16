@@ -11,8 +11,8 @@ import { dataUrl, launchApp, oneWindow } from './app.ts';
 /** The style of a checkbox that takes no room on the page, which only a label can draw. */
 const NO_BOX = 'position:absolute;width:0;height:0;margin:0;border:0;padding:0';
 
-describe('a checkbox its label draws', () => {
-  it('shows a checkbox drawn by a label in its own shadow tree, and hides one only a label outside it names', async () => {
+describe('a checkbox drawn by its label', () => {
+  it('shows a checkbox drawn by a label in its own shadow tree, and hides one when only a label outside its shadow tree names it', async () => {
     const page = `<body><label for="inner">Outside</label><div id="host"></div><div id="paired"></div><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input type="checkbox" id="inner" data-testid="inner" style="${NO_BOX}">';
       document.getElementById('paired').attachShadow({ mode: 'open' }).innerHTML = '<div><label for="pair">Box</label></div><div><input type="checkbox" id="pair" data-testid="pair" style="${NO_BOX}"></div>';
@@ -76,7 +76,7 @@ describe('values and states read from the DOM', () => {
     await expect(context.screen.getByTestId('shadowed')).toBeEnabled();
   });
 
-  it('reads inherited aria-disabled on hidden elements by their first valid role, and table cells by their table\'s role', async () => {
+  it('reads inherited aria-disabled on hidden elements by their first valid role, and on table cells by their table\'s role', async () => {
     const hidden = 'style="display:none"';
     const page = `<body><div aria-disabled="true">
       <div role="x-foo button" data-testid="listed" ${hidden}>Save</div>
@@ -138,7 +138,7 @@ describe('a modal dialog', () => {
     await expect(context.screen.getByText(/only-in-script/)).toHaveCount(0);
   });
 
-  it.each(['aria-modal="false"', 'role="menu"'])('never reads a script\'s source as text beside a dialog Chromium does not call modal (%s)', async (attributes) => {
+  it.each(['aria-modal="false"', 'role="menu"'])('never reads a script\'s source as page text when a modal dialog has %s', async (attributes) => {
     // showModal() still blocks the page, but Chromium does not call the dialog modal, so nothing
     // exempts the elements that hold it: blocking all of them would read <body> with the script's source.
     const page = `<body><button>Behind modal</button><dialog id="modal" ${attributes}><p>In modal</p></dialog><script>document.getElementById('modal').showModal(); // only-in-script</script></body>`;
@@ -173,7 +173,7 @@ describe('a link', () => {
 });
 
 describe('a display: contents wrapper', () => {
-  it('finds the controls inside a display: contents wrapper with a locator scoped to it, and each control once', async () => {
+  it('finds each control inside a display: contents wrapper with a locator scoped to the wrapper, and each control on the page once', async () => {
     await using context = await launchApp(oneWindow('<body><span style="display:contents"><button>Inside</button></span><button>Outside</button></body>'));
     await context.app.open();
 
@@ -181,7 +181,7 @@ describe('a display: contents wrapper', () => {
     await expect(context.screen.getByRole('button')).toHaveText(['Inside', 'Outside']);
   });
 
-  it('keeps the text of hidden content in a display: contents wrapper beside its controls', async () => {
+  it('reads the text of aria-hidden content beside controls inside a display: contents wrapper', async () => {
     await using context = await launchApp(oneWindow('<body><span style="display:contents" data-testid="wrapper"><button>Go</button><span aria-hidden="true">Note</span></span></body>'));
     await context.app.open();
 

@@ -106,7 +106,7 @@ describe('masks', () => {
     }
   });
 
-  it('withholds a screenshot when a password field appears or a masked element moves during it', async () => {
+  it('withholds a screenshot when a password field appears or a masked element moves during capture', async () => {
     await using appearing = await smallWindow(`<body style="margin:0">${RED_FRAME}${onMasks("const field = document.createElement('input'); field.type = 'password'; document.body.append(field);")}</body>`);
     await appearing.app.open();
 
@@ -134,7 +134,7 @@ describe('masks', () => {
 });
 
 describe('the part of the page captured', () => {
-  it('captures the part of the page a scrolled window shows, and the whole page without moving it, on a dense display', async () => {
+  it('captures the part of the page that a scrolled window shows, and captures the whole page without changing its scroll position, on a dense display', async () => {
     await using context = await pageApp(RED_THEN_GREEN, { width: 400, height: 300, scale: 2 });
     await context.app.open();
     const { screen } = context;
@@ -208,7 +208,7 @@ app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 400, heigh
     expect(image?.at(Math.floor(size.width / 2), Math.floor(size.height / 2))).toEqual([0, 128, 0]);
   });
 
-  it('captures a window the app showed and then hid, and one it opens and hides later', async () => {
+  it('captures a window that the app showed and then hid, and another window that the app opens and hides later', async () => {
     const page = (title: string, colour: string) => dataUrl(`<title>${title}</title><body style="margin:0;background:${colour}"></body>`);
     const showThenHide = `async (url) => {
       const window = new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 });
@@ -285,7 +285,7 @@ describe('whole-page screenshots', () => {
     expect([clipped.width, clipped.height, clipped.at(10, 10)]).toEqual([150, 60, [0, 0, 0]]);
   });
 
-  it('refuses a whole-page screenshot taller than Electron can paint, and takes a clip of it', async () => {
+  it('refuses a whole-page screenshot taller than Electron can paint, while still capturing a clip of the page', async () => {
     await using context = await pageApp('<body style="margin:0;background:white"><div style="height:20000px"></div></body>', { width: 300, height: 200, scale: 1 });
     await context.app.open();
 
@@ -296,7 +296,7 @@ describe('whole-page screenshots', () => {
     expect([clipped.width, clipped.height]).toEqual([100, 100]);
   });
 
-  it('cuts a whole-page screenshot to a clip, and refuses a clip outside the page', async () => {
+  it('crops a whole-page screenshot to a clip, and refuses a clip outside the page', async () => {
     await using context = await pageApp('<body style="margin:0;overflow-x:hidden"><div style="height:1000px;background:rgb(255,0,0)"></div><div style="height:1000px;background:rgb(0,128,0)"></div></body>', { width: 300, height: 200, scale: 1 });
     await context.app.open();
 

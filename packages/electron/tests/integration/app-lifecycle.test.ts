@@ -34,7 +34,7 @@ async function failureOf(promise: Promise<unknown>): Promise<string> {
 }
 
 describe('opening the app', () => {
-  it('opens on the window that loads a page, beside a window or a view that loads nothing', async () => {
+  it('opens on the window that loads a page even when another window or view loads nothing', async () => {
     await using context = await launchApp(`app.whenReady().then(() => { new BrowserWindow({ show: false }); ${LOADED}; });`);
     await context.app.open();
 
@@ -53,7 +53,7 @@ describe('opening the app', () => {
     expect(await withView.screens()).toHaveLength(1);
   });
 
-  it('lists a <webview> guest as a screen of its own', async () => {
+  it('lists a <webview> guest as a separate screen', async () => {
     const page = '<title>Host</title><webview src="data:text/html,<title>Guest</title>"></webview>';
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false, webPreferences: { webviewTag: true } }).loadURL(${JSON.stringify(dataUrl(page))}));`);
     await context.app.open();
@@ -79,7 +79,7 @@ describe('opening the app', () => {
     expect(await context.screens()).toHaveLength(2);
   });
 
-  it('waits for a first page its server is slow to send', async () => {
+  it('waits for a first page that the server is slow to send', async () => {
     await using context = await launchApp(`app.whenReady().then(() => {
       const server = require('node:http').createServer((_request, response) => setTimeout(() => response.end('<title>Slow</title><h1>Slow</h1>'), 800));
       server.listen(0, '127.0.0.1', () => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/'));
@@ -106,7 +106,7 @@ describe('opening the app', () => {
     expect(await context.screen.title()).toBe('Loaded');
   });
 
-  it('makes the first window to load the test\'s screen, while an earlier window still loads', async () => {
+  it('sets screen to the first window that loads while an earlier window is still loading', async () => {
     await using context = await launchApp(`app.whenReady().then(() => {
       const server = ${UNFINISHED_SERVER};
       server.listen(0, '127.0.0.1', () => {
@@ -121,7 +121,7 @@ describe('opening the app', () => {
     expect(await context.screen.isActive()).toBe(true);
   });
 
-  it('says the app quit before it opened a window, with its exit code and stderr, even a last line with no newline, and leaves no process', async () => {
+  it('fails and reports that the app quit before opening a window, with its exit code and stderr including a last line without a newline, and leaves no running process', async () => {
     await using context = await launchApp(`console.error('license check failed'); process.exit(3);`);
 
     await expect(context.app.open()).rejects.toThrow(/the app quit before it opened a window \(with exit code 3\)\. The app wrote to stderr:\n(.*\n)*license check failed/);
@@ -132,7 +132,7 @@ describe('opening the app', () => {
     await expect(unterminated.app.open()).rejects.toThrow(/license failure/);
   });
 
-  it('shows only the length of a long stderr line, so no part of a secret reaches the error', async () => {
+  it('shows only the length of a long stderr line so no part of a secret appears in the error', async () => {
     await using context = await launchApp(`process.stderr.write('short line\\n' + 'x'.repeat(498) + ' secret value ' + 'y'.repeat(5000) + '\\n'); process.exit(3);`);
 
     const message = await failureOf(context.app.open());
@@ -142,7 +142,7 @@ describe('opening the app', () => {
     expect(message.length).toBeLessThan(2000);
   });
 
-  it('says a window that loaded nothing is why the app did not open, and leaves no process', async () => {
+  it('fails when a window loads nothing, reports that as the reason, and leaves no running process', async () => {
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }));`, { timeout: 4000 });
 
     const started = Date.now();
@@ -153,7 +153,7 @@ describe('opening the app', () => {
     await expect.poll(() => processesOf(context.app.userDataDir)).toEqual([]);
   });
 
-  it('says why a restart failed when quitting the old app used part of its time', async () => {
+  it('fails a restart and reports the reason when quitting the old app uses part of the timeout', async () => {
     // The app takes two seconds to quit, and opens a window that loads nothing once it has been opened before.
     await using context = await launchApp(`const marker = require('node:path').join(app.getPath('userData'), 'opened');
     const reopened = require('node:fs').existsSync(marker);
@@ -168,7 +168,7 @@ describe('opening the app', () => {
     await expect(context.app.open({ restart: true, timeout: 10_000 })).rejects.toThrow(/1 window has loaded nothing yet/);
   });
 
-  it('fails to open an app whose main process hangs, within the open\'s time and with the reason, and leaves no process', async () => {
+  it('fails within the open timeout to open an app whose main process hangs, reports the reason, and leaves no running process', async () => {
     await using context = await launchApp(`app.whenReady().then(() => {
       new BrowserWindow({ show: false });
       const until = Date.now() + 60_000;
@@ -184,7 +184,7 @@ describe('opening the app', () => {
     await expect.poll(() => processesOf(context.app.userDataDir)).toEqual([]);
   });
 
-  it('starts no app when quitting the old one used up the restart\'s time', async () => {
+  it('starts no app when quitting the old one uses up the restart timeout', async () => {
     // The app takes two seconds to quit, and adds a line to a file each time it starts.
     await using context = await launchApp(`require('node:fs').appendFileSync(require('node:path').join(app.getPath('userData'), 'starts'), 'started\\n');
     app.on('will-quit', () => {
@@ -216,13 +216,13 @@ describe('opening the app', () => {
     await expect.poll(() => processesOf(context.app.userDataDir)).toEqual([]);
   });
 
-  it('says the operating system could not start the app\'s binary', async () => {
+  it('fails and reports that the operating system could not start the app binary', async () => {
     await using context = await launchApp(`app.quit();`, {}, { executable: '#!/no/such/interpreter\n' });
 
     await expect(context.app.open()).rejects.toThrow(/could not launch .*executable with \.: spawn /);
   });
 
-  it('passes a Chromium switch in app.launchArguments on to Chromium', async () => {
+  it('passes a Chromium switch from app.launchArguments to Chromium', async () => {
     await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; });`, { app: { appPath: '.', launchArguments: ['--lang=de'] } });
     await context.app.open();
 
@@ -243,7 +243,7 @@ describe('closing the app', () => {
     await expect.poll(() => processesOf(context.app.userDataDir)).toEqual([]);
   });
 
-  it('keeps using the app when it cancels a quit it started, and app.open() does not relaunch it', async () => {
+  it('keeps using the app when the app cancels a quit that it started, and app.open() does not relaunch it', async () => {
     await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; });`);
     await context.app.open();
     const pid = await context.app.evaluate(() => process.pid);

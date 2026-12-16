@@ -44,7 +44,7 @@ async function launchSlowPage(script: string, { mainLogs = false, onEvent }: Slo
 }
 
 describe('the app log', () => {
-  it('gives each console line its script\'s URL and 1-based line, and keeps no empty line', async () => {
+  it('includes the script URL and 1-based line number on each console line, and drops empty lines', async () => {
     await using context = await launchPage("console.info('info');\nconsole.debug('debug');\nconsole.warn('warn');\nconsole.error('error');\nconsole.log('');");
     await context.app.open();
     const script = expect.stringMatching(/^file:\/\/\/.*\/page\.js$/);
@@ -57,7 +57,7 @@ describe('the app log', () => {
     ]);
   });
 
-  it('reports an error with no message, and a rejected value that is no Error, as the app threw them', async () => {
+  it('reports an error with no message, and a rejected value that is not an Error, as the app threw them', async () => {
     await using context = await launchPage("setTimeout(() => {\n  throw new RangeError();\n});\nsetTimeout(() => void Promise.reject('refused'), 50);");
     await context.app.open();
 
@@ -67,7 +67,7 @@ describe('the app log', () => {
     ]);
   });
 
-  it('keeps an error\'s whole name when it is no identifier, apart from its message', async () => {
+  it('keeps an error\'s full name separate from its message even when the name is not an identifier', async () => {
     await using context = await launchPage("class Blocked extends Error {\n  name = 'HTTP Error';\n}\nsetTimeout(() => {\n  throw new Blocked('blocked: by policy');\n});");
     await context.app.open();
 
@@ -76,7 +76,7 @@ describe('the app log', () => {
     ]);
   });
 
-  it('keeps a message line that reads like a stack frame in the message', async () => {
+  it('keeps a message line that looks like a stack frame as part of the message', async () => {
     await using context = await launchPage("setTimeout(() => {\n  throw new Error('private-prefix\\n    at private-suffix');\n});");
     await context.app.open();
 
@@ -97,7 +97,7 @@ describe('the app log', () => {
     await expect.poll(async () => (await context.app.logs.snapshot()).map(({ text }) => text)).toEqual(['from the window', '[main] after the window']);
   });
 
-  it('keeps an error a window logged while the app opened, though 600 lines came after it', async () => {
+  it('keeps an error that a window logged while the app opened, even when 600 lines follow it', async () => {
     await using context = await launchSlowPage("console.error('broke'); for (let i = 1; i <= 600; i++) console.log('line ' + i)");
     await context.app.open();
 
@@ -114,7 +114,7 @@ describe('the app log', () => {
     await expect.poll(async () => (await context.app.logs.snapshot()).map(({ text }) => text.slice(0, 5))).toEqual(['broke', '3xxxx', '4xxxx']);
   });
 
-  it('keeps every console line a window logged while the app opened, though dialogs opened after them', async () => {
+  it('keeps every console line that a window logged while the app opened, even when dialogs open after them', async () => {
     const dialogs: string[] = [];
     await using context = await launchSlowPage("for (let i = 1; i <= 500; i++) console.log('line ' + i); for (let i = 0; i < 5; i++) alert('Heads up')", {
       onEvent: (event) => {
@@ -130,7 +130,7 @@ describe('the app log', () => {
     expect((await context.screen.logs.snapshot()).map(({ text }) => text)).toEqual(Array.from({ length: 500 }, (_, index) => `line ${index + 1}`));
   });
 
-  it('logs a string V8 shortened inside an object as …, so no part of a secret reaches the log', async () => {
+  it('logs … for a string that V8 shortens inside an object so no part of a secret appears in the log', async () => {
     const token = `tok_${'a1b2c3d4e5'.repeat(14)}`;
     await using context = await launchApp(LOADED);
     await context.app.open();

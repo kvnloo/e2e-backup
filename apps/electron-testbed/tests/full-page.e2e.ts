@@ -37,7 +37,7 @@ test.afterEach(() => {
   }
 });
 
-test('paints the masks of a whole-page comparison where their elements sit on a scrolled page', async ({ app, screen }) => {
+test('paints masks at their elements\' positions on a scrolled page during a whole-page comparison', async ({ app, screen }) => {
   // One image pixel per CSS pixel, so the screenshot stored here has the size of the one the comparison takes.
   await app.open({ launchArguments: ['--force-device-scale-factor=1'] });
   const load = (url: string) => app.evaluate(({ BrowserWindow }, address) => BrowserWindow.getAllWindows()[0]?.loadURL(address), url);

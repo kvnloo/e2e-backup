@@ -46,9 +46,9 @@ describe('screen.activate', () => {
   });
 });
 
-describe('a read of a window that closes under it', () => {
+describe('reading a window that closes', () => {
   // A read can fail on a closed window before the window's close event arrives, as these reads do.
-  it('fails the read of a named window that closes while it is read, and reads no other window in its place', async () => {
+  it('fails when a named window closes during a read, and reads no other window in its place', async () => {
     const surface = testSurface();
     const windows = surface['windowList'];
     openWindow(windows, '1');
@@ -65,7 +65,7 @@ describe('a read of a window that closes under it', () => {
     expect(read).toEqual([second.serial]);
   });
 
-  it('reads the window shown in its place when the shown window closes under a read that names none', async () => {
+  it('reads the window shown in its place when the shown window closes during a read that names no window', async () => {
     const surface = testSurface();
     const windows = surface['windowList'];
     const first = openWindow(windows, '1');

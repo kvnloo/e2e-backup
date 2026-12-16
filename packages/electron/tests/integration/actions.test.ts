@@ -13,7 +13,7 @@ import { dataUrl, launchApp, oneWindow, tempFolder } from './app.ts';
 const NOTE = { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') };
 
 describe('a tap', () => {
-  it('taps a button far down a page the window zooms', async () => {
+  it('taps a button far down a page in a zoomed window', async () => {
     const page = '<body style="margin:0"><div style="height:30000px"></div><button style="height:12px" onclick="document.querySelector(\'output\').textContent = \'Tapped\'">Far</button><output></output></body>';
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false, width: 800, height: 600, webPreferences: { zoomFactor: 1.5 } }).loadURL(${JSON.stringify(dataUrl(page))}));`);
     await context.app.open();
@@ -41,7 +41,7 @@ describe('a tap', () => {
 });
 
 describe('check()', () => {
-  it('checks a switch known by ElementInternals, a role list, or an upper-case aria-checked, and leaves a checked one alone', async () => {
+  it('checks a switch defined by ElementInternals, a role list, or an upper-case aria-checked, and leaves a checked one alone', async () => {
     const page = `<body>
       <x-switch tabindex="0" style="display:block;width:40px;height:20px">Internal</x-switch>
       <div role="switch checkbox" aria-checked="false" tabindex="0" style="width:40px;height:20px" onclick="this.setAttribute('aria-checked', String(this.getAttribute('aria-checked') !== 'true')); log('Listed ' + this.getAttribute('aria-checked'))">Listed</div>
@@ -74,7 +74,7 @@ describe('check()', () => {
     await expect(context.screen.getByRole('status')).toHaveText('Internal true; Listed true;');
   });
 
-  it('checks the control a label\'s text names, and says why when the page undoes the click', async () => {
+  it('checks the control that a label\'s text names, and reports why when the page undoes the click', async () => {
     const page = `<body>
       <label><input type="checkbox">Plain</label>
       <label><input type="checkbox" aria-disabled="true">Locked</label>
@@ -159,7 +159,7 @@ describe('fill()', () => {
 });
 
 describe('setInputFiles', () => {
-  it('refuses files when the chooser\'s input stops taking files, and fires no change', async () => {
+  it('refuses files when the chooser\'s input stops taking files, and fires no change event', async () => {
     const page = `<body>
       <input id="picker" type="file" style="display:none" onchange="document.querySelector('output').textContent = 'changed'">
       <button onclick="const picker = document.getElementById('picker'); picker.click(); picker.type = 'text'">Pick</button><output>none</output></body>`;
@@ -171,7 +171,7 @@ describe('setInputFiles', () => {
     await expect(context.screen.getByRole('status')).toHaveText('none');
   });
 
-  it('gives a folder\'s files to an input that takes a folder, and refuses a folder or a file where it does not fit', async () => {
+  it('gives a folder\'s files to an input that takes a folder, and refuses a folder or a file that the input does not take', async () => {
     const folder = tempFolder();
     mkdirSync(path.join(folder, 'sub'));
     writeFileSync(path.join(folder, 'a.txt'), 'a');
@@ -217,7 +217,7 @@ describe('setInputFiles', () => {
     await expect(screen.getByRole('status')).toHaveText(uploaded);
   });
 
-  it('gives files to a chooser input the app never put in the document', async () => {
+  it('gives files to a chooser input that the app never added to the document', async () => {
     const page = '<body><button onclick="const picker = document.createElement(\'input\'); picker.type = \'file\'; picker.onchange = () => { document.querySelector(\'output\').textContent = picker.files[0].name + \' \' + picker.files[0].type; }; picker.click()">Pick</button><output></output></body>';
     await using context = await launchApp(oneWindow(page));
     await context.app.open();

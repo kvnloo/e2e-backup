@@ -38,7 +38,7 @@ function filesIn(folder: string): string[] {
 }
 
 describe('context.waitForDownload', () => {
-  it('fails a download wait in its time, without running the trigger, while the main process is busy', async () => {
+  it('fails a download wait within its timeout, without running the trigger, while the main process is busy', async () => {
     await using context = await launchApp(LOADED);
     await context.app.open();
 
@@ -77,7 +77,7 @@ describe('context.waitForDownload', () => {
 });
 
 describe.skipIf(process.platform === 'win32')('downloads', () => {
-  it('saves a download from a session the app made before any window into the test\'s own folder', async () => {
+  it('saves a download into the test\'s folder when the app creates the session before opening any window', async () => {
     await using context = await launchApp(`app.setPath('downloads', require('node:path').join(__dirname, 'outside'));
     app.whenReady().then(() => {
       require('electron').session.fromPartition('persist:later');
@@ -100,7 +100,7 @@ describe.skipIf(process.platform === 'win32')('downloads', () => {
     expect(filesIn(outside)).toEqual([]);
   });
 
-  it('numbers a download past a name the app saved itself, and past a file written after launch', async () => {
+  it('numbers a download to avoid a filename that the app saved itself or a file written after launch', async () => {
     await using context = await launchApp(savingFirstDownloadIn(`app.getPath('downloads')`));
     await context.app.open();
     const origin = new URL(await context.screen.url()).origin;
@@ -120,7 +120,7 @@ describe.skipIf(process.platform === 'win32')('downloads', () => {
     expect(readFileSync(path.join(downloads, 'notes.txt'), 'utf8')).toBe('the app\'s own');
   });
 
-  it('numbers a download past a name an unfinished download holds', async () => {
+  it('numbers a download to avoid a filename that an unfinished download holds', async () => {
     await using context = await launchApp(`let first = true;
     app.whenReady().then(() => {
       require('electron').session.defaultSession.on('will-download', (_event, item) => {
@@ -152,7 +152,7 @@ describe.skipIf(process.platform === 'win32')('downloads', () => {
     await expect.poll(() => readFileSync(path.join(downloads, 'report (1).txt'), 'utf8')).toBe('now');
   });
 
-  it('keeps a download\'s own name when the app saved one of that name in another folder', async () => {
+  it('keeps a download\'s original filename when the app saves a file with that name in another folder', async () => {
     await using context = await launchApp(savingFirstDownloadIn(`__dirname, 'exports'`));
     await context.app.open();
     const origin = new URL(await context.screen.url()).origin;

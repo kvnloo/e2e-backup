@@ -145,7 +145,7 @@ describe('video', () => {
     expect(Date.now() - started).toBeLessThan(14_000);
   });
 
-  it('ends a recording of a window whose page never yields, with no video', async () => {
+  it('ends a recording with no video when the window\'s page never yields', async () => {
     const artifacts = tempFolder();
     await using context = await launchApp(TWO_WINDOWS, { artifactsDir: artifacts });
     await context.app.open();
@@ -192,7 +192,7 @@ app.on('block', (marker) => {
     expect(Date.now() - started).toBeLessThan(8000);
   });
 
-  it('records nothing of a window that shows a file outside the app', async () => {
+  it('records nothing from a window that shows a file outside the app', async () => {
     const outside = path.join(tempFolder(), 'outside.html');
     writeFileSync(outside, '<title>Outside</title><body style="margin:0;background:rgb(0,0,255)">');
     await using context = await launchApp(`app.whenReady().then(async () => {

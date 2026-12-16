@@ -107,7 +107,7 @@ describe('the agent typing into the focused element', () => {
     await expect(screen.getByRole('status')).toHaveText('abc');
   });
 
-  it('types into a canvas or a widget that takes keys of its own, and refuses a link, a select, or the page', async () => {
+  it('types into a canvas or a widget that handles its own key input, and refuses a link, a select, or the page', async () => {
     const typing = typingAgent();
     await using context = await launchApp(showing(`
       <canvas id="canvas" tabindex="0"></canvas>

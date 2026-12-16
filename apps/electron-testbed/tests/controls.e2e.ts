@@ -300,7 +300,7 @@ test.describe('a shown window that closes', () => {
 });
 
 test.describe('an app that quits on its own', () => {
-  test('says so, with its exit code, rather than that it was never opened', async ({ app, screen }) => {
+  test('fails later calls and reports that the app quit with its exit code, not that it was never opened', async ({ app, screen }) => {
     await app.open();
     await app.evaluate(({ app: main }) => setTimeout(() => main.exit(4), 50));
     // The exit code is known once the process has ended, and on Windows a process that called app.exit() can take over a second to.

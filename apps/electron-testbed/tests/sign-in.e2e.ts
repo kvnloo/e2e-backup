@@ -279,7 +279,7 @@ test.describe('sign-in window', () => {
     await expect(screen.getByTestId('ask-result')).toHaveText('confirm returned false');
   });
 
-  test('answers a dialog as the newest context.onDialog handler says, and as the one before once it is removed', async ({ context, screen }) => {
+  test('answers a dialog using the newest context.onDialog handler, and uses the previous handler once the newest one is removed', async ({ context, screen }) => {
     await context.onDialog('accept');
     const seen: string[] = [];
     const off = await context.onDialog(async (dialog) => {

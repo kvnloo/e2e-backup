@@ -38,7 +38,7 @@ describe.skipIf(process.platform === 'win32')('an app with no inspector', () => 
     await expect.poll(() => (existsSync(downloads) ? readdirSync(downloads) : [])).toContain('saved.txt');
   });
 
-  it('reads the pages of a packaged app whose splash window closes while it opens', async () => {
+  it('reads the pages of a packaged app whose splash window closes while the app opens', async () => {
     await using context = await launchApp(`app.on('window-all-closed', () => undefined);
     app.whenReady().then(() => {
       const splash = new BrowserWindow({ show: false });

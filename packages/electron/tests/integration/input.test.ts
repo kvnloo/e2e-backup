@@ -60,7 +60,7 @@ describe('pointer input in a hidden window', () => {
 });
 
 describe('held input across windows', () => {
-  it('leaves no modifier held in other windows after a key press times out on a busy one', async () => {
+  it('leaves no modifier held in other windows after a key press times out on a busy window', async () => {
     const page = (title: string) => JSON.stringify(dataUrl(`<title>${title}</title><input aria-label="Field" value="abc">`));
     await using context = await launchApp(`app.whenReady().then(async () => {
   await new BrowserWindow({ show: false }).loadURL(${page('First')});

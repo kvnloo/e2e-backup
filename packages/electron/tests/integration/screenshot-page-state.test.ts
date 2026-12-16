@@ -8,7 +8,7 @@ import { expect } from 'e2e';
 import { launchApp, oneWindow, SHOWN } from './app.ts';
 
 describe('a screenshot', () => {
-  it('leaves an animation the app paused paused, and resumes an endless one', async () => {
+  it('keeps an animation paused when the app paused it, and resumes an endless animation', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title><div id="paused"></div><div id="running"></div><script>
       for (const id of ['paused', 'running']) document.getElementById(id).animate([{ opacity: 0 }, { opacity: 1 }], { duration: 1000, iterations: Infinity });
       document.getElementById('paused').getAnimations()[0].pause();
@@ -21,7 +21,7 @@ describe('a screenshot', () => {
     expect(await screen.evaluate(() => ['paused', 'running'].map((id) => document.getElementById(id)?.getAnimations()[0]?.playState))).toEqual(['paused', 'running']);
   });
 
-  it('gives back the caret colours the app set, in a shadow root that resets styles and on plain text too', async () => {
+  it('restores the caret colours that the app set, including in a shadow root that resets styles and on plain text', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <style>textarea { caret-color: red !important; }</style>
       <textarea id="styled"></textarea>

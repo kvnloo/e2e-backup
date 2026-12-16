@@ -33,7 +33,7 @@ async function closeDialog(screen: ElectronScreen, id: string): Promise<void> {
 }
 
 describe('controls', () => {
-  it('refuses to tap a button a disabled fieldset or an aria-disabled part of its component disables', async () => {
+  it('refuses to tap a button when a disabled fieldset or an aria-disabled part of its component disables it', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <fieldset disabled><button onclick="document.querySelector('output').value++">In fieldset</button></fieldset>
       <span id="host"><button onclick="document.querySelector('output').value++">Slotted</button></span>
@@ -52,7 +52,7 @@ describe('controls', () => {
     await expect(screen.getByRole('status')).toHaveText('0');
   });
 
-  it('refuses input to controls an inert element, an inert slot of a component, or a modal dialog in a closed shadow root blocks', async () => {
+  it('refuses input to controls when an inert element, an inert slot of a component, or a modal dialog in a closed shadow root blocks them', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       ${select('background')}
       <span id="open-component">${select('open-slotted')}</span>
@@ -90,7 +90,7 @@ describe('controls', () => {
     await expect(screen.locator('#background')).toHaveValue('B');
   });
 
-  it('taps a field its own label is drawn over, as a floating label is', async () => {
+  it('taps a field when its own label covers it, such as a floating label', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <div style="position: relative">
         <input id="name" style="width: 200px; height: 40px">
@@ -197,7 +197,7 @@ describe('controls', () => {
     await expect(screen.locator('#locked')).toHaveText('Keep original');
   });
 
-  it('types nothing into an editor whose focus handler rebuilds it, and refuses one that hands focus to another field', async () => {
+  it('types nothing into an editor whose focus handler rebuilds it, and refuses an editor that moves focus to another field', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <div id="rebuilt" contenteditable onfocus="this.innerHTML = 'Before <span>New</span> after'">Before <span data-testid="part">Old</span> after</div>
       <div id="handing" contenteditable onfocus="document.getElementById('other').focus()">Old</div>
@@ -215,7 +215,7 @@ describe('controls', () => {
 });
 
 describe('a modal dialog', () => {
-  it('blocks the page behind a modal dialog in a shadow root, and takes input in a modal under an inert element', async () => {
+  it('refuses input to the page behind a modal dialog in a shadow root, and takes input in a modal under an inert element', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <input id="file" type="file">
       <span id="host"></span>
@@ -275,7 +275,7 @@ describe('a modal dialog', () => {
     }
   });
 
-  it('finds the top modal dialog when it lets clicks through, when the lower one sits off screen, and when it opens from inside the lower one', async () => {
+  it('finds the top modal dialog when it lets clicks through, when a lower modal sits off screen, and when the top modal opens from inside a lower one', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <dialog id="lower" style="width: 300px; height: 200px">${select('under')}</dialog>
       <dialog id="see-through" style="pointer-events: none; width: 400px; height: 300px; border: 0; padding: 0; background: transparent">

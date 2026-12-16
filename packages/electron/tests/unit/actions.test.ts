@@ -59,7 +59,7 @@ describe('setInputFilePayloads', () => {
 });
 
 describe('fill', () => {
-  it('checks and writes only the control a label named when the fill began, never one the label comes to name', async () => {
+  it('checks and writes only the control that a label names when fill starts, not a control that the label later names', async () => {
     const calls: [number, keyof NodeOps][] = [];
     const answers: { readonly [K in keyof NodeOps]?: ReturnType<NodeOps[K]> } = { checkEditable: { ok: true }, setValue: null, selectContents: 'selected' };
     // The label text, node 1, names control 5 when the fill starts; by any later read, the label names its replacement, node 9.

@@ -33,7 +33,7 @@ const NOTE = [{ name: 'note.txt', mimeType: 'text/plain', base64: btoa('note') }
 const run: (node: FakeInput, name: 'setFiles' | 'clearFiles', args: readonly unknown[]) => void = new Function('Element', 'HTMLInputElement', 'DataTransfer', `return (${nodeOp.toString()})`)(FakeElement, FakeInput, FakeDataTransfer);
 
 describe('setFiles', () => {
-  it('refuses an input the test named once it is out of the document, gives it no files, and fires no change event', () => {
+  it('refuses a named input when it is no longer in the document, gives it no files, and fires no change event', () => {
     const input = new FakeInput(false);
     const fired: string[] = [];
     input.addEventListener('change', (event) => fired.push(event.type));
@@ -45,7 +45,7 @@ describe('setFiles', () => {
 });
 
 describe('clearFiles', () => {
-  it('refuses an input the test named once it is out of the document, keeps its files, and fires no change event', () => {
+  it('refuses a named input when it is no longer in the document, keeps its files, and fires no change event', () => {
     const input = new FakeInput(false);
     const files = [new File(['note'], 'note.txt')];
     input.files = files;

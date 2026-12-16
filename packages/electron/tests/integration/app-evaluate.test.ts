@@ -8,7 +8,7 @@ import { expect } from 'e2e';
 import { dataUrl, launchApp } from './app.ts';
 
 describe('app.evaluate', () => {
-  it('returns NaN and Infinity from the main process, and refuses an argument JSON cannot carry', async () => {
+  it('returns NaN and Infinity from the main process, and refuses an argument that JSON cannot represent', async () => {
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl('<title>Loaded</title>'))}));`);
     await context.app.open();
 

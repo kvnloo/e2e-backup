@@ -62,7 +62,7 @@ async function inFrame(context: Context<ElectronEngine>, suffix: string, script:
 }
 
 describe('screen.back()', () => {
-  it('goes back only once the previous page has finished loading', async () => {
+  it('goes back and waits for the previous page to finish loading before back() returns', async () => {
     await using context = await launchApp(slowFirstPage(1500));
     await context.app.open();
     // FIXME: The page goes to `/b` itself rather than through a tap on a link: Electron drops a tap that arrives before
@@ -78,7 +78,7 @@ describe('screen.back()', () => {
     expect(await context.screen.evaluate(() => document.readyState)).toBe('complete');
   });
 
-  it('fails back() with no page to go back to, and says a back that timed out while the page loaded may have happened', async () => {
+  it('fails back() when there is no previous page, and reports that a back() that times out while a page loads may have happened', async () => {
     await using context = await launchApp(slowFirstPage(5000));
     await context.app.open();
 
@@ -153,7 +153,7 @@ describe('screen.back()', () => {
     expect(await context.screen.getByRole('heading').textContent()).toBe('one');
   });
 
-  it('goes back through a history entry a frame made', async () => {
+  it('goes back through a history entry that a frame made', async () => {
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadFile(require('node:path').join(__dirname, 'outer.html')));`, {}, {
       files: { 'outer.html': '<title>Outer</title><iframe src="inner.html"></iframe>', 'inner.html': '<title>Inner</title><h1>Inner</h1>' },
     });
@@ -170,7 +170,7 @@ describe('screen.back()', () => {
   });
 
   // The page is on 127.0.0.1 and its frame on localhost: another site, which Chromium puts in another renderer.
-  it('goes back through a history entry a cross-site frame made', async () => {
+  it('goes back through a history entry that a cross-site frame made', async () => {
     await using context = await launchApp(servers(['<title>Outer</title><iframe src="http://localhost:{port}/inner"></iframe>', '<title>Inner</title><h1>Inner</h1>']));
     await context.app.open();
     await expect.poll(async () => (await frameUrls(context)).join()).toMatch(/^http:\/\/localhost:\d+\/inner$/);
@@ -205,7 +205,7 @@ describe('screen.back()', () => {
   });
 
   // The page and the innermost frame are on 127.0.0.1, the frame between them on localhost, so the innermost frame's parent is in another renderer.
-  it('goes back through a history entry a cross-site frame inside another made', async () => {
+  it('goes back through a history entry that a cross-site frame inside another frame made', async () => {
     await using context = await launchApp(servers([
       '<title>Outer</title><iframe src="http://localhost:{port}/middle"></iframe>',
       '<title>Middle</title><iframe src="http://127.0.0.1:{port}/deep"></iframe>',

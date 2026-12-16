@@ -11,7 +11,7 @@ import { dataUrl, launchApp } from './app.ts';
 const ASKING = dataUrl('<title>Asking</title><button onclick="const answers = document.querySelector(\'output\'); answers.value = (answers.value + \' \' + confirm(\'Sure?\')).trim()">Ask</button><output></output>');
 
 describe('dialogs', () => {
-  it('dismisses a dialog whose handler neither answers it nor succeeds, and says why in the next step\'s failure and an error event', async () => {
+  it('dismisses a dialog when its handler fails or returns without answering it, and reports the reason in the next step\'s failure and in an error event', async () => {
     const errors: unknown[] = [];
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(ASKING)}));`, {
       onEvent: (event) => {

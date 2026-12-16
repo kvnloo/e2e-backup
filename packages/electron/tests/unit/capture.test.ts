@@ -27,7 +27,7 @@ function windowWith(onCapture: (page: PageTarget) => void) {
 }
 
 describe('screenshotBytes', () => {
-  it('withholds the screenshot of a window that left the app while it was captured', async () => {
+  it('withholds the screenshot when a window leaves the app during capture', async () => {
     let left = false;
     const window = windowWith(() => {
       left = true;
@@ -36,7 +36,7 @@ describe('screenshotBytes', () => {
     await expect(screenshotBytes(new DevTools(), window, () => (left ? 'the window left the app' : undefined))).rejects.toMatchObject({ code: 'POLICY_DENIED', message: 'the window left the app' });
   });
 
-  it('withholds the screenshot of a window that loaded another document while it was captured', async () => {
+  it('withholds the screenshot when a window loads another document during capture', async () => {
     const window = windowWith((page) => page.documentChanged());
 
     await expect(screenshotBytes(new DevTools(), window, () => undefined)).rejects.toMatchObject({

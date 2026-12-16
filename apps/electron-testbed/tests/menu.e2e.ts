@@ -106,7 +106,7 @@ test.describe('screen.keyboard.press({ native: true })', () => {
     expect((await counts(app)).menuCounts).toBe(0);
   });
 
-  test.skipIf(process.platform !== 'darwin')('refuses a view inside a window, which has no OS window of its own', async ({ app, context }) => {
+  test.skipIf(process.platform !== 'darwin')('refuses a view inside a window because the view has no OS window of its own', async ({ app, context }) => {
     await app.open();
     await app.evaluate(({ BrowserWindow, WebContentsView }) => {
       const view = new WebContentsView();

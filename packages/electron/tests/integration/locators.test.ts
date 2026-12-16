@@ -44,7 +44,7 @@ describe('locators', () => {
     expect(inspect(failure)).toContain('the window was read only in part (more than 50000 elements)');
   });
 
-  it('leaves a control under aria-hidden out of role queries, which text and CSS locators still find', async () => {
+  it('leaves a control under aria-hidden out of role queries, while text and CSS locators still find it', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <div aria-hidden="true"><button id="copy">Save</button></div>
       <button>Save</button>
@@ -90,7 +90,7 @@ describe('locators', () => {
     await expect(screen.locator('button')).toHaveText(['light', 'shadow', 'after']);
   });
 
-  it('hides a checkbox its label would draw when an ancestor is display: none or hidden', async () => {
+  it('hides a checkbox drawn by its label when an ancestor has display: none or hidden', async () => {
     const box = 'style="position: absolute; width: 0; height: 0; margin: 0; border: 0; padding: 0"';
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <label for="drawn">Drawn</label><input type="checkbox" id="drawn" ${box}>
@@ -105,7 +105,7 @@ describe('locators', () => {
     await expect(screen.locator('#unlisted')).toBeHidden();
   });
 
-  it('finds by CSS or test id elements a page never shows: the head\'s title and meta, a table column, canvas fallback content', async () => {
+  it('finds elements that a page never shows, such as head title and meta, table columns, and canvas fallback content, by CSS or test id', async () => {
     await using context = await launchApp(oneWindow(`<html><head><title>Invoices</title><meta name="theme-color" content="#123456"></head><body>
       <table><colgroup><col data-testid="amount"></colgroup><tr><td>1</td></tr></table>
       <canvas><button id="fallback">Redraw</button></canvas>
@@ -120,7 +120,7 @@ describe('locators', () => {
     await expect(screen.getByText('Invoices')).toHaveCount(0);
   });
 
-  it('says the page\'s html element is in the viewport', async () => {
+  it('reports that the page\'s html element is in the viewport', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title><p>Text</p>`));
     await context.app.open();
     const { screen } = context;
@@ -150,7 +150,7 @@ describe('locators', () => {
     await expect(screen.locator('#host .hit')).toHaveCount(0);
   });
 
-  it('says how much of an element a clipping scroller leaves in the viewport', async () => {
+  it('reports how much of an element a clipping scroller leaves in the viewport', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title>
       <body style="margin: 0">
         <div style="width: 100px; height: 100px; overflow: hidden; position: relative">

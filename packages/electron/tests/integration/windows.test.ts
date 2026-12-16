@@ -40,7 +40,7 @@ describe('windows', () => {
     expect(await context.screens()).toHaveLength(1);
   });
 
-  it('keeps the page and its state when a reload meets a beforeunload guard', async () => {
+  it('keeps the page and its state when a beforeunload handler blocks a reload', async () => {
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(GUARDED)}));`);
     await context.app.open();
     // Chromium honours the guard on a reload only in a page its user has acted in: without the tap, the page reloads.
