@@ -1696,9 +1696,15 @@ such as a recording, on `lease.id`.
   that release fails, the `CANCELLED` error and a progress line name the
   lease.
 
-A `ConfigurationError` thrown from `acquire`, such as `INVALID_CONFIG` for a
-missing API key, fails the run with that code. Any other error from
-`acquire` is `ENGINE_FAILURE`.
+An error thrown from `acquire` fails with one of these codes, whether the
+lease was for a worker slot, a replacement, or an attempt:
+
+| `acquire` throws | Code |
+| --- | --- |
+| Anything, once its request was cancelled | `CANCELLED` |
+| A `ConfigurationError`, such as `INVALID_CONFIG` for a missing API key | The error's own code |
+| An `EngineError`, such as `OPERATION_TIMEOUT` | The error's own code |
+| Any other error | `ENGINE_FAILURE` |
 
 For an authenticated CDP connection, implement `cdpHeaders(lease, request)`
 and read credentials from `request.env` in the worker. Headers never travel
