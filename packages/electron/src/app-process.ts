@@ -502,6 +502,25 @@ export class AppProcess {
     return source === undefined ? undefined : /^window:(\d+):/.exec(source)?.[1];
   }
 
+  async focusApp(page: PageTarget): Promise<void> {
+    const app = this.app;
+    if (app === undefined) throw this.notRunning();
+    const main = await answerWithin(app.main, ANSWER_MS);
+    if (main === undefined) return;
+    await main
+      .evaluate(({ app: electronApp, BrowserWindow, webContents }, targetId) => {
+        electronApp.focus({ steal: true });
+        const contents = webContents.fromDevToolsTargetId(targetId);
+        const win = contents === undefined || contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents);
+        if (win !== null && !win.isDestroyed()) {
+          if (win.isMinimized()) win.restore();
+          win.show();
+          win.focus();
+        }
+      }, page.targetId)
+      .catch(() => undefined);
+  }
+
   async closeWindow(page: PageTarget): Promise<void> {
     const app = this.app;
     if (app === undefined) throw this.notRunning();
