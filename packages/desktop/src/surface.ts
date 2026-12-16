@@ -1567,10 +1567,17 @@ export class DesktopSurface {
     this.requireMacMenu('app.menu');
     this.requireApp();
     const operation = withDeadline(context);
-    await this.requireRunning();
-    this.unlessLocked();
+    const owner = this.handle;
     const pid = this.appProcess.pid;
     if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
+    await this.requireRunning();
+    if (this.handle !== owner) {
+      throw invalidState('app.menu.items: the context that asked for the menu closed before the read went to the driver');
+    }
+    if (this.appProcess.pid !== pid) {
+      throw invalidState('app.menu.items: the app closed or restarted before the read went to the driver');
+    }
+    this.unlessLocked();
     const raw = await this.read('app.menu.items', operation, (driver, timeoutMs) => driver.menuBar(pid, timeoutMs)).catch((cause: unknown) => {
       if (cause instanceof DriverFailure && cause.code === 'ELEMENT_NOT_FOUND') this.unlessLocked();
       throw translateMenuError(cause, 'app.menu.items', false);
@@ -1583,8 +1590,6 @@ export class DesktopSurface {
     this.requireApp();
     const operation = withDeadline(context);
     const owner = this.handle;
-    await this.requireRunning();
-    this.unlessLocked();
     const pid = this.appProcess.pid;
     if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
     const requireSameApp = async (): Promise<void> => {
@@ -1596,6 +1601,8 @@ export class DesktopSurface {
         throw invalidState('app.menu.click: the app closed or restarted before the click went to the driver; nothing was sent');
       }
     };
+    await requireSameApp();
+    this.unlessLocked();
     await pressMenuPath({
       deadline: waitDeadline(operation.timeoutMs),
       signal: operation.signal,
