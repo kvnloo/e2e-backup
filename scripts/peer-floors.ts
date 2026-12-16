@@ -35,6 +35,9 @@ function releasedVersions(git: Git, shallow: boolean) {
 /** Later commits can add exports while a release still awaits its tag. */
 function versionCommit(git: Git, peer: string, floor: string) {
   const file = `packages/${peer === 'e2e' ? 'e2e' : 'core'}/package.json`;
+  // A local changeset version can update the manifest before there is a commit to read.
+  const head = git('show', `HEAD:${file}`);
+  if (head && (JSON.parse(head) as PackageManifest).version !== floor) return undefined;
   const ref = git('log', '-1', '--format=%H', `-S"version": "${floor}"`, 'HEAD', '--', file)?.trim();
   if (!ref) throw new Error(`Cannot find the version commit for ${peer}@${floor} in ${file}`);
   return ref;
@@ -79,7 +82,7 @@ function plannedVersions(packages: Package[], changesets: Changeset[], fixed: st
 }
 
 /** Check published peer floors, dropped minors, and engine imports against the same release plan. */
-export function peerFloors(packages: Package[], changesets: Changeset[], fixed: string[][], git: Git) {
+export function peerFloors(packages: Package[], changesets: Changeset[], fixed: string[][], git: Git, root = REPO_ROOT) {
   const next = plannedVersions(packages, changesets, fixed);
   const breaking = new Set(changesets.filter(({ summary }) => summary.startsWith(BREAKING))
     .flatMap(({ releases }) => releases.filter(({ type }) => type === 'minor').map(({ name }) => name)));
@@ -122,7 +125,7 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
     const previous = latest.get(name);
     let baseline: PackageManifest | undefined;
     if (previous?.startsWith('0.') && !breaking.has(name)) {
-      const file = relative(REPO_ROOT, path).split(sep).join('/');
+      const file = relative(root, path).split(sep).join('/');
       const source = git('show', `${released.get(name)?.get(previous)}:${file}`);
       if (!source) throw new Error(`Cannot read ${file} at ${name}@${previous}`);
       baseline = JSON.parse(source) as PackageManifest;
@@ -152,7 +155,7 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
       if (!available) {
         const ref = tag ?? (versioned.get(peer) === floor ? versionCommit(git, peer, floor) : undefined);
         available = engineExports(peer, (file) =>
-          ref === undefined ? readFileSync(join(REPO_ROOT, file), 'utf8') : git('show', `${ref}:${file}`));
+          ref === undefined ? readFileSync(join(root, file), 'utf8') : git('show', `${ref}:${file}`));
         exports.set(key, available);
       }
       for (const symbol of names) {

@@ -292,10 +292,12 @@ calls (a big launch, `1.0`) opens with `**Release:**` and may be a `minor` or
 users without a `package.json` edit.
 
 Set a sibling peer's minimum to a published version or the version the
-pending changesets will release. Check that it exports every value you import
-from `e2e/engine` or `@e2e-dev/core/engine`. If raising the minimum drops a
-supported `0.x` minor, give the dependent package a `**Breaking:**` minor
-changeset. Before `pnpm check`, run `git fetch --unshallow --tags` in a shallow
+pending changesets will release. Use named imports for runtime values from
+`e2e/engine` and `@e2e-dev/core/engine` so the check can verify each export
+at the minimum version. If raising the minimum drops a supported `0.x` minor,
+give the dependent package a `**Breaking:**` minor changeset.
+
+Before `pnpm check`, run `git fetch --unshallow --tags` in a shallow
 clone or `git fetch --tags` in a full clone without release tags. Without that
 history, the check uses changelogs and cannot verify previous ranges or exports.
 

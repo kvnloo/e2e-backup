@@ -2,8 +2,6 @@ import { globSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { transformSync, type JsPlugin } from '@swc-next/transformer';
 
-type Node = Parameters<NonNullable<JsPlugin['visitor']['enter']>>[0];
-
 /** Only the two public engine entry points have a floor checked here. */
 function isEngine(module: unknown): module is string {
   return module === 'e2e/engine' || module === '@e2e-dev/core/engine';
@@ -27,52 +25,29 @@ export function engineImports(dir: string, problems: string[]) {
   for (const file of globSync('src/**/*.ts', { cwd: dir })) {
     const source = readFileSync(join(dir, file), 'utf8');
     if (!source.includes('e2e/engine') && !source.includes('@e2e-dev/core/engine')) continue;
-    const namespaces = new Map<string, string>();
-    const checked = new WeakSet<Node>();
-    function namespace(node: Node): string | undefined {
-      if (node.type === 'ParenthesizedExpression') return namespace(node.expression);
-      if (node.type === 'Identifier') return namespaces.get(node.name);
-      if (node.type !== 'AwaitExpression' || node.argument.type !== 'ImportExpression') return;
-      const specifier = node.argument.source;
-      if (specifier.type !== 'Literal' || !isEngine(specifier.value)) return;
-      checked.add(node.argument);
-      return specifier.value;
-    }
     function unsupported(module: string) {
       problems.push(`${join(dir, file)}: cannot verify exports from ${module}. Use named imports.`);
-    }
-    function property(module: string, key: Node, computed: boolean) {
-      if (!computed && key.type === 'Identifier') add(module, key.name);
-      else if (key.type === 'Literal' && typeof key.value === 'string') add(module, key.value);
-      else unsupported(module);
     }
     visit(source, {
       ImportDeclaration(node) {
         if (node.importKind === 'type' || !isEngine(node.source.value)) return;
         for (const spec of node.specifiers) {
-          if (spec.type === 'ImportNamespaceSpecifier') namespaces.set(spec.local.name, node.source.value);
-          if (spec.type === 'ImportSpecifier' && spec.importKind !== 'type') {
+          if (spec.type !== 'ImportSpecifier') unsupported(node.source.value);
+          else if (spec.importKind !== 'type') {
             add(node.source.value, spec.imported.type === 'Identifier' ? spec.imported.name : spec.imported.value);
           }
         }
       },
       ImportExpression(node) {
-        if (node.source.type === 'Literal' && isEngine(node.source.value) && !checked.has(node)) unsupported(node.source.value);
+        const specifier = node.source;
+        if (specifier.type === 'Literal' && isEngine(specifier.value)) unsupported(specifier.value);
+        if (specifier.type === 'TemplateLiteral' && specifier.expressions.length === 0) {
+          const module = specifier.quasis[0]?.value.cooked;
+          if (isEngine(module)) unsupported(module);
+        }
       },
-      VariableDeclarator(node) {
-        const module = node.init && namespace(node.init);
-        if (!module) return;
-        if (node.id.type === 'Identifier') namespaces.set(node.id.name, module);
-        else if (node.id.type === 'ObjectPattern') {
-          for (const prop of node.id.properties) {
-            if (prop.type === 'Property') property(module, prop.key, prop.computed);
-            else unsupported(module);
-          }
-        } else unsupported(module);
-      },
-      MemberExpression(node) {
-        const module = namespace(node.object);
-        if (module) property(module, node.property, node.computed);
+      ExportAllDeclaration(node) {
+        if (node.exportKind !== 'type' && node.exported && isEngine(node.source.value)) unsupported(node.source.value);
       },
       ExportNamedDeclaration(node) {
         if (node.exportKind === 'type' || !node.source) return;
