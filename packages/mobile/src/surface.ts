@@ -178,7 +178,7 @@ function keyboardTop(raw: RawSnapshot, viewport: ViewportSize): number | undefin
  * across an action. `originUnknown` is set when the capture could not place
  * its window on the screen, so its rects may be window-local.
  */
-type ProjectedScreen = ProjectedSnapshot & { readonly keyboardVisible: boolean; readonly originUnknown: boolean };
+type ProjectedScreen = ProjectedSnapshot & { readonly keyboardVisible: boolean; readonly keyboardMoving: boolean; readonly originUnknown: boolean };
 
 /**
  * Whether the capture's producer measured the soft keyboard on screen:
@@ -205,6 +205,12 @@ const NO_ADB_TEXT_PROVIDERS: ReadonlySet<string> = new Set(['browserstack', 'tes
  */
 function keyboardShowing(raw: RawSnapshot): boolean {
   return keyboardShownIn(raw, isTruncated(raw)) === true;
+}
+
+/** Whether a capture reads the keyboard as moving: it is up or sliding, not still to open. */
+function keyboardMoving(raw: RawSnapshot): boolean {
+  const shown = keyboardShownIn(raw, isTruncated(raw));
+  return typeof shown === 'object' && shown.settling === true;
 }
 
 /**
@@ -1535,6 +1541,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
       }),
       keyboardVisible: keyboardShowing(raw),
+      keyboardMoving: keyboardMoving(raw),
       originUnknown: raw.warnings?.includes(ORIGIN_WARNING) === true,
     };
     this.latestScreen = projected;
@@ -1910,10 +1917,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * Whether a test's action on `entry` may have opened the iOS keyboard. A
    * touch counts only on an enabled field without focus, and not on an
    * unclassified `other`: that is as often a pressable around text, and every
-   * tap on one would wait for a keyboard that never comes.
+   * tap on one would wait for a keyboard that never comes. A capture that
+   * reads the keyboard as moving counts as one already up, as when it
+   * redraws for the next field's type: a second wait would only add time.
    */
   private mayOpenKeyboard(kind: LocatorAction['kind'], entry: NodeBinding, operation: EngineCall): boolean {
-    if (operation.origin !== 'test' || this.options.platform !== 'ios' || this.transitionMs <= 0 || this.latestScreen?.keyboardVisible !== false) return false;
+    if (operation.origin !== 'test' || this.options.platform !== 'ios' || this.transitionMs <= 0 || this.latestScreen?.keyboardVisible !== false || this.latestScreen.keyboardMoving) return false;
     if (kind === 'fill' || kind === 'clear') return true;
     const { states } = entry.node;
     return FOCUSING_ACTIONS.has(kind) && isFieldByRole(entry.node) && states?.disabled !== true && states?.focused !== true;

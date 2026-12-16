@@ -756,6 +756,18 @@ describe('deterministic actions', () => {
     }
   });
 
+  it('does not wait again for a keyboard after fill when the last capture reads it as moving', async () => {
+    const h = harness({ transition: 120 });
+    await openHandle(h);
+    await sleep(150);
+    const search = await observed(h, 'Search');
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'tree-rejected', derivation: 'docked-tree' } }));
+    await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+    const start = Date.now();
+    await observed(h, 'About');
+    expect(Date.now() - start).toBe(0);
+  });
+
   it('acts on the duplicate nearest where the control was when a fresh snapshot lists several alike', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
