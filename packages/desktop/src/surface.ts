@@ -57,6 +57,8 @@ const NO_WINDOW_CODES = new Set(['APP_NOT_FOUND', 'WINDOW_NOT_FOUND']);
 
 const QUIT_CEILING_MS = 30_000;
 
+const DRAG_RELEASE_WAIT_MS = 250;
+
 interface OpenHandle {
   readonly traced: boolean;
   readonly onEvent?: (event: EngineEvent) => void;
@@ -1085,7 +1087,12 @@ export class DesktopSurface {
 
   private async tryRef(action: string, binding: NodeBinding, operation: EngineCall, extra: Pick<ActOptions, 'value' | 'direction' | 'pages' | 'physical' | 'targetRef'> = {}): Promise<unknown> {
     const ref = this.refOf(binding, action);
-    return await this.input(action, operation, (driver, inputId, timeoutMs) => driver.act({ ref, action, inputId, timeoutMs, ...extra }));
+    return await this.input(
+      action,
+      operation,
+      (driver, inputId, timeoutMs) => driver.act({ ref, action, inputId, timeoutMs, ...extra }),
+      action === 'dragTo' ? DRAG_RELEASE_WAIT_MS : undefined,
+    );
   }
 
   private async select(binding: NodeBinding, label: string, operation: EngineCall): Promise<void> {
@@ -1250,17 +1257,21 @@ export class DesktopSurface {
     const { pid, windowId, bounds, sheetNow } = await this.resolvePointWindow([from, to], 'drag', operation);
     const target = this.pointerTarget(pid, windowId, sheetNow, content);
     this.invalidatePointerPosition();
-    await this.input('dragTo', operation, (driver, inputId, timeoutMs) =>
-      driver.drag({
-        fromX: bounds.x + from.x,
-        fromY: bounds.y + from.y,
-        toX: bounds.x + to.x,
-        toY: bounds.y + to.y,
-        inputId,
-        timeoutMs,
-        target,
-        ...(sourceRef === undefined ? {} : { sourceRef }),
-      }),
+    await this.input(
+      'dragTo',
+      operation,
+      (driver, inputId, timeoutMs) =>
+        driver.drag({
+          fromX: bounds.x + from.x,
+          fromY: bounds.y + from.y,
+          toX: bounds.x + to.x,
+          toY: bounds.y + to.y,
+          inputId,
+          timeoutMs,
+          target,
+          ...(sourceRef === undefined ? {} : { sourceRef }),
+        }),
+      DRAG_RELEASE_WAIT_MS,
     ).catch((cause: unknown) => Promise.reject(translate(cause, 'dragTo', true)));
   }
 
@@ -1728,7 +1739,12 @@ export class DesktopSurface {
     return this.driverCall(start, { label, input: false, signal: operation.signal, timeoutMs: operation.timeoutMs });
   }
 
-  private input<T>(label: string, operation: EngineCall, start: (driver: DesktopDriver, inputId: number, timeoutMs: number) => Promise<Envelope<T>>): Promise<T> {
+  private input<T>(
+    label: string,
+    operation: EngineCall,
+    start: (driver: DesktopDriver, inputId: number, timeoutMs: number) => Promise<Envelope<T>>,
+    settleOnCutOffMs?: number,
+  ): Promise<T> {
     const inputId = this.requireDriver().inputId();
     return this.driverCall((driver, timeoutMs) => start(driver, inputId, timeoutMs), {
       label,
@@ -1736,6 +1752,7 @@ export class DesktopSurface {
       signal: operation.signal,
       timeoutMs: operation.timeoutMs,
       onCutOff: () => this.driver?.cancelInput(inputId),
+      ...(settleOnCutOffMs === undefined ? {} : { settleOnCutOffMs }),
     });
   }
 
