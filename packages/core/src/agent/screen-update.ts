@@ -31,12 +31,6 @@ export interface ScreenUpdateOptions {
   readonly lead?: string | undefined;
   readonly expectChange?: boolean | undefined;
   readonly keyboardNote?: boolean | undefined;
-  /**
-   * Keep the previous screenshot digest when this observation carries no
-   * pixels. Use only for a refusal that did not touch the app, so the next
-   * screenshot can still compare against the frame taken before the refusal.
-   */
-  readonly preservePixelBaseline?: boolean | undefined;
 }
 
 export interface ShownScreenshot {
@@ -189,7 +183,7 @@ export class ScreenPresenter {
   }
 
   present(observation: ExecutorObservation, options: ScreenUpdateOptions = {}): ScreenOutput {
-    const compared = this.attach(observation, options.preservePixelBaseline === true);
+    const compared = this.attach(observation);
     const pixels = compared === 'none' && this.pixelsDenied ? 'unavailable' : compared;
     const text = this.render(
       observation,
@@ -202,10 +196,10 @@ export class ScreenPresenter {
     return this.withScreenshot(observation, text);
   }
 
-  private attach(observation: ExecutorObservation, preserveBaseline = false): PixelEvidence {
+  private attach(observation: ExecutorObservation): PixelEvidence {
     if (observation.pixelsWithheld === 'UNSUPPORTED_CAPABILITY') this.pixelsDenied = true;
     if (observation.pixels === undefined) {
-      if (!preserveBaseline) this.screenshotDigest = undefined;
+      this.screenshotDigest = undefined;
       return 'none';
     }
     const digest = sha256Hex(observation.pixels.data);
