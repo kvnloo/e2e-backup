@@ -1152,7 +1152,7 @@ export class DesktopSurface {
     if (target.states?.hidden === true) throw notActionable(`node ${target.id} is not on screen; scroll it into view first`);
     const sourceRead = await this.capture(operation, source.windowId, false, !source.interactive, source.offscreenItems);
     if (sourceRead?.cutShort === true) throw partialRead(`whether node ${source.id} is still on screen`);
-    if (source.ref === undefined && sourceRead?.truncated === true) {
+    if (sourceRead?.truncated === true) {
       throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${source.id} cannot be told`, { retryable: true });
     }
     const freshSource = [...(sourceRead?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, source));
@@ -1161,19 +1161,17 @@ export class DesktopSurface {
     const fromRect = freshSource.rect;
     if (fromRect === undefined || fromRect.width <= 0 || fromRect.height <= 0) throw notActionable(`node ${source.id} (${source.role ?? 'unknown'}) has no box on screen to drag`);
     const fromCenter = { x: fromRect.x + fromRect.width / 2, y: fromRect.y + fromRect.height / 2 };
-    if (source.ref === undefined) {
-      const around = new Set(sourceRead === undefined ? [] : ancestors(sourceRead.root, freshSource.id));
-      const other = [...(sourceRead?.bindings.values() ?? [])].find(
-        (candidate) =>
-          candidate.id !== freshSource.id &&
-          (!around.has(candidate.id) || pressable(candidate)) &&
-          candidate.ref !== undefined &&
-          candidate.states?.hidden !== true &&
-          candidate.rect !== undefined &&
-          holds(candidate.rect, fromCenter),
-      );
-      if (other !== undefined) throw notActionable(`a ${other.role ?? 'control'} is at the center of node ${source.id}, so a drag there would press it; act on that control instead`);
-    }
+    const around = new Set(sourceRead === undefined ? [] : ancestors(sourceRead.root, freshSource.id));
+    const other = [...(sourceRead?.bindings.values() ?? [])].find(
+      (candidate) =>
+        candidate.id !== freshSource.id &&
+        (!around.has(candidate.id) || (source.ref === undefined && pressable(candidate))) &&
+        candidate.ref !== undefined &&
+        candidate.states?.hidden !== true &&
+        candidate.rect !== undefined &&
+        holds(candidate.rect, fromCenter),
+    );
+    if (other !== undefined) throw notActionable(`a ${other.role ?? 'control'} is at the center of node ${source.id}, so a drag there would press it; act on that control instead`);
     const sameRead = source.interactive === target.interactive && source.offscreenItems === target.offscreenItems;
     const targetRead = sameRead ? sourceRead : await this.capture(operation, target.windowId, false, !target.interactive, target.offscreenItems);
     if (targetRead?.cutShort === true) throw partialRead(`whether node ${target.id} is still on screen`);
@@ -1184,7 +1182,8 @@ export class DesktopSurface {
     if (toRect === undefined || toRect.width <= 0 || toRect.height <= 0) throw notActionable(`node ${target.id} (${target.role ?? 'unknown'}) has no box on screen to drop onto`);
     const toCenter = { x: toRect.x + toRect.width / 2, y: toRect.y + toRect.height / 2 };
     this.points.taken(where, { id: source.windowId, sheet: targetRead?.sheet ?? sourceRead?.sheet });
-    await this.dragAt(fromCenter, toCenter, operation, source.ref === undefined);
+    const liveSourceRef = source.ref === undefined ? undefined : (freshSource.ref ?? source.ref);
+    await this.dragAt(fromCenter, toCenter, operation, liveSourceRef === undefined, liveSourceRef);
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, context: EngineCall): Promise<void> {
@@ -1247,7 +1246,7 @@ export class DesktopSurface {
     };
   }
 
-  private async dragAt(from: ViewportPoint, to: ViewportPoint, operation: EngineCall, content: boolean): Promise<void> {
+  private async dragAt(from: ViewportPoint, to: ViewportPoint, operation: EngineCall, content: boolean, sourceRef?: string): Promise<void> {
     const { pid, windowId, bounds, sheetNow } = await this.resolvePointWindow([from, to], 'drag', operation);
     const target = this.pointerTarget(pid, windowId, sheetNow, content);
     this.invalidatePointerPosition();
@@ -1260,6 +1259,7 @@ export class DesktopSurface {
         inputId,
         timeoutMs,
         target,
+        ...(sourceRef === undefined ? {} : { sourceRef }),
       }),
     ).catch((cause: unknown) => Promise.reject(translate(cause, 'dragTo', true)));
   }
