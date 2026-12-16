@@ -66,7 +66,7 @@ import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReru
 import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
 import { copyServiceValues, NO_SERVICES, servicesToStart, startServices, targetServiceViews, type RunServices } from './services.ts';
-import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
+import { setSecretRegistry, withSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { RecordingMode } from '../types/project.ts';
 import type { BuiltinReporter, E2EConfig, Reporter } from '../run-types.ts';
 import { checkAgentTools, modelLabel } from '@e2e-dev/core/lib/config/agent';
@@ -1173,23 +1173,25 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
   });
   const releaseUncaught = options.catchUncaught === true ? catchUncaughtErrors(endOnUncaught) : () => undefined;
   try {
-    try {
-      await executeRun();
-    } catch (cause) {
-      recordFailure(cause);
-    }
-    for (const result of pendingNonRun) recordResult(result);
-    for (const teardown of [
-      () => engines.close({ timeoutMs: config.cleanupTimeout, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
-      () => sessionStore?.cleanup(),
-      () => services.stop((cause) => recordFailure(cause, 'cleanup')),
-    ]) {
+    await withSecretRegistry(config, async () => {
       try {
-        await teardown();
+        await executeRun();
       } catch (cause) {
         recordFailure(cause);
       }
-    }
+      for (const result of pendingNonRun) recordResult(result);
+      for (const teardown of [
+        () => engines.close({ timeoutMs: config.cleanupTimeout, onFailure: (cause) => recordFailure(cause, 'cleanup') }),
+        () => sessionStore?.cleanup(),
+        () => services.stop((cause) => recordFailure(cause, 'cleanup')),
+      ]) {
+        try {
+          await teardown();
+        } catch (cause) {
+          recordFailure(cause);
+        }
+      }
+    });
     if (options.catchUncaught === true) await eventLoopTurn();
     releaseUncaught();
     finished = true;
