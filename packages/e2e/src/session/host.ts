@@ -480,7 +480,7 @@ export class SessionHost {
           onWork: this.options.trackWork,
         },
       );
-      const screen = sessionScreen();
+      const screen = sessionScreen(target.platform);
       const recorder = this.recorder(id, config, attempt);
       let liveRef: LiveSession | undefined;
       const recordFailure = (code: string, category: ErrorCategory): void => {

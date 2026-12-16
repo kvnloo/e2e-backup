@@ -60,26 +60,41 @@ const CHANGED_SUBSTANTIALLY = 'The screen changed substantially since revision '
 const CHANGES_SINCE = 'Screen changes since revision ';
 const NOTHING_LISTED_CHANGED = 'no listed node changed';
 const TRUNCATED_ASSURANCE = 'The screen listing is truncated: nodes past the cut are not listed and none is reported removed; every listed node keeps the id you have.';
-const TAB_OPENED = 'The app opened ';
-const TABS_CLOSED = 'The other tab';
-const TAB_SHOWN = 'The screen shows tab ';
+const SCREEN_OPENED = 'The app opened ';
+const SCREENS_CLOSED = ['The other tab', 'The other window'] as const;
+const SCREEN_SHOWN = ['The screen shows tab ', 'The screen shows window '] as const;
 const LOCATION_CHANGED = 'The location changed to ';
 const CURRENT_SCREEN = 'Current screen (';
 const NO_TREE = 'semantic capture unavailable';
 
+export type ScreenKind = 'tab' | 'window';
+
+const WINDOW_PLATFORMS: ReadonlySet<string> = new Set(['macos', 'windows', 'linux', 'electron', 'desktop']);
+
+export function screenKindForPlatform(platform: string | undefined): ScreenKind {
+  return platform !== undefined && WINDOW_PLATFORMS.has(platform.toLowerCase()) ? 'window' : 'tab';
+}
+
 export function reportsScreenChange(text: string): boolean {
   const headline = text.split('\n').find((line) => line.trim() !== '' && line.trim() !== 'Observed.') ?? '';
-  if ([CHANGED_SUBSTANTIALLY, TAB_OPENED, TABS_CLOSED, TAB_SHOWN, LOCATION_CHANGED].some((lead) => headline.startsWith(lead))) return true;
+  if ([CHANGED_SUBSTANTIALLY, SCREEN_OPENED, ...SCREENS_CLOSED, ...SCREEN_SHOWN, LOCATION_CHANGED].some((lead) => headline.startsWith(lead))) return true;
   if (headline.startsWith(CURRENT_SCREEN)) return !headline.endsWith(`, ${NO_TREE}):`);
   return headline.startsWith(CHANGES_SINCE) && !headline.endsWith(`): ${NOTHING_LISTED_CHANGED}. ${TRUNCATED_ASSURANCE}`);
 }
 
 export interface ScreenPresenterOptions {
   readonly fold?: { readonly more: string } | undefined;
+  /**
+   * What an open screen is called in headers and multi-screen notices (`tab`
+   * for browser targets, `window` for desktop and Electron targets). Defaults
+   * to `'tab'`.
+   */
+  readonly screenKind?: ScreenKind | undefined;
 }
 
 export class ScreenPresenter {
   private readonly fold: ScreenPresenterOptions['fold'];
+  private readonly screenKind: ScreenKind;
   private shown: ShownScreen | undefined;
   private screenshot: ShownScreenshot | undefined;
   private screenshotDigest: string | undefined;
@@ -88,6 +103,7 @@ export class ScreenPresenter {
 
   constructor(options: ScreenPresenterOptions = {}) {
     this.fold = options.fold;
+    this.screenKind = options.screenKind ?? 'tab';
   }
 
   get showingPixels(): boolean {
@@ -100,7 +116,7 @@ export class ScreenPresenter {
 
   private movedSinceSeen(observation: ExecutorObservation): string {
     if (this.seen === undefined) return '';
-    const tabs = tabNote(this.seen.tabs, observation.tabs);
+    const tabs = tabNote(this.seen.tabs, observation.tabs, this.screenKind);
     const moved = tabs?.moved !== true && this.newLocation(observation.path);
     return `${tabs === undefined ? '' : `${tabs.note} `}${moved ? `${LOCATION_CHANGED}${observation.path ?? 'none'}. ` : ''}`;
   }
@@ -121,15 +137,15 @@ export class ScreenPresenter {
 
   unlisted(observation: ExecutorObservation): string {
     this.hold(observation);
-    return describeScreen(observation);
+    return describeScreen(observation, this.screenKind);
   }
 
   private full(observation: ExecutorObservation): string {
-    const whole = `${CURRENT_SCREEN}${describeScreen(observation)}):\n${observation.text}`;
+    const whole = `${CURRENT_SCREEN}${describeScreen(observation, this.screenKind)}):\n${observation.text}`;
     if (this.fold === undefined || observation.treeUnavailable === true) return whole;
     const folded = foldListing(observation.text);
     if (folded.shown === folded.total) return whole;
-    const shown = `${CURRENT_SCREEN}${describeScreen(observation)}, ${String(folded.shown)} shown):\n${folded.text}\n${this.fold.more}`;
+    const shown = `${CURRENT_SCREEN}${describeScreen(observation, this.screenKind)}, ${String(folded.shown)} shown):\n${folded.text}\n${this.fold.more}`;
     return folded.overLimit || shown.length < whole.length ? shown : whole;
   }
 
@@ -154,7 +170,7 @@ export class ScreenPresenter {
     const located = this.newLocation(next.path);
     this.seen = { tabs: next.tabs, path: next.path ?? this.seen?.path };
     const closed = options.keyboardNote === false || options.lead === undefined ? '' : keyboardClosedNote(previous, next);
-    const tabs = tabNote(previous.tabs, next.tabs);
+    const tabs = tabNote(previous.tabs, next.tabs, this.screenKind);
     if (tabs?.moved === true) return `${lead}${tabs.note} ${this.full(observation)}${closed}`;
     const diff = diffScreens(previous, next);
     const changes = diff.length;
@@ -163,7 +179,7 @@ export class ScreenPresenter {
     if (tabs !== undefined) lead = `${lead}${tabs.note} `;
     if (moved) lead = `${lead}${LOCATION_CHANGED}${next.path ?? 'none'}. `;
     if (changes === 0 && !observation.truncated) {
-      return `${lead}${renderUnchanged(previous.revision, observation, expectChange, pixels)}${closed}`;
+      return `${lead}${renderUnchanged(previous.revision, observation, expectChange, pixels, this.screenKind)}${closed}`;
     }
     if (changes >= MAX_DIFF_LINES || changes > MAX_DIFF_SHARE * next.order.length) {
       return `${lead}${CHANGED_SUBSTANTIALLY}${previous.revision}. ${this.full(observation)}${closed}`;
@@ -172,7 +188,7 @@ export class ScreenPresenter {
       ? TRUNCATED_ASSURANCE
       : 'Every node not listed as removed is still on screen under the id you have.';
     return [
-      `${lead}${CHANGES_SINCE}${previous.revision} (now revision ${observation.revision}${describeLocation(observation)}, ${String(next.nodes)} nodes): ${describeCounts(diff)}. ${assurance}`,
+      `${lead}${CHANGES_SINCE}${previous.revision} (now revision ${observation.revision}${describeLocation(observation, this.screenKind)}, ${String(next.nodes)} nodes): ${describeCounts(diff)}. ${assurance}`,
       ...diff,
     ].join('\n') + closed;
   }
@@ -240,9 +256,9 @@ function describeCounts(diff: readonly string[]): string {
   return counts === '' ? NOTHING_LISTED_CHANGED : counts;
 }
 
-function describeScreen(observation: ExecutorObservation): string {
+function describeScreen(observation: ExecutorObservation, screenKind: ScreenKind): string {
   const listed = observation.treeUnavailable === true ? NO_TREE : `${String(indexScreen(observation).nodes)} nodes`;
-  return `revision ${observation.revision}${describeLocation(observation)}, ${listed}`;
+  return `revision ${observation.revision}${describeLocation(observation, screenKind)}, ${listed}`;
 }
 
 type PixelEvidence = 'changed' | 'unchanged' | 'none' | 'unavailable';
@@ -250,8 +266,8 @@ type PixelEvidence = 'changed' | 'unchanged' | 'none' | 'unavailable';
 const SCREEN_DID_NOT_CHANGE = 'The screen did not change within the wait after this action';
 const NO_LISTED_NODE_CHANGED = 'No listed node changed within the wait after this action';
 
-function renderUnchanged(since: string, observation: ExecutorObservation, expectedChange: boolean, pixels: PixelEvidence): string {
-  const looked = `re-observed as revision ${observation.revision}${describeLocation(observation)}`;
+function renderUnchanged(since: string, observation: ExecutorObservation, expectedChange: boolean, pixels: PixelEvidence, screenKind: ScreenKind): string {
+  const looked = `re-observed as revision ${observation.revision}${describeLocation(observation, screenKind)}`;
   if (pixels === 'changed') {
     return `Since revision ${since} (${looked}): listed nodes unchanged; the screenshot changed. Read the effect off the image (a focus ring alone is no effect); the ids you have stay valid.`;
   }
@@ -276,26 +292,39 @@ function keyboardClosedNote(previous: ShownScreen, next: ShownScreen): string {
   return `\n\n${KEYBOARD_CLOSED_NOTE}`;
 }
 
-function describeLocation(observation: ExecutorObservation): string {
+function describeLocation(observation: ExecutorObservation, screenKind: ScreenKind): string {
   const path = observation.path === undefined ? '' : `, path ${observation.path.replace(/[\r\n]+/g, ' ')}`;
-  const tabs = observation.tabs === undefined ? '' : `, tab ${String(observation.tabs.active)} of ${String(observation.tabs.count)}`;
+  const tabs = observation.tabs === undefined ? '' : `, ${screenKind} ${String(observation.tabs.active)} of ${String(observation.tabs.count)}`;
   return `${path}${tabs}`;
 }
 
-function tabNote(previous: ShownScreen['tabs'], next: ShownScreen['tabs']): { readonly note: string; readonly moved: boolean } | undefined {
+function tabNote(
+  previous: ShownScreen['tabs'],
+  next: ShownScreen['tabs'],
+  screenKind: ScreenKind,
+): { readonly note: string; readonly moved: boolean } | undefined {
   const before = previous ?? { count: 1, active: 1 };
   const after = next ?? { count: 1, active: 1 };
   if (before.count === after.count && before.active === after.active) return undefined;
+  const plural = `${screenKind}s`;
   if (after.count > before.count && after.active === before.active) {
     const added = after.count - before.count;
     const total = String(after.count);
     const opened = added === 1
-      ? `a new tab (tab ${total} of ${total})`
-      : `${String(added)} new tabs (tabs ${String(before.count + 1)} to ${total} of ${total})`;
-    return { note: `${TAB_OPENED}${opened}. The screen still shows tab ${String(after.active)}; use switch_tab to see ${added === 1 ? 'it' : 'one'}.`, moved: false };
+      ? `a new ${screenKind} (${screenKind} ${total} of ${total})`
+      : `${String(added)} new ${plural} (${plural} ${String(before.count + 1)} to ${total} of ${total})`;
+    return {
+      note: `${SCREEN_OPENED}${opened}. The screen still shows ${screenKind} ${String(after.active)}; use switch_tab to see ${added === 1 ? 'it' : 'one'}.`,
+      moved: false,
+    };
   }
-  if (next === undefined) return { note: `${TABS_CLOSED}${before.count > 2 ? 's' : ''} closed; the screen shows the one tab still open.`, moved: true };
-  return { note: `${TAB_SHOWN}${String(after.active)} of ${String(after.count)} now.`, moved: true };
+  if (next === undefined) {
+    return {
+      note: `The other ${before.count > 2 ? plural : screenKind} closed; the screen shows the one ${screenKind} still open.`,
+      moved: true,
+    };
+  }
+  return { note: `The screen shows ${screenKind} ${String(after.active)} of ${String(after.count)} now.`, moved: true };
 }
 
 function lineId(line: string): string | undefined {
