@@ -887,7 +887,8 @@ export class DesktopSurface {
     }
     if (screen.timedOut) throw new EngineError('OPERATION_TIMEOUT', 'the window could not be read whole before the deadline', { retryable: false });
     if (screen.truncated) {
-      const transient = screen.truncationReasons?.includes('incomplete') === true;
+      const structural = screen.truncationReasons?.some((reason) => reason !== 'incomplete') === true;
+      const transient = !structural && screen.truncationReasons?.includes('incomplete') === true;
       const message = `the window was read only in part (${this.truncationDetail(screen)}), so the matches cannot be counted`;
       throw transient
         ? new EngineError('NODE_STALE', message, { retryable: true })
@@ -1121,7 +1122,7 @@ export class DesktopSurface {
     const now = await this.capture(operation, binding.windowId, false, !binding.interactive, binding.offscreenItems);
     if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`, now.timedOut);
     if (kind === 'doubleTap' && now?.truncated === true) {
-      throw new EngineError('NODE_STALE', `the window was read only in part (${this.truncationDetail(now)}), so what is at the center of node ${binding.id} cannot be told`, { retryable: false });
+      throw new EngineError('ENGINE_FAILURE', `the window was read only in part (${this.truncationDetail(now)}), so what is at the center of node ${binding.id} cannot be told`, { retryable: false });
     }
     const fresh = [...(now?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, binding));
     if (fresh === undefined) throw new EngineError('NODE_STALE', `node ${binding.id} (${binding.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
