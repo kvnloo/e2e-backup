@@ -913,7 +913,8 @@ await settings.reload();
 - If the window closes while the app is quitting, or in a packaged app built
   with the `EnableNodeCliInspectArguments` fuse off, the action fails with
   `ACTION_FAILED`.
-- The agent sees windows as tabs and switches between them on its own.
+- The agent sees windows in screen headers (`window 1 of 2`) and switches
+  between them on its own with `switch_tab` and `close_tab`.
 - `title()`, `url()`, `evaluate()`, and `reload()` fail with `ACTION_FAILED`
   if the window closes while the app stays open. If the app quits,
   `context.screens()` returns `[]` and `title()` fails with `APP_NOT_OPEN`.
