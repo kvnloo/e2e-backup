@@ -18,7 +18,7 @@ const workers = new Set<WebWorker>();
 const operation = (signal = new AbortController().signal): EngineCall => call({ signal, timeoutMs: 1_000, origin: 'agent' });
 
 /** Opens an actual handle whose independent mask probes can fail without a semantic reader. */
-async function setup() {
+async function setup(deviceScaleFactor = 1) {
   const masks = [
     { count: vi.fn(async () => 1) },
     { count: vi.fn(async () => 0) },
@@ -36,6 +36,7 @@ async function setup() {
   const page = Object.assign(events, {
     isClosed: () => false,
     waitForLoadState: async () => undefined,
+    evaluate: async () => ({ x: 0, y: 12 }),
     viewportSize: () => ({ width: 100, height: 80 }),
     url: main.url,
     mainFrame: () => main,
@@ -54,7 +55,7 @@ async function setup() {
     }),
   } as unknown as Browser;
   vi.spyOn(BrowserConnection.prototype, 'acquire').mockResolvedValue(browser);
-  const { worker } = await startWorker();
+  const { worker } = await startWorker({ deviceScaleFactor });
   workers.add(worker);
   const { handle: surface } = await openHandle(worker);
   await surface.ensurePage();
@@ -99,6 +100,14 @@ describe.each(['frameattached', 'framenavigated'] as const)('screenshot masking 
 });
 
 describe('semantic capture fallback', () => {
+  it('keeps the configured device scale when retrying a full-page screenshot', async () => {
+    const { surface, screenshot, changeFrameDuringScreenshot } = await setup(2);
+    changeFrameDuringScreenshot('frameattached');
+    const result = await surface.observe({ pixelFallback: true, fullPage: true, scale: 'device' }, operation());
+    expect(result.pixels).toMatchObject({ scale: 2, scroll: { x: 0, y: 12 } });
+    expect(screenshot.mock.calls[1]?.[0]).toMatchObject({ fullPage: true, scale: 'device' });
+  });
+
   it('takes fresh masked pixels after a timeout, retires old refs, and reports unavailable semantics', async () => {
     const { surface, screenshot } = await setup();
     const dispose = vi.fn(async () => undefined);
