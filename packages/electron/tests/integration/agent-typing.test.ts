@@ -8,29 +8,11 @@ import { describe, it } from 'vitest';
 import type { Agent } from '@e2e-dev/core';
 import type { ElectronScreen } from '@e2e-dev/electron/engine';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
+import { launchApp, oneWindow, scriptedModel, toolCall } from './app.ts';
 
 const TYPED = 'Typed into the focused field.';
 
 const REFUSED = 'nothing that takes text has keyboard focus; tap the field first';
-
-/** One part of a message the AI SDK hands a model: text, or a tool's result. */
-type PromptPart = { readonly type: string; readonly text?: string; readonly toolCallId?: string; readonly output?: unknown };
-
-/** What the AI SDK hands a model: the messages of the request. */
-type ModelCall = {
-  readonly prompt: readonly { readonly role: string; readonly content: string | readonly PromptPart[] }[];
-};
-
-/** A model answer that calls one tool. */
-function toolCall(toolCallId: string, toolName: string, input: unknown) {
-  return {
-    content: [{ type: 'tool-call', toolCallId, toolName, input: JSON.stringify(input) }],
-    finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
-    usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 }, totalTokens: 2 },
-    warnings: [],
-  };
-}
 
 /**
  * An AI SDK model whose every agent step calls the type tool with no target,
@@ -43,27 +25,22 @@ function typingAgent() {
   let calls = 0;
   let pending: string | undefined;
 
-  const model = {
-    specificationVersion: 'v4',
-    provider: 'scripted',
-    modelId: 'scripted',
-    async doGenerate({ prompt }: ModelCall) {
-      calls += 1;
-      const id = String(calls);
-      const result = prompt.flatMap((message) => (message.role === 'tool' && typeof message.content !== 'string' ? message.content : [])).find((part) => part.toolCallId === pending);
+  const model = scriptedModel(({ prompt }) => {
+    calls += 1;
+    const id = String(calls);
+    const result = prompt.flatMap((message) => (message.role === 'tool' && typeof message.content !== 'string' ? message.content : [])).find((part) => part.toolCallId === pending);
 
-      if (result === undefined) {
-        pending = id;
+    if (result === undefined) {
+      pending = id;
 
-        return toolCall(id, 'type', { value: values.shift() });
-      }
+      return toolCall(id, 'type', { value: values.shift() });
+    }
 
-      answers.push(JSON.stringify(result.output));
-      pending = undefined;
+    answers.push(JSON.stringify(result.output));
+    pending = undefined;
 
-      return toolCall(id, 'complete_step', { status: 'passed', summary: 'Typed.' });
-    },
-  };
+    return toolCall(id, 'complete_step', { status: 'passed', summary: 'Typed.' });
+  });
 
   /** Runs `focus` in the page, has the agent type `value`, and returns what the type tool answered. */
   async function typeInto(screen: ElectronScreen, agent: Agent, focus: () => void, value: string): Promise<string | undefined> {
@@ -83,7 +60,7 @@ function showing(html: string): string {
     document.addEventListener('keydown', (event) => (document.querySelector('output').value += event.key), true);
   </script>`;
 
-  return `app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(page))}));`;
+  return oneWindow(page);
 }
 
 describe('the agent typing into the focused element', () => {

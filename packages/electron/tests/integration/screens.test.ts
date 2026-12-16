@@ -5,7 +5,7 @@
 
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
+import { dataUrl, launchApp, scriptedModel, toolCall } from './app.ts';
 
 /** A window's page: a heading that names it, a button that counts its taps, a field, and room to scroll. */
 function pageOf(title: string): string {
@@ -17,29 +17,14 @@ app.whenReady().then(async () => {
   for (const url of ${JSON.stringify(['First', 'Second', 'Third'].map((title) => dataUrl(pageOf(title))))}) await new BrowserWindow({ show: false, width: 500, height: 400 }).loadURL(url);
 });`;
 
-/** What the AI SDK hands a model: the messages of the request. */
-type ModelCall = {
-  readonly prompt: readonly { readonly role: string; readonly content: string | readonly { readonly type: string; readonly text?: string }[] }[];
-};
-
 /** An AI SDK model that passes each agent step at once, and keeps the last message of each request in `prompts`. */
-function scriptedModel(prompts: string[]) {
-  return {
-    specificationVersion: 'v4',
-    provider: 'scripted',
-    modelId: 'scripted',
-    async doGenerate({ prompt }: ModelCall) {
-      const content = prompt.findLast((message) => message.role === 'user')?.content ?? '';
-      prompts.push(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('\n'));
+function readingModel(prompts: string[]) {
+  return scriptedModel(({ prompt }) => {
+    const content = prompt.findLast((message) => message.role === 'user')?.content ?? '';
+    prompts.push(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('\n'));
 
-      return {
-        content: [{ type: 'tool-call', toolCallId: String(prompts.length), toolName: 'complete_step', input: JSON.stringify({ status: 'passed', summary: 'Read the window.' }) }],
-        finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
-        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 }, totalTokens: 2 },
-        warnings: [],
-      };
-    },
-  };
+    return toolCall(String(prompts.length), 'complete_step', { status: 'passed', summary: 'Read the window.' });
+  });
 }
 
 describe('screens', () => {
@@ -101,7 +86,7 @@ describe('screens', () => {
 
   it('tells the agent which of the open windows it sees, and how many are open', async () => {
     const prompts: string[] = [];
-    await using context = await launchApp(THREE_WINDOWS, { agents: { default: { model: scriptedModel(prompts) } } });
+    await using context = await launchApp(THREE_WINDOWS, { agents: { default: { model: readingModel(prompts) } } });
     await context.app.open();
     const third = await context.waitForScreen({ title: 'Third' });
 

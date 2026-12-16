@@ -8,8 +8,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { launchApp } from './app.ts';
-import { electronBinary } from './electron-binary.ts';
+import { launchApp, noInspectorBinary } from './app.ts';
 
 describe.skipIf(process.platform === 'win32')('an app with no inspector', () => {
   it('opens an app whose main process has no inspector, and saves its downloads in the test\'s folder', async () => {
@@ -27,7 +26,7 @@ describe.skipIf(process.platform === 'win32')('an app with no inspector', () => 
           notices.push(event.text);
         }
       },
-    }, { executable: `#!/bin/sh\nshift\nexec "${electronBinary()}" "$@"\n` });
+    }, { executable: noInspectorBinary() });
     await context.app.open();
 
     await expect.poll(() => notices).toContainEqual(expect.stringMatching(/the app's main process opened no inspector/));
@@ -54,8 +53,7 @@ describe.skipIf(process.platform === 'win32')('an app with no inspector', () => 
         'bundle/ui/index.html': '<title>ui</title><h1>Welcome</h1><a href="../other/index.html">Other</a>',
         'bundle/other/index.html': '<title>other</title><h1>Other</h1>',
       },
-      // A packaged app's binary: it starts the app in its own folder, with no app path on the command line, and no inspector to report one.
-      executable: `#!/bin/sh\nshift\nexec "${electronBinary()}" "$(dirname "$0")" "$@"\n`,
+      executable: noInspectorBinary({ ownFolder: true }),
     });
     await context.app.open();
 

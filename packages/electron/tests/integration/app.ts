@@ -20,6 +20,25 @@ type AppFolder = {
   readonly executable?: string;
 };
 
+/** Whether a window whose pixels a test reads is shown: Windows captures nothing of a hidden one, and Linux draws on a virtual display. Hidden on macOS, where a shown one would take the developer's screen. */
+export const SHOWN = process.platform !== 'darwin';
+
+/**
+ * How long a test keeps a window on screen before the app hides it. A window
+ * hidden the moment it loaded can have drawn nothing yet, and a capture of
+ * one sometimes never returns on Windows and Linux: a gap of its own, which
+ * these tests leave out.
+ */
+export const SHOWN_MS = 1000;
+
+/** One part of a message the AI SDK hands a model: text, or a tool's result. */
+type PromptPart = { readonly type: string; readonly text?: string; readonly toolCallId?: string; readonly output?: unknown };
+
+/** What the AI SDK hands a model: the messages of the request, each part of a message as `Part`. */
+type ModelCall<Part extends { readonly type: string }> = {
+  readonly prompt: readonly { readonly role: string; readonly content: string | readonly Part[] }[];
+};
+
 const directories: string[] = [];
 
 afterEach(() => {
@@ -62,6 +81,43 @@ export function tempFolder(): string {
   directories.push(directory);
 
   return directory;
+}
+
+/** The main process of an app with one window that shows `html`, hidden unless `shown`. */
+export function oneWindow(html: string, { shown = false }: { readonly shown?: boolean } = {}): string {
+  return `app.whenReady().then(() => new BrowserWindow({ show: ${shown} }).loadURL(${JSON.stringify(dataUrl(html))}));`;
+}
+
+/**
+ * The binary of a packaged app built with the EnableNodeCliInspectArguments
+ * fuse off, as a shell script for `launchApp`'s `executable`: it drops the
+ * inspector switch the engine puts first. With `ownFolder`, it starts the
+ * app in its own folder, with no app path on the command line.
+ */
+export function noInspectorBinary({ ownFolder = false }: { readonly ownFolder?: boolean } = {}): string {
+  return `#!/bin/sh\nshift\nexec "${electronBinary()}" ${ownFolder ? '"$(dirname "$0")" ' : ''}"$@"\n`;
+}
+
+/** A model answer that calls the tool `toolName` with `input`. */
+export function toolCall(toolCallId: string, toolName: string, input: unknown) {
+  return {
+    content: [{ type: 'tool-call', toolCallId, toolName, input: JSON.stringify(input) }],
+    finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
+    usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 }, totalTokens: 2 },
+    warnings: [],
+  };
+}
+
+/** An AI SDK model for `agents`, which answers each request as `answer` scripts it. */
+export function scriptedModel<Part extends { readonly type: string } = PromptPart>(answer: (call: ModelCall<Part>) => ReturnType<typeof toolCall>) {
+  return {
+    specificationVersion: 'v4',
+    provider: 'scripted',
+    modelId: 'scripted',
+    async doGenerate(call: ModelCall<Part>) {
+      return answer(call);
+    },
+  };
 }
 
 /** A URL that shows `html`, for `loadURL` in an app's main process. */

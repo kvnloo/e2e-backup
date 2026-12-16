@@ -7,16 +7,11 @@
 import { describe, it } from 'vitest';
 import type { ElectronScreen } from '@e2e-dev/electron/engine';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
+import { launchApp, oneWindow } from './app.ts';
 
 const INERT = 'the element cannot take the action: it is inert (a modal or the app blocks it)';
 
 const NOTE = { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') };
-
-/** The main process of an app with one window that shows `html`. */
-function showing(html: string): string {
-  return `app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(html))}));`;
-}
 
 /** A select with the options A and B. */
 function select(id: string): string {
@@ -39,7 +34,7 @@ async function closeDialog(screen: ElectronScreen, id: string): Promise<void> {
 
 describe('controls', () => {
   it('refuses to tap a button a disabled fieldset or an aria-disabled part of its component disables', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <fieldset disabled><button onclick="document.querySelector('output').value++">In fieldset</button></fieldset>
       <span id="host"><button onclick="document.querySelector('output').value++">Slotted</button></span>
       <output>0</output>
@@ -55,7 +50,7 @@ describe('controls', () => {
   });
 
   it('refuses input to controls an inert element, an inert slot of a component, or a modal dialog in a closed shadow root blocks', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       ${select('background')}
       <span id="open-component">${select('open-slotted')}</span>
       <span id="closed-component">${select('closed-slotted')}</span>
@@ -90,7 +85,7 @@ describe('controls', () => {
   });
 
   it('taps a field its own label is drawn over, as a floating label is', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <div style="position: relative">
         <input id="name" style="width: 200px; height: 40px">
         <label for="name" style="position: absolute; left: 0; top: 0; width: 200px; height: 40px">Name</label>
@@ -104,7 +99,7 @@ describe('controls', () => {
   });
 
   it('refuses to fill a read-only input or an element that is not a text field', async () => {
-    await using context = await launchApp(showing(`<title>Page</title><input readonly aria-label="Code" value="A1"><p data-testid="plain">Plain</p>`));
+    await using context = await launchApp(oneWindow(`<title>Page</title><input readonly aria-label="Code" value="A1"><p data-testid="plain">Plain</p>`));
     await context.app.open();
     const { screen } = context;
 
@@ -116,7 +111,7 @@ describe('controls', () => {
   });
 
   it('refuses to fill a range with text that is not a number, and keeps its value', async () => {
-    await using context = await launchApp(showing(`<title>Page</title><input type="range" min="0" max="200" value="25" aria-label="Volume">`));
+    await using context = await launchApp(oneWindow(`<title>Page</title><input type="range" min="0" max="200" value="25" aria-label="Volume">`));
     await context.app.open();
     const { screen } = context;
     const volume = screen.getByRole('slider', { name: 'Volume' });
@@ -133,7 +128,7 @@ describe('controls', () => {
   });
 
   it('chooses an option the app moves to another place on focus', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <select aria-label="Sorted"><option value="original">Original</option><option value="wanted">Wanted</option></select>
       <script>
         const sorted = document.querySelector('select');
@@ -148,7 +143,7 @@ describe('controls', () => {
   });
 
   it('sets nothing on a select or date field the app replaces on focus', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <select aria-label="Replaced"><option value="a">A</option><option value="b">B</option></select>
       <input type="date" aria-label="Due" value="2026-01-02">
       <output>No change</output>
@@ -171,7 +166,7 @@ describe('controls', () => {
   });
 
   it('suggests { value } for a select option named by its value', async () => {
-    await using context = await launchApp(showing(`<title>Page</title><select aria-label="Kind"><option value="work">Work</option></select>`));
+    await using context = await launchApp(oneWindow(`<title>Page</title><select aria-label="Kind"><option value="work">Work</option></select>`));
     await context.app.open();
     const { screen } = context;
 
@@ -179,7 +174,7 @@ describe('controls', () => {
   });
 
   it('fills an element inside an editing host, replacing only its own text, and refuses one inside a host marked read-only', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <div id="editor" contenteditable>Before <span data-testid="part">Old</span> after</div>
       <div id="locked" contenteditable aria-readonly="true">Keep <span data-testid="locked-part">original</span></div>`));
     await context.app.open();
@@ -194,7 +189,7 @@ describe('controls', () => {
   });
 
   it('types nothing into an editor whose focus handler rebuilds it, and refuses one that hands focus to another field', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <div id="rebuilt" contenteditable onfocus="this.innerHTML = 'Before <span>New</span> after'">Before <span data-testid="part">Old</span> after</div>
       <div id="handing" contenteditable onfocus="document.getElementById('other').focus()">Old</div>
       <input id="other" aria-label="Other">`));
@@ -212,7 +207,7 @@ describe('controls', () => {
 
 describe('a modal dialog', () => {
   it('blocks the page behind a modal dialog in a shadow root, and takes input in a modal under an inert element', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <input id="file" type="file">
       <span id="host"></span>
       <div inert><dialog id="nested"><input id="free" aria-label="Free"></dialog></div>
@@ -234,7 +229,7 @@ describe('a modal dialog', () => {
   });
 
   it('refuses input to the controls of a modal dialog that is itself inert', async () => {
-    await using context = await launchApp(showing(`<title>Page</title><dialog id="modal" inert>${select('pick')}<input id="file" type="file"></dialog>`));
+    await using context = await launchApp(oneWindow(`<title>Page</title><dialog id="modal" inert>${select('pick')}<input id="file" type="file"></dialog>`));
     await context.app.open();
     const { screen } = context;
 
@@ -245,7 +240,7 @@ describe('a modal dialog', () => {
   });
 
   it('takes input only in the top modal dialog, and in the one below once the top one closes', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <dialog id="lower" style="width: 300px; height: 200px">${select('under')}</dialog>
       <dialog id="upper">${select('over')}</dialog>
       <dialog id="lower-2" style="width: 300px; height: 200px">${select('under-2')}</dialog>
@@ -272,7 +267,7 @@ describe('a modal dialog', () => {
   });
 
   it('finds the top modal dialog when it lets clicks through, when the lower one sits off screen, and when it opens from inside the lower one', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <dialog id="lower" style="width: 300px; height: 200px">${select('under')}</dialog>
       <dialog id="see-through" style="pointer-events: none; width: 400px; height: 300px; border: 0; padding: 0; background: transparent">
         <div style="pointer-events: auto; height: 40px">${select('over')}</div>

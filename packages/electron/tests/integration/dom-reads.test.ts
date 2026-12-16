@@ -6,12 +6,7 @@
 
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
-
-/** An app whose one hidden window shows `html`. */
-function oneWindow(html: string): string {
-  return `app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(html))}));`;
-}
+import { dataUrl, launchApp, oneWindow } from './app.ts';
 
 /** The style of a checkbox that takes no room on the page, which only a label can draw. */
 const NO_BOX = 'position:absolute;width:0;height:0;margin:0;border:0;padding:0';

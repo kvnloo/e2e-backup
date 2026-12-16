@@ -7,18 +7,7 @@ import { readFileSync } from 'node:fs';
 import { decodeSync } from '@swc/anyfiles-image';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
-
-/** Whether a window whose pixels a test reads is shown: Windows captures nothing of a hidden one, and Linux draws on a virtual display. Hidden on macOS, where a shown one would take the developer's screen. */
-const SHOWN = process.platform !== 'darwin';
-
-/**
- * How long a test keeps a window on screen before the app hides it. A window
- * hidden the moment it loaded can have drawn nothing yet, and a capture of
- * one sometimes never returns on Windows and Linux: a gap of its own, which
- * these tests leave out.
- */
-const SHOWN_MS = 1000;
+import { dataUrl, launchApp, scriptedModel, SHOWN, SHOWN_MS, toolCall } from './app.ts';
 
 /** A frame that fills itself red, which a screenshot must paint over. */
 const RED_FRAME = '<iframe style="border:0;width:200px;height:100px" srcdoc="<body style=margin:0;background:red>"></iframe>';
@@ -36,15 +25,10 @@ type Inspected = {
   at(x: number, y: number): number[];
 };
 
-/** What the AI SDK hands a model: the messages of the request, a tool's result among them. */
-type ModelCall = {
-  readonly prompt: readonly {
-    readonly role: string;
-    readonly content: string | readonly {
-      readonly type: string;
-      readonly output?: { readonly type: string; readonly value?: string | readonly { readonly type: string; readonly data?: { readonly data?: unknown } }[] };
-    }[];
-  }[];
+/** A part of a message the AI SDK hands a model, with a tool's result as the screenshot tool gives it: text, or text and an image. */
+type ToolResultPart = {
+  readonly type: string;
+  readonly output?: { readonly type: string; readonly value?: string | readonly { readonly type: string; readonly data?: { readonly data?: unknown } }[] };
 };
 
 /**
@@ -92,38 +76,31 @@ function inspectFile(file: string): Inspected {
  * image fails the step at once, with what the tool said.
  */
 function screenshotModel(images: Uint8Array[]) {
-  return {
-    specificationVersion: 'v4',
-    provider: 'scripted',
-    modelId: 'scripted',
-    async doGenerate({ prompt }: ModelCall) {
-      const results = prompt.filter((message) => message.role === 'tool').flatMap((message) => (typeof message.content === 'string' ? [] : message.content));
-      const [result] = results;
-      const value = result?.output?.value ?? [];
-      const files = (typeof value === 'string' ? [] : value).filter((part) => part.type === 'file');
+  return scriptedModel<ToolResultPart>(({ prompt }) => {
+    const results = prompt.filter((message) => message.role === 'tool').flatMap((message) => (typeof message.content === 'string' ? [] : message.content));
+    const [result] = results;
 
-      if (result !== undefined && files.length === 0) {
-        throw new Error(`the screenshot tool answered with no image: ${JSON.stringify(result.output)}`);
+    if (result === undefined) {
+      return toolCall('1', 'screenshot', {});
+    }
+
+    const value = result.output?.value ?? [];
+    const files = (typeof value === 'string' ? [] : value).filter((part) => part.type === 'file');
+
+    if (files.length === 0) {
+      throw new Error(`the screenshot tool answered with no image: ${JSON.stringify(result.output)}`);
+    }
+
+    for (const file of files) {
+      const data = file.data?.data;
+
+      if (typeof data === 'string') {
+        images.push(Buffer.from(data, 'base64'));
       }
+    }
 
-      for (const file of files) {
-        const data = file.data?.data;
-
-        if (typeof data === 'string') {
-          images.push(Buffer.from(data, 'base64'));
-        }
-      }
-
-      const call = result === undefined ? { toolName: 'screenshot', input: {} } : { toolName: 'complete_step', input: { status: 'passed', summary: 'Looked at the window.' } };
-
-      return {
-        content: [{ type: 'tool-call', toolCallId: String(results.length), toolName: call.toolName, input: JSON.stringify(call.input) }],
-        finishReason: { unified: 'tool-calls', raw: 'tool-calls' },
-        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 }, totalTokens: 2 },
-        warnings: [],
-      };
-    },
-  };
+    return toolCall('2', 'complete_step', { status: 'passed', summary: 'Looked at the window.' });
+  });
 }
 
 /** A script that runs `reaction` in the page the moment a screenshot places its masks, which are popovers. */

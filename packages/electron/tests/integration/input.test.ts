@@ -5,8 +5,7 @@
 
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
-import { electronBinary } from './electron-binary.ts';
+import { dataUrl, launchApp, noInspectorBinary } from './app.ts';
 
 /** A page that writes each pointer event it gets into its <output>, and drops the source on the target when a drag ends there. */
 const POINTER_PAD = `<title>Pad</title><body style="margin:0;height:3000px">
@@ -26,9 +25,8 @@ const POINTER_PAD = `<title>Pad</title><body style="margin:0;height:3000px">
 describe('pointer input in a hidden window', () => {
   // On Linux a hidden window draws no frames of its own, so a gesture that waits on one would never end. The binary below is a shell script, which Windows cannot start.
   it.skipIf(process.platform === 'win32')('completes pointer gestures in a hidden window of an app with no inspector', async () => {
-    // A packaged binary with the EnableNodeCliInspectArguments fuse off: it drops the inspector switch the engine puts first.
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(POINTER_PAD))}));`, {}, {
-      executable: `#!/bin/sh\nshift\nexec "${electronBinary()}" "$@"\n`,
+      executable: noInspectorBinary(),
     });
     await context.app.open();
     const { screen } = context;

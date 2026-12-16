@@ -8,12 +8,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp, tempFolder } from './app.ts';
-
-/** An app whose one hidden window shows `html`. */
-function oneWindow(html: string): string {
-  return `app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(html))}));`;
-}
+import { dataUrl, launchApp, oneWindow, tempFolder } from './app.ts';
 
 const NOTE = { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') };
 

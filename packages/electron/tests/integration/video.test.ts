@@ -10,18 +10,7 @@ import path from 'node:path';
 import { afterEach, describe, inject, it, vi } from 'vitest';
 import type { RecordedVideo } from '@e2e-dev/core';
 import { expect } from 'e2e';
-import { dataUrl, launchApp, tempFolder } from './app.ts';
-
-/** Whether a window whose frames a test reads is shown: Windows captures nothing of a hidden one, and Linux draws on a virtual display. Hidden on macOS, where a shown one would take the developer's screen. */
-const SHOWN = process.platform !== 'darwin';
-
-/**
- * How long a test keeps a window on screen before the app hides it. A window
- * hidden the moment it loaded can have drawn nothing yet, and a capture of
- * one sometimes never returns on Windows and Linux: a gap of its own, which
- * these tests leave out.
- */
-const SHOWN_MS = 1000;
+import { dataUrl, launchApp, SHOWN, SHOWN_MS, tempFolder } from './app.ts';
 
 /** The ffmpeg that decodes a video's frames for a check: the one the engine records with, which the global setup resolved. */
 const FFMPEG = inject('ffmpeg');

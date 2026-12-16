@@ -7,16 +7,11 @@
 import { inspect } from 'node:util';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
-
-/** The main process of an app with one window that shows `html`. */
-function showing(html: string): string {
-  return `app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(html))}));`;
-}
+import { launchApp, oneWindow } from './app.ts';
 
 describe('locators', () => {
   it('finds fields and buttons on a page whose forms have fields named hasAttribute or children', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <form><input name="hasAttribute"></form>
       <canvas><form><input name="hasAttribute"></form></canvas>
       <div hidden><canvas><form><input name="hasAttribute"></form></canvas></div>
@@ -37,7 +32,7 @@ describe('locators', () => {
   });
 
   it('fails a role query in a window with more than 50,000 elements, counting ones the accessibility tree leaves out', async () => {
-    await using context = await launchApp(showing(`<title>Page</title><button>First</button><div aria-hidden="true"></div><button>Last</button>`));
+    await using context = await launchApp(oneWindow(`<title>Page</title><button>First</button><div aria-hidden="true"></div><button>Last</button>`));
     await context.app.open();
     const { screen } = context;
 
@@ -50,7 +45,7 @@ describe('locators', () => {
   });
 
   it('leaves a control under aria-hidden out of role queries, which text and CSS locators still find', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <div aria-hidden="true"><button id="copy">Save</button></div>
       <button>Save</button>
       <div aria-hidden="TRUE"><span id="host"></span></div>
@@ -74,7 +69,7 @@ describe('locators', () => {
   });
 
   it('matches a heading level only where the page states one', async () => {
-    await using context = await launchApp(showing(`<title>Page</title><div role="heading">Bare</div><div role="heading" aria-level="2">Stated</div><h2>Tag</h2>`));
+    await using context = await launchApp(oneWindow(`<title>Page</title><div role="heading">Bare</div><div role="heading" aria-level="2">Stated</div><h2>Tag</h2>`));
     await context.app.open();
     const { screen } = context;
 
@@ -82,7 +77,7 @@ describe('locators', () => {
   });
 
   it('lists role matches in the same order as CSS matches around a shadow host', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <div id="host"><button>light</button></div>
       <button>after</button>
       <script>
@@ -97,7 +92,7 @@ describe('locators', () => {
 
   it('hides a checkbox its label would draw when an ancestor is display: none or hidden', async () => {
     const box = 'style="position: absolute; width: 0; height: 0; margin: 0; border: 0; padding: 0"';
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <label for="drawn">Drawn</label><input type="checkbox" id="drawn" ${box}>
       <label for="gone">Gone</label><div style="display: none"><input type="checkbox" id="gone" ${box}></div>
       <label for="unlisted">Unlisted</label><div hidden><span><input type="checkbox" id="unlisted" ${box}></span></div>`));
@@ -111,7 +106,7 @@ describe('locators', () => {
   });
 
   it('finds by CSS or test id elements a page never shows: the head\'s title and meta, a table column, canvas fallback content', async () => {
-    await using context = await launchApp(showing(`<html><head><title>Invoices</title><meta name="theme-color" content="#123456"></head><body>
+    await using context = await launchApp(oneWindow(`<html><head><title>Invoices</title><meta name="theme-color" content="#123456"></head><body>
       <table><colgroup><col data-testid="amount"></colgroup><tr><td>1</td></tr></table>
       <canvas><button id="fallback">Redraw</button></canvas>
       </body></html>`));
@@ -126,7 +121,7 @@ describe('locators', () => {
   });
 
   it('says the page\'s html element is in the viewport', async () => {
-    await using context = await launchApp(showing(`<title>Page</title><p>Text</p>`));
+    await using context = await launchApp(oneWindow(`<title>Page</title><p>Text</p>`));
     await context.app.open();
     const { screen } = context;
 
@@ -134,7 +129,7 @@ describe('locators', () => {
   });
 
   it('matches a CSS locator in the document and in open and script-attached closed shadow roots, one root at a time', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <p class="hit">document</p>
       <div id="host"></div>
       <div><template shadowrootmode="closed"><p class="hit">declared closed</p></template></div>
@@ -156,7 +151,7 @@ describe('locators', () => {
   });
 
   it('says how much of an element a clipping scroller leaves in the viewport', async () => {
-    await using context = await launchApp(showing(`<title>Page</title>
+    await using context = await launchApp(oneWindow(`<title>Page</title>
       <body style="margin: 0">
         <div style="width: 100px; height: 100px; overflow: hidden; position: relative">
           <div id="half" style="width: 100px; height: 100px; margin-top: 50px"></div>
