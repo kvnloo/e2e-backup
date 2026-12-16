@@ -457,7 +457,7 @@ export class ActionDispatcher {
 
   private async switchTab(tab: number): Promise<void> {
     if (!Number.isSafeInteger(tab) || tab < 1) {
-      throw new TestError('INVALID_ARGUMENT', 'switchTab requires a tab number from 1');
+      throw new TestError('INVALID_ARGUMENT', `switchTab requires a ${screenKindForPlatform(this.runtime.target.platform)} number from 1`);
     }
     await this.runAction('switchTab', async () => {
       await this.session.app.switchTab(tab - 1, this.accounting.operation());
@@ -467,7 +467,7 @@ export class ActionDispatcher {
 
   private async closeTab(tab: number): Promise<void> {
     if (!Number.isSafeInteger(tab) || tab < 1) {
-      throw new TestError('INVALID_ARGUMENT', 'closeTab requires a tab number from 1');
+      throw new TestError('INVALID_ARGUMENT', `closeTab requires a ${screenKindForPlatform(this.runtime.target.platform)} number from 1`);
     }
     await this.runAction('closeTab', async () => {
       await this.session.app.closeTab(tab - 1, this.accounting.operation());
