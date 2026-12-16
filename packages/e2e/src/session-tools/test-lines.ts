@@ -408,6 +408,10 @@ export class SessionTestLines {
       case 'type_secret': {
         const secret = this.secretExpression(stringField(input, 'name') ?? '');
         if (secret === undefined) return { reason: 'the secret is neither a credential password nor a config secret' };
+        // The observed document handle cannot travel with a generated frame locator.
+        if (target !== undefined && (this.listed(target)?.node.framePath?.length ?? 0) > 0) {
+          return { reason: 'replay cannot verify the destination of a secret inside a frame' };
+        }
         return this.onTarget(target, (locator) => `${locator}.fill(${secret})`);
       }
       case 'press': {

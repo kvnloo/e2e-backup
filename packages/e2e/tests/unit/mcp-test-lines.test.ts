@@ -443,6 +443,20 @@ describe('SessionTestLines', () => {
     expect(session.resolves()).toBe(10);
   });
 
+  it.each(['admin.password', 'apiKey'])('omits a nested frame fill for %s before probing', async (name) => {
+    const field = { id: 'n41', role: 'textbox', name: 'Password', y: 80, framePath: ['#outer', '#login'] };
+    const session = await harness({
+      screen: [field],
+      matches: {},
+      frameScope: async () => { throw new Error('should not probe a secret fill'); },
+    });
+    const result = await session.run('type_secret', { target: field.id, name });
+    expect(result).toContain(`Filled secret "${name}"`);
+    expect(result).toContain('No test line: replay cannot verify the destination of a secret inside a frame');
+    expect(session.lines.draft()).toContain('// type_secret: no test line');
+    expect(session.lines.draft()).not.toContain('.fill(');
+  });
+
   it('writes credentials and secrets by name, never by value', async () => {
     const user: Fake = { id: 'n40', role: 'textbox', name: 'Username', y: 40 };
     const password: Fake = { id: 'n41', role: 'textbox', name: 'Password', y: 80 };

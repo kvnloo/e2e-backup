@@ -3,6 +3,11 @@
 import { constant, type PageRenderer } from './page.ts';
 
 export const FRAME_PAGES: Record<string, PageRenderer> = {
+  '/frame-login': constant(`<!doctype html>
+<iframe name="login" srcdoc="
+  <input type=password aria-label=Password oninput='this.nextElementSibling.hidden = !this.value'>
+  <output hidden>Password entered</output>
+"></iframe>`),
   '/frame': constant(`<!doctype html>
 <html>
 <head><title>Frame host</title></head>

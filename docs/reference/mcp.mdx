@@ -390,7 +390,9 @@ Test line: await screen.getByRole("button", "Sign in").tap();
   Import `test` from `@e2e-dev/web` for the typed web screen.
   A comment flags a frame selected by position. If a selector is redacted,
   an iframe sits in a shadow root, or the engine can't verify the path,
-  the action still runs but prints no line.
+  the action still runs but prints no line. `type_secret` fills the observed
+  field inside a frame but leaves only a comment in the draft. On replay,
+  the same frame selector could point to a different site.
 - A locator that also matches other nodes is narrowed: to nodes that render
   (`{ visible: true }`), then under a container
   (`getByRole("listitem").filter({ hasText: "Offer B" })`), then by position
@@ -408,7 +410,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` for an explicit path or the configured web URL. A `file:` app uses a path relative to its configured file. A pinned app starts with `app.open()`. |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, with any `modifiers` |
 | `type` into a node | `fill(value)`; a credential's username as `credentials.user(name).username` |
-| `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))`, never the value |
+| `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))` outside frames, never the value |
 | `press` on a node, once | `press(key)` |
 | `select`, `check` | `selectOption(label)`, `check()` or `uncheck()` |
 | `drag`, `upload` | `dragTo(locator)`, `setInputFiles(files)` |
