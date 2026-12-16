@@ -1998,7 +1998,7 @@ describe.skipIf(process.platform !== 'linux')('frame-aligned input', () => {
     expect(drawing).toHaveBeenCalledOnce();
     for (const action of [
       { kind: 'hover' }, { kind: 'longPress', durationMs: 10 }, { kind: 'dragTo', target },
-      { kind: 'swipe', direction: 'down' }, { kind: 'swipeTo', target, durationMs: 20 },
+      { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, { kind: 'swipeTo', target, durationMs: 20 },
     ] as const) {
       drawing.mockClear();
       await surface.performAt(from, action, operation);

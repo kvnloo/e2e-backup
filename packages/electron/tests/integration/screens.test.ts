@@ -187,7 +187,7 @@ describe('screens', () => {
     expect(await inSecond.evaluate(() => (globalThis as { taps?: number }).taps ?? 0)).toBe(2);
 
     // The root is every window's: its swipe scrolls the one the call names.
-    await handle.perform!({ id: 'window', revision: '' }, { kind: 'swipe', direction: 'down' }, call(third!.id));
+    await handle.perform!({ id: 'window', revision: '' }, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, call(third!.id));
     await expect.poll(() => members(third!.id).evaluate(() => scrollY)).toBeGreaterThan(0);
     expect(await inFirst.evaluate(() => scrollY)).toBe(0);
     expect(await inSecond.evaluate(() => scrollY)).toBe(0);
@@ -218,7 +218,7 @@ describe('screens', () => {
     await expect(handle.locate!(role('heading'), closed)).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringMatching(/has closed/) });
     await expect(handle.observe!({}, closed)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(handle.perform!(button.ref, { kind: 'tap' }, closed)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
-    await expect(handle.perform!({ id: 'window', revision: '' }, { kind: 'swipe', direction: 'down' }, closed)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(handle.perform!({ id: 'window', revision: '' }, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, closed)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(handle.performAt!({ x: 10, y: 10 }, { kind: 'tap' }, closed)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(handle.keyboard!.press({ key: 'a' }, closed)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
     await expect(handle.back!(closed)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
