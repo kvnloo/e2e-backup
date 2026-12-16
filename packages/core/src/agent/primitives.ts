@@ -935,7 +935,12 @@ function verbKit(context: ActionContext, options: GrammarToolSetup) {
       } catch (cause) {
         if (isRuntimeHardStop(cause)) throw cause;
         const failurePixels = typeof pixelsOnFailure === 'function' ? pixelsOnFailure() : pixelsOnFailure;
-        const failed = await present(failureLead(label, cause), failurePixels === undefined ? {} : { pixels: failurePixels });
+        const failed = await present(
+          failureLead(label, cause),
+          failurePixels === undefined
+            ? {}
+            : { pixels: failurePixels, ...(failurePixels === false ? { preservePixelBaseline: true } : {}) },
+        );
         options.onActionFailed?.(cause);
         return failed;
       }

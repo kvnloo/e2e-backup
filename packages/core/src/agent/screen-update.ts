@@ -31,6 +31,12 @@ export interface ScreenUpdateOptions {
   readonly lead?: string | undefined;
   readonly expectChange?: boolean | undefined;
   readonly keyboardNote?: boolean | undefined;
+  /**
+   * Keep the previous screenshot digest when this observation carries no
+   * pixels. Use only for a refusal that did not touch the app, so the next
+   * screenshot can still compare against the frame taken before the refusal.
+   */
+  readonly preservePixelBaseline?: boolean | undefined;
 }
 
 export interface ShownScreenshot {
@@ -183,7 +189,7 @@ export class ScreenPresenter {
   }
 
   present(observation: ExecutorObservation, options: ScreenUpdateOptions = {}): ScreenOutput {
-    const compared = this.attach(observation);
+    const compared = this.attach(observation, options.preservePixelBaseline === true);
     const pixels = compared === 'none' && this.pixelsDenied ? 'unavailable' : compared;
     const text = this.render(
       observation,
@@ -196,14 +202,18 @@ export class ScreenPresenter {
     return this.withScreenshot(observation, text);
   }
 
-  private attach(observation: ExecutorObservation): PixelEvidence {
+  private attach(observation: ExecutorObservation, preserveBaseline = false): PixelEvidence {
     if (observation.pixelsWithheld === 'UNSUPPORTED_CAPABILITY') this.pixelsDenied = true;
-    if (observation.pixels === undefined) return 'none';
+    if (observation.pixels === undefined) {
+      if (!preserveBaseline) this.screenshotDigest = undefined;
+      return 'none';
+    }
     const digest = sha256Hex(observation.pixels.data);
     const previous = this.screenshotDigest;
+    const hadScreenshot = this.screenshot !== undefined;
     this.screenshot = { pixels: observation.pixels, viewport: observation.viewport };
     this.screenshotDigest = digest;
-    if (previous === undefined) return 'none';
+    if (previous === undefined) return hadScreenshot ? 'uncompared' : 'none';
     return digest === previous ? 'unchanged' : 'changed';
   }
 
@@ -245,7 +255,7 @@ function describeScreen(observation: ExecutorObservation): string {
   return `revision ${observation.revision}${describeLocation(observation)}, ${listed}`;
 }
 
-type PixelEvidence = 'changed' | 'unchanged' | 'none' | 'unavailable';
+type PixelEvidence = 'changed' | 'unchanged' | 'uncompared' | 'none' | 'unavailable';
 
 const SCREEN_DID_NOT_CHANGE = 'The screen did not change within the wait after this action';
 const NO_LISTED_NODE_CHANGED = 'No listed node changed within the wait after this action';
@@ -261,6 +271,8 @@ function renderUnchanged(since: string, observation: ExecutorObservation, expect
       return `${SCREEN_DID_NOT_CHANGE} (${looked}); the ids you have stay valid. If a change was expected and the control commits something (a save, a submit), it may still have gone through: check before you commit again by any route. Otherwise, if a change was expected, the control had no visible effect here: look for another way rather than repeating it.`;
     case 'unavailable':
       return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. No screenshot can be taken in this step, so the listing is the only evidence. If a change was expected and the control commits something (a save, a submit), it may still have gone through: check before you commit again by any route. Otherwise, if a change was expected, look for another way rather than repeating it.`;
+    case 'uncompared':
+      return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. No prior screenshot baseline was available to compare against: read the attached screenshot to verify any drawn change.`;
     case 'none':
       return `${NO_LISTED_NODE_CHANGED} (${looked}); the ids you have stay valid. The listing shows only what the tree describes: a drawn change needs a screenshot to see.`;
   }
