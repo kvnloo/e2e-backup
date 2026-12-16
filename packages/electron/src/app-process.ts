@@ -462,7 +462,7 @@ export class AppProcess {
 
   /**
    * Starts one page's protocol domains and sends its log to the handle,
-   * answers its dialogs, and keeps its crashed and navigated states.
+   * answers its dialogs, and keeps its crashed, navigated, and loaded states.
    * Resolves once the page answers, which a page with a renderer does.
    */
   private async follow(page: PageTarget, report: AppReport, browser: Connection): Promise<void> {
@@ -504,10 +504,11 @@ export class AppProcess {
       log(page, { type: 'pageError', error: { name: 'Crash', message: 'a window\'s renderer crashed', stack: '' } });
       page.emit('crash');
     });
-    session.on('Page.loadEventFired', () => {
+    const markLoaded = (): void => {
       this.windows.markLoaded(page);
       page.markLoaded();
-    });
+    };
+    session.on('Page.loadEventFired', markLoaded);
     // A javascript: URL that returns HTML replaces the document without a frameNavigated event.
     session.on('Runtime.executionContextsCleared', () => page.documentChanged());
     session.on('Page.frameNavigated', ({ frame }) => {
@@ -540,6 +541,12 @@ export class AppProcess {
       start.catch(() => undefined);
     }
     await enabled;
+    // A window the app opened before the engine attached is not held (`holdNewWindows`), and can load before Page.enable
+    // takes effect: its load event never comes. A load or a navigation after Page.enable sends its event ahead of this
+    // read's answer, so a document that reads as complete, with no load heard and no navigation since, loaded before.
+    const generation = page.generation;
+    const state = await readyState(page, ANSWER_MS);
+    if (state === 'complete' && !page.hasLoaded && page.generation === generation) markLoaded();
   }
 
   /** The running app's main process, or why a function cannot run there. */
@@ -703,8 +710,8 @@ async function loaded(app: RunningApp, pages: () => PageTarget[], deadline: Dead
         app.wakeLaunch = resolve;
       });
       const open = pages();
-      const ready = await Promise.all(open.map((page) => parsed(page, Math.min(ANSWER_MS, deadline.remaining()))));
-      const first = open.find((page, index) => ready[index] === true && !page.isClosed());
+      const states = await Promise.all(open.map((page) => readyState(page, Math.min(ANSWER_MS, deadline.remaining()))));
+      const first = open.find((page, index) => (states[index] === 'interactive' || states[index] === 'complete') && !page.isClosed());
       if (first !== undefined) return first;
       if (deadline.expired()) break;
       // A busy renderer can miss a probe even after its last event.
@@ -717,18 +724,19 @@ async function loaded(app: RunningApp, pages: () => PageTarget[], deadline: Dead
 }
 
 /**
- * Whether the page's document has been parsed. A window starts on an empty
+ * The `document.readyState` of the page's document, or undefined when the
+ * page does not answer within `withinMs`. A window starts on an empty
  * document while its first page is on the way, and that document is done at
  * once: the target's own address, which names the page being loaded, says the
- * window is not there yet.
+ * window is not there yet, so it reads as `loading`.
  */
-async function parsed(page: PageTarget, withinMs: number): Promise<boolean> {
+async function readyState(page: PageTarget, withinMs: number): Promise<string | undefined> {
   // A renderer that crashed or is busy never answers, and a window that closed fails the read: neither is loaded.
   const read = await answerWithin(page.session.send('Runtime.evaluate', { expression: '[document.readyState, location.href]', returnByValue: true }), withinMs);
-  if (read === undefined) return false;
+  if (read === undefined) return undefined;
   const [state, address] = read.result.value as [string, string];
-  if (address === 'about:blank' && page.url() !== address && page.url() !== '') return false;
-  return state === 'interactive' || state === 'complete';
+  if (address === 'about:blank' && page.url() !== address && page.url() !== '') return 'loading';
+  return state;
 }
 
 /** Why a launch failed, from what the app did: not `OPERATION_TIMEOUT`, whose message the harness replaces. */
