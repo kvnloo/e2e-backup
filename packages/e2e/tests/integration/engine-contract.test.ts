@@ -16,7 +16,7 @@ import { installFakeModel, judgment } from '../helpers/fake-model.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { freePort } from '../helpers/free-port.ts';
 import { contentsUnder, resultByTitle, runProject } from '../helpers/run-project.ts';
-import type { E2EConfig } from '../../src/index.ts';
+import { server, type E2EConfig } from '../../src/index.ts';
 import { TestError, type EngineLaunchOptions } from '@e2e-dev/core/lib/engine/index';
 
 const APP_URL = FAKE_APP_URL;
@@ -509,7 +509,7 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
         category: 'infrastructure',
         code: 'APP_UNREACHABLE',
         message: expect.stringMatching(
-          /^nothing answered at http:\/\/\S+ \(ERR_CONNECTION_REFUSED\); start the app there, point the engine's app at where it runs, or give the target a command so the runner starts it$/,
+          /^nothing answered at http:\/\/\S+ \(ERR_CONNECTION_REFUSED\); start the app there, point the engine's app at where it runs, or serve it from a server\(\) service so the runner starts it$/,
         ),
       });
       expect(outcome.exitCode).toBe(3);
@@ -519,44 +519,36 @@ test.describe('wizard', { serial: true, retries: 1 }, () => {
   );
 
   it.each([
-    {
-      name: 'the configured command',
-      reuseExisting: false,
-      says: ["check the target's command output and readyUrl", 'Set command.log if output is not captured'],
-    },
-    {
-      name: 'a process it may not have started under reuseExisting',
-      reuseExisting: true,
-      says: ["check that the process serving the target's readyUrl still runs", 'With reuseExisting the runner may use a process it did not start', 'command.log captures only a command the runner started'],
-    },
-  ])('points at $name when a managed app navigation is refused', async ({ reuseExisting, says }) => {
+    { name: 'a server the runner started', reuseExisting: false },
+    { name: 'a server it may not have started under reuseExisting', reuseExisting: true },
+  ])('points at the service when navigation to $name is refused', async ({ reuseExisting }) => {
     const port = await freePort();
-    const url = `http://127.0.0.1:${port}`;
+    const says = ['check that service "app" still serves the app', 'Set log on its server() to keep its output', 'with reuseExisting the runner may use a process it did not start'];
     const refused = createFakeEngine({
-      app: { url },
+      app: { service: 'app' },
       onNavigate() {
         throw engineFailure('APP_UNREACHABLE', 'NS_ERROR_CONNECTION_REFUSED');
       },
     });
     const { outcome, project } = await runProject({ 'tests/refused.e2e.ts': PASSING_TEST }, {
-      appUrl: url,
       config: engineConfig(refused.engine, {
-        targets: [{ name: 'managed', engine: refused.engine,
-          command: {
+        services: {
+          app: server({
             executable: process.execPath,
             args: ['-e', `require('node:http').createServer((_request, response) => response.end('ready')).listen(${port}, '127.0.0.1');`],
+            port,
             shutdownTimeout: 1000,
             ...(reuseExisting ? { reuseExisting } : {}),
-          },
-          readyUrl: url,
-        }],
+          }),
+        },
+        targets: [{ name: 'managed', engine: refused.engine }],
       }),
     });
     try {
       const error = resultByTitle(outcome, 'taps a node').attempts[0]?.error;
-      expect(error?.code).toBe('APP_UNREACHABLE');
+      expect(error?.code, error?.message).toBe('APP_UNREACHABLE');
       for (const text of says) expect(error?.message).toContain(text);
-      expect(error?.message).not.toContain('give the target a command');
+      expect(error?.message).not.toContain('serve it from a server() service');
     } finally {
       project.cleanup();
     }

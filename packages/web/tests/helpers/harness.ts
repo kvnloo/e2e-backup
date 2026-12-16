@@ -45,7 +45,7 @@ export interface StartedWorker {
 
 /** Starts one worker of `web(options)`, or of `engine`. */
 export async function startWorker(
-  options: WebOptions | WebEngine = {},
+  options: Partial<WebOptions> | WebEngine = {},
   start: Partial<EngineStartOptions<WebResource>> = {},
 ): Promise<StartedWorker> {
   const engine = 'name' in options ? options : web({ app: { url: 'http://127.0.0.1/' }, ...options });

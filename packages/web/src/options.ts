@@ -48,16 +48,21 @@ export interface WebScreencastOptions {
   readonly quality?: number;
 }
 
-/** Browser destination and credentials. Register passwords under secrets to redact them. */
-export interface WebAppOptions {
-  readonly url: string;
+/** Credentials and permissions for either kind of browser destination. */
+export interface WebAppBaseOptions {
+  /** Plain credentials for the app's HTTP challenge. The password is automatically redacted. */
   readonly basicAuth?: { readonly username: string; readonly password: string } | undefined;
   readonly permissions?: Readonly<Record<string, 'grant' | undefined>> | 'all' | undefined;
 }
 
+/** Open a fixed URL or the URL a runner service returns. */
+export type WebAppOptions<ServiceName extends string = string> =
+  | (WebAppBaseOptions & { readonly url: string; readonly service?: never })
+  | (WebAppBaseOptions & { readonly service: ServiceName; readonly url?: never });
+
 /** Options of the browser engine. */
-export interface WebOptions {
-  readonly app?: WebAppOptions | undefined;
+export interface WebOptions<ServiceName extends string = never> {
+  readonly app: WebAppOptions<ServiceName>;
   /** Give each context its own local browser process. By default contexts share the worker's browser. */
   readonly dedicatedProcess?: boolean;
   /**
@@ -105,7 +110,7 @@ export interface WebOptions {
   readonly connect?: WebConnectOptions;
   /**
    * HTTP headers added to every request the browser starts at the app's
-   * origin (`app.url`'s scheme, host, and port) or one in
+   * origin (the resolved URL's scheme, host, and port) or one in
    * `credentialOrigins`: a preview-protection bypass token, a tunnel's
    * interstitial skip. A request that starts at any other origin (another
    * port on the same host, a sibling subdomain, a CDN) goes without them.

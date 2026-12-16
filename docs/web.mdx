@@ -27,93 +27,60 @@ works only on a loopback host. A `file:` URL opens
 
 ### Let the runner start it
 
-Add `command` and `readyUrl` to the target, and e2e starts your dev server,
-waits until `readyUrl` responds, and shuts it down when the run ends (even on
-failures or Ctrl-C):
+Declare your dev server as a [`server()`](/reference/config#server) service
+and open it with `app: { service }`. e2e starts it on a free port, waits until
+it responds, and shuts it down when the run ends (even on failures or Ctrl-C):
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
+import { defineConfig, server } from 'e2e';
 import { web } from '@e2e-dev/web';
 
-export default {
-  targets: [{
-    engine: web({ app: { url: 'http://localhost:3000' } }),
-    command: {
+export default defineConfig({
+  services: {
+    app: server({
       executable: 'npm',
-      args: ['run', 'dev'],
-      reuseExisting: true,
+      args: ({ port }) => ['run', 'dev', '--', '--port', String(port)],
       log: '.e2e/logs/app.log',
-    },
-    readyUrl: 'http://localhost:3000',
-  }],
-} satisfies E2EConfig;
+    }),
+  },
+  targets: [{ engine: web({ app: { service: 'app' } }) }],
+});
 ```
 
 ```text
- ✓ target "web" command at http://localhost:3000/ ready 1.20s
+ ✓ service "app" ready 1.20s
 ```
 
 | Option | Purpose |
 | --- | --- |
-| `reuseExisting: true` | Reuse a server on a fixed port, such as one started by an [MCP session](/reference/mcp#running-tests-beside-a-session). In CI, e2e ignores this option and fails if the readiness URL already answers. For multiple checkouts, [give each its own port](#several-checkouts-at-once). |
+| `args`, `env` | Pass the port to the app, from a function of `{ port }`. `env` can also read your [services](/services). |
+| `port` | Use a fixed port, for an app that can't take one. Without it, every run picks a free port, so several checkouts run at once. |
+| `reuseExisting: true` | With a fixed `port`, reuse a server that already answers there, such as one started by an [MCP session](/reference/mcp#running-tests-beside-a-session). In CI, e2e ignores this option and fails if the readiness URL already answers. |
 | `log` | Save stdout and stderr to a project-relative file. On a startup timeout or unexpected exit, e2e quotes recent output with limited redaction. The saved file is unredacted. |
-| `env` | Pass variables to the app, or return them from a function that reads your [services](/services). |
 | `inheritEnv` | e2e doesn't pass the full host environment. Copy set variables by name or prefix: `['DATABASE_URL', 'STRIPE_*']`. `env` wins. |
+| `readyPath` | The path e2e polls until it answers, such as a health endpoint. The default is `/`. |
 | `startupTimeout` | Increase how long e2e waits for a slow app to respond. |
-| `readyUrl` | Required beside `command`: the URL e2e polls until it answers, such as a health endpoint. |
 
-See the [command reference](/reference/config#command) for execution rules,
+See the [`server()` reference](/reference/config#server) for execution rules,
 the default environment and timeouts, and what log excerpts include and redact.
 
 <Note>
 To start a database, an API mock, or another dependency before the app, add
-it as a [service](/services).
+it as a [service](/services) too.
 </Note>
 
 ### Several checkouts at once
 
 <a id="let-the-runner-pick-the-port" />
 
-The port is fixed in the config. To run more than one checkout at a time, read
-it from a variable and give each checkout its own:
+A `server()` without `port` gets a free port every run, so checkouts never
+collide. Replay cache entries key on `service:app`, not the port, so they
+stay shared.
 
-```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
-import { web } from '@e2e-dev/web';
-
-const port = process.env.PORT ?? '3000';
-const url = `http://127.0.0.1:${port}`;
-
-export default {
-  targets: [{
-    identity: 'storefront',
-    engine: web({ app: { url } }),
-    command: { executable: 'pnpm', args: ['dev', '--port', port] },
-    readyUrl: url,
-  }],
-} satisfies E2EConfig;
-```
-
-<CodeGroup>
-```bash npm
-PORT=3001 npx e2e run
-```
-
-```bash pnpm
-PORT=3001 pnpm exec e2e run
-```
-
-```bash bun
-PORT=3001 bunx e2e run
-```
-</CodeGroup>
-
-- `identity` keeps replay cache entries shared across ports. Without it,
-  they key on the URL's origin, port included.
 - A Next.js dev server needs an `allowedDevOrigins` entry for the host. See
   [Next.js](/frameworks/nextjs#fix-next-js-problems).
 
-See [fixed ports](/reference/config#free-ports).
+See [ports](/reference/config#free-ports).
 
 ## Protected previews
 
@@ -202,7 +169,7 @@ Every retry starts at the target's size.
 
 - Run one size with `npx e2e run --target phone`. List the test-target
   pairs with `npx e2e list`.
-- Targets that declare the same `command` share one dev server.
+- Targets that open the same `app: { service }` share one dev server.
 - A device target can sit in the same list. See the
   [Mobile engine reference](/reference/mobile).
 

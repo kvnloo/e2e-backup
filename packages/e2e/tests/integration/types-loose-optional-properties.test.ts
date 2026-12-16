@@ -6,8 +6,7 @@
  * `services`, `agents`, an agent's `tools` and `providerOptions`, and
  * `web()`'s `app.permissions` accept an `undefined` value. Otherwise
  * `defineConfig` falls back to `E2EConfig` and `test.extend` rejects
- * `typeof config`. A target's `command.env` is the one record left out of this. The
- * repository's own tsconfig turns the option on, so
+ * `typeof config`. The repository's own tsconfig turns the option on, so
  * `tests/types/sdk-types.ts` can't see this: the probe is compiled as a
  * separate project.
  */
@@ -46,8 +45,6 @@ const config = defineConfig({
   targets: [
     {
       engine: web({ app: { url: 'http://localhost:3000', permissions: ci ? { geolocation: 'grant' } : {} } }),
-      readyUrl: 'http://localhost:3000',
-      command: { executable: 'node', args: ['server.mjs'], env: ({ services }) => ({ EMAIL_URL: services.email?.url ?? '' }) },
     },
   ],
 });
@@ -65,7 +62,7 @@ extended('types the fixtures', async ({ context, services }) => {
 
 const agentsConfig = defineConfig({
   agents: ci ? { buyer: { system: 'buy' } } : {},
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 void run({ config: agentsConfig });
 test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ context }) => void context.app.baseUrl);
@@ -73,13 +70,13 @@ test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ contex
 defineConfig({
   // @ts-expect-error a secret is a string or a provider
   secrets: ci ? { token: 1 } : {},
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 
 defineConfig({
   // @ts-expect-error a service comes from defineService
   services: { email, db: 42 },
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 
 defineConfig({

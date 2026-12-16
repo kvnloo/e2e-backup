@@ -131,6 +131,8 @@ export interface FakeApp {
   readonly url?: string;
   /** With `device` and `links`, the base a path navigation joins. */
   readonly linkBase?: string;
+  /** A runner service whose `url` becomes the handle's base URL, as `web({ app: { service } })` reads it. */
+  readonly service?: string;
 }
 
 export interface FakeEngineBehavior {
@@ -378,7 +380,9 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
 
   const tree = behavior.tree ?? FAKE_NODE;
   const app = behavior.app ?? (behavior.device === true ? {} : FAKE_APP);
-  const base = app.url === undefined ? undefined : fakeBase(app.url);
+  /** The base URL handles declare: `app.url`, or the URL the app's service yielded once `start` read it. */
+  let appUrl = app.url;
+  let base = appUrl === undefined ? undefined : fakeBase(appUrl);
   const location = `${FAKE_APP_URL}/`;
   const { preparedWorkers } = behavior;
   const screens = behavior.screens === undefined ? undefined : createFakeScreens({ opens: behavior.screens.open === true, record });
@@ -636,7 +640,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
     const handleOperations = operationsOf(index, options);
     const handle: EngineSessionHandle = {
       ...handleOperations,
-      ...(app.url === undefined ? {} : { baseUrl: app.url }),
+      ...(appUrl === undefined ? {} : { baseUrl: appUrl }),
       ...(behavior.allowPixels === undefined ? {} : { allowPixels: behavior.allowPixels }),
       ...(extend === undefined && behavior.gadget !== true
         ? {}
@@ -674,10 +678,11 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
     return handle;
   };
 
-  const engine = defineEngine<FakeResource, string, FakeExtension>({
+  const engine = defineEngine<FakeResource, string, FakeExtension, object, EngineRuntime<FakeExtension>, string>({
     name: 'fake',
     version: behavior.version ?? '1.0.0',
     platform: behavior.platform ?? 'fake',
+    ...(app.service === undefined ? {} : { service: app.service, appIdentity: `service:${app.service}` }),
     ...(preparedWorkers === undefined
       ? {}
       : {
@@ -696,6 +701,13 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
     async start(options) {
       events.push('start');
       starts.push(options);
+      if (app.service !== undefined) {
+        const value = options.services?.[app.service];
+        const url = typeof value === 'object' && value !== null ? Reflect.get(value, 'url') : undefined;
+        if (typeof url !== 'string') throw new Error(`the fake engine needs service "${app.service}" to yield a url`);
+        appUrl = url;
+        base = fakeBase(url);
+      }
       notice = (message) => options.onEvent({ type: 'notice', message });
       await behavior.onStart?.(options);
       return {

@@ -782,13 +782,13 @@ export function configUsesLocalModel(config: string): boolean {
   });
 }
 
-/** Whether a config sets an app `command`, so the runner can start the app on a fresh CI machine. */
+/** Whether a config declares a `server()` service, so the runner can start the app on a fresh CI machine. */
 export function configStartsApp(config: string): boolean {
-  return config.split('\n').some((line) => !line.trimStart().startsWith('//') && /\bcommand\s*:/u.test(line));
+  return config.split('\n').some((line) => !line.trimStart().startsWith('//') && /\bserver\s*\(/u.test(line));
 }
 
 /**
- * Whether a config runs the package.json script `script` as an app command,
+ * Whether a config runs the package.json script `script` as a server,
  * as in `args: ['run', 'start']`, outside a comment.
  */
 export function configRunsScript(config: string, script: string): boolean {

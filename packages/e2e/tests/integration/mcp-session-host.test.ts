@@ -24,6 +24,7 @@ import type { EngineSession } from '../../src/mcp/config.ts';
 import type { McpSessionSummary } from '../../src/mcp/usage.ts';
 import type { RecordingMode } from '../../src/types/project.ts';
 import type { Target } from '../../src/types/project.ts';
+import type { ServerOptions } from '../../src/types/services.ts';
 
 const sessionModule = new URL('../../dist/mcp/session.js', import.meta.url).href;
 const { SessionHost } = (await import(sessionModule)) as typeof import('../../src/mcp/session.ts');
@@ -33,6 +34,8 @@ const secretsModule = '@e2e-dev/core/lib/secrets';
 const { credentials, secrets } = (await import(secretsModule)) as typeof import('@e2e-dev/core/lib/secrets');
 const agentModule = '@e2e-dev/core/lib/agent/public';
 const { defineTool } = (await import(agentModule)) as typeof import('@e2e-dev/core/lib/agent/public');
+const serverModule = new URL('../../dist/config/server.js', import.meta.url).href;
+const { server } = (await import(serverModule)) as typeof import('../../src/config/server.ts');
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -61,8 +64,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     readonly maxSessions?: number;
     readonly maxSteps?: number;
     readonly video?: RecordingMode;
-    /** The target's own settings beside its engine: the command that starts its app, and where it is ready. */
-    readonly target?: Pick<Target, 'command' | 'readyUrl' | 'identity'>;
+    /** The target's own settings beside its engine: the services it needs, and its identity. */
+    readonly target?: Pick<Target, 'needs' | 'identity'>;
     /** Holds every config load until it settles. */
     readonly loaded?: Promise<void>;
     /** Runs while a config file evaluates, as its top-level code would. */
@@ -125,6 +128,10 @@ describe('SessionHost', { timeout: 60_000 }, () => {
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   });
+
+
+  /** Host options for a target that needs one `server()` service named app. */
+  const needsApp = (options: ServerOptions) => ({ services: { app: server(options) }, target: { needs: ['app'] } }) as const;
 
   it('boots the engine headed when asked and headless otherwise', async () => {
     const fake = createFakeEngine();
@@ -405,11 +412,11 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await mixed.close('done');
   });
 
-  it('starts one app process for sessions on the same command and stops it after the last one closes', async () => {
+  it('starts one server for sessions that need it and stops it after the last one closes', async () => {
     const port = await freePort();
     const url = `http://127.0.0.1:${port}`;
     writeStartupScripts(dir);
-    const shared = host(engines().next, { maxSessions: 3, target: { readyUrl: url, command: { executable: process.execPath, args: ['server.cjs', String(port)] } } });
+    const shared = host(engines().next, { maxSessions: 3, ...needsApp({ executable: process.execPath, args: ['server.cjs', String(port)], port }) });
     const [first, second] = (await Promise.all([shared.open({}), shared.open({})])).map(sessionId) as [string, string];
     expect(startupLog(dir)).toBe('app\n');
     await shared.close('done', first);
@@ -418,21 +425,22 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await expect(fetch(url)).rejects.toThrow();
   });
 
-  it('names the app command it started, without args or env values', async () => {
+  it('names the server it started, without args or env values', async () => {
     writeStartupScripts(dir);
     const port = await freePort();
-    const command = {
+    const started = host(engines().next, needsApp({
       executable: process.execPath,
       args: ['server.cjs', String(port), '--token=arg-secret-5678'],
       env: { DATABASE_URL: 'postgres://app:db-pass-1234@127.0.0.1:55432/app' },
       inheritEnv: ['STRIPE_*'],
       log: 'app log.txt',
-    };
-    const started = host(engines().next, { target: { readyUrl: `http://127.0.0.1:${port}/health?token=query-secret-42`, command } });
+      port,
+      readyUrl: `http://127.0.0.1:${port}/health?token=query-secret-42`,
+    }));
     const text = await started.open({});
     expect(text).toContain(`App: ${FAKE_APP_URL}/.`);
     expect(text).toContain(
-      `Process: command ${JSON.stringify(process.execPath)} (ready at http://127.0.0.1:${port}/health; env DATABASE_URL; inherits STRIPE_*; log app log.txt). e2e starts no other app process for this session;`,
+      `Services: app, server ${JSON.stringify(process.execPath)} (at http://127.0.0.1:${port}/; env DATABASE_URL; inherits STRIPE_*; log app log.txt). Every session open on this config file that needs the same services shares them.`,
     );
     expect(text).not.toContain('db-pass-1234');
     expect(text).not.toContain('arg-secret-5678');
@@ -440,17 +448,16 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     await started.close('done');
 
     const external = host(engines().next);
-    expect(await external.open({})).toContain('Process: none; the target declares no command, so the app runs outside e2e.');
+    expect(await external.open({})).toContain('Services: none; the app and anything it calls run outside e2e.');
     await external.close('done');
   });
 
   it('names an env function as one, without listing its variables', async () => {
     writeStartupScripts(dir);
     const port = await freePort();
-    const command = { executable: process.execPath, args: ['server.cjs', String(port)], env: () => ({ DATABASE_URL: 'postgres://app:db-pass-1234@127.0.0.1:55432/app' }) };
-    const started = host(engines().next, { target: { readyUrl: `http://127.0.0.1:${port}`, command } });
+    const started = host(engines().next, needsApp({ executable: process.execPath, args: ['server.cjs', String(port)], port, env: () => ({ DATABASE_URL: 'postgres://app:db-pass-1234@127.0.0.1:55432/app' }) }));
     const text = await started.open({});
-    expect(text).toMatch(/Process: command \S+ \(ready at [^;)]+; env from a function\)/);
+    expect(text).toMatch(/Services: app, server \S+ \(at [^;)]+; env from a function\)/);
     expect(text).not.toContain('DATABASE_URL');
     await started.close('done');
   });
@@ -475,13 +482,13 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(fakes.made.map((fake) => fake.stats())).toEqual([expect.objectContaining({ opens: 0 })]);
   });
 
-  it('stops the app command a hung start left running when the request is cancelled', async () => {
+  it('stops the server a hung start left running when the request is cancelled', async () => {
     const port = await freePort();
     const url = `http://127.0.0.1:${port}`;
     writeStartupScripts(dir);
     // The server answers, but the readiness probe never does: the start hangs with the process up.
     const cancelling = host(engines().next, {
-      target: { readyUrl: 'http://127.0.0.1:1/', command: { executable: process.execPath, args: ['server.cjs', String(port)], startupTimeout: 600_000 } },
+      ...needsApp({ executable: process.execPath, args: ['server.cjs', String(port)], port, readyUrl: 'http://127.0.0.1:1/', startupTimeout: 600_000 }),
     });
     const request = new AbortController();
     const opening = cancelling.open({}, request.signal);
@@ -848,7 +855,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(summaries[0]).toMatchObject({ toolCalls: new Map([['tap', 1]]), failedCalls: 1 });
   });
 
-  it('logs a warning with recent output when a shared app command exits and restarts it for the next session', async () => {
+  it('logs a warning with recent output when a shared server exits and restarts it for the next session', async () => {
     writeStartupScripts(dir);
     writeFileSync(path.join(dir, 'crashing.cjs'), `
 const fs = require('node:fs');
@@ -861,16 +868,15 @@ setInterval(() => {
 require('./server.cjs');
 `);
     const port = await freePort();
-    const url = `http://127.0.0.1:${port}`;
     const shared = host(engines().next, {
       maxSessions: 2,
-      target: { readyUrl: url, command: { executable: process.execPath, args: ['crashing.cjs', String(port)], log: 'app.log' } },
+      ...needsApp({ executable: process.execPath, args: ['crashing.cjs', String(port)], port, log: 'app.log' }),
     });
     const first = sessionId(await shared.open({}));
     try {
       writeFileSync(path.join(dir, 'crash'), '');
       await expect.poll(
-        () => logs.find((entry) => entry.startsWith('warning: app:') && entry.includes('exited with code 1 after becoming ready')),
+        () => logs.find((entry) => entry.startsWith('warning: service: service "app" exited with code 1 after becoming ready')),
         { timeout: 5_000 },
       ).toContain('fatal: boom from shared app');
       rmSync(path.join(dir, 'crash'));

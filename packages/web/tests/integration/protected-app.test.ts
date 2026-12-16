@@ -28,7 +28,7 @@ interface Booted {
 type Credential = { readonly username: string; readonly password: string };
 
 /** Runs one context with the app's configured credentials and headers. */
-async function withContext(options: WebOptions, app: FixtureApp, body: (context: Booted) => Promise<void>, basicAuth?: Credential): Promise<void> {
+async function withContext(options: Omit<WebOptions, 'app'>, app: FixtureApp, body: (context: Booted) => Promise<void>, basicAuth?: Credential): Promise<void> {
   const engine = web({ ...options, app: { url: app.url, basicAuth } });
   const { worker } = await startWorker(engine);
   try {
@@ -156,6 +156,25 @@ describe('web({ headers }) and app.basicAuth', () => {
         await close();
       }
     }, PROTECTED_CREDENTIAL);
+  });
+
+  it('uses the service URL for navigation and limits Basic credentials to that origin', async () => {
+    const engine = web({ app: { service: 'frontend', basicAuth: PROTECTED_CREDENTIAL } });
+    const services = { frontend: { url: app.url } };
+    await engine.provision!({
+      services, runId: 'run', targetName: 'web', demand: 1, projectRoot: process.cwd(),
+      headed: false, signal: AbortSignal.timeout(30_000), onEvent: () => {},
+    });
+    const { worker } = await startWorker(engine, { services });
+    try {
+      const { handle } = await openHandle(worker);
+      expect(handle.baseUrl).toBe(`${app.url}/`);
+      expect(handle.allowPixels).toBe(true);
+      expect(await headingAt({ engine, worker, handle }, '/protected')).toBe('Protected');
+      expect(await headingAt({ engine, worker, handle }, `${otherPort}/protected`)).toBe('Unauthorized');
+    } finally {
+      await worker.dispose({ signal: AbortSignal.timeout(30_000) });
+    }
   });
 
   it('answers a challenge from an origin credentialOrigins lists, and no other', async () => {

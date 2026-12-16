@@ -4,7 +4,8 @@ import picocolors from 'picocolors';
 import { optionalBoolean } from '@e2e-dev/core/lib/config/validate';
 import { classifyError, errorMessage, exitCodeForCategory } from '@e2e-dev/core/lib/internal/errors';
 import { resolveAvailableSecrets } from '@e2e-dev/core/lib/config/resolve';
-import { redactError, registerProviderKeys, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import { configEngines } from '../config/targets.ts';
+import { redactError, registerProviderKeys, registerEngineRedactions, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { failureLine } from '../report/format.ts';
 import { discoverConfig, loadConfigModule } from '../config/load.ts';
 import type { Telemetry, TelemetryDisabledBy } from '../telemetry/telemetry.ts';
@@ -79,7 +80,9 @@ async function projectTelemetry(cwd: string, config: string | undefined): Promis
   registerProviderKeys(process.env);
   return claimRunnerOutput().withholdDuring(async () => {
     const raw = await loadConfigModule(configPath);
-    registerStaticSecrets(resolveAvailableSecrets(raw, process.env));
+    const secrets = resolveAvailableSecrets(raw, process.env);
+    registerEngineRedactions(configEngines(raw), secrets);
+    registerStaticSecrets(secrets);
     return optionalBoolean(raw.telemetry, 'telemetry') ?? true;
   });
 }

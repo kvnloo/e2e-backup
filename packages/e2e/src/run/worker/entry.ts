@@ -17,7 +17,7 @@ import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
 import { classifyError, ConfigurationError, serializeError } from '@e2e-dev/core/lib/internal/errors';
 import { StreamRedactor } from '@e2e-dev/core/lib/internal/redact';
 import { ConfigLoadHold, writtenChunk } from '../process-output.ts';
-import { processSecrets, registerStaticSecrets, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
+import { processSecrets, registerEngineRedactions, registerStaticSecrets, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import type { HostAvailability, ReserveHost } from '@e2e-dev/core/lib/run/reservations';
 import { SessionStore } from '../sessions.ts';
 import { copyServiceValues, type ServiceReply } from '../services.ts';
@@ -205,6 +205,7 @@ async function bootstrap(
         throw new ConfigurationError('UNKNOWN_TARGET', `unknown target "${message.targetName}"`);
       }
       setSecretRegistry(resolved);
+      registerEngineRedactions(resolved.targets.map((entry) => entry.engine), resolved.allSecrets);
       registerStaticSecrets(resolved.allSecrets);
       return { config: resolved, target: named };
     },

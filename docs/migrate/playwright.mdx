@@ -44,8 +44,8 @@ A Playwright key such as `testDir`, `baseURL`, `use`, `webServer`, or
 
 | Playwright | e2e |
 | --- | --- |
-| `use.baseURL`, `webServer` | `web({ app: { url } })`, and `command` with `readyUrl` on the target, see [Starting your app](/web#starting-your-app) |
-| `webServer.reuseExistingServer` | `command: { reuseExisting: true }`; CI ignores it |
+| `use.baseURL`, `webServer` | `web({ app: { url } })`, or a `server()` service opened with `web({ app: { service } })`, see [Starting your app](/web#starting-your-app) |
+| `webServer.reuseExistingServer` | `server({ port, reuseExisting: true })`; CI ignores it |
 | `globalSetup`, `globalTeardown`, a `webServer` array | [Services](/services) for the dependencies, or a script around the run |
 | `projects` | `targets`, one engine instance each |
 | `testDir`, `testMatch`, `testIgnore` | `tests`, globs from the project root; a leading `!` excludes |

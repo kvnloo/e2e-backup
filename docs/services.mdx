@@ -4,9 +4,10 @@ description: "Start the dependencies your app needs, like an email API, an OAuth
 ---
 
 A service starts a dependency your app needs, like an email API, an OAuth
-provider, or a database. Services start before your app starts and stop
-after your app stops. You can use them in `e2e run`, `e2e explore`, and
-[`e2e mcp`](#services-in-e2e-mcp).
+provider, or a database, or the app itself with
+[`server()`](/reference/config#server). Services start before the engines
+open the app and stop after they close it. You can use them in `e2e run`,
+`e2e explore`, and [`e2e mcp`](#services-in-e2e-mcp).
 
 ## Define a service
 
@@ -78,44 +79,41 @@ export const email = defineService({
 
 ## Pass the service to the app
 
-Add the service under `services` in your config, and pass its address to the
-app from an `env` function:
+Add the service under `services` in your config. Declare the app as a
+[`server()`](/reference/config#server) service after it, and pass the
+service's address to the app from its `env` function:
 
 ```ts title="e2e.config.ts"
-import { defineConfig } from 'e2e';
+import { defineConfig, server, type ServerEnvContext } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { email } from './services/email.ts';
 
 export default defineConfig({
   projectId: 'dev.example.signup',
-  services: { email },
-  targets: [
-    {
-      name: 'web',
-      engine: web({ app: { url: 'http://127.0.0.1:3000' } }),
-      command: {
-        executable: 'node',
-        args: ['app/server.mjs'],
-        env: async ({ services }) => ({
-          PORT: '3000',
-          EMAIL_API_URL: services.email.url,
-        }),
-      },
-      readyUrl: 'http://127.0.0.1:3000',
-    },
-  ],
+  services: {
+    email,
+    // The app under test, started after email so its env can point at it.
+    app: server({
+      executable: 'node',
+      args: ['app/server.mjs'],
+      env: async ({ port, services }: ServerEnvContext<{ email: typeof email }>) => ({
+        PORT: String(port),
+        EMAIL_API_URL: services.email.url,
+      }),
+    }),
+  },
+  targets: [{ name: 'web', engine: web({ app: { service: 'app' } }) }],
 });
 ```
 
 Services start in the order of their keys in `services` and stop in reverse
-order.
+order, after the engines. Without a `port`, the app listens on a free port each
+run picks, and `web({ app: { service: 'app' } })` opens it there.
 
-The `env` function is called one time per run, after services start and before
-any app commands start. For the other `env` rules, see
-[`command`](/reference/config#command) in the config reference.
-
-Use [`defineConfig`](/reference/config#defineconfig) instead of
-`satisfies E2EConfig` here so `services` in `env` is typed from your config.
+The `env` function is called once per run, after the services before it
+start. `server()` can't see the rest of the config, so annotate the parameter
+with `ServerEnvContext` to type `services`. For the other `env` rules, see
+[`server()`](/reference/config#server) in the config reference.
 
 ## Use the service in tests
 
@@ -163,6 +161,25 @@ running in other workers at the same time. Instead, have the service give
 each test a unique ID and keep each test's data apart by that ID. In the test
 above, `createInbox()` returns an inbox with a unique address, and the test
 reads only the emails sent to it.
+
+## Start a service only for some targets
+
+A run starts every service by default. Set `autoStart: false` on a service only
+some targets use, and name it in those targets' `needs` (or their engine's
+`app: { service }`). A run starts it only when it selects one of them:
+
+```ts title="Config fragment"
+services: {
+  api: server({ executable: 'pnpm', args: ['--filter', 'api', 'start'], port: 4000, autoStart: false }),
+},
+targets: [
+  { name: 'web', engine: web({ app: { url: 'https://staging.example.com' } }) },
+  { name: 'ios', engine: mobile({ platform: 'ios', app: { bundleId: 'com.example.app' } }), needs: ['api'] },
+],
+```
+
+`e2e run --target web` leaves `api` off. Its value in tests is typed
+`| undefined`, since a run may not start it.
 
 ## Use a service in agent tools
 
@@ -229,11 +246,11 @@ The [error reference](/reference/errors#runner-codes) lists the failure codes:
 
 ## Services in e2e mcp
 
-`e2e mcp` starts a config file's services when the first session on it opens
-and stops them when the last one closes. All sessions on that file share them.
-If you edit the config while sessions on it are open, the running services
-don't change. Your changes to the services apply after the last session on
-that file closes and a new one opens.
+In `e2e mcp`, a session starts the services its target needs. Every session
+on the same config file that needs a service shares it, and it stops when the
+last of them closes. If you edit the config while sessions on it are open, the
+running services don't change. Your changes apply to a service after the last
+session using it closes and a new one opens.
 
 ## Run a local API emulator
 
@@ -248,6 +265,6 @@ Twilio, Slack, and AI providers.
     Set up test data before each test and clean it up after.
   </Card>
   <Card title="Config reference" icon="code" href="/reference/config#services">
-    The `services` key and the `env` function.
+    The `services` key, `server()`, and `needs`.
   </Card>
 </CardGroup>

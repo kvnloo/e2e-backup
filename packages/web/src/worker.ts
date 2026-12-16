@@ -29,7 +29,7 @@ import { ConfiguredInitScripts } from './init-scripts.ts';
 import { browserCheck, ensureBrowsersInstalled, missingBrowserLibraries } from './install.ts';
 import type { WebMedia } from './media.ts';
 import type { BrowserApp } from '@e2e-dev/dom';
-import { contextSettings, isPersistent, type WebAppOptions, type WebConnectOptions, type WebLaunchOptions, type WebOptions, type WebScreencastOptions } from './options.ts';
+import { contextSettings, isPersistent, type WebAppBaseOptions, type WebConnectOptions, type WebLaunchOptions, type WebOptions, type WebScreencastOptions } from './options.ts';
 import { credentialOrigins, lowercaseNames } from './protected-app.ts';
 import { prepareLeases, WorkerLeases, type BrowserLease, type BrowserProvider, type WebResource } from './provider.ts';
 import { PlaywrightSurface } from './surface.ts';
@@ -68,7 +68,7 @@ export interface WebSettings {
 }
 
 /** Resolves checked options into settings. */
-export function webSettings(options: WebOptions, provider: BrowserProvider | undefined): WebSettings {
+export function webSettings(options: Omit<WebOptions, 'app'>, provider: BrowserProvider | undefined): WebSettings {
   const browserName = typeof options.browser === 'string' ? options.browser : 'chromium';
   const { dedicatedProcess = false, viewport = DEFAULT_VIEWPORT } = options;
   return {
@@ -154,7 +154,7 @@ export class WebWorker implements EngineRuntime<WebExtension, WebLaunchOptions> 
   private readonly members = new Set<PlaywrightSurface>();
   private disposed = false;
 
-  private constructor(readonly settings: WebSettings, options: EngineStartOptions<unknown>, readonly app: BrowserApp & WebAppOptions) {
+  private constructor(readonly settings: WebSettings, options: EngineStartOptions<unknown>, readonly app: BrowserApp & WebAppBaseOptions) {
     this.projectRoot = options.projectRoot;
     this.headed = options.headed;
     this.credentialScope = credentialOrigins(app.origin, settings.credentialOrigins);
@@ -169,7 +169,7 @@ export class WebWorker implements EngineRuntime<WebExtension, WebLaunchOptions> 
    * read throws only after the launch settles, and the worker closes what
    * it launched before the failure is thrown, unless the start was cancelled.
    */
-  static async start(settings: WebSettings, options: EngineStartOptions<unknown>, app: BrowserApp & WebAppOptions): Promise<WebWorker> {
+  static async start(settings: WebSettings, options: EngineStartOptions<unknown>, app: BrowserApp & WebAppBaseOptions): Promise<WebWorker> {
     const worker = new WebWorker(settings, options, app);
     const settled = await Promise.allSettled([
       worker.initScripts.load(options.projectRoot),

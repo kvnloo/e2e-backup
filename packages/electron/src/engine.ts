@@ -9,6 +9,7 @@
  */
 
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import {
   ConfigurationError,
   defineEngine,
@@ -33,7 +34,7 @@ import { ElectronSurface } from './surface.ts';
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface ElectronEngine extends Engine<undefined, 'electron', ElectronExtension> {}
+export interface ElectronEngine extends Engine<undefined, 'electron', ElectronExtension, object, never> {}
 
 /**
  * Each Electron context gets a separate app process and user-data directory.
@@ -44,10 +45,12 @@ export interface ElectronEngine extends Engine<undefined, 'electron', ElectronEx
 export function electron(options: ElectronOptions = {}): ElectronEngine {
   const resolved = resolveOptions(options);
   const app = validateApp(options.app, resolved.executablePath);
+  const appIdentity = portableAppPath(app.appPath);
   return defineEngine<undefined, 'electron', ElectronExtension>({
     name: 'electron',
     version: ownVersion(),
     platform: 'electron',
+    ...(appIdentity === undefined ? {} : { appIdentity }),
     doctor({ projectRoot }) {
       const executable = describeExecutable(projectRoot, resolved.executablePath, process.env);
       const checks: { id: string; status: 'pass' | 'warn' | 'fail'; message: string }[] = [{ id: 'electron', status: executable.status, message: executable.message }];
@@ -189,6 +192,14 @@ function validateApp(app: ElectronAppOptions = {}, executablePath: string | unde
 /** Launch arguments as a list, the one form Electron's command line takes. */
 function isArgumentList(launchArguments: unknown): launchArguments is readonly string[] {
   return Array.isArray(launchArguments) && launchArguments.findIndex((argument) => typeof argument !== 'string') === -1;
+}
+
+/** Portable POSIX relative path for `appIdentity`; absolute paths are machine-specific and left unset. */
+function portableAppPath(appPath: string | undefined): string | undefined {
+  if (appPath === undefined) return undefined;
+  const posix = appPath.replaceAll('\\', '/');
+  if (path.posix.isAbsolute(posix) || /^[a-zA-Z]:\//.test(posix)) return undefined;
+  return path.posix.normalize(posix);
 }
 
 /** This package's published version, read through require resolution. */

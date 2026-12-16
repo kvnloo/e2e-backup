@@ -20,11 +20,19 @@ export type ServiceStartContext = {
 };
 
 /**
- * A dependency of the app under test (like an email API, an OAuth provider,
- * or a database) started before the app commands and stopped at the end of
- * the run. One instance is shared across all workers.
+ * A dependency of the app under test (like a dev server, an email API, an
+ * OAuth provider, or a database) started before the engines and stopped at
+ * the end of the run. One instance is shared across all workers and targets.
+ * `AutoStart` is the type of `autoStart`: `false` makes the value
+ * `undefined` in a run that doesn't need the service.
  */
-export type Service<Value extends object = object> = {
+export type Service<Value extends object = object, AutoStart extends boolean = true> = {
+  /**
+   * Whether every run starts the service (default `true`). With `false`, a
+   * run starts it only when a selected target names it in its engine's
+   * `app: { service }` or in `needs`, and its value is `undefined` otherwise.
+   */
+  autoStart?: AutoStart;
   /**
    * Milliseconds the service gets to yield (default 60000). When the timeout
    * passes, the service's signal aborts and startup fails with
@@ -45,7 +53,7 @@ export type Service<Value extends object = object> = {
 };
 
 /** Configured services, keyed by name. An `undefined` entry starts nothing. */
-export type ServiceMap = Readonly<Record<string, Service | undefined>>;
+export type ServiceMap = Readonly<Record<string, Service<object, boolean> | undefined>>;
 
 /** Built-in classes that keep their type when copied with `v8.serialize`. */
 type CopiedValue = Date | RegExp | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> | ArrayBuffer | ArrayBufferView | Error;
@@ -133,5 +141,87 @@ export type ServiceValues<Services> = {
   readonly [Name in keyof Services]: ConfiguredServiceValue<Services[Name]>;
 };
 
-/** The value of one `services` entry, `undefined` for an entry that starts nothing. */
-type ConfiguredServiceValue<Entry> = Entry extends Service<infer Value> ? ServiceValue<Value> : Entry extends undefined ? undefined : never;
+/**
+ * The value of one `services` entry: `undefined` for an entry that starts
+ * nothing, and possibly `undefined` for one with `autoStart: false`.
+ */
+type ConfiguredServiceValue<Entry> = Entry extends Service<infer Value, boolean>
+  ? Entry extends { readonly autoStart?: true | undefined } ? ServiceValue<Value> : ServiceValue<Value> | undefined
+  : Entry extends undefined ? undefined : never;
+
+/** The value a `server()` service yields. */
+export type ServerValue = {
+  /** `http://<host>:<port>`, with an IPv6 host in brackets. */
+  readonly url: string;
+  readonly port: number;
+};
+
+/** Variables a `server()` process gets, an `undefined` value dropped. */
+type ServerEnv = Readonly<Record<string, string | undefined>>;
+
+/**
+ * What a `server()` `env` function receives: the port the server listens on,
+ * and the values of the services that started before it. `server()` can't see
+ * the rest of the config, so annotate the parameter to type them:
+ * `({ port, services }: ServerEnvContext<{ email: typeof email }>) => ...`.
+ */
+export interface ServerEnvContext<Services extends ServiceMap = ServiceMap> {
+  readonly port: number;
+  readonly services: ServiceValues<Services>;
+}
+
+/**
+ * The function form of `ServerOptions.env`, declared as a method so a
+ * function annotated with its own config's services is still accepted.
+ */
+type ServerEnvFunction = {
+  env(context: ServerEnvContext): ServerEnv | Promise<ServerEnv>;
+}['env'];
+
+/**
+ * Options of `server()`: a process the runner spawns, structured and never
+ * shell-interpreted, and the URL it polls until the process is ready.
+ */
+export interface ServerOptions<AutoStart extends boolean = true> {
+  /** Resolved with `PATH`; never shell-interpreted. */
+  executable: string;
+  /** Passed verbatim, or built from the port the server listens on. */
+  args?: readonly string[] | ((context: { readonly port: number }) => readonly string[]);
+  /** Working directory, resolved from the project root. */
+  cwd?: string;
+  /**
+   * Added to the inherited set. A function is called once per run, after the
+   * services before this one started, with the port and their values. An
+   * `undefined` value is dropped. The child otherwise inherits only `PATH`,
+   * `HOME`, the temp-directory variables, and `inheritEnv`.
+   */
+  env?: ServerEnv | ServerEnvFunction;
+  /**
+   * Variables copied from the runner's environment when set: exact names, or
+   * prefixes ending in `*` (`'STRIPE_*'`). `env` wins. A bare `'*'` is
+   * `INVALID_CONFIG`.
+   */
+  inheritEnv?: readonly string[];
+  /** Fixed port, 1 through 65535. Omitted, each run picks a free port on `host`, so runs of one config never collide. */
+  port?: number;
+  /** The loopback or interface the server listens on; default `127.0.0.1`. */
+  host?: string;
+  /** Path polled on the server's URL until it answers 200 through 499; default `/`. */
+  readyPath?: string;
+  /** Full readiness URL in place of `readyPath`, or a function of the port and the server's URL. */
+  readyUrl?: string | ((context: { readonly port: number; readonly url: string }) => string);
+  /** Milliseconds the `env` function gets to return, and then the readiness probe gets; default 60000 each. */
+  startupTimeout?: number;
+  /** Grace period before the process group is force-killed, in milliseconds; default 10000. */
+  shutdownTimeout?: number;
+  /** File inside the project root that receives the process's stdout and stderr, appended. Omitted discards output. */
+  log?: string;
+  /**
+   * Use a process already answering on the readiness URL instead of spawning
+   * one; nothing is started or stopped. Needs a fixed `port`. Off by
+   * default, and ignored in CI.
+   */
+  reuseExisting?: boolean;
+  /** Whether every run starts the server; default `true`. See `Service.autoStart`. */
+  autoStart?: AutoStart;
+}

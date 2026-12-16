@@ -73,6 +73,7 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
   const bounded = <T>(work: () => Promise<T>): Promise<T> => withAbort(work, signal, () => new Error('failure evidence ran out of budget'));
 
   let observation: AgentObservation | undefined;
+  let observeUnsupported = false;
   try {
     const raw = await bounded(() => options.session.observe(operation));
     // The screen withheld from a model is not written beside the report either: only where it was.
@@ -86,9 +87,11 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
       appOrigin,
     });
   } catch (cause) {
-    // A withheld screen (including one with unavailable semantics) must fail closed without taking a screenshot.
-    if (isE2EError(cause) && cause.code === 'POLICY_DENIED') return finish(evidence);
-    // The session may be gone with the failure (a crashed page, a closed app).
+    // Only a handle that does not implement `observe` at all (configuration UNSUPPORTED_CAPABILITY) may still capture a screenshot;
+    // any other failed observation (policy denial, unavailable semantics, crashed page) fails closed.
+    if (isE2EError(cause) && cause.category === 'configuration' && cause.code === 'UNSUPPORTED_CAPABILITY') {
+      observeUnsupported = true;
+    }
   }
 
   // The location rides on the observation when the platform has one.
@@ -111,9 +114,9 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
     if (candidates.length > 0) evidence.candidates = candidates;
   }
 
-  // A handle that refuses automated pixels gets no screenshot. A file app never allows them: its page can leave the directory between captures.
+  // A handle that refuses automated pixels gets no screenshot, nor does an observable screen the observation could not read.
   const { screenshot } = options.session.artifacts;
-  if (!signal.aborted && options.session.allowPixels && screenshot !== undefined) {
+  if (!signal.aborted && (observation !== undefined || observeUnsupported) && options.session.allowPixels && screenshot !== undefined) {
     try {
       const relative = await bounded(() => screenshot('failure', operation));
       evidence.screenshot = options.artifacts.register('screenshot', relative);

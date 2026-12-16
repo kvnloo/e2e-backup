@@ -8,9 +8,9 @@
  * the engine; the dispatcher and the pixel tier ask the feed.
  */
 
-import { diagnosticCall, type Observation, type SemanticNode } from '../engine/surface.ts';
+import { diagnosticCall, type SemanticNode } from '../engine/surface.ts';
 import { relocateDescriptor } from '../cache/relocate.ts';
-import { isE2EError, TestError } from '../internal/errors.ts';
+import { TestError } from '../internal/errors.ts';
 import { checkObservedLocation } from '../internal/urls.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
@@ -107,8 +107,8 @@ export class ObservationFeed {
   private visionDegraded: VisionDegradation | undefined;
   /** True once pixels this feed cleared were handed to the executor as model input. */
   private pixelsSent = false;
-  /** True when the most recent observation attempt was denied by screen policy (`withheld` / file-app bound). */
-  private screenWithheld = false;
+  /** True only when the most recent observation attempt succeeded and passed screen policy. */
+  private evidencePermitted = false;
   /** Whether any semantic observation in this step stopped at a capture or byte limit. */
   private observationTruncated = false;
   /** Whether any screen in this step listed a field marked as taking a one-time code. */
@@ -146,9 +146,9 @@ export class ObservationFeed {
     return this.pixelsSent;
   }
 
-  /** True when the latest observation attempt was denied by screen policy. */
-  get withheld(): boolean {
-    return this.screenWithheld;
+  /** True only when the latest observation succeeded and passed screen policy. */
+  get allowsEvidence(): boolean {
+    return this.evidencePermitted;
   }
 
   /**
@@ -437,22 +437,17 @@ export class ObservationFeed {
   /** One raw observation capture: retried at the engine, then redacted and bounded. */
   private async capture(pixels: boolean, diagnostic = false): Promise<AgentObservation> {
     this.opening = undefined;
-    let raw: Observation;
-    try {
-      raw = await retryingObserve({
-        capture: () => {
-          const operation = this.accounting.operation();
-          return this.runtime.engine.session.observe(diagnostic ? diagnosticCall(operation) : operation, { pixels, pixelFallback: this.options.pixelsAllowed });
-        },
-        guard: (cause) => this.accounting.checkpoint(cause),
-        signal: this.runtime.engine.signal,
-      });
-      checkObservedLocation(raw.location, this.runtime.engine.session.baseUrl, raw.withheld);
-    } catch (cause) {
-      if (isE2EError(cause) && cause.code === 'POLICY_DENIED') this.screenWithheld = true;
-      throw cause;
-    }
-    this.screenWithheld = false;
+    // Invalidate before every attempt so a failed or denied read can never reuse an earlier screen's clearance.
+    this.evidencePermitted = false;
+    const raw = await retryingObserve({
+      capture: () => {
+        const operation = this.accounting.operation();
+        return this.runtime.engine.session.observe(diagnostic ? diagnosticCall(operation) : operation, { pixels, pixelFallback: this.options.pixelsAllowed });
+      },
+      guard: (cause) => this.accounting.checkpoint(cause),
+      signal: this.runtime.engine.signal,
+    });
+    checkObservedLocation(raw.location, this.runtime.engine.session.baseUrl, raw.withheld);
     if (raw.kind === 'pixels') {
       this.semanticHistory = false;
       this.newest = undefined;
@@ -465,6 +460,7 @@ export class ObservationFeed {
       pixelsAllowed: this.options.pixelsAllowed,
       appOrigin: this.runtime.engine.session.baseUrl?.origin,
     });
+    this.evidencePermitted = true;
     return prepared;
   }
 

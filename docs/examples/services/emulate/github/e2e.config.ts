@@ -1,24 +1,21 @@
-import { defineConfig } from 'e2e';
+import { defineConfig, server, type ServerEnvContext } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { github } from './services/github.ts';
 
 export default defineConfig({
   projectId: 'dev.example.bugs',
-  services: { github },
-  targets: [
-    {
-      name: 'web',
-      engine: web({ app: { url: 'http://127.0.0.1:3000' } }),
-      command: {
-        executable: 'node',
-        args: ['app/server.mjs'],
-        env: ({ services }) => ({
-          PORT: '3000',
-          GITHUB_TOKEN: services.github.token,
-          GITHUB_API_URL: services.github.url,
-        }),
-      },
-      readyUrl: 'http://127.0.0.1:3000',
-    },
-  ],
+  services: {
+    github,
+    // The app under test, started after github so its env can point at it.
+    app: server({
+      executable: 'node',
+      args: ['app/server.mjs'],
+      env: ({ port, services }: ServerEnvContext<{ github: typeof github }>) => ({
+        PORT: String(port),
+        GITHUB_TOKEN: services.github.token,
+        GITHUB_API_URL: services.github.url,
+      }),
+    }),
+  },
+  targets: [{ name: 'web', engine: web({ app: { service: 'app' } }) }],
 });

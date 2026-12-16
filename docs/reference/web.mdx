@@ -68,15 +68,16 @@ web({ app: { url: 'http://localhost:3000' }, viewport: { width: 390, height: 844
 | [`initScripts`](#init-scripts) | `WebInitScript[]` | - |
 | [`webMcp`](#webmcp) | `boolean` | `false` |
 
-- `web()` needs `app.url`, and takes `app.basicAuth` and `app.permissions`
-  beside it. Its `app.permissions` takes `'grant'` only,
+- `web()` needs `app.url`, or `app.service` to open the URL a
+  [service](/reference/config#a-served-app) yields, and takes `app.basicAuth`
+  and `app.permissions` beside it. Its `app.permissions` takes `'grant'` only,
   for names its browser grants, or `'all'` for every one; see
   [`permissions`](/reference/config#permissions).
 - The full declaration is [`WebOptions`](#weboptions) under Types.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | No `app.url`, an unknown key in `app` (a device key such as `bundleId` included), an option `web()` does not take (`url` and `basicAuth` outside `app` included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
+| `INVALID_CONFIG` | Neither or both of `app.url` and `app.service`, an unknown key in `app` (a device key such as `bundleId` included), an option `web()` does not take (`url` and `basicAuth` outside `app` included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
 | `INVALID_CONFIG` | A browser provider, `connect`, `headers`, or `app.basicAuth` with an [`app.url` that is a file](/reference/config#a-file-as-the-app). |
 | `INVALID_CONFIG` | `headers`, `app.basicAuth`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
 
@@ -372,7 +373,6 @@ other origin goes unanswered unless
 const stagingPassword = process.env.STAGING_PASSWORD ?? '';
 
 export default defineConfig({
-  secrets: { stagingPassword },
   targets: [{
     engine: web({
       app: {
@@ -384,13 +384,13 @@ export default defineConfig({
 });
 ```
 
-The password is a plain string. Declare the same value in
-[`secrets`](/reference/config#secrets) to redact it from reports, traces,
-and model input; a `secrets.get()` reference is `INVALID_CONFIG`.
+The password is a plain string of at least 6 characters. `web()` redacts it,
+and the base64 `Authorization` token it makes, from output, reports, traces,
+and model input. A `secrets.get()` reference is `INVALID_CONFIG`.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | `basicAuth` passed to `web()` outside `app`, an empty `username` or one with `:`, an empty or non-string `password`, or a persistent context. |
+| `INVALID_CONFIG` | `basicAuth` passed to `web()` outside `app`, an empty `username` or one with `:`, a non-string `password` or one shorter than 6 characters, or a persistent context. |
 
 <Note>
 WebKit can't scope a credential to an origin on its scheme's default port

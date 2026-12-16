@@ -8,7 +8,7 @@ import { DebugTrace } from '../internal/debug.ts';
 import { abortError, cancelledError, NEVER_ABORTS, waitAtMost, withAbort, withScopedBudget } from '../internal/time.ts';
 import { createHandleSession, type SessionEvent } from '../engine/session.ts';
 import type { ArtifactSink } from './client.ts';
-import { adoptSecrets, releaseSessionLedger, sessionLedger, type SavedSecrets } from './secrecy.ts';
+import { adoptSecrets, registerEngineRedactions, releaseSessionLedger, sessionLedger, type SavedSecrets } from './secrecy.ts';
 import { EngineError } from '../engine/contract.ts';
 import { hostedVideoUrl } from '../internal/urls.ts';
 import { availability, type ReserveHost } from './reservations.ts';
@@ -16,6 +16,7 @@ import { sessionRecordings } from './recordings.ts';
 
 /** Settings shared by all clients of one engine runtime. */
 export interface EngineHostOptions {
+  readonly services?: Readonly<Record<string, unknown>> | undefined;
   readonly config: ResolvedConfig;
   readonly target: ResolvedTarget;
   readonly headed: boolean;
@@ -79,6 +80,7 @@ export class EngineHost {
 
   constructor(private readonly options: EngineHostOptions) {
     this.target = options.target;
+    registerEngineRedactions([this.target.engine], options.config.allSecrets);
     this.interruptSignal = options.interruptSignal;
     this.debug = options.debug ?? new DebugTrace(false);
   }
@@ -129,6 +131,7 @@ export class EngineHost {
     if (!engine.start) return { launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined };
     return engine.start({
       projectRoot: this.config.projectRoot,
+      services: this.options.services,
       ...(this.options.overrides === undefined ? {} : { overrides: this.options.overrides }),
       getReservedResources: async (launchSignal) => {
         const reservation = this.options.reserveHost(engine.name, this.target.name);

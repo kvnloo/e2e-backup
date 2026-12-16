@@ -17,7 +17,7 @@ vi.mock('../../src/browser-connection.ts', async (importOriginal) => ({
 
 let workers: WebWorker[] = [];
 
-async function launchedSandbox(options: WebOptions): Promise<unknown> {
+async function launchedSandbox(options: Omit<WebOptions, 'app'>): Promise<unknown> {
   acquire.mockReset();
   acquire.mockResolvedValue({} as unknown as Browser);
   const { worker } = await startWorker(options);

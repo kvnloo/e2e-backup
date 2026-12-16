@@ -1,4 +1,4 @@
-import type { E2EConfig } from 'e2e';
+import { server, type E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { github } from '@e2e-dev/github';
 
@@ -14,12 +14,15 @@ import { github } from '@e2e-dev/github';
 export default {
   projectId: 'dev.e2e.web-benchmark',
   tests: 'tests/**/*.e2e.ts',
+  services: {
+    app: server({ executable: 'pnpm', args: ['run', 'start'], port: 4280, reuseExisting: true }),
+  },
   targets: [
     {
       name: 'web',
+      // The committed cache is keyed by this URL, so the target names it and needs the server.
       engine: web({ app: { url: 'http://127.0.0.1:4280' } }),
-      command: { executable: 'pnpm', args: ['run', 'start'], reuseExisting: true },
-      readyUrl: 'http://127.0.0.1:4280',
+      needs: ['app'],
     },
   ],
   // The key names this suite's comment beside the agentic one's.

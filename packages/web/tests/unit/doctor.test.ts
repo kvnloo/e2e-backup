@@ -39,8 +39,10 @@ describe('web doctor', () => {
   });
 
   it('checks the browser of a local launch', async () => {
-    const checks = await web({ app: { url: 'https://app.example' } }).doctor!(info());
-    expect(checks.map((check) => check.id)).toEqual(['browser']);
+    for (const app of [{ url: 'https://app.example' }, { service: 'frontend' }]) {
+      const checks = await web({ app }).doctor!(info());
+      expect(checks.map((check) => check.id)).toEqual(['browser']);
+    }
   });
 
   it('fails an init script file that does not read, as prepare would', async () => {

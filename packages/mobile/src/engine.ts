@@ -8,6 +8,7 @@
  */
 
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
 import { ConfigurationError, defineEngine, raceAbort, type Engine, type EngineExtensionOf } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
@@ -34,7 +35,7 @@ export interface MobileLaunchOptions {
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface MobileEngine<Platform extends string = string> extends Engine<MobileResource, Platform, MobileExtension, MobileLaunchOptions> {}
+export interface MobileEngine<Platform extends string = string> extends Engine<MobileResource, Platform, MobileExtension, MobileLaunchOptions, never> {}
 
 /** The runtime behind each engine this package created, for `@e2e-dev/mobile/tools`. */
 const runtimes = new WeakMap<Engine, MobileRuntime>();
@@ -42,12 +43,15 @@ const runtimes = new WeakMap<Engine, MobileRuntime>();
 /** Assembles the engine for one runtime. Exported for tests that script the client. */
 export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRuntime<Platform>): MobileEngine<Platform> {
   const { platform } = runtime.options;
+  const { bundleId, appPath } = runtime.app;
+  const appIdentity = bundleId ?? portableAppPath(appPath);
   const engine = defineEngine<MobileResource, Platform, MobileExtension, MobileLaunchOptions>({
     name: 'mobile',
     version: ownVersion(),
     // The only override selects a local device. Its identifier is machine-specific.
     replayProfile: () => undefined,
     platform,
+    ...(appIdentity === undefined ? {} : { appIdentity }),
     validateOverrides: (overrides) => { runtime.pool.launchDevice(overrides); },
     // Under the `session` option or a session of its own: the checks bind no worker's device.
     doctor: async (options) => {
@@ -131,6 +135,14 @@ export function mobileRuntime<Platform extends MobilePlatform>(options: MobileOp
 /** The runtime behind a handle this package created; undefined for any other engine. */
 export function runtimeOf(engine: Engine): MobileRuntime | undefined {
   return runtimes.get(engine);
+}
+
+/** Portable POSIX relative path for `appIdentity`; absolute paths are machine-specific and left unset. */
+function portableAppPath(appPath: string | undefined): string | undefined {
+  if (appPath === undefined) return undefined;
+  const posix = appPath.replaceAll('\\', '/');
+  if (path.posix.isAbsolute(posix) || /^[a-zA-Z]:\//.test(posix)) return undefined;
+  return path.posix.normalize(posix);
 }
 
 /** This package's published version, read through require resolution. */

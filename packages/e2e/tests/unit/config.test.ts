@@ -7,8 +7,9 @@ import { isCiMode, type CliOverrides } from '../../src/config/project.ts';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
 import { ConfigurationError, defineEngine } from '@e2e-dev/core/lib/engine/index';
 import { secrets } from '@e2e-dev/core/lib/secrets';
-import type { CommandConfig } from '../../src/types/project.ts';
+import { server } from '../../src/config/server.ts';
 import type { Target } from '../../src/types/project.ts';
+import type { ServerOptions } from '../../src/types/services.ts';
 import { dot, junit, line, list } from '../../src/reporters.ts';
 import type { BuiltinReporter, E2EConfig, FinishedRun, Reporter, TestFilter } from '../../src/run-types.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -40,11 +41,8 @@ function fakeEngine() {
   return defineEngine({ name: 'fake', version: '1.0.0', platform: 'web', start: startWith({ observe: async () => snapshot([]) }) });
 }
 
-/** The fields of a target that describe its app process and identity. */
-type TargetFields = Pick<Target, 'identity' | 'environment' | 'command' | 'readyUrl'>;
-
-/** Where every command these tests declare is polled. */
-const READY_URL = 'http://localhost:3000';
+/** The fields of a target that describe its app and the services it needs. */
+type TargetFields = Pick<Target, 'identity' | 'environment' | 'needs'>;
 
 /** One web target on the fake engine declaring `fields`. */
 function declaredTarget(fields: TargetFields = {}): Target {
@@ -56,16 +54,12 @@ function resolveTarget(fields: TargetFields = {}) {
   return resolve({ targets: [declaredTarget(fields)] }).targets[0]!;
 }
 
-/** Resolves one web target running `command`, polled at `READY_URL`. */
-function resolveCommand(command: CommandConfig) {
-  return resolveTarget({ command, readyUrl: READY_URL });
-}
-
-/** The one web target's `command`, checked, with the URL it is probed at. */
-function commandOf(command: CommandConfig, projectRoot = ROOT): { readonly command: CommandConfig; readonly readiness: { readonly readyUrl: string } } {
-  const resolved = resolveConfig({ targets: [declaredTarget({ command, readyUrl: READY_URL })] }, { projectRoot, env: BASE_ENV }).targets[0]!;
-  if (resolved.command === undefined || resolved.readyUrl === undefined) throw new Error('the target declares no command');
-  return { command: resolved.command, readiness: { readyUrl: resolved.readyUrl } };
+/** The checked options of a `server()` named app, as the config resolves them under `projectRoot`. */
+function serverOf(options: ServerOptions<boolean>, projectRoot = ROOT) {
+  const resolved = resolveConfig({ targets: TARGETS, services: { app: server(options) } }, { projectRoot, env: BASE_ENV });
+  const spec = resolved.services[0]?.server;
+  if (spec === undefined) throw new Error('the config declares no server');
+  return spec;
 }
 
 describe('CI mode', () => {
@@ -391,10 +385,10 @@ describe('resolveConfig', () => {
     expect(() => resolve({ targets: {} as never })).toThrow(/targets must be a non-empty array/);
   });
 
-  it('resolves no identity, the test environment, and no command for a target that declares none', () => {
+  it('resolves no identity, the test environment, and no needs for a target that declares none', () => {
     const target = resolve({}).targets[0]!;
     expect(target).not.toHaveProperty('identity');
-    expect(target).toMatchObject({ environment: 'test', command: undefined, readyUrl: undefined });
+    expect(target).toMatchObject({ environment: 'test', needs: [] });
   });
 
   it('rejects the retired top-level app key and a target app key, pointing at the engine', () => {
@@ -433,38 +427,25 @@ describe('resolveConfig', () => {
     }
   });
 
-  it('accepts a command only beside a readyUrl to poll', () => {
-    expect(() => resolveTarget({ command: { executable: 'node' } })).toThrow(/without a URL to poll/);
-    expect(commandOf({ executable: 'node' })).toMatchObject({
-      command: { executable: 'node' },
-      readiness: { readyUrl: READY_URL },
-    });
-    expect(resolveTarget({ command: { executable: 'node' }, readyUrl: 'http://localhost:9/health' }).readyUrl).toBe('http://localhost:9/health');
-    expect(() => resolveCommand({ executable: '' })).toThrow(
-      /command.executable is required/,
+  it('takes a server executable, and only strings in its args and env, naming secrets.get() for a handle', () => {
+    expect(serverOf({ executable: 'node' })).toMatchObject({ executable: 'node', host: '127.0.0.1', readyPath: '/' });
+    expect(() => server({ executable: '' })).toThrow(/^server\(\)\.executable is required/);
+    expect(() => server({ executable: 'node', args: ['server.mjs', 3000] } as never)).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'server().args[1] must be a string, got 3000' }),
     );
-  });
-
-  it('takes only strings in a command\'s args and env, naming secrets.get() for a handle', () => {
-    expect(() => resolveCommand({ executable: 'node', args: ['server.mjs', 3000] } as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" command.args[1] must be a string, got 3000' }),
+    expect(serverOf({ executable: 'node', env: { PORT: '3000', UNSET: undefined } } as never).env).toEqual({ PORT: '3000' });
+    expect(() => server({ executable: 'node', env: ['PORT=3000'] } as never)).toThrow(
+      'server().env must be an object of variable names to strings, or a function that returns one',
     );
-    expect(commandOf({ executable: 'node', env: { PORT: '3000', UNSET: undefined } } as never).command.env).toEqual({
-      PORT: '3000',
-    });
-    expect(() => resolveCommand({ executable: 'node', env: ['PORT=3000'] } as never)).toThrow(
-      'target "web" command.env must be an object of variable names to strings, like { PORT: \'3000\' }, or a function that returns one',
+    expect(() => server({ executable: 'node', env: { PORT: 3000 } } as never)).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'server().env.PORT must be a string, got 3000' }),
     );
-    expect(() => resolveCommand({ executable: 'node', env: { PORT: 3000 } } as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" command.env.PORT must be a string, got 3000' }),
-    );
-    expect(() => resolveCommand({ executable: 'node', env: { API_KEY: secrets.get('API_KEY') } } as never)).toThrow(
+    expect(() => server({ executable: 'node', env: { API_KEY: secrets.get('API_KEY') } } as never)).toThrow(
       expect.objectContaining({
         code: 'INVALID_CONFIG',
-        message: expect.stringMatching(/^target "web" command\.env\.API_KEY must be a string, got secrets\.get\("API_KEY"\): a command takes the value itself, read from process\.env/),
+        message: expect.stringMatching(/^server\(\)\.env\.API_KEY must be a string, got secrets\.get\("API_KEY"\)/),
       }),
     );
-    expect(() => resolveTarget({ readyUrl: secrets.get('url') } as never)).toThrow(/^target "web" readyUrl must be an http\(s\) URL/);
     expect(() => `--token=${String(secrets.get('db'))}`).toThrow(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('secrets.get("db") is a reference to a secret, not its value') }),
     );
@@ -472,37 +453,41 @@ describe('resolveConfig', () => {
 
   it('takes inheritEnv names and trailing-* prefixes, refusing a bare * and a * anywhere else', () => {
     const inheritEnv = (patterns: unknown) => ({ executable: 'node', inheritEnv: patterns }) as never;
-    expect(commandOf(inheritEnv(['DATABASE_URL', 'STRIPE_*'])).command.inheritEnv).toEqual(['DATABASE_URL', 'STRIPE_*']);
-    expect(() => resolveCommand(inheritEnv('DATABASE_URL'))).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" command.inheritEnv must be an array of variable names' }),
+    expect(serverOf(inheritEnv(['DATABASE_URL', 'STRIPE_*'])).inheritEnv).toEqual(['DATABASE_URL', 'STRIPE_*']);
+    expect(() => server(inheritEnv('DATABASE_URL'))).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'server().inheritEnv must be an array of variable names' }),
     );
-    expect(() => resolveCommand(inheritEnv(['*']))).toThrow(
+    expect(() => server(inheritEnv(['*']))).toThrow(
       expect.objectContaining({
         code: 'INVALID_CONFIG',
-        message: 'target "web" command.inheritEnv[0] cannot be "*": it would pass every variable to the app, model keys included; list the names or prefixes it needs',
+        message: 'server().inheritEnv[0] cannot be "*": it would pass every variable to the app, model keys included; list the names or prefixes it needs',
       }),
     );
-    for (const [entry, shown] of [['', '""'], ['STR*PE', '"STR*PE"'], ['*_KEY', '"*_KEY"'], ['STRIPE_**', '"STRIPE_**"'], ['A=B', '"A=B"'], [' DATABASE_URL', '" DATABASE_URL"']]) {
-      expect(() => resolveCommand(inheritEnv(['DATABASE_URL', entry]))).toThrow(
+    for (const [entry, shown] of [['STRIPE*_KEY', '"STRIPE*_KEY"'], ['PORT=3000', '"PORT=3000"'], ['', '""']] as const) {
+      expect(() => server(inheritEnv(['DATABASE_URL', entry]))).toThrow(
         expect.objectContaining({
           code: 'INVALID_CONFIG',
-          message: `target "web" command.inheritEnv[1] must be a variable name or a prefix ending in * (such as "STRIPE_*"), got ${shown}`,
+          message: `server().inheritEnv[1] must be a variable name or a prefix ending in * (such as "STRIPE_*"), got ${shown}`,
         }),
       );
     }
-    expect(() => resolveCommand(inheritEnv([42]))).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" command.inheritEnv[0] must be a string, got 42' }),
+    expect(() => server(inheritEnv([42]))).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'server().inheritEnv[0] must be a string, got 42' }),
     );
   });
 
-  it('rejects a command key the contract does not know, naming the nearest', () => {
-    const url = 'http://localhost:3000';
-    expect(() => resolveCommand({ executable: 'node', arg: ['server.mjs'] } as never)).toThrow(
-      expect.objectContaining({ code: 'INVALID_CONFIG', message: 'target "web" command has unknown key "arg"; did you mean "args"?' }),
+  it('rejects a server key the contract does not know, naming the nearest', () => {
+    expect(() => server({ executable: 'node', arg: ['server.mjs'] } as never)).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('server() has unknown key "arg"; did you mean "args"?') }),
     );
-    expect(() => resolveCommand({ executable: 'node', readyUrl: url } as never)).toThrow(
-      /command has unknown key "readyUrl"; expected one of executable, args, cwd, env, inheritEnv, startupTimeout, shutdownTimeout, log, reuseExisting$/,
-    );
+  });
+
+  it('refuses the removed target command and readyUrl, pointing at server()', () => {
+    for (const key of ['command', 'readyUrl']) {
+      expect(() => resolve({ targets: [{ ...WEB, [key]: 'x' } as never] })).toThrow(
+        expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining(`target "web" sets ${key}, which targets no longer accept. Declare the process in services with server(`) }),
+      );
+    }
   });
 
   it("takes the engine's platform and defaults the target name to it", () => {
@@ -1028,15 +1013,17 @@ describe('resolveConfig', () => {
     expect(a.configDigest).not.toBe(c.configDigest);
   });
 
-  it('digests what a target declares of its app, replacing command env values by name', () => {
-    const declare = (fields: TargetFields) => resolve({ targets: [declaredTarget(fields)] });
-    const a = declare({ command: { executable: 'x', env: { TOKEN: 'aaa' } }, readyUrl: READY_URL });
-    const b = declare({ command: { executable: 'x', env: { TOKEN: 'bbb' } }, readyUrl: READY_URL });
+  it('digests what a target declares of its app and the servers it needs, replacing env values by name', () => {
+    const declare = (fields: TargetFields, options: ServerOptions<boolean> = { executable: 'x' }) =>
+      resolve({ targets: [declaredTarget(fields)], services: { app: server(options) } });
+    const needs = { needs: ['app'] };
+    const a = declare(needs, { executable: 'x', env: { TOKEN: 'aaa' } });
+    const b = declare(needs, { executable: 'x', env: { TOKEN: 'bbb' } });
     expect(a.configDigest).toBe(b.configDigest);
-    expect(a.configDigest).not.toBe(declare({ command: { executable: 'x', env: { OTHER: 'aaa' } }, readyUrl: READY_URL }).configDigest);
-    expect(declare({ command: { executable: 'x' }, readyUrl: READY_URL }).configDigest).not.toBe(
-      declare({ command: { executable: 'x' }, readyUrl: 'http://localhost:4000' }).configDigest,
-    );
+    expect(a.configDigest).not.toBe(declare(needs, { executable: 'x', env: { OTHER: 'aaa' } }).configDigest);
+    expect(declare(needs, { executable: 'x', readyPath: '/' }).configDigest).not.toBe(declare(needs, { executable: 'x', readyPath: '/health' }).configDigest);
+    expect(declare(needs, { executable: 'x', autoStart: false }).configDigest).not.toBe(declare(needs).configDigest);
+    expect(declare(needs).configDigest).not.toBe(declare({}).configDigest);
     expect(declare({ identity: 'a' }).configDigest).not.toBe(declare({ identity: 'b' }).configDigest);
     expect(declare({ environment: 'staging' }).configDigest).not.toBe(declare({}).configDigest);
   });
@@ -1050,124 +1037,104 @@ describe('resolveConfig', () => {
     expect(digest('web')).not.toBe(digest('ios'));
   });
 
-  describe('command.log', () => {
-    const APP_URL = 'http://localhost:3000';
-
+  describe('server log', () => {
     it('accepts a relative or absolute path inside the project root', () => {
-      expect(commandOf({ executable: 'x', log: '.e2e/app.log' }).command.log).toBe('.e2e/app.log');
-      expect(commandOf({ executable: 'x', log: `${ROOT}/.e2e/app.log` }).command.log).toBe(`${ROOT}/.e2e/app.log`);
+      expect(serverOf({ executable: 'x', log: '.e2e/app.log' }).log).toBe('.e2e/app.log');
+      expect(serverOf({ executable: 'x', log: `${ROOT}/.e2e/app.log` }).log).toBe(`${ROOT}/.e2e/app.log`);
     });
 
-    it('rejects an empty log path, naming the target', () => {
-      expect(() => resolveCommand({ executable: 'x', log: '' })).toThrow(
-        /target "web" command\.log must be a non-empty path/,
-      );
-      expect(() => resolveCommand({ executable: 'x', log: '  ' })).toThrow(
-        /command\.log must be a non-empty path/,
-      );
-      expect(() =>
-        resolveCommand({ executable: 'x', log: 7 as unknown as string }),
-      ).toThrow(/command\.log must be a non-empty path/);
+    it('rejects an empty log path', () => {
+      for (const log of ['', '  ', 7]) {
+        expect(() => server({ executable: 'x', log } as never)).toThrow(/^server\(\)\.log must be a non-empty path/);
+      }
     });
 
-    it('rejects a log path that leaves the project root or names the root itself', () => {
-      expect(() => resolveCommand({ executable: 'x', log: '../app.log' })).toThrow(
-        /command\.log must be a file inside the project root/,
-      );
-      expect(() =>
-        resolveCommand({ executable: 'x', log: '/tmp/elsewhere.log' }),
-      ).toThrow(/command\.log must be a file inside the project root/);
-      expect(() => resolveCommand({ executable: 'x', log: '.' })).toThrow(
-        /command\.log must be a file inside the project root/,
-      );
+    it('rejects a log path that leaves the project root or names the root itself, naming the service', () => {
+      for (const log of ['../app.log', '/tmp/elsewhere.log', '.']) {
+        expect(() => serverOf({ executable: 'x', log })).toThrow(/^services\.app\.log must be a file inside the project root/);
+      }
     });
 
     it('accepts an entry whose name merely starts with two dots', () => {
-      expect(commandOf({ executable: 'x', log: '..logs/out.log' }).command.log).toBe('..logs/out.log');
-      expect(commandOf({ executable: 'x', log: '..name' }).command.log).toBe('..name');
+      expect(serverOf({ executable: 'x', log: '..logs/out.log' }).log).toBe('..logs/out.log');
+      expect(serverOf({ executable: 'x', log: '..name' }).log).toBe('..name');
     });
 
     it('checks containment through symlinks and accepts a symlinked project root', () => {
       const base = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-log-root-'));
-      const resolveIn = (projectRoot: string, log: string) => commandOf({ executable: 'x', log }, projectRoot);
+      const resolveIn = (projectRoot: string, log: string) => serverOf({ executable: 'x', log }, projectRoot);
       try {
         const root = path.join(base, 'project');
         const outside = path.join(base, 'outside');
         fs.mkdirSync(root);
         fs.mkdirSync(outside);
         fs.symlinkSync(outside, path.join(root, 'escape'));
-        expect(() => resolveIn(root, 'escape/app.log')).toThrow(
-          /command\.log must be a file inside the project root/,
-        );
-        expect(() => resolveIn(root, 'escape/not/yet/created/app.log')).toThrow(
-          /command\.log must be a file inside the project root/,
-        );
+        expect(() => resolveIn(root, 'escape/app.log')).toThrow(/log must be a file inside the project root/);
+        expect(() => resolveIn(root, 'escape/not/yet/created/app.log')).toThrow(/log must be a file inside the project root/);
         fs.symlinkSync(path.join(outside, 'not-yet'), path.join(root, 'dangling'));
-        expect(() => resolveIn(root, 'dangling/app.log')).toThrow(/command\.log must be a file inside the project root/);
-        expect(resolveIn(root, '.e2e/logs/app.log').command.log).toBe('.e2e/logs/app.log');
+        expect(() => resolveIn(root, 'dangling/app.log')).toThrow(/log must be a file inside the project root/);
+        expect(resolveIn(root, '.e2e/logs/app.log').log).toBe('.e2e/logs/app.log');
         const alias = path.join(base, 'alias');
         fs.symlinkSync(root, alias);
-        expect(resolveIn(alias, '.e2e/logs/app.log').command.log).toBe('.e2e/logs/app.log');
-        expect(resolveIn(alias, path.join(alias, 'app.log')).command.log).toBe(path.join(alias, 'app.log'));
-        expect(() => resolveIn(alias, 'escape/app.log')).toThrow(
-          /command\.log must be a file inside the project root/,
-        );
+        expect(resolveIn(alias, '.e2e/logs/app.log').log).toBe('.e2e/logs/app.log');
+        expect(resolveIn(alias, path.join(alias, 'app.log')).log).toBe(path.join(alias, 'app.log'));
+        expect(() => resolveIn(alias, 'escape/app.log')).toThrow(/log must be a file inside the project root/);
       } finally {
         fs.rmSync(base, { recursive: true, force: true });
       }
     });
 
-    it('enters the config digest like cwd does', () => {
-      const declare = (log: string) =>
-        resolve({ targets: [declaredTarget({ command: { executable: 'x', log }, readyUrl: APP_URL })] });
+    it('enters the config digest', () => {
+      const declare = (log: string) => resolve({ services: { app: server({ executable: 'x', log }) } });
       expect(declare('a.log').configDigest).not.toBe(declare('b.log').configDigest);
       expect(declare('a.log').configDigest).toBe(declare('a.log').configDigest);
     });
   });
 
-  it('rejects a declared readyUrl that is not an http(s) URL', () => {
-    expect(() => resolveTarget({ command: { executable: 'x' }, readyUrl: 'not a url' })).toThrow(
-      /^target "web" readyUrl must be an http\(s\) URL$/,
-    );
-    expect(() => resolveTarget({ command: { executable: 'x' }, readyUrl: 'ftp://x/' })).toThrow(
-      /^target "web" readyUrl must be an http\(s\) URL$/,
-    );
-    expect(resolveTarget({ command: { executable: 'x' }, readyUrl: 'http://localhost:3000/health' }).readyUrl).toBe('http://localhost:3000/health');
-  });
+  describe('server', () => {
+    it('takes a port from 1 through 65535 and refuses 0, pointing at an omitted port', () => {
+      expect(serverOf({ executable: 'x', port: 3000 }).port).toBe(3000);
+      expect(serverOf({ executable: 'x' }).port).toBeUndefined();
+      expect(() => server({ executable: 'x', port: 0 })).toThrow('server().port must be an integer from 1 through 65535, got 0; omit port to have each run pick a free one');
+      for (const port of [65_536, 1.5, '3000']) {
+        expect(() => server({ executable: 'x', port } as never)).toThrow(/^server\(\)\.port must be an integer from 1 through 65535/);
+      }
+    });
 
-  describe('command', () => {
-    it('accepts reuseExisting and checks its shape', () => {
-      expect(commandOf({ executable: 'pnpm', args: ['dev'], reuseExisting: true }).command.reuseExisting).toBe(true);
-      expect(() =>
-        resolveCommand({ executable: 'x', reuseExisting: 'yes' as unknown as boolean }),
-      ).toThrow(/target "web" command\.reuseExisting must be a boolean/);
+    it('accepts reuseExisting only beside a fixed port, and checks its shape', () => {
+      expect(serverOf({ executable: 'pnpm', args: ['dev'], port: 3000, reuseExisting: true }).reuseExisting).toBe(true);
+      expect(() => server({ executable: 'x', reuseExisting: true })).toThrow(/^server\(\)\.reuseExisting needs a fixed port/);
+      expect(() => server({ executable: 'x', port: 3000, reuseExisting: 'yes' as unknown as boolean })).toThrow(/^server\(\)\.reuseExisting must be a boolean/);
+    });
+
+    it('checks the host, readyPath, and a fixed readyUrl', () => {
+      expect(serverOf({ executable: 'x', host: '::1', readyPath: '/health' })).toMatchObject({ host: '::1', readyPath: '/health' });
+      expect(() => server({ executable: 'x', host: 'a/b' })).toThrow(/^server\(\)\.host must be a host name or IP address/);
+      expect(() => server({ executable: 'x', host: 'localhost:3000' })).toThrow(/^server\(\)\.host must be a host name or IP address/);
+      expect(() => server({ executable: 'x', readyPath: 'health' })).toThrow(/^server\(\)\.readyPath must be a path starting with a single \//);
+      expect(() => server({ executable: 'x', readyPath: '//other.host/health' })).toThrow(/^server\(\)\.readyPath must be a path starting with a single \//);
+      for (const readyUrl of ['not a url', 'ftp://x/']) {
+        expect(() => server({ executable: 'x', readyUrl })).toThrow(/^server\(\)\.readyUrl must be an http\(s\) URL/);
+      }
+      expect(serverOf({ executable: 'x', readyUrl: 'http://localhost:3000/health' }).readyUrl).toBe('http://localhost:3000/health');
     });
 
     it('rejects non-positive-integer timeouts', () => {
-      const bad = [Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5];
-      for (const value of bad) {
-        expect(() => resolveCommand({ executable: 'x', startupTimeout: value })).toThrow(
-          /command\.startupTimeout must be a positive safe integer/,
-        );
-        expect(() => resolveCommand({ executable: 'x', shutdownTimeout: value })).toThrow(
-          /command\.shutdownTimeout must be a positive safe integer/,
-        );
+      for (const value of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5]) {
+        expect(() => server({ executable: 'x', startupTimeout: value })).toThrow(/server\(\)\.startupTimeout must be a positive safe integer/);
+        expect(() => server({ executable: 'x', shutdownTimeout: value })).toThrow(/server\(\)\.shutdownTimeout must be a positive safe integer/);
       }
-      expect(commandOf({ executable: 'x', startupTimeout: 5_000, shutdownTimeout: 500 }).command).toMatchObject({ startupTimeout: 5_000, shutdownTimeout: 500 });
+      expect(serverOf({ executable: 'x', startupTimeout: 5_000, shutdownTimeout: 500 })).toMatchObject({ startupTimeout: 5_000, shutdownTimeout: 500 });
     });
 
     it('rejects timeouts a timer cannot wait for', () => {
       for (const key of ['startupTimeout', 'shutdownTimeout'] as const) {
-        expect(commandOf({ executable: 'x', [key]: 2 ** 31 - 1 }).command).toMatchObject({ [key]: 2 ** 31 - 1 });
-        expect(() => resolveCommand({ executable: 'x', [key]: 2 ** 31 })).toThrow(
-          expect.objectContaining({
-            code: 'INVALID_CONFIG',
-            message: `target "web" command.${key} must be at most 2147483647 milliseconds, got 2147483648`,
-          }),
+        expect(serverOf({ executable: 'x', [key]: 2 ** 31 - 1 })).toMatchObject({ [key]: 2 ** 31 - 1 });
+        expect(() => server({ executable: 'x', [key]: 2 ** 31 })).toThrow(
+          expect.objectContaining({ code: 'INVALID_CONFIG', message: `server().${key} must be at most 2147483647 milliseconds, got 2147483648` }),
         );
       }
     });
-
   });
 
   describe('artifacts config', () => {
@@ -1488,11 +1455,11 @@ describe('discoverConfig', () => {
 
 describe('services', () => {
   it.each([
-    { services: [], message: 'services must be a plain object keyed by name, like services: { email: defineService({ ... }) }' },
-    { services: 'email', message: 'services must be a plain object keyed by name, like services: { email: defineService({ ... }) }' },
-    { services: { email: {} }, message: 'services.email must be a service from defineService({ async *start() { ... } })' },
-    { services: { email: { start: 'http://email.test' } }, message: 'services.email must be a service from defineService({ async *start() { ... } })' },
-    { services: { email: null }, message: 'services.email must be a service from defineService({ async *start() { ... } })' },
+    { services: [], message: 'services must be a plain object keyed by name, like services: { frontend: server({ ... }) }' },
+    { services: 'email', message: 'services must be a plain object keyed by name, like services: { frontend: server({ ... }) }' },
+    { services: { email: {} }, message: 'services.email must be a service from server({ executable }) or defineService({ async *start() { ... } })' },
+    { services: { email: { start: 'http://email.test' } }, message: 'services.email must be a service from server({ executable }) or defineService({ async *start() { ... } })' },
+    { services: { email: null }, message: 'services.email must be a service from server({ executable }) or defineService({ async *start() { ... } })' },
     {
       services: {
         email: {
@@ -1538,8 +1505,8 @@ describe('services', () => {
     };
 
     expect(resolve({ services: { beta: service, alpha: service } }).services).toEqual([
-      ['beta', service],
-      ['alpha', service],
+      { name: 'beta', service, autoStart: true, server: undefined },
+      { name: 'alpha', service, autoStart: true, server: undefined },
     ]);
   });
 
@@ -1550,18 +1517,21 @@ describe('services', () => {
       },
     };
 
-    expect(resolve({ services: { email: undefined, alpha: service } }).services).toEqual([['alpha', service]]);
+    expect(resolve({ services: { email: undefined, alpha: service } }).services).toEqual([{ name: 'alpha', service, autoStart: true, server: undefined }]);
   });
 
-  it('rejects {port} placeholders in command args, command env, and readyUrl', () => {
-    expect(() => resolve({
-      targets: [{ name: 'web', engine: TARGETS[0]!.engine, command: { executable: 'node', args: ['s.js', '{port}'] }, readyUrl: 'http://127.0.0.1:3000' }],
-    })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('{port}') }));
-    expect(() => resolve({
-      targets: [{ name: 'web', engine: TARGETS[0]!.engine, command: { executable: 'node', env: { PORT: '{port}' } }, readyUrl: 'http://127.0.0.1:3000' }],
-    })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('{port}') }));
-    expect(() => resolve({
-      targets: [{ name: 'web', engine: TARGETS[0]!.engine, command: { executable: 'node' }, readyUrl: 'http://127.0.0.1:{port}' }],
-    })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('{port}') }));
+  it('rejects {port} placeholders in server args, env, and readyUrl, pointing at the function forms', () => {
+    expect(() => server({ executable: 'node', args: ['s.js', '{port}'] })).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('args: ({ port }) =>') }),
+    );
+    expect(() => server({ executable: 'node', env: { PORT: '{port}' } })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('{port}') }));
+    expect(() => server({ executable: 'node', readyUrl: 'http://127.0.0.1:{port}' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('{port}') }));
+  });
+
+  it('takes autoStart as a boolean and keeps it on the resolved service', () => {
+    expect(resolve({ services: { app: server({ executable: 'x', autoStart: false }) } }).services[0]).toMatchObject({ name: 'app', autoStart: false });
+    expect(() => resolve(invalid({ services: { app: { autoStart: 'no', async *start() { yield {}; } } } }))).toThrow(
+      expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('services.app.autoStart') }),
+    );
   });
 });

@@ -13,6 +13,22 @@ void (handle satisfies WebEngine);
 void (handle satisfies EntryWebEngine);
 void (web({ app: { url: 'https://app.example' } }).platform satisfies 'web');
 
+const frontend = web({ app: { service: 'frontend' } });
+void (frontend satisfies WebEngine<'frontend'>);
+void (frontend satisfies Engine);
+void (frontend.service satisfies 'frontend' | undefined);
+void (web({ app: { url: 'https://app.example' } }).service satisfies undefined);
+// @ts-expect-error the literal service name survives the factory
+void (frontend satisfies WebEngine<'backend'>);
+// @ts-expect-error the browser needs a destination
+web();
+// @ts-expect-error app is required
+web({});
+// @ts-expect-error app needs a URL or service
+web({ app: {} });
+// @ts-expect-error a service and a fixed URL are mutually exclusive
+web({ app: { service: 'frontend', url: 'https://app.example' } });
+
 // `context` is a test fixture, on the engine's own `test` and inferred from a config.
 test.beforeAll(({ platform }) => void platform);
 // @ts-expect-error context is a test fixture: a suite hook does not get it

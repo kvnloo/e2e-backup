@@ -1,24 +1,21 @@
 /**
  * Target resolution: each target's name, platform, engine, identity,
- * environment, and the command that starts its app, resolved once.
+ * environment, and the services it needs, resolved once.
  */
 
 import { engineProblem } from '@e2e-dev/core/lib/engine/results';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { isRecord, obj } from '@e2e-dev/core/lib/internal/objects';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
-import { describeValue, httpUrl } from '@e2e-dev/core/lib/config/validate';
+import { describeValue } from '@e2e-dev/core/lib/config/validate';
 import { targetName, TARGET_NAME_PATTERN, type ResolvedTarget as AutomationTarget } from '@e2e-dev/core/lib/config/targets';
 import type { ResolvedRecording } from '../run/recording-modes.ts';
-import type { CommandConfig, Target } from '../types/project.ts';
-import { checkLog, digestCommand, normalizeCommand } from './command.ts';
+import type { Target } from '../types/project.ts';
 
 export interface ResolvedTarget extends AutomationTarget {
   readonly index: number;
-  /** The process the runner starts before the first test, checked. */
-  readonly command: CommandConfig | undefined;
-  /** The http(s) URL polled until `command` is ready; set exactly when `command` is. */
-  readonly readyUrl: string | undefined;
+  /** Services the target needs besides its engine's own `app: { service }`, checked as names. */
+  readonly needs: readonly string[];
   /** Which attempts on the target record a trace: `--trace`, else the target's `trace`, else the config's, else `on` (`on-first-retry` in CI). A test's own `trace` wins over it. */
   readonly trace: ResolvedRecording;
   /** Which attempts on the target record a video: `--video`, else the target's `video`, else the config's, else `off`. A test's own `video` wins over it. */
@@ -28,15 +25,21 @@ export interface ResolvedTarget extends AutomationTarget {
 }
 
 /** Keys a target itself takes; anything else is refused, naming where it belongs. */
-export const TARGET_KEYS: ReadonlySet<string> = new Set(['name', 'engine', 'identity', 'environment', 'command', 'readyUrl', 'trace', 'video', 'fullyParallel']);
+export const TARGET_KEYS: ReadonlySet<string> = new Set(['name', 'engine', 'identity', 'environment', 'needs', 'trace', 'video', 'fullyParallel']);
+
+/** What replaced a target's app command. */
+const SERVICES_INSTEAD =
+  "Declare the process in services with server({ executable, args }) from e2e, then open it with web({ app: { service: 'frontend' } }) or list it in the target's needs";
 
 /** Keys a target took before, each with what to do instead. */
 const REMOVED_TARGET_KEYS: ReadonlyMap<string, string> = new Map([
   ['platform', 'A target gets its platform from the engine, so delete platform here or declare it on the engine'],
   [
     'app',
-    'The engine factory takes the app under test: web({ app: { url } }), mobile({ platform, app: { bundleId } }), desktop({ app: { bundleId } }). Move app.command, app.readyUrl, app.identity, and app.environment onto the target itself',
+    'The engine factory takes the app under test: web({ app: { url } }), mobile({ platform, app: { bundleId } }), desktop({ app: { bundleId } }). Move app.identity and app.environment onto the target itself, and app.command into services',
   ],
+  ['command', SERVICES_INSTEAD],
+  ['readyUrl', `${SERVICES_INSTEAD}; server() polls its own URL, or readyPath and readyUrl on it`],
 ]);
 
 /** Why a key is not a target's: removed, with what to do instead, or unknown, with the nearest one when it reads like a typo. */
@@ -45,63 +48,41 @@ function unknownTargetKey(where: string, key: string): ConfigurationError {
   if (removed !== undefined) return new ConfigurationError('INVALID_CONFIG', `${where} sets ${key}, which targets no longer accept. ${removed}`);
   return new ConfigurationError(
     'INVALID_CONFIG',
-    `${where} has unknown key "${key}"; a target is { name?, engine, identity?, environment?, command?, readyUrl?, trace?, video?, fullyParallel? }${didYouMean(key, [...TARGET_KEYS])}`,
+    `${where} has unknown key "${key}"; a target is { name?, engine, identity?, environment?, needs?, trace?, video?, fullyParallel? }${didYouMean(key, [...TARGET_KEYS])}`,
   );
 }
 
 const ENVIRONMENTS: ReadonlySet<unknown> = new Set(['test', 'staging', 'production']);
 
-/** The target's identity, environment, command, ready URL, and the hint an unreachable app reports. */
-function targetApp(target: Partial<Target>, where: string, projectRoot: string) {
-  const { identity, environment = 'test', readyUrl } = target;
+/** The target's identity, environment, the services it needs, and the hint an unreachable app reports. */
+function targetApp(target: Partial<Target>, where: string) {
+  const { identity, environment = 'test', needs = [] } = target;
   if (identity !== undefined && (typeof identity !== 'string' || identity.trim() === '')) {
     throw new ConfigurationError('INVALID_CONFIG', `${where} identity must be a non-empty string`);
   }
   if (!ENVIRONMENTS.has(environment)) {
     throw new ConfigurationError('INVALID_CONFIG', `${where} environment must be one of test, staging, production, got ${describeValue(environment)}`);
   }
-  const command = target.command === undefined ? undefined : normalizeCommand(target.command, `${where} command`);
-  if (command !== undefined) checkLog(command, `${where} command`, projectRoot);
-  if (readyUrl !== undefined && typeof readyUrl !== 'string') {
-    throw new ConfigurationError('INVALID_CONFIG', `${where} readyUrl must be an http(s) URL`);
+  if (!Array.isArray(needs) || needs.some((name: unknown) => typeof name !== 'string' || name === '')) {
+    throw new ConfigurationError('INVALID_CONFIG', `${where} needs must be an array of service names, like needs: ['backend']`);
   }
-  if (readyUrl !== undefined && readyUrl.includes('{port}')) {
-    throw new ConfigurationError('INVALID_CONFIG', `${where} readyUrl uses {port}, which is no longer supported; pass a fixed port`);
-  }
-  const ready = httpUrl(readyUrl, `${where} readyUrl`);
-  if (ready !== undefined && new URL(ready).port === '0') {
-    throw new ConfigurationError('INVALID_CONFIG', `${where} readyUrl cannot use port 0; pass a concrete port`);
-  }
-  if (command !== undefined && ready === undefined) {
-    throw new ConfigurationError(
-      'APP_URL_REQUIRED',
-      `${where} declares command without a URL to poll: declare readyUrl beside it, the http(s) URL the command serves once it is ready`,
-    );
-  }
-  if (command === undefined && ready !== undefined) {
-    throw new ConfigurationError('INVALID_CONFIG', `${where} declares readyUrl without command: readyUrl is where the runner polls the command it starts`);
-  }
-  const unreachableHint = command === undefined
-    ? "start the app there, point the engine's app at where it runs, or give the target a command so the runner starts it"
-    : command.reuseExisting === true
-      ? "check that the process serving the target's readyUrl still runs. With reuseExisting the runner may use a process it did not start, and command.log captures only a command the runner started"
-      : "check the target's command output and readyUrl. Set command.log if output is not captured";
+  const unreachableHint = target.engine?.service === undefined
+    ? "start the app there, point the engine's app at where it runs, or serve it from a server() service so the runner starts it"
+    : `check that service "${target.engine.service}" still serves the app. Set log on its server() to keep its output; with reuseExisting the runner may use a process it did not start`;
   return {
     ...(identity === undefined ? {} : { identity }),
     environment: environment as 'test' | 'staging' | 'production',
-    command,
-    readyUrl: ready,
+    needs: Object.freeze([...new Set(needs as readonly string[])]),
     unreachableHint,
   };
 }
 
 /**
  * Resolves `targets`: each target's name, platform, engine, recordings,
- * `fullyParallel`, identity, environment, and command.
+ * `fullyParallel`, identity, environment, and needs.
  */
 export function resolveTargets(
   declared: unknown,
-  projectRoot: string,
   settings: (target: Pick<Target, 'trace' | 'video' | 'fullyParallel'>, where: string) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel'>,
 ): readonly ResolvedTarget[] {
   if (declared === undefined) {
@@ -171,7 +152,7 @@ export function resolveTargets(
       index,
       platform,
       engine,
-      ...targetApp(target, `target "${name}"`, projectRoot),
+      ...targetApp(target, `target "${name}"`),
       ...settings(target, where),
     };
   });
@@ -182,20 +163,31 @@ export function resolveTargets(
  * functions; its digest identity is the declaration - name, version, and
  * the platform it drives (a named target inherits it, so
  * two workers whose engines declare different platforms must not agree on
- * the digest). The command enters with env values reduced to their names.
+ * the digest), the app it opens, and the service that serves it.
  */
 export function digestTargets(targets: readonly ResolvedTarget[]) {
-  return targets.map(({ name, platform, engine, identity, environment, command, readyUrl }) => obj({
+  return targets.map(({ name, platform, engine, identity, environment, needs }) => obj({
     name,
     platform,
     identity,
     environment,
-    command: command === undefined ? undefined : digestCommand(command),
-    readyUrl,
-    engine: {
+    needs: needs.length === 0 ? undefined : needs,
+    engine: obj({
       name: engine.name,
-      ...(engine.version === undefined ? {} : { version: engine.version }),
+      version: engine.version,
       platform: engine.platform,
-    },
+      appIdentity: engine.appIdentity,
+      service: engine.service,
+    }),
   }));
+}
+
+/**
+ * The engines of an unresolved config's targets, for a command that reads
+ * the config without resolving it but must still redact engine credentials.
+ */
+export function configEngines(raw: unknown): readonly Pick<AutomationTarget['engine'], 'redactions'>[] {
+  const targets = isRecord(raw) ? raw['targets'] : undefined;
+  if (!Array.isArray(targets)) return [];
+  return targets.flatMap((target: unknown) => (isRecord(target) && isRecord(target['engine']) ? [target['engine'] as Pick<AutomationTarget['engine'], 'redactions'>] : []));
 }

@@ -66,7 +66,7 @@ describe('CDP session recovery', () => {
   }
 
   /** Starts a worker against a host-provisioned browser and opens one context on the app's login page. */
-  async function start(connect: WebConnectOptions, options: Omit<WebOptions, 'connect'> = {}): Promise<Started> {
+  async function start(connect: WebConnectOptions, options: Omit<WebOptions, 'connect' | 'app'> = {}): Promise<Started> {
     const { engine, worker } = await startWorker({ app: { url: app.url }, ...options, connect });
     let handle: PlaywrightSurface;
     let events: EngineEvent[];

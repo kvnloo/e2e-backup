@@ -606,7 +606,7 @@ describe('engine targets in config', () => {
     const target = config.targets[0];
     expect(target?.engine?.name).toBe('toy');
     expect(target?.platform).toBe('ios');
-    expect(target).toMatchObject({ environment: 'test', command: undefined, readyUrl: undefined });
+    expect(target).toMatchObject({ environment: 'test', needs: [] });
     expect(target).not.toHaveProperty('identity');
   });
 

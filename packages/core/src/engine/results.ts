@@ -23,6 +23,10 @@ export function engineProblem(value: object): string | undefined {
     const field = candidate[key];
     if (typeof field !== 'string' || field.trim() === '') return `${prefix}: ${key} must be a non-empty string`;
   }
+  for (const key of ['appIdentity', 'service'] as const) {
+    const field = candidate[key];
+    if (field !== undefined && (typeof field !== 'string' || field.trim() === '')) return `${prefix}: ${key} must be a non-empty string`;
+  }
   for (const key of ENGINE_FUNCTIONS) {
     if (candidate[key] !== undefined && typeof candidate[key] !== 'function') return `${prefix}: ${key} must be a function`;
   }

@@ -33,6 +33,12 @@ async function started(fake: FakeDriver = fakeDriver({ snapshot: [snapshotAnswer
 }
 
 describe('desktop()', () => {
+  it('prefers the bundle id and otherwise uses the normalized app path for identity', () => {
+    const app = { appPath: './build/../Example.app' };
+    expect(desktop({ app }).appIdentity).toBe('Example.app');
+    expect(desktop({ app: { ...app, bundleId: 'com.example.app' } }).appIdentity).toBe('com.example.app');
+  });
+
   it('offers keys without physicalInput, and the pointer-only actions with physicalInput alone', async () => {
     const plainRuntime = (await started()).runtime;
     const plain = await plainRuntime.launch({ signal });

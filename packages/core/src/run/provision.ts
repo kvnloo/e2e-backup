@@ -6,6 +6,7 @@ import { ConfigurationError, InfrastructureError, translateProvisioningError } f
 import { Deadline, MAX_TIMER_MS } from '../internal/time.ts';
 
 export interface ProvisionScope {
+  readonly services?: Readonly<Record<string, unknown>> | undefined;
   readonly runId: string;
   /** The config's directory, where an engine resolves a relative option (a build path). */
   readonly projectRoot: string;
@@ -64,6 +65,7 @@ export class EngineResources {
       const reservedResources = [...(scope.reservedResources ?? []), ...this.reservedResources(engine.name)];
       const result = await engine.provision({
         runId: scope.runId,
+        services: scope.services,
         targetName: target.name,
         projectRoot: scope.projectRoot,
         headed: scope.headed,

@@ -1,15 +1,13 @@
-import type { E2EConfig } from 'e2e';
+import { defineConfig, server } from 'e2e';
 import { web } from '@e2e-dev/web';
 
-export default {
-  targets: [{
-    engine: web({ app: { url: 'http://localhost:3000' } }),
-    command: {
+export default defineConfig({
+  services: {
+    app: server({
       executable: 'npm',
-      args: ['run', 'dev'],
-      reuseExisting: true,
+      args: ({ port }) => ['run', 'dev', '--', '--port', String(port)],
       log: '.e2e/logs/app.log',
-    },
-    readyUrl: 'http://localhost:3000',
-  }],
-} satisfies E2EConfig;
+    }),
+  },
+  targets: [{ engine: web({ app: { service: 'app' } }) }],
+});

@@ -19,7 +19,7 @@ void (mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }) satisfies Mobil
 void (mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }) satisfies Engine<MobileResource, string, MobileExtension>);
 // Accepted wherever any engine is, as `launch()` and a target's `engine` take one.
 void (mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }) satisfies Engine<MobileResource>);
-declare const handle: Engine<MobileResource, string, MobileExtension, MobileLaunchOptions>;
+declare const handle: Engine<MobileResource, string, MobileExtension, MobileLaunchOptions, never>;
 void (handle satisfies MobileEngine);
 void (handle satisfies EntryMobileEngine);
 // What a worker opens is a session handle whose `extend` adds the device's members to `context`, flat.

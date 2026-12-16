@@ -1,25 +1,22 @@
-import { defineConfig } from 'e2e';
+import { defineConfig, server, type ServerEnvContext } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { google } from './services/google.ts';
 
 export default defineConfig({
   projectId: 'dev.example.accounts',
-  services: { google },
-  targets: [
-    {
-      name: 'web',
-      engine: web({ app: { url: 'http://127.0.0.1:3000' } }),
-      command: {
-        executable: 'node',
-        args: ['app/server.mjs'],
-        env: ({ services }) => ({
-          PORT: '3000',
-          GOOGLE_CLIENT_ID: 'test-client-id',
-          GOOGLE_CLIENT_SECRET: 'test-client-secret',
-          GOOGLE_ISSUER: services.google.url,
-        }),
-      },
-      readyUrl: 'http://127.0.0.1:3000',
-    },
-  ],
+  services: {
+    google,
+    // The app under test, started after google so its env can point at it.
+    app: server({
+      executable: 'node',
+      args: ['app/server.mjs'],
+      env: ({ port, services }: ServerEnvContext<{ google: typeof google }>) => ({
+        PORT: String(port),
+        GOOGLE_CLIENT_ID: 'test-client-id',
+        GOOGLE_CLIENT_SECRET: 'test-client-secret',
+        GOOGLE_ISSUER: services.google.url,
+      }),
+    }),
+  },
+  targets: [{ name: 'web', engine: web({ app: { service: 'app' } }) }],
 });

@@ -33,7 +33,7 @@ If the checkout does not build or start as-is, fix or report that before generat
 Include YAML frontmatter (`name: verify-<app>` and a `description` naming the app, surface, and trigger). If `.claude/skills/` exists, add a relative symlink `.claude/skills/verify-<app>` -> `../../.agents/skills/verify-<app>`. Fill every section with concrete repo facts (zero placeholders):
 
 - **Read first:** pointer to the existing `e2e` skill path found during inspection (`.agents/skills/e2e/SKILL.md`, `.claude/skills/e2e/SKILL.md`, or `node_modules/e2e/skills/e2e/SKILL.md`), `e2e.config.*`, and the `tests` glob.
-- **Launch:** exact start/readiness path (the target's `command` and `readyUrl` via `npx e2e run` / `open_session`, or manual dev command + readiness check), required ports/env/seeds.
+- **Launch:** exact start/readiness path (the app's `server()` service via `npx e2e run` / `open_session`, or manual dev command + readiness check), required ports/env/seeds.
 - **Doctor:** read-only health check: `npx e2e list` (validates config) + a model-free smoke test (`tests/smoke.e2e.ts`, create one if missing; for signed-in apps, consume a saved session so auth restore is checked too).
 - **Drive:** when to use live `e2e mcp` (`open_session`, `observe`, `run_code`, `locate`) vs scripted tests under `tests/`, naming credentials, sessions, and stable locator patterns.
 - **Evidence:** `.e2e/report.json`, `.e2e/results/<test>/trace.md` (`--trace on`, `--video`), named screenshots, and `--output .e2e/proof/<name>` so later runs do not wipe proof. Require real user paths, action + end-state verification, and checking side-effect stores.

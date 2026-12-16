@@ -29,7 +29,7 @@ Two kinds of input exist here, and the line between them is the whole model.
 
 **Code-trust.** Everything you run has your OS authority, with no sandbox in
 between: test files, `e2e.config.ts`, custom tools, engines, and any
-`command`, `services`, or `cache.store` you configure. A replay cache committed
+`services` (`server()` processes included) or `cache.store` you configure. A replay cache committed
 to the repository is code-trust as well: the runner replays recorded actions
 from it without asking the model, so a bad entry is a bad test, not a
 compromise of the runner. If the code came from an untrusted pull request, run
@@ -112,15 +112,18 @@ which helps contain a renderer exploit on a page the agent reaches. On Linux,
 where root and most containers cannot start it, `web({ chromiumSandbox: true })`
 turns it on.
 
-Child frames off the site of the engine's `app.url`, its registrable domain, are
+Child frames off the site of the app's URL (the engine's `app.url`, or the URL
+its `app: { service }` yields), its registrable domain, are
 dropped from observations. The browser engine's `headers` and `app.basicAuth`
 are scoped tighter, to the exact origin of `app.url` plus the origins
 `credentialOrigins` lists. `headers` stay on a request's redirects to any
 origin, and WebKit answers a basic-auth challenge from any origin when an
 allowed origin is on a default port or an IPv6 host. `app.basicAuth.password`
-is a plain string and is not auto-redacted; declare sensitive passwords (and,
-when a page echoes its `Authorization` header, the base64 `username:password`
-value) under `secrets` to redact them.
+is a plain string of at least 6 characters; `web()` registers it, and the
+base64 `username:password` value with and without padding, as engine
+redactions, so output, reports, and sessions show `<secret:NAME>` instead.
+Any engine can declare such `redactions`; the runner fails closed on an entry
+it cannot register.
 
 ## Telemetry and outbound traffic
 
@@ -186,7 +189,7 @@ full list, integrations and reporters included, is under
 - the model endpoint owned by the AI SDK instance in your config (agent steps
   only; deterministic suites make no model calls, and cached steps replay
   without one)
-- `readyUrl` probes against the app the runner starts
+- readiness probes against the `server()` services the runner starts
 - Playwright browser downloads, once, when Chromium is missing
 - the app under test, and whatever that app itself loads
 
@@ -195,5 +198,5 @@ it.
 
 ## Known non-goals
 
-`command.log` and service logs are captured as the process writes them; the
+A `server()` `log` and service logs are captured as the process writes them; the
 runner does not redact them. Keep secrets out of your app's stdout.

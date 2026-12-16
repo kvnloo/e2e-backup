@@ -100,15 +100,14 @@ report changes against that screen. The catalog in the reply gives the single
 actions by name and arguments only; [`tools`](#tools-2) describes each. The summary tells the agent to read the e2e skill (`e2e://guide` or `.agents/skills/e2e/SKILL.md`) before it
 writes or edits a test.
 
-The summary names the app's URL and the target's command: its executable,
-readiness URL, `env` and
-`inheritEnv` names, and log file. It prints no `args`, no `env` values, and
-no URL userinfo or query. e2e starts no other app process, so a database the
-app uses runs outside it.
+The summary names the app's URL and the services the session started. For a
+[`server()`](/reference/config#server) it gives the executable, URL, `env`
+and `inheritEnv` names, and log file. It prints no `args`, no `env` values,
+and no URL userinfo or query.
 
 ```text wrap
-App: http://127.0.0.1:3000/.
-Process: command "node" (ready at http://127.0.0.1:3000/; env PORT, DATABASE_URL; log .e2e/app.log). e2e starts no other app process for this session; a database or other service the app uses runs outside e2e.
+App: http://127.0.0.1:53187/ (served by service "app").
+Services: app, server "node" (at http://127.0.0.1:53187/; env from a function; log .e2e/app.log). Every session open on this config file that needs the same services shares them.
 ```
 
 ```txt
@@ -663,7 +662,7 @@ them, or to name an export:
   way. `@e2e-dev/web` needs `url`. `@e2e-dev/mobile` and `@e2e-dev/desktop`
   need `bundleId` or `appPath`. `@e2e-dev/electron` needs `appPath`, or none
   for a packaged app named by `executablePath`. A session without a config
-  starts no app command: start the app yourself.
+  starts no service: start the app yourself.
 - **Files.** The project root is the server's working directory, and the
   session writes `.e2e/` there.
 - **Tests.** `e2e run` and `open_session {test}` need a config. To keep
@@ -716,7 +715,7 @@ A session closes:
 The idle and lifetime limits apply to sessions that open their own attempt.
 
 The client disconnects when it closes the server's stdin or dies. Then every
-session closes, the app commands the sessions started stop, and the server
+session closes, the services the sessions started stop, and the server
 exits.
 
 Sessions enforce what tests enforce:
@@ -844,13 +843,14 @@ On screen, closest to what the locator asked for:
 
 A session can stay open while `e2e run` runs the suite, so the agent can go
 to a failing screen afterward. On web, whether the two can run at once
-depends on the target's `command`:
+depends on the app's [`server()`](/reference/config#server) service:
 
-| Target | `e2e run` while a session is open |
+| App | `e2e run` while a session is open |
 | --- | --- |
-| No `command` | Both share the server you started yourself. |
-| `command` with [`reuseExisting: true`](/web#starting-your-app) | The run reuses the session's server. Closing the session stops that server. |
-| `command` on a fixed port without `reuseExisting` | Fails because the port is already in use. |
+| No `server()` | Both share the server you started yourself. |
+| `server()` without `port` | Each starts its own server on its own port. |
+| `server()` on a fixed `port` with [`reuseExisting: true`](/web#starting-your-app) | The run reuses the session's server. Closing the session stops that server. |
+| `server()` on a fixed `port` without `reuseExisting` | Fails with `APP_ALREADY_RUNNING`. |
 
 - In CI, e2e ignores `reuseExisting`, so a fixed port behaves like the last
   row.
@@ -880,18 +880,16 @@ and passes its id to every `tools`, `call`, and `close_session`.
   path, such as a base config it spreads, so each gets engine instances of
   its own. A session that runs a test loads the test files the same way. An engine created inside a package is one instance every session
   shares.
-- Sessions on one app command share its process: the first session starts
-  it, and it stops when the last of them closes. A URL declared with port
-  `0` gets its own port in each session, and so its own process.
-- When a shared app command exits on its own (exit code `0` included, as in
+- Sessions on one config file share each service they need: the first
+  session that needs it starts it, and it stops when the last of them closes.
+  A session starts only the services its target needs.
+- When a shared `server()` exits on its own (exit code `0` included, as in
   `e2e run`), the server stops what is left of its process group (on macOS and
-  Linux), logs the exit as a warning (with the command's recent output when the
-  command sets [`log`](/web#let-the-runner-start-it)), and starts the command
-  again for the next session. Sessions that were already open are not restarted;
-  on a fixed port their next page load reaches the restarted app only while a
-  session opened after the exit stays open, because closing the last newer
-  session stops the restarted command. Close and reopen older sessions to
-  hold the restarted command and start clean.
+  Linux), logs the exit as a warning (with the process's recent output when it
+  sets [`log`](/web#let-the-runner-start-it)), and starts it again for the
+  next session that needs it. Sessions that were already open are not
+  restarted. Without a fixed `port`, the restarted server listens on a new
+  port, so close and reopen older sessions to reach it.
 - On mobile, each session needs its own simulator or emulator: declare one
   target per device, each naming its `device`, and open each session on its
   own target.

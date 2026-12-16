@@ -1,5 +1,8 @@
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
+import { runLimits } from '../../src/config/agent.ts';
+import { resolveAgents, resolveSecrets } from '../../src/config/resolve.ts';
+import { startHost } from '../../src/run/standalone.ts';
 import { launch, prepare } from '../../src/core/launch.ts';
 import { type Engine, type EngineExtension, type EngineSessionHandle, type EngineSnapshot } from '../../src/engine/index.ts';
 import { createHandleSession } from '../../src/engine/session.ts';
@@ -67,6 +70,17 @@ describe('handle metadata', () => {
     await session.close(call);
   });
 
+  it('redacts engine credentials before a prepared runtime can fail during provisioning', async () => {
+    const value = 'synthetic-transport-key';
+    const driver: Engine = {
+      ...engine({ dispose }),
+      redactions: [{ name: 'transport', values: [value] }],
+      provision: async () => { throw new Error(`cannot connect with ${value}`); },
+    };
+    await using prepared = prepare(driver);
+    await expect(launch(prepared)).rejects.toThrow(/cannot connect with <secret:transport>/);
+  });
+
   it('validates client overrides before startup and on subsequent launches', async () => {
     const validateOverrides = vi.fn(() => undefined);
     const driver: Engine<unknown, string, EngineExtension, { size: number }> = { ...engine({ dispose }), validateOverrides };
@@ -107,6 +121,17 @@ describe('handle metadata', () => {
     await session.close(call);
   });
 
+  it('skips assertion evidence when the executor returns a verdict without observing a withheld handle', async () => {
+    const screenshot = vi.fn(async () => new Blob([], { type: 'image/png' }));
+    const observe = vi.fn(async () => ({ ...snapshot, withheld: 'outside the app' }));
+    await using context = await launch(engine({ dispose, observe, artifacts: { screenshot } }), {
+      agents: { default: { executor: { name: 'judge', runStep: async () => ({ status: 'passed' as const, summary: 'ok' }) } } },
+    });
+    await context.agent.assert('page shows account');
+    expect(observe).not.toHaveBeenCalled();
+    expect(screenshot).not.toHaveBeenCalled();
+  });
+
   it('skips assertion evidence screenshot when a custom executor catches POLICY_DENIED from a withheld screen', async () => {
     const screenshot = vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
     const handle: EngineSessionHandle = {
@@ -134,6 +159,40 @@ describe('handle metadata', () => {
     await expect(context.agent.assert('page shows account')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     expect(screenshot).not.toHaveBeenCalled();
   });
+
+  it('skips assertion evidence screenshot when a later observation fails after an earlier success', async () => {
+    const screenshot = vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
+    let failObserve = false;
+    const handle: EngineSessionHandle = {
+      dispose,
+      observe: async () => {
+        if (failObserve) throw new Error('navigation interrupted observation');
+        return snapshot;
+      },
+      artifacts: { screenshot },
+    };
+    await using context = await launch(engine(handle), {
+      agents: {
+        default: {
+          executor: {
+            name: 'catching-judge',
+            runStep: async (step) => {
+              await step.observe();
+              failObserve = true;
+              try {
+                await step.observe();
+              } catch {
+                return { status: 'passed', summary: 'ignored second failure' };
+              }
+              return { status: 'passed', summary: 'ok' };
+            },
+          },
+        },
+      },
+    });
+    await context.agent.assert('page shows account');
+    expect(screenshot).not.toHaveBeenCalled();
+  });
 });
 
 describe('storage and replay identity', () => {
@@ -141,6 +200,18 @@ describe('storage and replay identity', () => {
   const at = (baseUrl: string) => engine({ baseUrl, dispose, storage: { get: async () => ({ data: new Blob(['data']) }), set } });
   const a = 'https://shop.test/app';
   const b = 'https://other.test/app';
+
+  it('keeps service storage and replays stable across ports while isolating other apps', async () => {
+    const service = (port: number, name = 'frontend') => ({ ...at(`http://localhost:${port}`), appIdentity: `service:${name}` });
+    await using source = await launch(service(3000));
+    const storage = await source.storage.get();
+    await using restored = await launch(service(4000), { storage });
+    expect(await restored.storage.get()).toBeInstanceOf(Blob);
+    await expect(launch(service(3000, 'admin'), { storage })).rejects.toMatchObject({ code: 'SESSION_MISMATCH' });
+    const target = { name: 'test', platform: 'test', engine: service(3000), environment: 'test' } as const;
+    expect(replayIdentity(target, undefined, normalizeBaseUrl(a))).toEqual(replayIdentity(target, undefined, normalizeBaseUrl(b)));
+    expect(replayIdentity({ ...target, identity: 'explicit' })).toEqual(replayIdentity({ ...target, identity: 'explicit', engine: service(4000, 'admin') }));
+  });
 
   it('binds blobs and replays to the normalized origin and path', async () => {
     set.mockClear();
@@ -168,4 +239,29 @@ describe('storage and replay identity', () => {
     expect(await restored.storage.get()).toBeInstanceOf(Blob);
     await expect(launch(at(b), { identity, storage, environment: 'production' })).rejects.toMatchObject({ code: 'SESSION_MISMATCH' });
   });
+});
+
+it('passes the same service values to provisioning and startup', async () => {
+  const services = { frontend: { url: 'http://localhost:3000' } };
+  const seen: unknown[] = [];
+  const driver: Engine = {
+    ...engine({ dispose }), service: 'frontend',
+    provision: async (options) => { seen.push(options.services); return {}; },
+    start: async (options) => { seen.push(options.services); return { launch: async () => ({ dispose }), dispose }; },
+  };
+  const agents = resolveAgents(undefined, undefined);
+  const host = await startHost({
+    services, signal, headed: false,
+    target: { name: 'test', platform: 'test', environment: 'test', engine: driver },
+    config: {
+      ...resolveSecrets({}, {}), ...agents, limits: runLimits(agents.agents.values()),
+      projectRoot: tmpdir(), ci: false, cache: { mode: 'off', dir: tmpdir(), store: undefined, strict: false },
+      timeout: 1_000, cleanupTimeout: 1_000, launchTimeout: 1_000, actionTimeout: 1_000, assertionTimeout: 1_000,
+    },
+  });
+  try {
+    expect(seen).toEqual([services, services]);
+  } finally {
+    await host.close();
+  }
 });

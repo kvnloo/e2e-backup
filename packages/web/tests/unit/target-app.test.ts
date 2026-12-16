@@ -1,10 +1,13 @@
+import { secrets } from '@e2e-dev/core';
 import { describe, expect, it } from 'vitest';
 import { web, type WebAppOptions } from '../../src/index.ts';
+import { startWorker } from '../helpers/harness.ts';
 import { grantedPermissions, grantPermissions } from '../../src/permissions.ts';
 
 describe('web() and the target app', () => {
-  it('needs app.url on the target, and refuses the fields of an installed device app', () => {
+  it('needs a destination on the target, and refuses the fields of an installed device app', () => {
     expect(() => web({ app: { url: 'http://localhost:3000' } })).not.toThrow();
+    // @ts-expect-error JavaScript callers can omit the options.
     expect(() => web()).toThrowError(
       expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('needs app.url') }),
     );
@@ -13,6 +16,49 @@ describe('web() and the target app', () => {
         expect.objectContaining({ message: `declares app.${key}, which describes an installed device app; a web() target opens app.url` }),
       );
     }
+  });
+
+  it('identifies a fixed app by its normalized URL and a service by name', () => {
+    expect(web({ app: { url: 'https://SHOP.test:443/a/../store' } }).appIdentity).toBe('https://shop.test/store');
+    expect(web({ app: { url: 'file:///tmp/site/index.html' } }).appIdentity).toBeUndefined();
+    expect(web({ app: { service: 'frontend' } })).toMatchObject({ service: 'frontend', appIdentity: 'service:frontend' });
+  });
+
+  it.each([{}, { service: '' }, { service: '  ' }, { service: 7 }, { url: 'https://shop.test', service: 'frontend' }])('refuses an invalid destination %j', (app) => {
+    expect(() => web({ app: app as WebAppOptions })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
+  });
+
+  it('resolves each service URL at startup and scopes credentials to its origin', async () => {
+    const driver = web({ app: { service: 'frontend' }, dedicatedProcess: true });
+    for (const port of [3000, 4000]) {
+      const origin = `http://localhost:${port}`;
+      const { worker } = await startWorker(driver, { services: { frontend: { url: `${origin}/store` } } });
+      try {
+        expect(worker.app).toMatchObject({ origin, site: 'localhost', file: false, base: { href: `${origin}/store` } });
+        expect(worker.credentialScope).toEqual(new Set([origin]));
+      } finally {
+        await worker.dispose({ signal: AbortSignal.timeout(1_000) });
+      }
+    }
+  });
+
+  it.each([undefined, 'url', {}, { url: 12 }, { url: ' ' }, { url: 'ftp://shop.test' }, { url: 'file:///tmp/index.html' }])('rejects service result %j before provisioning or starting', async (frontend) => {
+    const driver = web({ app: { service: 'frontend' } });
+    const scope = { services: { frontend }, projectRoot: process.cwd(), headed: false, signal: AbortSignal.timeout(1_000), onEvent: () => {} };
+    const invalid = { code: 'INVALID_CONFIG', message: expect.stringContaining('frontend') };
+    await expect(driver.provision!({ ...scope, runId: 'run', targetName: 'web', demand: 1 })).rejects.toMatchObject(invalid);
+    await expect(driver.start!(scope)).rejects.toMatchObject(invalid);
+  });
+
+  it('requires a plain password with at least six code points', () => {
+    const auth = (password: string) => web({ app: { service: 'frontend', basicAuth: { username: 'ada', password } } });
+    expect(() => auth(secrets.get('preview') as never)).toThrow(/plain string.*secrets.get.*redacted automatically/);
+    expect(() => auth('😀😀😀😀😀')).toThrow(/at least 6/);
+    const password = '😀😀😀😀😀😀';
+    const encoded = Buffer.from(`ada:${password}`).toString('base64');
+    const engine = auth(password);
+    expect(JSON.stringify(engine)).not.toContain('redactions');
+    expect(engine.redactions).toEqual([{ name: 'basicAuth.password', values: [password, encoded, encoded.replace(/=+$/, '')] }]);
   });
 
   it('takes credentials and permissions, and refuses any other', () => {

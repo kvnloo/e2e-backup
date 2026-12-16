@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveConfig } from '../../src/config/resolve-run.ts';
+import { defineService, server } from '../../src/index.ts';
 import type { McpSessionSummary } from '../../src/mcp/usage.ts';
 import type { ReportExplore } from '../../src/report/build.ts';
 import {
@@ -456,8 +457,12 @@ describe('telemetry events', () => {
     const engine = stubEngine('web', 'acme-engine');
     const config = resolveConfig(
       {
+        services: {
+          acmeApi: server({ executable: 'node', args: ['acme-server.mjs'], port: 4100 }),
+          acmeMail: defineService({ async *start() { yield {}; } }),
+        },
         targets: [
-          { name: 'acme-web', engine, environment: 'production', command: { executable: 'node', args: ['acme-server.mjs'] }, readyUrl: 'https://acme.example/' },
+          { name: 'acme-web', engine, environment: 'production', needs: ['acmeApi'] },
           { name: 'acme-staging', engine, environment: 'staging', video: 'retain-on-failure' },
         ],
         workers: 3,
@@ -488,7 +493,8 @@ describe('telemetry events', () => {
       config_artifact_store: false,
       config_trace_modes: ['retain-on-failure'],
       config_video_modes: ['off', 'retain-on-failure'],
-      config_app_commands: 1,
+      config_services: 2,
+      config_servers: 1,
       config_environments: ['production', 'staging'],
     });
     expect(JSON.stringify(event)).not.toMatch(/acme|admin@|token-value|pw/u);

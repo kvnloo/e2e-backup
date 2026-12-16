@@ -141,6 +141,7 @@ describe('captureFailureEvidence on withheld screen', () => {
         session: {
           baseUrl: undefined,
           allowPixels: true,
+          verbs: new Set(['observe']),
           observe: async () => {
             throw new ConfigurationError('POLICY_DENIED', 'outside the app');
           },
@@ -156,6 +157,63 @@ describe('captureFailureEvidence on withheld screen', () => {
       });
       expect(evidence).toBeUndefined();
       expect(screenshot).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('takes no screenshot when an observable handle fails observe with a non-policy error', async () => {
+    const screenshot = vi.fn(async () => 'failure.png');
+    const dir = mkdtempSync(path.join(tmpdir(), 'e2e-fail-ev-'));
+    try {
+      const evidence = await captureFailureEvidence({
+        session: {
+          baseUrl: undefined,
+          allowPixels: true,
+          verbs: new Set(['observe']),
+          observe: async () => {
+            throw new Error('page crashed');
+          },
+          artifacts: { screenshot },
+        } as never,
+        error: new ConfigurationError('ASSERTION_FAILED', 'failed'),
+        ownStep: true,
+        ledger: { redact: (text: string) => text, redactCut: (text: string) => text } as never,
+        config: { limits: { maxObservationBytes: 10_000 } } as never,
+        artifacts: { dir, register: (kind: string) => kind, link: (kind: string) => kind },
+        operation: (signal, timeoutMs) => ({ signal, timeoutMs, origin: 'test' }),
+        interrupt: new AbortController().signal,
+      });
+      expect(evidence).toBeUndefined();
+      expect(screenshot).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('still takes a failure screenshot on a handle without observe capability', async () => {
+    const screenshot = vi.fn(async () => 'screenshots/001-failure.png');
+    const dir = mkdtempSync(path.join(tmpdir(), 'e2e-fail-ev-'));
+    try {
+      const evidence = await captureFailureEvidence({
+        session: {
+          baseUrl: undefined,
+          allowPixels: true,
+          observe: async () => {
+            throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'target has no engine capability for observation');
+          },
+          artifacts: { screenshot },
+        } as never,
+        error: new ConfigurationError('ASSERTION_FAILED', 'failed'),
+        ownStep: true,
+        ledger: { redact: (text: string) => text, redactCut: (text: string) => text } as never,
+        config: { limits: { maxObservationBytes: 10_000 } } as never,
+        artifacts: { dir, register: (_kind: string, rel: string) => rel, link: (kind: string) => kind },
+        operation: (signal, timeoutMs) => ({ signal, timeoutMs, origin: 'test' }),
+        interrupt: new AbortController().signal,
+      });
+      expect(screenshot).toHaveBeenCalledOnce();
+      expect(evidence).toEqual({ screenshot: 'screenshots/001-failure.png' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -7,13 +7,11 @@ import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { startHost, type StandaloneHost, type StandaloneHostOptions } from '@e2e-dev/core/lib/run/standalone';
 import { holdSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { ResolvedTarget } from '../config/project.ts';
-import type { ResolvedRunConfig } from '../config/resolve-run.ts';
-import { startDeclaredProcesses } from '../run/app-processes.ts';
+import { requiredServices, type ResolvedRunConfig } from '../config/resolve-run.ts';
 import { AttemptGuestSessions } from '../run/guests.ts';
-import type { AppProcesses } from '../run/managed-process.ts';
 import { outputLayout } from '../run/output.ts';
-import type { ProcessPool, SharedProcesses } from '../run/process-pool.ts';
-import { copyServiceValues, NO_SERVICES, startServices, type RunServices } from '../run/services.ts';
+import type { SharedProcesses } from '../run/process-pool.ts';
+import { combineServices, copyServiceValues, NO_SERVICES, startServices, type RunServices } from '../run/services.ts';
 import { createStandaloneTestRun, type StandaloneTest, type StandaloneTestRun } from '../run/standalone-test.ts';
 
 interface SessionOptions {
@@ -23,7 +21,6 @@ interface SessionOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
-  readonly processes?: ProcessPool;
   readonly services?: { file: string; pool: SharedProcesses<RunServices> };
   readonly notice?: StandaloneHostOptions['notice'];
   readonly test?: StandaloneTest | undefined;
@@ -40,7 +37,6 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
   const { config, target, test, signal, headed, notice } = options;
   let releaseRegistry: (() => void) | undefined;
   let services = NO_SERVICES;
-  let processes: AppProcesses | undefined;
   let host: StandaloneHost | undefined;
   let automation: AutomationSession | undefined;
   let guests: AttemptGuestSessions | undefined;
@@ -53,7 +49,6 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
     try { if (guests) for (const cause of await guests.settle('passed')) failure(cause); } catch (cause) { failure(cause); }
     try { if (automation) errors.push(...await automation.close()); } catch (cause) { failure(cause); }
     try { if (host) errors.push(...await host.close()); } catch (cause) { failure(cause); }
-    try { await processes?.stop(failure); } catch (cause) { failure(cause); }
     try { await services.stop(failure); } catch (cause) { failure(cause); }
     guests?.[Symbol.dispose]();
     releaseRegistry?.();
@@ -62,14 +57,38 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
   let closing: Promise<readonly SerializedError[]> | undefined;
   const close = () => closing ??= finish();
   try {
-    // Sessions sharing an app must share its services even if the config changed between opens.
+    // Only the services this target needs start, each shared with every
+    // session on the config file that needs it, even if the config changed
+    // between opens. They start in config order, so a server's env function
+    // reads the ones before it.
     if (options.services) {
-      services = await options.services.pool.acquire(options.services.file, (scope) =>
-        startServices(config.services, scope, NEVER_ABORTS, {
-          starting: () => undefined,
-          ready: (name, ms) => notice?.('service', `"${name}" started in ${ms} ms`),
-          stopFailed: (cause) => notice?.('service', `cleanup after a failed start: ${errorMessage(cause)}`, 'warning'),
-        }, config), signal);
+      const held: RunServices[] = [];
+      const priorNames: string[] = [];
+      services = combineServices(held);
+      for (const service of requiredServices(config.services, [target])) {
+        const prior = copyServiceValues(services.wire, services.call);
+        const key = `${options.services.file}\0${service.name}\0${priorNames.join(',')}`;
+        held.push(await options.services.pool.acquire(key, (scope, exited) =>
+          startServices([service], scope, NEVER_ABORTS, {
+            starting: () => undefined,
+            ready: (name, ms) => notice?.('service', `"${name}" started in ${ms} ms`),
+            stopFailed: (cause) => notice?.('service', `cleanup after a failed start: ${errorMessage(cause)}`, 'warning'),
+          }, {
+            registry: config,
+            prior,
+            runtime: {
+              projectRoot: config.projectRoot, ci: config.ci, env: options.env,
+              notice: (message) => notice?.('service', processSecrets.redact(message)),
+              onUnexpectedExit: (_service, cause) => {
+                // The pool lets go first, so a session opened on hearing of the exit starts the server afresh.
+                exited();
+                notice?.('service', processSecrets.redact(cause.message), 'warning');
+              },
+            },
+          }), signal));
+        services = combineServices(held);
+        priorNames.push(service.name);
+      }
     }
     const values = copyServiceValues(services.wire, services.call);
     checkAgentTools(config.agents, values);
@@ -77,13 +96,6 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
     host = await startHost({
       config, target, headed, signal, services: values,
       ...(notice && { notice }),
-      beforeStart: async (starting, debug) => {
-        processes = await startDeclaredProcesses([target], config.projectRoot, {
-          ci: config.ci, env: options.env,
-          notice: (message) => notice?.('app', processSecrets.redact(message)),
-          commandExited: (_targets, cause) => notice?.('app', processSecrets.redact(cause.message), 'warning'),
-        }, starting, debug, { services: values, pool: options.processes });
-      },
     });
     automation = await launchSession(host, {
       signal, timeoutMs: options.timeoutMs, agent: test?.pair.agent,

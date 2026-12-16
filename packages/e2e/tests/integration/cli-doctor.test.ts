@@ -155,7 +155,7 @@ describe('e2e doctor', () => {
   it('starts no service and calls no env function', () => {
     const { exitCode } = doctorJson({
       'e2e.config.ts': `import { appendFileSync } from 'node:fs';
-import { defineConfig, defineService } from 'e2e';
+import { defineConfig, defineService, server } from 'e2e';
 import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 const inbox = defineService({
@@ -166,21 +166,17 @@ const inbox = defineService({
 });
 
 export default defineConfig({
-  services: { inbox },
-  targets: [
-    {
-      name: 'plain',
-      engine: createFakeEngine({ app: { url: 'http://127.0.0.1:4000' } }).engine,
-      command: {
-        executable: 'node',
-        env: () => {
-          appendFileSync('events.log', 'env\\n');
-          return {};
-        },
+  services: {
+    inbox,
+    app: server({
+      executable: 'node',
+      env: () => {
+        appendFileSync('events.log', 'env\\n');
+        return {};
       },
-      readyUrl: 'http://127.0.0.1:4000',
-    },
-  ],
+    }),
+  },
+  targets: [{ name: 'plain', engine: createFakeEngine({ app: { url: 'http://127.0.0.1:4000' } }).engine, needs: ['app'] }],
 });
 `,
     });

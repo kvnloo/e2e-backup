@@ -117,8 +117,9 @@ targets: [{ name: 'phone', engine: hyperdrive({ device: 'iPhone 16', app: { bund
   applies the standard query rules to a semantic tree.
 - The factory takes the app under test in its `app` option and checks it
   when called, so a config with an app the engine can't drive fails at
-  load. The target's `identity`, `environment`, `command`, and `readyUrl`
-  never reach the engine.
+  load. The target's `identity`, `environment`, and `needs` never reach the
+  engine. To open an app a `server()` service runs, name the service in
+  `service` and read its `url` from `services` in `start`.
 
 ## Capabilities
 

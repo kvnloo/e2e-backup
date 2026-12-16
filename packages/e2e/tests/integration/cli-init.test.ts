@@ -179,10 +179,12 @@ describe('initializing standalone projects', () => {
     const config = resolveConfig(raw, { projectRoot: dir, env: {} });
 
     expect(scaffold.needsAppUrl).toBe(false);
-    expect(scaffold.config).toContain("engine: web({ app: { url: 'http://localhost:3100' } })");
-    expect(config.targets[0]!.readyUrl).toBe('http://localhost:3100');
-    expect(config.targets[0]!.command).toMatchObject({ executable: 'pnpm', args: ['run', script] });
-    expect(config.targets[0]!.command?.reuseExisting).toBe(reuseExisting);
+    expect(scaffold.config).toContain("engine: web({ app: { service: 'app' } })");
+    expect(config.targets[0]!.engine.service).toBe('app');
+    const service = config.services.find((entry) => entry.name === 'app');
+    expect(service?.autoStart).toBe(true);
+    expect(service?.server).toMatchObject({ executable: 'pnpm', args: ['run', script], port: 3100, host: 'localhost' });
+    expect(service?.server?.reuseExisting).toBe(reuseExisting);
   });
 
   it.each([

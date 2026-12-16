@@ -262,10 +262,10 @@ it.each([
 });
 
 it('scopes the basic-auth credentials the handle opens with to the app origin', async () => {
-  const protectedWorker = await startWorker({ app: { url: 'http://127.0.0.1:3000/', basicAuth: { username: 'ada', password: 'pw' } } });
+  const protectedWorker = await startWorker({ app: { url: 'http://127.0.0.1:3000/', basicAuth: { username: 'ada', password: 'passphrase' } } });
   const protectedHandle = await openHandle(protectedWorker.worker);
   try {
-    expect(vi.mocked(browser.newContext).mock.lastCall?.[0]).toMatchObject({ httpCredentials: [{ username: 'ada', password: 'pw', origin: 'http://127.0.0.1:3000' }] });
+    expect(vi.mocked(browser.newContext).mock.lastCall?.[0]).toMatchObject({ httpCredentials: [{ username: 'ada', password: 'passphrase', origin: 'http://127.0.0.1:3000' }] });
   } finally {
     await protectedHandle.close();
     await protectedWorker.worker.dispose({ signal: AbortSignal.timeout(10_000) });

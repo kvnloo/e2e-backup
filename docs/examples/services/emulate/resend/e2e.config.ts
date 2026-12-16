@@ -1,24 +1,21 @@
-import { defineConfig } from 'e2e';
+import { defineConfig, server, type ServerEnvContext } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { resend } from './services/resend.ts';
 
 export default defineConfig({
   projectId: 'dev.example.signup',
-  services: { resend },
-  targets: [
-    {
-      name: 'web',
-      engine: web({ app: { url: 'http://127.0.0.1:3000' } }),
-      command: {
-        executable: 'node',
-        args: ['app/server.mjs'],
-        env: ({ services }) => ({
-          PORT: '3000',
-          RESEND_API_KEY: 're_test',
-          RESEND_BASE_URL: services.resend.url,
-        }),
-      },
-      readyUrl: 'http://127.0.0.1:3000',
-    },
-  ],
+  services: {
+    resend,
+    // The app under test, started after resend so its env can point at it.
+    app: server({
+      executable: 'node',
+      args: ['app/server.mjs'],
+      env: ({ port, services }: ServerEnvContext<{ resend: typeof resend }>) => ({
+        PORT: String(port),
+        RESEND_API_KEY: 're_test',
+        RESEND_BASE_URL: services.resend.url,
+      }),
+    }),
+  },
+  targets: [{ name: 'web', engine: web({ app: { service: 'app' } }) }],
 });

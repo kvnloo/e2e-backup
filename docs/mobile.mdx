@@ -148,13 +148,17 @@ test('opens Settings in French', async ({ app, screen, context }) => {
 A development build (`expo-dev-client`) opens on the dev launcher and loads
 its JavaScript from a dev server. On an iOS simulator, these launch
 arguments open the server directly and turn off the dev menu, its
-onboarding sheet, and its floating button. The target's `command` starts the server:
+onboarding sheet, and its floating button. A [`server()`](/reference/config#server)
+service starts the server, and the target's `needs` starts it with the run:
 
 ```ts title="e2e.config.ts"
-import type { E2EConfig } from 'e2e';
+import { server, type E2EConfig } from 'e2e';
 import { mobile } from '@e2e-dev/mobile';
 
 export default {
+  services: {
+    metro: server({ executable: 'npx', args: ['expo', 'start', '--port', '8081'], port: 8081, host: 'localhost', readyPath: '/status' }),
+  },
   targets: [
     {
       engine: mobile({
@@ -169,8 +173,7 @@ export default {
           ],
         },
       }),
-      command: { executable: 'npx', args: ['expo', 'start', '--port', '8081'] },
-      readyUrl: 'http://localhost:8081/status',
+      needs: ['metro'],
     },
   ],
 } satisfies E2EConfig;

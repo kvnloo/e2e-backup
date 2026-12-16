@@ -28,7 +28,7 @@ import { loginOf } from '../oauth/login-model.ts';
 import { apiKeyFor, getProvider, loginHint, type ProviderId } from '../oauth/providers.ts';
 import { defaultCredentialStore } from '../oauth/store.ts';
 import { bounded } from '../report/format.ts';
-import { redactError, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import { redactError, registerEngineRedactions, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { RunnerOutput } from '../run/process-output.ts';
 
 /** The `schemaVersion` of `e2e doctor --json`, described by `schema/doctor-v1.schema.json`. */
@@ -183,6 +183,7 @@ async function loadConfig(options: DoctorOptions): Promise<ResolvedConfig> {
     if (discovered.configPath === undefined) throw missingConfigError(options.cwd);
     const raw = await loadConfigModule(discovered.configPath);
     const config = resolveConfig(raw, { projectRoot: discovered.projectRoot, configPath: discovered.configPath, env: options.env, cli: {} });
+    registerEngineRedactions(config.targets.map((target) => target.engine), config.allSecrets);
     registerStaticSecrets(config.allSecrets);
     return config;
   });

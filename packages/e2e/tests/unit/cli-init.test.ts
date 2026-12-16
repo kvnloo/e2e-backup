@@ -30,6 +30,9 @@ const CORE_ENGINE = import.meta.resolve('@e2e-dev/core/engine');
 /** The lines that declare `engine`, a web engine that drives nothing, for an existing config init loads. */
 const WEB_ENGINE = `import { defineEngine } from ${JSON.stringify(CORE_ENGINE)};\nconst engine = defineEngine({ name: 'stub', version: '1.0.0', platform: 'web', start: async () => ({ launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }) });\n`;
 
+/** `WEB_ENGINE` and the built `server()`, for an existing config that starts its app. */
+const WEB_SERVER = `${WEB_ENGINE}import { server } from ${JSON.stringify(new URL('../../dist/config/server.js', import.meta.url).href)};\n`;
+
 vi.mock('@clack/prompts', { spy: true });
 vi.mock('../../src/cli/skill.ts', { spy: true });
 vi.mock('node:child_process', () => ({ spawnSync: vi.fn() }));
@@ -134,7 +137,7 @@ describe('e2e init', () => {
     expect(read('e2e.config.ts')).toContain('// The Vercel AI Gateway serves the model id and reads AI_GATEWAY_API_KEY, or the OIDC token of a linked Vercel project.');
     expect(read('tests/example.e2e.ts')).toContain('// With the model key in the environment, uncomment:');
     expect(read('e2e.config.ts')).toContain("engine: web({ app: { url: process.env.APP_URL ?? 'http://localhost:3000' } }),");
-    expect(read('e2e.config.ts')).toContain("// command: { executable: 'npm', args: ['run', 'dev'] },\n    // readyUrl: 'http://localhost:3000',");
+    expect(read('e2e.config.ts')).toContain("// services: { app: server({ executable: 'npm', args: ['run', 'dev'], port: 3000 }) }\n    // and open it with web({ app: { service: 'app' } }).");
     expect(read('e2e.config.ts')).toContain("import { defineConfig } from 'e2e';");
     expect(read('e2e.config.ts')).toContain('export default defineConfig({');
     expect(read('tests/e2e-fixtures.ts')).toBe(`import { createTest } from 'e2e';
@@ -373,9 +376,9 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
     expect(read('e2e.config.ts')).toContain(`  targets: [
     {
       engine: web({ app: { url: process.env.APP_URL ?? 'http://localhost:3000' } }),
-      // Or let the runner start the dev server:
-      // command: { executable: 'npm', args: ['run', 'dev'] },
-      // readyUrl: 'http://localhost:3000',
+      // Or let the runner start the dev server: declare
+      // services: { app: server({ executable: 'npm', args: ['run', 'dev'], port: 3000 }) }
+      // and open it with web({ app: { service: 'app' } }).
     },
     // Replace Settings with your app's bundle id.
     { name: 'ios', engine: mobile({ platform: 'ios', app: { bundleId: 'Settings' } }) },
@@ -2042,15 +2045,17 @@ export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;
 const ci = !['', '0', 'false'].includes(process.env.CI?.trim().toLowerCase() ?? '');
 
 export default defineConfig({`);
-      expect(read('e2e.config.ts')).toContain(`  targets: [{
-    engine: web({ app: { url: 'http://localhost:3000' } }),
+      expect(read('e2e.config.ts')).toContain(`  services: {
     // Next.js: the dev server here, or one you already started on that port.
     // CI serves the production build: run \`npm run build\` before \`e2e run\`.
-    command: ci
-      ? { executable: 'npm', args: ['run', 'start'] }
-      : { executable: 'npm', args: ['run', 'dev'], reuseExisting: true },
-    readyUrl: 'http://localhost:3000',
+    app: server(ci
+      ? { executable: 'npm', args: ['run', 'start'], port: 3000, host: 'localhost' }
+      : { executable: 'npm', args: ['run', 'dev'], port: 3000, host: 'localhost', reuseExisting: true }),
+  },
+  targets: [{
+    engine: web({ app: { service: 'app' } }),
   }],`);
+      expect(read('e2e.config.ts')).toContain("import { defineConfig, server } from 'e2e';");
       expect(read('e2e.config.ts')).not.toContain('APP_URL');
       expect(output()).toContain('Found Next.js: the web target starts npm run dev on http://localhost:3000, and npm run start in CI after npm run build');
       expect(output()).toContain('Next: npm install, then npm run test:e2e');
@@ -2060,10 +2065,8 @@ export default defineConfig({`);
     it('starts next dev in CI too when start serves on another port', async () => {
       nextApp({ dev: 'next dev -p 3100', build: 'next build', start: 'next start' });
       expect((await init(dir, { yes: true })).exitCode).toBe(0);
-      expect(read('e2e.config.ts')).toContain(`    engine: web({ app: { url: 'http://localhost:3100' } }),
-    // The runner starts the Next.js dev server, or uses one you already started on that port.
-    command: { executable: 'npm', args: ['run', 'dev'], reuseExisting: true },
-    readyUrl: 'http://localhost:3100',`);
+      expect(read('e2e.config.ts')).toContain(`    // The runner starts the Next.js dev server, or uses one you already started on that port.
+    app: server({ executable: 'npm', args: ['run', 'dev'], port: 3100, host: 'localhost', reuseExisting: true }),`);
       expect(read('e2e.config.ts')).not.toContain('const ci');
       expect(output()).toContain('Found Next.js: the web target starts npm run dev on http://localhost:3100\n');
     });
@@ -2072,7 +2075,7 @@ export default defineConfig({`);
       nextApp({ build: 'next build', start: 'next start' });
       expect((await init(dir, { yes: true })).exitCode).toBe(0);
       expect(read('e2e.config.ts')).toContain("engine: web({ app: { url: process.env.APP_URL ?? 'http://localhost:3000' } }),");
-      expect(output()).toContain("Found Next.js, but package.json has no dev script; set the web engine's app.url and the target's command and readyUrl in e2e.config.ts, see https://e2e.com/docs/frameworks/nextjs");
+      expect(output()).toContain("Found Next.js, but package.json has no dev script; set the web engine's app.url, or add a server() service and open it with web({ app: { service } }) in e2e.config.ts, see https://e2e.com/docs/frameworks/nextjs");
       expect(output()).toContain('APP_URL=http://localhost:3000 npm run test:e2e');
     });
 
@@ -2096,15 +2099,14 @@ export default defineConfig({`);
 
     it('builds the app in a pipeline added later, when the existing config serves the start script', async () => {
       nextApp(undefined, { devDependencies: { '@e2e-dev/web': '*' } });
-      writeFileSync(path.join(dir, 'e2e.config.ts'), `${WEB_ENGINE}const ci = process.env.CI === 'true';
+      writeFileSync(path.join(dir, 'e2e.config.ts'), `${WEB_SERVER}const ci = process.env.CI === 'true';
 export default {
-  targets: [{
-    engine,
-    command: ci
-      ? { executable: 'npm', args: ['run', 'start'] }
-      : { executable: 'npm', args: ['run', 'dev'], reuseExisting: true },
-    readyUrl: 'http://localhost:3000',
-  }],
+  services: {
+    app: server(ci
+      ? { executable: 'npm', args: ['run', 'start'], port: 3000 }
+      : { executable: 'npm', args: ['run', 'dev'], port: 3000, reuseExisting: true }),
+  },
+  targets: [{ engine, needs: ['app'] }],
 };
 `);
       expect((await init(dir, { yes: true, ci: 'gitlab' })).exitCode).toBe(0);
@@ -2114,13 +2116,10 @@ export default {
 
     it('builds the app for an existing config that serves start on another port than dev', async () => {
       nextApp({ dev: 'next dev -p 3100', build: 'next build', start: 'next start' }, { devDependencies: { '@e2e-dev/web': '*' } });
-      writeFileSync(path.join(dir, 'e2e.config.ts'), `${WEB_ENGINE}const ci = process.env.CI === 'true';
+      writeFileSync(path.join(dir, 'e2e.config.ts'), `${WEB_SERVER}const ci = process.env.CI === 'true';
 export default {
-  targets: [{
-    engine,
-    command: ci ? { executable: 'npm', args: ['run', 'start'] } : { executable: 'npm', args: ['run', 'dev'] },
-    readyUrl: ci ? 'http://localhost:3000' : 'http://localhost:3100',
-  }],
+  services: { app: server(ci ? { executable: 'npm', args: ['run', 'start'], port: 3000 } : { executable: 'npm', args: ['run', 'dev'], port: 3100 }) },
+  targets: [{ engine, needs: ['app'] }],
 };
 `);
       expect((await init(dir, { yes: true, ci: 'github-actions' })).exitCode).toBe(0);
@@ -2130,8 +2129,9 @@ export default {
 
     it('builds nothing for an existing config that runs only next dev', async () => {
       nextApp(undefined, { devDependencies: { '@e2e-dev/web': '*' } });
-      writeFileSync(path.join(dir, 'e2e.config.ts'), `${WEB_ENGINE}export default {
-  targets: [{ engine, command: { executable: 'npm', args: ['run', 'dev'] }, readyUrl: 'http://localhost:3000' }],
+      writeFileSync(path.join(dir, 'e2e.config.ts'), `${WEB_SERVER}export default {
+  services: { app: server({ executable: 'npm', args: ['run', 'dev'], port: 3000 }) },
+  targets: [{ engine, needs: ['app'] }],
 };
 `);
       expect((await init(dir, { yes: true, ci: 'github-actions' })).exitCode).toBe(0);
@@ -2155,11 +2155,12 @@ export default {
     it('starts the Vite dev server on its port, and asks for no APP_URL', async () => {
       viteApp();
       expect((await init(dir, { yes: true })).exitCode).toBe(0);
-      expect(read('e2e.config.ts')).toContain(`  targets: [{
-    engine: web({ app: { url: 'http://localhost:5173' } }),
+      expect(read('e2e.config.ts')).toContain(`  services: {
     // The runner starts the Vite dev server, or uses one you already started on that port.
-    command: { executable: 'npm', args: ['run', 'dev'], reuseExisting: true },
-    readyUrl: 'http://localhost:5173',
+    app: server({ executable: 'npm', args: ['run', 'dev'], port: 5173, host: 'localhost', reuseExisting: true }),
+  },
+  targets: [{
+    engine: web({ app: { service: 'app' } }),
   }],`);
       expect(read('e2e.config.ts')).not.toContain('const ci');
       expect(read('e2e.config.ts')).not.toContain('APP_URL');
@@ -2185,8 +2186,8 @@ export default {
       expect(read(workflow)).toContain('AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}');
       expect(output()).toContain(`Created ${workflow} (GitHub Actions)`);
       expect(output()).toContain('add it with gh secret set AI_GATEWAY_API_KEY');
-      // The new config leaves command commented out, so nothing would start the app on the runner.
-      expect(output()).toContain("Nothing starts the app in CI: set the target's command in e2e.config.ts");
+      // The new config leaves the server commented out, so nothing would start the app on the runner.
+      expect(output()).toContain('Nothing starts the app in CI: declare it as a server() service in e2e.config.ts');
     });
 
     it('writes none under --yes alone, and none over an existing workflow', async () => {
@@ -2336,8 +2337,8 @@ export default {
       stubPackage('@openrouter/ai-sdk-provider', 'export const openrouter = () => undefined;');
       writeFileSync(path.join(dir, 'e2e.config.ts'), [
         "import { openrouter } from '@openrouter/ai-sdk-provider';",
-        WEB_ENGINE,
-        "export default { model: openrouter, targets: [{ engine, command: { executable: 'npm', args: ['run', 'dev'] }, readyUrl: 'http://localhost:3100' }] };",
+        WEB_SERVER,
+        "export default { model: openrouter, services: { app: server({ executable: 'npm', args: ['run', 'dev'], port: 3100 }) }, targets: [{ engine, needs: ['app'] }] };",
         '',
       ].join('\n'));
       expect((await init(dir, { yes: true, ci: 'github-actions' })).exitCode).toBe(0);

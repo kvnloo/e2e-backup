@@ -153,11 +153,11 @@ afterEach(() => {
 
 describe('web({ browser: provider })', () => {
   it('rejects a provider without a name, the two methods, or a known scope', () => {
-    expect(() => web({ browser: { name: '' } as unknown as BrowserProvider })).toThrow(/non-empty `name`/);
-    expect(() => web({ browser: { name: 'x', acquire: async () => ({}) } as unknown as BrowserProvider })).toThrow(
+    expect(() => web({ app: { url: 'https://app.example' }, browser: { name: '' } as unknown as BrowserProvider })).toThrow(/non-empty `name`/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: { name: 'x', acquire: async () => ({}) } as unknown as BrowserProvider })).toThrow(
       /provider "x" must implement release\(\)/,
     );
-    expect(() => web({ browser: { ...provider().impl, scope: 'run' } as unknown as BrowserProvider })).toThrow(
+    expect(() => web({ app: { url: 'https://app.example' }, browser: { ...provider().impl, scope: 'run' } as unknown as BrowserProvider })).toThrow(
       /has scope "run"; use "worker" or "attempt"/,
     );
     expect(() => web({ app: { url: 'https://app.example' }, browser: provider({ scope: 'attempt' }).impl })).not.toThrow();
@@ -166,25 +166,25 @@ describe('web({ browser: provider })', () => {
   it('rejects downloads that are not a directory and a read() or whose dir is relative, and takes an absolute POSIX or Windows dir', () => {
     const read = async () => new Uint8Array();
     for (const downloads of [null, { dir: '', read }, { dir: '/downloads' }]) {
-      expect(() => web({ browser: { ...provider().impl, downloads } as unknown as BrowserProvider })).toThrow(
+      expect(() => web({ app: { url: 'https://app.example' }, browser: { ...provider().impl, downloads } as unknown as BrowserProvider })).toThrow(
         /provider "toy-cloud" has downloads that are not \{ dir, read\(\) \}/,
       );
     }
     expect(() => web({ app: { url: 'https://app.example' }, browser: { ...provider().impl, downloads: { dir: '/downloads', read } } })).not.toThrow();
-    expect(() => web({ browser: { ...provider().impl, downloads: { dir: 'downloads', read } } })).toThrow(
+    expect(() => web({ app: { url: 'https://app.example' }, browser: { ...provider().impl, downloads: { dir: 'downloads', read } } })).toThrow(
       /provider "toy-cloud" has downloads.dir "downloads"; name an absolute path on the browser's machine/,
     );
     expect(() => web({ app: { url: 'https://app.example' }, browser: { ...provider().impl, downloads: { dir: 'C:\\Users\\kernel\\Downloads', read } } })).not.toThrow();
   });
 
   it.each([null, 'Authorization', {}])('rejects non-function cdpHeaders: %j', (cdpHeaders) => {
-    expect(() => web({ browser: { ...provider().impl, cdpHeaders } as unknown as BrowserProvider })).toThrow(
+    expect(() => web({ app: { url: 'https://app.example' }, browser: { ...provider().impl, cdpHeaders } as unknown as BrowserProvider })).toThrow(
       /provider "toy-cloud" has a cdpHeaders that is not a function/,
     );
   });
 
   it('rejects a provider together with connect: two browser sources', () => {
-    expect(() => web({ browser: provider().impl, connect: { cdpEndpoint: () => 'ws://x' } })).toThrow(/two browser sources/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: provider().impl, connect: { cdpEndpoint: () => 'ws://x' } })).toThrow(/two browser sources/);
   });
 
   it('requires a local browser for a dedicated process', async () => {
@@ -193,20 +193,20 @@ describe('web({ browser: provider })', () => {
     await using shared = prepare(web({ browser: cloud.impl, app: { url: 'https://app.example' } }));
     await expect(launch(shared, { overrides: { dedicatedProcess: true } })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     expect(cloud.acquired).toHaveLength(0);
-    expect(() => web({ browser: provider().impl, dedicatedProcess: true })).toThrow(/requires a local browser/);
-    expect(() => web({ connect: { cdpEndpoint: () => 'ws://x' }, dedicatedProcess: true })).toThrow(/requires a local browser/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: provider().impl, dedicatedProcess: true })).toThrow(/requires a local browser/);
+    expect(() => web({ app: { url: 'https://app.example' }, connect: { cdpEndpoint: () => 'ws://x' }, dedicatedProcess: true })).toThrow(/requires a local browser/);
   });
 
   it('rejects creation-time headers, credentials, user agent, locale, and time zone with an attempt-scoped provider, as persistent connect does', () => {
     const cloud = provider({ scope: 'attempt' }).impl;
-    expect(() => web({ browser: cloud, headers: { 'x-preview': 'synthetic' } })).toThrow(/persistent context/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, headers: { 'x-preview': 'synthetic' } })).toThrow(/persistent context/);
     expect(() => web({ app: { url: 'https://app.example', basicAuth: { username: 'user', password: 'synthetic' } }, browser: cloud })).toThrow(
       /persistent context; app.basicAuth requires/,
     );
-    expect(() => web({ browser: cloud, userAgent: 'synthetic playwright' })).toThrow(/persistent context/);
-    expect(() => web({ browser: cloud, locale: 'de-DE' })).toThrow(/persistent context; locale requires/);
-    expect(() => web({ browser: cloud, timezoneId: 'Europe/Berlin' })).toThrow(/persistent context; timezoneId requires/);
-    expect(() => web({ browser: cloud, deviceScaleFactor: 2 })).toThrow(/persistent context; deviceScaleFactor requires/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, userAgent: 'synthetic playwright' })).toThrow(/persistent context/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, locale: 'de-DE' })).toThrow(/persistent context; locale requires/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, timezoneId: 'Europe/Berlin' })).toThrow(/persistent context; timezoneId requires/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: cloud, deviceScaleFactor: 2 })).toThrow(/persistent context; deviceScaleFactor requires/);
     expect(() => web({ app: { url: 'https://app.example' }, browser: provider().impl, headers: { 'x-preview': 'synthetic' } })).not.toThrow();
     expect(() => web({ app: { url: 'https://app.example', basicAuth: { username: 'user', password: 'synthetic' } }, browser: provider().impl })).not.toThrow();
   });
@@ -742,7 +742,7 @@ describe('attempt scope', () => {
 
 describe('leases a worker left open', () => {
   it('rejects a sweep that is not a function', () => {
-    expect(() => web({ browser: { ...provider().impl, sweep: 'all' } as unknown as BrowserProvider })).toThrow(
+    expect(() => web({ app: { url: 'https://app.example' }, browser: { ...provider().impl, sweep: 'all' } as unknown as BrowserProvider })).toThrow(
       /provider "toy-cloud" has a sweep that is not a function/,
     );
   });
@@ -841,7 +841,7 @@ describe('recording', () => {
   }
 
   it('rejects a record that is not a function', () => {
-    expect(() => web({ browser: { ...provider().impl, record: 'yes' } as unknown as BrowserProvider })).toThrow(/record that is not a function/);
+    expect(() => web({ app: { url: 'https://app.example' }, browser: { ...provider().impl, record: 'yes' } as unknown as BrowserProvider })).toThrow(/record that is not a function/);
   });
 
   it('records the handle through the provider instead of the screencast, as one segment in a directory of its own under the handle\'s', async () => {

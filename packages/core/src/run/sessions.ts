@@ -18,9 +18,9 @@ export interface SessionIdentity {
   readonly appIdentity: string;
 }
 
-/** An explicit identity can span deployments. Otherwise bind storage and replays to the handle's origin and path. */
+/** Prefer an explicit identity, then the engine's stable app identifier, then the live handle URL. */
 export function targetIdentity(target: ResolvedTarget, baseUrl?: NormalizedBaseUrl): SessionIdentity {
-  const identity = target.identity ?? (baseUrl === undefined ? undefined : baseUrl.origin + baseUrl.basePath);
+  const identity = target.identity ?? target.engine.appIdentity ?? (baseUrl === undefined ? undefined : baseUrl.origin + baseUrl.basePath);
   return {
     targetId: target.name,
     engineName: target.engine.name,

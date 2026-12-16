@@ -206,7 +206,7 @@ describe('screen.webMcp', () => {
   });
 
   /** Boots one engine into an open context, with no page open yet. */
-  async function boot(options: WebOptions): Promise<Booted> {
+  async function boot(options: Omit<WebOptions, 'app'>): Promise<Booted> {
     const { engine, worker } = await startWorker({ app: { url: `${origin}/` }, ...options });
     return { engine, worker, opened: await openHandle(worker) };
   }
@@ -528,11 +528,11 @@ describe('screen.webMcp', () => {
 
   it('refuses the option where the engine launches no browser, on WebKit, when misspelled, and when it is not a boolean', () => {
     const provider: BrowserProvider = { name: 'hosted', acquire: async () => ({ id: 'b1', cdpEndpoint: 'ws://127.0.0.1:1' }), release: async () => undefined };
-    expect(() => web({ webMcp: true, browser: provider })).toThrow(/web\(\{ webMcp \}\) is a launch setting, and with browser provider "hosted" the engine does not launch the browser/);
-    expect(() => web({ webMcp: true, connect: { cdpEndpoint: async () => 'ws://127.0.0.1:1' } })).toThrow(/with connect the engine does not launch the browser/);
-    expect(() => web({ webMcp: true, browser: 'webkit' })).toThrow(/web\(\{ webMcp \}\) requires the chromium or firefox browser; WebKit does not implement WebMCP/);
+    expect(() => web({ app: { url: 'https://app.example' }, webMcp: true, browser: provider })).toThrow(/web\(\{ webMcp \}\) is a launch setting, and with browser provider "hosted" the engine does not launch the browser/);
+    expect(() => web({ app: { url: 'https://app.example' }, webMcp: true, connect: { cdpEndpoint: async () => 'ws://127.0.0.1:1' } })).toThrow(/with connect the engine does not launch the browser/);
+    expect(() => web({ app: { url: 'https://app.example' }, webMcp: true, browser: 'webkit' })).toThrow(/web\(\{ webMcp \}\) requires the chromium or firefox browser; WebKit does not implement WebMCP/);
     expect(() => web({ app: { url: 'https://app.example' }, webMcp: true, browser: 'firefox' })).not.toThrow();
-    expect(() => web({ webMcp: 'yes' as unknown as boolean })).toThrow(/web\(\{ webMcp \}\) must be true or false/);
+    expect(() => web({ app: { url: 'https://app.example' }, webMcp: 'yes' as unknown as boolean })).toThrow(/web\(\{ webMcp \}\) must be true or false/);
     expect(() => web({ app: { url: 'https://app.example' }, webMcp: false, browser: provider })).not.toThrow();
     expect(() => web({ webmcp: true } as unknown as WebOptions)).toThrow(/webMcp/);
   });

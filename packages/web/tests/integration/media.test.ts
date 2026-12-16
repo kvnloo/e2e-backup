@@ -47,7 +47,7 @@ describe('media emulation', () => {
   });
 
   /** Starts one worker of `web(options)` and opens a handle, with no page open yet. */
-  async function boot(options: WebOptions): Promise<Booted> {
+  async function boot(options: Omit<WebOptions, 'app'>): Promise<Booted> {
     const { engine, worker } = await startWorker({ app: { url: `${app.url}/` }, ...options });
     const opened = await openHandle(worker);
     return { engine, worker, opened, handle: opened.handle };

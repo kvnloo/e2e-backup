@@ -90,7 +90,8 @@ export function defineEngine<
   Platform extends string = string,
   Extension extends EngineExtension = EngineExtension,
   Options extends object = object,
->(engine: Engine<Resource, Platform, Extension, Options>): Engine<Resource, Platform, Extension, Options>;
+  const ServiceName extends string = never,
+>(engine: Engine<Resource, Platform, Extension, Options, ServiceName>): Engine<Resource, Platform, Extension, Options, ServiceName>;
 ```
 
 Both object literals and class instances work directly.
@@ -101,6 +102,7 @@ Both object literals and class instances work directly.
 | `Platform` | The literal type of `platform`, such as `'ios'`. It tells targets apart when [a config's fixtures are typed](/reference/test#engine-fixtures-across-targets), and it is the type of `context.platform`. |
 | `Extension` | What [`extend`](#extensions) returns. TypeScript infers the members from the hooks. To declare the full context explicitly, pass `EngineExtensionOf<MyContext>`. |
 | `Options` | The `overrides` accepted by the [test fixture](/reference/context#launch) and [standalone launch](/reference/core#launch). Validate and apply them in `runtime.launch`. |
+| `ServiceName` | The literal type of `service`, which `defineConfig` checks against the config's services. |
 
 `defineEngine` infers them from the engine. Pass them explicitly to name
 your own types, as the web engine does:
@@ -129,6 +131,9 @@ const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' }
 | `name` | `string` |
 | `version` | `string` |
 | `platform` | `string` |
+| `appIdentity` | `string` |
+| `service` | `string` |
+| `redactions` | `{ name: string; values: string[] }[]` |
 | `validateOverrides` | method |
 | [`doctor`](#doctor) | method |
 | `replayProfile` | method |
@@ -136,10 +141,13 @@ const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' }
 | [`start`](#start) | method |
 
 ```ts
-export interface Engine<Resource = unknown, Platform extends string = string, Extension extends EngineExtension = EngineExtension, Options extends object = object> {
+export interface Engine<Resource = unknown, Platform extends string = string, Extension extends EngineExtension = EngineExtension, Options extends object = object, ServiceName extends string = string> {
   readonly name: string;
   readonly version: string;
   readonly platform: Platform;
+  readonly appIdentity?: string;
+  readonly service?: ServiceName;
+  readonly redactions?: readonly { readonly name: string; readonly values: readonly string[] }[];
   validateOverrides?(overrides: Options): void;
   doctor?(options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]>;
   replayProfile?(overrides?: Options): object | undefined;
@@ -155,6 +163,9 @@ The members with no section of their own:
 | `name` | Shown in diagnostics. |
 | `version` | Recorded in reports and sessions. A saved session never restores across engine versions; a cached trace replays across them and re-finds its nodes. |
 | `platform` | The platform label: `web`, `ios`, `android`, or one of the engine's own. Tests filter on it through `platforms`, read it as `context.platform`, and tool packs are scoped by it; the harness attaches no meaning to any value. A target inherits it. |
+| `appIdentity` | A stable, non-secret name for the app, such as a bundle ID. Without the target's `identity`, replay cache and saved session entries key on it, ahead of the handle's `baseUrl`. |
+| `service` | The name of a runner [service](/reference/config#services) whose value the engine needs, such as the server its app runs on. A run starts that service before it calls `provision`, and both `provision` and `start` receive its value in `services`. |
+| `redactions` | Credentials the engine holds, such as a provider access key, each value at least 6 characters. The runner replaces them with `<secret:NAME>` in output, reports, and sessions. They never become fillable secrets. |
 | `validateOverrides` | Checks the per-client `overrides` of a launch on a runtime that is already up, or of a standalone launch before it starts anything. Throw `INVALID_CONFIG` for one the engine can't honor, without changing the runtime's defaults. |
 
 Use `replayProfile(overrides)` to identify settings that change what the agent
@@ -482,7 +493,7 @@ The [config](/reference/config) sets the timeouts.
 #### `provision`
 
 The runner calls the optional `provision` hook once per scheduled target
-after collection and before workers, app commands and the run clock start.
+after collection and the services it needs start, and before workers and the run clock start.
 A [test launch](/reference/context#launch) on another target provisions its
 own runtime with `demand: 1`. Standalone automation and MCP sessions also
 use `demand: 1`.
@@ -522,6 +533,7 @@ For scheduled targets, a provisioning failure ends the run before any test.
 
 ```ts
 export interface EngineProvisionOptions {
+  readonly services?: Readonly<Record<string, unknown>> | undefined;
   readonly reservedResources?: readonly string[] | undefined;
   readonly overrides?: object | undefined;
   readonly runId: string;
@@ -569,6 +581,7 @@ between independent runs.
 | `projectRoot` | The directory relative paths in the config resolve against: the config file's directory, or the run's `cwd` for a programmatic config. Resolve an engine option naming a file, such as a build to install, here and never against `process.cwd()`, which an in-process run does not change. |
 | `headed` | Whether the run asked for a visible surface (`--headed`). |
 | `demand` | Maximum number of runtimes requested, limited by available work and runner concurrency. Zero means preflight only. |
+| `services` | The values of the runner services available to the target, keyed by name. |
 | `reservedResources` | IDs already reserved for this engine across the run. |
 | `overrides` | Settings for a dedicated launch, such as a requested local device. |
 | `signal` | Aborts on interrupt or cancellation of a dedicated launch. |
@@ -651,8 +664,9 @@ async start({ resource, signal, onEvent }) {
   The shared worker runtime's startup signal aborts on interrupt or launch timeout.
 - A failure is memoized for the worker: every attempt on it fails with the
   same cause, and none is retried.
-- `start` never learns a URL to open; URLs arrive through
-  [`navigate`](#navigation) only.
+- `start` learns a URL only from the engine's own options or a
+  `services` value; tests' URLs arrive through
+  [`navigate`](#navigation).
 - Read what `provision` provisioned from `resource`, never from `process.env`: an
   in-process worker shares its process with the runner and every other
   target.
@@ -664,6 +678,7 @@ async start({ resource, signal, onEvent }) {
 
 ```ts
 export interface EngineStartOptions<Resource> {
+  readonly services?: Readonly<Record<string, unknown>> | undefined;
   readonly overrides?: object | undefined;
   readonly getReservedResources?: (signal: AbortSignal) => Promise<readonly string[]>;
   readonly projectRoot: string;
@@ -681,6 +696,7 @@ export interface EngineRuntime<Extension extends EngineExtension = EngineExtensi
 | Field | Description |
 | --- | --- |
 | `projectRoot` | The directory relative paths in the config resolve against, as in [`provision`](#provision). |
+| `services` | The values of the runner services available to the target, as in [`provision`](#provision). |
 | `overrides` | Settings for a dedicated runtime. Shared runtimes use the engine defaults. |
 | `getReservedResources` | Returns IDs currently reserved for this engine. Call it with the launch signal each time you need an extra resource. |
 | `resource` | One reservation from `provision`. A replacement runtime gets the same reservation. Omitted for engines without reservations. |
@@ -1315,9 +1331,11 @@ export function parseKey(key: string): ParsedKey | undefined;
 The engine factory takes the app under test, so it is the engine's to check
 and drive. Check it when the factory is called and throw `INVALID_CONFIG` for
 a field the platform needs and the app left out, or one the engine can't
-drive. The target keeps only what the runner does around the app: its
-`identity`, `environment`, `command`, and `readyUrl`, which never reach the
-engine.
+drive. The target keeps only its `identity`, `environment`, and `needs`,
+which never reach the engine. An app the runner starts is a
+[`server()`](/reference/config#server) service: declare its name as
+`service`, and read its `url` from `services` in `start`, as
+`web({ app: { service } })` does.
 
 ```ts
 export function kiosk(options: { host: string; app: { url: string } }): KioskEngine {
@@ -1357,7 +1375,8 @@ export function kiosk(options: { host: string; app: { url: string } }): KioskEng
   model. It defaults to `true`, but `false` for a `file:` `baseUrl`.
 - HTTP Basic credentials, request headers, and other secrets the engine
   sends are its own to keep out of events and errors. The harness redacts
-  only the values in `config.secrets` and `launch(..., { secrets })`.
+  the values in `config.secrets`, `launch(..., { secrets })`, and the
+  engine's `redactions`.
 
 `AppPermissionState` is exported from `e2e/engine`, and `LaunchArgumentValue`
 and `LaunchArguments` from `@e2e-dev/core` and `e2e`, for an engine that takes
@@ -1503,7 +1522,7 @@ each code to the error a test sees.
 | `CANCELLED` | infrastructure `CANCELLED` | no |
 | `UNSUPPORTED_CAPABILITY` | configuration `UNSUPPORTED_CAPABILITY` | no |
 | `INVALID_STATE` | `APP_NOT_OPEN` | no |
-| `APP_UNREACHABLE` | infrastructure `APP_UNREACHABLE` (core attaches the target's `command` and `readyUrl` hint) | no |
+| `APP_UNREACHABLE` | infrastructure `APP_UNREACHABLE` (core attaches a hint naming the app's service, or how to start one) | no |
 | `ENGINE_FAILURE`, any non-`EngineError` | infrastructure `ENGINE_FAILURE` | no |
 
 #### `EngineError`

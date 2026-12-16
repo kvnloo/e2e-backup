@@ -7,7 +7,7 @@ export interface BrowserApp {
   readonly site: string | undefined;
 }
 
-/** Resolve the browser's navigation base, credential origin and frame site at configuration time. */
+/** Resolve the browser's navigation base, credential origin and frame site for a fixed URL or a running service. */
 export function browserApp(url: string | undefined): BrowserApp {
   if (typeof url !== 'string' || url.trim() === '') {
     throw new ConfigurationError('INVALID_CONFIG', 'a browser needs app.url, such as http://localhost:3000');

@@ -10,13 +10,16 @@ import type { BrowserContext, Page } from 'playwright-core';
 import {
   ConfigurationError,
   defineEngine,
+  isSecret,
+  MIN_SECRET_LENGTH,
   rejectUnknownKeys,
+  secretLength,
   type Engine,
 } from '@e2e-dev/core/engine';
 import { browserApp, type BrowserApp } from '@e2e-dev/dom';
 import { createRequire } from 'node:module';
 import type { WebExtension } from './fixtures.ts';
-import { contextSettings, isPlainObject, persistentMode, validateContextOptions, validatePixelSize, type WebAppOptions, type WebLaunchOptions, type WebOptions } from './options.ts';
+import { contextSettings, isPlainObject, persistentMode, validateContextOptions, validatePixelSize, type WebAppBaseOptions, type WebLaunchOptions, type WebOptions } from './options.ts';
 import { asBrowserProvider, type BrowserProvider, type WebResource } from './provider.ts';
 import { PLAYWRIGHT_SURFACE, PlaywrightSurface } from './surface.ts';
 import { validateInitScripts } from './init-scripts.ts';
@@ -31,7 +34,7 @@ import { doctorWeb, prepareWeb, WebWorker, webSettings } from './worker.ts';
 const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments', 'linkBase'] as const;
 
 /** The destination and permissions of a browser context. */
-const WEB_APP_KEYS = ['url', 'basicAuth', 'permissions'] as const;
+const WEB_APP_KEYS = ['url', 'service', 'basicAuth', 'permissions'] as const;
 
 /**
  * The live browser objects behind a `web()` context, for code that drives
@@ -74,10 +77,17 @@ function boundSurface(value: unknown): PlaywrightSurface | undefined {
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface WebEngine extends Engine<WebResource, 'web', WebExtension, WebLaunchOptions> {}
+export interface WebEngine<ServiceName extends string = string> extends Engine<WebResource, 'web', WebExtension, WebLaunchOptions, ServiceName> {}
+/** A `web()` engine configured with `app: { service }`: `service` is required so `defineConfig` distinguishes it from a broadly-typed `WebEngine`. */
+export interface WebServedEngine<ServiceName extends string = string> extends WebEngine<ServiceName> {
+  readonly service: ServiceName;
+}
 
 /** Creates a Playwright engine with a fresh browser context per launch. */
-export function web(options: WebOptions = {}): WebEngine {
+export function web<const ServiceName extends string = never>(
+  options: WebOptions<ServiceName>,
+): [ServiceName] extends [never] ? WebEngine<never> : WebServedEngine<NoInfer<ServiceName>> {
+  if (!isRecord(options)) throw new ConfigurationError('INVALID_CONFIG', 'web() needs app.url or app.service');
   if ('allowedOrigins' in options) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -125,11 +135,18 @@ export function web(options: WebOptions = {}): WebEngine {
   // A per-attempt lease rides the same persistent context as `reconnectEndpoint`, with the same limits.
   const mode = persistentMode(settings);
   validateContextOptions(settings);
-  const app = validateApp(options, mode);
-  return defineEngine<WebResource, 'web', WebExtension, WebLaunchOptions>({
+  const { destination, basicAuth, permissions } = validateApp(options, mode);
+  const resolve = (services: Readonly<Record<string, unknown>> | undefined) =>
+    typeof destination === 'string' ? serviceApp(destination, services) : destination;
+  const engine: WebEngine<ServiceName> = defineEngine({
     name: 'web',
     version: ownVersion(),
     platform: 'web',
+    ...(typeof destination === 'string'
+      ? { service: destination, appIdentity: `service:${destination}` }
+      : destination.file
+        ? {}
+        : { appIdentity: destination.base.origin + destination.base.basePath }),
     validateOverrides: (overrides) => { contextSettings(settings, overrides); },
     replayProfile: (overrides) => {
       const { viewport, locale, timezoneId } = contextSettings(settings, overrides);
@@ -137,10 +154,16 @@ export function web(options: WebOptions = {}): WebEngine {
       if (defaultSize && locale === undefined && timezoneId === undefined && settings.browserName === 'chromium') return undefined;
       return { browser: settings.browserName, viewport, locale, timezoneId };
     },
-    provision: (prepareOptions) => prepareWeb(settings, prepareOptions),
+    provision: async (prepareOptions) => {
+      resolve(prepareOptions.services);
+      return prepareWeb(settings, prepareOptions);
+    },
     doctor: (doctorOptions) => doctorWeb(settings, doctorOptions),
-    start: (startOptions) => WebWorker.start(settings, startOptions, app),
+    start: async (startOptions) => WebWorker.start(settings, startOptions, { ...resolve(startOptions.services), basicAuth, permissions }),
   });
+  // Config dumps must not serialize the password or its HTTP token.
+  if (basicAuth !== undefined) Object.defineProperty(engine, 'redactions', { value: authRedactions(basicAuth) });
+  return engine as [ServiceName] extends [never] ? WebEngine<never> : WebServedEngine<NoInfer<ServiceName>>;
 }
 
 /** Every option `web()` takes, kept equal to `WebOptions` by the compiler. */
@@ -259,7 +282,7 @@ function validateUserAgent(userAgent: unknown, headers: Readonly<Record<string, 
  * `webMcp` changes how the browser is launched, so it needs a browser the
  * engine launches, and one that has WebMCP: WebKit does not.
  */
-function validateWebMcp(options: WebOptions, provider: BrowserProvider | undefined): void {
+function validateWebMcp(options: WebOptions<string>, provider: BrowserProvider | undefined): void {
   if (typeof options.webMcp !== 'boolean') {
     throw new ConfigurationError('INVALID_CONFIG', `web({ webMcp }) must be true or false, got ${JSON.stringify(options.webMcp)}`);
   }
@@ -281,7 +304,7 @@ function validateWebMcp(options: WebOptions, provider: BrowserProvider | undefin
  * rather than at the first page. A persistent context takes these too: they
  * are set on each page, not only on a context the engine creates.
  */
-function validateMedia(options: WebOptions): void {
+function validateMedia(options: WebOptions<string>): void {
   for (const key of MEDIA_KEYS) {
     const problem = mediaProblem((name) => `web({ ${name} })`, key, options[key]);
     if (problem !== undefined) throw new ConfigurationError('INVALID_CONFIG', problem);
@@ -306,7 +329,7 @@ function resolveBrowser(browser: unknown): BrowserProvider | undefined {
 }
 
 /** `web({ deviceScaleFactor })`: a number above 0, beside a viewport size the browser can scale. */
-function validateDeviceScaleFactor(options: WebOptions): void {
+function validateDeviceScaleFactor(options: WebOptions<string>): void {
   const factor: unknown = options.deviceScaleFactor;
   if (typeof factor !== 'number' || !Number.isFinite(factor) || factor <= 0) {
     throw new ConfigurationError('INVALID_CONFIG', 'web({ deviceScaleFactor }) must be a number above 0');
@@ -350,25 +373,27 @@ function validateChromiumSandbox(chromiumSandbox: unknown): void {
   }
 }
 
-/**
- * A browser target opens a URL: without `app.url` there is nothing for
- * `app.open()` to open, and the fields that describe an installed device app
- * have nothing to act on here. `permissions` must be ones `browser` grants.
- * `persistent` names the persistent context the options ride, which takes
- * no credentials: they are set when a context is created.
- */
-function validateApp(options: WebOptions, persistent: string | undefined): BrowserApp & WebAppOptions {
+/** Snapshot credentials and parse a fixed URL before provisioning any browser. */
+function validateApp<S extends string>(options: WebOptions<S>, persistent: string | undefined): WebAppBaseOptions & { destination: BrowserApp | S } {
   const { app } = options;
-  if (!isRecord(app)) throw new ConfigurationError('INVALID_CONFIG', 'web() needs app.url');
+  if (!isRecord(app)) throw new ConfigurationError('INVALID_CONFIG', 'web() needs app.url or app.service');
   for (const key of NATIVE_APP_KEYS) {
     if (app[key] !== undefined) {
       throw new ConfigurationError('INVALID_CONFIG', `declares app.${key}, which describes an installed device app; a web() target opens app.url`);
     }
   }
   rejectUnknownKeys('app', app, WEB_APP_KEYS);
-  const parsed = browserApp(app.url);
-  if (parsed.file) validateFileApp(options);
-  const { basicAuth } = app;
+  if (('url' in app) === ('service' in app)) {
+    throw new ConfigurationError('INVALID_CONFIG', 'web() needs exactly one of app.url or app.service');
+  }
+  const { service, basicAuth, permissions } = app;
+  if ('service' in app && (typeof service !== 'string' || service.trim() === '')) {
+    throw new ConfigurationError('INVALID_CONFIG', 'app.service must be a non-empty string');
+  }
+  const destination = service ?? browserApp(app.url);
+  const file = typeof destination !== 'string' && destination.file;
+  if (file) validateFileApp(options);
+  let credentials: WebAppBaseOptions['basicAuth'];
   if (basicAuth !== undefined) {
     if (!isRecord(basicAuth)) throw new ConfigurationError('INVALID_CONFIG', 'app.basicAuth must contain a username and password');
     rejectUnknownKeys('app.basicAuth', basicAuth, ['username', 'password']);
@@ -376,17 +401,47 @@ function validateApp(options: WebOptions, persistent: string | undefined): Brows
     if (typeof username !== 'string' || username.trim() === '' || username.includes(':')) {
       throw new ConfigurationError('INVALID_CONFIG', 'app.basicAuth.username must be a non-empty string without a colon');
     }
-    if (typeof password !== 'string' || password === '') throw new ConfigurationError('INVALID_CONFIG', 'app.basicAuth.password must be a non-empty string');
-    if (parsed.file) throw new ConfigurationError('INVALID_CONFIG', 'app.basicAuth requires an HTTP origin');
+    if (isSecret(password)) {
+      throw new ConfigurationError('INVALID_CONFIG', 'app.basicAuth.password takes a plain string, not secrets.get(...). Pass the string value directly (it is redacted automatically)');
+    }
+    if (typeof password !== 'string' || secretLength(password) < MIN_SECRET_LENGTH) {
+      throw new ConfigurationError('INVALID_CONFIG', `app.basicAuth.password must be a string of at least ${MIN_SECRET_LENGTH} characters (code points)`);
+    }
+    if (file) throw new ConfigurationError('INVALID_CONFIG', 'app.basicAuth requires an HTTP origin');
+    credentials = { username, password };
   }
-  if (options.credentialOrigins !== undefined && options.headers === undefined && app.basicAuth === undefined) {
+  if (options.credentialOrigins !== undefined && options.headers === undefined && basicAuth === undefined) {
     throw new ConfigurationError('INVALID_CONFIG', "web({ credentialOrigins }) requires web({ headers }) or the app's basicAuth: it lists more origins that receive them");
   }
-  if (persistent !== undefined && app.basicAuth !== undefined) {
+  if (persistent !== undefined && basicAuth !== undefined) {
     throw new ConfigurationError('INVALID_CONFIG', `${persistent} uses a persistent context; app.basicAuth requires a newly created context`);
   }
-  validatePermissions(typeof options.browser === 'string' ? options.browser : 'chromium', app.permissions);
-  return { ...parsed, url: app.url, basicAuth: basicAuth && { ...basicAuth }, permissions: structuredClone(app.permissions) };
+  validatePermissions(typeof options.browser === 'string' ? options.browser : 'chromium', permissions);
+  return { destination, basicAuth: credentials, permissions: structuredClone(permissions) };
+}
+
+/** Cover both spellings of the HTTP Basic token, including the one without padding. */
+function authRedactions({ username, password }: NonNullable<WebAppBaseOptions['basicAuth']>): NonNullable<Engine['redactions']> {
+  const encoded = Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
+  return [{ name: 'basicAuth.password', values: [password, encoded, encoded.replace(/=+$/, '')] }];
+}
+
+/** Resolve each run's URL before a browser is leased or started. */
+function serviceApp(name: string, services: Readonly<Record<string, unknown>> | undefined): BrowserApp {
+  const service = services && Object.hasOwn(services, name) ? services[name] : undefined;
+  const url = isRecord(service) ? service['url'] : undefined;
+  if (typeof url !== 'string' || url.trim() === '') {
+    throw new ConfigurationError('INVALID_CONFIG', `web() needs service "${name}" to return an object with a non-empty string url`);
+  }
+  let app: BrowserApp;
+  try {
+    app = browserApp(url);
+  } catch (cause) {
+    if (!(cause instanceof ConfigurationError)) throw cause;
+    throw new ConfigurationError('INVALID_CONFIG', `service "${name}" returned an invalid url. ${cause.message}`);
+  }
+  if (app.file) throw new ConfigurationError('INVALID_CONFIG', `service "${name}" must return an HTTP(S) url. A file URL cannot identify a running service`);
+  return app;
 }
 
 /**
@@ -396,7 +451,7 @@ function validateApp(options: WebOptions, persistent: string | undefined): Brows
  * elsewhere, and `connect` attaches to one that may. A file has no origin
  * either, and `headers` always go to the app's.
  */
-function validateFileApp(options: WebOptions): void {
+function validateFileApp(options: WebOptions<string>): void {
   const where = 'opens a file app.url';
   if (typeof options.browser === 'object') {
     throw new ConfigurationError(

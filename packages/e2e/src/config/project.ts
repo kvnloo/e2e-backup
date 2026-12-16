@@ -19,6 +19,7 @@ import { isModelInstance, runLimits } from '@e2e-dev/core/lib/config/agent';
 import { isCiMode, resolveAgents, resolveCacheConfig, resolveSecrets, withProjectSecrets, type CacheDirSource, type ResolvedConfig as AutomationConfig } from '@e2e-dev/core/lib/config/resolve';
 import { resolveExpectConfig } from './expect-group.ts';
 import { digestTargets, resolveTargets, type ResolvedTarget } from './targets.ts';
+import { digestServer, serverSpec } from './server.ts';
 
 export { isCiMode, resolveAvailableSecrets, type ResolvedCredential, type ResolvedLimits } from '@e2e-dev/core/lib/config/resolve';
 export type { ResolvedTarget } from './targets.ts';
@@ -135,7 +136,7 @@ const FOREIGN_TOP_LEVEL_KEYS: Readonly<Record<string, string>> = {
   url: APP_BELONGS_TO_TARGET,
   baseURL: APP_BELONGS_TO_TARGET,
   baseUrl: APP_BELONGS_TO_TARGET,
-  webServer: 'the runner starts the app from the target: targets: [{ engine: web({ app: { url } }), command: { executable, args }, readyUrl }]',
+  webServer: "the runner starts the app as a service: services: { frontend: server({ executable, args: ({ port }) => [...] }) }, targets: [{ engine: web({ app: { service: 'frontend' } }) }]",
   use: 'browser options are engine options, and so is the app under test: engine: web({ app: { url }, ... })',
   projects: 'one target per browser or device: targets: [{ engine }]',
   agent: 'agents are named: agents: { default: <what agent held> }; e2e run --agent <name> runs with another',
@@ -185,7 +186,7 @@ function resolveConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConf
 
   const recordings = runRecordings(raw, cli);
   const fullyParallel = optionalBoolean(raw.fullyParallel, 'fullyParallel');
-  const targets = resolveTargets(raw.targets, options.projectRoot, (target, where) => {
+  const targets = resolveTargets(raw.targets, (target, where) => {
     // Read before the flag is consulted, so a broken value fails with or without it.
     const own = optionalBoolean(target.fullyParallel, `${where} fullyParallel`);
     return {
@@ -615,9 +616,10 @@ function computeConfigDigest(
   // a target, decides which worker runs a test, never what the test does.
   // A test filter decides what runs before any worker starts and never
   // changes what a test does, so adding one leaves the replays valid, like
-  // a reporter. A service is a dependency the app uses at runtime, so it
-  // isn't included in the digest either. `telemetry` decides only what the
-  // CLI sends about the run.
+  // a reporter. Services digest by name, whether they start on their own,
+  // and for a `server()` how it spawns, with env values reduced to their
+  // names: a target opening another server is another app. `telemetry`
+  // decides only what the CLI sends about the run.
   // `targets` digest by declaration below and never enter the clone: an
   // engine handle holds live functions.
   const {
@@ -673,7 +675,20 @@ function computeConfigDigest(
   }
   // Targets enter as resolved: see `digestTargets`.
   sanitized['targets'] = digestTargets(targets);
+  const services = digestServices(raw.services);
+  if (services !== undefined) sanitized['services'] = services;
   return canonicalDigest(sanitized);
+}
+
+/** The services as the digest records them; undefined when there are none to record. */
+function digestServices(services: unknown): unknown {
+  if (!isRecord(services)) return undefined;
+  const entries = Object.entries(services).flatMap(([name, service]) => {
+    if (!isRecord(service)) return [];
+    const server = serverSpec(service);
+    return [[name, { autoStart: service['autoStart'] !== false, ...(server === undefined ? {} : { server: digestServer(server) }) }] as const];
+  });
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
 /**

@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { launch, prepare } from '@e2e-dev/core';
+import { launch, prepare, secrets } from '@e2e-dev/core';
 import { surfaceOf, web } from '../../src/engine.ts';
 
 const TIMEOUT_MS = 1_500;
@@ -41,6 +41,32 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
   });
 
   const open = (timeout?: number) => launch(web({ app: { url } }), { cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
+
+  it('redacts the Basic password and both token spellings without making them fillable', async () => {
+    const basicAuth = { username: 'ada', password: 'preview-key-1' };
+    const encoded = Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString('base64');
+    expect(encoded).toMatch(/=$/);
+    const echo = [basicAuth.password, encoded, encoded.replace(/=+$/, '')].join(' ');
+    const masked = Array(3).fill('<secret:basicAuth.password>').join(' ');
+    const logs: string[] = [];
+    const errors: string[] = [];
+    await using context = await launch(web({ app: { url, basicAuth } }), {
+      onEvent: (event) => {
+        if (event.type === 'console') logs.push(event.text);
+        if (event.type === 'pageError') errors.push(event.error?.message ?? event.text);
+      },
+    });
+    await context.app.open();
+    await surfaceOf(context)!.page().evaluate((text) => {
+      console.log(text);
+      setTimeout(() => { throw new Error(text); }, 0);
+    }, echo);
+    await expect.poll(() => logs).toContain(masked);
+    await expect.poll(() => errors).toContain(masked);
+    await expect(context.screen.getByRole('textbox', { name: 'Name' }).fill(secrets.get('basicAuth.password'))).rejects.toMatchObject({
+      code: 'SECRET_UNAVAILABLE',
+    });
+  });
 
   it('allows test reads after a local page escapes its directory but withholds the screen from agents', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'e2e-file-site-'));

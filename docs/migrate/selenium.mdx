@@ -113,7 +113,7 @@ e2e leaves it out on purpose.
 | --- | --- |
 | `executeScript(script, element)`, `getDomProperty`, `getCssValue` | A locator action such as `.tap()` or `.scrollIntoView()`, or `screen.evaluate` with a CSS selector |
 | `ChromeOptions.addArguments`, `setBinary`, `Proxy`, `acceptInsecureCerts` | Start Chrome or Edge with the flags, then attach with `web({ connect })` |
-| `@BeforeSuite`, `@AfterSuite`, pytest session-scoped fixtures, WebdriverIO `onPrepare` | Once for the run: the script the target's `command` starts, or a wrapper around `e2e run`. Once for a file: `beforeAll` and `afterAll`. Sign-in: a top-level `test.setup` that saves a session |
+| `@BeforeSuite`, `@AfterSuite`, pytest session-scoped fixtures, WebdriverIO `onPrepare` | Once for the run: a [`server()`](/reference/config#server) service or your own [service](/services), or a wrapper around `e2e run`. Once for a file: `beforeAll` and `afterAll`. Sign-in: a top-level `test.setup` that saves a session |
 | BrowserStack or Sauce Labs for web | Your own [browser provider](/reference/web#write-a-provider), if the vendor has a CDP endpoint |
 | Request listeners, geolocation | Record requests in `context.route`, stub geolocation in `context.addInitScript` |
 | `setNetworkConditions` | For offline, [`context.setNetwork('offline')`](/reference/web#setnetwork). No throttling or latency, keep those tests in Selenium |

@@ -54,7 +54,7 @@ describe('init scripts', () => {
   });
 
   /** Starts one worker of `web(options)` and runs `body` on one handle with its web context. */
-  async function attempt(options: WebOptions, body: (browser: Driver, surface: PlaywrightSurface) => Promise<void>): Promise<void> {
+  async function attempt(options: Omit<WebOptions, 'app'>, body: (browser: Driver, surface: PlaywrightSurface) => Promise<void>): Promise<void> {
     const { worker } = await startWorker({ app: { url: `${url}/` }, ...options }, { projectRoot });
     try {
       const opened = await openHandle(worker);

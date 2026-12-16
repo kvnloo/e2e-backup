@@ -397,9 +397,9 @@ class ActDispatch {
   }
 
   /**
-   * Keeps a redacted screenshot as an assert step's evidence once the
-   * executor has judged, on a passing verdict too, as the built-in judgment
-   * does. `screenshot: false` opts out. Best-effort: a failed capture never fails the step, and neither does
+   * Keep evidence only after an observation passed screen policy. A custom
+   * executor can return a verdict without observing the screen.
+   * `screenshot: false` opts out. A failed capture never fails the step, nor does
    * one that never settles. The capture runs after `run()` cleared the step
    * timer, and an engine may ignore the cancellation its operation carries,
    * so the wait is bounded by that operation's own budget (`actionTimeout`
@@ -413,7 +413,7 @@ class ActDispatch {
       this.spec.kind !== 'assert' ||
       this.spec.screenshot === false ||
       !this.runtime.engine.session.allowPixels ||
-      this.feed.withheld ||
+      !this.feed.allowsEvidence ||
       screenshot === undefined
     ) {
       return undefined;

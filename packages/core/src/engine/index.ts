@@ -95,6 +95,7 @@ export {
   parseKey,
 } from './contract.ts';
 export type { AppPermissionState, JsonValue, Locator, LogLevel, LogLocation, Screen, ScreenQueries, ScreenScope, Secret, WebResponse } from '../types.ts';
+export { MIN_SECRET_LENGTH, secretLength } from '../config/secrets.ts';
 export { isSecret } from '../secrets.ts';
 export { guardKeyboard, keyLabel } from '../internal/keys.ts';
 
@@ -108,15 +109,17 @@ export { guardKeyboard, keyLabel } from '../internal/keys.ts';
  * engine may launch handles that differ (a second device without a camera).
  * `Extension` describes the members its handles return from `extend`.
  */
-export type Engine<Resource = unknown, Platform extends string = string, Extension extends EngineExtension = EngineExtension, Options extends object = object> =
-  Definition<Resource, Platform, Options, EngineRuntime<Extension, Options>>;
+export type Engine<
+  Resource = unknown, Platform extends string = string, Extension extends EngineExtension = EngineExtension,
+  Options extends object = object, ServiceName extends string = string,
+> = Definition<Resource, Platform, Options, EngineRuntime<Extension, Options>, ServiceName>;
 
 // An engine with no start() can only supply the default, disposable handle.
-type Definition<R, P extends string, O extends object, Started extends EngineRuntime> =
-  EngineDefinition<R, P, O, Started>
-  & (EngineDisposable extends Awaited<ReturnType<Started['launch']>> ? {} : Required<Pick<EngineDefinition<R, P, O, Started>, 'start'>>);
+type Definition<R, P extends string, O extends object, Started extends EngineRuntime, S extends string> =
+  EngineDefinition<R, P, O, Started, S>
+  & (EngineDisposable extends Awaited<ReturnType<Started['launch']>> ? {} : Required<Pick<EngineDefinition<R, P, O, Started, S>, 'start'>>);
 
-export interface EngineDefinition<Resource, Platform extends string, Options extends object, Started> {
+export interface EngineDefinition<Resource, Platform extends string, Options extends object, Started, ServiceName extends string = never> {
   // ---- static: read at config load ----
 
   /** Engine name, for diagnostics. */
@@ -133,6 +136,12 @@ export interface EngineDefinition<Resource, Platform extends string, Options ext
    * are scoped by it; the harness attaches no meaning to any value.
    */
   readonly platform: Platform;
+  /** Stable, non-secret app identifier for config, storage and replay when the target omits identity. */
+  readonly appIdentity?: string;
+  /** Runner service whose value this engine needs at provision and start. */
+  readonly service?: ServiceName;
+  /** Credential spellings to redact from output. These never become fillable secrets. */
+  readonly redactions?: readonly { readonly name: string; readonly values: readonly string[] }[];
   /** Check per-client overrides before provisioning resources. */
   validateOverrides?(overrides: Options): void;
   /** Effective non-secret settings that distinguish replays, including factory defaults. Omit for the default profile. */
@@ -174,7 +183,12 @@ type WindowOperations<X> = X extends { readonly [engineSurfaceTypes]?: { context
   : {};
 
 interface HandleOperations<Extension extends EngineExtension> extends EngineDisposable {
-  /** The base URL for navigation, route labels and default storage identity. */
+  /**
+   * Navigation and route base, also the fallback storage and replay identity.
+   * Use HTTPS, HTTP on loopback, or a local file URL naming one file.
+   * A bare host implies HTTPS (HTTP on loopback). No userinfo, query,
+   * fragment or port zero. Core always disables automated pixels for files.
+   */
   readonly baseUrl?: string;
   /** Whether automated observations may include screenshots. Defaults to true except for local files. */
   readonly allowPixels?: boolean;
@@ -353,6 +367,8 @@ export interface EngineDisposable {
 
 /** Handed to `provision` for a scheduled target or a dedicated runtime. */
 export interface EngineProvisionOptions {
+  /** Values of the runner services available to this target. */
+  readonly services?: Readonly<Record<string, unknown>> | undefined;
   /** Resource IDs reserved for this engine across the run. */
   readonly reservedResources?: readonly string[] | undefined;
   /** Client overrides when provisioning for a dedicated launch. */
@@ -385,6 +401,8 @@ export interface EngineProvisionResult<Resource> extends Partial<EngineDisposabl
 
 /** Handed to `start` once per runtime. */
 export interface EngineStartOptions<Resource> {
+  /** Values of the runner services available to this target. */
+  readonly services?: Readonly<Record<string, unknown>> | undefined;
   /** Only for a dedicated runtime. Shared runtimes keep the factory defaults. */
   readonly overrides?: object | undefined;
   /** Read current reservations before acquiring an extra resource. Dedicated clients can come and go. */
@@ -910,9 +928,10 @@ export interface EngineStepOptions<Args extends unknown[]> {
 export function defineEngine<
   Resource = undefined, Platform extends string = string, Extension extends EngineExtension = EngineExtension,
   Options extends object = object, Started extends EngineRuntime<Extension, Options> = EngineRuntime<Extension, Options>,
+  ServiceName extends string = never,
 >(
-  engine: Definition<Resource, Platform, Options, Started>,
-): Definition<Resource, Platform, Options, Started> {
+  engine: Definition<Resource, Platform, Options, Started, ServiceName>,
+): Definition<Resource, Platform, Options, Started, NoInfer<ServiceName>> {
   return engine;
 }
 

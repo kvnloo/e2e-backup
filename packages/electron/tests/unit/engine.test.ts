@@ -27,6 +27,11 @@ describe('electron()', () => {
     return (handle.extend!(testSteps(1_000), {} as Screen).app as ElectronApp).userDataDir;
   }
 
+  it('uses the normalized app path for identity when present', () => {
+    expect(electron({ app: { appPath: './build/../main.js' } }).appIdentity).toBe('main.js');
+    expect(electron({ executablePath: process.execPath }).appIdentity).toBeUndefined();
+  });
+
   it('checks the executable without reserving resources or limiting concurrency', async () => {
     const engine = electron({ executablePath: process.execPath });
     await expect(engine.provision?.({

@@ -37,14 +37,13 @@ export default {
 ```
 
 `web({ app })` takes the app under test: `url` (the base URL
-`screen.navigate()` resolves against; required), `basicAuth`
-(`{ username, password }` sent to that origin; declare the password under
-`config.secrets` too so it is redacted), and `permissions`. The target takes
-`command` (a process the runner starts before the run and stops after it)
-with `readyUrl` (the http(s) URL polled until it is ready; required with
-`command`), `environment` (`test`, `staging`, `production`; default `test`),
-and `identity` (a stable cache and session key when the origin is
-ephemeral). Browser options:
+`screen.navigate()` resolves against) or `service` (the name of a config
+service, such as a `server()` from `e2e`, whose yielded `url` it opens), one
+of the two required; `basicAuth` (`{ username, password }` sent to that
+origin and redacted from output); and `permissions`. The target takes
+`environment` (`test`, `staging`, `production`; default `test`), `identity`
+(a stable cache and session key when the origin is ephemeral), and `needs`
+(other services a run on it starts). Browser options:
 `browser` (`chromium`, `firefox`, `webkit`; default `chromium`; or a
 `BrowserProvider` that leases hosted browsers, see below), `viewport`
 (`{ width, height }`; default 1280x720), `testIdAttribute` (the attribute

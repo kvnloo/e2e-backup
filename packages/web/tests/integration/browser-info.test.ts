@@ -51,7 +51,7 @@ function fixtureOf(handle: PlaywrightSurface): Driver {
 }
 
 /** Runs `body` on one handle of a worker of an engine built from `options`, then disposes the worker. */
-async function withBrowser(options: WebOptions, body: (browser: Driver, running: Running) => Promise<void>): Promise<void> {
+async function withBrowser(options: Omit<WebOptions, 'app'>, body: (browser: Driver, running: Running) => Promise<void>): Promise<void> {
   const { engine, worker } = await startWorker({ app: { url: `${app.url}/` }, ...options });
   try {
     const opened = await openHandle(worker);

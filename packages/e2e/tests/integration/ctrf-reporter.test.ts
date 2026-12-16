@@ -19,12 +19,12 @@ afterEach(() => {
 });
 
 /** A config on the fake engine, with `fields` spread into its target. */
-function fakeConfig(fields = ''): string {
-  return `import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP_URL } from '../../helpers/fake-engine.ts';
+function fakeConfig(fields = '', top = ''): string {
+  return `import { server, type E2EConfig } from 'e2e';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 export default {
-  tests: 'tests/**/*.e2e.ts',
+  tests: 'tests/**/*.e2e.ts',${top}
   targets: [{ name: 'fake', engine: createFakeEngine({}).engine${fields} }],
   workers: 1,
   cache: 'off',
@@ -125,7 +125,7 @@ describe('ctrf reporter at the process boundary', () => {
   it('writes no ctrf.json, like junit.xml, for a run that stopped before its tests, and the exit code says it failed', () => {
     const { project, exitCode, output } = run(
       {
-        'e2e.config.ts': fakeConfig(`, command: { executable: process.execPath, args: ['-e', 'process.exit(7)'] }, readyUrl: FAKE_APP_URL`),
+        'e2e.config.ts': fakeConfig(`, needs: ['app']`, `\n  services: { app: server({ executable: process.execPath, args: ['-e', 'process.exit(7)'] }) },`),
         'tests/cart.e2e.ts': `import { test } from 'e2e';\ntest('never runs', () => {});\n`,
       },
       ['--reporter', 'list,junit,ctrf'],

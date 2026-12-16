@@ -13,6 +13,7 @@ import type { ReserveHost } from '@e2e-dev/core/lib/run/reservations';
 import { startHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
 import { restoredStorage } from '@e2e-dev/core/lib/run/storage-blob';
 import type { ResolvedConfig } from '../config/project.ts';
+import { targetServiceNames } from '../config/resolve-run.ts';
 import type { LaunchFixture, TestContext } from '../types/context.ts';
 import type { ContextRecordings } from './context-recordings.ts';
 import type { AttemptGuestSessions, GuestName } from './guests.ts';
@@ -47,8 +48,12 @@ function checkOptions(input: unknown, environment: ClientEnvironment, hosting: H
   const shared = requested === undefined || requested === environment.target.name;
   const destination = shared ? undefined : hosting.config.targets.find((item) => item.name === requested);
   if (!shared && !destination) throw new ConfigurationError('UNKNOWN_TARGET', `launch() needs a configured target name, got ${JSON.stringify(requested)}`);
-  if (destination?.command !== undefined) {
-    throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `launch() cannot start the command of another target "${destination.name}": start the app separately`);
+  const unstarted = destination === undefined ? undefined : targetServiceNames(destination).find((service) => !Object.hasOwn(environment.services ?? {}, service));
+  if (destination !== undefined && unstarted !== undefined) {
+    throw new ConfigurationError(
+      'UNSUPPORTED_CAPABILITY',
+      `launch() cannot open target "${destination.name}": it needs service "${unstarted}", which this run didn't start. Select that target in the run too, or drop autoStart: false from the service`,
+    );
   }
   const effectiveTarget = destination ?? environment.target;
   if (overrides !== undefined) {
@@ -150,7 +155,7 @@ async function openClient(
           : (guestSession: TargetSession) => hosting.restore!(session, guestSession);
     if (destination) {
       dedicated = await startHost({
-        config, target, headed: hosting.headed, signal: interrupt,
+        config, target, headed: hosting.headed, signal: interrupt, services: environment.services ?? {},
         reserveHost: hosting.reserveHost, startupSignal: signal, overrides,
         notice: (_target, message) => notice(message), onStartupCleanup: onCleanup,
       });

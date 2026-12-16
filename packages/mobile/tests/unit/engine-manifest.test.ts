@@ -5,6 +5,12 @@ import { mobile } from '../../src/engine.ts';
 import { harness } from '../helpers/harness.ts';
 
 describe('manifest', () => {
+  it('prefers the bundle id and otherwise uses the normalized app path for identity', () => {
+    const app = { appPath: './build/../Example.app' };
+    expect(mobile({ platform: 'ios', app }).appIdentity).toBe('Example.app');
+    expect(mobile({ platform: 'ios', app: { ...app, bundleId: 'com.example.app' } }).appIdentity).toBe('com.example.app');
+  });
+
   it('keeps the engine static and declares every operation on the handle it opens', async () => {
     const h = harness();
     expect(h.engine.name).toBe('mobile');

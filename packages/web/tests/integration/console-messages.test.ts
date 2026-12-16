@@ -77,7 +77,7 @@ describe('console messages and uncaught errors', () => {
   });
 
   /** Starts a worker of `web(options)`, opens a handle that keeps what it reports in `events`, and gets its screen. */
-  async function start(options: WebOptions = {}): Promise<PlaywrightSurface> {
+  async function start(options: Omit<WebOptions, 'app'> = {}): Promise<PlaywrightSurface> {
     const { worker } = await startWorker({ app: { url: app.url }, ...options });
     const opened = await openHandle(worker);
     handle = opened.handle;
@@ -92,7 +92,7 @@ describe('console messages and uncaught errors', () => {
   }
 
   /** Opens a handle on a remote Chrome whose own tab first ran `prepare`. */
-  async function startPersistent(prepare: (tab: Page) => Promise<void>, options: WebOptions = {}): Promise<PlaywrightSurface> {
+  async function startPersistent(prepare: (tab: Page) => Promise<void>, options: Omit<WebOptions, 'app'> = {}): Promise<PlaywrightSurface> {
     const chrome = await launchRemoteChrome();
     remote = chrome;
     const host = await chromium.connectOverCDP(chrome.endpoint);

@@ -18,7 +18,7 @@ import { createLaunchedContext } from '../run/context.ts';
 import { checkContextName, checkOverrides, checkSignal, checkStorage } from '../run/context-options.ts';
 import { cleanupFailure, hostOutput, throwClosingErrors, type ClosingFailure, type HostOutput } from '../run/host-lifecycle.ts';
 import { redactOpening, redactOpeningError } from '../run/redact-opening.ts';
-import { processSecrets, registerProviderKeys, shareLaunchSecrets } from '../run/secrecy.ts';
+import { processSecrets, registerEngineRedactions, registerProviderKeys, shareLaunchSecrets } from '../run/secrecy.ts';
 import { replayIdentity } from '../run/sessions.ts';
 import { restoredStorage, restorableStorage } from '../run/storage-blob.ts';
 import { startHost, type StandaloneHost } from '../run/standalone.ts';
@@ -30,7 +30,7 @@ import { FailureWatch } from './internals.ts';
 
 /** Settings shared by every client of a runtime. */
 export interface PrepareOptions {
-  /** Stable cache and storage identity. Defaults to the handle's base URL when available. */
+  /** Stable cache and storage identity. Defaults to the engine's app identity, then the handle's base URL. */
   readonly identity?: string | undefined;
   /** Isolates recordings and storage across environments. Defaults to test. */
   readonly environment?: 'test' | 'staging' | 'production' | undefined;
@@ -99,6 +99,7 @@ export interface PreparedEngine<E extends LaunchEngine> extends AsyncDisposable 
 /** Share one runtime across independent clients until the owner closes. */
 export function prepare<E extends LaunchEngine>(engine: E, options: PrepareOptions = {}): PreparedEngine<E> {
   checkEngine(engine, 'prepare');
+  registerEngineRedactions([engine]);
   rejectUnknownOptions('prepare', options, RUNTIME_KEYS);
   const startup = new AbortController();
   const startupCleanup: ClosingFailure[] = [];
@@ -240,6 +241,7 @@ function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { st
     );
     const { platform } = engine;
     const auth = resolveSecrets(secrets === undefined ? {} : { secrets }, env);
+    registerEngineRedactions([engine], auth.allSecrets);
     withdrawSecrets = shareLaunchSecrets(auth.allSecrets);
     if (overrides !== undefined) runValidateOverrides(engine, overrides);
     const target = { name: platform, platform, engine, environment, ...(identity === undefined ? {} : { identity }) };

@@ -6,6 +6,7 @@ import { encodeSync } from '@swc/anyfiles-image';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { RunOutcome } from '../../src/run/runner.ts';
+import { defineService } from '../../src/index.ts';
 import { TestError } from '../helpers/engine-runtime.ts';
 import { createFakeEngine, FAKE_APP_URL, type FakeEngineBehavior, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
@@ -446,11 +447,14 @@ test('invalid destinations', { sessions: ['author'] }, async ({ launch }) => {
   await expect(launch({ name: 'server', target: 'managed' })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
 });`;
   const { outcome, project } = await runProject({ 'tests/cross.e2e.ts': suite, 'tests/auth.setup.e2e.ts': SETUP }, {
-    config: { targets: [
-      { name: 'site', engine: site.engine },
-      { name: 'other', engine: other.engine },
-      { name: 'managed', engine: other.engine, command: { executable: process.execPath, args: ['unused.js'] }, readyUrl: FAKE_APP_URL },
-    ] },
+    config: {
+      services: { backend: defineService({ autoStart: false, async *start() { yield {}; } }) },
+      targets: [
+        { name: 'site', engine: site.engine },
+        { name: 'other', engine: other.engine },
+        { name: 'managed', engine: other.engine, needs: ['backend'] },
+      ],
+    },
     runOptions: { targetIds: ['site'] },
   });
   try {

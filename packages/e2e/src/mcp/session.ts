@@ -27,7 +27,7 @@ import { LocatorEngine } from '@e2e-dev/core/lib/locator/engine';
 import { NO_HELD_TEST, type HeldTestAttachment } from '../run/step-attachment-wire.ts';
 import { SharedProcesses } from '../run/process-pool.ts';
 import { outputLayout } from '../run/output.ts';
-import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import { processSecrets, registerEngineRedactions, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { openStandaloneSession, type StandaloneSession } from './standalone.ts';
 import type { RunServices } from '../run/services.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
@@ -35,7 +35,7 @@ import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session
 import { selectStandaloneTest, testLocation } from '../run/standalone-test.ts';
 import { createSessionCatalog, isGrammarVerb, type SessionCatalog } from '../session-tools/catalog.ts';
 import { sessionFills, sessionSecretLines, sessionSecretParams } from '../session-tools/secrets.ts';
-import { appLines } from './app-lines.ts';
+import { appLines, type SessionService } from './app-lines.ts';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 import type { EngineSession, LoadedConfig } from './config.ts';
 import type { FactoryRef } from './default-engine.ts';
@@ -148,14 +148,12 @@ export interface SessionHostOptions {
 /** Owns the live sessions, up to the server's limit, and the fixed MCP tools that drive them. */
 export class SessionHost {
   private readonly sessions: SessionRegistry<Session>;
-  /** Sessions share app commands and keep their services until an abandoned app start has stopped. */
-  private readonly apps = new SharedProcesses({ waitForAbandonedStart: true });
   /**
-   * Sessions on the same config file share its services, keyed by the file's
-   * absolute path. The first session starts them, and the last one to close
-   * stops them.
+   * Sessions on the same config file that need the same services share them,
+   * keyed by the file's absolute path and the service names. The first
+   * session starts them, and the last one to close stops them.
    */
-  private readonly services = new SharedProcesses<RunServices>();
+  private readonly services = new SharedProcesses<RunServices>({ waitForAbandonedStart: true });
   /** Aborts every open still running once the server shuts down, so none leaves a process behind. */
   private readonly shutdown = new AbortController();
 
@@ -217,7 +215,6 @@ export class SessionHost {
     const summaries = await this.sessions.closeAll(reason, (live) => this.teardown(live, reason, 'server'));
     // An open the shutdown cancelled leaves its cleanup in the pools, and the
     // process must not exit before that cleanup stops what it started.
-    await this.apps.drained();
     await this.services.drained();
     return summaries.length === 0 ? undefined : summaries.join('\n');
   }
@@ -398,6 +395,7 @@ export class SessionHost {
       // failure and what the config printed while it loaded are redacted
       // like any other text; a session registers them only once its engine
       // has launched.
+      registerEngineRedactions(fresh.targets.map((target) => target.engine), fresh.allSecrets);
       registerStaticSecrets(fresh.allSecrets);
       return fresh;
     });
@@ -436,7 +434,6 @@ export class SessionHost {
         env: this.options.env,
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
-        processes: this.apps,
         ...('file' in source && { services: { file: source.file, pool: this.services } }),
         notice: (scope, message, level = 'info') => {
           if (openingApp && scope === target.name) opened.push(message);
@@ -679,13 +676,13 @@ export class SessionHost {
   }
 
   /** The summary, the catalog, and the line that names the screen, after how the session's test ran when it ran one. */
-  private openingText(live: LiveSession, config: ResolvedConfig, screen: string, outcome: string | undefined): string {
+  private openingText(live: LiveSession, config: ResolvedRunConfig, screen: string, outcome: string | undefined): string {
     const engine = live.target.engine;
     const lines = [
       ...(outcome === undefined ? [] : [outcome, '']),
       `Session ${live.id} open on target "${live.target.name}" (platform ${live.target.platform}, engine ${engine.name} ${engine.version}), ${live.headed ? 'headed' : 'headless'}; ${live.origin}`,
     ];
-    lines.push(...appLines(live.target, live.owner.automation.session, outcome !== undefined, Object.keys(live.owner.automation.client.services), live.opened, live.openedApp));
+    lines.push(...appLines(live.target, live.owner.automation.session, outcome !== undefined, sessionServices(config, live.owner.automation.client.services), live.opened, live.openedApp));
     lines.push(...sessionSecretLines(config));
     lines.push(
       `Pass session "${live.id}" to tools, call, and close_session.`,
@@ -735,7 +732,7 @@ export class SessionHost {
       name: 'open_session',
       description: [
         'Open a live session on one target of an e2e project, or on an app with no project. The reply has the session ID and its tools.',
-        "The target's config decides the engine, the app URL or pinned app, and any app command.",
+        "The target's config decides the engine, the app URL or pinned app, and the services it starts.",
         'In a project without an e2e config file, pass engine with the app in its options: {engine: {package: "@e2e-dev/web", options: {app: {url: "http://localhost:3000"}}}}, or, for a desktop app on this computer, {engine: {package: "@e2e-dev/desktop", options: {app: {bundleId: "<app>"}}}}.',
         'Pass test to run one test first; the session opens on the screen where it passed or failed, and a failure and its line lead the reply.',
         'To use a held test, pass only attach: {attach: "k3f9"}.',
@@ -822,7 +819,7 @@ export class SessionHost {
   private closeSpec(): McpToolSpec {
     return defineMcpTool({
       name: 'close_session',
-      description: 'Close a session: saves a running recording and stops the engine and the app processes started for it. An attached session detaches and leaves its test held.',
+      description: 'Close a session: saves a running recording and stops the engine and the services started for it. An attached session detaches and leaves its test held.',
       inputSchema: z.object({
         session: z.string().min(1).optional().describe(SESSION_ARGUMENT),
       }).strict(),
@@ -831,6 +828,16 @@ export class SessionHost {
       call: async (args) => textResult(await this.close('closed by the agent', args.session)),
     });
   }
+}
+
+/** The services a session holds, in config order, each server with the URL it yielded. */
+function sessionServices(config: ResolvedRunConfig, values: Readonly<Record<string, unknown>>): readonly SessionService[] {
+  return config.services.flatMap(({ name, server }) => {
+    if (!Object.hasOwn(values, name)) return [];
+    const value = values[name];
+    const url = typeof value === 'object' && value !== null && typeof Reflect.get(value, 'url') === 'string' ? String(Reflect.get(value, 'url')) : undefined;
+    return [{ name, server, url }];
+  });
 }
 
 /** Selects the named target, or the only one the config declares. */

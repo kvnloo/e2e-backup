@@ -1,23 +1,20 @@
-import { defineConfig } from 'e2e';
+import { defineConfig, server, type ServerEnvContext } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { email } from './services/email.ts';
 
 export default defineConfig({
   projectId: 'dev.example.signup',
-  services: { email },
-  targets: [
-    {
-      name: 'web',
-      engine: web({ app: { url: 'http://127.0.0.1:3000' } }),
-      command: {
-        executable: 'node',
-        args: ['app/server.mjs'],
-        env: async ({ services }) => ({
-          PORT: '3000',
-          EMAIL_API_URL: services.email.url,
-        }),
-      },
-      readyUrl: 'http://127.0.0.1:3000',
-    },
-  ],
+  services: {
+    email,
+    // The app under test, started after email so its env can point at it.
+    app: server({
+      executable: 'node',
+      args: ['app/server.mjs'],
+      env: async ({ port, services }: ServerEnvContext<{ email: typeof email }>) => ({
+        PORT: String(port),
+        EMAIL_API_URL: services.email.url,
+      }),
+    }),
+  },
+  targets: [{ name: 'web', engine: web({ app: { service: 'app' } }) }],
 });

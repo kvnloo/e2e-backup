@@ -94,6 +94,10 @@ function checkRun(first: Run, other: Run, index: number, warnings: string[]): vo
     if (original === undefined || original.platform !== target.platform || original.environment !== target.environment) {
       throw new Error(`shard ${index} has different targets`);
     }
+    // Shards that tested different apps (another deployment, another bundle) are not one run.
+    if (original.appIdentity !== target.appIdentity || original.baseOrigin !== target.baseOrigin) {
+      throw new Error(`shard ${index} ran target "${target.id}" against a different app`);
+    }
     firstTargets.delete(target.id);
     if (engineIdentity(original) !== engineIdentity(target)) {
       warnings.push(`shard ${index} has different engine metadata for target "${target.id}"`);

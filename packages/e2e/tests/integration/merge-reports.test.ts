@@ -332,6 +332,15 @@ it('rejects incompatible target environments and setup agents', () => {
   expect(environment.status).toBe(2);
   expect(environment.stderr).toContain('different targets');
   target.environment = original;
+  // Shards that tested different apps are not one run, even on one environment.
+  const app = target.appIdentity;
+  target.appIdentity = 'https://other-deployment.example/';
+  write();
+  const otherApp = cli(fixture, args);
+  expect(otherApp.status).toBe(2);
+  expect(otherApp.stderr).toContain(`shard 2 ran target "${target.id}" against a different app`);
+  if (app === undefined) delete target.appIdentity;
+  else target.appIdentity = app;
   const setup = run.results.find((row) => row.selected && row.kind === 'setup')!;
   setup.id = '0'.repeat(64);
   setup.agent = 'different-agent';

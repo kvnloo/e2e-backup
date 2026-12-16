@@ -15,7 +15,7 @@ import { createFakeEngine, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { createProject, resultByTitle, runExisting, runProject, type RunOptions, type RunOutcome } from '../helpers/run-project.ts';
-import type { FinishedRun, StoredArtifact, StoredArtifactLink } from '../../src/index.ts';
+import { server, type FinishedRun, type StoredArtifact, type StoredArtifactLink } from '../../src/index.ts';
 
 const PASSING_TEST = `import { test } from 'e2e';
 
@@ -339,14 +339,8 @@ test('${title}', async ({ screen }) => {
         }
         const withCommand = (args: readonly string[]) =>
           ({
-            targets: [
-              {
-                name: 'fake',
-                engine: createFakeEngine({ artifacts: true }).engine,
-                readyUrl: 'http://127.0.0.1:1/',
-                command: { executable: process.execPath, args, startupTimeout: 60_000 },
-              },
-            ],
+            services: { app: server({ executable: process.execPath, args: [...args], readyUrl: 'http://127.0.0.1:1/', startupTimeout: 60_000 }) },
+            targets: [{ name: 'fake', engine: createFakeEngine({ artifacts: true }).engine, needs: ['app'] }],
           });
         const crashed = await runExisting(project, { appUrl: FAKE_APP_URL, config: withCommand(['-e', 'process.exit(3)']), runOptions: { files } });
         expect(crashed.report.run.errors).toHaveLength(1);
@@ -363,7 +357,7 @@ test('${title}', async ({ screen }) => {
             files,
             interruptSignal: interrupt.signal,
             onEvent: (event) => {
-              if (event.type === 'setup' && event.step.kind === 'app' && event.state === 'started') interrupt.abort();
+              if (event.type === 'setup' && event.step.kind === 'service' && event.state === 'started') interrupt.abort();
             },
           },
         });

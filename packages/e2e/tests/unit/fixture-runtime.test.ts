@@ -1042,8 +1042,12 @@ describe('assert evidence under a custom executor', () => {
   const judging: StepExecutor = {
     name: 'judging',
     version: '1',
-    runStep: async () => ({ status: 'passed', summary: 'holds' }),
+    runStep: async (step) => {
+      await step.observe();
+      return { status: 'passed', summary: 'holds' };
+    },
   };
+  const blind: StepExecutor = { name: 'blind', version: '1', runStep: async () => ({ status: 'passed', summary: 'holds' }) };
   const engineWith = (screenshot: () => Promise<Blob>) => engineOf({ observe: async () => snapshot([]), artifacts: { screenshot } });
 
   it('attaches the screenshot the engine delivers after the verdict', async () => {
@@ -1053,6 +1057,15 @@ describe('assert evidence under a custom executor', () => {
     expect(screenshot).toHaveBeenCalledExactlyOnceWith({}, expect.objectContaining({ origin: 'agent' }));
     expect(registerArtifact).toHaveBeenCalledExactlyOnceWith('screenshot', path.join('screenshots', '001-assert.png'));
     expect(steps.all().at(-1)).toMatchObject({ api: 'agent.assert', status: 'passed', artifacts: ['artifact'] });
+  });
+
+  it('captures no evidence for a verdict the executor reached without observing the screen', async () => {
+    const screenshot = vi.fn(async () => PNG);
+    const { fixtures, steps, registerArtifact } = await runtime(engineWith(screenshot), { agents: { default: { executor: blind } } });
+    await fixtures.agent.assert('the screen holds');
+    expect(screenshot).not.toHaveBeenCalled();
+    expect(registerArtifact).not.toHaveBeenCalled();
+    expect(steps.all().at(-1)).toMatchObject({ api: 'agent.assert', status: 'passed', artifacts: [] });
   });
 
   it('abandons a screenshot the engine never delivers at the operation budget, not the step timeout, and keeps the verdict', async () => {
@@ -1067,9 +1080,11 @@ describe('assert evidence under a custom executor', () => {
       const asserting = fixtures.agent.assert('the screen holds', { timeout: 2_000 }).then(() => {
         settled = true;
       });
+      // The executor observes first; the capture starts once it has judged.
+      for (let waited = 0; screenshot.mock.calls.length === 0 && waited < 1_000; waited += 1) await vi.advanceTimersByTimeAsync(1);
+      expect(screenshot).toHaveBeenCalledExactlyOnceWith({}, expect.objectContaining({ origin: 'agent', timeoutMs: 200 }));
       // The capture is bounded by the operation budget: actionTimeout, capped by the step clock.
       await vi.advanceTimersByTimeAsync(199);
-      expect(screenshot).toHaveBeenCalledExactlyOnceWith({}, expect.objectContaining({ origin: 'agent', timeoutMs: 200 }));
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       await asserting;

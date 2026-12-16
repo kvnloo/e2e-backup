@@ -21,6 +21,7 @@ import { renderMarkdownReport } from '../../src/report/markdown.ts';
 import type { ListedPair, ListOptions } from '../../src/run/runner.ts';
 import type { RunEvent } from '../../src/run/events.ts';
 import type { E2EConfig, TestFilter, TestFilterCandidate, TestFilterContext } from '../../src/run-types.ts';
+import { server } from '../../src/config/server.ts';
 import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { freePort } from '../helpers/free-port.ts';
 import { commitFiles, initRepo, runGit } from '../helpers/git-repo.ts';
@@ -134,25 +135,25 @@ function recording(filter: TestFilter) {
 }
 
 /**
- * A fake target whose engine `prepare` writes `prepared` into `dir` and whose
- * app command logs `app` to `startup.log` there, so a run that boots either
- * leaves a file behind.
+ * A fake target whose engine `prepare` writes `prepared` into `dir`, and the
+ * server it needs, which logs `app` to `startup.log` there, so a run that
+ * boots either leaves a file behind.
  */
-async function markedTarget(dir: string): Promise<Target> {
+async function marked(dir: string): Promise<Pick<E2EConfig, 'targets' | 'services'>> {
   const port = await freePort();
-  const url = `http://127.0.0.1:${port}`;
-  const fake = createFakeEngine({ storage: true, app: { url } }).engine;
+  const fake = createFakeEngine({ storage: true, app: { url: `http://127.0.0.1:${port}` } }).engine;
   return {
-    name: 'fake',
-    engine: {
-      ...fake,
-      async provision() {
-        writeFileSync(path.join(dir, 'prepared'), '');
-        return {};
+    services: { app: server({ executable: process.execPath, args: ['server.cjs', String(port)], port }) },
+    targets: [{
+      name: 'fake',
+      engine: {
+        ...fake,
+        async provision() {
+          writeFileSync(path.join(dir, 'prepared'), '');
+          return {};
+        },
       },
-    },
-    readyUrl: url,
-    command: { executable: process.execPath, args: ['server.cjs', String(port)] },
+    }],
   };
 }
 
@@ -314,7 +315,7 @@ describe('test filters on a run', () => {
     writeFileSync(path.join(stale, 'trace.md'), 'from an earlier run\n');
     const events: string[] = [];
     const outcome = await runExisting(project, {
-      config: { targets: [await markedTarget(project.dir)], filters: [keepOnly('areas', [])] },
+      config: { ...await marked(project.dir), filters: [keepOnly('areas', [])] },
       runOptions: { onEvent: (event) => { events.push(describeEvent(event)); } },
     });
     expect(outcome.report.run.errors).toEqual([]);
@@ -367,7 +368,7 @@ describe('test filters on a run', () => {
     const prepared = path.join(project.dir, 'prepared');
     const startupLog = path.join(project.dir, 'startup.log');
     const unfiltered = await runExisting(project, {
-      config: { targets: [await markedTarget(project.dir)] },
+      config: await marked(project.dir),
       runOptions: { tags: ['nope'], passWithNoTests: true },
     });
     expect(unfiltered.report.run.errors).toEqual([]);
@@ -378,7 +379,7 @@ describe('test filters on a run', () => {
     const { filter, calls } = recording(keepOnly('areas', []));
     const events: string[] = [];
     const filtered = await runExisting(project, {
-      config: { targets: [await markedTarget(project.dir)], filters: [filter] },
+      config: { ...await marked(project.dir), filters: [filter] },
       runOptions: { tags: ['nope'], passWithNoTests: true, onEvent: (event) => { events.push(describeEvent(event)); } },
     });
     expect(filtered.report.run.errors).toEqual([]);
@@ -392,7 +393,7 @@ describe('test filters on a run', () => {
     expect(existsSync(startupLog)).toBe(false);
 
     // The markers are real: the same target with work to do prepares its engine and starts its app.
-    const ran = await runExisting(project, { config: { targets: [await markedTarget(project.dir)] } });
+    const ran = await runExisting(project, { config: await marked(project.dir) });
     expect(ran.report.run.errors).toEqual([]);
     expect(ran.exitCode).toBe(0);
     expect(existsSync(prepared)).toBe(true);

@@ -1,4 +1,4 @@
-import type { E2EConfig } from 'e2e';
+import { server, type E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { gateway } from 'ai';
 
@@ -15,17 +15,14 @@ import { gateway } from 'ai';
  */
 
 const url = process.env.EXPLORE_APP_URL;
-const LOCAL_URL = 'http://127.0.0.1:4275';
 export default {
   projectId: 'dev.e2e.testbed-explore',
   tests: 'tests-explore/**/*.e2e.ts',
+  services: { garden: server({ executable: 'node', args: ['app/bug-garden.mjs'], env: { PORT: '4275' }, port: 4275, autoStart: false }) },
   targets: [
     {
       name: 'web',
-      engine: web({ app: { url: url ?? LOCAL_URL } }),
-      ...(url === undefined
-        ? { command: { executable: 'node', args: ['app/bug-garden.mjs'], env: { PORT: '4275' } }, readyUrl: LOCAL_URL }
-        : {}),
+      engine: url === undefined ? web({ app: { service: 'garden' } }) : web({ app: { url } }),
     },
   ],
   timeout: 900_000,

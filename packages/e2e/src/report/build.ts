@@ -9,6 +9,7 @@ import type { ErrorCategory, ErrorDetails, ErrorPhase, HookScope, SerializedErro
 import { resultId, timestamp } from '@e2e-dev/core/lib/internal/ids';
 import { obj } from '@e2e-dev/core/lib/internal/objects';
 import { projectRelativePath } from '@e2e-dev/core/lib/internal/source';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { CiInfo } from '../internal/ci.ts';
 import type { GitInfo } from '../internal/git-info.ts';
 import { machineInfo, runnerInfo, type RunnerInfo } from './run-context.ts';
@@ -417,6 +418,10 @@ export interface ReportTarget {
   id: string;
   index: number;
   platform: string;
+  /** The app the target ran against: its `identity`, else its engine's app identity. Shards of one run must agree on it. */
+  appIdentity?: string;
+  /** The app origin of an older report, before `appIdentity`; read when merging such shards, never written. */
+  baseOrigin?: string;
   environment: string;
   engine: { name: string; version: string };
 }
@@ -710,11 +715,14 @@ function expectedFailureField(result: ResultRecord): Pick<ReportResult, 'expecte
 }
 
 function serializeTarget(target: ResolvedTarget): ReportTarget {
+  const rawIdentity = target.identity ?? target.engine.appIdentity;
+  const appIdentity = rawIdentity === undefined ? undefined : processSecrets.redact(rawIdentity);
   return {
     ...obj({
       id: target.name,
       index: target.index,
       platform: target.platform,
+      appIdentity,
       environment: target.environment,
     }),
     engine: { name: target.engine.name, version: target.engine.version },

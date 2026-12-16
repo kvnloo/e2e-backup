@@ -7,6 +7,7 @@
  */
 
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import {
   defineEngine,
   EngineError,
@@ -46,7 +47,7 @@ export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
  * names this package: a project sees `@e2e-dev/core` only through its
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
-export interface DesktopEngine<Platform extends string = string> extends Engine<undefined, Platform, DesktopExtension> {}
+export interface DesktopEngine<Platform extends string = string> extends Engine<undefined, Platform, DesktopExtension, object, never> {}
 
 /**
  * Drives one app on this machine, one context at a time. The platform
@@ -67,10 +68,12 @@ export function defineDesktop(
   app: DesktopApp,
   checkHost = false,
 ): DesktopEngine<DesktopPlatform> {
+  const appIdentity = app.bundleId ?? portableAppPath(app.appPath);
   return defineEngine<undefined, DesktopPlatform, DesktopExtension>({
     name: 'desktop',
     version: ownVersion(),
     platform,
+    ...(appIdentity === undefined ? {} : { appIdentity }),
     doctor: async (doctorOptions) =>
       checkHost && hostPlatform() === undefined
         ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }]
@@ -154,6 +157,14 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     }),
     dispose: (options) => held.dispose(options),
   };
+}
+
+/** Portable POSIX relative path for `appIdentity`; absolute paths are machine-specific and left unset. */
+function portableAppPath(appPath: string | undefined): string | undefined {
+  if (appPath === undefined) return undefined;
+  const posix = appPath.replaceAll('\\', '/');
+  if (path.posix.isAbsolute(posix) || /^[a-zA-Z]:\//.test(posix)) return undefined;
+  return path.posix.normalize(posix);
 }
 
 /** This package's published version, read through require resolution. */

@@ -152,7 +152,7 @@ describe('defaultChromiumSandbox', () => {
 
 describe('web({ chromiumSandbox })', () => {
   it('rejects a value that is not a boolean as INVALID_CONFIG', () => {
-    expect(() => web({ chromiumSandbox: 'yes' as unknown as boolean })).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('must be a boolean') }));
+    expect(() => web({ app: { url: 'https://app.example' }, chromiumSandbox: 'yes' as unknown as boolean })).toThrowError(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('must be a boolean') }));
   });
 
   it('accepts true and false', () => {

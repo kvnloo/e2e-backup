@@ -13,6 +13,7 @@ import {
   defineService,
   expect,
   secrets,
+  server,
   unique,
   test,
   type ActionDetails,
@@ -27,6 +28,7 @@ import {
   type AsyncExpectation,
   type Context as TestContext,
   type E2EConfig,
+  type ServerEnvContext,
   type ExecutorVerb,
   type FinishedRun,
   type KeyModifier,
@@ -115,7 +117,7 @@ import {
 import { launch, prepare, secrets as coreSecrets, type Context, type WindowContext, type Secrets as CoreSecrets } from '@e2e-dev/core';
 import { mobile } from '../../../mobile/dist/engine-entry.js';
 import { electron } from '../../../electron/dist/engine-entry.js';
-import { web as webEngine, type FrameScreen, type WebFixtures, type WebScreen } from '@e2e-dev/web';
+import { web as webEngine, type FrameScreen, type WebEngine, type WebFixtures, type WebScreen } from '@e2e-dev/web';
 import type { WindowScreen } from '@e2e-dev/core';
 import { locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
 import { callAborted, CallBudget, defineEngine, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from '../../src/engine/index.ts';
@@ -306,10 +308,15 @@ customExecutorObservation.keyboardVisible satisfies boolean | undefined;
 ({ targets, specVersion: '0.1' }) satisfies E2EConfig;
 // A target takes its platform from its engine.
 ({ targets: [{ engine }] }) satisfies E2EConfig;
-// A target starts what it tests with command, polled at readyUrl; the engine factory takes the app.
+// A server() service starts what a target tests; the target lists it in needs, or its engine's app names it.
 ({
-  targets: [{ engine, command: { executable: 'pnpm', args: ['dev'] }, readyUrl: 'http://localhost:3000/health' }],
+  services: { app: server({ executable: 'pnpm', args: ['dev'], port: 3000, readyPath: '/health' }) },
+  targets: [{ engine, needs: ['app'] }],
 }) satisfies E2EConfig;
+// @ts-expect-error a target starts no command: a server() service does
+({ targets: [{ engine, command: { executable: 'pnpm', args: ['dev'] } }] }) satisfies E2EConfig;
+// @ts-expect-error a target polls no readyUrl: a server() polls its own
+({ targets: [{ engine, readyUrl: 'http://localhost:3000' }] }) satisfies E2EConfig;
 ({ targets: [{ engine, identity: 'shop', environment: 'staging' }] }) satisfies E2EConfig;
 // @ts-expect-error an environment is test, staging, or production
 ({ targets: [{ engine, environment: 'prod' }] }) satisfies E2EConfig;
@@ -1515,7 +1522,7 @@ const plainEngine = defineEngine({ name: 'plain', version: '1.0.0', platform: 'p
 const constConfig = {
   targets: [
     { name: 'api', engine: apiEngine, identity: 'api' },
-    { engine: plainEngine, command: { executable: 'pnpm', args: ['dev'] }, readyUrl: 'http://localhost:3000' },
+    { engine: plainEngine, needs: ['app'] },
     { engine: handsetEngine, environment: 'staging' },
   ],
 } as const satisfies E2EConfig;
@@ -1534,11 +1541,11 @@ const annotatedTarget: Target = { engine: paneEngine };
 const spreadConfig = { targets: [{ ...annotatedTarget, name: 'one' }, { ...annotatedTarget, name: 'two' }] } as const satisfies E2EConfig;
 // @ts-expect-error a target spread from an annotated Target has no engine type either
 test.extend<{}, {}, typeof spreadConfig>();
-// A spread target that adds its own command is still annotated, and so is a helper's Target with a required readyUrl.
-const appSpreadConfig = { targets: [{ ...annotatedTarget, command: { executable: 'pnpm', args: ['dev'] }, readyUrl: 'http://localhost:3000' }] } as const satisfies E2EConfig;
-// @ts-expect-error an annotated target with a command of its own has no engine type either
+// A spread target that adds its own needs is still annotated, and so is a helper's Target with a required identity.
+const appSpreadConfig = { targets: [{ ...annotatedTarget, needs: ['app'] }] } as const satisfies E2EConfig;
+// @ts-expect-error an annotated target with needs of its own has no engine type either
 test.extend<{}, {}, typeof appSpreadConfig>();
-declare function appTarget(): Target & { readyUrl: string };
+declare function appTarget(): Target & { identity: string };
 const helperConfig = { targets: [appTarget()] } satisfies E2EConfig;
 // @ts-expect-error a target from a helper typed Target has no engine type either
 test.extend<{}, {}, typeof helperConfig>();
@@ -1555,14 +1562,14 @@ test.extend<{}, {}, typeof sharedConfig>()('prints on a kiosk spread from a shar
   await context.print('receipt');
   platform satisfies 'kiosk';
 });
-// A target the config writes is inferred, whether it spreads a command in or not.
+// A target the config writes is inferred, whether it spreads needs in or not.
 declare const serveApp: boolean;
-const conditionalConfig = { targets: [{ engine: paneEngine, ...(serveApp ? { command: { executable: 'pnpm', args: ['dev'] }, readyUrl: 'http://localhost:3000' } : {}) }] } satisfies E2EConfig;
-test.extend<{}, {}, typeof conditionalConfig>()('opens a pane beside a conditional command', async ({ context }) => { await context.goto('/'); });
-const conditionalConstConfig = { targets: [{ engine: paneEngine, ...(serveApp ? { command: { executable: 'pnpm', args: ['dev'] }, readyUrl: 'http://localhost:3000' } : {}) }] } as const satisfies E2EConfig;
-test.extend<{}, {}, typeof conditionalConstConfig>()('opens a pane beside a const conditional command', async ({ context }) => { await context.goto('/'); });
-const conditionalDefined = defineConfig({ targets: [{ engine: paneEngine, ...(serveApp ? { command: { executable: 'pnpm', args: ['dev'] }, readyUrl: 'http://localhost:3000' } : {}) }] });
-test.extend<{}, {}, typeof conditionalDefined>()('opens a pane beside a defined conditional command', async ({ context }) => { await context.goto('/'); });
+const conditionalConfig = { targets: [{ engine: paneEngine, ...(serveApp ? { needs: ['app'] } : {}) }] } satisfies E2EConfig;
+test.extend<{}, {}, typeof conditionalConfig>()('opens a pane beside conditional needs', async ({ context }) => { await context.goto('/'); });
+const conditionalConstConfig = { targets: [{ engine: paneEngine, ...(serveApp ? { needs: ['app'] } : {}) }] } as const satisfies E2EConfig;
+test.extend<{}, {}, typeof conditionalConstConfig>()('opens a pane beside const conditional needs', async ({ context }) => { await context.goto('/'); });
+const conditionalDefined = defineConfig({ services: { app: server({ executable: 'pnpm', args: ['dev'] }) }, targets: [{ engine: paneEngine, ...(serveApp ? { needs: ['app'] } : {}) }] });
+test.extend<{}, {}, typeof conditionalDefined>()('opens a pane beside defined conditional needs', async ({ context }) => { await context.goto('/'); });
 const inferredEngine = defineEngine({ name: 'tv', version: '1.0.0', platform: 'tv', start: toyStart });
 void (inferredEngine.platform satisfies 'tv');
 // @ts-expect-error there is no isolation: every handle a worker opens is isolated
@@ -1718,9 +1725,9 @@ mixedContextTest('preserves engine members on a same-target launch', { platforms
 // @ts-expect-error context is unavailable in beforeAll on mixed configs too
 mixedContextTest.beforeAll(async ({ context }) => { void context; });
 
-// defineConfig types the services a target command.env function receives from
-// the config's services. Data keeps its type, and each function of a
-// service's value becomes an async function.
+// defineConfig types the services tests receive from the config's services.
+// Data keeps its type, and each function of a service's value becomes an
+// async function.
 const mailbox = defineService({
   async *start({ signal }) {
     signal satisfies AbortSignal;
@@ -1736,31 +1743,22 @@ const mailbox = defineService({
 });
 
 const servicesConfig = defineConfig({
-  services: { mailbox },
-  targets: [
-    {
-      engine: paneEngine,
-      command: {
-        executable: 'node',
-        env: async ({ services }) => {
-          services.mailbox.url satisfies string;
-          services.mailbox.clear() satisfies Promise<void>;
-          services.mailbox.count('ada') satisfies Promise<number>;
-          services.mailbox.admin.reset() satisfies Promise<boolean>;
-          // An async function's promise isn't wrapped in a second one.
-          void services.mailbox.admin.reset().then((reset) => reset satisfies boolean);
-          services.mailbox.sentAt[0] satisfies Date | undefined;
-          // @ts-expect-error the config has no service called sms
-          void services.sms;
-          // @ts-expect-error count takes a string
-          void services.mailbox.count(1);
-
-          return { PORT: '3000', MAILBOX_URL: services.mailbox.url };
-        },
+  services: {
+    mailbox,
+    app: server({
+      executable: 'node',
+      args: ({ port }) => ['server.mjs', String(port)],
+      // A server's env function reads the services started before it, untyped: server() doesn't know the config.
+      env: async ({ port, services }) => {
+        port satisfies number;
+        services satisfies Readonly<Record<string, unknown>>;
+        return { PORT: String(port), MAILBOX: undefined };
       },
-      readyUrl: 'http://127.0.0.1:3000',
-    },
-  ],
+      readyUrl: ({ url }) => `${url}/health`,
+    }),
+    backend: server({ executable: 'node', port: 4000, autoStart: false }),
+  },
+  targets: [{ engine: paneEngine, needs: ['app'] }],
 });
 
 // The config type passed to test.extend types the services fixture in tests, hooks, and fixtures of both scopes.
@@ -1782,6 +1780,18 @@ servicesTest.beforeAll(async ({ services }) => {
 
 servicesTest('reads a service', async ({ services, context }) => {
   (await services.mailbox.count('ada')) satisfies number;
+  services.mailbox.sentAt[0] satisfies Date | undefined;
+  // An async function's promise isn't wrapped in a second one.
+  void services.mailbox.admin.reset().then((reset) => reset satisfies boolean);
+  // @ts-expect-error count takes a string
+  void services.mailbox.count(1);
+  // A server yields its URL and port.
+  services.app.url satisfies string;
+  services.app.port satisfies number;
+  // A service that starts only for a target that needs it may not have started.
+  services.backend satisfies { readonly url: string; readonly port: number } | undefined;
+  // @ts-expect-error backend has autoStart: false, so it may be undefined
+  void services.backend.url;
 
   await context.goto(services.mailbox.url);
 
@@ -1810,42 +1820,81 @@ test('reads a service without the config type', async ({ services }) => {
   void services['mailbox'].url;
 });
 
-// A config without services hands env and tests an empty record.
-defineConfig({
-  targets: [
-    {
-      engine: paneEngine,
-      command: {
-        executable: 'node',
-        env: ({ services }) => {
-          // @ts-expect-error the config has no services
-          void services.mailbox;
-
-          return { PORT: '3000' };
-        },
-      },
-      readyUrl: 'http://127.0.0.1:3000',
-    },
-  ],
-});
-
-// satisfies E2EConfig still takes a config with services, and env sees them untyped.
+// satisfies E2EConfig still takes a config with services and a target that needs one.
 void ({
-  services: { mailbox },
-  targets: [
-    {
-      engine: paneEngine,
-      command: {
-        executable: 'node',
-        env: ({ services }) => ({ MAILBOX: String(services['mailbox']) }),
-      },
-      readyUrl: 'http://127.0.0.1:4000',
-    },
-  ],
+  services: { mailbox, app: server({ executable: 'node', env: ({ services }) => ({ MAILBOX: String(services['mailbox']) }) }) },
+  targets: [{ engine: paneEngine, needs: ['app'] }],
 } satisfies E2EConfig);
 
 // A config from defineConfig is still an E2EConfig.
 void (servicesConfig satisfies E2EConfig);
+
+// A web engine opens its app on a service the config declares; defineConfig checks the name and the value.
+const frontend = server({ executable: 'pnpm', args: ({ port }) => ['dev', '--port', String(port)] });
+const servedConfig = defineConfig({
+  services: { frontend, mailbox, backend: server({ executable: 'node', autoStart: false }) },
+  targets: [
+    { name: 'chromium', engine: webEngine({ app: { service: 'frontend' } }) },
+    { name: 'staging', engine: webEngine({ app: { url: 'https://staging.example' } }), needs: ['mailbox'] },
+    { name: 'api', engine: paneEngine, needs: ['backend', 'mailbox'] },
+  ],
+});
+void (servedConfig satisfies E2EConfig);
+test.extend<{}, {}, typeof servedConfig>()('reads the frontend URL', async ({ services }) => {
+  services.frontend.url satisfies string;
+  services.backend satisfies { readonly url: string; readonly port: number } | undefined;
+});
+defineConfig({
+  services: { frontend },
+  // @ts-expect-error app.service names a service the config doesn't have
+  targets: [{ engine: webEngine({ app: { service: 'frontnd' } }) }],
+});
+defineConfig({
+  services: { counter: defineService({ async *start() { yield { count: 1 }; } }) },
+  // @ts-expect-error an app's service must yield { url: string }
+  targets: [{ engine: webEngine({ app: { service: 'counter' } }) }],
+});
+declare const someService: string;
+defineConfig({
+  services: { frontend },
+  // @ts-expect-error app.service must be a literal name, so the config can check it
+  targets: [{ engine: webEngine({ app: { service: someService } }) }],
+});
+declare const maybeService: 'frontend' | 'missing';
+defineConfig({
+  services: { frontend },
+  // @ts-expect-error every member of a service-name union must be configured
+  targets: [{ engine: webEngine({ app: { service: maybeService } }) }],
+});
+// Broadly annotated engines and targets still compile in defineConfig without requiring a service.
+const annotatedWeb: WebEngine = webEngine({ app: { url: 'https://staging.example' } });
+declare const communityEngine: Engine<unknown, 'tv'>;
+const broadAnnotatedTarget: Target = { engine: annotatedWeb };
+defineConfig({
+  targets: [{ engine: annotatedWeb }, { engine: communityEngine }, broadAnnotatedTarget],
+});
+defineConfig({
+  services: { frontend },
+  // @ts-expect-error needs names a service the config doesn't have
+  targets: [{ engine: paneEngine, needs: ['backend'] }],
+});
+// @ts-expect-error needs lists service names
+defineConfig({ services: { frontend }, targets: [{ engine: paneEngine, needs: [1] }] });
+// A server's env function types the services before it from an annotation, since server() can't see the config.
+server({
+  executable: 'node',
+  env: async ({ port, services }: ServerEnvContext<{ mailbox: typeof mailbox }>) => {
+    services.mailbox.url satisfies string;
+    (await services.mailbox.count('ada')) satisfies number;
+    // @ts-expect-error the annotation names no service called sms
+    void services.sms;
+    return { PORT: String(port), MAILBOX_URL: services.mailbox.url };
+  },
+});
+// @ts-expect-error a server's port is a number
+server({ executable: 'node', port: '3000' });
+// @ts-expect-error a server's args function returns strings
+server({ executable: 'node', args: ({ port }) => [port] });
 
 // A SharedArrayBuffer can't be copied to a test. defineService refuses it,
 // and its type in a test is never.
@@ -1953,28 +2002,17 @@ defineService({
   },
 });
 
-declare const server: import('node:http').Server;
+declare const httpServer: import('node:http').Server;
 
 defineService({
   // @ts-expect-error a server's methods take callbacks
   async *start() {
-    yield { server };
+    yield { server: httpServer };
   },
 });
 
-defineConfig({
-  targets: [
-    {
-      engine: paneEngine,
-      command: {
-        executable: 'node',
-        // @ts-expect-error env returns string values
-        env: () => ({ PORT: 4000 }),
-      },
-      readyUrl: 'http://127.0.0.1:4000',
-    },
-  ],
-});
+// @ts-expect-error a server's env returns string values
+server({ executable: 'node', env: () => ({ PORT: 4000 }) });
 
 // defineConfig refuses a key a target doesn't have, as satisfies E2EConfig does, and keeps the target's engine type.
 // @ts-expect-error a target's platform is its engine's; the target declares none
@@ -1987,19 +2025,10 @@ test.extend<{}, {}, typeof paneDefined>()('keeps the pane through defineConfig',
 type PaneOnlyConfig = { readonly targets: readonly [{ readonly engine: typeof paneEngine }] };
 defineConfig<PaneOnlyConfig>({ targets: [{ engine: paneEngine }] });
 
-// defineConfig refuses a key E2EConfig doesn't have, as satisfies E2EConfig does, and still types env from services.
+// defineConfig refuses a key E2EConfig doesn't have, as satisfies E2EConfig does.
 defineConfig({
   services: { mailbox },
-  targets: [
-    {
-      engine: paneEngine,
-      command: {
-        executable: 'node',
-        env: ({ services }) => ({ MAILBOX_URL: services.mailbox.url }),
-      },
-      readyUrl: 'http://127.0.0.1:3000',
-    },
-  ],
+  targets: [{ engine: paneEngine }],
   // @ts-expect-error E2EConfig has no key called bogus
   bogus: true,
 });
@@ -2596,7 +2625,7 @@ void blurTarget.blur('input');
 void (true satisfies (Exclude<import('e2e/engine').LocatorActionKind, (typeof import('@e2e-dev/core/lib/engine/contract').KNOWN_LOCATOR_ACTION_KINDS)[number]> extends never ? true : false));
 
 // An engine's extension types its screens and app too, so launch() and a config's test.extend read them without a hand-written type.
-const mixedContext = await launch(Math.random() > 0.5 ? webEngine() : mobile({ platform: 'ios', app: { bundleId: 'dev.shop.app' } }));
+const mixedContext = await launch(Math.random() > 0.5 ? webEngine({ app: { url: 'https://shop.example' } }) : mobile({ platform: 'ios', app: { bundleId: 'dev.shop.app' } }));
 // @ts-expect-error A mobile context cannot open tabs.
 void mixedContext.newScreen();
 // @ts-expect-error A mobile screen has no document title.
@@ -2611,8 +2640,8 @@ if (mixedContext.platform === 'ios') {
   // @ts-expect-error Web has no app installation.
   void mixedContext.app.install();
 }
-const webContext = await launch(webEngine());
-const plainWeb: Context = await launch(webEngine());
+const webContext = await launch(webEngine({ app: { url: 'https://shop.example' } }));
+const plainWeb: Context = await launch(webEngine({ app: { url: 'https://shop.example' } }));
 void (plainWeb.storage.get() satisfies Promise<Blob>);
 void (webContext satisfies WindowContext<WebScreen>);
 void (webContext.newScreen() satisfies Promise<WebScreen>);
