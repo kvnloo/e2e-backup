@@ -67,14 +67,21 @@ export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'm
   let screen: readonly string[] = [];
   try {
     const attempt = session.attempt(undefined);
-    context = attempt.client.context;
-    members = context === undefined ? [] : Object.keys(context).filter((name) => !CORE_CONTEXT_MEMBERS.has(name));
-    appMembers = Object.entries(Object.getOwnPropertyDescriptors(attempt.client.app))
-      .filter(([name]) => !CORE_APP_MEMBERS.has(name))
-      .flatMap(([name, descriptor]) => describeAppMember(name, descriptor, context));
-    screen = Object.entries(Object.getOwnPropertyDescriptors(attempt.client.screen))
-      .filter(([name]) => (name !== 'navigate' && name !== 'back') || attempt.session.verbs.has(name))
-      .map(([name, descriptor]) => SCREEN_HINTS.get(name) ?? (typeof descriptor.value === 'function' ? `${name}()` : name));
+    try {
+      context = attempt.client.context;
+      members = context === undefined ? [] : Object.keys(context).filter((name) => !CORE_CONTEXT_MEMBERS.has(name));
+    } catch {
+    }
+    try {
+      appMembers = describeAppMembers(attempt.client.app);
+    } catch {
+    }
+    try {
+      screen = Object.entries(Object.getOwnPropertyDescriptors(attempt.client.screen))
+        .filter(([name]) => (name !== 'navigate' && name !== 'back') || attempt.session.verbs.has(name))
+        .map(([name, descriptor]) => SCREEN_HINTS.get(name) ?? (typeof descriptor.value === 'function' ? `${name}()` : name));
+    } catch {
+    }
   } catch {
   }
   const windows = ['screens', 'waitForScreen', 'newScreen'].filter((name) => context !== undefined && name in context).map((name) => `${name}()`);
@@ -93,19 +100,34 @@ export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'm
 
 const CORE_APP_MEMBERS: ReadonlySet<string> = new Set(['open', 'close', 'logs', 'errors']);
 
-/** Describes one engine-added `app` member from its own descriptor without invoking getters. */
-function describeAppMember(name: string, descriptor: PropertyDescriptor, context: object | undefined): readonly string[] {
-  const value: unknown = descriptor.value;
-  if (name === 'menu' && typeof value === 'object' && value !== null) {
-    const methods = Object.getOwnPropertyDescriptors(value);
-    if (typeof methods['items']?.value === 'function' && typeof methods['click']?.value === 'function') {
-      const platform = context !== undefined ? Object.getOwnPropertyDescriptor(context, 'platform')?.value : undefined;
-      if (platform === 'windows' || (platform === 'electron' && process.platform !== 'darwin')) return [];
-      return ['menu.items(), menu.click(path)'];
+/** Describes engine-added enumerable `app` members from their own descriptors without invoking getters. */
+function describeAppMembers(app: object): readonly string[] {
+  const out: string[] = [];
+  for (const name of Object.keys(app)) {
+    if (CORE_APP_MEMBERS.has(name)) continue;
+    try {
+      const value: unknown = Object.getOwnPropertyDescriptor(app, name)?.value;
+      if (typeof value === 'function') {
+        out.push(`${name}()`);
+      } else if (typeof value === 'object' && value !== null) {
+        let nested: string[] = [];
+        try {
+          nested = Object.keys(value)
+            .filter((child) => typeof Object.getOwnPropertyDescriptor(value, child)?.value === 'function')
+            .map((child) => `${name}.${child}()`);
+        } catch {
+          // A proxied member whose ownKeys or descriptor trap throws falls back to its own name.
+        }
+        if (nested.length > 0) out.push(...nested);
+        else out.push(name);
+      } else {
+        out.push(name);
+      }
+    } catch {
+      out.push(name);
     }
   }
-  if (name === 'evaluate' && typeof value === 'function') return ['evaluate(fn, arg?)'];
-  return [typeof value === 'function' ? `${name}()` : name];
+  return out;
 }
 
 const SCREEN_HINTS = new Map([

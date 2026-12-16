@@ -81,7 +81,7 @@ export function defineDesktop(
           if (disposal !== undefined) throw new EngineError('INVALID_STATE', 'cannot open a context on a disposed desktop runtime', { retryable: false });
           if (openOptions.signal.aborted) throw new EngineError('CANCELLED', 'opening the desktop handle was cancelled', { retryable: false });
           surface.open(openOptions);
-          return openHandle(surface, resolved.physicalInput);
+          return openHandle(surface, resolved.physicalInput, platform);
         },
         dispose: ({ signal, timeoutMs }) => disposal ??= surface.dispose(signal, timeoutMs),
       };
@@ -89,7 +89,7 @@ export function defineDesktop(
   });
 }
 
-function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
+function openHandle(surface: DesktopSurface, physical: boolean, platform: DesktopPlatform): DesktopHandle {
   const held = revocableHandle(surface, ({ signal, timeoutMs }) => surface.close(signal, timeoutMs), 'desktop context');
   return {
     observe: async (options, call) => held.value.observe(call, options),
@@ -116,19 +116,21 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
       focus: async ({ id }, call) => held.value.activateScreen(id, call),
       close: async ({ id }, call) => held.value.closeScreen(id, call),
     },
-    extend: (step) => ({
-      app: {
-        menu: desktopMenu(() => held.value, step),
-      },
-      metadata: {
-        get driverVersion() {
-          return held.value.driverVersion;
+    extend: (step) => {
+      const menu = desktopMenu(() => held.value, step);
+      return {
+        // On Windows `app.menu` stays callable (throwing UNSUPPORTED_CAPABILITY) while non-enumerable so MCP omits unusable macOS-only calls.
+        app: platform === 'macos' ? { menu } : (Object.defineProperty({}, 'menu', { value: menu, enumerable: false }) as { readonly menu: typeof menu }),
+        metadata: {
+          get driverVersion() {
+            return held.value.driverVersion;
+          },
         },
-      },
-      screen: (_screen, step) => ({
-        mouse: createDesktopMouse(() => held.value, step),
-      }),
-    }),
+        screen: (_screen, step) => ({
+          mouse: createDesktopMouse(() => held.value, step),
+        }),
+      };
+    },
     dispose: (options) => held.dispose(options),
   };
 }
