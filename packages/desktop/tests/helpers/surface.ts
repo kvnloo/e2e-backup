@@ -40,11 +40,12 @@ export interface Launch {
   readonly projectRoot?: string;
   readonly platform?: DesktopPlatform;
   readonly env?: Readonly<Record<string, string>>;
+  readonly resolveFile?: (projectRoot: string, entry: string) => Promise<string>;
 }
 
-export async function startedSurface(scenario: Scenario | FakeDriver = {}, { options = {}, runHeaded = false, launchArguments, app, projectRoot = process.cwd(), platform = 'macos', env }: Launch = {}) {
+export async function startedSurface(scenario: Scenario | FakeDriver = {}, { options = {}, runHeaded = false, launchArguments, app, projectRoot = process.cwd(), platform = 'macos', env, resolveFile }: Launch = {}) {
   const fake = 'calls' in scenario ? scenario : fakeDriver(scenario);
-  const surface = new DesktopSurface(resolveOptions({ settle: false, ...options }), platform, () => fake);
+  const surface = new DesktopSurface(resolveOptions({ settle: false, ...options }), platform, () => fake, resolveFile);
   surfaces.push(surface);
   const logs: string[] = [];
   await surface.start({
