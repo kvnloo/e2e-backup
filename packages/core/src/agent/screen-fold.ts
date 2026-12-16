@@ -18,6 +18,8 @@ const MAX_CHARS = 24_000;
 const NODE_LINE = /^( *)#(\S+)(?: (\S+))?/;
 const STATES = /\[([^\]]*)\]$/;
 const TEST_ID = /\btestid="(?:[^"\\]|\\.)*"/g;
+const COLUMN_ATTR = /\bcolumn="(?:[^"\\]|\\.)*"/;
+const DATA_CELL_ROLES: ReadonlySet<string> = new Set(['cell', 'textbox']);
 const MARKED_STATES: readonly string[] = ['focused', 'selected'];
 const MAX_MARKED = 3;
 
@@ -103,6 +105,23 @@ function hasContentFeedRole(node: ListedNode): boolean {
   return CONTENT_FEED_ROLES.has(node.role) || node.children.some(hasContentFeedRole);
 }
 
+function isMultiColumnRow(node: ListedNode): boolean {
+  let cells = 0;
+  const count = (current: ListedNode): boolean => {
+    for (const child of current.children) {
+      if (child.hidden) continue;
+      if (COLUMN_ATTR.test(child.line) || DATA_CELL_ROLES.has(child.role)) {
+        cells += 1;
+        if (cells >= 2) return true;
+        continue;
+      }
+      if (count(child)) return true;
+    }
+    return false;
+  };
+  return count(node);
+}
+
 function foldThreshold(
   role: string,
   run: readonly ListedNode[],
@@ -114,6 +133,7 @@ function foldThreshold(
   if (!NAV_ITEMS.has(role) || run.length <= FOLD_RUN || run.length > FOLD_NAV_RUN) return { limit: FOLD_RUN, navLines: 0 };
   if (!inNavLandmark && !inDesktopWindow) return { limit: FOLD_RUN, navLines: 0 };
   if (role === 'listitem' && run.some(hasContentFeedRole)) return { limit: FOLD_RUN, navLines: 0 };
+  if (role === 'treeitem' && run.some(isMultiColumnRow)) return { limit: FOLD_RUN, navLines: 0 };
   let totalLines = 0;
   const signatures = new Set<string>();
   for (const node of run) {
