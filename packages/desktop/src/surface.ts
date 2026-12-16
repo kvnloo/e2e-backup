@@ -517,7 +517,12 @@ export class DesktopSurface {
     } finally {
       this.closingApp -= 1;
     }
-    await this.waitReadable(operation, target.label, { attached: false, runningBefore: launched.running_before ?? [] });
+    await this.waitReadable(operation, target.label, {
+      attached: false,
+      runningBefore: launched.running_before ?? [],
+      launchArguments: launchArgs.length > 0,
+      openFiles: hasOpenFiles,
+    });
   }
 
   private async resolveOpenFiles(operation: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<readonly string[]> {
@@ -579,7 +584,11 @@ export class DesktopSurface {
     );
   }
 
-  private async waitReadable(operation: EngineCall, label: string, opened: { readonly attached: boolean; readonly runningBefore: readonly number[] }): Promise<void> {
+  private async waitReadable(
+    operation: EngineCall,
+    label: string,
+    opened: { readonly attached: boolean; readonly runningBefore: readonly number[]; readonly launchArguments?: boolean; readonly openFiles?: boolean },
+  ): Promise<void> {
     let shown: string | undefined;
     await windowReadable(operation, {
       ...opened,

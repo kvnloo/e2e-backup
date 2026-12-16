@@ -15,6 +15,8 @@ export interface LaunchedApp {
   readonly foreground: boolean;
   readonly attached: boolean;
   readonly runningBefore: readonly number[];
+  readonly launchArguments?: boolean;
+  readonly openFiles?: boolean;
   read(timeoutMs: number): Promise<WindowsRead>;
   readable(read: WindowsRead): ProjectedScreen | undefined;
   inDock(): boolean;
@@ -72,7 +74,9 @@ export async function windowReadable(operation: EngineCall, launched: LaunchedAp
       sawWindow = true;
     } else if (current !== undefined) {listedNone = true;}
     if (await launched.exited()) {
-      const quit = launched.attached ? `${app} quit while the session attached to it` : `${app} quit right after it launched, before it showed a window${handOffClause(': ', launched.runningBefore)}`;
+      const quit = launched.attached
+        ? `${app} quit while the session attached to it`
+        : `${app} quit right after it launched, before it showed a window${handOffClause(': ', launched.runningBefore, launched.launchArguments, launched.openFiles)}`;
       throw new EngineError('ENGINE_FAILURE', quit, { retryable: false });
     }
     if (launched.attached && noWindow) return;
