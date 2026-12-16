@@ -6,6 +6,7 @@ export interface DesktopApp {
   readonly bundleId?: string;
   readonly appPath?: string;
   readonly launchArguments?: ResolvedLaunchArguments;
+  readonly openFiles?: readonly string[];
 }
 
 export type NamedDesktopApp = DesktopApp & ({ readonly bundleId: string } | { readonly bundleId?: undefined; readonly appPath: string });
@@ -43,10 +44,11 @@ export function validateDesktopApp(app: DesktopAppOptions, platform: DesktopPlat
       "app.readyUrl belongs in services: use its path as readyPath in server({ executable, args, host, port, readyPath }). If the runner does not start the app's server, remove app.readyUrl.",
     );
   }
-  rejectUnknownKeys('app', app, ['bundleId', 'appPath', 'launchArguments']);
+  rejectUnknownKeys('app', app, ['bundleId', 'appPath', 'launchArguments', 'openFiles']);
   const bundleId = nonEmpty(app.bundleId, 'app.bundleId');
   const appPath = nonEmpty(app.appPath, 'app.appPath');
   const launchArguments = checkLaunchArguments('app.launchArguments', app.launchArguments);
+  const openFiles = checkOpenFiles('app.openFiles', app.openFiles);
   if (appPath !== undefined && !/\.app[/\\]?$/.test(appPath) && !/\.exe$/i.test(appPath)) {
     throw new ConfigurationError('INVALID_CONFIG', `app.appPath must name a macOS .app bundle or a Windows .exe, got ${JSON.stringify(appPath)}`);
   }
@@ -56,7 +58,10 @@ export function validateDesktopApp(app: DesktopAppOptions, platform: DesktopPlat
       "app.launchArguments is an object, which only a macOS app reads, as user defaults; a Windows desktop() target takes a list of command-line arguments, such as ['--profile', 'test']",
     );
   }
-  const settings = launchArguments === undefined ? {} : { launchArguments };
+  const settings = {
+    ...(launchArguments === undefined ? {} : { launchArguments }),
+    ...(openFiles === undefined ? {} : { openFiles }),
+  };
   if (bundleId !== undefined) return { bundleId, ...(appPath === undefined ? {} : { appPath }), ...settings };
   if (appPath === undefined) {
     throw new ConfigurationError(
@@ -65,6 +70,25 @@ export function validateDesktopApp(app: DesktopAppOptions, platform: DesktopPlat
     );
   }
   return { appPath, ...settings };
+}
+
+function checkOpenFiles(label: string, declared: unknown): readonly string[] | undefined {
+  if (declared === undefined) return undefined;
+  if (!Array.isArray(declared)) {
+    const got = declared === null ? 'null' : `a ${typeof declared}`;
+    throw new ConfigurationError('INVALID_CONFIG', `${label} must be an array of file paths, got ${got}`);
+  }
+  const files: string[] = [];
+  for (const [index, entry] of declared.entries()) {
+    if (typeof entry !== 'string' || entry.trim() === '') {
+      throw new ConfigurationError('INVALID_CONFIG', `${label} item ${index} must be a non-empty file path`);
+    }
+    if (entry.includes('\u0000')) {
+      throw new ConfigurationError('INVALID_CONFIG', `${label} item ${index} holds a NUL character`);
+    }
+    files.push(entry);
+  }
+  return files;
 }
 
 function nonEmpty(value: unknown, label: string): string | undefined {

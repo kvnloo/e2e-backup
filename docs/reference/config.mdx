@@ -749,6 +749,7 @@ target's `app` into the engine's `app`.
 | [`appPath`](#apppath) | `mobile()`, `desktop()`, `electron()` | `string` |
 | [`linkBase`](#linkbase) | `mobile()` | `string` |
 | [`launchArguments`](#launcharguments) | `mobile()`, `desktop()`, `electron()` | `string[]`, or on `mobile()` and a macOS `desktop()`, `Record<string, LaunchArgumentValue>` |
+| [`openFiles`](#openfiles) | `desktop()` | `string[]` |
 | [`permissions`](#permissions) | `web()`, `mobile()` | `Record<string, AppPermissionState \| undefined> \| 'all'` |
 
 #### `url`
@@ -896,6 +897,29 @@ type LaunchArguments = readonly string[] | Readonly<Record<string, LaunchArgumen
 | Throws | When |
 | --- | --- |
 | `INVALID_CONFIG` | A list item that is not a string, an object on `electron()` or a Windows `desktop()`, an empty name, or a name or value that breaks the rules above. The engine adds its own rules: see [the mobile reference](/reference/mobile#launch-arguments-and-permissions). |
+
+#### `openFiles`
+
+Local file paths a `desktop()` target opens as documents on every fresh launch:
+`app.open()` and `app.open({ restart: true })`. Relative paths resolve against
+the project root.
+
+```ts
+openFiles: ['fixtures/sample.png'],
+```
+
+- On macOS, paths pass through LaunchServices rather than raw `--args`, so
+  sandboxed apps such as Preview and TextEdit receive file access without
+  permission dialogs. Keep `launchArguments` for process flags.
+- On Windows, paths pass as positional command-line arguments after
+  `launchArguments`.
+- Only `desktop()` takes `openFiles`. Other built-in engines reject it as an
+  unknown key.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_CONFIG` | Not an array of strings, an empty or blank entry, or an entry holding a NUL character. |
+| `ENGINE_FAILURE` | Launching the app when a resolved path does not exist or cannot be accessed. |
 
 #### `permissions`
 

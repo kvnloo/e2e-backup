@@ -6,6 +6,13 @@ export type DesktopAppOptions = (
   | { readonly appPath: string; readonly bundleId?: string | undefined }
 ) & {
   readonly launchArguments?: LaunchArguments | undefined;
+  /**
+   * Local file paths to open as documents on every fresh launch
+   * (`app.open()`, `app.open({ restart: true })`), resolved against the
+   * project root when relative. On macOS they pass through LaunchServices so
+   * sandboxed apps receive file access without permission dialogs.
+   */
+  readonly openFiles?: readonly string[] | undefined;
 };
 
 /** The desktop operating system the engine drives, as its platform label. */

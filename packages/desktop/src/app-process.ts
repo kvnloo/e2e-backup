@@ -36,6 +36,7 @@ interface LaunchRecord {
 
 interface LaunchSpec {
   readonly arguments: readonly string[];
+  readonly openFiles: readonly string[];
   readonly macos: boolean;
   readonly environment: Readonly<Record<string, string>>;
   readonly activate: boolean;
@@ -93,6 +94,7 @@ export class AppProcess {
       (started = driver.launch({
         ...(('path' in target ? { path: target.path } : { bundleId: target.bundleId }) satisfies Partial<LaunchOptions>),
         arguments: [...(spec.macos ? FRESH_STATE_ARGUMENTS : []), ...spec.arguments],
+        ...(spec.openFiles.length > 0 ? ({ openFiles: [...spec.openFiles] } satisfies Partial<LaunchOptions>) : {}),
         environment: spec.environment,
         token,
         activate: spec.activate,
@@ -111,7 +113,7 @@ export class AppProcess {
         }, () => undefined);
         this.pending = { target: target.label, token, settled };
       }
-      throw this.launchFailure(cause, target, spec.arguments.length > 0);
+      throw this.launchFailure(cause, target, spec.arguments.length > 0, spec.openFiles.length > 0);
     }
     this.appName = launched.app === '' ? target.label : launched.app;
     this.pid = launched.pid;
@@ -152,10 +154,10 @@ export class AppProcess {
     return copy;
   }
 
-  private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean): Error {
+  private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean, openFiles = false): Error {
     if (cause instanceof DriverFailure && cause.notDelivered) {
       if (cause.code === 'APP_NOT_FOUND') return new EngineError('ENGINE_FAILURE', `${cause.message}; check the engine's app.bundleId or app.appPath`, { retryable: false, cause });
-      if (cause.details.kind === 'not_started') return new EngineError('ENGINE_FAILURE', `launch ${target.label}: ${cause.message}${secondCopyClause('; ', cause.runningBefore, launchArguments)}`, { retryable: false, cause });
+      if (cause.details.kind === 'not_started') return new EngineError('ENGINE_FAILURE', `launch ${target.label}: ${cause.message}${secondCopyClause('; ', cause.runningBefore, launchArguments, openFiles)}`, { retryable: false, cause });
     }
     if (cause instanceof DriverFailure && cause.details.kind === 'unclaimed') {
       return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${cause.message}, so none can be shown to be its own; the end of the attempt looks for it again${handOffClause('; ', cause.runningBefore)}`, { retryable: false, cause });

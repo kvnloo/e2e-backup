@@ -31,11 +31,18 @@ export function handOffClause(lead: string, before: readonly number[]): string {
   return `${lead}${running}, and an app that runs one copy at a time hands the launch to ${one ? 'that copy' : 'a running copy'} and exits. If this app does, quit the running ${one ? 'copy' : 'copies'} first, or drive ${one ? 'it' : 'one'} with desktop({ attach: true }): otherwise the engine drives only a copy it launched`;
 }
 
-export function secondCopyClause(lead: string, before: readonly number[], launchArguments: boolean): string {
+export function secondCopyClause(lead: string, before: readonly number[], launchArguments: boolean, openFiles = false): string {
   const copies = before.filter(alive);
   if (copies.length === 0) return '';
   const one = copies.length === 1;
   const running = one ? `a copy of it is already running (process ${copies[0]})` : `copies of it are already running (processes ${copies.join(', ')})`;
-  const attach = launchArguments ? 'remove the target\'s launchArguments, which no running copy can be given, and work' : 'work';
+  const attach =
+    launchArguments && openFiles
+      ? "remove the target's launchArguments and openFiles, which desktop({ attach: true }) does not pass to a running copy, and work"
+      : launchArguments
+        ? "remove the target's launchArguments, which no running copy can be given, and work"
+        : openFiles
+          ? "remove the target's openFiles, which desktop({ attach: true }) does not open in a running copy, and work"
+          : 'work';
   return `${lead}${running}, and an app that always runs, such as Finder, starts no second copy. If this app does, ${attach} in the running ${one ? 'copy' : 'one'} from an e2e mcp session with desktop({ attach: true })`;
 }
