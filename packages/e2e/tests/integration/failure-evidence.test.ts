@@ -67,6 +67,24 @@ test('fails inside toPass', async ({ screen }) => {
 });
 `;
 
+/** Line 5 rejects with a string, which has no stack at all; line 14 fails with an error line 13 already failed with and caught. */
+const CARRIED_LINE_TESTS = `import { test } from 'e2e';
+
+test('rejects a step with a string', async ({ screen }) => {
+  await screen.navigate('/');
+  await test.step('check out', async () => {
+    throw 'out of stock';
+  });
+});
+
+test('fails a second step with an error the first was caught for', async ({ screen }) => {
+  await screen.navigate('/');
+  const rejected = Promise.reject(Object.assign(new Error('sold out'), { stack: 'Error: sold out' }));
+  await test.step('caught', () => rejected).catch(() => undefined);
+  await test.step('thrown on', () => rejected);
+});
+`;
+
 const TEARDOWN_TEST = `import { test } from 'e2e';
 
 test.afterEach(async ({ screen }) => {
@@ -204,6 +222,33 @@ describe('failure evidence', () => {
           // A failed step reports the same line, which is how a report finds the step that ended the attempt.
           expect(attempt.steps.filter((step) => step.api === 'expect.toHaveCount').map((step) => step.error?.source)).toContainEqual(attempt.error?.source);
         }
+      } finally {
+        project.cleanup();
+      }
+    },
+    30_000,
+  );
+
+  it(
+    'names the line of the step that failed last when what it threw has no stack of its own to say so',
+    async () => {
+      const fake = createFakeEngine({ platform: 'web' });
+      const { outcome, project } = await runProject(
+        { 'tests/carried.e2e.mjs': CARRIED_LINE_TESTS },
+        { appUrl: FAKE_APP_URL, config: fakeConfig(fake, { tests: 'tests/**/*.e2e.mjs' }) },
+      );
+      try {
+        assertValidReport(outcome.report);
+        for (const [title, step, message, line] of [
+          ['rejects a step with a string', 'check out', 'out of stock', 5],
+          ['fails a second step with an error the first was caught for', 'thrown on', 'sold out', 14],
+        ] as const) {
+          const attempt = reported(outcome, title).attempts.at(-1)!;
+          expect(attempt.error).toMatchObject({ code: 'ERROR', message, source: { file: 'tests/carried.e2e.mjs', line } });
+          expect(attempt.steps.find((candidate) => candidate.label === step)?.error?.source).toEqual(attempt.error?.source);
+        }
+        const caught = reported(outcome, 'fails a second step with an error the first was caught for').attempts.at(-1)!.steps.find((step) => step.label === 'caught');
+        expect(caught?.error?.source).toMatchObject({ file: 'tests/carried.e2e.mjs', line: 13 });
       } finally {
         project.cleanup();
       }

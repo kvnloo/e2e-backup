@@ -2,7 +2,7 @@
 
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { classifyError, serializeError, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { StepRecorder } from '@e2e-dev/core/lib/run/steps';
 import { reportProgress, type StepProgress } from '../../src/run/records.ts';
 import { AgentError } from '@e2e-dev/core/lib/agent/error';
@@ -43,6 +43,9 @@ describe('StepRecorder.replaying', () => {
   });
 });
 
+/** The frame a stack keeps when a timer rejected the work: none in the project. */
+const TIMER_FRAME = '    at listOnTimeout (node:internal/timers:644:9)';
+
 describe('StepRecorder step source', () => {
   it('names the test line the step was called from when it knows the project root, and nothing otherwise', async () => {
     // The tests directory stands in for a project root: the runner's own frames lie outside it, as they do in a real project.
@@ -58,25 +61,94 @@ describe('StepRecorder step source', () => {
     const projectRoot = path.join(process.cwd(), 'tests');
     const steps = new StepRecorder('attempt', { projectRoot });
     for (const thrown of [new TestError('ASSERTION_FAILED', 'wrong text'), new Error('boom')]) {
-      thrown.stack = `${thrown.name}: ${thrown.message}\n    at listOnTimeout (node:internal/timers:644:9)`;
+      thrown.stack = `${thrown.name}: ${thrown.message}\n${TIMER_FRAME}`;
       await steps.run('assertion', 'expect.toHaveText', 'status', async () => { throw thrown; }).catch(() => undefined);
       const step = steps.all().at(-1);
       expect(step?.error?.source).toMatchObject({ file: 'unit/step-progress.test.ts', line: step?.source?.line });
-      // The attempt classifies what the step threw again: a plain error gets a new wrapper there.
-      expect(serializeError(classifyError(thrown), { projectRoot }).source).toEqual(step?.error?.source);
+      // The attempt classifies what the step threw again: a plain error gets a new wrapper there, with another stack.
+      expect(steps.sourceOf(thrown)).toEqual(step?.error?.source);
     }
+  });
+
+  it('carries the line of a step that rejected with a string or another primitive to the attempt, and throws the value on as it was', async () => {
+    const projectRoot = path.join(process.cwd(), 'tests');
+    const steps = new StepRecorder('attempt', { projectRoot });
+    for (const thrown of ['out of stock', 404, undefined]) {
+      const caught: unknown = await steps.group('Check out', () => { throw thrown; }).catch((error: unknown) => error);
+      expect(caught).toBe(thrown);
+      const step = steps.all().at(-1);
+      expect(step?.error).toMatchObject({ code: 'ERROR', source: { file: 'unit/step-progress.test.ts', line: step?.source?.line } });
+      expect(steps.sourceOf(thrown)).toEqual(step?.error?.source);
+    }
+    expect(steps.sourceOf('never thrown')).toBeUndefined();
+  });
+
+  it('names the step that failed last when one error fails two steps in turn', async () => {
+    const projectRoot = path.join(process.cwd(), 'tests');
+    const steps = new StepRecorder('attempt', { projectRoot });
+    const shared = new TestError('ASSERTION_FAILED', 'wrong text');
+    shared.stack = `TestError: wrong text\n${TIMER_FRAME}`;
+    const rejected = Promise.reject(shared);
+    await steps.group('caught', () => rejected).catch(() => undefined);
+    await steps.group('thrown on', () => rejected).catch(() => undefined);
+    const [first, second] = steps.all();
+    expect(first?.error?.source).toEqual(first?.source);
+    expect(second?.error?.source).toEqual(second?.source);
+    expect(second?.source?.line).not.toBe(first?.source?.line);
+    expect(steps.sourceOf(shared)).toEqual(second?.source);
+  });
+
+  it('keeps the line of the innermost failed step for the steps around it and for an error that wraps what it threw', async () => {
+    const projectRoot = path.join(process.cwd(), 'tests');
+    const steps = new StepRecorder('attempt', { projectRoot });
+    const inner = new TestError('ASSERTION_FAILED', 'wrong text');
+    inner.stack = `TestError: wrong text\n${TIMER_FRAME}`;
+    const wrapper = new TestError('ASSERTION_FAILED', 'never passed', { cause: inner });
+    wrapper.stack = `TestError: never passed\n${TIMER_FRAME}`;
+    await steps
+      .group('outer', async () => {
+        await steps.run('assertion', 'expect.toHaveText', 'status', async () => { throw inner; }).catch(() => undefined);
+        throw wrapper;
+      })
+      .catch(() => undefined);
+    const [outer, assertion] = steps.all();
+    expect(assertion?.error?.source).toEqual(assertion?.source);
+    expect(assertion?.source?.line).not.toBe(outer?.source?.line);
+    expect(outer?.error?.source).toEqual(assertion?.source);
+    expect(steps.sourceOf(wrapper)).toEqual(assertion?.source);
+    // A later step that fails with the same wrapper did not run that assertion: the line is its own.
+    await steps.group('later', () => { throw wrapper; }).catch(() => undefined);
+    const later = steps.all().at(-1);
+    expect(later?.error?.source).toEqual(later?.source);
+    expect(steps.sourceOf(wrapper)).toEqual(later?.source);
+  });
+
+  it('reports the line of a step that failed inside another call, such as a hook of it, on that call too', async () => {
+    const projectRoot = path.join(process.cwd(), 'tests');
+    const steps = new StepRecorder('attempt', { projectRoot });
+    const thrown = new TestError('ASSERTION_FAILED', 'wrong text');
+    thrown.stack = `TestError: wrong text\n${TIMER_FRAME}`;
+    await steps
+      .run('locator', 'locator.tap', 'button', async () => {
+        await steps.run('assertion', 'expect.toHaveText', 'status', async () => { throw thrown; });
+      })
+      .catch(() => undefined);
+    const [tap, assertion] = steps.all();
+    expect(assertion?.source?.line).not.toBe(tap?.source?.line);
+    expect(tap?.error?.source).toEqual(assertion?.source);
+    expect(steps.sourceOf(thrown)).toEqual(assertion?.source);
   });
 
   it('leaves a step that was cut without a line: the timeout that cut it failed, not the step', async () => {
     const projectRoot = path.join(process.cwd(), 'tests');
     const steps = new StepRecorder('attempt', { projectRoot });
     const cancelled = new TestError('CANCELLED', 'test timed out');
-    cancelled.stack = 'TestError: test timed out\n    at listOnTimeout (node:internal/timers:644:9)';
+    cancelled.stack = `TestError: test timed out\n${TIMER_FRAME}`;
     await steps.run('locator', 'locator.tap', 'tap', async () => { throw cancelled; }).catch(() => undefined);
     const [step] = steps.all();
     expect(step).toMatchObject({ status: 'cancelled' });
     expect(step?.error?.source).toBeUndefined();
-    expect(serializeError(cancelled, { projectRoot }).source).toBeUndefined();
+    expect(steps.sourceOf(cancelled)).toBeUndefined();
   });
 });
 
