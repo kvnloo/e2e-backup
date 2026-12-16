@@ -2,6 +2,7 @@ import { diagnosticCall, EngineError, type SemanticNode } from '../engine/surfac
 import { hasTwinsWithoutTestId, matchedTierRank, relocateDescriptor } from '../cache/relocate.ts';
 import { withAbort } from '../internal/time.ts';
 import { TestError } from '../internal/errors.ts';
+import { sha256Hex } from '../internal/ids.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import type { TraceTargetDescriptor } from '../cache/trace.ts';
@@ -13,6 +14,7 @@ import type { ExecutorObservation, ExecutorObserveOptions, ExecutorTarget } from
 import type { AgentContext } from './invocation.ts';
 import {
   changeShape,
+  interactiveNodeCount,
   isTransitionalObservation,
   observationShape,
   pixelsForModel,
@@ -66,6 +68,9 @@ export class ObservationFeed {
   private readonly shown = new Set<string>();
   private readonly recent: PastScreen[] = [];
   private pendingChange: PendingChange<AgentObservation> | undefined;
+  private lastPixelBaseline:
+    | { readonly textShape: string; readonly digest: string; readonly actionSteps: number }
+    | undefined;
   private pixelsDecided: string | undefined;
   private visionDegraded: VisionDegradation | undefined;
   private pixelsSent = false;
@@ -157,7 +162,17 @@ export class ObservationFeed {
 
   armChange(waitMs: number, confirmsChange?: ConfirmsChange<AgentObservation>): void {
     if (this.newest === undefined) return;
-    const shape = changeShape(this.newest);
+    let shape = changeShape(this.newest);
+    if (
+      shape !== undefined &&
+      this.newest.kind === 'semantic' &&
+      this.newest.pixels === undefined &&
+      interactiveNodeCount(this.newest) === 0 &&
+      this.lastPixelBaseline !== undefined &&
+      this.lastPixelBaseline.textShape === shape
+    ) {
+      shape = `${shape}\n<pixels ${this.lastPixelBaseline.digest}>`;
+    }
     this.pendingChange = shape === undefined ? undefined : {
       shape,
       deadlineMs: Date.now() + waitMs,
@@ -348,6 +363,24 @@ export class ObservationFeed {
 
   private publish(observation: AgentObservation): void {
     this.newest = observation;
+    if (observation.kind === 'pixels') {
+      this.lastPixelBaseline = undefined;
+    } else {
+      const textShape = observationShape({ ...observation, pixels: undefined });
+      if (observation.pixels !== undefined && textShape !== undefined) {
+        this.lastPixelBaseline = {
+          textShape,
+          digest: sha256Hex(observation.pixels.data),
+          actionSteps: this.accounting.metrics.actionSteps,
+        };
+      } else if (
+        this.lastPixelBaseline !== undefined &&
+        (this.lastPixelBaseline.textShape !== textShape ||
+          this.lastPixelBaseline.actionSteps !== this.accounting.metrics.actionSteps)
+      ) {
+        this.lastPixelBaseline = undefined;
+      }
+    }
     if (observation.kind === 'semantic' && observation.truncated) {
       this.observationTruncated = true;
     }
