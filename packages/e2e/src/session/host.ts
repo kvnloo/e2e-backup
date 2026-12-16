@@ -212,7 +212,7 @@ export class SessionHost {
     const apps = await engine.listApps({ signal: effectiveSignal }).catch((cause: unknown) => {
       throw translateEngineError(cause);
     });
-    return formatDiscoveredApps(engine.name, apps, options.query, options.runningOnly === true);
+    return formatDiscoveredApps(engine.name, ref.package, apps, options.query, options.runningOnly === true);
   }
   async close(reason: string, session?: string, endedBy: SessionEndedBy = 'agent'): Promise<SessionClose> {
     if (session === undefined && !this.sessions.hasLive) return { closed: false, text: NOTHING_OPEN };
@@ -752,6 +752,7 @@ export class SessionHost {
 
 function formatDiscoveredApps(
   engineName: string,
+  packageName: string,
   apps: readonly EngineDiscoveredApp[],
   query: string | undefined,
   runningOnly: boolean,
@@ -778,7 +779,7 @@ function formatDiscoveredApps(
   ];
   const filterClause = filterParts.length === 0 ? '' : ` (${filterParts.join(', ')})`;
   const runningClause = runningOnly ? '' : `, ${runningCount} running`;
-  const header = `${filtered.length} ${noun} on ${engineName}${filterClause}${runningClause}. Pass bundleId to open_session; pass options: {attach: true} for a [running] app:`;
+  const header = `${filtered.length} ${noun} on ${engineName}${filterClause}${runningClause}. Pass app: {bundleId: "<id>"} to open_session (or set app.bundleId in e2e.config.ts); for a [running] app on engines that support attaching, pass engine: {package: ${JSON.stringify(packageName)}, options: {attach: true}}:`;
   const lines = filtered.map((app) => {
     const display = formatAppDisplay(app);
     const status = app.running ? ' [running]' : '';
