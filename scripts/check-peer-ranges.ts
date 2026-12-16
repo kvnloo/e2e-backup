@@ -11,6 +11,9 @@
  * (ERESOLVE). `restore-peer-ranges.ts` puts the ranges back after a publish;
  * this check is what notices when it did not run.
  *
+ * The floor must exist and supply every engine import. Dropping a supported
+ * sibling minor requires a breaking changeset (see `peer-floors.ts`).
+ *
  * It also holds every package that drives agent-device to the engine's pin
  * (`agent-device-pins.ts`): the version check between them runs only once a
  * device is leased, so a pin a bump missed would install and then fail.
@@ -20,7 +23,10 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { relative } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { parseChangesetFile } from '@changesets/parse';
+import { peerFloors } from './peer-floors.ts';
 import { agentDevicePins, engineReleases } from './agent-device-pins.ts';
 import { REPO_ROOT, isWidePeerRange, publicPackages, siblingPeers } from './public-packages.ts';
 
@@ -47,6 +53,15 @@ function git(...args: string[]): string | undefined {
     return undefined;
   }
 }
+
+const dir = join(REPO_ROOT, '.changeset');
+const changesets = readdirSync(dir)
+  .filter((file) => file.endsWith('.md') && file !== 'README.md')
+  .map((file) => parseChangesetFile(readFileSync(join(dir, file), 'utf8')));
+const config = JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')) as { fixed: string[][] };
+const floors = peerFloors(packages, changesets, config.fixed, git);
+problems.push(...floors.problems);
+for (const note of floors.notes) process.stderr.write(`${note}\n`);
 
 const pins = agentDevicePins(packages.map(({ manifest }) => manifest), engineReleases(git));
 problems.push(...pins.problems);

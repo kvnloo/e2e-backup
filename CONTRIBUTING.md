@@ -291,6 +291,13 @@ calls (a big launch, `1.0`) opens with `**Release:**` and may be a `minor` or
 `^0.x.y`, which on `0.x` takes patches only, so features as patches reach
 users without a `package.json` edit.
 
+Set a sibling peer's minimum to a published version or the version the
+pending changesets will release. Check that it exports every value you import
+from `e2e/engine` or `@e2e-dev/core/engine`. If raising the minimum drops a
+supported `0.x` minor, give the dependent package a `**Breaking:**` minor
+changeset. Run `git fetch --tags` before `pnpm check` in a checkout without
+release tags.
+
 Changes limited to the apps (testbed, web benchmark, mobile benchmark), docs,
 or CI don't need one. Everything under `apps/` is private and skipped entirely
 (`privatePackages: false`), so none gets a version bump, a changelog, or a git
