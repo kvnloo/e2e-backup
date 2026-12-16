@@ -23,8 +23,14 @@ const registrySlot = realmSlot<SecretRegistry>('e2e.secrets.v1');
 
 const configReferences = realmSlot<AsyncLocalStorage<true>>('e2e.secrets.config-references.v1');
 
+const scopedRegistry = realmSlot<AsyncLocalStorage<SecretRegistry>>('e2e.secrets.scoped.v1');
+
 export function withConfigSecretReferences<T>(load: () => T): T {
   return configReferences.getOrCreate(globalThis, () => new AsyncLocalStorage<true>()).run(true, load);
+}
+
+export function withSecretRegistry<T>(registry: SecretRegistry, load: () => T): T {
+  return scopedRegistry.getOrCreate(globalThis, () => new AsyncLocalStorage<SecretRegistry>()).run(registry, load);
 }
 
 export function setSecretRegistry(registry: SecretRegistry | undefined): void {
@@ -57,7 +63,7 @@ export function unavailableCode(secret: Pick<Secret, 'purpose'>): 'AUTH_CREDENTI
 
 function currentRegistry(): SecretRegistry | undefined {
   if (configReferences.get(globalThis)?.getStore() === true) return undefined;
-  return registrySlot.get(globalThis);
+  return scopedRegistry.get(globalThis)?.getStore() ?? registrySlot.get(globalThis);
 }
 
 function requireRegistry(caller: string, code: 'AUTH_CREDENTIAL_UNAVAILABLE' | 'SECRET_UNAVAILABLE'): SecretRegistry {

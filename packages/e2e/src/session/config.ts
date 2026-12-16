@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { withConfigSecretReferences } from '@e2e-dev/core/lib/secrets';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { resolveConfig, type ResolvedRunConfig } from '../config/resolve-run.ts';
 import { preloadBuiltinReportersIfNeeded } from '../report/builtin.ts';
@@ -28,7 +29,7 @@ export async function loadEngineConfig(
   session: EngineSession,
 ): Promise<ResolvedRunConfig> {
   const gateway = options.gateway ?? 'mcp';
-  const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir, gateway });
+  const engine = await withConfigSecretReferences(() => loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir, gateway }));
   await preloadBuiltinReportersIfNeeded();
   return resolveConfig(
     { targets: [{ engine }] },
