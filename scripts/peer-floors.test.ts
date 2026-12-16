@@ -26,17 +26,23 @@ function bump(name = engine, type = 'patch', summary = 'Fix a bug.') {
 const breaking = bump(engine, 'minor', '**Breaking:** Require a newer runner.');
 
 /** The last engine release used 0.22.0. Older runners lack stepTimeout and 0.24.0 forwards core. */
-function check(floor: string, changesets = [bump()], { peer = 'e2e', before = '0.22.0', version = '0.10.0', runner = '0.24.0', releases = tags } = {}) {
+function check(floor: string, changesets = [bump()], { peer = 'e2e', before = '0.22.0', version = '0.10.0', runner = '0.24.0', releases = tags, shallow = false } = {}) {
   const packages = [
     { path: join(dir, 'runner/package.json'), manifest: { name: 'e2e', version: runner } },
     { path: join(dir, 'core/package.json'), manifest: { name: core, version: runner } },
     { path: join(dir, 'engine/package.json'), manifest: { name: engine, version, peerDependencies: { [peer]: `>=${floor} <1` } } },
   ];
-  return peerFloors(packages, changesets, [['e2e', core]], (command, arg) => {
+  return peerFloors(packages, changesets, [['e2e', core]], (command, arg, ...args) => {
+    if (command === 'rev-parse') return `${shallow}\n`;
     if (command === 'tag') return releases.join('\n');
+    if (command === 'log') {
+      assert.equal(args.at(-1), 'packages/e2e/package.json');
+      assert.ok(args.includes('-S"version": "0.25.0"'));
+      return 'version-commit\n';
+    }
     if (arg === undefined) return undefined;
     if (arg.startsWith(`${engine}@0.10.0:`)) return JSON.stringify({ peerDependencies: { [peer]: `>=${before} <1` } });
-    if (arg === 'e2e@0.24.0:packages/e2e/src/engine/index.ts') return "export * from '@e2e-dev/core/engine';";
+    if (arg === 'e2e@0.24.0:packages/e2e/src/engine/index.ts' || arg === 'version-commit:packages/e2e/src/engine/index.ts') return "export * from '@e2e-dev/core/engine';";
     if (arg.endsWith('packages/core/src/engine/index.ts')) return 'export function fromCore() {}';
     if (arg.startsWith('e2e@0.23.')) return "export { timeout as stepTimeout } from './time.ts';";
     if (arg.startsWith('e2e@0.22.')) return "export { type stepTimeout, TestError } from './time.ts';";
@@ -106,6 +112,14 @@ describe('sibling peer floors', () => {
     assert.match(check('0.25.1', [bump()], versions).problems.join(), /never released/);
   });
 
+  it('reads exports at the version commit even if a later patch is pending', () => {
+    writeFileSync(join(dir, 'runner/CHANGELOG.md'), '## 0.25.0\n');
+    writeFileSync(join(dir, 'engine/src/run.ts'), "import { fromCore, later } from 'e2e/engine';");
+    const result = check('0.25.0', [breaking, bump('e2e')], { runner: '0.25.0' });
+    assert.equal(result.problems.length, 1);
+    assert.match(result.problems.join(), /imports later.*missing at e2e@0.25.0/);
+  });
+
   it('rejects a version skipped after an interrupted publish and names the replacement', () => {
     writeFileSync(join(dir, 'runner/CHANGELOG.md'), '## 0.25.1\n\n## 0.25.0\n');
     writeFileSync(join(dir, 'engine/CHANGELOG.md'), '## 0.11.1\n\n### Patch Changes\n\n- Fix.\n\n## 0.11.0\n\n### Minor Changes\n\n- **Breaking:** New runner.\n');
@@ -123,6 +137,19 @@ describe('sibling peer floors', () => {
     assert.match(check('0.22.1', [bump()], { releases: [] }).problems.join(), /never released/);
   });
 
+  it('does not mistake a published floor for a pending release without full history', () => {
+    writeFileSync(join(dir, 'runner/CHANGELOG.md'), '## 0.24.0\n\n## 0.22.0\n');
+    for (const shallow of [true, false]) {
+      const options = { shallow, releases: shallow ? [`${engine}@0.10.0`] : [] };
+      const result = check('0.24.0', [bump('e2e')], options);
+      assert.deepEqual(result.problems, []);
+      assert.equal(result.notes.length, 1);
+      assert.match(result.notes.join(), shallow ? /git fetch --unshallow --tags/ : /git fetch --tags/);
+      assert.deepEqual(check('0.22.0', [], options).problems, []);
+      assert.match(check('0.22.1', [], options).problems.join(), /never released/);
+    }
+  });
+
   it('checks named runtime imports at the floor, ignoring aliases, comments and type-only imports', () => {
     writeFileSync(join(dir, 'engine/src/run.ts'), `
       // import { missing } from 'e2e/engine';
@@ -135,10 +162,29 @@ describe('sibling peer floors', () => {
     assert.deepEqual(check('0.23.0', [breaking]).problems, []);
   });
 
-  it('checks named members accessed through an engine namespace', () => {
-    writeFileSync(join(dir, 'engine/src/run.ts'), "import * as api from 'e2e/engine'; api.stepTimeout();");
-    assert.match(check('0.22.0').problems.join(), /imports stepTimeout/);
-    assert.deepEqual(check('0.23.0', [breaking]).problems, []);
+  it('checks namespace members and destructuring for static and dynamic imports', () => {
+    for (const source of [
+      "import * as api from 'e2e/engine'; api.stepTimeout();",
+      "import * as api from 'e2e/engine'; const { stepTimeout: timeout } = api;",
+      "const { stepTimeout } = await import('e2e/engine');",
+      "const api = await import('e2e/engine'); api['stepTimeout']();",
+      "(await import('e2e/engine')).stepTimeout();",
+    ]) {
+      writeFileSync(join(dir, 'engine/src/run.ts'), source);
+      assert.match(check('0.22.0').problems.join(), /imports stepTimeout/, source);
+      assert.deepEqual(check('0.23.0', [breaking]).problems, [], source);
+    }
+  });
+
+  it('reports engine imports whose names cannot be verified', () => {
+    for (const source of [
+      "import * as api from 'e2e/engine'; api[key]();",
+      "const { ...api } = await import('e2e/engine');",
+      "import('@e2e-dev/core/engine').then(useEngine);",
+    ]) {
+      writeFileSync(join(dir, 'engine/src/run.ts'), source);
+      assert.match(check('0.22.0').problems.join(), /Use named imports/, source);
+    }
   });
 
   it('follows the runner re-export and checks direct imports from core', () => {

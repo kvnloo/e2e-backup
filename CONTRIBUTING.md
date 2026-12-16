@@ -295,8 +295,9 @@ Set a sibling peer's minimum to a published version or the version the
 pending changesets will release. Check that it exports every value you import
 from `e2e/engine` or `@e2e-dev/core/engine`. If raising the minimum drops a
 supported `0.x` minor, give the dependent package a `**Breaking:**` minor
-changeset. Run `git fetch --tags` before `pnpm check` in a checkout without
-release tags.
+changeset. Before `pnpm check`, run `git fetch --unshallow --tags` in a shallow
+clone or `git fetch --tags` in a full clone without release tags. Without that
+history, the check uses changelogs and cannot verify previous ranges or exports.
 
 If publishing stops after the version commit, finish publishing that version
 before cutting another release. If you skip it, update any peer minimums

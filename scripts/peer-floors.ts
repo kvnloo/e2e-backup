@@ -11,8 +11,9 @@ type Package = { path: string; manifest: PackageManifest };
 const versions = new Intl.Collator('en', { numeric: true });
 
 /** Stable versions reachable from this branch, mapped to their source revisions. */
-function releasedVersions(git: Git) {
-  const tags = git('tag', '--merged', 'HEAD', '--list', '*@*');
+function releasedVersions(git: Git, shallow: boolean) {
+  // Even a shallow clone with all tags can only trace HEAD back to the shallow boundary.
+  const tags = shallow ? '' : git('tag', '--merged', 'HEAD', '--list', '*@*');
   if (tags === undefined) throw new Error('check-peer-ranges: git could not list release tags');
   const releases = new Map<string, Map<string, string>>();
   for (const tag of tags.split('\n')) {
@@ -29,6 +30,14 @@ function releasedVersions(git: Git) {
   releases.get('@e2e-dev/web')?.set('0.11.0', first);
   releases.get('@e2e-dev/mobile')?.set('0.8.0', first);
   return releases;
+}
+
+/** Later commits can add exports while a release still awaits its tag. */
+function versionCommit(git: Git, peer: string, floor: string) {
+  const file = `packages/${peer === 'e2e' ? 'e2e' : 'core'}/package.json`;
+  const ref = git('log', '-1', '--format=%H', `-S"version": "${floor}"`, 'HEAD', '--', file)?.trim();
+  if (!ref) throw new Error(`Cannot find the version commit for ${peer}@${floor} in ${file}`);
+  return ref;
 }
 
 /** Correcting a skipped patch to the first published version in its range drops no real minor. */
@@ -74,7 +83,8 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
   const next = plannedVersions(packages, changesets, fixed);
   const breaking = new Set(changesets.filter(({ summary }) => summary.startsWith(BREAKING))
     .flatMap(({ releases }) => releases.filter(({ type }) => type === 'minor').map(({ name }) => name)));
-  const released = releasedVersions(git);
+  const shallow = git('rev-parse', '--is-shallow-repository')?.trim() === 'true';
+  const released = releasedVersions(git, shallow);
   const latest = new Map([...released].map(([name, refs]) => [name, [...refs.keys()].toSorted(versions.compare).at(-1)]));
   const versioned = new Map<string, string>();
   const untagged = new Set<string>();
@@ -83,7 +93,10 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
   const siblings = new Set(packages.map(({ manifest }) => manifest.name));
   const exports = new Map<string, Set<string>>();
 
-  if (released.size === 0) notes.push('No release tags: checking floors against changelogs only (git fetch --tags for previous ranges and engine exports)');
+  if (released.size === 0) {
+    const fetch = shallow ? 'git fetch --unshallow --tags' : 'git fetch --tags';
+    notes.push(`Incomplete release history: checking floors against changelogs only (${fetch} for previous ranges and engine exports)`);
+  }
   // New changesets can arrive after the version commit but before publication creates the tags.
   for (const { path, manifest } of packages) {
     const { name, version } = manifest;
@@ -95,6 +108,7 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
     const listed = changelogVersions(changelog);
     if (released.size === 0) {
       for (const release of listed) untagged.add(`${name}@${release}`);
+      continue;
     }
     if (!listed.has(version)) continue;
     versioned.set(name, version);
@@ -113,13 +127,13 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
       if (!source) throw new Error(`Cannot read ${file} at ${name}@${previous}`);
       baseline = JSON.parse(source) as PackageManifest;
     }
-    const imports = engineImports(dirname(path));
+    const imports = engineImports(dirname(path), problems);
     for (const [peer, range] of peers) {
       const floor = wideRangeFloor(range);
       if (floor === undefined) continue;
       const key = `${peer}@${floor}`;
-      const ref = released.get(peer)?.get(floor);
-      if (!ref && versioned.get(peer) !== floor && next.get(peer) !== floor) {
+      const tag = released.get(peer)?.get(floor);
+      if (!tag && versioned.get(peer) !== floor && next.get(peer) !== floor) {
         if (untagged.has(key)) continue;
         const planned = next.get(peer) ?? versioned.get(peer);
         problems.push(`${name}: ${key} was never released and is not the next release (${planned ?? 'none pending'})`);
@@ -134,9 +148,13 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
       }
       const names = imports.get(peer);
       if (!names) continue;
-      const available = exports.get(key) ?? engineExports(peer, (file) =>
-        ref === undefined ? readFileSync(join(REPO_ROOT, file), 'utf8') : git('show', `${ref}:${file}`));
-      exports.set(key, available);
+      let available = exports.get(key);
+      if (!available) {
+        const ref = tag ?? (versioned.get(peer) === floor ? versionCommit(git, peer, floor) : undefined);
+        available = engineExports(peer, (file) =>
+          ref === undefined ? readFileSync(join(REPO_ROOT, file), 'utf8') : git('show', `${ref}:${file}`));
+        exports.set(key, available);
+      }
       for (const symbol of names) {
         if (!available.has(symbol)) problems.push(`${name} imports ${symbol} from ${peer}/engine, missing at ${key}. Raise the ${peer} peer floor to a release that exports it.`);
       }
