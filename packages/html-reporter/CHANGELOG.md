@@ -1,5 +1,28 @@
 # @e2e-dev/html-reporter
 
+## 0.0.5
+
+### Patch Changes
+
+- Add `htmlReport()` and `media: 'screenshots'` for rendering a compact self-contained HTML report in memory (such as for `github({ artifact: htmlReport() })`), and fix hash navigation, search, embedded screenshots, and fullscreen controls inside sandboxed `srcdoc` iframes. ([#3167](https://github.com/e2e-inc/e2e/pull/3167))
+  
+  ```ts
+  import { htmlReport, htmlReporter } from '@e2e-dev/html-reporter';
+  import { github } from '@e2e-dev/github';
+  
+  export default {
+    reporters: ['list', htmlReporter({ media: 'screenshots' }), github({ artifact: htmlReport() })],
+  };
+  ```
+  
+  See [HTML report](https://e2e.com/docs/html-report#share-it-from-ci).
+
+- Identify steps from the `launch` fixture in the report's actor tooltip. ([#3098](https://github.com/e2e-inc/e2e/pull/3098))
+
+- Add machine-overload warnings (CPU, memory, event loop delay, container throttling) to terminal, markdown, and HTML reports, recorded as `run.systemLoad` in `report.json`. ([#2824](https://github.com/e2e-inc/e2e/pull/2824))
+
+- Fix the HTML report labeling steps failed by `cache.strict` as "live" instead of "not replayed". ([#2648](https://github.com/e2e-inc/e2e/pull/2648))
+
 ## 0.0.4
 
 ### Patch Changes
