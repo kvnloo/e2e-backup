@@ -6,7 +6,7 @@ import { fillWithKeyboardRecovery } from './fill.ts';
 import { isTapActionName, type NodeActionName, type PointActionName } from '../cache/trace.ts';
 import { KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
-import { codedMessage, TestError } from '../internal/errors.ts';
+import { codedMessage, hasCause, TestError } from '../internal/errors.ts';
 import { VIEWPORT_LIMITS } from '../internal/geometry.ts';
 import { isPlainObject } from '../internal/options.ts';
 import type { AgentErrorCode } from '../types.ts';
@@ -686,10 +686,15 @@ async function typeIntoNode(
   target: { readonly id: string },
   value: string,
   label: string,
+  onKeyboardFallback?: () => void,
 ): Promise<ActionOutcome | undefined> {
   const result = await fillWithKeyboardRecovery(
     () => context.actions.type(target, value),
-    context.actions, target, value, context.target.verbs.has('typeText'),
+    context.actions,
+    target,
+    value,
+    context.target.verbs.has('typeText'),
+    onKeyboardFallback,
   );
   return result === 'keyboard' ? keyboardOutcome(label) : undefined;
 }
@@ -707,6 +712,17 @@ export function typedThroughKeyboard(result: string): boolean {
   return (result.split('\n', 1)[0] ?? '').includes(TYPED_THROUGH_KEYBOARD);
 }
 
+function mayHaveCommitted(cause: unknown): boolean {
+  return hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED');
+}
+
+function isPreDispatchPointRefusal(cause: unknown): boolean {
+  if (mayHaveCommitted(cause)) return false;
+  return hasCause(
+    cause,
+    ({ code }) => code === 'UNSUPPORTED_CAPABILITY' || code === 'INVALID_ARGUMENT' || code === 'POLICY_DENIED',
+  );
+}
 function createPointTools(
   context: ActionContext,
   kit: Pick<ReturnType<typeof verbKit>, 'screen' | 'inOrder' | 'perform'>,
@@ -726,30 +742,26 @@ function createPointTools(
     return imagePointToViewport({ x: px, y: py }, shot.pixels, shot.viewport);
   };
 
-<<<<<<< HEAD
-=======
-  /**
-   * Runs a point verb in the queue, resolving the point only when its turn
-   * comes: the screenshot it reads is the one the model held when the verb
-   * ran, not when it was queued. Point verbs attach a fresh screenshot only
-   * when they actually acted on unlisted content, so hitting a listed node or
-   * failing before touching unlisted content avoids redundant PNG payloads.
-   */
->>>>>>> 8547cb8ee0 (fix(desktop): improve unlisted point-action errors and omit redundant PNGs (ENG-1860))
   const atPoint = (
     verb: string,
     px: number,
     py: number,
-    action: (point: ViewportPoint, markUnlisted: () => void) => Promise<string | ActionOutcome | void>,
+    action: (point: ViewportPoint, mark: (state: 'listed' | 'unlisted') => void) => Promise<string | ActionOutcome | void>,
   ): Promise<ScreenOutput | string> =>
     inOrder(() => {
       const point = pointOf(px, py, verb);
       if (typeof point === 'string') return Promise.resolve(point);
-      let touchedUnlisted = false;
+      let state: 'none' | 'listed' | 'unlisted' = 'none';
       return perform(
         pointAttempt(verb, at(px, py)),
-        () => action(point, () => { touchedUnlisted = true; }),
-        { pixelsOnFailure: () => touchedUnlisted },
+        () =>
+          action(point, (next) => {
+            if (state !== 'unlisted') state = next;
+          }),
+        {
+          pixelsOnFailure: (cause) => mayHaveCommitted(cause) || (state === 'unlisted' && !isPreDispatchPointRefusal(cause)),
+          preservePixelBaselineOnFailure: (cause) => state === 'none' || isPreDispatchPointRefusal(cause),
+        },
       );
     });
 
@@ -761,13 +773,21 @@ function createPointTools(
     return { control: hit.control, summary: hit.summary };
   };
 
-  const focusAt = async (point: ViewportPoint, px: number, py: number, verb: string) => {
+  const focusAt = async (
+    point: ViewportPoint,
+    px: number,
+    py: number,
+    verb: string,
+    mark: (state: 'listed' | 'unlisted') => void,
+  ) => {
     const hit = await context.actions.hitTest(point);
     if (hit.control !== undefined) return { kind: 'control' as const, control: hit.control, summary: hit.summary };
     if (!keyboard) {
       throw new Error(`${hit.summary}; ${verb} needs a control the screen lists. Tap the target first, or aim at the control itself.`);
     }
+    if (verbs.has('tapAt')) mark('unlisted');
     await context.actions.tapAt(point);
+    mark('unlisted');
     return { kind: 'focused' as const, summary: `the field at ${at(px, py)} (tapped to focus it; ${hit.summary})` };
   };
 
@@ -784,9 +804,11 @@ function createPointTools(
           : ''),
       inputSchema: z.object({ x, y }),
       execute: ({ x: px, y: py }) =>
-        atPoint(tool, px, py, async (point) => {
+        atPoint(tool, px, py, async (point, mark) => {
+          const bare = verbs.has(verb);
+          mark(bare ? 'unlisted' : 'listed');
           const result = await context.actions[verb](point);
-          return { lead: result.summary, pixels: result.target === undefined };
+          return { lead: result.summary, pixels: bare || result.target === undefined };
         }),
     });
   }
@@ -794,6 +816,7 @@ function createPointTools(
     verb: string,
     { x: px, y: py, to_x: qx, to_y: qy }: { x: number; y: number; to_x: number; to_y: number },
     action: (from: ViewportPoint, to: ViewportPoint) => Promise<PointDragResult>,
+    canDispatchBare: boolean,
     attachPixels: (result: PointDragResult) => boolean,
   ): Promise<ScreenOutput | string> =>
     inOrder(() => {
@@ -807,7 +830,10 @@ function createPointTools(
           const result = await action(from, to);
           return { lead: result.summary, pixels: attachPixels(result) };
         },
-        { pixelsOnFailure: false },
+        {
+          pixelsOnFailure: (cause) => mayHaveCommitted(cause) || (canDispatchBare && !isPreDispatchPointRefusal(cause)),
+          preservePixelBaselineOnFailure: (cause) => isPreDispatchPointRefusal(cause),
+        },
       );
     });
   if (verbs.has('drag') || verbs.has('dragAt')) {
@@ -827,7 +853,8 @@ function createPointTools(
           'drag_at',
           input,
           (from, to) => context.actions.dragAt(from, to),
-          (result) => result.source === undefined || result.destination === undefined,
+          verbs.has('dragAt'),
+          (result) => verbs.has('dragAt') || result.source === undefined || result.destination === undefined,
         ),
     });
   }
@@ -841,7 +868,7 @@ function createPointTools(
         to_x: z.number().describe('x of the point the swipe ends on in the latest screenshot, pixels from the left edge'),
         to_y: z.number().describe('y of the point the swipe ends on in the latest screenshot, pixels from the top edge'),
       }),
-      execute: (input) => between('swipe_at', input, (from, to) => context.actions.swipeAt(from, to), () => true),
+      execute: (input) => between('swipe_at', input, (from, to) => context.actions.swipeAt(from, to), true, () => true),
     });
   }
   if (verbs.has('type') || keyboard) {
@@ -856,14 +883,15 @@ function createPointTools(
         ...(keyboard ? { replace: z.boolean().optional().describe('Select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.') } : {}),
       }),
       execute: ({ x: px, y: py, value, ...rest }) =>
-        atPoint('type_at', px, py, async (point, markUnlisted) => {
-          const found = await focusAt(point, px, py, 'type_at');
+        atPoint('type_at', px, py, async (point, mark) => {
+          const found = await focusAt(point, px, py, 'type_at', mark);
           if (found.kind === 'control') {
-            const note = await typeIntoNode(context, found.control, value, found.summary);
-            if (note !== undefined) return { ...note, pixels: false };
+            mark('listed');
+            const note = await typeIntoNode(context, found.control, value, found.summary, () => mark('unlisted'));
+            if (note !== undefined) return { ...note, pixels: true };
             return { lead: `Typed into ${found.summary}.`, pixels: false };
           }
-          markUnlisted();
+          mark('unlisted');
           await context.actions.typeText(value, { replace: (rest as { replace?: boolean }).replace === true });
           return { lead: `Typed into ${found.summary}.`, pixels: true };
         }),
@@ -877,13 +905,14 @@ function createPointTools(
         ' Last resort: when the screen lists the control, press by id.',
       inputSchema: z.object({ x, y, key: z.string().min(1).max(64) }),
       execute: ({ x: px, y: py, key }) =>
-        atPoint('press_at', px, py, async (point, markUnlisted) => {
-          const found = await focusAt(point, px, py, 'press_at');
+        atPoint('press_at', px, py, async (point, mark) => {
+          const found = await focusAt(point, px, py, 'press_at', mark);
           if (found.kind === 'control') {
+            mark('listed');
             await context.actions.press(found.control, key);
             return { lead: `Pressed ${key} on ${found.summary}.`, pixels: false };
           }
-          markUnlisted();
+          mark('unlisted');
           await context.actions.pressKey(key);
           return { lead: `Pressed ${key} on ${found.summary}.`, pixels: true };
         }),
@@ -895,8 +924,9 @@ function createPointTools(
         'Pick one option, by its visible label, from the select-like control at a point in the latest screenshot. Last resort: when the screen lists the select, use select by id.',
       inputSchema: z.object({ x, y, value: z.string().min(1) }),
       execute: ({ x: px, y: py, value }) =>
-        atPoint('select_at', px, py, async (point) => {
+        atPoint('select_at', px, py, async (point, mark) => {
           const hit = await controlAt(point, 'select_at');
+          mark('listed');
           await context.actions.select(hit.control, value);
           return { lead: `Selected "${value}" in ${hit.summary}.`, pixels: false };
         }),
@@ -918,7 +948,7 @@ function verbKit(context: ActionContext, options: GrammarToolSetup) {
   const perform = (
     label: ActionLabel,
     action: () => Promise<string | ActionOutcome | void>,
-    { expectChange = true, pixels, pixelsOnFailure, ...update }: PerformOptions = {},
+    { expectChange = true, pixels, pixelsOnFailure, preservePixelBaselineOnFailure, ...update }: PerformOptions = {},
   ): Promise<ScreenOutput | string> =>
     guard(async () => {
       let outcome: ActionOutcome = { lead: label.done, expectChange, pixels };
@@ -934,12 +964,17 @@ function verbKit(context: ActionContext, options: GrammarToolSetup) {
         }
       } catch (cause) {
         if (isRuntimeHardStop(cause)) throw cause;
-        const failurePixels = typeof pixelsOnFailure === 'function' ? pixelsOnFailure() : pixelsOnFailure;
+        const failurePixels = typeof pixelsOnFailure === 'function' ? pixelsOnFailure(cause) : pixelsOnFailure;
+        const preservePixelBaseline =
+          failurePixels === false &&
+          (typeof preservePixelBaselineOnFailure === 'function'
+            ? preservePixelBaselineOnFailure(cause)
+            : preservePixelBaselineOnFailure === true);
         const failed = await present(
           failureLead(label, cause),
           failurePixels === undefined
             ? {}
-            : { pixels: failurePixels, ...(failurePixels === false ? { preservePixelBaseline: true } : {}) },
+            : { pixels: failurePixels, ...(preservePixelBaseline ? { preservePixelBaseline: true } : {}) },
         );
         options.onActionFailed?.(cause);
         return failed;
@@ -982,7 +1017,8 @@ interface PresentOptions extends ScreenUpdate {
 }
 
 interface PerformOptions extends PresentOptions {
-  readonly pixelsOnFailure?: boolean | (() => boolean) | undefined;
+  readonly pixelsOnFailure?: boolean | ((cause: unknown) => boolean) | undefined;
+  readonly preservePixelBaselineOnFailure?: boolean | ((cause: unknown) => boolean) | undefined;
 }
 interface ActionOutcome {
   readonly lead: string;
