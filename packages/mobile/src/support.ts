@@ -37,6 +37,8 @@ const MIN_ANSWER_MS = 250;
 export class InputBudget {
   private readonly endsAt: number;
   private sent = false;
+  /** How long a gesture this operation leads to may hold, which an optional wait leaves room for. */
+  holdMs = 0;
 
   /**
    * `track` keeps the SDK request in flight, past a timeout that abandons

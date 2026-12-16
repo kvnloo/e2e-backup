@@ -705,6 +705,41 @@ describe('deterministic actions', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
   });
 
+  it.each([2_000, 2_500])('long presses within a %i ms timeout after fill', async timeoutMs => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', async () => { await sleep(60); return SETTINGS_SNAPSHOT; });
+    await h.handle.perform!((await observed(h, 'Search')).ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+    const endsAt = Date.now() + timeoutMs;
+    const call = () => ({ ...test(), timeoutMs: endsAt - Date.now() });
+    const [about] = await h.handle.locate!({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'About', exact: true } } }, call());
+    await h.handle.perform!(about!.ref, { kind: 'longPress' }, call());
+    expect(h.fake.methods()).toContain('interactions.longPress');
+  });
+
+  it('waits out in the tap what a 2 s timeout cut from the locate, and taps where the keyboard moved the button', async () => {
+    const h = harness();
+    await openHandle(h);
+    await h.handle.perform!((await observed(h, 'Search')).ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+    const filledAt = Date.now();
+    coveredUntilReflow(h, filledAt);
+    const call = () => ({ ...test(), timeoutMs: filledAt + 2_000 - Date.now() });
+    const [apply] = await h.handle.locate!({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Apply', exact: true } } }, call());
+    await h.handle.perform!(apply!.ref, { kind: 'tap' }, call());
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
+  });
+
+  it('finds a button again when the keyboard finished opening between a shortened locate and the tap', async () => {
+    const h = harness();
+    await openHandle(h);
+    await h.handle.perform!((await observed(h, 'Search')).ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+    coveredUntilReflow(h, Date.now());
+    const [apply] = await h.handle.locate!({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Apply', exact: true } } }, { ...test(), timeoutMs: 1_000 });
+    await sleep(1_600);
+    await h.handle.perform!(apply!.ref, { kind: 'tap' }, { ...test(), timeoutMs: 1_000 });
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
+  });
+
   it('keeps the keyboard wait from a tap on a field through typing into it', async () => {
     const h = harness();
     await openHandle(h);

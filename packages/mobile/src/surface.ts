@@ -1624,6 +1624,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** Retains only action bindings for matches, independently of the observation generation. */
   async locate(expression: LocatorExpression, operation: EngineCall, budget: InputBudget): Promise<readonly SemanticNode[]> {
     this.requireApp();
+    // A locate cannot tell which action follows, so it leaves room for a long press; any other action waits out the rest itself.
+    budget.holdMs = DEFAULT_LONG_PRESS_MS;
     const raw = await this.locateSnapshot(operation, budget);
     if (raw === undefined) return [];
     const projected = this.project(raw);
@@ -1808,15 +1810,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * Waits for a keyboard an action may have opened, as far as the budget
    * allows: a read cannot tell whether its caller needs the layout, so a short
    * timeout shortens the wait instead of failing the call. Two captures (the
-   * locate and an input's relocation) and the input itself must still fit. A
-   * shortened wait stays pending for the next read.
+   * locate and an input's relocation) and the input itself, with its hold,
+   * must still fit. A shortened wait stays pending for the next read or
+   * action. Returns whether a layout read before this call is out of date and
+   * the budget fits another read.
    */
-  private async waitForKeyboard(operation: EngineCall, budget: InputBudget): Promise<void> {
+  private async waitForKeyboard(operation: EngineCall, budget: InputBudget): Promise<boolean> {
     const remaining = this.keyboardSettledAt - Date.now();
-    const available = budget.remainingMs() - KEYBOARD_WAIT_RESERVE_MS - 2 * this.lastCaptureMs;
+    const available = budget.remainingMs() - budget.holdMs - KEYBOARD_WAIT_RESERVE_MS - 2 * this.lastCaptureMs;
     const waitMs = Math.min(remaining, available);
     if (waitMs > 0) await raceAbort(() => this.timed('wait.transition', sleep(waitMs, operation.signal)), operation.signal, 'keyboard wait');
     if (available >= remaining) this.keyboardSettledAt = 0;
+    return waitMs > 0 || (remaining <= 0 && available >= 0);
   }
 
   /**
@@ -1867,10 +1872,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return current;
   }
 
-  /** Refreshes a control after a transition wait, keeping the binding when no wait was needed. */
+  /**
+   * Refreshes a control after a transition wait, or after what a locate left
+   * of a keyboard wait, keeping the binding when no wait was needed.
+   */
   private async settled(entry: NodeBinding, operation: EngineCall, budget: InputBudget): Promise<NodeBinding> {
-    if (await this.waitForTransition(entry, operation, budget)) return this.relocated(entry, operation, budget);
-    return entry;
+    const waited = await this.waitForTransition(entry, operation, budget)
+      || (this.keyboardSettledAt !== 0 && await this.waitForKeyboard(operation, budget));
+    return waited ? this.relocated(entry, operation, budget) : entry;
   }
 
   /**
@@ -1982,6 +1991,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (action.kind === 'multiTap' && action.count > MAX_TAP_COUNT) {
       throw unsupported(`agent-device presses at most ${MAX_TAP_COUNT} times in a row; got a count of ${action.count}`);
     }
+    if (action.kind === 'longPress') input.holdMs = action.durationMs ?? DEFAULT_LONG_PRESS_MS;
     const label = `perform ${action.kind}`;
     const client = this.requireClient();
     // A toggle already in the wanted state sends nothing, so it neither waits
