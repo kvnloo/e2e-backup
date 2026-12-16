@@ -480,10 +480,12 @@ export class ElectronSurface {
     await withBudget(operation, 'activate window', async (budget) => {
       budget.check();
       if (options?.foreground === true) {
-        await this.app.focusApp(window.page);
+        await this.app.focusApp(window.page, budget);
         budget.check();
+        await budget.send(() => window.page.bringToFront());
+      } else {
+        await window.page.bringToFront().catch(() => undefined);
       }
-      await window.page.bringToFront().catch(() => undefined);
       budget.check();
       this.windowList.activate(window);
     });
