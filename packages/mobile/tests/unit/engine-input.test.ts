@@ -646,14 +646,35 @@ describe('deterministic actions', () => {
     expect(Date.now()).toBe(start);
   });
 
-  it('preserves the pending keyboard wait when a short read runs out of time', async () => {
+  it.each([0, 60, 200])('reads and taps within a 1 s timeout after fill when a capture takes %i ms', async captureMs => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', async () => { await sleep(captureMs); return SETTINGS_SNAPSHOT; });
+    const search = await observed(h, 'Search');
+    await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+    h.fake.respond('capture.snapshot', async () => {
+      await sleep(captureMs);
+      return { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'visible', frame: { x: 0, y: 580, width: 390, height: 264 } } };
+    });
+    // The locate and the action share one step deadline, as core runs them.
+    const endsAt = Date.now() + 1_000;
+    const call = () => ({ ...test(), timeoutMs: endsAt - Date.now() });
+    const [about] = await h.handle.locate!({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'About', exact: true } } }, call());
+    await h.handle.perform!(about!.ref, { kind: 'tap' }, call());
+    expect(h.fake.methods()).toContain('interactions.press');
+    expect(Date.now()).toBeLessThan(endsAt);
+  });
+
+  it('keeps the keyboard wait pending when a short read could not fit it', async () => {
     const h = harness();
     await openHandle(h);
     const search = await observed(h, 'Search');
     await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
     const start = Date.now();
-    await expect(h.handle.observe!({}, { ...test(), timeoutMs: 200 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
-    expect(Date.now() - start).toBe(200);
+    await h.handle.observe!({}, { ...test(), timeoutMs: 200 });
+    expect(Date.now() - start).toBe(0);
+    await h.handle.observe!({}, { ...test(), timeoutMs: 1_000 });
+    expect(Date.now() - start).toBe(500);
     await observed(h, 'About');
     expect(Date.now() - start).toBe(1_500);
   });

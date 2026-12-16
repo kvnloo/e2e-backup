@@ -254,6 +254,9 @@ const DEFAULT_TRANSITION_MS = 500;
  */
 const IOS_KEYBOARD_START_MS = 1_000;
 
+/** What the keyboard wait leaves of a call's budget for its input, beside the captures it needs. */
+const KEYBOARD_WAIT_RESERVE_MS = 500;
+
 /**
  * How long after a test's swipe or scroll skipped agent-device's stabilization
  * wait the next action on a control first confirms the control stopped moving.
@@ -573,6 +576,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** When this surface last acted on the device (an input or an app launch); the screen may be in transition for a while after. */
   private lastActionAt = 0;
   private awaitingKeyboard = false;
+  /** How long the newest capture took, to tell whether a budget fits another. */
+  private lastCaptureMs = 0;
   /** When a test's swipe or scroll last went out without agent-device's stabilization wait; 0 when nothing is pending. */
   private skippedStabilizationAt = 0;
   /** The screen as last projected before that action, to tell controls that were already there from ones that came with it. */
@@ -1431,17 +1436,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private async snapshot(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget): Promise<RawSnapshot> {
     let last: RawSnapshot = {};
-    let captureMs = 0;
     for (const backoffMs of SPARSE_RETRY_BACKOFF_MS) {
       if (backoffMs > 0) {
         // A sparse capture is still the screen: a retry the budget cannot fit returns it instead of timing out.
-        if (budget !== undefined && budget.remainingMs() <= backoffMs + captureMs) return last;
+        if (budget !== undefined && budget.remainingMs() <= backoffMs + this.lastCaptureMs) return last;
         await sleep(backoffMs, signal);
       }
       if (signal.aborted) throw new EngineError('CANCELLED', 'snapshot cancelled', { retryable: false });
       const startedAt = Date.now();
       last = await this.capture(signal, interactiveOnly, budget);
-      captureMs = Date.now() - startedAt;
+      this.lastCaptureMs = Date.now() - startedAt;
       this.launching = false;
       if (last.appBundleId !== undefined || last.appName !== undefined) {
         this.appIdentity = last.appBundleId ?? last.appName;
@@ -1477,10 +1481,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private async snapshotOrEmpty(operation: EngineCall, interactiveOnly: boolean, budget: InputBudget): Promise<RawSnapshot> {
     try {
       // scrollUntilVisible can finish on the first read without ever dispatching a gesture.
-      if (this.awaitingKeyboard) {
-        await this.waitOutTransition(operation, budget, IOS_KEYBOARD_START_MS + this.transitionMs);
-        this.awaitingKeyboard = false;
-      }
+      if (this.awaitingKeyboard) await this.waitForKeyboard(operation, budget);
       return await this.snapshot(operation.signal, interactiveOnly, budget);
     } catch (cause) {
       if (!this.managesApp && cause instanceof EngineError && cause.code === 'INVALID_STATE') return { nodes: [] };
@@ -1789,6 +1790,21 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         throw new EngineError('OPERATION_TIMEOUT', 'transition could not finish within the action budget', { retryable: false });
       }
     }, operation.signal, 'transition wait');
+  }
+
+  /**
+   * Waits for a keyboard the last fill may have opened, as far as the budget
+   * allows: a read cannot tell whether its caller needs the layout, so a short
+   * timeout shortens the wait instead of failing the call. Two captures (the
+   * locate and an input's relocation) and the input itself must still fit. A
+   * shortened wait stays pending for the next read.
+   */
+  private async waitForKeyboard(operation: EngineCall, budget: InputBudget): Promise<void> {
+    const remaining = IOS_KEYBOARD_START_MS + this.transitionMs - (Date.now() - this.lastActionAt);
+    const available = budget.remainingMs() - KEYBOARD_WAIT_RESERVE_MS - 2 * this.lastCaptureMs;
+    const waitMs = Math.min(remaining, available);
+    if (waitMs > 0) await raceAbort(() => this.timed('wait.transition', sleep(waitMs, operation.signal)), operation.signal, 'keyboard wait');
+    if (available >= remaining) this.awaitingKeyboard = false;
   }
 
   /**
