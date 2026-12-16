@@ -302,9 +302,10 @@ which member. Two gaps are found as the handle opens:
 #### Frame scope
 
 For an observed node in a nested document, `frameScope` receives its id and
-`framePath` before the action. Verify that the selectors still resolve
-uniquely to the node's document. Return `undefined` if they don't. Without
-a verified scope, [`test_lines`](/reference/mcp#test_lines) skips the line.
+`framePath` before the locator search and again before recording a match.
+On each call, verify that the selectors still resolve uniquely to the
+node's document. Return `undefined` if they don't. If either check fails or
+the scope's `code` changes, [`test_lines`](/reference/mcp#test_lines) skips the line.
 
 ```ts
 interface EngineFrameScope {

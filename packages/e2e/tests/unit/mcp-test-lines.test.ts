@@ -239,6 +239,28 @@ describe('SessionTestLines', () => {
     expect(noteOf(await session.run('tap', { target: button.id }))).toContain('screen.frameLocator("#panel").getByRole("button").tap(); // the only button in this frame');
   });
 
+  it('skips the line when a sibling with an identical button takes the frame position during the probe', async () => {
+    const framePath = ['iframe:nth-child(1)'];
+    let moved = false;
+    const session = await harness({
+      screen: [{ ...save, framePath }],
+      frameScope: async () => moved ? undefined : {
+        wrap: (source) => ({ kind: 'custom', type: 'frame', value: framePath[0]!, source }),
+        code: 'screen.frameLocator("iframe:nth-child(1)")',
+      },
+      matches: {
+        get 'frameLocator("iframe:nth-child(1)") >> getByRole("button", name: "Save")'() {
+          moved = true;
+          return [{ ...save, id: 'sibling' }];
+        },
+      },
+    });
+    const tapped = await session.run('tap', { target: save.id });
+    expect(tapped).toContain('Tapped #n2.');
+    expect(tapped).toContain('No test line: the frame path changed');
+    expect(session.lines.draft()).not.toContain('.tap()');
+  });
+
   it('never falls back to a matching main-document control on an engine without frame scopes', async () => {
     const session = await harness({ screen: [{ ...save, framePath: ['#frame'] }], matches: { 'getByRole("button", name: "Save")': [save] } });
     expect(await session.run('tap', { target: save.id })).toContain('No test line: the engine could not verify the observed frame path');

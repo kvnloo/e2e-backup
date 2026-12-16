@@ -580,6 +580,9 @@ export class SessionTestLines {
     if (frame === undefined) return { reason: 'the engine could not verify the observed frame path' };
     const found = await this.findLocator(listed, frame);
     if ('reason' in found) return found;
+    // An identical control in another frame can satisfy a probe if the frames move.
+    const current = await this.options.frameScope?.(nodeId, framePath);
+    if (current?.code !== frame.code) return { reason: 'the frame path changed while checking the locator' };
     const comment = [frame.comment, found.comment].filter(Boolean).join('; ');
     return { code: found.code.replace(/^screen/, () => frame.code), ...(comment === '' ? {} : { comment }) };
   }
