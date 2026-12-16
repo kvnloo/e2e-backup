@@ -65,7 +65,9 @@ describe('screen.back()', () => {
   it('goes back only once the previous page has finished loading', async () => {
     await using context = await launchApp(slowFirstPage(1500));
     await context.app.open();
-    await context.screen.getByRole('link', 'B').tap();
+    await context.screen.evaluate(() => {
+      location.assign('/b');
+    });
     await context.screen.waitForURL(/\/b$/, URL_WAIT);
 
     await context.screen.back({ timeout: 10_000 });
@@ -80,7 +82,9 @@ describe('screen.back()', () => {
 
     await expect(context.screen.back({ timeout: 1500 })).rejects.toThrow('the window has no page to go back to');
 
-    await context.screen.getByRole('link', 'B').tap();
+    await context.screen.evaluate(() => {
+      location.assign('/b');
+    });
     await context.screen.waitForURL(/\/b$/, URL_WAIT);
 
     await expect(context.screen.back({ timeout: 1500 })).rejects.toThrow('back: the window did not show its previous page in time; its input may have reached the app');
@@ -104,7 +108,9 @@ describe('screen.back()', () => {
     });
     server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
     await context.app.open();
-    await context.screen.getByRole('link', 'B').tap();
+    await context.screen.evaluate(() => {
+      location.assign('/b');
+    });
     await context.screen.waitForURL(/\/b$/, URL_WAIT);
     await expect.poll(async () => (await frameUrls(context)).join()).toMatch(/\/frame#\d+$/);
     const during = context.app.logs.watch();
