@@ -41,6 +41,8 @@ export function redactedCopy(cause: unknown, redact: (text: string) => string): 
     error = new E2EError(safe.category, code, safe.message, { retryable: safe.retryable, ...details });
   }
   error.name = redact((agent ?? classified).name);
-  if (safe.stack !== undefined) error.stack = safe.stack;
+  // The constructor captured a stack of its own that no redactor has seen, so a stackless source leaves the copy stackless.
+  if (safe.stack === undefined) delete error.stack;
+  else error.stack = safe.stack;
   return error;
 }
