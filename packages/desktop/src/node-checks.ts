@@ -9,8 +9,14 @@ export function sameNode(candidate: NodeBinding, binding: NodeBinding): boolean 
 
 const SELECTED_BY_CLICK = new Set(['row', 'cell', 'treeitem', 'option', 'tab']);
 
+const PRESSABLE_ROLES = new Set(['button', 'checkbox', 'switch', 'radio', 'combobox', 'link', 'slider', 'spinbutton', 'textbox', 'searchbox', 'menuitem']);
+
 export function pressable(binding: NodeBinding): boolean {
   return binding.actions.includes('Click') && !SELECTED_BY_CLICK.has(binding.role ?? '');
+}
+
+export function takesPress(binding: NodeBinding): boolean {
+  return pressable(binding) || (binding.role !== undefined && PRESSABLE_ROLES.has(binding.role));
 }
 
 export function ancestors(root: SemanticNode, id: string): string[] {
