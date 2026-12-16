@@ -171,20 +171,35 @@ describe('nested frame locators', () => {
       frame.before(sibling);
     });
     await page.frameLocator('iframe').first().getByRole('button').waitFor();
-    await expect(handle.locate(probe, operation)).rejects.toMatchObject({ code: 'FRAME_NOT_FOUND' });
+    expect(await handle.locate(probe, operation)).toEqual([]);
     await page.locator('iframe').first().evaluate((frame) => frame.remove());
     expect(await handle.locate(probe, operation)).toHaveLength(2);
     expect(await handle.frameScope(save.ref.id, save.framePath!, operation)).toBeDefined();
   });
 
-  it('does not read matches after the same frame navigates outside the observation boundary', async () => {
+  it('keeps scopes independent across repeated checks and a shared ancestor', async () => {
+    await page.setContent(HOST_DOCUMENT);
+    const { root } = await handle.observe({}, operation);
+    const inner = nodeNamed(root, 'Inner button')!;
+    const deep = nodeNamed(root, 'Deep button')!;
+    const first = await handle.frameScope(inner.ref.id, inner.framePath!, operation);
+    const second = await handle.frameScope(deep.ref.id, deep.framePath!, operation);
+    const again = await handle.frameScope(inner.ref.id, inner.framePath!, operation);
+    expect(await handle.locate(first!.wrap(INNER_BUTTON), operation)).toHaveLength(1);
+    expect(await handle.locate(second!.wrap(DEEP_BUTTON), operation)).toHaveLength(1);
+    expect(await handle.locate(again!.wrap(INNER_BUTTON), operation)).toHaveLength(1);
+  });
+
+  it('does not let a replacement document copy the observed document identity', async () => {
     await page.setContent('<iframe srcdoc="<button>Save</button>"></iframe>');
     const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
     const scope = await handle.frameScope(save.ref.id, save.framePath!, operation);
     const probe = scope!.wrap(buttonNamed('Save'));
     expect(await handle.locate(probe, operation)).toHaveLength(1);
     const frame = page.frames()[1]!;
+    const stamp = await frame.evaluate(() => Reflect.get(document, Symbol.for('e2e.observed.scope')) as string | undefined);
     await frame.goto('data:text/html,<button data-testid="private">Save</button>');
+    await frame.evaluate((value) => Reflect.set(document, Symbol.for('e2e.observed.scope'), value), stamp);
     const wasRead = () => frame.locator('button').evaluate((button) => Symbol.for('e2e.locate.reads') in button);
     expect(await handle.locate(probe, operation)).toEqual([]);
     expect(await wasRead()).toBe(false);

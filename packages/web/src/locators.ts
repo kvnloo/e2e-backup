@@ -5,27 +5,22 @@ import { EngineError, TestError, type CustomLocatorExpression, type LocatorExpre
 import { SEARCH_ROOTS_SELECTOR_ENGINE } from './closed-shadow.ts';
 import { exactLabelSelector } from './label-selector.ts';
 import { SECURE_FIELD_SELECTOR } from '@e2e-dev/dom';
-import { observedSelector } from './observed-selector.ts';
 import { SHOWN_SELECTOR } from './shown-selector.ts';
 
 type PwScope = Page | FrameLocator | PwLocator;
 
 // The web engine's own locator nodes (`{ kind: 'custom' }`): `selector`, a
 // CSS or XPath selector chained from each match of its `scope`, and `frame`,
-// its `source` resolved inside the one iframe the selector matches. A probe
-// guards its innermost query with the observed document's stamp.
+// its `source` resolved inside the one iframe the selector matches.
 
 /** A `selector` node: the platform's CSS or XPath, within `scope` when given. */
 export function selectorNode(selector: string, scope?: LocatorExpression): CustomLocatorExpression {
   return scope === undefined ? { kind: 'custom', type: 'selector', value: selector } : { kind: 'custom', type: 'selector', value: selector, scope };
 }
 
-/** The same outermost-first frame chain for screen queries and recorded probes. */
-export function frameChain(selectors: readonly string[], expression: LocatorExpression): CustomLocatorExpression {
-  const [outermost, ...inner] = selectors;
-  if (outermost === undefined) throw new TestError('INVALID_LOCATOR', 'a frame chain needs a selector');
-  const wrap = (source: LocatorExpression, selector: string): CustomLocatorExpression => ({ kind: 'custom', type: 'frame', value: selector, source });
-  return wrap(inner.reduceRight<LocatorExpression>(wrap, expression), outermost);
+/** A `frame` node: `source` inside the iframe `selector` matches. */
+export function frameNode(selector: string, source: LocatorExpression): CustomLocatorExpression {
+  return { kind: 'custom', type: 'frame', value: selector, source };
 }
 
 /**
@@ -36,10 +31,9 @@ export function frameChain(selectors: readonly string[], expression: LocatorExpr
  */
 function webNode(expression: CustomLocatorExpression):
   | { readonly type: 'selector'; readonly selector: string; readonly scope: LocatorExpression | undefined }
-  | { readonly type: 'frame'; readonly selector: string; readonly source: LocatorExpression }
-  | { readonly type: 'observedDocument'; readonly selector: string; readonly source: LocatorExpression } {
+  | { readonly type: 'frame'; readonly selector: string; readonly source: LocatorExpression } {
   const { type, value } = expression;
-  if (type !== 'selector' && type !== 'frame' && type !== 'observedDocument') {
+  if (type !== 'selector' && type !== 'frame') {
     throw new EngineError('UNSUPPORTED_CAPABILITY', `the web engine has no locator node of type ${JSON.stringify(type)}`, { retryable: false });
   }
   if (typeof value !== 'string' || value === '') throw new TestError('INVALID_LOCATOR', `a ${type} locator node takes a nonempty selector string`);
@@ -47,11 +41,11 @@ function webNode(expression: CustomLocatorExpression):
     if (expression.source !== undefined) throw new TestError('INVALID_LOCATOR', 'a selector locator node wraps no source expression');
     return { type, selector: value, scope: expression.scope };
   }
-  if (expression.source === undefined) throw new TestError('INVALID_LOCATOR', `a ${type} locator node needs the source expression it resolves inside the frame`);
+  if (expression.source === undefined) throw new TestError('INVALID_LOCATOR', 'a frame locator node needs the source expression it resolves inside the frame');
   if (expression.scope !== undefined) {
-    throw new EngineError('UNSUPPORTED_CAPABILITY', `a ${type} locator node runs from the page, never within a scope`, { retryable: false });
+    throw new EngineError('UNSUPPORTED_CAPABILITY', 'a frame locator node runs from the page, never within a scope', { retryable: false });
   }
-  return { type, selector: type === 'observedDocument' ? observedSelector(value) : value, source: expression.source };
+  return { type, selector: value, source: expression.source };
 }
 
 function patternToPw(pattern: TextPattern): string | RegExp {
@@ -437,7 +431,6 @@ function project(scope: PwScope, expression: LocatorExpression, options: Project
     }
     case 'custom': {
       const node = webNode(expression);
-      if (node.type === 'observedDocument') return project(scope.locator(node.selector), node.source, options);
       if (node.type === 'frame') return project(scope.frameLocator(node.selector), node.source, options);
       const inner = node.scope === undefined ? scope : requireComposable(project(scope, node.scope, options));
       return plain(inner.locator(node.selector));
@@ -519,7 +512,6 @@ export function frameSelectors(expression: LocatorExpression): string[] {
       return frameSelectors(expression.source);
     case 'custom': {
       const node = webNode(expression);
-      if (node.type === 'observedDocument') return frameSelectors(node.source);
       if (node.type === 'frame') return [node.selector, ...frameSelectors(node.source)];
       return node.scope === undefined ? [] : frameSelectors(node.scope);
     }

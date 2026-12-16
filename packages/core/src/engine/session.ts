@@ -733,7 +733,14 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return handle?.storage === undefined ? undefined : restoreState;
     },
     get frameScope(): TargetSession['frameScope'] {
-      return handle?.frameScope === undefined ? undefined : (id, framePath, operation) => frameScopeRaw(operation, id, framePath);
+      return handle?.frameScope === undefined ? undefined : async (id, framePath, operation) => {
+        const scope = await frameScopeRaw(operation, id, framePath);
+        if (scope == null) return undefined;
+        const { wrap, code, comment } = scope;
+        if (typeof wrap !== 'function' || typeof code !== 'string' || code.trim() === '') return undefined;
+        if (comment !== undefined && typeof comment !== 'string') return undefined;
+        return { wrap: wrap.bind(scope), code, ...(comment === undefined ? {} : { comment }) };
+      };
     },
     async observe(operation, observeOptions) {
       const snapshot = await observeRaw(operation, {

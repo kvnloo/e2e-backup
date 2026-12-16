@@ -643,6 +643,10 @@ await editor.locator('#upload').setInputFiles('fixtures/photo.png');
 await expect(editor.frameLocator('#preview').getByRole('heading', 'Uploaded')).toBeVisible();
 ```
 
+MCP records frame selectors with the `css:light=` prefix. It keeps the query
+in the light DOM, so a frame with the same name inside a shadow root won't
+also match.
+
 A frame from another site, such as a hosted card field, needs `frameLocator`
 for its steps:
 

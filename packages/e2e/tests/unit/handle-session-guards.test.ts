@@ -87,6 +87,17 @@ describe('HandleSession.open refuses a half-declared handle', () => {
 });
 
 describe('HandleSession operations', () => {
+  it.each([
+    ['missing wrap', { code: 'screen' }],
+    ['missing code', { wrap: noop }],
+    ['empty code', { wrap: noop, code: ' ' }],
+    ['invalid comment', { wrap: noop, code: 'screen', comment: false }],
+    ['null', null],
+  ] as const)('declines an invalid frame scope from an untyped engine (%s)', async (_name, scope) => {
+    const session = await openOver({ locate: async () => [], frameScope: async () => scope as never });
+    expect(await session.frameScope!('n2', ['#frame'], OP)).toBeUndefined();
+  });
+
   it('calls the navigation method it checked even when a second read would lose it', async () => {
     let sent = 0;
     const handle = { dispose: noop, navigate: noop };
