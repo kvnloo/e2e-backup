@@ -8,6 +8,8 @@ const CONTROLS: ReadonlySet<string> = new Set([
   'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'disclosure', 'menubutton', 'colorwell', 'incrementor', 'key',
 ]);
 const NAV_ITEMS: ReadonlySet<string> = new Set(['treeitem', 'listitem']);
+const NAV_LANDMARKS: ReadonlySet<string> = new Set(['navigation', 'complementary']);
+const CONTENT_FEED_ROLES: ReadonlySet<string> = new Set(['heading', 'paragraph', 'article']);
 const FOLD_HEAD = 6;
 const FOLD_TAIL = 2;
 const MAX_LINES = 250;
@@ -15,6 +17,7 @@ const MAX_CHARS = 24_000;
 
 const NODE_LINE = /^( *)#(\S+)(?: (\S+))?/;
 const STATES = /\[([^\]]*)\]$/;
+const TEST_ID = /\btestid="(?:[^"\\]|\\.)*"/g;
 const MARKED_STATES: readonly string[] = ['focused', 'selected'];
 const MAX_MARKED = 3;
 
@@ -88,16 +91,22 @@ function visibleSignature(node: ListedNode): string {
   const parts: string[] = [];
   const collect = (current: ListedNode): void => {
     if (current.hidden) return;
-    parts.push(current.line.replace(/^\s*#\S+\s*/, '').replace(STATES, '').trim());
+    parts.push(current.line.replace(/^\s*#\S+\s*/, '').replace(TEST_ID, '').replace(STATES, '').replace(/\s+/g, ' ').trim());
     for (const child of current.children) collect(child);
   };
   collect(node);
   return parts.join('\n');
 }
 
-function foldThreshold(role: string, run: readonly ListedNode[]): number {
+function hasContentFeedRole(node: ListedNode): boolean {
+  if (node.hidden) return false;
+  return CONTENT_FEED_ROLES.has(node.role) || node.children.some(hasContentFeedRole);
+}
+
+function foldThreshold(role: string, run: readonly ListedNode[], inNavLandmark: boolean, inWindow: boolean): number {
   if (CONTROLS.has(role)) return FOLD_CONTROL_RUN;
   if (!NAV_ITEMS.has(role) || run.length <= FOLD_RUN || run.length > FOLD_NAV_RUN) return FOLD_RUN;
+  if (role === 'listitem' && ((!inNavLandmark && !inWindow) || run.some(hasContentFeedRole))) return FOLD_RUN;
   let totalLines = 0;
   const signatures = new Set<string>();
   for (const node of run) {
@@ -134,7 +143,7 @@ export function foldListing(text: string): FoldedListing {
   const marks = markingStates(roots);
   const out: { readonly line: string; readonly node: boolean }[] = [];
   const pad = (depth: number): string => ' '.repeat(depth);
-  const renderSiblings = (siblings: readonly ListedNode[], depth: number): void => {
+  const renderSiblings = (siblings: readonly ListedNode[], depth: number, inNavLandmark: boolean, inWindow: boolean): void => {
     const shown = siblings.filter((sibling) => !sibling.hidden);
     let index = 0;
     while (index < shown.length) {
@@ -142,7 +151,7 @@ export function foldListing(text: string): FoldedListing {
       let end = index;
       while (end < shown.length && shown[end]?.role === role) end += 1;
       const run = shown.slice(index, end);
-      if (run.length > foldThreshold(role, run)) {
+      if (run.length > foldThreshold(role, run, inNavLandmark, inWindow)) {
         let folded: ListedNode[] = [];
         const flush = (): void => {
           if (folded.length === 0) return;
@@ -153,25 +162,25 @@ export function foldListing(text: string): FoldedListing {
         run.forEach((node, at) => {
           if (at < FOLD_HEAD || at >= run.length - FOLD_TAIL || holdsMark(node, marks)) {
             flush();
-            render(node);
+            render(node, inNavLandmark, inWindow);
           } else {
             folded.push(node);
           }
         });
         flush();
       } else {
-        for (const node of run) render(node);
+        for (const node of run) render(node, inNavLandmark, inWindow);
       }
       index = end;
     }
     const hidden = siblings.filter((sibling) => sibling.hidden).reduce((sum, sibling) => sum + subtreeSize(sibling), 0);
     if (hidden > 0) out.push({ line: `${pad(depth)}… ${plural(hidden, 'hidden node')} (scrolled out or collapsed)`, node: false });
   };
-  const render = (node: ListedNode): void => {
+  const render = (node: ListedNode, inNavLandmark: boolean, inWindow: boolean): void => {
     out.push({ line: node.line, node: true });
-    renderSiblings(node.children, node.depth + 1);
+    renderSiblings(node.children, node.depth + 1, inNavLandmark || NAV_LANDMARKS.has(node.role), inWindow || node.role === 'window');
   };
-  renderSiblings(roots, 0);
+  renderSiblings(roots, 0, false, false);
   const total = roots.reduce((sum, root) => sum + subtreeSize(root), 0);
   const capLine = (left: number): string => `… ${plural(left, 'more line')} not shown.`;
   const noteChars = notes.reduce((sum, note) => sum + note.length + 1, 0);
