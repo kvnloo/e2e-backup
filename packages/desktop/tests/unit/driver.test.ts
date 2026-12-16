@@ -133,6 +133,7 @@ const NATIVE_FUNCTIONS = [
   'focusWindow',
   'closeWindow',
   'pointer',
+  'drag',
   'mouseMove',
   'mouseDown',
   'mouseUp',

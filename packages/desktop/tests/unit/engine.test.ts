@@ -49,6 +49,7 @@ describe('desktop()', () => {
     const plain = await plainRuntime.launch({ signal });
     expect(plain.actions?.kinds).not.toContain('doubleTap');
     expect(plain.actions?.kinds).not.toContain('hover');
+    expect(plain.actions?.kinds).not.toContain('dragTo');
     expect(plain.actions?.kinds).toContain('press');
     expect(plain.keyboard).toBeDefined();
     expect(plain.pointerActions).toBeUndefined();
@@ -56,8 +57,8 @@ describe('desktop()', () => {
     await plain.dispose({ signal });
     const physicalRuntime = (await started(undefined, { physicalInput: true })).runtime;
     const physical = await physicalRuntime.launch({ signal });
-    expect(physical.actions?.kinds).toEqual(expect.arrayContaining(['doubleTap', 'hover', 'press']));
-    expect(physical.pointerActions?.kinds).toEqual(expect.arrayContaining(['tap', 'doubleTap', 'secondaryTap', 'hover']));
+    expect(physical.actions?.kinds).toEqual(expect.arrayContaining(['doubleTap', 'hover', 'dragTo', 'press']));
+    expect(physical.pointerActions?.kinds).toEqual(expect.arrayContaining(['tap', 'doubleTap', 'secondaryTap', 'hover', 'dragTo']));
     expect(physical.keyboard).toBeDefined();
     await physical.dispose({ signal });
   });

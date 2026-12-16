@@ -15,6 +15,7 @@ mod actions;
 mod ax;
 #[cfg(target_os = "macos")]
 mod clipboard;
+mod drag;
 mod failure;
 #[cfg(target_os = "macos")]
 mod input;
@@ -296,12 +297,14 @@ pub async fn status_items(options: StatusItemsOptions) -> Value {
 pub struct ActOptions {
     /// The ref a snapshot handed out.
     pub r#ref: String,
-    /// `click`, `doubleClick`, `rightClick`, `focus`, `clear`, `check`, `uncheck`, `scrollTo`, `hover`, `setValue`, `selectAll`, `select`, `scroll`, or `type`.
+    /// `click`, `doubleClick`, `rightClick`, `focus`, `clear`, `check`, `uncheck`, `scrollTo`, `hover`, `setValue`, `selectAll`, `select`, `scroll`, `type`, or `dragTo`.
     pub action: String,
     pub value: Option<String>,
     pub direction: Option<String>,
     pub pages: Option<f64>,
     pub physical: Option<bool>,
+    /// The drop target's ref, for `dragTo`.
+    pub target_ref: Option<String>,
     /// Names this action's run, so `cancelInput` can stop it before it sends input.
     pub input_id: Option<u32>,
     pub timeout_ms: f64,
@@ -328,6 +331,9 @@ pub async fn act(options: ActOptions) -> Value {
             "select" => actions::Action::Select(text()?),
             "scroll" => actions::Action::Scroll { direction: options.direction.clone().unwrap_or_else(|| "down".into()), pages: options.pages.unwrap_or(0.5) },
             "type" => actions::Action::Type { text: text()?, physical: options.physical.unwrap_or(false) },
+            "dragTo" => actions::Action::DragTo {
+                target_ref: options.target_ref.clone().ok_or_else(|| Failure::refused(codes::INVALID_ARGS, "dragTo needs a targetRef"))?,
+            },
             other => return Err(Failure::refused(codes::INVALID_ARGS, format!("no action \"{other}\""))),
         };
         actions::act(&options.r#ref, action, options.input_id, deadline)?;
@@ -336,14 +342,14 @@ pub async fn act(options: ActOptions) -> Value {
     .await
 }
 
-/// A fresh id for one call's input (`act`, `typeText`, `press`, `pointer`, `mouseMove`, `mouseDown`, `mouseUp`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
+/// A fresh id for one call's input (`act`, `typeText`, `press`, `pointer`, `drag`, `mouseMove`, `mouseDown`, `mouseUp`, `launch`, `reopen`, `focusWindow`, `closeWindow`), unique in the process: every Node worker
 /// thread shares the addon, and with it the ids `cancelInput` reaches.
 #[napi]
 pub fn input_id() -> u32 {
     runs::next_input_id()
 }
 
-/// Stops the call (`act`, `typeText`, `press`, `pointer`, `mouseMove`, `mouseDown`, `mouseUp`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent.
+/// Stops the call (`act`, `typeText`, `press`, `pointer`, `drag`, `mouseMove`, `mouseDown`, `mouseUp`, `launch`, `reopen`, `focusWindow`, `closeWindow`) that was given `inputId`: it sends no input from then on, though what it sent stays sent.
 #[napi]
 pub fn cancel_input(input_id: u32) {
     runs::cancel_input(input_id);
@@ -540,6 +546,36 @@ pub async fn pointer(x: f64, y: f64, kind: String, input_id: Option<u32>, timeou
     .await
 }
 
+/// Options for a physical pointer drag between two points on screen.
+#[napi(object)]
+pub struct DragOptions {
+    pub from_x: f64,
+    pub from_y: f64,
+    pub to_x: f64,
+    pub to_y: f64,
+    /// How many intermediate drag steps to send between start and end (defaults to 10, clamped to 1..=200).
+    pub steps: Option<u32>,
+    /// Names this drag, so `cancelInput` stops it and releases the mouse button cleanly.
+    pub input_id: Option<u32>,
+    pub timeout_ms: f64,
+    /// The window the points were taken in, which must still take the drag when it starts.
+    pub target: Option<PointerTarget>,
+}
+
+/// Physical pointer drag from `(fromX, fromY)` to `(toX, toY)` on screen. `inputId` names it, so `cancelInput` stops
+/// the drag and always releases the mouse button if it was already pressed. With `target`, no drag starts once another
+/// window, a new sheet, or another app took the focus from that window.
+#[napi(ts_return_type = "Promise<Envelope<unknown>>")]
+pub async fn drag(options: DragOptions) -> Value {
+    let deadline = deadline(options.timeout_ms);
+    blocking(move || {
+        let target = parse_pointer_target(options.target)?;
+        actions::drag_at((options.from_x, options.from_y), (options.to_x, options.to_y), options.steps, options.input_id, deadline, target)?;
+        Ok(serde_json::json!({}))
+    })
+    .await
+}
+
 #[napi(object)]
 pub struct MouseMoveOptions {
     pub x: f64,
@@ -624,7 +660,6 @@ pub async fn release_pointer(holder: u32) -> Value {
     })
     .await
 }
-
 /// Every item of an app's menu bar, with their submenus, read with the menus closed.
 #[napi(ts_return_type = "Promise<Envelope<readonly RawMenuItem[]>>")]
 pub async fn menu_bar(pid: i32, timeout_ms: f64) -> Value {
