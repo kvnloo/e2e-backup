@@ -10,7 +10,7 @@ import path from 'node:path';
 import { afterEach, describe, inject, it, vi } from 'vitest';
 import type { RecordedVideo } from '@e2e-dev/core';
 import { expect } from 'e2e';
-import { dataUrl, HIDE_AFTER_FRAME, launchApp, SHOWN, tempFolder } from './app.ts';
+import { dataUrl, launchApp, SHOWN, SHOWN_MS, tempFolder } from './app.ts';
 
 /** The ffmpeg that decodes a video's frames for a check: the one the engine records with, which the global setup resolved. */
 const FFMPEG = inject('ffmpeg');
@@ -95,7 +95,7 @@ describe('video', () => {
     await using context = await launchApp(`app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 });
   await window.loadURL(${JSON.stringify(dataUrl(blinking))});
-  await (${HIDE_AFTER_FRAME})(window);
+  setTimeout(() => window.hide(), ${SHOWN_MS});
 });`);
     await context.app.open();
 

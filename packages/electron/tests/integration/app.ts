@@ -24,19 +24,12 @@ type AppFolder = {
 export const SHOWN = process.platform !== 'darwin';
 
 /**
- * The main-process source of a function that hides a window once it has
- * drawn a frame, or after five seconds without one. A window hidden before
- * its first frame has drawn nothing, and a capture of one sometimes never
- * returns on Windows and Linux: a gap of its own, which these tests leave
- * out. A window that was never shown draws no frame, so it is hidden at once.
+ * How long a test keeps a window on screen before the app hides it. A window
+ * hidden the moment it loaded can have drawn nothing yet, and a capture of
+ * one sometimes never returns on Windows and Linux: a gap of its own, which
+ * these tests leave out.
  */
-export const HIDE_AFTER_FRAME = `async (window) => {
-  if (window.isVisible()) {
-    const frame = window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-    await Promise.race([frame, new Promise((resolve) => setTimeout(resolve, 5000))]);
-  }
-  window.hide();
-}`;
+export const SHOWN_MS = 1000;
 
 /**
  * The options of an action the test expects to be refused. A refusal waits
