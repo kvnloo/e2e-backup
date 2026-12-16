@@ -434,6 +434,8 @@ export async function prepareLeases(provider: BrowserProvider, options: EnginePr
       });
       // Held from here on whatever its fields: the provider bills for what it granted, and `release` is owed this same object.
       held.push(lease);
+      // A provider that ignored the abort still granted a browser: failing the slot sends it back through the rollback below.
+      if (options.signal.aborted) throw new EngineError('CANCELLED', `browser lease from "${provider.name}" arrived after the run was cancelled`, { retryable: false });
       if (!isBrowserLease(lease)) throw refusedLease(provider);
       log(`leased ${lease.id}`);
       return lease;

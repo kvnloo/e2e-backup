@@ -115,6 +115,15 @@ function keyless(scope: 'worker' | 'attempt'): BrowserProvider {
 }
 const KEYLESS_FAILURE = { code: 'INVALID_CONFIG', message: 'browser provider "keyless" could not lease a browser: TOY_API_KEY is not set' };
 
+/** Makes `cloud` grant its next lease only after `controller` aborted: a provider whose service call ignores the abort. */
+function grantLate(cloud: BrowserProvider, controller: AbortController): void {
+  const acquire = cloud.acquire.bind(cloud);
+  cloud.acquire = async (request) => {
+    controller.abort();
+    return acquire(request);
+  };
+}
+
 const prepareOptions = (demand: number, onNotice: (line: string) => void = () => undefined): EngineProvisionOptions => ({
   runId: 'run-1',
   targetName: 'web',
@@ -457,6 +466,30 @@ describe('worker scope', () => {
     await expect(preparing).rejects.toMatchObject(KEYLESS_FAILURE);
   });
 
+  it('releases the one lease that arrived after prepare was cancelled, under a signal of its own', async () => {
+    const cloud = provider();
+    const controller = new AbortController();
+    grantLate(cloud.impl, controller);
+    const signals: AbortSignal[] = [];
+    const release = cloud.impl.release.bind(cloud.impl);
+    // Fails under an aborted signal, as a fetch handed one does.
+    cloud.impl.release = async (granted, context) => {
+      signals.push(context.signal);
+      context.signal.throwIfAborted();
+      await release(granted, context);
+    };
+    const lines: string[] = [];
+    const options = { ...prepareOptions(1, (line) => lines.push(line)), signal: controller.signal };
+    await expect(web({ browser: cloud.impl }).provision!(options)).rejects.toMatchObject({
+      code: 'CANCELLED',
+      message: 'browser lease from "toy-cloud" arrived after the run was cancelled',
+    });
+    expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
+    expect(signals.map((signal) => signal.aborted)).toEqual([false]);
+    expect(lines).toContain('toy-cloud: released 1 browser(s)');
+    expect(lines).not.toContain('toy-cloud: leased lease-0');
+  });
+
   it('fails the worker start when prepare handed it nothing it can read, or no lease', async () => {
     const cloud = provider();
     const engine = web({ browser: cloud.impl });
@@ -603,6 +636,19 @@ describe('worker scope', () => {
     });
     await worker.dispose(cleanup());
     expect(cloud.released).toEqual([]);
+  });
+
+  it('keeps a configuration error from a replacement lease a configuration error, named after the provider', async () => {
+    const cloud = provider();
+    const fake = fakeBrowser('context');
+    vi.mocked(connectCdp).mockResolvedValue(fake.browser);
+    const worker = await started(await prepared(cloud.impl, 1));
+    fake.drop();
+    cloud.impl.acquire = keyless('worker').acquire;
+    const opening = opened(worker);
+    await expect(opening).rejects.toBeInstanceOf(ConfigurationError);
+    await expect(opening).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: 'browser provider "toy-cloud" could not lease a browser: TOY_API_KEY is not set' });
+    await worker.dispose(cleanup());
   });
 });
 
@@ -790,15 +836,6 @@ describe('a lease the worker cannot use', () => {
 
   /** The worker's next lease: a replacement in `worker` scope, a handle's own in `attempt` scope. */
   const lease = (leases: WorkerLeases, signal: AbortSignal): Promise<unknown> => (leases.scope === 'worker' ? leases.endpoint(signal) : leases.leaseFor('attempt-1', signal));
-
-  /** Makes `cloud` grant its next lease only after `controller` aborted: a provider whose service call ignores the abort. */
-  function grantLate(cloud: BrowserProvider, controller: AbortController): void {
-    const acquire = cloud.acquire.bind(cloud);
-    cloud.acquire = async (request) => {
-      controller.abort();
-      return acquire(request);
-    };
-  }
 
   it('releases a lease that arrived after its request was cancelled under a signal of its own, not the cancelled one', async () => {
     for (const scope of ['worker', 'attempt'] as const) {
