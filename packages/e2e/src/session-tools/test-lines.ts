@@ -52,7 +52,7 @@ interface Located {
 
 export interface TestLineOptions {
   readonly query: (query: LineQuery) => Located;
-  readonly resolve: (expression: LocatorExpression) => Promise<readonly SemanticNode[]>;
+  readonly resolve: (expression: LocatorExpression, options?: { readonly retry?: boolean }) => Promise<readonly SemanticNode[]>;
   readonly isPrimary?: () => Promise<boolean | undefined>;
   readonly redact: (text: string) => string;
   readonly pointOf?: ((x: number, y: number) => ViewportPoint | undefined) | undefined;
@@ -91,6 +91,8 @@ interface ScreenEntry {
 interface Screen {
   readonly nodes: ReadonlyMap<string, ScreenEntry>;
   readonly redacted: ReadonlyMap<string, RedactedNode>;
+  /** Whether the observation that produced this screen was truncated. */
+  readonly truncated: boolean;
 }
 
 interface Probe {
@@ -230,7 +232,7 @@ export class SessionTestLines {
     }
     if (this.screen !== undefined) this.earlier.push(this.screen);
     if (this.earlier.length > MAX_EARLIER_SCREENS) this.earlier.shift();
-    this.screen = indexScreen(observation.tree);
+    this.screen = indexScreen(observation.tree, observation.truncated);
   }
 
   private listed(id: string): Listed | undefined {
@@ -475,8 +477,10 @@ export class SessionTestLines {
   }
 
   private async resolve(source: LocatorExpression, { id, framePath }: ExecutorNode): Promise<readonly SemanticNode[]> {
-    if (framePath === undefined || framePath.length === 0) return this.options.resolve(source);
-    const nodes = await this.options.resolve({ kind: 'custom', type: 'observedTarget', value: [id, ...framePath], source });
+    // On a truncated observation, run one live probe without retrying stale reads so stalled desktop snapshots do not block the action.
+    const probe = this.screen?.truncated === true ? { retry: false } : undefined;
+    if (framePath === undefined || framePath.length === 0) return this.options.resolve(source, probe);
+    const nodes = await this.options.resolve({ kind: 'custom', type: 'observedTarget', value: [id, ...framePath], source }, probe);
     return nodes.every((node) => node.framePath?.length === framePath.length && node.framePath.every((part, i) => part === framePath[i])) ? nodes : [];
   }
 
@@ -706,7 +710,7 @@ function pointCode(point: ViewportPoint): string {
   return `{ x: ${coordinate(point.x)}, y: ${coordinate(point.y)} }`;
 }
 
-function indexScreen(root: ExecutorNode): Screen {
+function indexScreen(root: ExecutorNode, truncated: boolean): Screen {
   const nodes = new Map<string, ScreenEntry>();
   const redacted = new Map<string, RedactedNode>();
   const walk = (node: ExecutorNode, parent: string | undefined): void => {
@@ -715,7 +719,7 @@ function indexScreen(root: ExecutorNode): Screen {
     for (const child of node.children ?? []) walk(child, node.id);
   };
   walk(root, undefined);
-  return { nodes, redacted };
+  return { nodes, redacted, truncated };
 }
 
 function asRedacted(node: ExecutorNode): RedactedNode {
