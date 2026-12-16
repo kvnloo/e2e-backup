@@ -10,7 +10,7 @@ import { DevTools } from '../../src/devtools.ts';
 import { placeMasks, removeMasks } from '@e2e-dev/dom';
 import { activeUnder, queryAll, type NodeOps } from '../../src/in-page/node-ops.ts';
 import type { AppWindow } from '../../src/windows.ts';
-import { openTestWindow, type TestWindow } from './test-window.ts';
+import { openTestWindow, type TestWindow } from '../../../../apps/dom-conformance/src/test-window.ts';
 
 const devtools = new DevTools();
 let window: TestWindow;

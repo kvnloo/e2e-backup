@@ -9,7 +9,7 @@ import type { LocatorExpression, SemanticNode, TextPattern } from '@e2e-dev/core
 import { DevTools } from '../../src/devtools.ts';
 import { locateIn, selectorExpression } from '../../src/locate.ts';
 import { ROOT_ID, Windows, type AppWindow } from '../../src/windows.ts';
-import { openTestWindow, type TestWindow } from './test-window.ts';
+import { openTestWindow, type TestWindow } from '../../../../apps/dom-conformance/src/test-window.ts';
 
 const devtools = new DevTools();
 const windows = new Windows();

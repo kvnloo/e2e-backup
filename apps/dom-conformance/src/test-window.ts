@@ -1,5 +1,5 @@
 /**
- * One hidden Electron window for the integration tests, started and reached
+ * One hidden Electron window for the electron intake, started and reached
  * the way the engine does it: the binary spawned with the DevTools pipe, and
  * its page target attached.
  */
@@ -7,9 +7,9 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { ElectronProcess } from '../../src/launcher.ts';
-import { PageTarget } from '../../src/page.ts';
-import { electronBinary, launchEnvironment } from './electron-binary.ts';
+import { ElectronProcess } from '../../../packages/electron/src/launcher.ts';
+import { PageTarget } from '../../../packages/electron/src/page.ts';
+import { electronBinary, launchEnvironment } from '../../../packages/electron/tests/integration/electron-binary.ts';
 
 const MAIN = `
 const { app, BrowserWindow } = require('electron');
