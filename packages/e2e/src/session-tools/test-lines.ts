@@ -150,6 +150,11 @@ export class SessionTestLines {
     for (const line of lines) this.entries.push(typeof line === 'string' ? { tool: 'run_code', line } : { tool: 'run_code', ...line });
   }
 
+  noLine(tool: string, reason: string): string {
+    this.entries.push({ tool, reason });
+    return `No test line: ${reason}.`;
+  }
+
   wrap(tools: ToolSet): ToolSet {
     return Object.fromEntries(
       Object.entries(tools).map(([name, tool]) => [name, LINE_TOOLS.has(name) && tool.execute !== undefined ? this.wrapped(name, tool) : tool]),

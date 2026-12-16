@@ -22,7 +22,12 @@ const STATUS_TEXT: Record<StandaloneTestOutcome['status'], string> = {
 
 const STEP_GLYPH: Record<StepRecord['status'], string> = { passed: '✓', failed: '✗', blocked: '✗', 'timed-out': '✗', cancelled: '\u2013' };
 
-export function describeTestOutcome(test: StandaloneTest, outcome: StandaloneTestOutcome, projectRoot: string, gateway: SessionGateway = 'mcp'): string {
+export function describeTestOutcome(
+  test: StandaloneTest,
+  outcome: StandaloneTestOutcome,
+  projectRoot: string,
+  options: { readonly gateway?: SessionGateway | undefined; readonly hasLocate?: boolean | undefined } = {},
+): string {
   const { steps, failure, expectedFailure } = outcome;
   const error = outcome.error ?? expectedFailure?.error;
   const title = test.pair.test.titlePath.join(' › ');
@@ -53,7 +58,7 @@ export function describeTestOutcome(test: StandaloneTest, outcome: StandaloneTes
     const nesting = nestingMarks(steps);
     for (const step of shown) lines.push(`  ${stepLine(step, nesting(step))}`);
   }
-  lines.push(nextSteps(test, outcome, gateway));
+  lines.push(nextSteps(test, outcome, options.gateway ?? 'mcp', options.hasLocate !== false));
   return lines.join('\n');
 }
 
@@ -64,7 +69,7 @@ function stepLine(step: StepRecord, nesting: string): string {
   return `${step.index + 1}. ${STEP_GLYPH[step.status]} ${nesting}${step.api}${step.label === '' ? '' : ` ${step.label}`}${hook}${failed}${at}`;
 }
 
-function nextSteps(test: StandaloneTest, outcome: StandaloneTestOutcome, gateway: SessionGateway): string {
+function nextSteps(test: StandaloneTest, outcome: StandaloneTestOutcome, gateway: SessionGateway, hasLocate: boolean): string {
   const hints = sessionHints(gateway);
   const teardown = `Its afterEach hooks and fixture teardown run at ${hints.closeName}.`;
   if (outcome.status === 'passed' || outcome.status === 'skipped') {
@@ -72,5 +77,6 @@ function nextSteps(test: StandaloneTest, outcome: StandaloneTestOutcome, gateway
   }
   const alone = test.file.tests.filter((each) => each.kind === 'test').length === 1;
   const rerun = alone ? test.pair.test.file : testLocation(test.pair.test);
-  return `The session is on the screen where the test stopped: observe and locate from here, and act out the test's next lines to check them too, then fix the test file. ${teardown} To run the fixed test from the start, ${hints.rerunTest(rerun)}.`;
+  const inspect = hasLocate ? 'observe and locate' : 'observe';
+  return `The session is on the screen where the test stopped: ${inspect} from here, and act out the test's next lines to check them too, then fix the test file. ${teardown} To run the fixed test from the start, ${hints.rerunTest(rerun)}.`;
 }
