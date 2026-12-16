@@ -120,6 +120,7 @@ const MATCHED = ['title', 'url'] as const satisfies readonly (keyof ScreenMatche
 function matchesTitle(title: string | undefined, wanted: string | RegExp | undefined): boolean {
   if (wanted === undefined) return true;
   if (title === undefined) return false;
+  if (typeof wanted !== 'string' && testPattern(wanted.source, wanted.flags, title)) return true;
   return matchesText(title, toTextPattern(wanted, { exact: true }));
 }
 
@@ -131,6 +132,11 @@ function matchesLocation(location: string | undefined, wanted: string | RegExp |
 
 function matches(screen: EngineScreen, match: ScreenMatcher | undefined): boolean {
   return matchesTitle(screen.title, match?.title) && matchesLocation(screen.location, match?.url);
+}
+
+/** Whether `screen` matches `match` with an exact verbatim title string (and URL, if any). */
+function matchesExactTitle(screen: EngineScreen, match: ScreenMatcher): boolean {
+  return typeof match.title === 'string' && screen.title === match.title && matchesLocation(screen.location, match.url);
 }
 
 function checkMatcher(api: string, match: ScreenMatcher | undefined): void {
@@ -258,7 +264,10 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
             cut = error;
             return undefined;
           });
-          const found = listed?.screens.find(wanted);
+          const found =
+            match !== undefined
+              ? (listed?.screens.find((each) => matchesExactTitle(each, match)) ?? listed?.screens.find(wanted))
+              : listed?.screens.find(wanted);
           if (found !== undefined) return screenOf(found);
           last = listed?.screens ?? last;
           if (deadline.remaining() <= 0) {
