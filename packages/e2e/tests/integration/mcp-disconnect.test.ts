@@ -200,7 +200,8 @@ describe('e2e mcp when the client goes away', { timeout: 90_000 }, () => {
     expect(alive(pid!)).toBe(false);
   });
 
-  it('kills the app and exits at once on a second signal while the sessions close', async () => {
+  // On Windows `kill('SIGINT')` ends the server outright, so no signal handler runs to be interrupted.
+  it.skipIf(process.platform === 'win32')('kills the app and exits at once on a second signal while the sessions close', async () => {
     writeFileSync(path.join(project.dir, 'app.cjs'), STUBBORN_APP);
     writeFileSync(path.join(project.dir, 'e2e.config.ts'), config(port, ', shutdownTimeout: 60_000'));
     await openSession();

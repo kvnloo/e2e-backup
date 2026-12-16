@@ -1,6 +1,6 @@
 /** Changing the running test's timeout from inside it: `test.setTimeout(timeout)` and `test.slow()`. */
 
-import { currentAttempt, isOutsideAttempt, type PublishedAttempt } from '../expect/attempt.ts';
+import { currentAttempt, insideAttempt, isOutsideAttempt, type PublishedAttempt } from '../expect/attempt.ts';
 import type { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import type { PassOptions } from '@e2e-dev/core/lib/types';
 import { CollectionError, TestError } from '@e2e-dev/core/lib/internal/errors';
@@ -45,11 +45,15 @@ export function runningSuiteHook(): RunningSuiteHook | undefined {
   return suiteHookSlot.get(globalThis);
 }
 
-/** Names `hook` as the running suite hook while `run` runs; one runs at a time per process. */
+/**
+ * Names `hook` as the running suite hook while `run` runs; one runs at a
+ * time per process. `run` sees it even where the suite was started by code
+ * `outsideAttempt` runs.
+ */
 export async function inSuiteHook<T>(hook: RunningSuiteHook, run: () => Promise<T>): Promise<T> {
   suiteHookSlot.set(globalThis, hook);
   try {
-    return await run();
+    return await insideAttempt(run);
   } finally {
     if (suiteHookSlot.get(globalThis) === hook) suiteHookSlot.delete(globalThis);
   }

@@ -7,18 +7,21 @@
  * a shutdown cancels sessions still opening and waits for them, a cancelled
  * open stops what it started, an `open_session` that fails
  * after the attempt opened tears the attempt down and leaves the host ready
- * for the next one, a session records video only when the agent asks, and
+ * for the next one, a session records video only when the agent asks, a
+ * suite `run_code` starts runs its tests and hooks on their own attempts, and
  * every open reports one usage summary when it ends.
  */
 
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { createFakeEngine, FAKE_APP, type FakeEngineBehavior, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 import { freePort } from '../helpers/free-port.ts';
 import { gate } from '../helpers/gate.ts';
+import { createProject } from '../helpers/run-project.ts';
 import { startupLog, writeStartupScripts } from '../helpers/startup-scripts.ts';
 import type { EngineSession } from '../../src/mcp/config.ts';
 import type { HeldTestAttachment } from '../../src/run/step-attachment-wire.ts';
@@ -800,6 +803,45 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(ran.isError === true, text).toBe(false);
     expect(text).toMatch(/^Returned: "undefined undefined undefined kept kept too fake"\n/);
     await coded.close('done');
+  });
+
+  it('leaves the tests and suite hooks of a suite run_code starts on their own attempts', async () => {
+    const nested = createProject({
+      'tests/nested.e2e.ts': `import { beforeAll, expect, test } from 'e2e';
+
+beforeAll(() => {
+  test.setTimeout(4_000);
+});
+
+test('runs on its own attempt', async () => {
+  test.setTimeout(4_000);
+  const started = Date.now();
+  // Gives up at the run's assertionTimeout, which only the attempt carries; off it, a poll waits 5 s.
+  const failure: unknown = await expect.poll(() => false).toBe(true).then(() => undefined, (error: unknown) => error);
+  if (failure === undefined) throw new Error('the poll passed');
+  if (Date.now() - started > 2_000) throw new Error('the poll ignored the run assertionTimeout');
+});
+`,
+    });
+    const shared = globalThis as unknown as { nestedSuite?: unknown };
+    shared.nestedSuite = {
+      cwd: nested.dir,
+      config: { targets: [{ name: 'fake', engine: createFakeEngine({ platform: 'test' }).engine, app: FAKE_APP }], assertionTimeout: 150 },
+    };
+    const coded = host(engines().next);
+    try {
+      const id = sessionId(await coded.open({}));
+      const runner = fileURLToPath(new URL('../../dist/runner.js', import.meta.url));
+      const code = `const { run } = await import(${JSON.stringify(runner)}); const { exitCode, report } = await run(globalThis.nestedSuite); return [exitCode, ...report.run.results.map((result) => result.status + ' ' + (result.attempts[0]?.error?.message ?? '')), ...report.run.errors.map((error) => error.message)].join(' | ');`;
+      const ran = await coded.call(id, 'run_code', { code }, { signal: new AbortController().signal });
+      const text = ran.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(ran.isError === true, text).toBe(false);
+      expect(text).toContain('Returned: "0 | passed "');
+    } finally {
+      delete shared.nestedSuite;
+      await coded.close('done');
+      nested.cleanup();
+    }
   });
 
   it('answers UNKNOWN_TOOL for a name every object inherits', async () => {

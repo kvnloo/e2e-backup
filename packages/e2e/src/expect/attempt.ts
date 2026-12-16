@@ -48,14 +48,19 @@ export interface PublishedAttempt {
  */
 const slot = realmSlot<PublishedAttempt>('e2e.attempt.v1');
 
-/** Async work that belongs to no attempt, whichever one the process has published. Shared like `slot`, across package copies. */
-const outsideSlot = realmSlot<AsyncLocalStorage<true>>('e2e.attempt-outside.v1');
+/**
+ * Async work that belongs to no attempt, whichever one the process has
+ * published: `true` from `outsideAttempt`, `false` again where the runner
+ * runs a test or hook of its own inside it (`insideAttempt`). Shared like
+ * `slot`, across package copies.
+ */
+const outsideSlot = realmSlot<AsyncLocalStorage<boolean>>('e2e.attempt-outside.v1');
 
 /** The storage every copy of this package in the process reads. */
-function outside(): AsyncLocalStorage<true> {
+function outside(): AsyncLocalStorage<boolean> {
   const shared = outsideSlot.get(globalThis);
   if (shared !== undefined) return shared;
-  const local = new AsyncLocalStorage<true>();
+  const local = new AsyncLocalStorage<boolean>();
   outsideSlot.set(globalThis, local);
   return local;
 }
@@ -69,6 +74,16 @@ function outside(): AsyncLocalStorage<true> {
  */
 export function outsideAttempt<T>(run: () => T): T {
   return outside().run(true, run);
+}
+
+/**
+ * Runs `run`, and all async work it starts, on the attempt or suite hook the
+ * runner publishes for it, whatever `outsideAttempt` the caller inherited: a
+ * suite that a standalone session's `run_code` starts runs its tests in that
+ * code's async context, and each of them is the runner's own all the same.
+ */
+export function insideAttempt<T>(run: () => T): T {
+  return isOutsideAttempt() ? outside().run(false, run) : run();
 }
 
 /** Whether the calling async context runs outside the process's attempt and suite hook (`outsideAttempt`). */
