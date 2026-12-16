@@ -5,7 +5,7 @@
 
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp, noInspectorBinary } from './app.ts';
+import { dataUrl, launchApp, noInspectorBinary, oneWindow } from './app.ts';
 
 /** A page that writes each pointer event it gets into its <output>, and drops the source on the target when a drag ends there. */
 const POINTER_PAD = `<title>Pad</title><body style="margin:0;height:3000px">
@@ -25,7 +25,7 @@ const POINTER_PAD = `<title>Pad</title><body style="margin:0;height:3000px">
 describe('pointer input in a hidden window', () => {
   // On Linux a hidden window draws no frames of its own, so a gesture that waits on one would never end. The binary below is a shell script, which Windows cannot start.
   it.skipIf(process.platform === 'win32')('completes pointer gestures in a hidden window of an app with no inspector', async () => {
-    await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(POINTER_PAD))}));`, {}, {
+    await using context = await launchApp(oneWindow(POINTER_PAD), {}, {
       executable: noInspectorBinary(),
     });
     await context.app.open();
@@ -45,17 +45,20 @@ describe('pointer input in a hidden window', () => {
   // Linux only, where showing the window puts it on a virtual display: on macOS it would take the developer's screen.
   it.skipIf(process.platform !== 'linux')('scrolls a hidden window with the mouse wheel, and again once it is shown', async () => {
     const page = '<title>Scroll</title><body style="height: 5000px"><output>0</output><script>addEventListener(\'wheel\', () => { const output = document.querySelector(\'output\'); output.textContent = Number(output.textContent) + 1; })</script>';
-    await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(page))}));`);
+    await using context = await launchApp(oneWindow(page));
     await context.app.open();
     const { screen } = context;
 
-    // The wheel waits for the window's next frame, so the page has the event when it resolves.
+    // The wheel waits for the window's next frame, so the page has the event when it resolves. The scroll can come later.
     await screen.mouse.wheel(0, 100);
     expect(await screen.getByRole('status').textContent()).toBe('1');
+    await expect.poll(() => screen.evaluate(() => scrollY)).toBeGreaterThan(0);
+    const scrolled = await screen.evaluate(() => scrollY);
 
     await context.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.show());
     await screen.mouse.wheel(0, 100);
     expect(await screen.getByRole('status').textContent()).toBe('2');
+    await expect.poll(() => screen.evaluate(() => scrollY)).toBeGreaterThan(scrolled);
   });
 });
 

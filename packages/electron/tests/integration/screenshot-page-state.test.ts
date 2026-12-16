@@ -14,7 +14,7 @@ describe('a screenshot', () => {
       document.getElementById('paused').getAnimations()[0].pause();
     </script>`, { shown: SHOWN }));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await screen.screenshot();
 
@@ -31,7 +31,7 @@ describe('a screenshot', () => {
         document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<style>:host { all: initial; } input { caret-color: blue; }</style><input>';
       </script>`, { shown: SHOWN }));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
     const carets = () => screen.evaluate(() => [document.getElementById('styled'), document.getElementById('plain'), document.getElementById('host')?.shadowRoot?.querySelector('input')].map((element) => (element ? getComputedStyle(element).caretColor : null)));
 
     expect(await carets()).toEqual(['rgb(255, 0, 0)', 'rgb(0, 0, 0)', 'rgb(0, 0, 255)']);

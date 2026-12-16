@@ -89,7 +89,8 @@ describe('video', () => {
     expect(last?.[2]).toBeGreaterThan(180);
   });
 
-  it('records a window the app hid', async () => {
+  // Without SHOWN, the window is hidden from the start: hide() changes nothing.
+  it(SHOWN ? 'records a window the app showed and then hid' : 'records a window the app never showed', async () => {
     const blinking = '<body style="margin:0;background:rgb(255,0,0)"><script>let blue = false; setInterval(() => { blue = !blue; document.body.style.background = blue ? "rgb(0,0,255)" : "rgb(255,0,0)"; }, 100)</script>';
     await using context = await launchApp(`app.whenReady().then(async () => {
   const window = new BrowserWindow({ show: ${SHOWN}, width: 300, height: 200 });

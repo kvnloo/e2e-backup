@@ -5,7 +5,7 @@
 
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
+import { dataUrl, launchApp, oneWindow } from './app.ts';
 
 const LOADED = `new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl('<title>Loaded</title><h1>Loaded</h1>'))})`;
 
@@ -14,11 +14,11 @@ const LOADED = `new BrowserWindow({ show: false }).loadURL(${JSON.stringify(data
  * it edited. The handler comes before the title, so a page that shows its
  * title has it.
  */
-const GUARDED = dataUrl('<script>onbeforeunload = (event) => event.preventDefault()</script><title>Guarded</title><button onclick="document.querySelector(\'output\').value = \'edited\'">Edit</button><output></output>');
+const GUARDED = '<script>onbeforeunload = (event) => event.preventDefault()</script><title>Guarded</title><button onclick="document.querySelector(\'output\').value = \'edited\'">Edit</button><output></output>';
 
 describe('windows', () => {
   it('closes a window that a beforeunload handler holds open', async () => {
-    await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; new BrowserWindow({ show: false }).loadURL(${JSON.stringify(GUARDED)}); });`);
+    await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(GUARDED))}); });`);
     await context.app.open();
     await context.waitForScreen({ title: 'Loaded' });
     const guarded = await context.waitForScreen({ title: 'Guarded' });
@@ -29,7 +29,7 @@ describe('windows', () => {
       window?.webContents.once('will-prevent-unload', () => resolve('held'));
       window?.once('closed', () => resolve('closed'));
       window?.close();
-    }), GUARDED);
+    }), dataUrl(GUARDED));
 
     expect(closing).toBe('held');
     expect(await guarded.isClosed()).toBe(false);
@@ -41,7 +41,7 @@ describe('windows', () => {
   });
 
   it('keeps the page and its state when a beforeunload handler blocks a reload', async () => {
-    await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(GUARDED)}));`);
+    await using context = await launchApp(oneWindow(GUARDED));
     await context.app.open();
     // Chromium honours the guard on a reload only in a page its user has acted in: without the tap, the page reloads.
     await context.screen.getByRole('button', 'Edit').tap();
@@ -54,7 +54,7 @@ describe('windows', () => {
 
   it('makes the window that opened a popup active again when the popup closes', async () => {
     await using context = await launchApp(`app.on('web-contents-created', (_event, contents) => contents.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { show: false } })));
-    app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(`<title>First</title><button onclick="window.open('${dataUrl('<title>Popup</title>')}')">Open popup</button>`))}));`);
+    ${oneWindow(`<title>First</title><button onclick="window.open('${dataUrl('<title>Popup</title>')}')">Open popup</button>`)}`);
     await context.app.open();
     await context.app.evaluate(({ BrowserWindow }, url) => void new BrowserWindow({ show: false }).loadURL(url), dataUrl('<title>Second</title>'));
     const second = await context.waitForScreen({ title: 'Second' });

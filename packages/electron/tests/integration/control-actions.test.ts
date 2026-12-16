@@ -7,7 +7,7 @@
 import { describe, it } from 'vitest';
 import type { ElectronScreen } from '@e2e-dev/electron/engine';
 import { expect } from 'e2e';
-import { launchApp, oneWindow } from './app.ts';
+import { launchApp, oneWindow, REFUSAL_WAIT } from './app.ts';
 
 const INERT = 'the element cannot take the action: it is inert (a modal or the app blocks it)';
 
@@ -44,11 +44,8 @@ describe('controls', () => {
     await context.app.open();
     const { screen } = context;
 
-    // Under load, the first read of a new window can take a whole refusal's timeout: the page is read before the refusals.
-    await expect(screen).toHaveTitle('Page');
-
-    await expect(screen.getByRole('button', { name: 'In fieldset' }).tap({ timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is disabled');
-    await expect(screen.getByRole('button', { name: 'Slotted' }).tap({ timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is disabled');
+    await expect(screen.getByRole('button', { name: 'In fieldset' }).tap(REFUSAL_WAIT)).rejects.toThrow('the element cannot take the action: it is disabled');
+    await expect(screen.getByRole('button', { name: 'Slotted' }).tap(REFUSAL_WAIT)).rejects.toThrow('the element cannot take the action: it is disabled');
     await expect(screen.getByRole('status')).toHaveText('0');
   });
 
@@ -71,12 +68,9 @@ describe('controls', () => {
     await context.app.open();
     const { screen } = context;
 
-    // Under load, the first read of a new window can take a whole refusal's timeout: the page is read before the refusals.
-    await expect(screen).toHaveTitle('Page');
-
-    await expect(screen.locator('#open-slotted').selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
-    await expect(screen.locator('#closed-slotted').selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
-    await expect(screen.locator('#inert-file').setInputFiles(NOTE, { timeout: 1000 })).rejects.toThrow(INERT);
+    await expect(screen.locator('#open-slotted').selectOption('B', REFUSAL_WAIT)).rejects.toThrow(INERT);
+    await expect(screen.locator('#closed-slotted').selectOption('B', REFUSAL_WAIT)).rejects.toThrow(INERT);
+    await expect(screen.locator('#inert-file').setInputFiles(NOTE, REFUSAL_WAIT)).rejects.toThrow(INERT);
 
     await screen.locator('#free-file').setInputFiles(NOTE);
     await expect(screen.locator('#free-file')).toHaveValue('C:\\fakepath\\note.txt');
@@ -86,7 +80,7 @@ describe('controls', () => {
 
     await screen.getByRole('button', { name: 'Open the modal' }).tap();
 
-    await expect(screen.locator('#background').selectOption('A', { timeout: 1000 })).rejects.toThrow(INERT);
+    await expect(screen.locator('#background').selectOption('A', REFUSAL_WAIT)).rejects.toThrow(INERT);
     await expect(screen.locator('#background')).toHaveValue('B');
   });
 
@@ -109,11 +103,8 @@ describe('controls', () => {
     await context.app.open();
     const { screen } = context;
 
-    // Under load, the first read of a new window can take a whole refusal's timeout: the page is read before the refusals.
-    await expect(screen).toHaveTitle('Page');
-
-    await expect(screen.getByRole('textbox', { name: 'Code' }).fill('B2', { timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is read-only');
-    await expect(screen.getByTestId('plain').fill('Text', { timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is not a text field');
+    await expect(screen.getByRole('textbox', { name: 'Code' }).fill('B2', REFUSAL_WAIT)).rejects.toThrow('the element cannot take the action: it is read-only');
+    await expect(screen.getByTestId('plain').fill('Text', REFUSAL_WAIT)).rejects.toThrow('the element cannot take the action: it is not a text field');
 
     await expect(screen.getByRole('textbox', { name: 'Code' })).toHaveValue('A1');
     await expect(screen.getByTestId('plain')).toHaveText('Plain');
@@ -126,7 +117,7 @@ describe('controls', () => {
     const volume = screen.getByRole('slider', { name: 'Volume' });
 
     for (const invalid of ['not-a-number', 'Infinity', '0x10', '1e500']) {
-      await expect(volume.fill(invalid, { timeout: 1000 })).rejects.toThrow(`the range input does not take ${JSON.stringify(invalid)}`);
+      await expect(volume.fill(invalid, REFUSAL_WAIT)).rejects.toThrow(`the range input does not take ${JSON.stringify(invalid)}`);
     }
 
     await expect(volume).toHaveValue('25');
@@ -179,7 +170,7 @@ describe('controls', () => {
     await context.app.open();
     const { screen } = context;
 
-    await expect(screen.getByRole('combobox', { name: 'Kind' }).selectOption('work', { timeout: 1000 })).rejects.toThrow('an option has the value "work": pass { value: "work" }');
+    await expect(screen.getByRole('combobox', { name: 'Kind' }).selectOption('work', REFUSAL_WAIT)).rejects.toThrow('an option has the value "work": pass { value: "work" }');
   });
 
   it('fills an element inside an editing host, replacing only its own text, and refuses one inside a host marked read-only', async () => {
@@ -193,7 +184,7 @@ describe('controls', () => {
 
     await expect(screen.locator('#editor')).toHaveText('Before New after');
 
-    await expect(screen.getByTestId('locked-part').fill('Changed', { timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is read-only');
+    await expect(screen.getByTestId('locked-part').fill('Changed', REFUSAL_WAIT)).rejects.toThrow('the element cannot take the action: it is read-only');
     await expect(screen.locator('#locked')).toHaveText('Keep original');
   });
 
@@ -205,10 +196,10 @@ describe('controls', () => {
     await context.app.open();
     const { screen } = context;
 
-    await expect(screen.getByTestId('part').fill('Typed', { timeout: 1000 })).rejects.toThrow('fill: the node went away while the input was sent');
+    await expect(screen.getByTestId('part').fill('Typed', REFUSAL_WAIT)).rejects.toThrow('fill: the node went away while the input was sent');
     await expect(screen.locator('#rebuilt')).toHaveText('Before New after');
 
-    await expect(screen.locator('#handing').fill('Typed', { timeout: 1000 })).rejects.toThrow('the element did not keep keyboard focus (the app moved it), so the input would reach another element');
+    await expect(screen.locator('#handing').fill('Typed', REFUSAL_WAIT)).rejects.toThrow('the element did not keep keyboard focus (the app moved it), so the input would reach another element');
     await expect(screen.locator('#handing')).toHaveText('Old');
     await expect(screen.getByRole('textbox', { name: 'Other' })).toHaveValue('');
   });
@@ -228,7 +219,7 @@ describe('a modal dialog', () => {
 
     await screen.evaluate(() => document.getElementById('host')?.shadowRoot?.querySelector('dialog')?.showModal());
 
-    await expect(screen.locator('#file').setInputFiles(NOTE, { timeout: 1000 })).rejects.toThrow(INERT);
+    await expect(screen.locator('#file').setInputFiles(NOTE, REFUSAL_WAIT)).rejects.toThrow(INERT);
 
     await screen.evaluate(() => document.getElementById('host')?.shadowRoot?.querySelector('dialog')?.close());
     await showModals(screen, ['nested']);
@@ -244,8 +235,8 @@ describe('a modal dialog', () => {
 
     await showModals(screen, ['modal']);
 
-    await expect(screen.locator('#pick').selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
-    await expect(screen.locator('#file').setInputFiles(NOTE, { timeout: 1000 })).rejects.toThrow(INERT);
+    await expect(screen.locator('#pick').selectOption('B', REFUSAL_WAIT)).rejects.toThrow(INERT);
+    await expect(screen.locator('#file').setInputFiles(NOTE, REFUSAL_WAIT)).rejects.toThrow(INERT);
   });
 
   it('takes input only in the top modal dialog, and in the one below once the top one closes', async () => {
@@ -263,7 +254,7 @@ describe('a modal dialog', () => {
       const over = screen.locator(`#${upper} select`);
       await showModals(screen, [lower, upper]);
 
-      await expect(under.selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
+      await expect(under.selectOption('B', REFUSAL_WAIT)).rejects.toThrow(INERT);
       await over.selectOption('B');
       await expect(over).toHaveValue('B');
 
@@ -294,19 +285,19 @@ describe('a modal dialog', () => {
 
     await screen.locator('#over').selectOption('B');
     await expect(screen.locator('#over')).toHaveValue('B');
-    await expect(screen.locator('#under').selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
+    await expect(screen.locator('#under').selectOption('B', REFUSAL_WAIT)).rejects.toThrow(INERT);
 
     await closeDialog(screen, 'see-through');
     await closeDialog(screen, 'lower');
     await showModals(screen, ['off-screen', 'on-screen']);
 
-    await expect(screen.locator('#hidden-under').selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
+    await expect(screen.locator('#hidden-under').selectOption('B', REFUSAL_WAIT)).rejects.toThrow(INERT);
 
     await closeDialog(screen, 'on-screen');
     await closeDialog(screen, 'off-screen');
     await showModals(screen, ['outer']);
     await screen.evaluate(() => document.getElementById('host')?.shadowRoot?.querySelector('dialog')?.showModal());
 
-    await expect(screen.locator('#outer-select').selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
+    await expect(screen.locator('#outer-select').selectOption('B', REFUSAL_WAIT)).rejects.toThrow(INERT);
   });
 });

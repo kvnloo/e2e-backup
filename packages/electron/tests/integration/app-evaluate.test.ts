@@ -5,11 +5,11 @@
 
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
+import { launchApp, oneWindow } from './app.ts';
 
 describe('app.evaluate', () => {
-  it('returns NaN and Infinity from the main process, and refuses an argument that JSON cannot represent', async () => {
-    await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl('<title>Loaded</title>'))}));`);
+  it('returns NaN, Infinity, and an object from the main process, refuses an argument that JSON cannot represent, and reports an error that the function throws', async () => {
+    await using context = await launchApp(oneWindow('<title>Loaded</title>'));
     await context.app.open();
 
     expect(await context.app.evaluate(() => Number.NaN)).toBe(Number.NaN);

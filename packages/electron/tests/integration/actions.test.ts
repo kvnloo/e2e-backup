@@ -8,7 +8,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp, oneWindow, tempFolder } from './app.ts';
+import { dataUrl, launchApp, oneWindow, REFUSAL_WAIT, tempFolder } from './app.ts';
 
 const NOTE = { name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('note') };
 
@@ -95,12 +95,12 @@ describe('check()', () => {
     await screen.getByText('Plain').check();
     await expect(screen.getByRole('checkbox', 'Plain')).toBeChecked();
 
-    // The label is enabled; the checkbox it names is not, and a click on the label would toggle it.
-    await expect(screen.getByText('Locked').check({ timeout: 1000 })).rejects.toThrow(/the control its label names is disabled/);
+    // The label is enabled. The checkbox it names is not, and a click on the label would toggle it.
+    await expect(screen.getByText('Locked').check(REFUSAL_WAIT)).rejects.toThrow(/the control its label names is disabled/);
     await expect(screen.getByRole('checkbox', 'Locked')).not.toBeChecked();
 
     // The label cancels the click and puts a copy of itself in its place: the checkbox it names is still unchecked.
-    await expect(screen.getByText('Kept').check({ timeout: 1000 })).rejects.toThrow(/did not check it/);
+    await expect(screen.getByText('Kept').check(REFUSAL_WAIT)).rejects.toThrow(/did not check it/);
     await expect(screen.getByRole('checkbox', 'Kept')).not.toBeChecked();
 
     // The same with a label that wraps its checkbox: the checkbox leaves the page with the label, unchecked once the click is cancelled.
@@ -151,7 +151,7 @@ describe('fill()', () => {
     await using context = await launchApp(oneWindow(page));
     await context.app.open();
 
-    await expect(context.screen.getByText('Due').fill('2026-03-04', { timeout: 1000 })).rejects.toThrow(/inert/);
+    await expect(context.screen.getByText('Due').fill('2026-03-04', REFUSAL_WAIT)).rejects.toThrow(/inert/);
 
     await expect(context.screen.locator('#due')).toHaveValue('2026-01-02');
     await expect(context.screen.getByRole('status')).toHaveText('none');

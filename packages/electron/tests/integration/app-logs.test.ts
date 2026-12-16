@@ -7,7 +7,7 @@
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
 import type { SessionEvent } from '@e2e-dev/core';
-import { dataUrl, launchApp } from './app.ts';
+import { launchApp, oneWindow } from './app.ts';
 
 /** What `launchSlowPage` takes beside the window's script. */
 type SlowPageOptions = {
@@ -15,7 +15,7 @@ type SlowPageOptions = {
   readonly onEvent?: (event: SessionEvent) => void;
 };
 
-const LOADED = `app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl('<title>Loaded</title>'))}));`;
+const LOADED = oneWindow('<title>Loaded</title>');
 
 /** An app whose window loads `index.html`, which runs `page.js`. */
 async function launchPage(script: string) {
@@ -124,6 +124,7 @@ describe('the app log', () => {
       },
     });
     await context.onDialog('accept');
+    // FIXME: Under load, app.open() sometimes times out when a dialog opens while the first window loads (ENG-1893).
     await context.app.open();
 
     await expect.poll(() => dialogs.length).toBe(5);
@@ -144,7 +145,7 @@ describe('the app log', () => {
 
   it('leaves Chromium\'s own console lines out of app.logs, and reports an opened dialog as a system event', async () => {
     const events: SessionEvent[] = [];
-    await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl('<title>Broken</title><img src="http://127.0.0.1:9/missing.png"><script>setTimeout(() => alert("Heads up"), 50)</script>'))}));`, {
+    await using context = await launchApp(oneWindow('<title>Broken</title><img src="http://127.0.0.1:9/missing.png"><script>setTimeout(() => alert("Heads up"), 50)</script>'), {
       onEvent: (event) => {
         events.push(event);
       },

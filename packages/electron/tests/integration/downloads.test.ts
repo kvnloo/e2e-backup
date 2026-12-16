@@ -7,9 +7,9 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import path from 'node:path';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
+import { launchApp, oneWindow } from './app.ts';
 
-const LOADED = `app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl('<title>Loaded</title>'))}));`;
+const LOADED = oneWindow('<title>Loaded</title>');
 
 /**
  * An app with a server that sends each path but `/` as a download of that

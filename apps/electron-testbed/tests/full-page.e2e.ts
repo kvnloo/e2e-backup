@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { test } from '@e2e-dev/electron';
 import { expect } from 'e2e';
@@ -28,13 +28,9 @@ function page({ title, near, far, scrolled }: { readonly title: string; readonly
 </body>`)}`;
 }
 
+// The folder stays: a run beside this one may still have its own screenshot in it. Git ignores it.
 test.afterEach(() => {
   rmSync(STORED, { force: true });
-
-  // A run beside this one may still have its own screenshot here, and a test that failed early made no folder.
-  if (existsSync(SNAPSHOTS) && readdirSync(SNAPSHOTS).length === 0) {
-    rmSync(SNAPSHOTS, { recursive: true });
-  }
 });
 
 test('paints masks at their elements\' positions on a scrolled page during a whole-page comparison', async ({ app, screen }) => {

@@ -31,6 +31,13 @@ export const SHOWN = process.platform !== 'darwin';
  */
 export const SHOWN_MS = 1000;
 
+/**
+ * The options of an action the test expects to be refused. A refusal waits
+ * out its timeout, retrying, and fails with the last reason it saw. On a busy
+ * machine a shorter one can run out before the window is read at all.
+ */
+export const REFUSAL_WAIT = { timeout: 3_000 };
+
 /** One part of a message the AI SDK hands a model: text, or a tool's result. */
 type PromptPart = { readonly type: string; readonly text?: string; readonly toolCallId?: string; readonly output?: unknown };
 

@@ -5,15 +5,15 @@
 
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
+import { launchApp, oneWindow } from './app.ts';
 
 /** A page whose button asks to confirm, and lists each answer in its status. */
-const ASKING = dataUrl('<title>Asking</title><button onclick="const answers = document.querySelector(\'output\'); answers.value = (answers.value + \' \' + confirm(\'Sure?\')).trim()">Ask</button><output></output>');
+const ASKING = '<title>Asking</title><button onclick="const answers = document.querySelector(\'output\'); answers.value = (answers.value + \' \' + confirm(\'Sure?\')).trim()">Ask</button><output></output>';
 
 describe('dialogs', () => {
   it('dismisses a dialog when its handler fails or returns without answering it, and reports the reason in the next step\'s failure and in an error event', async () => {
     const errors: unknown[] = [];
-    await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(ASKING)}));`, {
+    await using context = await launchApp(oneWindow(ASKING), {
       onEvent: (event) => {
         if (event.type === 'error') {
           errors.push(event.error);

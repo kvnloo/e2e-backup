@@ -19,7 +19,7 @@ const UNFINISHED_SERVER = `require('node:http').createServer((_request, response
   response.write('<title>Splash</title><p>partial');
 })`;
 
-/** The processes still alive that the app started with its user-data directory, which every one of them gets on its command line; none on Windows, where `ps` is missing. */
+/** The processes still alive that the app started with its user-data directory, which every one of them gets on its command line. None on Windows, where `ps` is missing. */
 function processesOf(userDataDir: string): string[] {
   if (process.platform === 'win32') {
     return [];
@@ -216,7 +216,7 @@ describe('opening the app', () => {
     await expect.poll(() => processesOf(context.app.userDataDir)).toEqual([]);
   });
 
-  it('fails and reports that the operating system could not start the app binary', async () => {
+  it.skipIf(process.platform === 'win32')('fails and reports that the operating system could not start the app binary', async () => {
     await using context = await launchApp(`app.quit();`, {}, { executable: '#!/no/such/interpreter\n' });
 
     await expect(context.app.open()).rejects.toThrow(/could not launch .*executable with \.: spawn /);
@@ -232,7 +232,8 @@ describe('opening the app', () => {
 
 describe('closing the app', () => {
   it('quits an app that cancels its own quit', async () => {
-    await using context = await launchApp(`app.on('before-quit', (event) => event.preventDefault()); app.whenReady().then(() => { ${LOADED}; });`);
+    // The app refuses every quit, so a run stopped before app.close() would leave it running: it exits on its own after a while.
+    await using context = await launchApp(`setTimeout(() => app.exit(), 25_000); app.on('before-quit', (event) => event.preventDefault()); app.whenReady().then(() => { ${LOADED}; });`);
     await context.app.open();
 
     const started = Date.now();

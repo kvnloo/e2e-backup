@@ -7,7 +7,7 @@ import { describe, it } from 'vitest';
 import { expect } from 'e2e';
 import type { Context } from '@e2e-dev/core';
 import type { ElectronEngine } from '@e2e-dev/electron/engine';
-import { dataUrl, launchApp } from './app.ts';
+import { launchApp, oneWindow } from './app.ts';
 
 // FIXME: A wait with no timeout in a standalone launch() session gets an unlimited deadline, as the step's budget is the
 // remaining test time and there is no test. Under load it hung past the test's own timeout, so every URL wait here sets
@@ -140,7 +140,7 @@ describe('screen.back()', () => {
       document.querySelector('h1').textContent = 'two';
       addEventListener('popstate', (event) => { document.querySelector('h1').textContent = event.state?.step ?? 'one'; });
     </script>`;
-    await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(page))}));`);
+    await using context = await launchApp(oneWindow(page));
     await context.app.open();
 
     // The page is busy as the back starts, so it goes back well after it was told to.

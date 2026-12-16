@@ -73,7 +73,7 @@ describe('the agent typing into the focused element', () => {
       document.getElementById('closed').addEventListener('focus-field', () => closed.querySelector('input').focus());
     </script>`), { agents: { default: { model: typing.model } } });
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     expect(await typing.typeInto(screen, context.agent, () => document.getElementById('open')?.shadowRoot?.querySelector('input')?.focus(), 'a')).toContain(TYPED);
     expect(await typing.typeInto(screen, context.agent, () => document.getElementById('closed')?.dispatchEvent(new Event('focus-field')), 'b')).toContain(TYPED);
@@ -93,7 +93,7 @@ describe('the agent typing into the focused element', () => {
       <ul id="list" role="listbox" tabindex="0" aria-label="List"></ul>
       <button id="button">Button</button>`), { agents: { default: { model: typing.model } } });
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     expect(await typing.typeInto(screen, context.agent, () => document.getElementById('text')?.focus(), 'a')).toContain(TYPED);
     expect(await typing.typeInto(screen, context.agent, () => document.getElementById('box')?.focus(), 'x')).toContain(REFUSED);
@@ -116,7 +116,7 @@ describe('the agent typing into the focused element', () => {
       <svg><a id="svg-link" href="#y"><text y="10">SVG link</text></a></svg>
       <select id="pick"><option>A</option></select>`), { agents: { default: { model: typing.model } } });
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     expect(await typing.typeInto(screen, context.agent, () => document.getElementById('canvas')?.focus(), 'a')).toContain(TYPED);
     expect(await typing.typeInto(screen, context.agent, () => document.getElementById('widget')?.focus(), 'b')).toContain(TYPED);

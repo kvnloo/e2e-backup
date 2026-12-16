@@ -7,7 +7,7 @@
 import { inspect } from 'node:util';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { launchApp, oneWindow } from './app.ts';
+import { launchApp, oneWindow, REFUSAL_WAIT } from './app.ts';
 
 describe('locators', () => {
   it('finds fields and buttons on a page whose forms have fields named hasAttribute or children', async () => {
@@ -38,7 +38,7 @@ describe('locators', () => {
 
     await screen.evaluate(() => document.querySelector('[aria-hidden]')?.append(...Array.from({ length: 50_001 }, () => document.createElement('div'))));
 
-    const failure = await screen.getByRole('button', { name: 'First' }).tap({ timeout: 1_000 }).then(() => undefined, (error: unknown) => error);
+    const failure = await screen.getByRole('button', { name: 'First' }).tap(REFUSAL_WAIT).then(() => undefined, (error: unknown) => error);
 
     // The reason is in the failure as a test's output prints it, with its causes.
     expect(inspect(failure)).toContain('the window was read only in part (more than 50000 elements)');

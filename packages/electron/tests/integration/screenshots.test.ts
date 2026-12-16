@@ -32,13 +32,15 @@ type ToolResultPart = {
 };
 
 /**
- * An app whose one window shows `html` at `scale` device pixels per CSS pixel.
- * The app has no menu: on Linux its bar attaches to a shown window after the
- * page has laid out, and shrinks the viewport while a capture may be running.
+ * An app whose one window shows `html` at `scale` device pixels per CSS pixel,
+ * launched with `options`, such as an agent. The app has no menu: on Linux its
+ * bar attaches to a shown window after the page has laid out, and shrinks the
+ * viewport while a capture may be running.
  */
-function pageApp(html: string, { width, height, scale }: { readonly width: number; readonly height: number; readonly scale: number }) {
+function pageApp(html: string, { width, height, scale }: { readonly width: number; readonly height: number; readonly scale: number }, options: Parameters<typeof launchApp>[1] = {}) {
   return launchApp(`require('electron').Menu.setApplicationMenu(null);
 app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: ${width}, height: ${height} }).loadURL(${JSON.stringify(dataUrl(html))}));`, {
+    ...options,
     app: { appPath: '.', launchArguments: [`--force-device-scale-factor=${scale}`] },
   });
 }
@@ -189,11 +191,7 @@ describe('the part of the page captured', () => {
       return toolCall('2', 'complete_step', { status: 'passed', summary: 'Looked at the window.' });
     });
 
-    await using context = await launchApp(`require('electron').Menu.setApplicationMenu(null);
-app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 }).loadURL(${JSON.stringify(dataUrl(RED_THEN_GREEN))}));`, {
-      app: { appPath: '.', launchArguments: ['--force-device-scale-factor=2'] },
-      agents: { default: { model } },
-    });
+    await using context = await pageApp(RED_THEN_GREEN, { width: 400, height: 300, scale: 2 }, { agents: { default: { model } } });
     await context.app.open();
 
     await context.screen.evaluate(() => scrollTo(0, 2500));
@@ -208,7 +206,8 @@ app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 400, heigh
     expect(image?.at(Math.floor(size.width / 2), Math.floor(size.height / 2))).toEqual([0, 128, 0]);
   });
 
-  it('captures a window that the app showed and then hid, and another window that the app opens and hides later', async () => {
+  // Without SHOWN, the windows are hidden from the start: hide() changes nothing.
+  it(SHOWN ? 'captures a window that the app showed and then hid, and another window that the app opens and hides later' : 'captures a window that the app never showed, and another window that the app opens hidden later', async () => {
     const page = (title: string, colour: string) => dataUrl(`<title>${title}</title><body style="margin:0;background:${colour}"></body>`);
     const showThenHide = `async (url) => {
       const window = new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 });
