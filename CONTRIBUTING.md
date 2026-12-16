@@ -298,6 +298,11 @@ supported `0.x` minor, give the dependent package a `**Breaking:**` minor
 changeset. Run `git fetch --tags` before `pnpm check` in a checkout without
 release tags.
 
+If publishing stops after the version commit, finish publishing that version
+before cutting another release. If you skip it, update any peer minimums
+that name it to the replacement version. A changelog entry alone doesn't
+show that a skipped version shipped.
+
 Changes limited to the apps (testbed, web benchmark, mobile benchmark), docs,
 or CI don't need one. Everything under `apps/` is private and skipped entirely
 (`privatePackages: false`), so none gets a version bump, a changelog, or a git

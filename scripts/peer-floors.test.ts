@@ -73,6 +73,21 @@ describe('sibling peer floors', () => {
     assert.match(check('0.25.0', changes.slice(1), { peer: core, before: '0.24.0' }).problems.join(), /drops a supported minor/);
   });
 
+  it('includes patches caused by exact workspace dependencies and their fixed groups', () => {
+    const packages = [
+      { name: 'dom', version: '0.1.0' },
+      { name: 'web', version: '0.17.2', dependencies: { dom: 'workspace:*' } },
+      { name: 'native', version: '0.2.0', optionalDependencies: { web: 'workspace:*' } },
+      { name: 'desktop', version: '0.2.0' },
+      { name: 'provider', version: '0.1.0', peerDependencies: { web: '>=0.17.3 <1', desktop: '>=0.2.1 <1' } },
+    ].map((manifest) => ({ path: join(dir, manifest.name, 'package.json'), manifest }));
+    const checkPlan = (changes: ReturnType<typeof bump>[]) =>
+      peerFloors(packages, changes, [['native', 'desktop']], () => '').problems;
+    assert.equal(checkPlan([]).length, 2);
+    assert.deepEqual(checkPlan([bump('dom')]), []);
+    assert.match(checkPlan([bump('dom'), bump('web', 'minor', '**Breaking:** Change web.')]).join(), /web@0.17.3.*0.18.0/);
+  });
+
   it('checks the generated release after changeset version consumes the pending files', () => {
     writeFileSync(join(dir, 'runner/CHANGELOG.md'), '## 0.25.0\n');
     writeFileSync(join(dir, 'engine/CHANGELOG.md'), '## 0.11.0\n\n### Minor Changes\n\n- **Breaking:** New runner.\n');
@@ -84,9 +99,20 @@ describe('sibling peer floors', () => {
     writeFileSync(join(dir, 'runner/CHANGELOG.md'), '## 0.25.0\n');
     writeFileSync(join(dir, 'engine/CHANGELOG.md'), '## 0.11.0\n\n### Minor Changes\n\n- **Breaking:** New runner.\n');
     const versions = { runner: '0.25.0', version: '0.11.0' };
-    assert.deepEqual(check('0.25.0', [bump('e2e')], versions).problems, []);
+    const pending = check('0.25.0', [bump('e2e')], versions);
+    assert.deepEqual(pending.problems, []);
+    assert.match(pending.notes.join(), /publish e2e@0.25.0.*0.25.1/);
     assert.deepEqual(check('0.25.1', [bump('e2e')], versions).problems, []);
     assert.match(check('0.25.1', [bump()], versions).problems.join(), /never released/);
+  });
+
+  it('rejects a version skipped after an interrupted publish and names the replacement', () => {
+    writeFileSync(join(dir, 'runner/CHANGELOG.md'), '## 0.25.1\n\n## 0.25.0\n');
+    writeFileSync(join(dir, 'engine/CHANGELOG.md'), '## 0.11.1\n\n### Patch Changes\n\n- Fix.\n\n## 0.11.0\n\n### Minor Changes\n\n- **Breaking:** New runner.\n');
+    const versions = { runner: '0.25.1', version: '0.11.1' };
+    assert.match(check('0.25.0', [], versions).problems.join(), /e2e@0.25.0.*0.25.1/);
+    assert.deepEqual(check('0.25.1', [], versions).problems, []);
+    assert.match(check('0.25.1', [], { ...versions, version: '0.10.1' }).problems.join(), /drops a supported minor/);
   });
 
   it('still checks existence against changelogs in a checkout without tags', () => {

@@ -41,18 +41,37 @@ function droppedMinor(range: string | undefined, floor: string, released: Iterab
   );
 }
 
-/** On the version PR the pending changesets have already moved to the changelog. */
+/** A retry can add a patch above the untagged minor that announced the break. */
 function breakingMinor(previous: string, version: string, changelog: string): boolean {
-  const entry = changelog.split(/^## /m)[1] ?? '';
-  const minor = entry.split(/^### Minor Changes$/m)[1]?.split(/^### /m)[0];
-  return version.startsWith('0.') && version.split('.')[1] !== previous.split('.')[1]
-    && entry.startsWith(`${version}\n`) && minor?.includes(BREAKING) === true;
+  const [major, minor] = version.split('.');
+  if (major !== '0' || minor === previous.split('.')[1]) return false;
+  const entry = changelog.split(/^## /m).find((section) => section.startsWith(`0.${minor}.0\n`));
+  const changes = entry?.split(/^### Minor Changes$/m)[1]?.split(/^### /m)[0];
+  return changes?.includes(BREAKING) === true;
+}
+
+/** Changesets also patches dependents of workspace:* pins, including their fixed groups. */
+function plannedVersions(packages: Package[], changesets: Changeset[], fixed: string[][]) {
+  const current = new Map(packages.map(({ manifest }) => [manifest.name, manifest.version ?? '0.0.0']));
+  const plan = [...changesets];
+  for (;;) {
+    const next = nextVersions(plan, current, fixed);
+    const releases: Changeset['releases'] = [];
+    for (const { manifest } of packages) {
+      if (next.has(manifest.name)) continue;
+      const deps = { ...manifest.dependencies, ...manifest.optionalDependencies };
+      if (Object.entries(deps).some(([name, range]) => range === 'workspace:*' && next.has(name))) {
+        releases.push({ name: manifest.name, type: 'patch' });
+      }
+    }
+    if (releases.length === 0) return next;
+    plan.push({ releases, summary: '' });
+  }
 }
 
 /** Check published peer floors, dropped minors, and engine imports against the same release plan. */
 export function peerFloors(packages: Package[], changesets: Changeset[], fixed: string[][], git: Git) {
-  const current = new Map(packages.map(({ manifest }) => [manifest.name, manifest.version ?? '0.0.0']));
-  const next = nextVersions(changesets, current, fixed);
+  const next = plannedVersions(packages, changesets, fixed);
   const breaking = new Set(changesets.filter(({ summary }) => summary.startsWith(BREAKING))
     .flatMap(({ releases }) => releases.filter(({ type }) => type === 'minor').map(({ name }) => name)));
   const released = releasedVersions(git);
@@ -61,7 +80,7 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
   const untagged = new Set<string>();
   const notes: string[] = [];
   const problems: string[] = [];
-  const siblings = new Set(current.keys());
+  const siblings = new Set(packages.map(({ manifest }) => manifest.name));
   const exports = new Map<string, Set<string>>();
 
   if (released.size === 0) notes.push('No release tags: checking floors against changelogs only (git fetch --tags for previous ranges and engine exports)');
@@ -102,8 +121,12 @@ export function peerFloors(packages: Package[], changesets: Changeset[], fixed: 
       const ref = released.get(peer)?.get(floor);
       if (!ref && versioned.get(peer) !== floor && next.get(peer) !== floor) {
         if (untagged.has(key)) continue;
-        problems.push(`${name}: ${key} was never released and is not the next release (${next.get(peer) ?? 'none pending'})`);
+        const planned = next.get(peer) ?? versioned.get(peer);
+        problems.push(`${name}: ${key} was never released and is not the next release (${planned ?? 'none pending'})`);
         continue;
+      }
+      if (versioned.get(peer) === floor && next.has(peer)) {
+        notes.push(`${name}: publish ${key} before versioning again or update its peer floor to ${next.get(peer)} if that release was skipped`);
       }
       const oldRange = baseline?.peerDependencies?.[peer];
       if (droppedMinor(oldRange, floor, released.get(peer)?.keys() ?? [])) {
