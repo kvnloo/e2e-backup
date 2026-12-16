@@ -103,20 +103,27 @@ function hasContentFeedRole(node: ListedNode): boolean {
   return CONTENT_FEED_ROLES.has(node.role) || node.children.some(hasContentFeedRole);
 }
 
-function foldThreshold(role: string, run: readonly ListedNode[], inNavLandmark: boolean, inWindow: boolean): number {
-  if (CONTROLS.has(role)) return FOLD_CONTROL_RUN;
-  if (!NAV_ITEMS.has(role) || run.length <= FOLD_RUN || run.length > FOLD_NAV_RUN) return FOLD_RUN;
-  if (role === 'listitem' && ((!inNavLandmark && !inWindow) || run.some(hasContentFeedRole))) return FOLD_RUN;
+function foldThreshold(
+  role: string,
+  run: readonly ListedNode[],
+  inNavLandmark: boolean,
+  inDesktopWindow: boolean,
+  remainingNavLines: number,
+): { readonly limit: number; readonly navLines: number } {
+  if (CONTROLS.has(role)) return { limit: FOLD_CONTROL_RUN, navLines: 0 };
+  if (!NAV_ITEMS.has(role) || run.length <= FOLD_RUN || run.length > FOLD_NAV_RUN) return { limit: FOLD_RUN, navLines: 0 };
+  if (!inNavLandmark && !inDesktopWindow) return { limit: FOLD_RUN, navLines: 0 };
+  if (role === 'listitem' && run.some(hasContentFeedRole)) return { limit: FOLD_RUN, navLines: 0 };
   let totalLines = 0;
   const signatures = new Set<string>();
   for (const node of run) {
     const lines = visibleSubtreeSize(node);
-    if (lines > MAX_NAV_ITEM_LINES) return FOLD_RUN;
+    if (lines > MAX_NAV_ITEM_LINES) return { limit: FOLD_RUN, navLines: 0 };
     totalLines += lines;
-    if (totalLines > MAX_NAV_RUN_LINES) return FOLD_RUN;
+    if (totalLines > remainingNavLines) return { limit: FOLD_RUN, navLines: 0 };
     signatures.add(visibleSignature(node));
   }
-  return signatures.size > run.length / 2 ? FOLD_NAV_RUN : FOLD_RUN;
+  return signatures.size > run.length / 2 ? { limit: FOLD_NAV_RUN, navLines: totalLines } : { limit: FOLD_RUN, navLines: 0 };
 }
 
 function holdsMark(node: ListedNode, marks: ReadonlySet<string>): boolean {
@@ -142,8 +149,9 @@ export function foldListing(text: string): FoldedListing {
   const { roots, notes } = parseListing(text);
   const marks = markingStates(roots);
   const out: { readonly line: string; readonly node: boolean }[] = [];
+  let remainingNavLines = MAX_NAV_RUN_LINES;
   const pad = (depth: number): string => ' '.repeat(depth);
-  const renderSiblings = (siblings: readonly ListedNode[], depth: number, inNavLandmark: boolean, inWindow: boolean): void => {
+  const renderSiblings = (siblings: readonly ListedNode[], depth: number, inNavLandmark: boolean, inDesktopWindow: boolean): void => {
     const shown = siblings.filter((sibling) => !sibling.hidden);
     let index = 0;
     while (index < shown.length) {
@@ -151,7 +159,8 @@ export function foldListing(text: string): FoldedListing {
       let end = index;
       while (end < shown.length && shown[end]?.role === role) end += 1;
       const run = shown.slice(index, end);
-      if (run.length > foldThreshold(role, run, inNavLandmark, inWindow)) {
+      const { limit, navLines } = foldThreshold(role, run, inNavLandmark, inDesktopWindow, remainingNavLines);
+      if (run.length > limit) {
         let folded: ListedNode[] = [];
         const flush = (): void => {
           if (folded.length === 0) return;
@@ -162,23 +171,29 @@ export function foldListing(text: string): FoldedListing {
         run.forEach((node, at) => {
           if (at < FOLD_HEAD || at >= run.length - FOLD_TAIL || holdsMark(node, marks)) {
             flush();
-            render(node, inNavLandmark, inWindow);
+            render(node, inNavLandmark, inDesktopWindow);
           } else {
             folded.push(node);
           }
         });
         flush();
       } else {
-        for (const node of run) render(node, inNavLandmark, inWindow);
+        remainingNavLines -= navLines;
+        for (const node of run) render(node, inNavLandmark, inDesktopWindow);
       }
       index = end;
     }
     const hidden = siblings.filter((sibling) => sibling.hidden).reduce((sum, sibling) => sum + subtreeSize(sibling), 0);
     if (hidden > 0) out.push({ line: `${pad(depth)}… ${plural(hidden, 'hidden node')} (scrolled out or collapsed)`, node: false });
   };
-  const render = (node: ListedNode, inNavLandmark: boolean, inWindow: boolean): void => {
+  const render = (node: ListedNode, inNavLandmark: boolean, inDesktopWindow: boolean): void => {
     out.push({ line: node.line, node: true });
-    renderSiblings(node.children, node.depth + 1, inNavLandmark || NAV_LANDMARKS.has(node.role), inWindow || node.role === 'window');
+    renderSiblings(
+      node.children,
+      node.depth + 1,
+      inNavLandmark || NAV_LANDMARKS.has(node.role),
+      inDesktopWindow || (node.depth === 0 && node.role === 'window'),
+    );
   };
   renderSiblings(roots, 0, false, false);
   const total = roots.reduce((sum, root) => sum + subtreeSize(root), 0);
