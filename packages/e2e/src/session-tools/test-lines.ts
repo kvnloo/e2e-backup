@@ -91,6 +91,8 @@ interface ScreenEntry {
 interface Screen {
   readonly nodes: ReadonlyMap<string, ScreenEntry>;
   readonly redacted: ReadonlyMap<string, RedactedNode>;
+  /** Whether the observation that produced this screen was truncated. */
+  readonly truncated: boolean;
 }
 
 interface Probe {
@@ -230,7 +232,7 @@ export class SessionTestLines {
     }
     if (this.screen !== undefined) this.earlier.push(this.screen);
     if (this.earlier.length > MAX_EARLIER_SCREENS) this.earlier.shift();
-    this.screen = indexScreen(observation.tree);
+    this.screen = indexScreen(observation.tree, observation.truncated);
   }
 
   private listed(id: string): Listed | undefined {
@@ -452,6 +454,7 @@ export class SessionTestLines {
 
   private async locator(id: string | undefined, input?: ReplayInput): Promise<Found> {
     if (id === undefined) return { reason: 'the action names no node' };
+    if (this.screen?.truncated === true) return { reason: 'the screen observation was truncated' };
     const listed = this.listed(id);
     if (listed === undefined) return { reason: `#${id.replace(/^#/, '')} is not on the newest screen` };
     const { framePath } = listed.node;
@@ -706,7 +709,7 @@ function pointCode(point: ViewportPoint): string {
   return `{ x: ${coordinate(point.x)}, y: ${coordinate(point.y)} }`;
 }
 
-function indexScreen(root: ExecutorNode): Screen {
+function indexScreen(root: ExecutorNode, truncated: boolean): Screen {
   const nodes = new Map<string, ScreenEntry>();
   const redacted = new Map<string, RedactedNode>();
   const walk = (node: ExecutorNode, parent: string | undefined): void => {
@@ -715,7 +718,7 @@ function indexScreen(root: ExecutorNode): Screen {
     for (const child of node.children ?? []) walk(child, node.id);
   };
   walk(root, undefined);
-  return { nodes, redacted };
+  return { nodes, redacted, truncated };
 }
 
 function asRedacted(node: ExecutorNode): RedactedNode {

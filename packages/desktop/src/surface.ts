@@ -851,6 +851,18 @@ export class DesktopSurface {
     };
   }
 
+  private truncationDetail(screen: ProjectedScreen): string {
+    const reasons = screen.truncationReasons ?? [];
+    const parts: string[] = [];
+    if (reasons.includes('incomplete')) parts.push('the app did not answer for part of it');
+    if (reasons.includes('max_depth')) parts.push(`it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises`);
+    if (reasons.includes('node_budget')) parts.push(`it holds more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads`);
+    if (reasons.includes('subtree_truncated')) parts.push('a subtree could not be read whole');
+    return parts.length === 0
+      ? `the app did not answer for part of it, it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or it holds more than the ${MAX_SNAPSHOT_NODES} elements it reads`
+      : parts.join('; ');
+  }
+
   private locationOf(title: string | undefined): string | undefined {
     const app = this.appProcess.appName;
     if (app === undefined) return title;
@@ -875,11 +887,11 @@ export class DesktopSurface {
     }
     if (screen.timedOut) throw new EngineError('OPERATION_TIMEOUT', 'the window could not be read whole before the deadline', { retryable: false });
     if (screen.truncated) {
-      throw new EngineError(
-        'NODE_STALE',
-        `the window was read only in part (the app did not answer for part of it, it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or it holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so the matches cannot be counted`,
-        { retryable: true },
-      );
+      const transient = screen.truncationReasons?.includes('incomplete') === true;
+      const message = `the window was read only in part (${this.truncationDetail(screen)}), so the matches cannot be counted`;
+      throw transient
+        ? new EngineError('NODE_STALE', message, { retryable: true })
+        : new EngineError('ENGINE_FAILURE', message, { retryable: false });
     }
     const matches = resolveExpression(expression, [screen.root]);
     if (screen.elided && !wholeInReadWithItemsOutOfView(expression, screen.root)) {
@@ -1109,7 +1121,7 @@ export class DesktopSurface {
     const now = await this.capture(operation, binding.windowId, false, !binding.interactive, binding.offscreenItems);
     if (now?.cutShort === true) throw partialRead(`whether node ${binding.id} is still on screen`, now.timedOut);
     if (kind === 'doubleTap' && now?.truncated === true) {
-      throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${binding.id} cannot be told`, { retryable: true });
+      throw new EngineError('NODE_STALE', `the window was read only in part (${this.truncationDetail(now)}), so what is at the center of node ${binding.id} cannot be told`, { retryable: false });
     }
     const fresh = [...(now?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, binding));
     if (fresh === undefined) throw new EngineError('NODE_STALE', `node ${binding.id} (${binding.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
@@ -1583,7 +1595,9 @@ export class DesktopSurface {
       throw unmasked(
         screen.cutShort
           ? 'the snapshot did not read the whole window, so a secure field may be missing from it'
-          : `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), or holds more than the ${MAX_SNAPSHOT_NODES} elements a snapshot reads, so a secure field may be missing from the read`,
+          : screen.truncationReasons?.includes('max_depth') === true
+            ? `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), so a secure field may be missing from the read`
+            : 'part of the window could not be read whole, so a secure field may be missing from the read',
       );
     }
     const directory = await mkdtemp(path.join(this.appProcess.home ?? tmpdir(), 'shot-'));
