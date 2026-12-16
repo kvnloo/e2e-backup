@@ -3,7 +3,10 @@ import type { ExecutorObservation, ExecutorPixels } from './executor.ts';
 import { sha256Hex } from '../internal/ids.ts';
 import { interactiveNodeCount } from './observation.ts';
 import { foldListing } from './screen-fold.ts';
+import { screenKindForPlatform, type ScreenKind } from '../internal/screen-kind.ts';
 import type { VisionDegradation } from '../run/steps.ts';
+
+export { screenKindForPlatform, type ScreenKind };
 
 const MAX_DIFF_LINES = 60;
 
@@ -66,14 +69,6 @@ const SCREEN_SHOWN = ['The screen shows tab ', 'The screen shows window '] as co
 const LOCATION_CHANGED = 'The location changed to ';
 const CURRENT_SCREEN = 'Current screen (';
 const NO_TREE = 'semantic capture unavailable';
-
-export type ScreenKind = 'tab' | 'window';
-
-const WINDOW_PLATFORMS: ReadonlySet<string> = new Set(['macos', 'windows', 'linux', 'electron', 'desktop']);
-
-export function screenKindForPlatform(platform: string | undefined): ScreenKind {
-  return platform !== undefined && WINDOW_PLATFORMS.has(platform.toLowerCase()) ? 'window' : 'tab';
-}
 
 export function reportsScreenChange(text: string): boolean {
   const headline = text.split('\n').find((line) => line.trim() !== '' && line.trim() !== 'Observed.') ?? '';
