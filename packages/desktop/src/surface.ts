@@ -9,6 +9,7 @@ import {
   OperationQueue,
   resolveExpression,
   TestError,
+  waitDeadline,
   type EngineCall,
   type EngineDoctorCheck,
   type EngineDoctorOptions,
@@ -30,8 +31,9 @@ import {
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
 import { abortError, call, DriverFailure, loadNativeDriver, translate, type ActOptions, type DesktopDriver, type DriverCall, type Envelope, type Launched, type MouseMoveOptions, type PointerTarget, type PressOptions, type RawWindow, type Reopened, type RunningCopy } from './driver.ts';
-import type { DesktopMouseButton } from './fixtures.ts';
+import type { DesktopMenuItem, DesktopMouseButton } from './fixtures.ts';
 import { toCombo } from './keys.ts';
+import { menuItems, pressMenuPath, translateMenuError } from './menu.ts';
 import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './launch-ownership.ts';
 import { launchArgumentList, type DesktopApp } from './app.ts';
 import type { WindowsRead } from './launch-report.ts';
@@ -1553,6 +1555,62 @@ export class DesktopSurface {
       }
       throw translate(cause, label, true);
     }
+  }
+
+  private requireMacMenu(what: string): void {
+    if (this.platform !== 'macos') {
+      throw unsupported(`${what} runs on macOS only: Windows apps draw their own menus inside each window`);
+    }
+  }
+
+  async menuItems(context: EngineCall): Promise<readonly DesktopMenuItem[]> {
+    this.requireMacMenu('app.menu');
+    this.requireApp();
+    const operation = withDeadline(context);
+    await this.requireRunning();
+    this.unlessLocked();
+    const pid = this.appProcess.pid;
+    if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
+    const raw = await this.read('app.menu.items', operation, (driver, timeoutMs) => driver.menuBar(pid, timeoutMs)).catch((cause: unknown) => {
+      if (cause instanceof DriverFailure && cause.code === 'ELEMENT_NOT_FOUND') this.unlessLocked();
+      throw translateMenuError(cause, 'app.menu.items', false);
+    });
+    return menuItems(raw);
+  }
+
+  async clickMenu(menuPath: readonly (string | RegExp)[], context: EngineCall): Promise<void> {
+    this.requireMacMenu('app.menu');
+    this.requireApp();
+    const operation = withDeadline(context);
+    const owner = this.handle;
+    await this.requireRunning();
+    this.unlessLocked();
+    const pid = this.appProcess.pid;
+    if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
+    await pressMenuPath({
+      deadline: waitDeadline(operation.timeoutMs),
+      signal: operation.signal,
+      path: menuPath,
+      readLevel: async (labels) => {
+        await this.requireRunning();
+        this.unlessLocked();
+        return await this.read('app.menu.click', operation, (driver, timeoutMs) => driver.menuLevel({ pid, path: [...labels], timeoutMs })).catch((cause: unknown) => {
+          if (cause instanceof DriverFailure && cause.code === 'ELEMENT_NOT_FOUND') this.unlessLocked();
+          throw translateMenuError(cause, 'app.menu.click', false);
+        });
+      },
+      click: async (labels, titles) => {
+        await this.requireRunning();
+        if (this.handle !== owner) {
+          throw invalidState('app.menu.click: the context that asked for the click closed before the click went to the driver; nothing was sent');
+        }
+        await this.input('app.menu.click', operation, (driver, inputId, timeoutMs) => driver.menuClick({ pid, path: labels, titles, inputId, timeoutMs })).catch((cause: unknown) => {
+          if (cause instanceof DriverFailure && cause.notDelivered && cause.code === 'ELEMENT_NOT_FOUND') this.unlessLocked();
+          throw translateMenuError(cause, 'app.menu.click', true);
+        });
+      },
+    });
+    await this.settle(operation);
   }
 
   async screenshot(options: EngineScreenshotOptions, context: EngineCall): Promise<Uint8Array<ArrayBuffer>> {

@@ -14,6 +14,7 @@ import { validateDesktopApp, type NamedDesktopApp } from './app.ts';
 import type { AppOpenOptions } from '@e2e-dev/core';
 import { loadNativeDriver, type DesktopDriver } from './driver.ts';
 import type { DesktopExtension } from './fixtures.ts';
+import { desktopMenu } from './menu.ts';
 import { createDesktopMouse } from './mouse.ts';
 import { hostPlatform, requireSupportedOS, resolveOptions, unsupportedPlatform, type DesktopOptions, type DesktopPlatform, type ResolvedDesktopOptions } from './options.ts';
 import { DesktopSurface } from './surface.ts';
@@ -115,7 +116,10 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
       focus: async ({ id }, call) => held.value.activateScreen(id, call),
       close: async ({ id }, call) => held.value.closeScreen(id, call),
     },
-    extend: () => ({
+    extend: (step) => ({
+      app: {
+        menu: desktopMenu(() => held.value, step),
+      },
       metadata: {
         get driverVersion() {
           return held.value.driverVersion;

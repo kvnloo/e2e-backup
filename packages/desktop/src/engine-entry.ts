@@ -10,8 +10,11 @@ export type { DesktopEngine, DesktopHandle } from './engine.ts';
 export { desktop as default } from './engine.ts';
 export type { DesktopAppOptions, DesktopOptions, DesktopPlatform } from './options.ts';
 export type {
+  DesktopApp,
   DesktopContext,
   DesktopExtension,
+  DesktopMenu,
+  DesktopMenuItem,
   DesktopMetadata,
   DesktopMouse,
   DesktopMouseButton,
@@ -19,4 +22,3 @@ export type {
   DesktopMouseMoveOptions,
   DesktopScreen,
 } from './fixtures.ts';
-export type { App as DesktopApp } from '@e2e-dev/core';
