@@ -113,7 +113,7 @@ export class AppProcess {
         }, () => undefined);
         this.pending = { target: target.label, token, settled };
       }
-      throw this.launchFailure(cause, target, spec.arguments.length > 0, spec.openFiles.length > 0);
+      throw this.launchFailure(cause, target, spec.arguments.length > 0, spec.openFiles.length > 0, spec.macos);
     }
     this.appName = launched.app === '' ? target.label : launched.app;
     this.pid = launched.pid;
@@ -154,13 +154,13 @@ export class AppProcess {
     return copy;
   }
 
-  private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean, openFiles = false): Error {
+  private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean, openFiles = false, attachable = true): Error {
     if (cause instanceof DriverFailure && cause.notDelivered) {
       if (cause.code === 'APP_NOT_FOUND') return new EngineError('ENGINE_FAILURE', `${cause.message}; check the engine's app.bundleId or app.appPath`, { retryable: false, cause });
       if (cause.details.kind === 'not_started') return new EngineError('ENGINE_FAILURE', `launch ${target.label}: ${cause.message}${secondCopyClause('; ', cause.runningBefore, launchArguments, openFiles)}`, { retryable: false, cause });
     }
     if (cause instanceof DriverFailure && cause.details.kind === 'unclaimed') {
-      return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${cause.message}, so none can be shown to be its own; the end of the attempt looks for it again${handOffClause('; ', cause.runningBefore, launchArguments, openFiles)}`, { retryable: false, cause });
+      return new EngineError('ACTION_MAY_HAVE_COMMITTED', `${cause.message}, so none can be shown to be its own; the end of the attempt looks for it again${handOffClause('; ', cause.runningBefore, launchArguments, openFiles, attachable)}`, { retryable: false, cause });
     }
     return translate(cause, `launch ${target.label}`, true);
   }

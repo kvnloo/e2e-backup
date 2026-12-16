@@ -36,13 +36,13 @@ function attachAction(launchArguments: boolean, openFiles: boolean, verb: string
   return verb;
 }
 
-export function handOffClause(lead: string, before: readonly number[], launchArguments = false, openFiles = false): string {
+export function handOffClause(lead: string, before: readonly number[], launchArguments = false, openFiles = false, attachable = true): string {
   const copies = before.filter(alive);
   if (copies.length === 0) return '';
   const one = copies.length === 1;
   const running = one ? `a copy of it was already running (process ${copies[0]})` : `copies of it were already running (processes ${copies.join(', ')})`;
-  const attach = attachAction(launchArguments, openFiles, `drive ${one ? 'it' : 'one'}`);
-  return `${lead}${running}, and an app that runs one copy at a time hands the launch to ${one ? 'that copy' : 'a running copy'} and exits. If this app does, quit the running ${one ? 'copy' : 'copies'} first, or ${attach} with desktop({ attach: true }): otherwise the engine drives only a copy it launched`;
+  const attach = attachable ? `, or ${attachAction(launchArguments, openFiles, `drive ${one ? 'it' : 'one'}`)} with desktop({ attach: true })` : '';
+  return `${lead}${running}, and an app that runs one copy at a time hands the launch to ${one ? 'that copy' : 'a running copy'} and exits. If this app does, quit the running ${one ? 'copy' : 'copies'} first${attach}: otherwise the engine drives only a copy it launched`;
 }
 
 export function secondCopyClause(lead: string, before: readonly number[], launchArguments: boolean, openFiles = false): string {
