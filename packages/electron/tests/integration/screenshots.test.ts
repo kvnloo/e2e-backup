@@ -70,39 +70,6 @@ function inspectFile(file: string): Inspected {
   return inspect(readFileSync(file));
 }
 
-/**
- * An AI SDK model that asks for a screenshot, keeps the image the tool
- * answers with in `images`, and then passes the step. A tool answer with no
- * image fails the step at once, with what the tool said.
- */
-function screenshotModel(images: Uint8Array[]) {
-  return scriptedModel<ToolResultPart>(({ prompt }) => {
-    const results = prompt.filter((message) => message.role === 'tool').flatMap((message) => (typeof message.content === 'string' ? [] : message.content));
-    const [result] = results;
-
-    if (result === undefined) {
-      return toolCall('1', 'screenshot', {});
-    }
-
-    const value = result.output?.value ?? [];
-    const files = (typeof value === 'string' ? [] : value).filter((part) => part.type === 'file');
-
-    if (files.length === 0) {
-      throw new Error(`the screenshot tool answered with no image: ${JSON.stringify(result.output)}`);
-    }
-
-    for (const file of files) {
-      const data = file.data?.data;
-
-      if (typeof data === 'string') {
-        images.push(Buffer.from(data, 'base64'));
-      }
-    }
-
-    return toolCall('2', 'complete_step', { status: 'passed', summary: 'Looked at the window.' });
-  });
-}
-
 /** A script that runs `reaction` in the page the moment a screenshot places its masks, which are popovers. */
 function onMasks(reaction: string): string {
   return `<script>new MutationObserver((records) => { for (const record of records) for (const node of record.addedNodes) if (node.popover) { ${reaction} } }).observe(document.documentElement, { childList: true });</script>`;
@@ -175,27 +142,57 @@ describe('the part of the page captured', () => {
     expect(await screen.evaluate(() => devicePixelRatio)).toBe(2);
 
     await screen.evaluate(() => scrollTo(0, 2500));
-    const size = await screen.evaluate(() => ({ width: document.documentElement.clientWidth, height: innerHeight }));
+    // The window's image is the viewport, scroll bar and all, and the whole page's is the document, without one.
+    const size = await screen.evaluate(() => ({ viewport: innerWidth, page: document.documentElement.clientWidth, height: innerHeight }));
     const shown = inspectFile(await screen.screenshot());
 
     // Scrolled into the green half: the document's top, which a capture that ignored the scroll would show, is red.
-    expect([shown.width, shown.height]).toEqual([size.width * 2, size.height * 2]);
-    expect(shown.at(size.width, size.height)).toEqual([0, 128, 0]);
+    expect([shown.width, shown.height]).toEqual([size.viewport * 2, size.height * 2]);
+    expect(shown.at(size.page, size.height)).toEqual([0, 128, 0]);
 
     const whole = inspectFile(await screen.screenshot({ fullPage: true }));
 
-    expect([whole.width, whole.height]).toEqual([size.width * 2, 8000]);
+    expect([whole.width, whole.height]).toEqual([size.page * 2, 8000]);
     expect(whole.at(10, 20)).toEqual([255, 0, 0]);
     expect(whole.at(10, 7980)).toEqual([0, 128, 0]);
     expect(await screen.evaluate(() => scrollY)).toBe(2500);
   });
 
   it('shows the agent the part of the page a scrolled window shows, one image pixel per CSS pixel, on a dense display', async () => {
+    // The model asks for a screenshot, keeps the image the tool answers with,
+    // and then passes the step. A tool answer with no image fails the step at
+    // once, with what the tool said.
     const images: Uint8Array[] = [];
+    const model = scriptedModel<ToolResultPart>(({ prompt }) => {
+      const results = prompt.filter((message) => message.role === 'tool').flatMap((message) => (typeof message.content === 'string' ? [] : message.content));
+      const [result] = results;
+
+      if (result === undefined) {
+        return toolCall('1', 'screenshot', {});
+      }
+
+      const value = result.output?.value ?? [];
+      const files = (typeof value === 'string' ? [] : value).filter((part) => part.type === 'file');
+
+      if (files.length === 0) {
+        throw new Error(`the screenshot tool answered with no image: ${JSON.stringify(result.output)}`);
+      }
+
+      for (const file of files) {
+        const data = file.data?.data;
+
+        if (typeof data === 'string') {
+          images.push(Buffer.from(data, 'base64'));
+        }
+      }
+
+      return toolCall('2', 'complete_step', { status: 'passed', summary: 'Looked at the window.' });
+    });
+
     await using context = await launchApp(`require('electron').Menu.setApplicationMenu(null);
 app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 }).loadURL(${JSON.stringify(dataUrl(RED_THEN_GREEN))}));`, {
       app: { appPath: '.', launchArguments: ['--force-device-scale-factor=2'] },
-      agents: { default: { model: screenshotModel(images) } },
+      agents: { default: { model } },
     });
     await context.app.open();
 
@@ -249,6 +246,8 @@ describe('whole-page screenshots', () => {
 
     expect(image.height).toBeGreaterThan(1300);
     expect(image.red).toBe(0);
+    // FIXME: Under load, a whole-page capture sometimes leaves the part of the page below the window unpainted (white),
+    // so the mask there is missing from the image and this check fails (ENG-1880).
     expect(image.at(100, 1150)).toEqual([0, 0, 0]);
   });
 
@@ -263,6 +262,8 @@ describe('whole-page screenshots', () => {
 
     expect(image.red).toBe(0);
     expect(image.at(100, 120)).toEqual([0, 0, 0]);
+    // FIXME: Under load, a whole-page capture sometimes leaves the part of the page below the window unpainted (white),
+    // so the mask there is missing from the image and this check fails (ENG-1880).
     expect(image.at(100, 1060)).toEqual([0, 0, 0]);
     expect(await context.screen.evaluate(() => scrollY)).toBe(500);
   });

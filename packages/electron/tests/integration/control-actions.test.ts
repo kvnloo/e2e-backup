@@ -44,6 +44,9 @@ describe('controls', () => {
     await context.app.open();
     const { screen } = context;
 
+    // Under load, the first read of a new window can take a whole refusal's timeout: the page is read before the refusals.
+    await expect(screen).toHaveTitle('Page');
+
     await expect(screen.getByRole('button', { name: 'In fieldset' }).tap({ timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is disabled');
     await expect(screen.getByRole('button', { name: 'Slotted' }).tap({ timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is disabled');
     await expect(screen.getByRole('status')).toHaveText('0');
@@ -67,6 +70,9 @@ describe('controls', () => {
       </script>`));
     await context.app.open();
     const { screen } = context;
+
+    // Under load, the first read of a new window can take a whole refusal's timeout: the page is read before the refusals.
+    await expect(screen).toHaveTitle('Page');
 
     await expect(screen.locator('#open-slotted').selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
     await expect(screen.locator('#closed-slotted').selectOption('B', { timeout: 1000 })).rejects.toThrow(INERT);
@@ -102,6 +108,9 @@ describe('controls', () => {
     await using context = await launchApp(oneWindow(`<title>Page</title><input readonly aria-label="Code" value="A1"><p data-testid="plain">Plain</p>`));
     await context.app.open();
     const { screen } = context;
+
+    // Under load, the first read of a new window can take a whole refusal's timeout: the page is read before the refusals.
+    await expect(screen).toHaveTitle('Page');
 
     await expect(screen.getByRole('textbox', { name: 'Code' }).fill('B2', { timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is read-only');
     await expect(screen.getByTestId('plain').fill('Text', { timeout: 1000 })).rejects.toThrow('the element cannot take the action: it is not a text field');

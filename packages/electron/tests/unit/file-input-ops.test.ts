@@ -1,7 +1,7 @@
 /**
- * The page side of `setFiles`, run as source text the way `devtools.ts`
- * sends it, against a scripted file input: an input the test named must
- * still be in the document.
+ * The page side of `setFiles` and `clearFiles`, run as source text the way
+ * `devtools.ts` sends it, against a scripted file input: an input the test
+ * named must still be in the document.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -18,6 +18,7 @@ class FakeElement extends EventTarget {
 class FakeInput extends FakeElement {
   readonly type = 'file';
   files: readonly File[] | null = null;
+  value = '';
 }
 
 /** `DataTransfer` as `setFiles` uses it: a list that items are added to. */
@@ -28,19 +29,31 @@ class FakeDataTransfer {
 
 const NOTE = [{ name: 'note.txt', mimeType: 'text/plain', base64: btoa('note') }];
 
-/** Runs `setFiles` on `input` with the fakes as the page's classes, and returns the names of the change events it fired. */
-function setFiles(input: FakeInput, inDocument: boolean): string[] {
-  const fired: string[] = [];
-  input.addEventListener('change', (event) => fired.push(event.type));
-  const run = new Function('Element', 'HTMLInputElement', 'DataTransfer', `return (${nodeOp.toString()})`)(FakeElement, FakeInput, FakeDataTransfer) as (node: FakeInput, name: 'setFiles', args: [typeof NOTE, boolean]) => void;
-  run(input, 'setFiles', [NOTE, inDocument]);
-  return fired;
-}
+/** `nodeOp` as the page runs it, from its source text, with the fakes as the page's classes. */
+const run: (node: FakeInput, name: 'setFiles' | 'clearFiles', args: readonly unknown[]) => void = new Function('Element', 'HTMLInputElement', 'DataTransfer', `return (${nodeOp.toString()})`)(FakeElement, FakeInput, FakeDataTransfer);
 
 describe('setFiles', () => {
-  it('refuses an input the test named once it is out of the document, and gives it no files', () => {
+  it('refuses an input the test named once it is out of the document, gives it no files, and fires no change event', () => {
     const input = new FakeInput(false);
-    expect(() => setFiles(input, true)).toThrow('Node is detached: it is no longer in the document');
+    const fired: string[] = [];
+    input.addEventListener('change', (event) => fired.push(event.type));
+
+    expect(() => run(input, 'setFiles', [NOTE, true])).toThrow('Node is detached: it is no longer in the document');
     expect(input.files).toBeNull();
+    expect(fired).toEqual([]);
+  });
+});
+
+describe('clearFiles', () => {
+  it('refuses an input the test named once it is out of the document, keeps its files, and fires no change event', () => {
+    const input = new FakeInput(false);
+    const files = [new File(['note'], 'note.txt')];
+    input.files = files;
+    const fired: string[] = [];
+    input.addEventListener('change', (event) => fired.push(event.type));
+
+    expect(() => run(input, 'clearFiles', [true])).toThrow('Node is detached: it is no longer in the document');
+    expect(input.files).toBe(files);
+    expect(fired).toEqual([]);
   });
 });

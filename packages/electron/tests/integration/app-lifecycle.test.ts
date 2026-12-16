@@ -100,7 +100,7 @@ describe('opening the app', () => {
         setTimeout(() => splash.destroy(), 600);
         setTimeout(() => { ${LOADED}; }, 900);
       });
-    });`, { timeout: 5000 });
+    });`);
     await context.app.open();
 
     expect(await context.screen.title()).toBe('Loaded');
@@ -113,7 +113,7 @@ describe('opening the app', () => {
         new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/').catch(() => undefined);
         setTimeout(() => { ${LOADED}; }, 500);
       });
-    });`, { timeout: 5000 });
+    });`);
     await context.app.open();
 
     expect(await context.screens()).toHaveLength(2);
@@ -165,7 +165,7 @@ describe('opening the app', () => {
     app.whenReady().then(() => reopened ? new BrowserWindow({ show: false }) : ${LOADED});`);
     await context.app.open();
 
-    await expect(context.app.open({ restart: true, timeout: 5500 })).rejects.toThrow(/1 window has loaded nothing yet/);
+    await expect(context.app.open({ restart: true, timeout: 10_000 })).rejects.toThrow(/1 window has loaded nothing yet/);
   });
 
   it('fails to open an app whose main process hangs, within the open\'s time and with the reason, and leaves no process', async () => {

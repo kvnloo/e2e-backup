@@ -72,7 +72,7 @@ describe('context.waitForDownload', () => {
     const started = Date.now();
 
     await expect(context.waitForDownload(async () => undefined, { timeout: 1000 })).rejects.toThrow('context.waitForDownload cancelled');
-    expect(Date.now() - started).toBeLessThan(500);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 

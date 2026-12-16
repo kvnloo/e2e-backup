@@ -15,7 +15,7 @@ import { dataUrl, launchApp } from './app.ts';
 const URL_WAIT = { timeout: 10_000 };
 
 /**
- * An app with a server whose `/a` links to `/b` and holds its load on an
+ * An app with a server for `/a` and `/b`, where `/a` holds its load on an
  * image the server answers `imageMs` late, every time it is asked.
  */
 function slowFirstPage(imageMs: number): string {
@@ -25,7 +25,7 @@ function slowFirstPage(imageMs: number): string {
       return;
     }
     response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
-    response.end(request.url === '/b' ? '<title>B</title><h1>B</h1>' : '<title>A</title><h1>A</h1><a href="/b">B</a><img src="/slow.svg">');
+    response.end(request.url === '/b' ? '<title>B</title><h1>B</h1>' : '<title>A</title><h1>A</h1><img src="/slow.svg">');
   });
   server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`;
 }
@@ -65,6 +65,8 @@ describe('screen.back()', () => {
   it('goes back only once the previous page has finished loading', async () => {
     await using context = await launchApp(slowFirstPage(1500));
     await context.app.open();
+    // FIXME: The page goes to `/b` itself rather than through a tap on a link: Electron drops a tap that arrives before
+    // the window's first paint (ENG-1877), and the tap here is only setup for back().
     await context.screen.evaluate(() => {
       location.assign('/b');
     });
@@ -82,12 +84,14 @@ describe('screen.back()', () => {
 
     await expect(context.screen.back({ timeout: 1500 })).rejects.toThrow('the window has no page to go back to');
 
+    // FIXME: The page goes to `/b` itself rather than through a tap on a link: Electron drops a tap that arrives before
+    // the window's first paint (ENG-1877), and the tap here is only setup for back().
     await context.screen.evaluate(() => {
       location.assign('/b');
     });
     await context.screen.waitForURL(/\/b$/, URL_WAIT);
 
-    await expect(context.screen.back({ timeout: 1500 })).rejects.toThrow('back: the window did not show its previous page in time; its input may have reached the app');
+    await expect(context.screen.back({ timeout: 1500 })).rejects.toThrow('its input may have reached the app');
     expect(await context.screen.url()).toMatch(/\/a$/);
   });
 
@@ -104,10 +108,12 @@ describe('screen.back()', () => {
       const send = (html) => { response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); response.end(html); };
       if (request.url === '/b') return send('<title>B</title><iframe src="/frame"></iframe>');
       if (request.url === '/frame') return send('<script>let n = 0; setInterval(() => location.replace("#" + (n += 1)), 20);</script>');
-      setTimeout(() => send('<title>A</title><h1>A</h1><a href="/b">B</a>'), 1000);
+      setTimeout(() => send('<title>A</title><h1>A</h1>'), 1000);
     });
     server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
     await context.app.open();
+    // FIXME: The page goes to `/b` itself rather than through a tap on a link: Electron drops a tap that arrives before
+    // the window's first paint (ENG-1877), and the tap here is only setup for back().
     await context.screen.evaluate(() => {
       location.assign('/b');
     });

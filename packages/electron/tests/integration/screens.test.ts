@@ -17,23 +17,14 @@ app.whenReady().then(async () => {
   for (const url of ${JSON.stringify(['First', 'Second', 'Third'].map((title) => dataUrl(pageOf(title))))}) await new BrowserWindow({ show: false, width: 500, height: 400 }).loadURL(url);
 });`;
 
-/** An AI SDK model that passes each agent step at once, and keeps the last message of each request in `prompts`. */
-function readingModel(prompts: string[]) {
-  return scriptedModel(({ prompt }) => {
-    const content = prompt.findLast((message) => message.role === 'user')?.content ?? '';
-    prompts.push(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('\n'));
-
-    return toolCall(String(prompts.length), 'complete_step', { status: 'passed', summary: 'Read the window.' });
-  });
-}
-
 describe('screens', () => {
   it('opens the app again right after it quits on its own, and fails screen reads once the app is closed', async () => {
     await using context = await launchApp(THREE_WINDOWS);
     await context.app.open();
     const pid = await context.app.evaluate(() => process.pid);
 
-    await context.app.evaluate(({ app }) => app.quit());
+    // The quit waits for evaluate to answer: a process that exits first takes the answer with it.
+    await context.app.evaluate(({ app }) => void setImmediate(() => app.quit()));
     await context.app.open();
 
     expect(await context.app.evaluate(() => process.pid)).not.toBe(pid);
@@ -85,8 +76,15 @@ describe('screens', () => {
   });
 
   it('tells the agent which of the open windows it sees, and how many are open', async () => {
+    // The model passes each agent step at once, and keeps the last message of each request.
     const prompts: string[] = [];
-    await using context = await launchApp(THREE_WINDOWS, { agents: { default: { model: readingModel(prompts) } } });
+    const model = scriptedModel(({ prompt }) => {
+      const content = prompt.findLast((message) => message.role === 'user')?.content ?? '';
+      prompts.push(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('\n'));
+
+      return toolCall(String(prompts.length), 'complete_step', { status: 'passed', summary: 'Read the window.' });
+    });
+    await using context = await launchApp(THREE_WINDOWS, { agents: { default: { model } } });
     await context.app.open();
     const third = await context.waitForScreen({ title: 'Third' });
 

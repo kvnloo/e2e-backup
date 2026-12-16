@@ -55,8 +55,7 @@ afterEach(() => {
  * and `folder` adds files to the app's folder.
  */
 export async function launchApp(main: string, options: Omit<LaunchOptions<EngineOverridesOf<ElectronEngine>>, 'cwd'> = {}, folder: AppFolder = {}) {
-  const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-'));
-  directories.push(directory);
+  const directory = tempFolder();
 
   writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow } = require('electron');\n${main}\n`);
   writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'electron-test', main: 'main.js' }));
