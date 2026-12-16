@@ -60,7 +60,7 @@ export interface CatalogOptions {
   readonly context: ActionContext;
   readonly screen: ScreenPresenter;
   readonly locator: Pick<LocatorEngine, 'readAllNow' | 'operation'>;
-  readonly session: {
+  readonly session: Pick<TargetSession, 'frameScope'> & {
     readonly artifacts: Pick<TargetSession['artifacts'], 'screenshot'>;
   };
   /** The agent's project tools (`agents.<name>.tools`), served beside the built-in ones. */
@@ -98,6 +98,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const lines = new SessionTestLines({
     query: locateQuery,
     resolve: (expression) => locator.readAllNow(expression),
+    frameScope: async (id, framePath) => options.session.frameScope?.(id, framePath, locator.operation()),
     redact: options.redaction.redact,
     // The point tools read their points off the screenshot the presenter last sent.
     pointOf: (x, y) => {

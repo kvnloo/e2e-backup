@@ -18,9 +18,12 @@ export function selectorNode(selector: string, scope?: LocatorExpression): Custo
   return scope === undefined ? { kind: 'custom', type: 'selector', value: selector } : { kind: 'custom', type: 'selector', value: selector, scope };
 }
 
-/** A `frame` node: `source` inside the iframe `selector` matches. */
-export function frameNode(selector: string, source: LocatorExpression): CustomLocatorExpression {
-  return { kind: 'custom', type: 'frame', value: selector, source };
+/** The same outermost-first frame chain for screen queries and recorded probes. */
+export function frameChain(selectors: readonly string[], expression: LocatorExpression): CustomLocatorExpression {
+  const [outermost, ...inner] = selectors;
+  if (outermost === undefined) throw new TestError('INVALID_LOCATOR', 'a frame chain needs a selector');
+  const wrap = (source: LocatorExpression, selector: string): CustomLocatorExpression => ({ kind: 'custom', type: 'frame', value: selector, source });
+  return wrap(inner.reduceRight<LocatorExpression>(wrap, expression), outermost);
 }
 
 /**

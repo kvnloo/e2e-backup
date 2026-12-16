@@ -55,6 +55,7 @@ describe('HandleSession.open refuses a half-declared handle', () => {
     ['an unknown pointer action kind', { performAt: noop, pointerActions: { kinds: ['tap', 'pinch'] } }, 'declares pointerActions.kinds with an unknown kind "pinch"'],
     ['a startVideo that is not a function', { artifacts: { screenshot: async () => new Blob([]), startVideo: true, stopVideo: async () => [] } }, 'must give artifacts.startVideo and stopVideo as functions'],
     ['a stopVideo that is not a function', { artifacts: { screenshot: async () => new Blob([]), startVideo: noop, stopVideo: 'stop' } }, 'must give artifacts.startVideo and stopVideo as functions'],
+    ['frameScope without locate', { frameScope: async () => undefined }, 'declares frameScope without locate'],
     ['measureViewportIntersection without locate', { measureViewportIntersection: async () => ({ intersects: true }) }, 'declares measureViewportIntersection without locate'],
     ['a measureViewportIntersection that is not a function', { locate: async () => [], measureViewportIntersection: true }, 'declares measureViewportIntersection as a non-function'],
   ] as const)('%s', async (_name, members, problem) => {

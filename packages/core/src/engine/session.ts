@@ -401,6 +401,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const openScreenRaw = guard('opening a screen', (h) => h.screens, (screens) => screens.open);
   const screenTitle = guard('screen title', (h) => h.screens, (screens) => screens.title, { bound: true });
   const locateRaw = guard('locators (screen)', onHandle, (h) => h.locate);
+  const frameScopeRaw = guard('frame scope', onHandle, (h) => h.frameScope, { steps: false, bound: true });
   const observeRaw = guard('observation', onHandle, (h) => h.observe);
   const viewportIntersectionRaw = guard('viewport geometry (toBeInViewport)', onHandle, (h) => h.measureViewportIntersection);
   const performRaw = guard('actions', onHandle, (h) => h.perform);
@@ -730,6 +731,9 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     get restoreState() {
       return handle?.storage === undefined ? undefined : restoreState;
+    },
+    get frameScope(): TargetSession['frameScope'] {
+      return handle?.frameScope === undefined ? undefined : (id, framePath, operation) => frameScopeRaw(operation, id, framePath);
     },
     async observe(operation, observeOptions) {
       const snapshot = await observeRaw(operation, {

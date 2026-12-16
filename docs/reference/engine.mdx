@@ -177,6 +177,7 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 | --- | --- |
 | [`observe`](#observation) | method |
 | `locate` | method |
+| [`frameScope`](#frame-scope) | method |
 | [`perform`, `actions`](#actions) | method, `EngineActions` |
 | [`performAt`, `pointerActions`](#pointer-actions) | method, `EnginePointerActions` |
 | [`measureViewportIntersection`](#viewport-intersection) | method |
@@ -195,6 +196,7 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 export interface EngineSessionHandle<Extension extends EngineExtension = EngineExtension> extends EngineDisposable {
   observe?(options: EngineObserveOptions, call: EngineCall): Promise<EngineSnapshot>;
   locate?(expression: LocatorExpression, call: EngineCall): Promise<readonly SemanticNode[]>;
+  frameScope?(id: string, framePath: readonly string[], call: EngineCall): Promise<EngineFrameScope | undefined>;
   perform?(ref: NodeRef, action: LocatorAction, call: EngineCall): Promise<void>;
   readonly actions?: EngineActions;
   performAt?(point: ViewportPoint, action: PointerAction, call: EngineCall): Promise<void>;
@@ -282,6 +284,7 @@ which member. Two gaps are found as the handle opens:
 | `perform` + `actions` | `observe` | Node actions of the declared kinds, with platform actionability checks. |
 | `actions.modifiers: true` | `perform` | `modifiers` on `tap`, `doubleTap`, `multiTap`, and `secondaryTap`. |
 | `locate` | `observe` | `screen`, `Locator`, `expect(locator)`. |
+| `frameScope` | `locate` | MCP test lines for observed nodes in nested documents. |
 | `measureViewportIntersection` | `locate` | `expect(locator).toBeInViewport()`. |
 | `performAt` + `pointerActions` | `observe` | One pointer action at a viewport point, with no node behind it. |
 | `keyboard.{type,press,dismiss?}` | `observe` | Input to whatever holds focus. |
@@ -295,6 +298,25 @@ which member. Two gaps are found as the handle opens:
 | `logs: true` | - | [`app.logs`](/reference/app#logs) and [`screen.logs`](/reference/context#screen-logs-and-screen-errors), read from the handle's `console` [events](#events). |
 | `errors: true` | - | [`app.errors`](/reference/app#errors) and [`screen.errors`](/reference/context#screen-logs-and-screen-errors), read from the handle's `pageError` [events](#events). |
 | `extend` | - | Members on `context` and each screen, and agent tools. See [Extensions](#extensions). |
+
+#### Frame scope
+
+For an observed node in a nested document, `frameScope` receives its id and
+`framePath` before the action. Verify that the selectors still resolve
+uniquely to the node's document. Return `undefined` if they don't. Without
+a verified scope, [`test_lines`](/reference/mcp#test_lines) skips the line.
+
+```ts
+interface EngineFrameScope {
+  wrap(expression: LocatorExpression): LocatorExpression;
+  readonly code: string;
+  readonly comment?: string;
+}
+```
+
+`wrap` scopes each locator probe to that document. Give the equivalent
+expression in `code`, starting with `screen` and quoting each selector with
+`JSON.stringify`. Use `comment` to flag a path that depends on position.
 
 #### Viewport intersection
 

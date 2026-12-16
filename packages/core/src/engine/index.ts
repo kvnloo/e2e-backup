@@ -162,6 +162,16 @@ export interface EngineDefinition<Resource, Platform extends string, Options ext
   start?(options: EngineStartOptions<Resource>): Promise<Started>;
 }
 
+/** A verified scope for an observed node's test line. */
+export interface EngineFrameScope {
+  /** Wraps a complete locator expression for a probe in the nested document. */
+  wrap(expression: LocatorExpression): LocatorExpression;
+  /** The equivalent test expression rooted at `screen`, with selector arguments quoted. */
+  readonly code: string;
+  /** A warning to include on the line, for example when a selector depends on position. */
+  readonly comment?: string;
+}
+
 /**
  * One isolated handle `runtime.launch()` returns, and every operation on it.
  * What it declares is what the target can do while it is open: a member it
@@ -193,6 +203,11 @@ interface HandleOperations<Extension extends EngineExtension> extends EngineDisp
    * staleness.
    */
   locate?(expression: LocatorExpression, call: EngineCall): Promise<readonly SemanticNode[]>;
+  /**
+   * Requires `locate`. For MCP test lines, verify that the observed node's
+   * frame path still uniquely reaches its document. Return undefined if not.
+   */
+  frameScope?(id: string, framePath: readonly string[], call: EngineCall): Promise<EngineFrameScope | undefined>;
   /**
    * Requires `observe`. One action on a ref this engine minted, from the
    * newest observation or from `locate`, with the platform's actionability

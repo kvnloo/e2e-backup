@@ -23,7 +23,7 @@ import type {
   ViewportPoint,
   ViewportSize,
 } from './contract.ts';
-import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
+import type { EngineExtension, EngineFrameScope, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { LogLevel, LogLocation, ScreenScope } from '../types.ts';
 
 export type * from './contract.ts';
@@ -341,6 +341,8 @@ export interface TargetSession {
   observe(operation: SessionCall, options?: EngineObserveOptions): Promise<Observation>;
   /** Returns each match with a fresh ref and its own fields. Only observations include children. */
   locateNodes(expression: LocatorExpression, operation: SessionCall): Promise<readonly SemanticNode[]>;
+  /** Verifies the frame path of an observed node before drafting a locator. */
+  readonly frameScope?: ((id: string, framePath: readonly string[], operation: SessionCall) => Promise<EngineFrameScope | undefined>) | undefined;
   /** Measures how much of a located node is inside the viewport, checked against the contract's shape. */
   viewportIntersection(ref: NodeRef, operation: EngineCall): Promise<ViewportIntersection>;
   /** Performs exactly one action on a located or observed node. */

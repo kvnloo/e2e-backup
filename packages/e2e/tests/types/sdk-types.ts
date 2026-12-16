@@ -253,6 +253,13 @@ disposeOptions.timeoutMs satisfies number | undefined;
 ({ name: 'toy', version: '1.0.0', platform: 'web', start: toyStart, async endAttempt() {} }) satisfies ToyEngine;
 // Every operation is a member of the handle open returns, and takes its call last.
 ({ back: async (call: EngineCall) => void call.timeoutMs, dispose: async () => {} }) satisfies EngineSessionHandle;
+({
+  frameScope: async (id, path, call) => {
+    if (call.signal.aborted || !id || !path.length) return undefined;
+    return { code: 'screen.inside()', wrap: (source) => ({ kind: 'custom', type: 'inside', value: path[0]!, source }) };
+  },
+  dispose: async () => {},
+}) satisfies EngineSessionHandle;
 // @ts-expect-error CSS inspection is outside the engine contract
 'readStyle' satisfies keyof EngineSessionHandle;
 // @ts-expect-error an operation is the handle's, never the engine's

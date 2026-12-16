@@ -16,7 +16,7 @@ import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/lib/engine/s
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
 import { locateQuery } from '../../src/session-tools/catalog.ts';
-import { navigationLine, nodeQueries, SessionTestLines } from '../../src/session-tools/test-lines.ts';
+import { navigationLine, nodeQueries, SessionTestLines, type TestLineOptions } from '../../src/session-tools/test-lines.ts';
 import { invokeTool } from '../../src/session-tools/tools.ts';
 import { fakeExecutorContext, wholeVocabularyContexts } from '../helpers/fake-executor-context.ts';
 
@@ -33,10 +33,12 @@ interface Fake {
   /** Top edge; every node is 100 by 20 at x 0, so no two boxes overlap. */
   readonly y: number;
   readonly children?: readonly Fake[];
+  readonly framePath?: readonly string[];
 }
 
 const listed = (node: Fake): ExecutorNode => ({
   id: node.id,
+  ...(node.framePath === undefined ? {} : { framePath: node.framePath }),
   ...(node.role === undefined ? {} : { role: node.role }),
   ...(node.name === undefined ? {} : { name: node.name }),
   ...(node.text === undefined ? {} : { text: node.text }),
@@ -77,6 +79,7 @@ async function harness(options: {
   readonly matches: Readonly<Record<string, readonly Fake[]>>;
   readonly actions?: Partial<ExecutorActions>;
   readonly tree?: boolean;
+  readonly frameScope?: TestLineOptions['frameScope'];
   readonly hasAgent?: boolean;
   /** The open tabs each observation reports, read anew for each. */
   readonly tabs?: () => ExecutorObservation['tabs'];
@@ -113,6 +116,7 @@ async function harness(options: {
   const presenter = new ScreenPresenter();
   const lines = new SessionTestLines({
     query: locateQuery,
+    frameScope: options.frameScope,
     resolve: async (expression: LocatorExpression): Promise<readonly SemanticNode[]> => {
       resolves += 1;
       return (options.matches[describeExpression(expression)] ?? []).map(read);
@@ -197,6 +201,60 @@ describe('SessionTestLines', () => {
   });
 
   const save: Fake = { id: 'n2', role: 'button', name: 'Save', y: 40 };
+
+  it('scopes the probe and the narrowed line to the same nested document', async () => {
+    const framePath = ['#outer', '#inner'];
+    const first = { ...save, framePath };
+    const second = { ...first, id: 'n3', y: 80 };
+    const session = await harness({
+      screen: [{ ...save, id: 'n1' }, { id: 'doc', y: 0, framePath, children: [first, second] }],
+      frameScope: async (id, path) => {
+        expect(id).toBe(second.id);
+        expect(path).toEqual(framePath);
+        return {
+          wrap: (query) => path.reduceRight<LocatorExpression>((source, value) => ({ kind: 'custom', type: 'frame', value, source }), query),
+          code: 'screen.frameLocator("#outer").frameLocator("#inner")',
+          comment: 'frame selected by position',
+        };
+      },
+      matches: {
+        'frameLocator("#outer") >> frameLocator("#inner") >> getByRole("button", name: "Save")': [first, second],
+      },
+    });
+    const line = 'await screen.frameLocator("#outer").frameLocator("#inner").getByRole("button", "Save").nth(1).tap();';
+    expect(noteOf(await session.run('tap', { target: second.id }))).toContain(`Test line: ${line} // frame selected by position; 2 of 2 matches`);
+    expect(session.lines.draft()).toContain(line);
+  });
+
+  it('describes an unnamed control as unique only in its frame', async () => {
+    const button = { id: 'n3', role: 'button', y: 80, framePath: ['#panel'] };
+    const session = await harness({
+      screen: [save, button],
+      frameScope: async () => ({
+        wrap: (source) => ({ kind: 'custom', type: 'frame', value: '#panel', source }),
+        code: 'screen.frameLocator("#panel")',
+      }),
+      matches: { 'frameLocator("#panel") >> getByRole("button")': [button] },
+    });
+    expect(noteOf(await session.run('tap', { target: button.id }))).toContain('screen.frameLocator("#panel").getByRole("button").tap(); // the only button in this frame');
+  });
+
+  it('never falls back to a matching main-document control on an engine without frame scopes', async () => {
+    const session = await harness({ screen: [{ ...save, framePath: ['#frame'] }], matches: { 'getByRole("button", name: "Save")': [save] } });
+    expect(await session.run('tap', { target: save.id })).toContain('No test line: the engine could not verify the observed frame path');
+    expect(session.resolves()).toBe(0);
+  });
+
+  it.each(['<secret:apiKey>', 'sk-live-0000'])('declines a sensitive frame selector (%s) before probing', async (secret) => {
+    const session = await harness({
+      screen: [{ ...save, framePath: ['#parent', `[name="${secret}"]`] }],
+      matches: {},
+      frameScope: async () => { throw new Error('should not receive a secret'); },
+    });
+    expect(await session.run('tap', { target: save.id })).toContain('No test line: a frame selector contains a secret');
+    expect(session.lines.draft()).not.toContain(secret);
+    expect(session.resolves()).toBe(0);
+  });
 
   it('answers an action with its line after the lead, and test_lines collects it', async () => {
     const session = await harness({ screen: [save], matches: { 'getByRole("button", name: "Save")': [save] } });

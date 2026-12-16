@@ -29,6 +29,7 @@ import {
   type EngineCall,
   type EngineDisposeOptions,
   type EngineEvent,
+  type EngineFrameScope,
   type EngineKeyboard,
   type EngineNavigateOptions,
   type EngineObserveOptions,
@@ -67,7 +68,7 @@ import type { BrowserLease, LeaseDownloads } from './provider.ts';
 import { installAppLog } from './app-log.ts';
 import { environmentFacts, TraceFeed } from './trace-feed.ts';
 import { DialogRouter } from './dialogs.ts';
-import { applyPostSteps, frameSelectors, projectExpression } from './locators.ts';
+import { applyPostSteps, frameChain, frameSelectors, projectExpression } from './locators.ts';
 import { ROOT_NODE_ID } from './observation.ts';
 import { captureObservation } from './observation-capture.ts';
 import { maskOptions, secureFieldMasks } from './observe.ts';
@@ -762,6 +763,36 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
   }
 
   // --- location tier ---
+
+  /** Match the actual owner frame, even if a sibling has taken its old position. */
+  frameScope(id: string, framePath: readonly string[], operation: EngineCall): Promise<EngineFrameScope | undefined> {
+    return this.guard(operation, 'frame scope', (call) => this.readingTab(call, async ({ page, refs }) => {
+      if (framePath.length === 0 || framePath.includes('')) return undefined;
+      const target = await refs.observedElement(id);
+      const owner = await target.ownerFrame();
+      // The reader derives selectors in the light DOM. Playwright CSS also
+      // searches open shadow roots, where the same names can occur again.
+      const selectors = framePath.map((selector) => `css:light=${selector}`);
+      let frame = page.mainFrame();
+      for (const selector of selectors) {
+        const matches = await frame.locator(selector).elementHandles();
+        try {
+          if (matches.length !== 1) return undefined;
+          const child = await matches[0]!.contentFrame();
+          if (child === null) return undefined;
+          frame = child;
+        } finally {
+          for (const handle of matches) void handle.dispose().catch(() => undefined);
+        }
+      }
+      if (frame !== owner) return undefined;
+      return {
+        wrap: (expression: LocatorExpression) => frameChain(selectors, expression),
+        code: 'screen' + selectors.map((selector) => `.frameLocator(${JSON.stringify(selector)})`).join(''),
+        ...(selectors.some((selector) => selector.includes(':nth-child(')) ? { comment: 'frame selected by position' } : {}),
+      };
+    }), navigationStaleOr);
+  }
 
   /**
    * Resolves one expression to every node it currently matches, fully read,

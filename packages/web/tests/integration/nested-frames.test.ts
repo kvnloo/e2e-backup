@@ -150,6 +150,32 @@ describe('nested frame locators', () => {
     });
   });
 
+  it('rejects a positional path taken by an inserted sibling and an ambiguous path', async () => {
+    await page.setContent('<iframe srcdoc="<button>Save</button>"></iframe>');
+    const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
+    expect(await handle.frameScope(save.ref.id, save.framePath!, operation)).toBeDefined();
+    await page.locator('iframe').evaluate((frame) => frame.before(frame.cloneNode(true)));
+    await page.frameLocator('iframe').first().getByRole('button').waitFor();
+    expect(await handle.frameScope(save.ref.id, save.framePath!, operation)).toBeUndefined();
+    expect(await handle.frameScope(save.ref.id, ['iframe'], operation)).toBeUndefined();
+  });
+
+  it.each(['open', 'closed'])('distinguishes same-named frames across a %s shadow root', async (mode) => {
+    await page.setContent(`<iframe name="panel" srcdoc="<button>Light</button>"></iframe>
+      <div></div><script>
+        document.querySelector('div').attachShadow({ mode: '${mode}' }).innerHTML =
+          '<iframe role="group" name="panel" srcdoc="<button>Shadow</button>"></iframe>';
+      </script>`);
+    const { root } = await handle.observe({}, operation);
+    const light = nodeNamed(root, 'Light')!;
+    const shadow = nodeNamed(root, 'Shadow')!;
+    expect(shadow.framePath).toEqual(light.framePath);
+    expect(await handle.frameScope(shadow.ref.id, shadow.framePath!, operation)).toBeUndefined();
+    const scope = await handle.frameScope(light.ref.id, light.framePath!, operation);
+    const matches = await handle.locate(scope!.wrap(buttonNamed('Light')), operation);
+    expect(matches.map((node) => node.name)).toEqual(['Light']);
+  });
+
   describe('in a frame the outer frame clips', () => {
     const within = (name: string): LocatorExpression => withinFrames(['#outer', '#inner'], buttonNamed(name));
 

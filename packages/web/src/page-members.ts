@@ -15,7 +15,6 @@ import {
   type EngineStepFactory,
   type JsonValue,
   type Locator,
-  type LocatorExpression,
   type ScreenScope,
 } from '@e2e-dev/core/engine';
 import type { ActionOptions } from '@e2e-dev/core';
@@ -24,7 +23,7 @@ import { classifyInputError } from './actions.ts';
 import { compileEvaluation, decodeEvaluation, pageFunctionSource } from './evaluation.ts';
 import { waitForUrlStep } from './page-reads.ts';
 import type { FrameScreen, WebExtension, WebKeyboard, WebMouse, WebScreenMembers, WebTypeOptions } from './fixtures.ts';
-import { frameNode, selectorNode } from './locators.ts';
+import { frameChain, selectorNode } from './locators.ts';
 import { pageScriptFailure, traverseHistory } from './support.ts';
 import { pressCharacter, requireCharacterPress } from './press-character.ts';
 import type { PlaywrightSurface } from './surface.ts';
@@ -236,9 +235,7 @@ export function screenMembers(surface: PlaywrightSurface, screen: ScreenScope, s
  * inside it resolves against the innermost document.
  */
 function frameScreen(screen: ScreenScope, frames: readonly [string, ...string[]]): FrameScreen {
-  const [outermost, ...inner] = frames;
-  const wrapInner = (expression: LocatorExpression): LocatorExpression => inner.reduceRight<LocatorExpression>((source, selector) => frameNode(selector, source), expression);
-  const scoped = scopeScreen(screen, (expression) => frameNode(outermost, wrapInner(expression)));
+  const scoped = scopeScreen(screen, (expression) => frameChain(frames, expression));
   return Object.assign(scoped, {
     // TypeScript allows no second argument, but JavaScript and `run_code` can pass one: refuse it rather than drop a `within`.
     locator: (selector: string, options?: unknown) => {

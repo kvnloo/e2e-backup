@@ -177,6 +177,28 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     expect(result.status, JSON.stringify(result.attempts.at(-1)?.error)).toBe('passed');
   });
 
+  it('replays the recorded tap through two same-origin frames', async () => {
+    await client.callTool({ name: 'open_session', arguments: {} });
+    try {
+      await call('navigate', { url: '/frame-nested' });
+      expect((await call('locate', { role: 'button', name: 'Frame button' })).text).toContain('0 nodes match');
+      const target = nodeId((await call('observe')).text, /button "Frame button"/);
+      const tapped = await call('tap', { target });
+      expect(tapped.text).toContain('Frame clicked');
+      const draft = (await call('test_lines')).text;
+      const line = draft.split('\n').find((entry) => entry.startsWith('await screen.frameLocator('));
+      expect(line, draft).toMatch(/^await screen\.frameLocator\(.+checkout.+\)\.frameLocator\(.+nth-child.+\)\.getByRole\("button", "Frame button"\)\.tap\(\); \/\/ frame selected by position$/);
+      expect(tapped.text).toContain(`Test line: ${line}`);
+      await call('navigate', { url: '/frame-nested' });
+      expect((await call('observe')).text).toContain('button "Frame button"');
+      const replayed = await call('run_code', { code: line });
+      expect(replayed.isError, replayed.text).toBe(false);
+      expect((await call('observe')).text).toContain('button "Frame clicked"');
+    } finally {
+      await client.callTool({ name: 'close_session', arguments: {} });
+    }
+  });
+
   it('opens a file app at a path relative to its file, so the draft names no directory of this machine', async () => {
     const opened = (await client.callTool({ name: 'open_session', arguments: { config: 'file.config.ts' } })) as { content: { text?: string }[]; isError?: boolean };
     expect(opened.isError, JSON.stringify(opened.content)).not.toBe(true);

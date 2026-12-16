@@ -30,10 +30,11 @@ import { isFailedResult } from '@e2e-dev/core/lib/agent/loop-guards';
 import { typedThroughKeyboard } from '@e2e-dev/core/lib/agent/primitives';
 import { SAMPLE_PREFIX } from '@e2e-dev/core/lib/agent/sample-files';
 import type { ScreenOutput } from '@e2e-dev/core/lib/agent/screen-update';
+import type { EngineFrameScope } from '@e2e-dev/core/engine';
 import type { LocatorExpression, SemanticNode, ViewportPoint } from '@e2e-dev/core/lib/engine/surface';
 import { codedMessage, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { collapseText } from '@e2e-dev/core/lib/internal/text';
-import { filterExpression, indexExpression } from '@e2e-dev/core/lib/locator/expression';
+import { filterExpression } from '@e2e-dev/core/lib/locator/expression';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import { relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
 import { BUILT_IN_NAMES } from '../collect/built-ins.ts';
@@ -90,6 +91,8 @@ export interface TestLineOptions {
   readonly query: (query: LineQuery) => Located;
   /** Every node an expression matches on the live screen now, without waiting (`LocatorEngine.readAllNow`). */
   readonly resolve: (expression: LocatorExpression) => Promise<readonly SemanticNode[]>;
+  /** The engine's verified scope for a nested document, when supported. */
+  readonly frameScope?: ((id: string, path: readonly string[]) => Promise<EngineFrameScope | undefined>) | undefined;
   /** The attempt's secret ledger, for what a read node says before it goes into a line. */
   readonly redact: (text: string) => string;
   /**
@@ -125,9 +128,9 @@ type LinePlan = { readonly line: string } | { readonly reason: string };
 type Plan = LinePlan | undefined;
 
 /** What a locator search found: the locator and how the line comments on it, or why there is none. */
-type Found = (Located & { readonly comment?: string }) | { readonly reason: string };
+type Found = { readonly code: string; readonly comment?: string } | { readonly reason: string };
 
-/** A node the newest observation listed, with its ancestors, nearest first, and the screen's root. */
+/** A node the newest observation listed, with its ancestors, nearest first, and its document root. */
 interface Listed {
   readonly node: ExecutorNode;
   readonly ancestors: readonly ExecutorNode[];
@@ -142,7 +145,6 @@ interface ScreenEntry {
 
 /** An observation's tree, and its nodes by id. */
 interface Screen {
-  readonly root: ExecutorNode;
   readonly nodes: ReadonlyMap<string, ScreenEntry>;
   /** The same nodes in the shape the relocation rule reads (`refound`). */
   readonly redacted: ReadonlyMap<string, RedactedNode>;
@@ -326,9 +328,10 @@ export class SessionTestLines {
     const ancestors: ExecutorNode[] = [];
     for (let parent = entry.parent; parent !== undefined; parent = screen.nodes.get(parent)?.parent) {
       const node = screen.nodes.get(parent)?.node;
-      if (node !== undefined) ancestors.push(node);
+      if (node === undefined || (node.framePath?.length ?? 0) !== (entry.node.framePath?.length ?? 0)) break;
+      ancestors.push(node);
     }
-    return { node: entry.node, ancestors, root: screen.root };
+    return { node: entry.node, ancestors, root: ancestors.at(-1) ?? entry.node };
   }
 
   /**
@@ -568,12 +571,27 @@ export class SessionTestLines {
     if (id === undefined) return { reason: 'the action names no node' };
     const listed = this.listed(id);
     if (listed === undefined) return { reason: `#${id.replace(/^#/, '')} is not on the newest screen` };
+    const { id: nodeId, framePath } = listed.node;
+    if (framePath === undefined || framePath.length === 0) return this.findLocator(listed);
+    if (framePath.some((selector) => selector.includes('<secret:') || this.options.redact(selector) !== selector)) {
+      return { reason: 'a frame selector contains a secret' };
+    }
+    const frame = await this.options.frameScope?.(nodeId, framePath);
+    if (frame === undefined) return { reason: 'the engine could not verify the observed frame path' };
+    const found = await this.findLocator(listed, frame);
+    if ('reason' in found) return found;
+    const comment = [frame.comment, found.comment].filter(Boolean).join('; ');
+    return { code: found.code.replace(/^screen/, () => frame.code), ...(comment === '' ? {} : { comment }) };
+  }
+
+  /** Probe each complete candidate inside the target's document, including narrowed queries. */
+  private async findLocator(listed: Listed, frame?: EngineFrameScope): Promise<Found> {
     const { node } = listed;
     let tries = MAX_TRIES;
     const attempt = async (expression: LocatorExpression, within: ExecutorNode = listed.root): Promise<Probe | undefined> => {
       if (tries <= 0) return undefined;
       tries -= 1;
-      return this.probe(expression, listed, within);
+      return this.probe(frame === undefined ? expression : frame.wrap(expression), listed, within);
     };
     let twins: { readonly located: Located; readonly probe: Probe } | undefined;
     let match: SemanticNode | undefined;
@@ -614,7 +632,8 @@ export class SessionTestLines {
     // only one, else told from the others of its role as named twins are.
     if (queries.length === 0 && byRole !== undefined) {
       if (byRole.probe.count === 1 && byRole.probe.index === 0) {
-        return { ...byRole.located, comment: `the only ${node.role ?? 'node'} on the screen, found by its role alone; a name or test id holds up better` };
+        const where = frame === undefined ? 'on the screen' : 'in this frame';
+        return { code: byRole.located.code, comment: `the only ${node.role ?? 'node'} ${where}, found by its role alone; a name or test id holds up better` };
       }
       twins = byRole;
     }
@@ -637,14 +656,13 @@ export class SessionTestLines {
       if (expression === undefined) break;
       const probe = await attempt(expression, scope.within);
       if (probe === undefined) break;
-      if (probe.count === 1 && probe.index === 0) return { expression, code: `${scope.located.code}${twins.located.code.replace(/^screen/, '')}` };
+      if (probe.count === 1 && probe.index === 0) return { code: `${scope.located.code}${twins.located.code.replace(/^screen/, '')}` };
     }
     const { count, index, certain } = twins.probe;
     // A position is only as good as the evidence for it: a box from the
     // observation may have moved onto a twin since.
     if (!certain) return { reason: `it shares ${twins.located.code} with ${String(count - 1)} other nodes, and nothing on the screen tells it apart for certain` };
     return {
-      expression: indexExpression(twins.located.expression, index),
       code: `${twins.located.code}${index === 0 ? '.first()' : `.nth(${String(index)})`}`,
       comment: `${String(index + 1)} of ${String(count)} matches, by position; a unique name or test id holds up better`,
     };
@@ -859,7 +877,7 @@ function indexScreen(root: ExecutorNode): Screen {
     for (const child of node.children ?? []) walk(child, node.id);
   };
   walk(root, undefined);
-  return { root, nodes, redacted };
+  return { nodes, redacted };
 }
 
 /**

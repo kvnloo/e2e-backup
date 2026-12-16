@@ -385,6 +385,12 @@ Test line: await screen.getByRole("button", "Sign in").tap();
   before the action runs. It is the first of role and name, label,
   placeholder, text, and test id that matches the target and nothing else
   on the live screen, as [`locate`](#locate) would report it.
+- For a control inside an observed web iframe, the line starts with
+  [`screen.frameLocator(...)`](/reference/web#framelocator), once per frame.
+  Import `test` from `@e2e-dev/web` for the typed web screen.
+  A comment flags a frame selected by position. If a selector is redacted,
+  an iframe sits in a shadow root, or the engine can't verify the path,
+  the action still runs but prints no line.
 - A locator that also matches other nodes is narrowed: to nodes that render
   (`{ visible: true }`), then under a container
   (`getByRole("listitem").filter({ hasText: "Offer B" })`), then by position
