@@ -250,6 +250,10 @@ moved. Raise it for slower transitions.
 
 - An unmoved control is acted on at once only when keyboard visibility is
   unchanged. Opening or closing the keyboard also uses the remaining budget.
+- On iOS, if the keyboard was hidden before `fill()` or `clear()`, the next
+  layout check (including `scrollUntilVisible()`) allows an extra second
+  before `transition` for the keyboard to start opening. Time since the
+  action counts toward the wait. Set `transition: 0` to skip both waits.
 - A screen swipe in a test waits out the remaining budget. Within one
   `screen.scrollUntilVisible()` call, the first swipe uses that budget and
   repeat swipes cap it at 500 ms. Checking for the target counts toward

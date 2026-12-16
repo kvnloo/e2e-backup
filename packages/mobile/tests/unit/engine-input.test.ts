@@ -577,14 +577,13 @@ describe('deterministic actions', () => {
     else if (action === 'clear') await h.handle.perform!(search.ref, { kind: 'clear' }, test());
     else await h.handle.perform!(search.ref, { kind: action }, test());
     // The first stale layout already reports the keyboard, as in the live probe.
-    h.fake.respond('capture.snapshot', () => visible);
-    const stale = await observed(h, 'About');
-    h.fake.respond('capture.snapshot', () => ({
+    const started = Date.now();
+    h.fake.respond('capture.snapshot', () => Date.now() - started < 100 ? visible : ({
       ...visible,
       nodes: visible.nodes.map(node => node.identifier === 'ABOUT' || node.label === 'About'
         ? { ...node, ref: '@e42', rect: { x: 0, y: 200, width: 390, height: 44 } } : node),
     }));
-    await h.handle.perform!(stale.ref, { kind: 'tap' }, test());
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
   });
 
@@ -608,7 +607,58 @@ describe('deterministic actions', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
   });
 
-  it.each(['type', 'fill', 'clear'] as const)('keeps unchanged controls immediate after %s when keyboard state is unchanged', async action => {
+  it.each([0, 700])('reads the new layout when iOS reports the keyboard %i ms after fill', async reportedAt => {
+    const h = harness();
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+    const filledAt = Date.now();
+    h.fake.respond('capture.snapshot', () => {
+      const elapsed = Date.now() - filledAt;
+      if (elapsed < reportedAt) return { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } };
+      return {
+        ...SETTINGS_SNAPSHOT,
+        keyboard: { kind: 'visible', frame: { x: 0, y: 580, width: 390, height: 264 } },
+        nodes: SETTINGS_NODES.map(node => {
+          if (elapsed < 1_100) return node;
+          if (node.label === 'About') return { ...node, ref: '@e42', rect: { x: 0, y: 200, width: 390, height: 44 } };
+          if (node.label === 'Search') return { ...node, rect: { x: 0, y: 620, width: 390, height: 44 } };
+          return node;
+        }),
+      };
+    });
+    const [field] = await h.handle.locate!({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value: 'Search', exact: true } } }, test());
+    expect(field?.states?.hidden).toBe(true);
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, test());
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
+  });
+
+  it.each([
+    ['android', 500],
+    ['ios', 0],
+  ] as const)('does not delay the first read after fill on %s with transition %i', async (platform, transition) => {
+    const h = harness({ platform, transition });
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+    const start = Date.now();
+    await observed(h, 'About');
+    expect(Date.now()).toBe(start);
+  });
+
+  it('preserves the pending keyboard wait when a short read runs out of time', async () => {
+    const h = harness();
+    await openHandle(h);
+    const search = await observed(h, 'Search');
+    await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+    const start = Date.now();
+    await expect(h.handle.observe!({}, { ...test(), timeoutMs: 200 })).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(Date.now() - start).toBe(200);
+    await observed(h, 'About');
+    expect(Date.now() - start).toBe(1_500);
+  });
+
+  it.each(['type', 'fill', 'clear'] as const)('waits only for a possible keyboard opening after %s when visibility stays unchanged', async action => {
     for (const visible of [false, true]) {
       const h = harness({ transition: 120 });
       await openHandle(h);
@@ -620,7 +670,9 @@ describe('deterministic actions', () => {
       if (action === 'type') await h.handle.keyboard!.type({ text: 'blue', replace: false }, test());
       else if (action === 'fill') await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
       else await h.handle.perform!(search.ref, { kind: 'clear' }, test());
+      const start = Date.now();
       await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
+      expect(Date.now() - start).toBe(!visible && action !== 'type' ? 1_120 : 0);
     }
   });
 

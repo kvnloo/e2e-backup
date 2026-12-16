@@ -248,6 +248,13 @@ interface NodeBinding {
 const DEFAULT_TRANSITION_MS = 500;
 
 /**
+ * The iOS keyboard can start sliding 700 ms after fill returns, even
+ * when XCTest already reports it visible. Allow for that delay before
+ * counting the transition that covers the slide and the app's reflow.
+ */
+const IOS_KEYBOARD_START_MS = 1_000;
+
+/**
  * How long after a test's swipe or scroll skipped agent-device's stabilization
  * wait the next action on a control first confirms the control stopped moving.
  * A list still coasting swallows a tap to stop itself, so the press would
@@ -565,6 +572,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   readonly settleOptions: SettleOptions;
   /** When this surface last acted on the device (an input or an app launch); the screen may be in transition for a while after. */
   private lastActionAt = 0;
+  private awaitingKeyboard = false;
   /** When a test's swipe or scroll last went out without agent-device's stabilization wait; 0 when nothing is pending. */
   private skippedStabilizationAt = 0;
   /** The screen as last projected before that action, to tell controls that were already there from ones that came with it. */
@@ -1468,6 +1476,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    */
   private async snapshotOrEmpty(operation: EngineCall, interactiveOnly: boolean, budget: InputBudget): Promise<RawSnapshot> {
     try {
+      // scrollUntilVisible can finish on the first read without ever dispatching a gesture.
+      if (this.awaitingKeyboard) {
+        await this.waitOutTransition(operation, budget, IOS_KEYBOARD_START_MS + this.transitionMs);
+        this.awaitingKeyboard = false;
+      }
       return await this.snapshot(operation.signal, interactiveOnly, budget);
     } catch (cause) {
       if (!this.managesApp && cause instanceof EngineError && cause.code === 'INVALID_STATE') return { nodes: [] };
@@ -1864,9 +1877,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * before it, and when it returned. The transition budget counts from the
    * return, since the input lands late in the command's own round trip.
    */
-  private markAction(before: ProjectedScreen | undefined): void {
+  private markAction(before: ProjectedScreen | undefined, awaitingKeyboard = false): void {
     this.screenBeforeAction = before;
     this.lastActionAt = Date.now();
+    this.awaitingKeyboard = awaitingKeyboard;
   }
 
   async perform(ref: NodeRef, action: LocatorAction, operation: EngineCall, input: InputBudget): Promise<void> {
@@ -2039,7 +2053,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     } catch (cause) {
       throw staleOr(cause, label, this.where);
     }
-    this.markAction(before);
+    const mayOpenKeyboard = filling && deterministic && this.options.platform === 'ios' && this.transitionMs > 0 && this.latestScreen?.keyboardVisible === false;
+    this.markAction(before, mayOpenKeyboard);
   }
 
   /**

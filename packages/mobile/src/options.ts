@@ -123,9 +123,12 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * so this budget is the only thing that keeps a test from tapping a point
    * the control has not reached. Unmoved controls are acted on immediately
    * only when keyboard visibility is unchanged. Opening or closing the
-   * keyboard and swiping the screen also use the remaining budget. Within
-   * one `screen.scrollUntilVisible()` call, only the first swipe uses the
-   * full budget. Repeat swipes cap it at 500 ms.
+   * keyboard and swiping the screen also use the remaining budget. After
+   * an iOS fill or clear with the keyboard hidden, the next layout read
+   * allows an extra second for it to start opening before this budget
+   * starts. Zero disables both waits. Within one `screen.scrollUntilVisible()`
+   * call, only the first swipe uses the full budget. Repeat swipes cap it
+   * at 500 ms.
    */
   readonly transition?: number | undefined;
   /**
