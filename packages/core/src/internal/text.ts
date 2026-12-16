@@ -35,12 +35,137 @@ function normalizeForMatch(text: string): string {
   return hasNonAscii(collapsed) ? collapsed.normalize('NFC') : collapsed;
 }
 
-function normalizeRegexpSource(source: string): string {
+const REGEXP_SYNTAX_CHARS = new Set(['^', '$', '.', '*', '+', '?', '(', ')', '{', '}', '|', '/']);
+
+function isQuantifierStart(ch: string | undefined): boolean {
+  return ch === '?' || ch === '*' || ch === '+' || ch === '{';
+}
+
+function escapeSequenceLength(source: string, index: number, unicodeMode: boolean): number {
+  const next = source[index + 1];
+  if (next === undefined) return 1;
+  if (next === 'x') {
+    return /^[0-9a-fA-F]{2}/.test(source.slice(index + 2, index + 4)) ? 4 : 2;
+  }
+  if (next === 'u') {
+    if (source[index + 2] === '{') {
+      const close = source.indexOf('}', index + 3);
+      return close === -1 ? 2 : close - index + 1;
+    }
+    return /^[0-9a-fA-F]{4}/.test(source.slice(index + 2, index + 6)) ? 6 : 2;
+  }
+  if (next === 'c') {
+    return /^[A-Za-z]/.test(source[index + 2] ?? '') ? 3 : 2;
+  }
+  if (next === 'p' || next === 'P' || next === 'q') {
+    if (source[index + 2] === '{') {
+      const close = source.indexOf('}', index + 3);
+      return close === -1 ? 2 : close - index + 1;
+    }
+    return 2;
+  }
+  if (next === 'k' && source[index + 2] === '<') {
+    const close = source.indexOf('>', index + 3);
+    return close === -1 ? 2 : close - index + 1;
+  }
+  if (unicodeMode && index + 2 < source.length) {
+    const lead = source.charCodeAt(index + 1);
+    const trail = source.charCodeAt(index + 2);
+    if (lead >= 0xd800 && lead <= 0xdbff && trail >= 0xdc00 && trail <= 0xdfff) return 3;
+  }
+  return 2;
+}
+
+function groupHeaderLength(source: string, index: number): number {
+  if (source[index] !== '(' || source[index + 1] !== '?') return 0;
+  const third = source[index + 2];
+  if (third === '<') {
+    const fourth = source[index + 3];
+    if (fourth === '=' || fourth === '!') return 4;
+    const close = source.indexOf('>', index + 3);
+    return close === -1 ? 2 : close - index + 1;
+  }
+  if (third === '=' || third === '!' || third === ':') return 3;
+  let end = index + 2;
+  while (end < source.length && /[a-zA-Z-]/.test(source[end]!)) end += 1;
+  if (source[end] === ':') return end - index + 1;
+  return 2;
+}
+
+function normalizeRegexpSource(source: string, flags: string): string {
   if (!hasNonAscii(source)) return source;
-  return source.replace(
-    /\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\{[^}]*\}|c[A-Za-z]|p\{[^}]*\}|P\{[^}]*\}|k<[^>]*>|[\s\S])|[^\\]+/g,
-    (part) => (part.startsWith('\\') ? part : part.normalize('NFC')),
-  );
+  const vMode = flags.includes('v');
+  const unicodeMode = vMode || flags.includes('u');
+  let out = '';
+  let index = 0;
+  let charClassDepth = 0;
+
+  while (index < source.length) {
+    const ch = source[index]!;
+    if (charClassDepth > 0) {
+      if (ch === '\\') {
+        const len = index + 1 < source.length ? 2 : 1;
+        out += source.slice(index, index + len);
+        index += len;
+        continue;
+      }
+      if (vMode && ch === '[') charClassDepth += 1;
+      else if (ch === ']') charClassDepth -= 1;
+      out += ch;
+      index += 1;
+      continue;
+    }
+
+    if (ch === '[') {
+      charClassDepth = 1;
+      out += ch;
+      index += 1;
+      continue;
+    }
+    if (ch === '\\') {
+      const len = escapeSequenceLength(source, index, unicodeMode);
+      out += source.slice(index, index + len);
+      index += len;
+      continue;
+    }
+    const headerLen = groupHeaderLength(source, index);
+    if (headerLen > 0) {
+      out += source.slice(index, index + headerLen);
+      index += headerLen;
+      continue;
+    }
+    if (REGEXP_SYNTAX_CHARS.has(ch)) {
+      out += ch;
+      index += 1;
+      continue;
+    }
+
+    const start = index;
+    while (index < source.length) {
+      const next = source[index]!;
+      if (next === '\\' || next === '[' || REGEXP_SYNTAX_CHARS.has(next)) break;
+      index += 1;
+    }
+    const chunk = source.slice(start, index);
+    if (!hasNonAscii(chunk)) {
+      out += chunk;
+      continue;
+    }
+    if (isQuantifierStart(source[index])) {
+      let split = chunk.length - 1;
+      if (unicodeMode && split > 0) {
+        const lead = chunk.charCodeAt(split - 1);
+        const trail = chunk.charCodeAt(split);
+        if (lead >= 0xd800 && lead <= 0xdbff && trail >= 0xdc00 && trail <= 0xdfff) split -= 1;
+      }
+      const prefix = chunk.slice(0, split);
+      out += (hasNonAscii(prefix) ? prefix.normalize('NFC') : prefix) + chunk.slice(split);
+    } else {
+      out += chunk.normalize('NFC');
+    }
+  }
+
+  return out;
 }
 
 export function collapseText(text: string): string {
@@ -76,6 +201,7 @@ export function normalizeRegexpFlags(flags: string): string {
 export interface TextComparison {
   readonly mode: 'equals' | 'contains';
   readonly normalize: boolean;
+  readonly normalizeUnicode?: boolean | undefined;
   readonly ignoreCase?: boolean | undefined;
 }
 
@@ -95,14 +221,28 @@ export function compileTextMatcher(
   pattern: TextPattern,
   comparison: TextComparison = DEFAULT_MATCH_COMPARISON,
 ): (actual: string) => boolean {
-  const read = comparison.normalize ? normalizeForMatch : (text: string): string => text;
+  const normalizeUnicode = comparison.normalize && comparison.normalizeUnicode !== false;
+  const read = !comparison.normalize
+    ? (text: string): string => text
+    : normalizeUnicode
+      ? normalizeForMatch
+      : normalizeText;
   if (pattern.kind === 'regexp') {
-    const source = comparison.normalize ? normalizeRegexpSource(pattern.source) : pattern.source;
-    const { flags } = pattern;
-    let test: ((input: string) => boolean) | undefined;
+    const { source, flags } = pattern;
+    const normalizedSource = normalizeUnicode ? normalizeRegexpSource(source, flags) : source;
+    let rawTest: ((input: string) => boolean) | undefined;
+    let normalizedTest: ((input: string) => boolean) | undefined;
     return (actual) => {
-      test ??= compilePattern(source, flags);
-      return test(read(actual));
+      rawTest ??= compilePattern(source, flags);
+      if (!comparison.normalize) return rawTest(actual);
+      const collapsed = normalizeText(actual);
+      if (rawTest(collapsed)) return true;
+      if (!normalizeUnicode) return false;
+      const nfc = hasNonAscii(collapsed) ? collapsed.normalize('NFC') : collapsed;
+      if (nfc !== collapsed && rawTest(nfc)) return true;
+      if (normalizedSource === source) return false;
+      normalizedTest ??= compilePattern(normalizedSource, flags);
+      return normalizedTest(nfc);
     };
   }
   if (!pattern.exact) {
