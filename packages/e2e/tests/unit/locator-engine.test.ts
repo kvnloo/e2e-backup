@@ -541,6 +541,18 @@ describe('LocatorEngine non-waiting reads', () => {
     expect(stale.calls).toMatchObject({ resolve: 2, nodes: 1 });
   });
 
+  it('readAllNow with retry: false fails immediately on a stale resolve without looping, while keeping missing-frame empty', async () => {
+    const stale = makeEngine({ resolve: ['stale', () => [REF]] }, { actionTimeout: 5_000 });
+    await expect(stale.engine.readAllNow(EXPRESSION, undefined, undefined, { retry: false })).rejects.toMatchObject({
+      code: 'LOCATOR_NOT_FOUND',
+    });
+    expect(stale.calls.resolve).toBe(1);
+
+    const frame = makeEngine({ resolve: ['frame', () => [REF]] }, { actionTimeout: 5_000 });
+    expect(await frame.engine.readAllNow(EXPRESSION, undefined, undefined, { retry: false })).toEqual([]);
+    expect(frame.calls.resolve).toBe(1);
+  });
+
   it('readNow returns one match, null for missing frame without waiting, retries stale resolves, and refuses multiple matches with LOCATOR_AMBIGUOUS', async () => {
     expect(await makeEngine({}).engine.readNow(EXPRESSION)).toEqual(NODE);
 

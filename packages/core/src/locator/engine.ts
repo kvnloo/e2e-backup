@@ -240,6 +240,7 @@ export class LocatorEngine {
     missingFrame: MissingFrame = 'wait',
     diagnostic = false,
     signal: AbortSignal = this.signal,
+    retry = true,
   ): Promise<readonly SemanticNode[]> {
     let retried: unknown;
     const startedMs = Date.now();
@@ -254,7 +255,7 @@ export class LocatorEngine {
         const engineError = asEngineError(cause);
         if (engineError?.retryable === true) {
           if (missingFrame === 'empty' && engineError.code === 'FRAME_NOT_FOUND') return [];
-          if (!reads.deadline.expired()) {
+          if (retry && !reads.deadline.expired()) {
             retried = cause;
             const now = Date.now();
             await sleep(Math.min(pollDelay(now - startedMs), reads.deadline.remaining(now)), signal);
@@ -371,8 +372,9 @@ export class LocatorEngine {
     expression: LocatorExpression,
     reads: ReadWindow = new ReadWindow(this.deadline(this.options.actionTimeout)),
     signal?: AbortSignal,
+    options?: { readonly retry?: boolean },
   ): Promise<readonly SemanticNode[]> {
-    return this.resolveOnce(expression, reads, 'empty', false, signal);
+    return this.resolveOnce(expression, reads, 'empty', false, signal, options?.retry ?? true);
   }
 
   async tryRead(

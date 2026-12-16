@@ -66,7 +66,8 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const gateway = options.gateway ?? 'mcp';
   const lines = new SessionTestLines({
     query: locateQuery,
-    resolve: (expression) => locator.readAllNow(expression),
+    // Best-effort test-line probes must not loop retrying stale reads (such as a stalled desktop snapshot) before the action runs.
+    resolve: (expression) => locator.readAllNow(expression, undefined, undefined, { retry: false }),
     isPrimary: async () => {
       const { windows } = options.session;
       if (!windows.addressable) return undefined;
