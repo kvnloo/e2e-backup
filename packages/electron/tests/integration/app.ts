@@ -24,24 +24,16 @@ type AppFolder = {
 export const SHOWN = process.platform !== 'darwin';
 
 /**
- * The main-process source of a function that hides a window once the
- * compositor has a frame of it, or after five seconds without one. A window
- * hidden before then has drawn nothing, and a capture of one sometimes never
+ * The main-process source of a function that hides a window once it has
+ * drawn a frame, or after five seconds without one. A window hidden before
+ * its first frame has drawn nothing, and a capture of one sometimes never
  * returns on Windows and Linux: a gap of its own, which these tests leave
- * out. `capturePage` reads the composited frame a later capture reads, and
- * gives an empty image while there is none, so it is asked again until it has
- * one. A page's requestAnimationFrame comes sooner, and a window hidden then
- * still hung its capture on Windows. A window that was never shown has no
- * frame to wait for, so it is hidden at once.
+ * out. A window that was never shown draws no frame, so it is hidden at once.
  */
 export const HIDE_AFTER_FRAME = `async (window) => {
   if (window.isVisible()) {
-    let waiting = true;
-    const composited = (async () => {
-      while (waiting && (await window.webContents.capturePage()).isEmpty());
-    })();
-    await Promise.race([composited, new Promise((resolve) => setTimeout(resolve, 5000))]);
-    waiting = false;
+    const frame = window.webContents.executeJavaScript('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    await Promise.race([frame, new Promise((resolve) => setTimeout(resolve, 5000))]);
   }
   window.hide();
 }`;
