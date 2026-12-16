@@ -458,7 +458,7 @@ class AsyncExpectationImpl implements AsyncExpectation {
     const bag = hasValue || valueOrOptions === undefined ? options : valueOrOptions;
     const ignoreCase = this.readOptions('toHaveAttribute', bag, hasValue ? 'ignoreCase' : undefined);
     const pattern = hasValue ? withIgnoreCase(toTextPattern(valueOrOptions, { exact: true }), ignoreCase) : undefined;
-    const comparison: TextComparison = { mode: 'equals', normalize: true, ignoreCase };
+    const comparison: TextComparison = { mode: 'equals', normalize: true, normalizeUnicode: false, ignoreCase };
     return this.poll(
       {
         name: 'toHaveAttribute',
