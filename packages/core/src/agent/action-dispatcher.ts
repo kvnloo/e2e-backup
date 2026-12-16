@@ -356,10 +356,14 @@ export class ActionDispatcher {
         const output = input === undefined || overlapped ? undefined : plainToolOutput(value, redact);
         if (input !== undefined && output !== undefined) completed = { tool: call.name, input, output };
         if (call.mutates) {
+          this.feed.noteCommitted();
           this.armAfter({ name: 'tool' });
           await this.notify('tool', (fields) => ({ ...fields, action: `${PROJECT_TOOL_EVENT_PREFIX}${call.name}`, summary: `ran ${call.name}` }));
         }
         return value;
+      } catch (cause) {
+        if (call.mutates) this.feed.noteCommitted();
+        throw cause;
       } finally {
         if (queued !== undefined) {
           queued.ended = { completed };
@@ -725,9 +729,11 @@ export class ActionDispatcher {
       if (hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED' || code === 'ENGINE_FAILURE')) {
         this.options.trace()?.markUnconfirmedAction();
       }
+      if (!isPreDispatchRefusal(cause)) this.feed.noteCommitted();
       this.accounting.checkpoint(cause);
       throw cause;
     }
+    this.feed.noteCommitted();
     if (action.name !== 'scrollUntil' || this.verbs.has('scrollTo')) this.actedFrom = this.feed.latest;
     else if (action.screens > 0) this.actedFrom = undefined;
     this.armAfter(action);
@@ -927,5 +933,14 @@ function keyboardIsHidden(seen: AgentObservation | undefined): boolean {
 function isInViewport(rect: SemanticNode['rect'], viewport: { readonly width: number; readonly height: number }): boolean {
   if (rect === undefined) return true;
   return rect.x < viewport.width && rect.y < viewport.height && rect.x + rect.width > 0 && rect.y + rect.height > 0;
+}
+
+/** True when an action threw a capability, argument, or policy refusal before dispatching input. */
+function isPreDispatchRefusal(cause: unknown): boolean {
+  if (hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED')) return false;
+  return hasCause(
+    cause,
+    ({ code }) => code === 'UNSUPPORTED_CAPABILITY' || code === 'INVALID_ARGUMENT' || code === 'POLICY_DENIED',
+  );
 }
 

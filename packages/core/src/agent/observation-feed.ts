@@ -69,8 +69,9 @@ export class ObservationFeed {
   private readonly recent: PastScreen[] = [];
   private pendingChange: PendingChange<AgentObservation> | undefined;
   private lastPixelBaseline:
-    | { readonly textShape: string; readonly digest: string; readonly actionSteps: number }
+    | { readonly textShape: string; readonly digest: string; readonly committedActions: number }
     | undefined;
+  private committedActions = 0;
   private pixelsDecided: string | undefined;
   private visionDegraded: VisionDegradation | undefined;
   private pixelsSent = false;
@@ -160,6 +161,10 @@ export class ObservationFeed {
     };
   }
 
+  noteCommitted(): void {
+    this.committedActions += 1;
+  }
+
   armChange(waitMs: number, confirmsChange?: ConfirmsChange<AgentObservation>): void {
     if (this.newest === undefined) return;
     let shape = changeShape(this.newest);
@@ -167,11 +172,16 @@ export class ObservationFeed {
       shape !== undefined &&
       this.newest.kind === 'semantic' &&
       this.newest.pixels === undefined &&
-      interactiveNodeCount(this.newest) === 0 &&
-      this.lastPixelBaseline !== undefined &&
-      this.lastPixelBaseline.textShape === shape
+      interactiveNodeCount(this.newest) === 0
     ) {
-      shape = `${shape}\n<pixels ${this.lastPixelBaseline.digest}>`;
+      if (this.lastPixelBaseline !== undefined && this.lastPixelBaseline.textShape === shape) {
+        shape = `${shape}\n<pixels ${this.lastPixelBaseline.digest}>`;
+      } else {
+        // Without a pixel digest on a bare canvas, comparing a text-only baseline
+        // against the next pixel-bearing capture would treat the mere presence of
+        // pixels as an immediate change and short-circuit the redraw wait.
+        shape = undefined;
+      }
     }
     this.pendingChange = shape === undefined ? undefined : {
       shape,
@@ -371,12 +381,12 @@ export class ObservationFeed {
         this.lastPixelBaseline = {
           textShape,
           digest: sha256Hex(observation.pixels.data),
-          actionSteps: this.accounting.metrics.actionSteps,
+          committedActions: this.committedActions,
         };
       } else if (
         this.lastPixelBaseline !== undefined &&
         (this.lastPixelBaseline.textShape !== textShape ||
-          this.lastPixelBaseline.actionSteps !== this.accounting.metrics.actionSteps)
+          this.lastPixelBaseline.committedActions !== this.committedActions)
       ) {
         this.lastPixelBaseline = undefined;
       }
