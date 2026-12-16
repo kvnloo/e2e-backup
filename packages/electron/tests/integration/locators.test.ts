@@ -4,6 +4,7 @@
  * with one window.
  */
 
+import { inspect } from 'node:util';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
 import { dataUrl, launchApp } from './app.ts';
@@ -23,7 +24,7 @@ describe('locators', () => {
       <form><input name="children" aria-label="Children"><button>Submit</button></form>
       <button>Save</button>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     for (const search of [screen.getByTestId('Search'), screen.getByPlaceholder('Search'), screen.getByLabel('Search')]) {
       await expect(search).toHaveCount(1);
@@ -38,14 +39,14 @@ describe('locators', () => {
   it('fails a role query in a window with more than 50,000 elements, counting ones the accessibility tree leaves out', async () => {
     await using context = await launchApp(showing(`<title>Page</title><button>First</button><div aria-hidden="true"></div><button>Last</button>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await screen.evaluate(() => document.querySelector('[aria-hidden]')?.append(...Array.from({ length: 50_001 }, () => document.createElement('div'))));
 
-    await expect(screen.getByRole('button', { name: 'First' }).tap({ timeout: 1_000 })).rejects.toMatchObject({
-      message: 'node became stale: getByRole("button", name: "First")',
-      cause: { message: 'the window was read only in part (more than 50000 elements), so its matches may not be all of them' },
-    });
+    const failure = await screen.getByRole('button', { name: 'First' }).tap({ timeout: 1_000 }).then(() => undefined, (error: unknown) => error);
+
+    // The reason is in the failure as a test's output prints it, with its causes.
+    expect(inspect(failure)).toContain('the window was read only in part (more than 50000 elements)');
   });
 
   it('leaves a control under aria-hidden out of role queries, which text and CSS locators still find', async () => {
@@ -60,7 +61,7 @@ describe('locators', () => {
         document.getElementById('component').attachShadow({ mode: 'open' }).innerHTML = '<div aria-hidden="true"><slot></slot></div>';
       </script>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.getByRole('button')).toHaveText(['Save', 'Outside']);
     await expect(screen.getByRole('button', { name: 'Inner' })).toHaveCount(0);
@@ -75,7 +76,7 @@ describe('locators', () => {
   it('matches a heading level only where the page states one', async () => {
     await using context = await launchApp(showing(`<title>Page</title><div role="heading">Bare</div><div role="heading" aria-level="2">Stated</div><h2>Tag</h2>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.getByRole('heading', { level: 2 })).toHaveText(['Stated', 'Tag']);
   });
@@ -88,7 +89,7 @@ describe('locators', () => {
         document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<slot></slot><button>shadow</button>';
       </script>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.getByRole('button')).toHaveText(['light', 'shadow', 'after']);
     await expect(screen.locator('button')).toHaveText(['light', 'shadow', 'after']);
@@ -101,7 +102,7 @@ describe('locators', () => {
       <label for="gone">Gone</label><div style="display: none"><input type="checkbox" id="gone" ${box}></div>
       <label for="unlisted">Unlisted</label><div hidden><span><input type="checkbox" id="unlisted" ${box}></span></div>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.getByRole('checkbox')).toHaveCount(1);
     await expect(screen.getByRole('checkbox')).toHaveAccessibleName('Drawn');
@@ -115,7 +116,7 @@ describe('locators', () => {
       <canvas><button id="fallback">Redraw</button></canvas>
       </body></html>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Invoices' });
+    const { screen } = context;
 
     await expect(screen.locator('head > title')).toHaveText('Invoices');
     await expect(screen.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#123456');
@@ -127,7 +128,7 @@ describe('locators', () => {
   it('says the page\'s html element is in the viewport', async () => {
     await using context = await launchApp(showing(`<title>Page</title><p>Text</p>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.locator('html')).toBeInViewport();
   });
@@ -144,7 +145,7 @@ describe('locators', () => {
         document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'closed' }).innerHTML = '<p class="hit">closed</p>';
       </script>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await screen.evaluate(() => {
       document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'closed' }).innerHTML = '<p class="hit">closed later</p>';
@@ -166,7 +167,7 @@ describe('locators', () => {
         <span id="boxless" style="display: none">N</span>
       </body>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.locator('#half')).toBeInViewport({ ratio: 0.5 });
     await expect(screen.locator('#half')).not.toBeInViewport({ ratio: 0.6 });

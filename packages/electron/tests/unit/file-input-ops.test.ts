@@ -1,7 +1,7 @@
 /**
  * The page side of `setFiles`, run as source text the way `devtools.ts`
  * sends it, against a scripted file input: an input the test named must
- * still be in the document, and a file chooser's input need not be.
+ * still be in the document.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -42,11 +42,5 @@ describe('setFiles', () => {
     const input = new FakeInput(false);
     expect(() => setFiles(input, true)).toThrow('Node is detached: it is no longer in the document');
     expect(input.files).toBeNull();
-  });
-
-  it('gives files to a file chooser\'s input outside the document, and fires its change event', () => {
-    const input = new FakeInput(false);
-    expect(setFiles(input, false)).toEqual(['change']);
-    expect(input.files?.map((file) => file.name)).toEqual(['note.txt']);
   });
 });

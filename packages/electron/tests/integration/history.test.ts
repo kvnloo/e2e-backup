@@ -9,6 +9,11 @@ import type { Context } from '@e2e-dev/core';
 import type { ElectronEngine } from '@e2e-dev/electron/engine';
 import { dataUrl, launchApp } from './app.ts';
 
+// FIXME: A wait with no timeout in a standalone launch() session gets an unlimited deadline, as the step's budget is the
+// remaining test time and there is no test. Under load it hung past the test's own timeout, so every URL wait here sets
+// one of its own until ENG-1872 is fixed.
+const URL_WAIT = { timeout: 10_000 };
+
 /**
  * An app with a server whose `/a` links to `/b` and holds its load on an
  * image the server answers `imageMs` late, every time it is asked.
@@ -61,7 +66,7 @@ describe('screen.back()', () => {
     await using context = await launchApp(slowFirstPage(1500));
     await context.app.open();
     await context.screen.getByRole('link', 'B').tap();
-    await context.screen.waitForURL(/\/b$/, { timeout: 10_000 });
+    await context.screen.waitForURL(/\/b$/, URL_WAIT);
 
     await context.screen.back({ timeout: 10_000 });
 
@@ -76,7 +81,7 @@ describe('screen.back()', () => {
     await expect(context.screen.back({ timeout: 1500 })).rejects.toThrow('the window has no page to go back to');
 
     await context.screen.getByRole('link', 'B').tap();
-    await context.screen.waitForURL(/\/b$/, { timeout: 10_000 });
+    await context.screen.waitForURL(/\/b$/, URL_WAIT);
 
     await expect(context.screen.back({ timeout: 1500 })).rejects.toThrow('back: the window did not show its previous page in time; its input may have reached the app');
     expect(await context.screen.url()).toMatch(/\/a$/);
@@ -84,7 +89,14 @@ describe('screen.back()', () => {
 
   it('goes back to the previous page while a frame of the current page keeps navigating', async () => {
     // The previous page answers late, and the current one holds a frame that keeps going to another fragment in place.
-    await using context = await launchApp(`const server = require('node:http').createServer((request, response) => {
+    // The main process logs each place the page and its frames go to.
+    await using context = await launchApp(`app.on('web-contents-created', (_event, contents) => {
+      contents.on('did-navigate', (_navigation, url) => console.log('page went to ' + url));
+      contents.on('did-navigate-in-page', (_navigation, url, isMainFrame) => {
+        if (!isMainFrame) console.log('frame went to ' + url);
+      });
+    });
+    const server = require('node:http').createServer((request, response) => {
       const send = (html) => { response.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' }); response.end(html); };
       if (request.url === '/b') return send('<title>B</title><iframe src="/frame"></iframe>');
       if (request.url === '/frame') return send('<script>let n = 0; setInterval(() => location.replace("#" + (n += 1)), 20);</script>');
@@ -93,13 +105,21 @@ describe('screen.back()', () => {
     server.listen(0, '127.0.0.1', () => app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/a')));`);
     await context.app.open();
     await context.screen.getByRole('link', 'B').tap();
-    await context.screen.waitForURL(/\/b$/, { timeout: 10_000 });
+    await context.screen.waitForURL(/\/b$/, URL_WAIT);
     await expect.poll(async () => (await frameUrls(context)).join()).toMatch(/\/frame#\d+$/);
+    const during = context.app.logs.watch();
 
     await context.screen.back({ timeout: 10_000 });
 
     expect(await context.screen.url()).toMatch(/\/a$/);
     expect(await context.screen.title()).toBe('A');
+
+    await expect.poll(async () => (await during.snapshot()).map(({ text }) => text)).toContainEqual(expect.stringMatching(/page went to .*\/a$/));
+    const lines = (await during.snapshot()).map(({ text }) => text);
+    const arrived = lines.findIndex((text) => /page went to .*\/a$/.test(text));
+
+    // The frame went on navigating while the previous page loaded, and none of that ended the back early.
+    expect(lines.slice(0, arrived)).toContainEqual(expect.stringMatching(/frame went to .*\/frame#\d+$/));
   });
 
   it('goes back through a pushState entry, and the page shows it when back() returns', async () => {

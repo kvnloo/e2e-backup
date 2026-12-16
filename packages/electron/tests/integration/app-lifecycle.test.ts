@@ -145,11 +145,11 @@ describe('opening the app', () => {
   it('says a window that loaded nothing is why the app did not open, and leaves no process', async () => {
     await using context = await launchApp(`app.whenReady().then(() => new BrowserWindow({ show: false }));`, { timeout: 4000 });
 
+    const started = Date.now();
     const message = await failureOf(context.app.open());
 
+    expect(Date.now() - started).toBeLessThan(4000);
     expect(message).toMatch(/opened no window that loaded a page within \d+ms: 1 window has loaded nothing yet/);
-    // The open keeps a share of its time to ask the app why and to quit it, and the rest goes to the first page.
-    expect(Number(/within (\d+)ms/.exec(message)?.[1])).toBeGreaterThanOrEqual(2500);
     await expect.poll(() => processesOf(context.app.userDataDir)).toEqual([]);
   });
 
@@ -197,8 +197,7 @@ describe('opening the app', () => {
     const message = await failureOf(context.app.open({ restart: true, timeout: 500 }));
 
     expect(message).toMatch(/timed out/);
-    // A start comes right after the quit, if at all: a second is ample to see one that should not have happened.
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await context.app.close();
     expect(readFileSync(path.join(context.app.userDataDir, 'starts'), 'utf8')).toBe('started\n');
   });
 

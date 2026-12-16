@@ -47,7 +47,7 @@ describe('controls', () => {
         document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<div aria-disabled="true"><slot></slot></div>';
       </script>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.getByRole('button', { name: 'In fieldset' }).tap({ timeout: 500 })).rejects.toThrow('the element cannot take the action: it is disabled');
     await expect(screen.getByRole('button', { name: 'Slotted' }).tap({ timeout: 500 })).rejects.toThrow('the element cannot take the action: it is disabled');
@@ -71,7 +71,7 @@ describe('controls', () => {
         document.querySelector('button').onclick = () => root.querySelector('dialog').showModal();
       </script>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.locator('#open-slotted').selectOption('B', { timeout: 500 })).rejects.toThrow(INERT);
     await expect(screen.locator('#closed-slotted').selectOption('B', { timeout: 500 })).rejects.toThrow(INERT);
@@ -96,7 +96,7 @@ describe('controls', () => {
         <label for="name" style="position: absolute; left: 0; top: 0; width: 200px; height: 40px">Name</label>
       </div>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await screen.getByRole('textbox', { name: 'Name' }).tap();
 
@@ -106,7 +106,7 @@ describe('controls', () => {
   it('refuses to fill a read-only input or an element that is not a text field', async () => {
     await using context = await launchApp(showing(`<title>Page</title><input readonly aria-label="Code" value="A1"><p data-testid="plain">Plain</p>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.getByRole('textbox', { name: 'Code' }).fill('B2', { timeout: 500 })).rejects.toThrow('the element cannot take the action: it is read-only');
     await expect(screen.getByTestId('plain').fill('Text', { timeout: 500 })).rejects.toThrow('the element cannot take the action: it is not a text field');
@@ -118,7 +118,7 @@ describe('controls', () => {
   it('refuses to fill a range with text that is not a number, and keeps its value', async () => {
     await using context = await launchApp(showing(`<title>Page</title><input type="range" min="0" max="200" value="25" aria-label="Volume">`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
     const volume = screen.getByRole('slider', { name: 'Volume' });
 
     for (const invalid of ['not-a-number', 'Infinity', '0x10', '1e500']) {
@@ -132,17 +132,27 @@ describe('controls', () => {
     await expect(volume).toHaveValue('50');
   });
 
-  it('chooses an option the app moves on focus, sets nothing on a select or date field the app replaces on focus, and suggests { value } for an option named by its value', async () => {
+  it('chooses an option the app moves to another place on focus', async () => {
     await using context = await launchApp(showing(`<title>Page</title>
       <select aria-label="Sorted"><option value="original">Original</option><option value="wanted">Wanted</option></select>
+      <script>
+        const sorted = document.querySelector('select');
+        sorted.addEventListener('focus', () => sorted.prepend(sorted.querySelector('[value="wanted"]')), { once: true });
+      </script>`));
+    await context.app.open();
+    const { screen } = context;
+
+    await screen.getByRole('combobox', { name: 'Sorted' }).selectOption({ value: 'wanted' });
+
+    await expect(screen.getByRole('combobox', { name: 'Sorted' })).toHaveValue('wanted');
+  });
+
+  it('sets nothing on a select or date field the app replaces on focus', async () => {
+    await using context = await launchApp(showing(`<title>Page</title>
       <select aria-label="Replaced"><option value="a">A</option><option value="b">B</option></select>
       <input type="date" aria-label="Due" value="2026-01-02">
-      <select aria-label="Kind"><option value="work">Work</option></select>
       <output>No change</output>
       <script>
-        const sorted = document.querySelector('[aria-label="Sorted"]');
-        sorted.addEventListener('focus', () => sorted.prepend(sorted.querySelector('[value="wanted"]')), { once: true });
-
         for (const label of ['Replaced', 'Due']) {
           const old = document.querySelector('[aria-label="' + label + '"]');
           old.addEventListener('change', () => (document.querySelector('output').value = label + ' changed after it was replaced'));
@@ -150,10 +160,7 @@ describe('controls', () => {
         }
       </script>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
-
-    await screen.getByRole('combobox', { name: 'Sorted' }).selectOption({ value: 'wanted' });
-    await expect(screen.getByRole('combobox', { name: 'Sorted' })).toHaveValue('wanted');
+    const { screen } = context;
 
     await expect(screen.getByRole('combobox', { name: 'Replaced' }).selectOption({ value: 'b' })).rejects.toThrow('selectOption: the node went away while the input was sent');
     await expect(screen.getByLabel('Due').fill('2026-03-04')).rejects.toThrow('fill: the node went away while the input was sent');
@@ -161,6 +168,12 @@ describe('controls', () => {
     await expect(screen.getByRole('combobox', { name: 'Replaced' })).toHaveValue('a');
     await expect(screen.getByLabel('Due')).toHaveValue('2026-01-02');
     await expect(screen.getByRole('status')).toHaveText('No change');
+  });
+
+  it('suggests { value } for a select option named by its value', async () => {
+    await using context = await launchApp(showing(`<title>Page</title><select aria-label="Kind"><option value="work">Work</option></select>`));
+    await context.app.open();
+    const { screen } = context;
 
     await expect(screen.getByRole('combobox', { name: 'Kind' }).selectOption('work', { timeout: 300 })).rejects.toThrow('an option has the value "work": pass { value: "work" }');
   });
@@ -170,7 +183,7 @@ describe('controls', () => {
       <div id="editor" contenteditable>Before <span data-testid="part">Old</span> after</div>
       <div id="locked" contenteditable aria-readonly="true">Keep <span data-testid="locked-part">original</span></div>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await screen.getByTestId('part').fill('New');
 
@@ -186,7 +199,7 @@ describe('controls', () => {
       <div id="handing" contenteditable onfocus="document.getElementById('other').focus()">Old</div>
       <input id="other" aria-label="Other">`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await expect(screen.getByTestId('part').fill('Typed', { timeout: 500 })).rejects.toThrow('fill: the node went away while the input was sent');
     await expect(screen.locator('#rebuilt')).toHaveText('Before New after');
@@ -207,7 +220,7 @@ describe('a modal dialog', () => {
         document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<dialog><p>Shadow modal</p></dialog>';
       </script>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await screen.evaluate(() => document.getElementById('host')?.shadowRoot?.querySelector('dialog')?.showModal());
 
@@ -223,7 +236,7 @@ describe('a modal dialog', () => {
   it('refuses input to the controls of a modal dialog that is itself inert', async () => {
     await using context = await launchApp(showing(`<title>Page</title><dialog id="modal" inert>${select('pick')}<input id="file" type="file"></dialog>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await showModals(screen, ['modal']);
 
@@ -238,7 +251,7 @@ describe('a modal dialog', () => {
       <dialog id="lower-2" style="width: 300px; height: 200px">${select('under-2')}</dialog>
       <dialog id="upper-2" style="margin: 0; left: 0; top: 0">${select('over-2')}</dialog>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     // The top dialog centred over the lower one, then off its centre.
     for (const [lower, upper] of [['lower', 'upper'], ['lower-2', 'upper-2']] as const) {
@@ -271,7 +284,7 @@ describe('a modal dialog', () => {
         document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<dialog><p>Inner modal</p></dialog>';
       </script>`));
     await context.app.open();
-    const screen = await context.waitForScreen({ title: 'Page' });
+    const { screen } = context;
 
     await showModals(screen, ['lower', 'see-through']);
 

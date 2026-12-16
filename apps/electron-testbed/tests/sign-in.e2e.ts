@@ -279,19 +279,19 @@ test.describe('sign-in window', () => {
     await expect(screen.getByTestId('ask-result')).toHaveText('confirm returned false');
   });
 
-  test('answers a dialog as the newest context.onDialog handler says, until the handler is removed', async ({ context, screen }) => {
-    const off = await context.onDialog('accept');
-    await screen.getByRole('button', 'Ask').tap();
-    await expect(screen.getByTestId('ask-result')).toHaveText('confirm returned true');
-    await off();
+  test('answers a dialog as the newest context.onDialog handler says, and as the one before once it is removed', async ({ context, screen }) => {
     await context.onDialog('accept');
     const seen: string[] = [];
-    await context.onDialog(async (dialog) => {
+    const off = await context.onDialog(async (dialog) => {
       seen.push(`${dialog.type}: ${dialog.message}`);
       await dialog.dismiss();
     });
     await screen.getByRole('button', 'Ask').tap();
     await expect(screen.getByTestId('ask-result')).toHaveText('confirm returned false');
+    expect(seen).toEqual(['confirm: Sure?']);
+    await off();
+    await screen.getByRole('button', 'Ask').tap();
+    await expect(screen.getByTestId('ask-result')).toHaveText('confirm returned true');
     expect(seen).toEqual(['confirm: Sure?']);
   });
 
