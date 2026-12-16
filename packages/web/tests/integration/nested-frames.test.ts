@@ -160,6 +160,38 @@ describe('nested frame locators', () => {
     expect(await handle.frameScope(save.ref.id, ['iframe'], operation)).toBeUndefined();
   });
 
+  it('rejects matches from a sibling that takes the observed frame position for one probe', async () => {
+    await page.setContent('<iframe srcdoc="<button>Save</button><button>Save</button>"></iframe>');
+    const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
+    const scope = await handle.frameScope(save.ref.id, save.framePath!, operation);
+    const probe = scope!.wrap(buttonNamed('Save'));
+    await page.locator('iframe').evaluate((frame) => {
+      const sibling = document.createElement('iframe');
+      sibling.srcdoc = '<button>Save</button>';
+      frame.before(sibling);
+    });
+    await page.frameLocator('iframe').first().getByRole('button').waitFor();
+    await expect(handle.locate(probe, operation)).rejects.toMatchObject({ code: 'FRAME_NOT_FOUND' });
+    await page.locator('iframe').first().evaluate((frame) => frame.remove());
+    expect(await handle.locate(probe, operation)).toHaveLength(2);
+    expect(await handle.frameScope(save.ref.id, save.framePath!, operation)).toBeDefined();
+  });
+
+  it('does not read matches after the same frame navigates outside the observation boundary', async () => {
+    await page.setContent('<iframe srcdoc="<button>Save</button>"></iframe>');
+    const save = nodeNamed((await handle.observe({}, operation)).root, 'Save')!;
+    const scope = await handle.frameScope(save.ref.id, save.framePath!, operation);
+    const probe = scope!.wrap(buttonNamed('Save'));
+    expect(await handle.locate(probe, operation)).toHaveLength(1);
+    const frame = page.frames()[1]!;
+    await frame.goto('data:text/html,<button data-testid="private">Save</button>');
+    const wasRead = () => frame.locator('button').evaluate((button) => Symbol.for('e2e.locate.reads') in button);
+    expect(await handle.locate(probe, operation)).toEqual([]);
+    expect(await wasRead()).toBe(false);
+    expect(await handle.locate(withinFrames(['iframe'], buttonNamed('Save')), operation)).toHaveLength(1);
+    expect(await wasRead()).toBe(true);
+  });
+
   it.each(['open', 'closed'])('distinguishes same-named frames across a %s shadow root', async (mode) => {
     await page.setContent(`<iframe name="panel" srcdoc="<button>Light</button>"></iframe>
       <div></div><script>

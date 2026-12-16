@@ -315,7 +315,9 @@ interface EngineFrameScope {
 }
 ```
 
-`wrap` scopes each locator probe to that document. Give the equivalent
+`wrap` must restrict each probe to the observed document before reading
+matches. A sibling can briefly take the same position, or the frame can
+navigate outside the app between the two path checks. Give the equivalent
 expression in `code`, starting with `screen` and quoting each selector with
 `JSON.stringify`. Use `comment` to flag a path that depends on position.
 

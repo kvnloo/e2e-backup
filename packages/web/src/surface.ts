@@ -69,7 +69,8 @@ import { installAppLog } from './app-log.ts';
 import { environmentFacts, TraceFeed } from './trace-feed.ts';
 import { DialogRouter } from './dialogs.ts';
 import { applyPostSteps, frameChain, frameSelectors, projectExpression } from './locators.ts';
-import { ROOT_NODE_ID } from './observation.ts';
+import { isOnSiteFrame, ROOT_NODE_ID } from './observation.ts';
+import { markObserved, observedSelector } from './observed-selector.ts';
 import { captureObservation } from './observation-capture.ts';
 import { maskOptions, secureFieldMasks } from './observe.ts';
 import { clipOutsidePage, regionOptions } from './screenshot-region.ts';
@@ -773,21 +774,27 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
       // The reader derives selectors in the light DOM. Playwright CSS also
       // searches open shadow roots, where the same names can occur again.
       const selectors = framePath.map((selector) => `css:light=${selector}`);
+      const ancestors: Frame[] = [];
+      for (let at = owner; at !== null && at.parentFrame() !== null; at = at.parentFrame()) ancestors.unshift(at);
+      if (ancestors.length !== selectors.length) return undefined;
+      const guarded: string[] = [];
       let frame = page.mainFrame();
       for (const selector of selectors) {
         const matches = await frame.locator(selector).elementHandles();
         try {
           if (matches.length !== 1) return undefined;
           const child = await matches[0]!.contentFrame();
-          if (child === null) return undefined;
+          if (child === null || child !== ancestors[guarded.length] || !isOnSiteFrame(child.url(), this.worker.app.site)) return undefined;
+          const stamp = await markObserved(matches[0]!, 'element');
+          guarded.push(`${selector} >> ${observedSelector(stamp)}`);
           frame = child;
         } finally {
           for (const handle of matches) void handle.dispose().catch(() => undefined);
         }
       }
-      if (frame !== owner) return undefined;
+      const stamp = await markObserved(target, 'document');
       return {
-        wrap: (expression: LocatorExpression) => frameChain(selectors, expression),
+        wrap: (source: LocatorExpression) => frameChain(guarded, { kind: 'custom', type: 'observedDocument', value: stamp, source }),
         code: 'screen' + selectors.map((selector) => `.frameLocator(${JSON.stringify(selector)})`).join(''),
         ...(selectors.some((selector) => selector.includes(':nth-child(')) ? { comment: 'frame selected by position' } : {}),
       };
