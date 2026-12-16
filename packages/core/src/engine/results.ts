@@ -3,7 +3,7 @@ import { EngineError, KNOWN_LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS } from '.
 import type { Engine, EngineExtension, EngineSessionHandle, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { ViewportIntersection } from './surface.ts';
 
-const ENGINE_FUNCTIONS = ['redactions', 'validateOverrides', 'doctor', 'replayProfile', 'provision', 'start'] as const;
+const ENGINE_FUNCTIONS = ['redactions', 'validateOverrides', 'doctor', 'listApps', 'replayProfile', 'provision', 'start'] as const;
 
 export function engineProblem(value: object): string | undefined {
   const candidate = value as Record<string, unknown>;

@@ -62,6 +62,13 @@ export interface Pressed {
   readonly copied?: string;
 }
 
+export interface RawApp {
+  readonly bundleId: string;
+  readonly name: string;
+  readonly localizedName?: string;
+  readonly appPath: string;
+  readonly running: boolean;
+}
 export interface RunningCopy {
   readonly pid: number;
   readonly app: string;

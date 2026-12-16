@@ -39,29 +39,33 @@ export function userEnginesDir(): string {
   return path.join(os.homedir(), '.e2e', 'engines');
 }
 
-export async function loadEngine(ref: FactoryRef, lookup: EngineLookup): Promise<Engine> {
-  const engine = await callFactory(ref, lookup, 'engine');
+export async function loadEngine(ref: FactoryRef, lookup: EngineLookup, caller?: string): Promise<Engine> {
+  const engine = await callFactory(ref, lookup, 'engine', caller);
   if (isEngine(engine)) return engine;
   const problem = isRecord(engine) ? engineProblem(engine) : 'it must return an Engine with name, version, platform, and appIdentity';
   throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} did not return an engine; ${problem}`);
 }
 
-async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine' | 'option'): Promise<unknown> {
+async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine' | 'option', caller?: string): Promise<unknown> {
   const gateway = lookup.gateway ?? 'mcp';
   const hints = sessionHints(gateway);
+  const action = caller ?? hints.openName;
   if (!PACKAGE.test(ref.package) || isBuiltin(ref.package)) {
-    throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: engine names an installed package such as "@e2e-dev/web", got ${JSON.stringify(ref.package)}`);
+    throw new ConfigurationError('INVALID_ARGUMENT', `${action}: engine names an installed package such as "@e2e-dev/web", got ${JSON.stringify(ref.package)}`);
   }
   const name = ref.export ?? 'default';
   if (!EXPORT_NAME.test(name)) {
-    throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: export names one export of ${ref.package}, got ${JSON.stringify(name)}`);
+    throw new ConfigurationError('INVALID_ARGUMENT', `${action}: export names one export of ${ref.package}, got ${JSON.stringify(name)}`);
   }
-  const { entry, sharedPackage } = resolveEntry(ref.package, lookup, role);
+  const { entry, sharedPackage } = resolveEntry(ref.package, lookup, role, caller);
   let exports: Record<string, unknown>;
   try {
     exports = (await import(entry)) as Record<string, unknown>;
   } catch (cause) {
-    const refresh = sharedPackage === undefined ? '' : `\nRefresh the shared installation with \`${installCommand(lookup.enginesDir, sharedPackage)}\`. Then ${gateway === 'mcp' ? 'restart e2e mcp and call open_session again' : 'run e2e session close --all and retry e2e session open'}.`;
+    const refresh =
+      sharedPackage === undefined
+        ? ''
+        : `\nRefresh the shared installation with \`${installCommand(lookup.enginesDir, sharedPackage)}\`. Then ${gateway === 'mcp' ? `restart e2e mcp and call ${action} again` : `run e2e session close --all and retry ${action}`}.`;
     throw new ConfigurationError('INVALID_CONFIG', `package ${ref.package} (${entry}) failed to load: ${errorMessage(cause)}${refresh}`, { cause });
   }
   const factory = exports[name];
@@ -73,7 +77,7 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
       `${describe(ref)} (${entry}) is not a function, so there is nothing to call; ${others}. Name one with export, or declare the target in an e2e.config.ts`,
     );
   }
-  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup, APP_KEY);
+  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup, APP_KEY, caller);
   try {
     return await (factory as (options: unknown) => unknown)(options);
   } catch (cause) {
@@ -89,22 +93,22 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
   }
 }
 
-async function resolveOptions(value: unknown, lookup: EngineLookup): Promise<unknown> {
+async function resolveOptions(value: unknown, lookup: EngineLookup, caller?: string): Promise<unknown> {
   if (Array.isArray(value)) {
     const items: unknown[] = [];
-    for (const item of value) items.push(await resolveOptions(item, lookup));
+    for (const item of value) items.push(await resolveOptions(item, lookup, caller));
     return items;
   }
   if (typeof value !== 'object' || value === null) return value;
-  return isFactoryRef(value) ? callFactory(value, lookup, 'option') : resolveEntries(value, lookup);
+  return isFactoryRef(value) ? callFactory(value, lookup, 'option', caller) : resolveEntries(value, lookup, undefined, caller);
 }
 
 const APP_KEY = 'app';
 const MISSING_APP_ERROR = /\bneeds\b[^.\n]*\bapp\b/i;
 
-async function resolveEntries(value: object, lookup: EngineLookup, dataKey?: string): Promise<Record<string, unknown>> {
+async function resolveEntries(value: object, lookup: EngineLookup, dataKey?: string, caller?: string): Promise<Record<string, unknown>> {
   const entries: [string, unknown][] = [];
-  for (const [key, item] of Object.entries(value)) entries.push([key, key === dataKey ? item : await resolveOptions(item, lookup)]);
+  for (const [key, item] of Object.entries(value)) entries.push([key, key === dataKey ? item : await resolveOptions(item, lookup, caller)]);
   return Object.fromEntries(entries);
 }
 
@@ -122,7 +126,7 @@ function describe(ref: FactoryRef): string {
   return ref.export === undefined ? `the default export of ${ref.package}` : `${ref.package} export ${JSON.stringify(ref.export)}`;
 }
 
-function resolveEntry(name: string, lookup: EngineLookup, role: 'engine' | 'option'): { entry: string; sharedPackage: string | undefined } {
+function resolveEntry(name: string, lookup: EngineLookup, role: 'engine' | 'option', caller?: string): { entry: string; sharedPackage: string | undefined } {
   const [first = '', second = ''] = name.split('/');
   const installable = name.startsWith('@') ? `${first}/${second}` : first;
   for (const root of [lookup.cwd, path.dirname(fileURLToPath(import.meta.url)), lookup.enginesDir]) {
@@ -143,9 +147,10 @@ function resolveEntry(name: string, lookup: EngineLookup, role: 'engine' | 'opti
   const read = role === 'engine' ? '' : `an option value with only package, export, and options keys is read as a factory call, and `;
   const gateway = lookup.gateway ?? 'mcp';
   const hints = sessionHints(gateway);
+  const action = caller ?? hints.openName;
   throw new ConfigurationError(
     'ENGINE_NOT_INSTALLED',
-    `${read}package ${name} is not installed in ${lookup.cwd}, beside e2e, or in ${lookup.enginesDir}. Install it once for every project with \`${installCommand(lookup.enginesDir, installable)}\`. Then ${gateway === 'mcp' ? 'call' : 'run'} ${hints.openName} again. If you cannot run it, for example without network access, ask the user to run it`,
+    `${read}package ${name} is not installed in ${lookup.cwd}, beside e2e, or in ${lookup.enginesDir}. Install it once for every project with \`${installCommand(lookup.enginesDir, installable)}\`. Then ${gateway === 'mcp' ? 'call' : 'run'} ${action} again. If you cannot run it, for example without network access, ask the user to run it`,
   );
 }
 

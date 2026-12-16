@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
-import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, Pressed, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from '../../src/driver.ts';
+import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, Pressed, RawApp, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from '../../src/driver.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 
 export interface Answer {
@@ -16,7 +16,7 @@ export interface Answer {
 
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
-type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'typeText' | 'press' | 'releaseClipboard' | 'releasePointer' | 'focusWindow' | 'closeWindow' | 'pointer' | 'mouseMove' | 'mouseDown' | 'mouseUp' | 'screenshot';
+type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listApps' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'typeText' | 'press' | 'releaseClipboard' | 'releasePointer' | 'focusWindow' | 'closeWindow' | 'pointer' | 'mouseMove' | 'mouseDown' | 'mouseUp' | 'screenshot';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -128,6 +128,11 @@ export class FakeDriver implements DesktopDriver {
 
   reopen(pid: number, started: number | null | undefined, inputId: number | null | undefined, timeoutMs: number): Promise<Envelope<Reopened>> {
     return this.answer('reopen', [pid, started, inputId, timeoutMs], ok({ sent: false, window: true }));
+  }
+
+  /** No installed apps unless the scenario scripts some. */
+  listApps(): Promise<Envelope<readonly RawApp[]>> {
+    return this.answer('listApps', [], ok([]));
   }
 
   listWindows(pid: number): Promise<Envelope<readonly RawWindow[]>> {

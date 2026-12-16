@@ -1,9 +1,10 @@
 import { loadAiSdkIfInstalled } from '@e2e-dev/core/lib/agent/ai-sdk';
+import type { Engine, EngineDiscoveredApp } from '@e2e-dev/core/lib/engine/index';
 import { openInteractiveSession } from '../agent/interactive-session.ts';
 import type { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
 import type { ResolvedConfig, ResolvedTarget } from '../config/project.ts';
 import { isAgentError } from '@e2e-dev/core/lib/agent/error';
-import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError, type ErrorCategory } from '@e2e-dev/core/lib/internal/errors';
+import { classifyError, ConfigurationError, E2EError, errorMessage, InfrastructureError, translateEngineError, type ErrorCategory } from '@e2e-dev/core/lib/internal/errors';
 import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 import { resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
@@ -21,6 +22,7 @@ import { sessionFills, sessionSecretLines, sessionSecretParams } from '../sessio
 import { appLines } from './app-lines.ts';
 import { SESSION_BOUNDS } from '../session-tools/bounds.ts';
 import type { EngineSession, LoadedConfig } from './config.ts';
+import type { FactoryRef } from './default-engine.ts';
 import { SessionRecorder } from '../session-tools/recording.ts';
 import { sessionHints, type SessionGateway, type SessionHints } from '../session-tools/surface.ts';
 import { SessionRegistry } from './registry.ts';
@@ -95,6 +97,11 @@ type AttachedSession = {
 
 type Session = LiveSession | AttachedSession;
 
+export interface ListAppsOptions {
+  readonly engine: string | FactoryRef;
+  readonly query?: string | undefined;
+  readonly runningOnly?: boolean | undefined;
+}
 type ConfigSource = { readonly file: string } | { readonly engine: EngineSession };
 
 const ENGINE_DEFAULTS = 'engine defaults, with no config file';
@@ -104,6 +111,7 @@ export interface SessionHostOptions {
   readonly locateConfig: (configPath: string | undefined) => string;
   readonly loadConfig: (configPath: string, graph: string) => Promise<LoadedConfig>;
   readonly loadEngineConfig: (session: EngineSession) => Promise<ResolvedRunConfig>;
+  readonly loadEngine?: ((ref: FactoryRef) => Promise<Engine>) | undefined;
   readonly withholdOutput?: (<T>(load: () => Promise<T>) => Promise<T>) | undefined;
   readonly trackWork?: ((work: Promise<unknown>) => void) | undefined;
   readonly env: NodeJS.ProcessEnv;
@@ -189,6 +197,23 @@ export class SessionHost {
     });
   }
 
+  async listApps(options: ListAppsOptions, signal?: AbortSignal): Promise<string> {
+    const loader = this.options.loadEngine;
+    if (loader === undefined) {
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', 'list_apps is not configured on this server');
+    }
+    const ref: FactoryRef = typeof options.engine === 'string' ? { package: options.engine } : options.engine;
+    const withhold = this.options.withholdOutput ?? ((load) => load());
+    const engine = await withhold(() => loader(ref));
+    if (engine.listApps === undefined) {
+      throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `engine "${engine.name}" (${ref.package}) does not support listing apps`);
+    }
+    const effectiveSignal = signal === undefined ? this.shutdown.signal : AbortSignal.any([this.shutdown.signal, signal]);
+    const apps = await engine.listApps({ signal: effectiveSignal }).catch((cause: unknown) => {
+      throw translateEngineError(cause);
+    });
+    return formatDiscoveredApps(engine.name, apps, options.query, options.runningOnly === true);
+  }
   async close(reason: string, session?: string, endedBy: SessionEndedBy = 'agent'): Promise<SessionClose> {
     if (session === undefined && !this.sessions.hasLive) return { closed: false, text: NOTHING_OPEN };
     try {
@@ -725,6 +750,51 @@ export class SessionHost {
   }
 }
 
+function formatDiscoveredApps(
+  engineName: string,
+  apps: readonly EngineDiscoveredApp[],
+  query: string | undefined,
+  runningOnly: boolean,
+): string {
+  const trimmedQuery = query?.normalize('NFC').trim();
+  const needle = trimmedQuery !== undefined && trimmedQuery !== '' ? trimmedQuery.toLocaleLowerCase() : undefined;
+  const filtered = apps.filter((app) => {
+    if (runningOnly && !app.running) return false;
+    if (needle === undefined) return true;
+    return [app.name, app.localizedName, app.bundleId].some(
+      (field) => field !== undefined && field.normalize('NFC').toLocaleLowerCase().includes(needle),
+    );
+  });
+  if (filtered.length === 0) {
+    const scope = runningOnly ? 'running apps' : 'apps';
+    const filter = needle === undefined ? '' : ` matching ${JSON.stringify(trimmedQuery)}`;
+    return `No ${scope}${filter} found on engine "${engineName}".`;
+  }
+  const runningCount = filtered.filter((app) => app.running).length;
+  const noun = filtered.length === 1 ? 'app' : 'apps';
+  const filterParts = [
+    ...(runningOnly ? ['running only'] : []),
+    ...(needle === undefined ? [] : [`matching ${JSON.stringify(trimmedQuery)}`]),
+  ];
+  const filterClause = filterParts.length === 0 ? '' : ` (${filterParts.join(', ')})`;
+  const runningClause = runningOnly ? '' : `, ${runningCount} running`;
+  const header = `${filtered.length} ${noun} on ${engineName}${filterClause}${runningClause}. Pass bundleId to open_session; pass options: {attach: true} for a [running] app:`;
+  const lines = filtered.map((app) => {
+    const display = formatAppDisplay(app);
+    const status = app.running ? ' [running]' : '';
+    return `- ${display} (${app.bundleId})${status}`;
+  });
+  return [header, ...lines].join('\n');
+}
+
+function formatAppDisplay(app: EngineDiscoveredApp): string {
+  const name = app.name.normalize('NFC');
+  const localized = app.localizedName?.normalize('NFC').trim();
+  if (localized === undefined || localized === '' || localized.toLocaleLowerCase() === name.toLocaleLowerCase()) {
+    return name;
+  }
+  return `${localized} / ${name}`;
+}
 function selectSessionTarget(config: ResolvedConfig, name: string | undefined, hint: string): ResolvedTarget {
   const names = config.targets.map((target) => `"${target.name}"`).join(', ');
   if (name !== undefined) {

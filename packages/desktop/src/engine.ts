@@ -12,7 +12,7 @@ import {
 } from '@e2e-dev/core/engine';
 import { validateDesktopApp, type NamedDesktopApp } from './app.ts';
 import type { AppOpenOptions } from '@e2e-dev/core';
-import { loadNativeDriver, type DesktopDriver } from './driver.ts';
+import { call as callDriver, loadNativeDriver, translate, type DesktopDriver } from './driver.ts';
 import type { DesktopExtension } from './fixtures.ts';
 import { createDesktopMouse } from './mouse.ts';
 import { hostPlatform, requireSupportedOS, resolveOptions, unsupportedPlatform, type DesktopOptions, type DesktopPlatform, type ResolvedDesktopOptions } from './options.ts';
@@ -22,6 +22,9 @@ const ACTIONS: readonly LocatorActionKind[] = ['tap', 'secondaryTap', 'fill', 'c
 
 const PHYSICAL_ACTIONS: readonly LocatorActionKind[] = [...ACTIONS, 'doubleTap', 'hover'];
 const PHYSICAL_POINTER_ACTIONS: readonly PointerActionKind[] = ['tap', 'doubleTap', 'secondaryTap', 'hover'];
+
+/** Time budget for discovering installed and running desktop apps via the native driver. */
+const LIST_APPS_TIMEOUT_MS = 15_000;
 
 /** One desktop context. Its operations fail with `INVALID_STATE` after disposal. */
 export type DesktopHandle = EngineSessionHandle<DesktopExtension>;
@@ -59,6 +62,25 @@ export function defineDesktop(
       checkHost && hostPlatform() === undefined
         ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }]
         : await new DesktopSurface(resolved, platform, loadDriver).doctor({ ...doctorOptions, app }),
+    listApps: async ({ signal }) => {
+      if (checkHost) requireSupportedOS();
+      const driver = loadDriver();
+      const apps = await callDriver(() => driver.listApps(), {
+        label: 'listApps',
+        input: false,
+        signal,
+        timeoutMs: LIST_APPS_TIMEOUT_MS,
+      }).catch((cause: unknown) => {
+        throw translate(cause, 'listApps', false);
+      });
+      return apps.map((entry) => ({
+        bundleId: entry.bundleId,
+        name: entry.name,
+        ...(entry.localizedName === undefined ? {} : { localizedName: entry.localizedName }),
+        appPath: entry.appPath,
+        running: entry.running,
+      }));
+    },
     async provision() {
       if (checkHost) requireSupportedOS();
       loadDriver();

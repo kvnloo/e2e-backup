@@ -1,13 +1,13 @@
 import { z } from 'zod';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import type { SessionHost } from '../session/host.ts';
-import { OpenSessionArgsSchema } from '../session/open-options.ts';
+import { FactoryRefSchema, OpenSessionArgsSchema } from '../session/open-options.ts';
 import { defineMcpTool, redacting, textResult, type McpToolSpec } from '../session-tools/tools.ts';
 
 const SESSION_ARGUMENT = 'Session ID from open_session; optional while one session is open';
 
 export function mcpToolSpecs(host: SessionHost): readonly McpToolSpec[] {
-  return [openSpec(host), catalogSpec(host), callSpec(host), closeSpec(host)].map(redacting);
+  return [openSpec(host), listAppsSpec(host), catalogSpec(host), callSpec(host), closeSpec(host)].map(redacting);
 }
 
 function openSpec(host: SessionHost): McpToolSpec {
@@ -24,6 +24,31 @@ function openSpec(host: SessionHost): McpToolSpec {
     readOnly: false,
     openWorld: true,
     call: async (args, extra) => textResult((await host.open(args, extra.signal)).text),
+  });
+}
+
+function listAppsSpec(host: SessionHost): McpToolSpec {
+  return defineMcpTool({
+    name: 'list_apps',
+    description:
+      'List installed and currently running apps that an engine can drive, with their display names, localized names, bundle IDs, and running status. Read-only; does not open a session or launch any app.',
+    inputSchema: z.object({
+      engine: z
+        .union([z.string().min(1), FactoryRefSchema])
+        .describe('The engine package to query, e.g. "@e2e-dev/desktop", or a factory call {package, export?, options?}'),
+      query: z
+        .string()
+        .min(1)
+        .optional()
+        .describe('Optional case-insensitive substring filter matched against app name, localized name, and bundle ID'),
+      runningOnly: z
+        .boolean()
+        .optional()
+        .describe('When true, list only currently running apps'),
+    }).strict(),
+    readOnly: true,
+    openWorld: false,
+    call: async (args, extra) => textResult(await host.listApps(args, extra.signal)),
   });
 }
 

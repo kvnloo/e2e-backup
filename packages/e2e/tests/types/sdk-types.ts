@@ -84,9 +84,11 @@ import type {
   EngineExtensionOf,
   Engine,
   EngineCall,
+  EngineDiscoveredApp,
   EngineDisposeOptions,
   EngineEvent,
   EngineExtension,
+  EngineListAppsOptions,
   EngineObserveOptions,
   EngineLaunchOptions,
   EngineSessionHandle,
@@ -243,6 +245,13 @@ disposeOptions.timeoutMs satisfies number | undefined;
 ({ signal: disposeOptions.signal, timeoutMs: 100 }) satisfies EngineDisposeOptions;
 ({ name: 'toy', version: '1.0.0', platform: 'web', appIdentity: () => 'toy', start: toyStart }) satisfies ToyEngine;
 ({ name: 'toy', version: '1.0.0', platform: 'web', appIdentity: () => 'toy' }) satisfies ToyEngine;
+({
+  name: 'toy', version: '1.0.0', platform: 'macos', appIdentity: () => 'toy',
+  listApps: async ({ signal }: EngineListAppsOptions): Promise<readonly EngineDiscoveredApp[]> => {
+    void signal;
+    return [{ bundleId: 'com.apple.calculator', name: 'Calculator', localizedName: '계산기', appPath: '/System/Applications/Calculator.app', running: false }];
+  },
+}) satisfies ToyEngine;
 // @ts-expect-error there is no attempt lifecycle: open begins a handle and its dispose ends it
 ({ name: 'toy', version: '1.0.0', platform: 'web', appIdentity: () => 'toy', start: toyStart, async endAttempt() {} }) satisfies ToyEngine;
 ({ back: async (call: EngineCall) => { call.timeoutMs; }, dispose: async () => {} }) satisfies EngineSessionHandle;
