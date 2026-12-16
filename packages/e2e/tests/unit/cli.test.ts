@@ -416,6 +416,18 @@ describe('e2e run argument parsing', () => {
     expect(written(stderrSpy)).toContain('unknown reporter "teamcity"');
   });
 
+  it('adds up a repeated --reporter, each reporter once, as --tag does', async () => {
+    await invoke('run', '--reporter', 'junit', '--reporter', 'list,json', '--reporter', 'junit');
+    expect(lastRunOptions().reporters).toEqual(['junit', 'list', 'json']);
+
+    runMock.mockClear();
+    process.exitCode = undefined;
+    await invoke('run', '--reporter', 'junit', '--reporter', 'teamcity');
+    expect(runMock).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(2);
+    expect(written(stderrSpy)).toContain('unknown reporter "teamcity"');
+  });
+
   it('rejects an empty --reporter on run and explore with exit code 2 instead of running with no reporters', async () => {
     for (const command of ['run', 'explore']) {
       for (const value of ['', ' , ']) {

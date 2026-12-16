@@ -161,16 +161,17 @@ function rejectForwardedFlags(command: Command, files: readonly string[]): void 
 
 type Reporter = BuiltinReporter;
 
-/** Reporter ids, comma-separated. */
-function parseReporters(value: string): Reporter[] {
+/** Reporter ids, comma-separated or repeated, each once: a repeat adds to the reporters before it. */
+function parseReporters(value: string, previous: Reporter[] = []): Reporter[] {
   const ids = parseList(value);
   if (ids.length === 0) throw new InvalidArgumentError('must name at least one reporter');
-  return ids.map((id) => {
+  const named = ids.map((id) => {
     if (!isBuiltinReporter(id)) {
       throw new InvalidArgumentError(`unknown reporter "${id}"; expected ${BUILTIN_REPORTERS.join(', ')}`);
     }
     return id;
   });
+  return [...new Set([...previous, ...named])];
 }
 
 /**
@@ -671,7 +672,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     )
     .addOption(new Option('--step-serve <log>').hideHelp())
     .optionsGroup('Output:')
-    .option('--reporter <ids>', `comma-separated reporters: ${BUILTIN_REPORTERS.join(', ')}`, parseReporters)
+    .option('--reporter <ids>', `reporters, comma-separated or repeated: ${BUILTIN_REPORTERS.join(', ')}`, parseReporters)
     .option('--output <dir>', 'results directory: report, artifacts, sessions (default: output in the config, else .e2e)')
     .option('--cache-dir <dir>', CACHE_DIR_DESCRIPTION)
     .option('--timings <file>', 'the timings history file a run updates when it ends, and with more than one worker starts files longest first by (default: <output>/timings.json)')
@@ -893,7 +894,7 @@ function createProgram(version: string, telemetry: Telemetry, updateCheck: Updat
     .optionsGroup('Execution:')
     .option('--headed', 'show the UI while the agent explores, when the engine supports it')
     .optionsGroup('Output:')
-    .option('--reporter <ids>', `comma-separated reporters: ${BUILTIN_REPORTERS.join(', ')}`, parseReporters)
+    .option('--reporter <ids>', `reporters, comma-separated or repeated: ${BUILTIN_REPORTERS.join(', ')}`, parseReporters)
     .option('--output <dir>', 'results directory: report, artifacts, sessions (default: output in the config, else .e2e)')
     .option('--debug', 'print phase timings and the agent step table to stderr')
     .option('--ai-trace', 'record every model call to <output>/ai-trace.json (unbox-ai)')
