@@ -1043,9 +1043,10 @@ test('runs on its own attempt', async () => {
     expect(hiddenOpened).not.toContain('menu.items()');
     await hiddenHost.close('done');
 
-    // A proxied menu whose ownKeys or symbol descriptor throws keeps the screen summary intact.
+    // A proxied menu whose symbol descriptor throws keeps both menu methods and screen intact,
+    // and one whose ownKeys throws falls back to its bare member name without suppressing screen.
     const secret = Symbol('secret');
-    const throwingProxy = new Proxy(
+    const symbolThrowingProxy = new Proxy(
       { items: async () => ['File'], click: async () => undefined },
       {
         ownKeys: () => ['items', 'click', secret],
@@ -1055,14 +1056,34 @@ test('runs on its own attempt', async () => {
         },
       },
     );
-    const proxied = createFakeEngine({
-      extend: () => () => ({ app: { menu: throwingProxy } }),
+    const symbolProxied = createFakeEngine({
+      extend: () => () => ({ app: { menu: symbolThrowingProxy } }),
     });
-    const proxiedHost = host(() => proxied);
-    const proxiedOpened = await proxiedHost.open({});
-    expect(proxiedOpened).toMatch(/^ {2}screen: .*getByRole/m);
-    expect(proxiedOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
-    await proxiedHost.close('done');
+    const symbolProxiedHost = host(() => symbolProxied);
+    const symbolProxiedOpened = await symbolProxiedHost.open({});
+    expect(symbolProxiedOpened).toMatch(/^ {2}screen: .*getByRole/m);
+    expect(symbolProxiedOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
+    await symbolProxiedHost.close('done');
+
+    let ownKeysCalls = 0;
+    const ownKeysThrowingProxy = new Proxy(
+      { items: async () => ['File'] },
+      {
+        ownKeys: () => {
+          ownKeysCalls += 1;
+          throw new Error('blocked ownKeys');
+        },
+      },
+    );
+    const ownKeysProxied = createFakeEngine({
+      extend: () => () => ({ app: { menu: ownKeysThrowingProxy } }),
+    });
+    const ownKeysProxiedHost = host(() => ownKeysProxied);
+    const ownKeysProxiedOpened = await ownKeysProxiedHost.open({});
+    expect(ownKeysCalls).toBeGreaterThan(0);
+    expect(ownKeysProxiedOpened).toMatch(/^ {2}screen: .*getByRole/m);
+    expect(ownKeysProxiedOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu;/m);
+    await ownKeysProxiedHost.close('done');
   });
 
   it('answers UNKNOWN_TOOL for a name every object inherits', async () => {
