@@ -333,12 +333,18 @@ async function resolveOutput(value: unknown): Promise<unknown> {
 
 type ModelOutput = Awaited<ReturnType<NonNullable<Tool['toModelOutput']>>>;
 
+export const FAILED_TOOL_OUTPUT = Symbol('e2e.failed-tool-output');
+
 export async function resultFromOutput(tool: ToolSet[string], output: unknown, input?: unknown, toolCallId = 'mcp'): Promise<McpToolResult> {
   if (tool.toModelOutput !== undefined) {
     const rendered = await tool.toModelOutput({ toolCallId, input, output });
     const content = contentFromModelOutput(rendered);
     if (content !== undefined) {
-      return { content, ...(rendered.type === 'error-text' || rendered.type === 'error-json' ? { isError: true } : {}) };
+      const failed =
+        rendered.type === 'error-text' ||
+        rendered.type === 'error-json' ||
+        (typeof output === 'object' && output !== null && (output as { readonly [FAILED_TOOL_OUTPUT]?: unknown })[FAILED_TOOL_OUTPUT] === true);
+      return { content, ...(failed ? { isError: true } : {}) };
     }
   }
   if (typeof output === 'string') return textResult(output);
