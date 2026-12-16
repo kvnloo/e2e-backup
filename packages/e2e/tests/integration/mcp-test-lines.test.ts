@@ -80,6 +80,7 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     app = await startFixtureApp();
     project = createProject({
       'e2e.config.ts': CONFIG,
+      'fixtures/report.txt': 'A test attachment',
       'file.config.ts': "import { web } from '@e2e-dev/web';\n\nexport default { targets: [{ name: 'web', engine: web(), app: { url: new URL('./site/index.html', import.meta.url).href } }] };\n",
       'site/index.html': '<!doctype html><title>Report</title><h1>Report</h1>',
     });
@@ -175,6 +176,24 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     replay = run.project;
     const result = resultByTitle(run.outcome, 'replays the drafted lines');
     expect(result.status, JSON.stringify(result.attempts.at(-1)?.error)).toBe('passed');
+  });
+
+  it('attaches a project file in a named iframe without drafting a future upload', async () => {
+    await client.callTool({ name: 'open_session', arguments: {} });
+    try {
+      await call('navigate', { url: '/frame-upload' });
+      const target = nodeId((await call('observe')).text, /button "Attach"/);
+      const uploaded = await call('upload', { target, files: ['fixtures/report.txt'] });
+      expect(uploaded.isError, uploaded.text).toBe(false);
+      expect((await call('observe')).text).toContain('status "report.txt"');
+      expect(uploaded.text).toContain('No test line: replay cannot verify the destination of an upload inside a frame');
+      const draft = (await call('test_lines')).text;
+      expect(draft).toContain('// upload: no test line');
+      expect(draft).not.toContain('setInputFiles');
+      expect(draft).not.toContain('report.txt');
+    } finally {
+      await client.callTool({ name: 'close_session', arguments: {} });
+    }
   });
 
   it('fills the observed iframe password without drafting a secret fill for a future document', async () => {

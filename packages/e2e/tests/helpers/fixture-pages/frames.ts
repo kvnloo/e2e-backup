@@ -3,6 +3,11 @@
 import { constant, type PageRenderer } from './page.ts';
 
 export const FRAME_PAGES: Record<string, PageRenderer> = {
+  '/frame-upload': constant(`<!doctype html>
+<iframe name="attachments" srcdoc="
+  <input type=file aria-label=Attach onchange='this.nextElementSibling.textContent = this.files[0].name'>
+  <output></output>
+"></iframe>`),
   '/frame-login': constant(`<!doctype html>
 <iframe name="login" srcdoc="
   <input type=password aria-label=Password oninput='this.nextElementSibling.hidden = !this.value'>

@@ -443,6 +443,20 @@ describe('SessionTestLines', () => {
     expect(session.resolves()).toBe(10);
   });
 
+  it('omits multi-file uploads in nested frames before probing', async () => {
+    const field = { id: 'n42', role: 'button', name: 'Attach', y: 80, framePath: ['#outer', '#attachments'] };
+    const session = await harness({
+      screen: [field],
+      matches: {},
+      frameScope: async () => { throw new Error('should not probe an upload'); },
+    });
+    const result = await session.run('upload', { target: field.id, files: ['a.png', 'b.png'] });
+    expect(result).toContain('Uploaded "a.png", "b.png"');
+    expect(result).toContain('No test line: replay cannot verify the destination of an upload inside a frame');
+    expect(session.lines.draft()).toContain('// upload: no test line');
+    expect(session.lines.draft()).not.toContain('setInputFiles');
+  });
+
   it.each(['admin.password', 'apiKey'])('omits a nested frame fill for %s before probing', async (name) => {
     const field = { id: 'n41', role: 'textbox', name: 'Password', y: 80, framePath: ['#outer', '#login'] };
     const session = await harness({

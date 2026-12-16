@@ -390,9 +390,10 @@ Test line: await screen.getByRole("button", "Sign in").tap();
   Import `test` from `@e2e-dev/web` for the typed web screen.
   A comment flags a frame selected by position. If a selector is redacted,
   an iframe sits in a shadow root, or the engine can't verify the path,
-  the action still runs but prints no line. `type_secret` fills the observed
-  field inside a frame but leaves only a comment in the draft. On replay,
-  the same frame selector could point to a different site.
+  the action still runs but prints no line.
+- Inside a frame, `type_secret` and `upload` run but leave only a comment
+  in the draft. On replay, the same frame selector could send the secret
+  or file to a different site.
 - A locator that also matches other nodes is narrowed: to nodes that render
   (`{ visible: true }`), then under a container
   (`getByRole("listitem").filter({ hasText: "Offer B" })`), then by position
@@ -413,7 +414,8 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))` outside frames, never the value |
 | `press` on a node, once | `press(key)` |
 | `select`, `check` | `selectOption(label)`, `check()` or `uncheck()` |
-| `drag`, `upload` | `dragTo(locator)`, `setInputFiles(files)` |
+| `drag` | `dragTo(locator)` |
+| `upload` | `setInputFiles(files)` outside frames |
 | `scroll_to` a node | `scrollIntoView()` |
 | `navigate`, `back` | `screen.navigate(url)`, with a URL on the app's origin as its path. The draft includes `screen.back()` when the engine supports it in tests. |
 | `tap_at` where the engine takes a bare point | `screen.tapAt({ x, y })` in the viewport's CSS pixels, with a comment that a point holds only while the layout does |

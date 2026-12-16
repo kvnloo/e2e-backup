@@ -394,6 +394,11 @@ export class SessionTestLines {
   /** The line an action will print, worked out before it runs, while its target is still on screen. */
   private async plan(name: string, input: Readonly<Record<string, unknown>>): Promise<Plan> {
     const target = stringField(input, 'target');
+    // A frame locator can resolve to another site when the test reads a secret or file.
+    if ((name === 'type_secret' || name === 'upload') && target !== undefined && (this.listed(target)?.node.framePath?.length ?? 0) > 0) {
+      const payload = name === 'upload' ? 'an upload' : 'a secret';
+      return { reason: `replay cannot verify the destination of ${payload} inside a frame` };
+    }
     const method = NODE_METHODS[name];
     if (method !== undefined) {
       const modifiers = Array.isArray(input['modifiers']) && input['modifiers'].length > 0 ? `{ modifiers: ${JSON.stringify(input['modifiers'])} }` : '';
@@ -408,10 +413,6 @@ export class SessionTestLines {
       case 'type_secret': {
         const secret = this.secretExpression(stringField(input, 'name') ?? '');
         if (secret === undefined) return { reason: 'the secret is neither a credential password nor a config secret' };
-        // The observed document handle cannot travel with a generated frame locator.
-        if (target !== undefined && (this.listed(target)?.node.framePath?.length ?? 0) > 0) {
-          return { reason: 'replay cannot verify the destination of a secret inside a frame' };
-        }
         return this.onTarget(target, (locator) => `${locator}.fill(${secret})`);
       }
       case 'press': {
