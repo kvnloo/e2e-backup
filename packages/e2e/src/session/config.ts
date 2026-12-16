@@ -5,6 +5,7 @@ import { preloadBuiltinReportersIfNeeded } from '../report/builtin.ts';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { sessionHints, type SessionGateway } from '../session-tools/surface.ts';
 import { loadEngine, type EngineLookup, type FactoryRef } from './default-engine.ts';
+import { translateEngineOptionHints } from '../mcp/option-hints.ts';
 
 export interface ProjectOptions {
   readonly cwd: string;
@@ -39,10 +40,14 @@ export async function loadEngineConfig(
   refuseEngineWithConfig(options.cwd, options.configPath, gateway);
   const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir, gateway });
   await preloadBuiltinReportersIfNeeded();
-  return resolveConfig(
-    { targets: [{ engine }] },
-    { projectRoot: path.resolve(options.cwd), env: options.env, outputMode: 'session' },
-  );
+  try {
+    return resolveConfig(
+      { targets: [{ engine }] },
+      { projectRoot: path.resolve(options.cwd), env: options.env, outputMode: 'session' },
+    );
+  } catch (cause) {
+    throw translateEngineOptionHints(cause, session, engine.name);
+  }
 }
 
 export async function loadProjectConfig(configPath: string, env: NodeJS.ProcessEnv, graph: string): Promise<LoadedConfig> {
