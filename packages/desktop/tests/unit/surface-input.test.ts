@@ -174,6 +174,13 @@ describe('DesktopSurface: acting', () => {
     const shallow = every((await cut.surface.observe(operation(), undefined)).root).find((node) => node.name === 'Row');
     await expect(cut.surface.perform(shallow!.ref, { kind: 'doubleTap' }, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/read only in part/) });
     expect(inputs(cut.fake)).toEqual([]);
+    const deepData = deep.data as Record<string, unknown> & { tree: Record<string, unknown> };
+    const capped = { ...deep, data: { ...deepData, complete: true, truncated: true, tree: { ...deepData.tree, children: [{ role: 'group', name: 'Row', bounds: { x: 10, y: 10, width: 100, height: 50 } }] } } };
+    const mixedCut = { ...deep, data: { ...deepData, complete: false } };
+    const budgetCut = await launched({ snapshot: [deep, deep, capped, mixedCut], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const budgetRow = every((await budgetCut.surface.observe(operation(), undefined)).root).find((node) => node.name === 'Row');
+    await expect(budgetCut.surface.perform(budgetRow!.ref, { kind: 'doubleTap' }, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/more than the 8,000 elements/) });
+    await expect(budgetCut.surface.perform(budgetRow!.ref, { kind: 'doubleTap' }, operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/did not answer.*deeper than the 24 levels/) });
     const labelled = (role: string, actions: string[]) =>
       screen('w-mine', {
         name: 'Form',
