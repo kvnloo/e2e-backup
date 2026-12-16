@@ -391,9 +391,10 @@ Test line: await screen.getByRole("button", "Sign in").tap();
   A comment flags a frame selected by position. If a selector is redacted,
   an iframe sits in a shadow root, or the engine can't verify the path,
   the action still runs but prints no line.
-- Inside a frame, `type_secret` and `upload` run but leave only a comment
-  in the draft. On replay, the same frame selector could send the secret
-  or file to a different site.
+- Inside a frame, `type_secret`, `upload`, and typing a configured username
+  with `type` or `type_at` leave only a comment in the draft. The action
+  still runs. On replay, the same frame selector could send credentials,
+  secrets, or files to a different site.
 - A locator that also matches other nodes is narrowed: to nodes that render
   (`{ visible: true }`), then under a container
   (`getByRole("listitem").filter({ hasText: "Offer B" })`), then by position
@@ -410,7 +411,7 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 | --- | --- |
 | Opening the session, without [`test`](#running-a-test) | `screen.navigate(path)` for an explicit path or the configured web URL. A `file:` app uses a path relative to its configured file. A pinned app starts with `app.open()`. |
 | `tap`, `double_tap`, `long_press`, `right_click`, `hover` | `tap()`, `doubleTap()`, `longPress()`, `secondaryTap()`, `hover()`, with any `modifiers` |
-| `type` into a node | `fill(value)`; a credential's username as `credentials.user(name).username` |
+| `type` into a node | `fill(value)` for ordinary text. A configured username uses `credentials.user(name).username` outside frames only. |
 | `type_secret` | `fill(credentials.user(name).password)` or `fill(secrets.get(name))` outside frames, never the value |
 | `press` on a node, once | `press(key)` |
 | `select`, `check` | `selectOption(label)`, `check()` or `uncheck()` |

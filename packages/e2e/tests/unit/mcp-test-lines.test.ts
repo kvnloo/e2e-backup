@@ -632,6 +632,28 @@ describe('SessionTestLines', () => {
     // Every verb but the bare-point ones: the point tools act on the listed control under the point by id.
     const byId = (Object.keys(fakeExecutorContext().context.actions) as ExecutorVerb[]).filter((verb) => verb !== 'tapAt' && verb !== 'hoverAt' && verb !== 'dragAt' && verb !== 'swipeAt');
 
+    it.each(['type', 'type_at'])('records ordinary text but omits credential usernames in nested frames with %s', async (tool) => {
+      const field = { ...notes, framePath: ['#outer', '#login'] };
+      const session = await harness({
+        screen: [field], actions: pointActions, verbs: byId,
+        frameScope: async (_, path) => ({
+          wrap: (query) => path.reduceRight<LocatorExpression>((source, value) => ({ kind: 'custom', type: 'frame', value, source }), query),
+          code: 'screen.frameLocator("#outer").frameLocator("#login")',
+        }),
+        matches: { 'frameLocator("#outer") >> frameLocator("#login") >> getByRole("textbox", name: "Notes")': [field] },
+      });
+      const target = tool === 'type' ? { target: field.id } : { x: 20, y: 220 };
+      await session.run('screenshot', {});
+      const result = await session.run(tool, { ...target, value: 'ada@example.test' });
+      expect(result).toContain('No test line: replay cannot verify the destination of a credential username inside a frame');
+      expect(session.resolves()).toBe(0);
+      expect(session.lines.draft()).toContain(`// ${tool}: no test line`);
+      expect(session.lines.draft()).not.toContain('ada@example.test');
+      expect(session.lines.draft()).not.toContain('credentials.user');
+      await session.run('screenshot', {});
+      expect(noteOf(await session.run(tool, { ...target, value: 'Hello' }))).toContain('getByRole("textbox", "Notes").fill("Hello");');
+    });
+
     it('prints nothing for a point tool before the first screenshot, which does not act', async () => {
       const session = await harness({ screen: [save], matches, actions: pointActions });
       expect(await session.run('tap_at', { x: 20, y: 100 })).toMatch(/^No screenshot has been taken/);

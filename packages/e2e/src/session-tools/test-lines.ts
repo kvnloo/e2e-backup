@@ -124,6 +124,9 @@ export interface TestLineFills {
 /** What an action prints: the line, with a comment when it holds only by position, or why there is none. */
 type LinePlan = { readonly line: string } | { readonly reason: string };
 
+/** Values a test would read from its own environment at replay time. */
+type ReplayInput = 'a credential username' | 'a secret' | 'an upload';
+
 /** A plan, or undefined for a call that does not act (a point tool before any screenshot), which prints and records nothing. */
 type Plan = LinePlan | undefined;
 
@@ -394,11 +397,6 @@ export class SessionTestLines {
   /** The line an action will print, worked out before it runs, while its target is still on screen. */
   private async plan(name: string, input: Readonly<Record<string, unknown>>): Promise<Plan> {
     const target = stringField(input, 'target');
-    // A frame locator can resolve to another site when the test reads a secret or file.
-    if ((name === 'type_secret' || name === 'upload') && target !== undefined && (this.listed(target)?.node.framePath?.length ?? 0) > 0) {
-      const payload = name === 'upload' ? 'an upload' : 'a secret';
-      return { reason: `replay cannot verify the destination of ${payload} inside a frame` };
-    }
     const method = NODE_METHODS[name];
     if (method !== undefined) {
       const modifiers = Array.isArray(input['modifiers']) && input['modifiers'].length > 0 ? `{ modifiers: ${JSON.stringify(input['modifiers'])} }` : '';
@@ -407,13 +405,12 @@ export class SessionTestLines {
     switch (name) {
       case 'type': {
         if (target === undefined) return { reason: 'the value went to the focused field; type into a listed node by id for a line' };
-        const value = stringField(input, 'value') ?? '';
-        return this.onTarget(target, (locator) => `${locator}.fill(${this.typed(value)})`);
+        return this.typed(target, stringField(input, 'value') ?? '');
       }
       case 'type_secret': {
         const secret = this.secretExpression(stringField(input, 'name') ?? '');
         if (secret === undefined) return { reason: 'the secret is neither a credential password nor a config secret' };
-        return this.onTarget(target, (locator) => `${locator}.fill(${secret})`);
+        return this.onTarget(target, (locator) => `${locator}.fill(${secret})`, 'a secret');
       }
       case 'press': {
         if (target === undefined) return { reason: 'the key went to whatever had focus; press it on a listed node by id for a line' };
@@ -427,7 +424,7 @@ export class SessionTestLines {
       case 'upload': {
         const files = Array.isArray(input['files']) ? input['files'].filter((file): file is string => typeof file === 'string') : [];
         if (files.some((file) => file.startsWith(SAMPLE_PREFIX))) return { reason: 'a sample file exists only for the agent; save a file in the project and upload its path for a line' };
-        return this.onTarget(target, (locator) => `${locator}.setInputFiles(${JSON.stringify(files.length === 1 ? files[0] : files)})`);
+        return this.onTarget(target, (locator) => `${locator}.setInputFiles(${JSON.stringify(files.length === 1 ? files[0] : files)})`, 'an upload');
       }
       case 'drag':
         return this.drag(target, stringField(input, 'to'));
@@ -514,7 +511,7 @@ export class SessionTestLines {
       return { reason: name === 'select_at' ? 'no listed control is at the point' : 'no listed control is at the point: it was tapped to focus what is there and the keys went through the keyboard, which no locator line repeats' };
     }
     const value = stringField(input, 'value') ?? '';
-    if (name === 'type_at') return this.onTarget(hit.control.id, (locator) => `${locator}.fill(${this.typed(value)})`);
+    if (name === 'type_at') return this.typed(hit.control.id, value);
     if (name === 'select_at') return this.onTarget(hit.control.id, (locator) => `${locator}.selectOption(${JSON.stringify(value)})`);
     return this.onTarget(hit.control.id, (locator) => `${locator}.press(${JSON.stringify(stringField(input, 'key') ?? '')})`);
   }
@@ -535,8 +532,8 @@ export class SessionTestLines {
   }
 
   /** A line acting on one target, or why there is none. */
-  private async onTarget(id: string | undefined, act: (locator: string) => string): Promise<LinePlan> {
-    const found = await this.locator(id);
+  private async onTarget(id: string | undefined, act: (locator: string) => string, input?: ReplayInput): Promise<LinePlan> {
+    const found = await this.locator(id, input);
     if ('reason' in found) return found;
     return { line: `await ${act(found.code)};${found.comment === undefined ? '' : ` // ${found.comment}`}` };
   }
@@ -552,9 +549,10 @@ export class SessionTestLines {
   }
 
   /** A typed value as the line spells it: a credential's username by its name, anything else as written. */
-  private typed(value: string): string {
+  private typed(id: string, value: string): Promise<LinePlan> {
     const credential = this.options.fills?.credentials.find((candidate) => candidate.username === value);
-    return credential === undefined ? JSON.stringify(value) : `credentials.user(${JSON.stringify(credential.name)}).username`;
+    if (credential === undefined) return this.onTarget(id, (locator) => `${locator}.fill(${JSON.stringify(value)})`);
+    return this.onTarget(id, (locator) => `${locator}.fill(credentials.user(${JSON.stringify(credential.name)}).username)`, 'a credential username');
   }
 
   /** How a test names a secret `type_secret` filled: a credential's password, or a config secret. */
@@ -572,12 +570,14 @@ export class SessionTestLines {
    * comment saying so, when its place among the twins is certain. A node
    * with no field to query is found by its role the same way.
    */
-  private async locator(id: string | undefined): Promise<Found> {
+  private async locator(id: string | undefined, input?: ReplayInput): Promise<Found> {
     if (id === undefined) return { reason: 'the action names no node' };
     const listed = this.listed(id);
     if (listed === undefined) return { reason: `#${id.replace(/^#/, '')} is not on the newest screen` };
     const { id: nodeId, framePath } = listed.node;
     if (framePath === undefined || framePath.length === 0) return this.findLocator(listed);
+    // A verified frame selector can point to a different site when the test runs.
+    if (input !== undefined) return { reason: `replay cannot verify the destination of ${input} inside a frame` };
     if (framePath.some((selector) => selector.includes('<secret:') || this.options.redact(selector) !== selector)) {
       return { reason: 'a frame selector contains a secret' };
     }

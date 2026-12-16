@@ -10,6 +10,8 @@ export const FRAME_PAGES: Record<string, PageRenderer> = {
 "></iframe>`),
   '/frame-login': constant(`<!doctype html>
 <iframe name="login" srcdoc="
+  <input aria-label=Username oninput='this.nextElementSibling.hidden = !this.value'>
+  <output hidden>Username entered</output>
   <input type=password aria-label=Password oninput='this.nextElementSibling.hidden = !this.value'>
   <output hidden>Password entered</output>
 "></iframe>`),

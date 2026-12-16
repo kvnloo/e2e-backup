@@ -196,18 +196,25 @@ describe('e2e mcp test lines', { timeout: 120_000 }, () => {
     }
   });
 
-  it('fills the observed iframe password without drafting a secret fill for a future document', async () => {
+  it('fills an iframe login without drafting credentials for a future document', async () => {
     await client.callTool({ name: 'open_session', arguments: {} });
     try {
       await call('navigate', { url: '/frame-login' });
+      const user = nodeId((await call('observe')).text, /textbox "Username"/);
+      const typed = await call('type', { target: user, value: USERNAME });
+      expect(typed.isError, typed.text).toBe(false);
+      expect((await call('observe')).text).toContain('Username entered');
+      expect(typed.text).toContain('No test line: replay cannot verify the destination of a credential username inside a frame');
       const target = nodeId((await call('observe')).text, /textbox "Password"/);
       const filled = await call('type_secret', { target, name: 'admin.password' });
       expect(filled.isError, filled.text).toBe(false);
       expect((await call('observe')).text).toContain('Password entered');
       expect(filled.text).toContain('No test line: replay cannot verify the destination of a secret inside a frame');
       const draft = (await call('test_lines')).text;
+      expect(draft).toContain('// type: no test line');
       expect(draft).toContain('// type_secret: no test line');
       expect(draft).not.toContain('credentials.user');
+      expect(draft).not.toContain(USERNAME);
       expect(draft).not.toContain(PASSWORD);
     } finally {
       await client.callTool({ name: 'close_session', arguments: {} });
