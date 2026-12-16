@@ -473,7 +473,7 @@ export class DesktopSurface {
   private project(
     raw: RawSnapshot,
     scope: string,
-    options: Pick<ProjectOptions, 'minimized' | 'origin' | 'offscreenItems' | 'visualSummaryOrder'> & { readonly interactive: boolean },
+    options: Pick<ProjectOptions, 'minimized' | 'origin' | 'offscreenItems' | 'forObservation'> & { readonly interactive: boolean },
   ): ProjectedScreen {
     const prefix = `${scope}|${options.interactive ? 'i' : 'w'}|`;
     const used = new Set<string>();
@@ -580,7 +580,7 @@ export class DesktopSurface {
     forMask = false,
     whole = false,
     offscreenItems = whole,
-    visualSummaryOrder = false,
+    forObservation = false,
   ): Promise<WindowsRead & { readonly where: CallWindow; readonly fellBack: boolean }> {
     const windows = await this.ownWindows(operation, 'appMustRun');
     const where: CallWindow = windowId === undefined ? this.named(operation, windows) : { kind: 'window', id: windowId };
@@ -613,7 +613,7 @@ export class DesktopSurface {
           minimized: window.minimized === true,
           interactive,
           offscreenItems: offscreen,
-          visualSummaryOrder,
+          forObservation,
         });
         const sheet = sheetKey(window);
         screen = sheet === undefined ? projected : { ...projected, sheet };
@@ -641,7 +641,7 @@ export class DesktopSurface {
           : this.project(raw, STATUS_ITEMS, {
               interactive,
               offscreenItems,
-              visualSummaryOrder,
+              forObservation,
               ...(screen === undefined ? {} : { origin: screen.window }),
             });
       screen = screen === undefined || items === undefined ? (screen ?? items) : withStatusItems(screen, items);
