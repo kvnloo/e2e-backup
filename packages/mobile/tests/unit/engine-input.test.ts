@@ -679,6 +679,65 @@ describe('deterministic actions', () => {
     expect(Date.now() - start).toBe(1_500);
   });
 
+  /** A button the keyboard covers until the app moves it up, 1.1 s after `openedAt`; agent-device refuses a press before that. */
+  function coveredUntilReflow(h: Harness, openedAt: number): void {
+    const apply = (ref: string, y: number): RawNode => ({ ref, index: 11, parentIndex: 0, depth: 1, type: 'button', label: 'Apply', rect: { x: 0, y, width: 390, height: 44 } });
+    const moved = () => Date.now() - openedAt >= 1_100;
+    h.fake.respond('capture.snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      keyboard: { kind: 'visible', frame: { x: 0, y: 580, width: 390, height: 264 } },
+      nodes: [...SETTINGS_NODES, moved() ? apply('@e42', 520) : apply('@e69', 780)],
+    }));
+    h.fake.respond('interactions.press', () => {
+      if (moved()) return {};
+      throw new AppError('COMMAND_FAILED', 'Ref @e69 is behind the visible keyboard and cannot be tapped', { reason: 'tap_keyboard_occludes_target', dispatched: 'no' });
+    });
+  }
+
+  it.each([
+    { kind: 'tap' }, { kind: 'focus' }, { kind: 'doubleTap' }, { kind: 'multiTap', count: 3 }, { kind: 'longPress' }, { kind: 'press', key: 'a' },
+  ] as const)('taps a button where the iOS keyboard moved it after $kind on a field', async action => {
+    const h = harness();
+    await openHandle(h);
+    await h.handle.perform!((await observed(h, 'Search')).ref, action, test());
+    coveredUntilReflow(h, Date.now());
+    await h.handle.perform!((await observed(h, 'Apply')).ref, { kind: 'tap' }, test());
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
+  });
+
+  it('keeps the keyboard wait from a tap on a field through typing into it', async () => {
+    const h = harness();
+    await openHandle(h);
+    await h.handle.perform!((await observed(h, 'Search')).ref, { kind: 'tap' }, test());
+    const tappedAt = Date.now();
+    coveredUntilReflow(h, tappedAt);
+    await h.handle.keyboard!.type({ text: 'blue', replace: false }, test());
+    await h.handle.perform!((await observed(h, 'Apply')).ref, { kind: 'tap' }, test());
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
+    expect(Date.now() - tappedAt).toBe(1_500);
+  });
+
+  it.each([
+    ['a button', { type: 'button' }, 'absent'],
+    ['an unclassified element with text', { type: 'Other', value: 'wifi' }, 'absent'],
+    ['a disabled field', { enabled: false }, 'absent'],
+    ['a field that already has focus', { focused: true }, 'absent'],
+    ['a field while the keyboard is up', {}, 'visible'],
+  ] as const)('does not delay the first read after a tap on %s', async (_name, changes, keyboard) => {
+    const h = harness();
+    await openHandle(h);
+    await sleep(600);
+    h.fake.respond('capture.snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      keyboard: keyboard === 'visible' ? { kind: 'visible', frame: { x: 0, y: 580, width: 390, height: 264 } } : { kind: 'absent' },
+      nodes: SETTINGS_NODES.map(node => node.label === 'Search' ? { ...node, ...changes } : node),
+    }));
+    await h.handle.perform!((await observed(h, 'Search')).ref, { kind: 'tap' }, test());
+    const start = Date.now();
+    await observed(h, 'About');
+    expect(Date.now()).toBe(start);
+  });
+
   it.each(['type', 'fill', 'clear'] as const)('waits only for a possible keyboard opening after %s when visibility stays unchanged', async action => {
     for (const visible of [false, true]) {
       const h = harness({ transition: 120 });

@@ -250,10 +250,12 @@ moved. Raise it for slower transitions.
 
 - An unmoved control is acted on at once only when keyboard visibility is
   unchanged. Opening or closing the keyboard also uses the remaining budget.
-- On iOS, if the keyboard was hidden before `fill()` or `clear()`, the next
+- On iOS, if the keyboard was hidden before `fill()`, `clear()`, or a tap,
+  long press, `focus()`, or `press()` on a text field without focus, the next
   layout check (including `scrollUntilVisible()`) allows an extra second
   before `transition` for the keyboard to start opening. Time since the
-  action counts toward the wait. A step whose timeout is too short for the
+  action counts toward the wait. Tapping a field iOS reports as an
+  unclassified `other` element does not add the extra second. A step whose timeout is too short for the
   wait shortens it, so it can read or act before the keyboard has finished
   opening. Set `transition: 0` to skip both waits.
 - A screen swipe in a test waits out the remaining budget. Within one

@@ -124,11 +124,12 @@ export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform>
    * the control has not reached. Unmoved controls are acted on immediately
    * only when keyboard visibility is unchanged. Opening or closing the
    * keyboard and swiping the screen also use the remaining budget. After
-   * an iOS fill or clear with the keyboard hidden, the next layout read
-   * allows an extra second for it to start opening before this budget
-   * starts. A step whose timeout is too short for that wait shortens it.
-   * Zero disables both waits. Within one `screen.scrollUntilVisible()` call,
-   * only the first swipe uses the full budget. Repeat swipes cap it at 500 ms.
+   * an iOS fill or clear, or a tap on a text field without focus, with the
+   * keyboard hidden, the next layout read allows an extra second for it to
+   * start opening before this budget starts. A step whose timeout is too
+   * short for that wait shortens it. Zero disables both waits. Within one
+   * `screen.scrollUntilVisible()` call, only the first swipe uses the full
+   * budget. Repeat swipes cap it at 500 ms.
    */
   readonly transition?: number | undefined;
   /**

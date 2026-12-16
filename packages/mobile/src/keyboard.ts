@@ -217,13 +217,13 @@ export function typesIntoNode(field: { readonly node: SemanticNode; readonly tak
 }
 
 /**
- * Whether Backspace may go to this node once it holds focus: a field by role
- * (`textbox`, `searchbox`, or an editable `combobox`). An unclassified iOS
- * `other` that `fill` takes is left out: it is as often a container of text
- * as a drawn field, a tap on a container leaves focus where it was, and the
- * delete would land in that field.
+ * Whether a tap surely focuses this node, so Backspace may go to it and the
+ * keyboard may open for it: a field by role (`textbox`, `searchbox`, or an
+ * editable `combobox`). An unclassified iOS `other` that `fill` takes is left
+ * out: it is as often a container of text as a drawn field, a tap on a
+ * container leaves focus where it was, and a delete would land in that field.
  */
-export function deletesFromNode(node: SemanticNode): boolean {
+export function isFieldByRole(node: SemanticNode): boolean {
   return node.role === 'textbox' || node.role === 'searchbox' || (node.role === 'combobox' && node.states?.readonly === false);
 }
 
