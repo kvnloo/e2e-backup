@@ -233,6 +233,7 @@ export interface TargetSession {
   readonly verbs: ReadonlySet<GrammarVerb>;
   readonly actions: ReadonlySet<LocatorActionKind>;
   readonly pointerActions: ReadonlySet<PointerActionKind>;
+  pointerActionHint?(kind: PointerActionKind): string | undefined;
   readonly tapModifiers: boolean;
   readonly reportsLogs: boolean;
   readonly reportsErrors: boolean;

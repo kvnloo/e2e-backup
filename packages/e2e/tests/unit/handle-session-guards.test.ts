@@ -41,6 +41,7 @@ describe('HandleSession.open refuses a half-declared handle', () => {
       [{ perform: noop, actions: { kinds: ['tap', 'teleport'] } }, 'declares actions.kinds with an unknown kind "teleport"'],
       [{ perform: noop, actions: { kinds: Object.assign([] as unknown[], { 1: 'tap' }) } }, 'declares actions.kinds with an unknown kind of type undefined'],
       [{ performAt: noop, pointerActions: { kinds: ['tap', 'pinch'] } }, 'declares pointerActions.kinds with an unknown kind "pinch"'],
+      [{ pointerActionHint: 'enable physicalInput' }, 'declares pointerActionHint as a non-function'],
       [{ artifacts: { screenshot: async () => new Blob([]), startVideo: true, stopVideo: async () => [] } }, 'must give artifacts.startVideo and stopVideo as functions'],
       [{ measureViewportIntersection: async () => ({ intersects: true }) }, 'declares measureViewportIntersection without locate'],
     ] as const;
