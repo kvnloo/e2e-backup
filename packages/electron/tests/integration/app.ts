@@ -24,10 +24,12 @@ type AppFolder = {
 export const SHOWN = process.platform !== 'darwin';
 
 /**
- * How long a test keeps a window on screen before the app hides it. A window
- * hidden the moment it loaded can have drawn nothing yet, and a capture of
- * one sometimes never returns on Windows and Linux: a gap of its own, which
- * these tests leave out.
+ * How long a test keeps a window on screen before the app hides it.
+ *
+ * FIXME: A window hidden before its first presented frame can hang a capture
+ * on Windows and Linux. Waiting for two requestAnimationFrame calls still hung
+ * the capture on Windows. Waiting for a non-empty capturePage() kept the
+ * window from hiding on Linux. So the tests wait a fixed time.
  */
 export const SHOWN_MS = 1000;
 
