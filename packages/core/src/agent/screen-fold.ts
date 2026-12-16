@@ -1,9 +1,13 @@
 const FOLD_RUN = 12;
 const FOLD_CONTROL_RUN = 60;
+const FOLD_NAV_RUN = 30;
+const MAX_NAV_ITEM_LINES = 5;
+const MAX_NAV_RUN_LINES = 120;
 const CONTROLS: ReadonlySet<string> = new Set([
   'button', 'checkbox', 'radio', 'switch', 'textbox', 'searchbox', 'combobox', 'listbox', 'slider', 'spinbutton', 'link',
   'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'disclosure', 'menubutton', 'colorwell', 'incrementor', 'key',
 ]);
+const NAV_ITEMS: ReadonlySet<string> = new Set(['treeitem', 'listitem']);
 const FOLD_HEAD = 6;
 const FOLD_TAIL = 2;
 const MAX_LINES = 250;
@@ -69,6 +73,43 @@ function subtreeSize(node: ListedNode): number {
   return size;
 }
 
+function visibleSubtreeSize(node: ListedNode): number {
+  if (node.hidden) return 0;
+  let size = 1;
+  let hasHidden = false;
+  for (const child of node.children) {
+    if (child.hidden) hasHidden = true;
+    else size += visibleSubtreeSize(child);
+  }
+  return size + (hasHidden ? 1 : 0);
+}
+
+function visibleSignature(node: ListedNode): string {
+  const parts: string[] = [];
+  const collect = (current: ListedNode): void => {
+    if (current.hidden) return;
+    parts.push(current.line.replace(/^\s*#\S+\s*/, '').replace(STATES, '').trim());
+    for (const child of current.children) collect(child);
+  };
+  collect(node);
+  return parts.join('\n');
+}
+
+function foldThreshold(role: string, run: readonly ListedNode[]): number {
+  if (CONTROLS.has(role)) return FOLD_CONTROL_RUN;
+  if (!NAV_ITEMS.has(role) || run.length <= FOLD_RUN || run.length > FOLD_NAV_RUN) return FOLD_RUN;
+  let totalLines = 0;
+  const signatures = new Set<string>();
+  for (const node of run) {
+    const lines = visibleSubtreeSize(node);
+    if (lines > MAX_NAV_ITEM_LINES) return FOLD_RUN;
+    totalLines += lines;
+    if (totalLines > MAX_NAV_RUN_LINES) return FOLD_RUN;
+    signatures.add(visibleSignature(node));
+  }
+  return signatures.size > run.length / 2 ? FOLD_NAV_RUN : FOLD_RUN;
+}
+
 function holdsMark(node: ListedNode, marks: ReadonlySet<string>): boolean {
   return node.marks.some((mark) => marks.has(mark)) || node.children.some((child) => !child.hidden && holdsMark(child, marks));
 }
@@ -101,7 +142,7 @@ export function foldListing(text: string): FoldedListing {
       let end = index;
       while (end < shown.length && shown[end]?.role === role) end += 1;
       const run = shown.slice(index, end);
-      if (run.length > (CONTROLS.has(role) ? FOLD_CONTROL_RUN : FOLD_RUN)) {
+      if (run.length > foldThreshold(role, run)) {
         let folded: ListedNode[] = [];
         const flush = (): void => {
           if (folded.length === 0) return;
