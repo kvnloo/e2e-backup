@@ -13,6 +13,7 @@ import { withAiTraceScope } from '@e2e-dev/core/lib/internal/ai-trace';
 import { resultId, timestamp, uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import { abortError, cancelledError, Deadline, waitAtMost, withAbort, withTimeout } from '@e2e-dev/core/lib/internal/time';
 import { storedRecordingsFor, type StoredRecordings } from '@e2e-dev/core/lib/cache/rekeyed';
+import type { VerifiedSteps } from '@e2e-dev/core/lib/cache/context';
 import { inLoadOf } from '../collect/collect-file.ts';
 import type { ModuleRegistration, RegisteredTest } from '../collect/registry.ts';
 import { consumedSessions, pairRecordings, type TestTargetPair } from '../collect/select.ts';
@@ -731,7 +732,7 @@ export class TargetExecutor implements SerialHost {
     // Captured the moment the primary failure lands: steps that pass later —
     // afterEach cleanup, teardown — must not confirm traces the failure
     // implicated (a cleanup assertion says nothing about the failed flow).
-    let lastVerifiedAtFailure = -1;
+    let verifiedAtFailure: VerifiedSteps = { lastVerifiedStepIndex: -1 };
     // Whether any failure, primary or later, says something about the app:
     // one where no model answered does not, but an afterEach assertion
     // failing after it still implicates the flows nothing confirmed.
@@ -747,7 +748,7 @@ export class TargetExecutor implements SerialHost {
         );
         return;
       }
-      lastVerifiedAtFailure = steps.lastVerifiedStepIndex;
+      verifiedAtFailure = steps.verifiedSteps;
       failure = classified;
       failurePhase = atPhase;
     };
@@ -1212,7 +1213,7 @@ export class TargetExecutor implements SerialHost {
         record.status === 'interrupted'
           ? undefined
           : {
-              lastVerifiedStepIndex: failure === undefined ? steps.lastVerifiedStepIndex : lastVerifiedAtFailure,
+              ...(failure === undefined ? steps.verifiedSteps : verifiedAtFailure),
               implicatesUnconfirmed: failure === undefined || implicatesUnconfirmed,
             };
       const writes = await contextRecordings.settle(settlement);

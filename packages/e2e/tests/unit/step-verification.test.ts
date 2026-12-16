@@ -156,6 +156,24 @@ describe('StepRecorder.lastVerifiedStepIndex', () => {
     }
   });
 
+  it('redacts an agent error\'s screenshot path', async () => {
+    const secret = 'sk-fake-screenshot-61b0';
+    const redact = (text: string): string => text.replaceAll(secret, '<secret:k>');
+    const screenshot = `/artifacts/${secret}/failure.png`;
+    // A failed model call is rebuilt whether or not the recorder redacts what it throws; any other agent error only when it does.
+    const cases = [
+      { code: 'MODEL_PROVIDER_FAILED', redactThrown: false },
+      { code: 'MODEL_PROVIDER_FAILED', redactThrown: true },
+      { code: 'ACTION_FAILED', redactThrown: true },
+    ] as const;
+    for (const { code, redactThrown } of cases) {
+      const thrown = new AgentError(code, 'the step failed', { screenshot });
+      const caught = await new StepRecorder('attempt', { redact, redactThrown }).run('agent', 'agent.act', 'x', () => Promise.reject(thrown)).catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(AgentError);
+      expect(caught).toMatchObject({ code, screenshot: '/artifacts/<secret:k>/failure.png' });
+    }
+  });
+
   it.each(['CONTEXT_OVERFLOW', 'MODEL_OUTPUT_INVALID'] as const)('drops the raw cause from %s', async (code) => {
     const key = 'sk-fake-model-error-29c8';
     const redact = (text: string): string => text.replaceAll(key, '<secret:k>');
@@ -190,13 +208,13 @@ describe('StepRecorder.lastVerifiedStepIndex', () => {
     const acting = deferred();
     const act = steps.run('agent', 'agent.act', 'add an expense', () => acting.promise);
     await steps.run('locator', 'locator.waitFor', 'toast → visible', pass, { verifies: true });
-    // Only steps before the running `agent.act` at index 0 are proven: none.
-    expect(steps.lastVerifiedStepIndex).toBe(0);
+    // The `agent.act` at index 0 was running when the check began.
+    expect(steps.verifiedSteps).toEqual({ lastVerifiedStepIndex: 1, unverified: new Set([0]) });
     acting.resolve();
     await act;
-    expect(steps.lastVerifiedStepIndex).toBe(0);
+    expect(steps.verifiedSteps).toEqual({ lastVerifiedStepIndex: 1, unverified: new Set([0]) });
     await steps.run('assertion', 'expect.toBeVisible', 'the new row', pass, { verifies: true });
-    expect(steps.lastVerifiedStepIndex).toBe(2);
+    expect(steps.verifiedSteps).toEqual({ lastVerifiedStepIndex: 2 });
   });
 
   it('proves the steps that finished before a sibling still running', async () => {
@@ -206,9 +224,24 @@ describe('StepRecorder.lastVerifiedStepIndex', () => {
     const guest = steps.forContext('fixture-guest', {});
     const act = guest.run('agent', 'agent.act', 'add an expense', () => acting.promise);
     await steps.group('group', async () => steps.run('locator', 'locator.waitFor', 'toast → visible', pass, { verifies: true }));
-    expect(steps.lastVerifiedStepIndex).toBe(1);
+    expect(steps.verifiedSteps).toEqual({ lastVerifiedStepIndex: 3, unverified: new Set([1]) });
     acting.resolve();
     await act;
+  });
+
+  it('proves a finished step after an earlier one still running', async () => {
+    const steps = new StepRecorder('attempt');
+    const waiting = deferred();
+    const wait = steps.run('locator', 'locator.waitFor', 'the dialog', () => waiting.promise);
+    await steps.run('agent', 'agent.act', 'add an expense', pass);
+    await steps.run('assertion', 'expect.toBeVisible', 'the new row', pass, { verifies: true });
+    // The `agent.act` at index 1 finished before the check; the wait at index 0 did not.
+    expect(steps.verifiedSteps).toEqual({ lastVerifiedStepIndex: 2, unverified: new Set([0]) });
+    // Once the wait has finished, the next check proves it too.
+    waiting.resolve();
+    await wait;
+    await steps.run('assertion', 'expect.toBeVisible', 'the total', pass, { verifies: true });
+    expect(steps.verifiedSteps).toEqual({ lastVerifiedStepIndex: 3 });
   });
 
   it('does not advance on a verification step that failed', async () => {

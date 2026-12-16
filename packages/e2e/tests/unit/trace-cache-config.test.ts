@@ -266,6 +266,29 @@ describe('settleStagedTraces', () => {
     expect(context.staged).toHaveLength(0);
   });
 
+  it('confirms nothing a check began beside, before or after the steps it did confirm', async () => {
+    const store = memoryStore();
+    store.entries.set(KEY_B, JSON.stringify(buildTraceEntry(trace('stale flow'))));
+    const context = contextWith(store);
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('settled'), stepIndex: 1 });
+    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('still running'), stepIndex: 0 });
+    const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 2, unverified: new Set([0]), implicatesUnconfirmed: true });
+    expect([...store.entries.keys()]).toEqual([KEY_A]);
+    expect([...writes]).toEqual([[1, 'saved'], [0, 'unconfirmed']]);
+  });
+
+  it('settles as a survived failure the steps no check had confirmed below its start', async () => {
+    const store = memoryStore();
+    const context = contextWith(store);
+    context.staged.push({ kind: 'write', keyHash: KEY_A, trace: trace('confirmed'), stepIndex: 1 });
+    context.staged.push({ kind: 'write', keyHash: KEY_B, trace: trace('running at the failure'), stepIndex: 0 });
+    // A later check confirmed step 0, but a failure that found it unconfirmed settles it first.
+    const survived = [{ from: 2, through: 3, implicates: true, unverified: new Set([0]) }];
+    const writes = await settleStagedTraces(context, { lastVerifiedStepIndex: 5, implicatesUnconfirmed: true, survived });
+    expect([...store.entries.keys()]).toEqual([KEY_A]);
+    expect([...writes]).toEqual([[1, 'saved'], [0, 'unconfirmed']]);
+  });
+
   it('writes nothing when no verification step ever passed', async () => {
     const store = memoryStore();
     const context = contextWith(store);

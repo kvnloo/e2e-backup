@@ -21,7 +21,8 @@ export function redactOpeningError(cause: unknown): E2EError {
 
 /**
  * A new error built only from the classified error's sanitized record: its
- * kind, code, message, details, retryability, name, and stack, redacted.
+ * kind, code, message, details, retryability, name, stack, and an agent
+ * error's screenshot path, redacted.
  * Arbitrary causes, an `AggregateError`'s errors, and an engine's own
  * properties can carry non-text secret data, and a frozen error cannot be
  * redacted in place, so none of them crosses out.
@@ -36,7 +37,7 @@ export function redactedCopy(cause: unknown, redact: (text: string) => string): 
   if (agent !== undefined) {
     error = new AgentError(agent.code, safe.message, {
       blocked: agent.blocked,
-      ...(agent.screenshot === undefined ? {} : { screenshot: agent.screenshot }),
+      ...(agent.screenshot === undefined ? {} : { screenshot: redact(agent.screenshot) }),
     });
   } else if (safe.category === 'configuration') {
     error = new ConfigurationError(safe.code, safe.message, details);

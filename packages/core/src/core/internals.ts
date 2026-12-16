@@ -19,10 +19,12 @@ export class FailureWatch {
     // Only an agent step's failure implicates recordings: a program catches a locator's timeout on purpose, to branch.
     if (progress.phase !== 'end' || progress.kind !== 'agent' || progress.status === 'passed' || this.steps === undefined) return;
     const code = progress.error?.code;
+    const { lastVerifiedStepIndex, unverified } = this.steps.verifiedSteps;
     this.failures.push({
-      from: this.steps.lastVerifiedStepIndex,
+      from: lastVerifiedStepIndex,
       through: record.index,
       implicates: code === undefined || !MODEL_UNREACHABLE_CODES.has(code),
+      ...(unverified === undefined ? {} : { unverified }),
     });
   };
 
@@ -38,6 +40,6 @@ export class FailureWatch {
    */
   settlement(steps: StepRecorder): AttemptSettlement {
     // A copy: a call the close cancels fails after this is read, and that failure is the close's, not the program's.
-    return { lastVerifiedStepIndex: steps.lastVerifiedStepIndex, implicatesUnconfirmed: false, survived: [...this.failures] };
+    return { ...steps.verifiedSteps, implicatesUnconfirmed: false, survived: [...this.failures] };
   }
 }

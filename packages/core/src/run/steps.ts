@@ -3,7 +3,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { AgentError, isAgentError } from '../agent/error.ts';
 import type { ReplayHandOffReason } from '../agent/executor.ts';
-import type { CacheWrite } from '../cache/context.ts';
+import type { CacheWrite, VerifiedSteps } from '../cache/context.ts';
 import type { TraceReplayMissReason } from '../cache/decide.ts';
 import { MAX_TRACE_DESCRIPTOR_CHARS, type RecordedModel, type DerivedReason } from '../cache/trace.ts';
 import { readRecordedModel } from '../cache/trace-fields.ts';
@@ -301,7 +301,7 @@ function modelFailure(cause: unknown, redact: (text: string) => string): AgentEr
   }
   const error = new AgentError(cause.code, redact(cause.explanation), {
     blocked: cause.blocked,
-    ...(cause.screenshot === undefined ? {} : { screenshot: cause.screenshot }),
+    ...(cause.screenshot === undefined ? {} : { screenshot: redact(cause.screenshot) }),
   });
   if (cause.stack !== undefined) error.stack = redact(cause.stack);
   return error;
@@ -461,6 +461,12 @@ export interface StepGroupOptions {
   readonly signal?: AbortSignal;
 }
 
+/** What a check proves if it passes: the steps before `before`, but those in `running`, still executing when it began. */
+interface CheckScope {
+  readonly before: number;
+  readonly running: ReadonlySet<number>;
+}
+
 /** What the recorder keeps about one step while its body runs; dropped whole when the body ends. */
 interface ActiveStep {
   readonly record: StepRecord;
@@ -534,6 +540,8 @@ export class StepRecorder {
   private readonly abandonedPromises: Promise<unknown>[] = [];
   /** The index every step before which a passed verification proves, or -1 when none has passed. */
   private lastVerified = -1;
+  /** Steps before `lastVerified` that were still running when every check covering them began, so none proves them. */
+  private readonly unverified = new Set<number>();
   /** Indexes of the steps of every context whose bodies are still executing; `test.step` groups are not among them. */
   private readonly unsettled = new Set<number>();
   /** What the app logged this attempt, within `APP_LOG_LIMITS`: redacted when it arrived, and cut only to `KEPT_APP_LOG_CHARS`, so `appLog` can redact it again before its own cut. */
@@ -653,6 +661,12 @@ export class StepRecorder {
   /** The index every step before which a passed verification proves, or -1 when none has passed. */
   get lastVerifiedStepIndex(): number {
     return this.report.lastVerified;
+  }
+
+  /** A copy of which steps passed verifications prove: each before `lastVerifiedStepIndex` but the `unverified` ones. */
+  get verifiedSteps(): VerifiedSteps {
+    const { lastVerified, unverified } = this.report;
+    return unverified.size === 0 ? { lastVerifiedStepIndex: lastVerified } : { lastVerifiedStepIndex: lastVerified, unverified: new Set(unverified) };
   }
 
   /** Runs one public API call as a recorded top-level step. */
@@ -889,11 +903,12 @@ export class StepRecorder {
     // The same holds for a made context's check inside one of the test's own calls.
     const before = (this.report === this ? undefined : this.report.current()?.index) ?? parent?.index ?? this.report.opened;
     // Nor a sibling still running beside it: a check that passes while an
-    // `agent.act()` is still acting proves nothing about where it ends.
-    const verifiesBefore = Math.min(before, ...this.report.unsettled);
+    // `agent.act()` is still acting proves nothing about where it ends. The
+    // steps that had finished, before or after that sibling, it still proves.
+    const running = new Set([...this.report.unsettled].filter((index) => index < before));
     const step = this.open(kind, api, label, stack, options, group);
     this.report.unsettled.add(step.record.index);
-    const promise = this.execute(step, body, options, verifiesBefore);
+    const promise = this.execute(step, body, options, { before, running });
     step.pending = promise;
     this.runsInside(group, promise);
     return promise;
@@ -926,6 +941,18 @@ export class StepRecorder {
     return record;
   }
 
+  /** Records a passed check: it proves every step before its scope's end but the ones still running when it began. */
+  private prove({ before, running }: CheckScope): void {
+    for (const index of this.unverified) {
+      if (index < before && !running.has(index)) this.unverified.delete(index);
+    }
+    // A step an earlier check already proved stays proven.
+    for (const index of running) {
+      if (index >= this.lastVerified) this.unverified.add(index);
+    }
+    this.lastVerified = Math.max(this.lastVerified, before);
+  }
+
   /** Once no report needs the full history, keep a bounded window for agent prompts. */
   limitHistory(count = 500): void {
     this.retainSteps = count;
@@ -951,7 +978,7 @@ export class StepRecorder {
     return signals.length > 1 ? AbortSignal.any(signals) : signals[0];
   }
 
-  private async execute<T>(step: ActiveStep, body: () => Promise<T>, options: StepRunOptions, verifiesBefore: number): Promise<T> {
+  private async execute<T>(step: ActiveStep, body: () => Promise<T>, options: StepRunOptions, verifies: CheckScope): Promise<T> {
     const { record } = step;
     const startedMs = Date.now();
     const reading = readSignal();
@@ -962,7 +989,7 @@ export class StepRecorder {
       const result = await (signal === undefined ? work : withAbort(work, signal, () => new TestError('CANCELLED', `${record.api} cancelled`)));
       if (step.abandoned) return result;
       record.durationMs = Date.now() - startedMs;
-      if (options.verifies === true) this.report.lastVerified = Math.max(this.report.lastVerified, verifiesBefore);
+      if (options.verifies === true) this.report.prove(verifies);
       return result;
     } catch (thrown) {
       registerProviderKeys(process.env);

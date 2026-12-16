@@ -36,6 +36,7 @@ import { captureFailureEvidence } from './failure-evidence.ts';
 import type { AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import type { EngineHost } from '@e2e-dev/core/lib/run/engine-host';
 import { storedRecordingsFor } from '@e2e-dev/core/lib/cache/rekeyed';
+import type { VerifiedSteps } from '@e2e-dev/core/lib/cache/context';
 import { replayIdentity } from '@e2e-dev/core/lib/run/sessions';
 import { createFixtures } from './fixtures.ts';
 import { testArtifacts, WrittenScreenshots } from './screenshots.ts';
@@ -266,7 +267,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
     let timedOut = false;
     // As in a run's attempt: confirmation stops at what was verified when the
     // failure landed, and a failure only a missing model explains implicates nothing.
-    let lastVerifiedAtFailure = -1;
+    let verifiedAtFailure: VerifiedSteps = { lastVerifiedStepIndex: -1 };
     let implicatesUnconfirmed = false;
     const fail = (cause: unknown, phase: RunPhase): void => {
       const classified = classifyError(cause);
@@ -275,7 +276,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         secondaryErrors.push(serialize(classified, phase));
         return;
       }
-      lastVerifiedAtFailure = steps.lastVerifiedStepIndex;
+      verifiedAtFailure = steps.verifiedSteps;
       failure = classified;
       failurePhase = phase;
     };
@@ -428,7 +429,7 @@ export function createStandaloneTestRun(env: AutomationSession, test: Standalone
         status === 'interrupted'
           ? undefined
           : {
-              lastVerifiedStepIndex: failure === undefined ? steps.lastVerifiedStepIndex : lastVerifiedAtFailure,
+              ...(failure === undefined ? steps.verifiedSteps : verifiedAtFailure),
               implicatesUnconfirmed: failure === undefined || implicatesUnconfirmed,
             },
       );

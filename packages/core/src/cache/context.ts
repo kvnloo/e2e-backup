@@ -146,10 +146,16 @@ async function completeProvenance(store: CacheStore, keyHash: string, recordedFo
   if (!complete) await store.write(keyHash, { ...existing.entry.payload, recordedFor });
 }
 
-/** How an attempt ended, as the settlement of its staged entries reads it. */
-export interface AttemptSettlement {
-  /** Entries staged before this step index were verified, and are confirmed. */
+/** Which steps passed verifications confirmed: each before `lastVerifiedStepIndex` but the `unverified` ones. */
+export interface VerifiedSteps {
+  /** Entries staged before this step index were verified, and are confirmed, but for `unverified`. */
   readonly lastVerifiedStepIndex: number;
+  /** Steps before `lastVerifiedStepIndex` still running when every check that covered them began, so none confirmed them. */
+  readonly unverified?: ReadonlySet<number>;
+}
+
+/** How an attempt ended, as the settlement of its staged entries reads it. */
+export interface AttemptSettlement extends VerifiedSteps {
   /**
    * Whether the attempt implicates the entries it did not confirm. False when
    * its failure is that no model answered (`isModelUnreachable`), a verdict
@@ -174,6 +180,8 @@ export interface SurvivedFailure {
   readonly through: number;
   /** Whether the failure implicates those entries; see `AttemptSettlement.implicatesUnconfirmed`. */
   readonly implicates: boolean;
+  /** Steps before `from` no verification had confirmed either when the step failed. */
+  readonly unverified?: ReadonlySet<number>;
 }
 
 /**
@@ -214,8 +222,8 @@ export async function settleStagedTraces(
       continue;
     }
     if (settlement === undefined || context.mode !== 'read-write') continue;
-    const failure = settlement.survived?.find((survived) => at >= survived.from && at <= survived.through);
-    const confirmed = failure === undefined && at < settlement.lastVerifiedStepIndex;
+    const failure = settlement.survived?.find((survived) => (at >= survived.from && at <= survived.through) || survived.unverified?.has(at) === true);
+    const confirmed = failure === undefined && at < settlement.lastVerifiedStepIndex && settlement.unverified?.has(at) !== true;
     try {
       if (!confirmed) {
         // A kept entry existed for certain, so deleting it is an eviction; a
