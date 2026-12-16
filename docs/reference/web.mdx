@@ -1691,16 +1691,19 @@ such as a recording, on `lease.id`.
   seconds of its own, on a signal separate from the cancelled request's. If
   that release fails, the `CANCELLED` error and a progress line name the
   lease.
+- When one worker slot's `acquire` fails or the run is cancelled, the leases
+  the other slots hold are released at once. A slot still waiting on
+  `acquire` gets 30 seconds: a lease it returns in that time is released
+  before the run fails, and the error counts the requests left unanswered.
 
-An error thrown from `acquire` fails with one of these codes, whether the
-lease was for a worker slot, a replacement, or an attempt:
+An error thrown from `acquire` is reported with one of these codes, whether
+the lease was for a worker slot, a replacement, or an attempt:
 
 | `acquire` throws | Code |
 | --- | --- |
 | Anything, once its request was cancelled | `CANCELLED` |
 | A `ConfigurationError`, such as `INVALID_CONFIG` for a missing API key | The error's own code |
-| An `EngineError`, such as `OPERATION_TIMEOUT` | The error's own code |
-| Any other error | `ENGINE_FAILURE` |
+| Any other error, an `EngineError` included | `ENGINE_FAILURE` |
 
 For an authenticated CDP connection, implement `cdpHeaders(lease, request)`
 and read credentials from `request.env` in the worker. Headers never travel

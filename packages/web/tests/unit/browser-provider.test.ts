@@ -10,7 +10,7 @@ import path from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { launch, prepare } from '@e2e-dev/core';
-import { ConfigurationError, type EngineDisposeOptions, type EngineProvisionOptions, type EngineProvisionResult } from '@e2e-dev/core/engine';
+import { ConfigurationError, EngineError, type EngineDisposeOptions, type EngineProvisionOptions, type EngineProvisionResult } from '@e2e-dev/core/engine';
 import type { ProviderRecordContext, ProviderRecording } from '../../src/provider-recording.ts';
 import { connectCdp } from '../../src/browser-connection.ts';
 import { web, type WebEngine } from '../../src/index.ts';
@@ -122,6 +122,18 @@ function grantLate(cloud: BrowserProvider, controller: AbortController): void {
     controller.abort();
     return acquire(request);
   };
+}
+
+/** Makes `cloud` hold back the lease of `slot` until `grant` is called: a service call that ignores the abort and has not answered. */
+function stallSlot(cloud: BrowserProvider, slot: number): { grant: () => void } {
+  const acquire = cloud.acquire.bind(cloud);
+  let grant = (): void => undefined;
+  const asked = new Promise<void>((resolve) => { grant = resolve; });
+  cloud.acquire = async (request) => {
+    if (request.slot === slot) await asked;
+    return acquire(request);
+  };
+  return { grant };
 }
 
 const prepareOptions = (demand: number, onNotice: (line: string) => void = () => undefined): EngineProvisionOptions => ({
@@ -482,12 +494,100 @@ describe('worker scope', () => {
     const options = { ...prepareOptions(1, (line) => lines.push(line)), signal: controller.signal };
     await expect(web({ browser: cloud.impl }).provision!(options)).rejects.toMatchObject({
       code: 'CANCELLED',
-      message: 'browser lease from "toy-cloud" arrived after the run was cancelled',
+      message: 'browser lease from "toy-cloud" cancelled',
     });
     expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
     expect(signals.map((signal) => signal.aborted)).toEqual([false]);
     expect(lines).toContain('toy-cloud: released 1 browser(s)');
     expect(lines).not.toContain('toy-cloud: leased lease-0');
+  });
+
+  it('asks the provider for nothing when prepare was cancelled before it asked', async () => {
+    const cloud = provider();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(web({ browser: cloud.impl }).provision!({ ...prepareOptions(2), signal: controller.signal })).rejects.toMatchObject({
+      code: 'CANCELLED',
+      message: 'browser lease from "toy-cloud" cancelled',
+    });
+    expect(cloud.acquired).toEqual([]);
+    expect(cloud.released).toEqual([]);
+  });
+
+  it('releases the granted slot as soon as prepare is cancelled, without waiting for a slot that never answers', async () => {
+    const cloud = provider();
+    const stalled = stallSlot(cloud.impl, 1);
+    const signals: AbortSignal[] = [];
+    const release = cloud.impl.release.bind(cloud.impl);
+    cloud.impl.release = async (granted, context) => {
+      signals.push(context.signal);
+      await release(granted, context);
+    };
+    const controller = new AbortController();
+    const lines: string[] = [];
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const preparing = web({ browser: cloud.impl })
+        .provision!({ ...prepareOptions(2, (line) => lines.push(line)), signal: controller.signal })
+        .catch((cause: unknown) => cause)
+        .finally(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lines).toContain('toy-cloud: leased lease-0');
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      // Slot 0 went back at the abort, under the rollback's signal, while slot 1 is still unanswered.
+      expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
+      expect(signals.map((signal) => signal.aborted)).toEqual([false]);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const detail = 'browser provider "toy-cloud" did not answer 1 browser request(s) within 30000ms';
+      expect(await preparing).toMatchObject({ code: 'CANCELLED', message: `browser lease from "toy-cloud" cancelled\n${detail}` });
+      expect(lines).toContain(`cleanup after failed prepare: ${detail}`);
+      // The grant that lands past the budget still goes back, once, under a live signal of its own.
+      stalled.grant();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1']);
+      expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('releases a slot granted after another failed as it arrives, once, and fails without spending the rest of the budget', async () => {
+    const cloud = provider({ failSlot: 1 });
+    const stalled = stallSlot(cloud.impl, 2);
+    vi.useFakeTimers();
+    try {
+      let settled = false;
+      const preparing = web({ browser: cloud.impl })
+        .provision!(prepareOptions(3))
+        .catch((cause: unknown) => cause)
+        .finally(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0']);
+      expect(settled).toBe(false);
+      stalled.grant();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await preparing).toMatchObject({ code: 'ENGINE_FAILURE', message: 'browser provider "toy-cloud" could not lease a browser: no capacity for slot 1' });
+      expect(cloud.released.map((lease) => lease.id)).toEqual(['lease-0', 'lease-1']);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reports an EngineError from acquire as ENGINE_FAILURE with the provider\'s own text, whatever its code', async () => {
+    const timedOut: BrowserProvider = {
+      name: 'slow',
+      acquire: async () => { throw new EngineError('OPERATION_TIMEOUT', 'session API timed out', { retryable: false }); },
+      release: async () => undefined,
+    };
+    await expect(prepared(timedOut, 1)).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: 'browser provider "slow" could not lease a browser: session API timed out',
+    });
   });
 
   it('fails the worker start when prepare handed it nothing it can read, or no lease', async () => {
