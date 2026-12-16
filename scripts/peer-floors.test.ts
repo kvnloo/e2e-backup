@@ -110,6 +110,22 @@ describe('sibling peer floors', () => {
     assert.match(check('0.25.0', [], { runner: '0.25.0', version: '0.10.1' }).problems.join(), /drops a supported minor/);
   });
 
+  it('preserves the required breaking minor when a 1.0 launch wins the batch', () => {
+    const launch = bump(engine, 'major', '**Release:** Launch 1.0.');
+    assert.deepEqual(check('0.23.0', [launch, breaking]).problems, []);
+    assert.match(check('0.23.0', [launch]).problems.join(), /drops a supported minor/);
+
+    const file = join(dir, 'engine/CHANGELOG.md');
+    const major = '## 1.0.0\n\n### Major Changes\n\n- **Release:** Launch 1.0.\n';
+    writeFileSync(file, major);
+    assert.match(check('0.23.0', [], { version: '1.0.0' }).problems.join(), /drops a supported minor/);
+    const combined = `${major}\n### Minor Changes\n\n- **Breaking:** Require a newer runner.\n`;
+    writeFileSync(file, combined);
+    assert.deepEqual(check('0.23.0', [], { version: '1.0.0' }).problems, []);
+    writeFileSync(file, `## 1.0.1\n\n### Patch Changes\n\n- Fix.\n\n${combined}`);
+    assert.deepEqual(check('0.23.0', [], { version: '1.0.1' }).problems, []);
+  });
+
   it('accepts the version awaiting a tag and the next pending patch independently', () => {
     writeFileSync(join(dir, 'runner/CHANGELOG.md'), '## 0.25.0\n');
     writeFileSync(join(dir, 'engine/CHANGELOG.md'), '## 0.11.0\n\n### Minor Changes\n\n- **Breaking:** New runner.\n');

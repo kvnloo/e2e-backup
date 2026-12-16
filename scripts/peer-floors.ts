@@ -53,11 +53,13 @@ function droppedMinor(range: string | undefined, floor: string, released: Iterab
   );
 }
 
-/** A retry can add a patch above the untagged minor that announced the break. */
+/** Changesets keeps a breaking minor under Minor Changes even when a major wins the batch. */
 function breakingMinor(previous: string, version: string, changelog: string): boolean {
   const [major, minor] = version.split('.');
-  if (major !== '0' || minor === previous.split('.')[1]) return false;
-  const entry = changelog.split(/^## /m).find((section) => section.startsWith(`0.${minor}.0\n`));
+  const series = `${major}.${minor}.`;
+  if (previous.startsWith(series)) return false;
+  // An interrupted publish can add a retry patch above the original announcement.
+  const entry = changelog.split(/^## /m).find((section) => section.startsWith(`${series}0\n`));
   const changes = entry?.split(/^### Minor Changes$/m)[1]?.split(/^### /m)[0];
   return changes?.includes(BREAKING) === true;
 }
