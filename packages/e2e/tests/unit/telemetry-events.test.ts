@@ -659,7 +659,7 @@ describe('the MCP session event', () => {
   });
 
   it('carries the client, the target, how it ended, and the calls by the runner\'s grammar and session tool names', () => {
-    const toolCalls = new Map([['tap', 3], ['observe', 2], ['locate', 2], ['run_code', 3], ['test_lines', 1], ['start_recording', 1], ['stop_recording', 1], ['acme_reset', 1]]);
+    const toolCalls = new Map([['tap', 3], ['observe', 2], ['activate', 1], ['locate', 2], ['run_code', 3], ['test_lines', 1], ['start_recording', 1], ['stop_recording', 1], ['acme_reset', 1]]);
     expect(mcpSessionEvent(summary({ toolCalls }), { name: 'claude-code', version: '2.1.0' })).toEqual({
       name: EVENT_MCP_SESSION,
       properties: {
@@ -675,9 +675,9 @@ describe('the MCP session event', () => {
         attached: true,
         duration_ms: 1234,
         sessions_open: 1,
-        calls_total: 16,
+        calls_total: 17,
         calls_failed: 2,
-        calls: { locate: 2, observe: 2, other: 1, run_code: 3, start_recording: 1, stop_recording: 1, tap: 3, test_lines: 1, tool: 2 },
+        calls: { activate: 1, locate: 2, observe: 2, other: 1, run_code: 3, start_recording: 1, stop_recording: 1, tap: 3, test_lines: 1, tool: 2 },
         error_codes: { LOCATOR_NOT_FOUND: 1, OTHER: 1 },
       },
     });

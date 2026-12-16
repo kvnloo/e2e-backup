@@ -201,13 +201,13 @@ describe('the built-in agent options', () => {
   });
 
   it('rejects the names of the tools the harness adds in an agent step, an e2e mcp session, and explore', () => {
-    const where = { complete_step: 'every agent step', locate: 'an e2e mcp session', report_finding: 'e2e explore', read_app_log: 'e2e explore' };
+    const where = { complete_step: 'every agent step', activate: 'an e2e mcp session', locate: 'an e2e mcp session', report_finding: 'e2e explore', read_app_log: 'e2e explore' };
     for (const [name, surface] of Object.entries(where)) {
       expect(() => resolve({ agents: { ux: { tools: { [name]: readOnlyTool() } } } })).toThrow(
         `agents.ux.tools.${name}: the ${name} tool name is reserved for the tool the harness adds in ${surface}; rename it`,
       );
     }
-    const sessionTools = Object.keys({ locate: true, run_code: true, test_lines: true, ...recordingTools({} as never) });
+    const sessionTools = Object.keys({ activate: true, locate: true, run_code: true, test_lines: true, ...recordingTools({} as never) });
     expect([...HARNESS_TOOL_NAMES.keys()].toSorted()).toEqual(['complete_step', FINDING_TOOL_NAME, APP_LOG_TOOL_NAME, ...sessionTools].toSorted());
   });
 

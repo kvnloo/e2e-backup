@@ -44,6 +44,7 @@ export const MCP_SESSION_SURFACE = 'an e2e mcp session';
 
 export const HARNESS_TOOL_NAMES: ReadonlyMap<string, string> = new Map([
   ['complete_step', 'every agent step'],
+  ['activate', MCP_SESSION_SURFACE],
   ['locate', MCP_SESSION_SURFACE],
   ['run_code', MCP_SESSION_SURFACE],
   ['test_lines', MCP_SESSION_SURFACE],

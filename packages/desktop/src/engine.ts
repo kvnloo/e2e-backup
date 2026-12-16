@@ -112,7 +112,7 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     },
     screens: {
       list: async (call) => held.value.screens(call),
-      focus: async ({ id }, call) => held.value.activateScreen(id, call),
+      focus: async ({ id, foreground }, call) => held.value.activateScreen(id, call, { foreground: foreground === true }),
       close: async ({ id }, call) => held.value.closeScreen(id, call),
     },
     extend: () => ({

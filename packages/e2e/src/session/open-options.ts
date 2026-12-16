@@ -38,6 +38,10 @@ export const OpenSessionArgsSchema = z
       .describe(
         'Only where the project has no config file: the engine to open on, with the app under test in its options: {package: "@e2e-dev/web", options: {app: {url: "http://localhost:3000"}}}. @e2e-dev/web needs app.url; @e2e-dev/mobile and @e2e-dev/desktop need app.bundleId or app.appPath, an appPath relative to the server\'s working directory. A bare package name calls its default export with no options (custom engines only; first-party engines require app). An option of this same shape is called first and replaced by its result, which is how an engine gets a device or browser provider: {package: "@e2e-dev/mobile", options: {platform: "ios", app: {bundleId: "com.example.app"}, device: {package: "@e2e-dev/limrun", export: "limrun", options: {region: "eu"}}}}. Excludes target, config, and test',
       ),
+    testLines: z
+      .boolean()
+      .optional()
+      .describe('Record and print the test line after each action, and expose locate and test_lines; default true for config-file sessions, false for ad-hoc engine sessions'),
   })
   .strict();
 
@@ -57,7 +61,7 @@ export function validateOpenSessionOptions(options: OpenSessionOptions, hints: S
   };
   const name = hints.argName;
   if (options.attach !== undefined) {
-    const clash = firstSet(options, ['target', 'config', 'test', 'engine', 'path', 'headed']);
+    const clash = firstSet(options, ['target', 'config', 'test', 'engine', 'path', 'headed', 'testLines']);
     if (clash !== undefined) refuse(`${name('attach')} cannot be combined with ${name(clash)}`);
     return;
   }

@@ -40,6 +40,8 @@ interface RunCodeOptions extends RunCodeSession {
   readonly screen: Pick<ScreenPresenter, 'update'>;
   readonly record?: ((drafted: readonly Drafted[]) => void) | undefined;
   readonly onFailed?: ((code: string, cause: unknown) => void) | undefined;
+  /** Omit test-authoring hints (`expect`, `services`, `Secrets`, `test_lines`) for lean ad-hoc sessions. */
+  readonly lean?: boolean | undefined;
 }
 
 interface RunCodeArgs {
@@ -59,8 +61,8 @@ interface Ended {
   readonly notes: readonly string[];
 }
 
-export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'mcp'): readonly string[] {
-  const hints = sessionHints(gateway);
+export function runCodeApi(session: RunCodeSession, options: { readonly gateway?: SessionGateway | undefined; readonly lean?: boolean | undefined } = {}): readonly string[] {
+  const hints = sessionHints(options.gateway ?? 'mcp');
   let context: object | undefined;
   let members: readonly string[] = [];
   let screen: readonly string[] = [];
@@ -75,6 +77,13 @@ export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'm
   }
   const windows = ['screens', 'waitForScreen', 'newScreen'].filter((name) => context !== undefined && name in context).map((name) => `${name}()`);
   const core = ['platform', 'metadata', 'app', 'screen', 'storage', ...windows].join(', ');
+  if (options.lean === true) {
+    return [
+      ...(screen.length === 0 ? [] : [`screen: ${screen.join(', ')}. The getBy* queries return locators.`]),
+      ...LEAN_RUN_CODE_API,
+      `context: ${core}${members.length === 0 ? '' : `; what the engine adds: ${members.join(', ')}`}.`,
+    ];
+  }
   return [
     'These are the objects an e2e test body gets; there is no page.',
     ...(screen.length === 0 ? [] : [`screen: ${screen.join(', ')}. The getBy* queries return locators.`]),
@@ -102,36 +111,57 @@ const SCREEN_HINTS = new Map([
   ['waitForURL', 'waitForURL(url)'],
 ]);
 
+const LOCATOR_API =
+  "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().";
+
+const APP_API =
+  'app: open(), open({ restart: true }), close(); logs and errors, where the engine reports them: await app.logs.snapshot() and await app.errors.snapshot() return what the app wrote to its console and the errors it did not catch so far. context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().';
+
+const LEAN_RUN_CODE_API: readonly string[] = [
+  LOCATOR_API,
+  APP_API,
+];
+
 const RUN_CODE_API: readonly string[] = [
-  "locator: the same getBy* queries, filter({ has: locator }), or(locator), first(), last(), nth(i); actions tap(), click(), doubleTap(), longPress(), fill(text), pressSequentially(text), clear(), press(key), check(), uncheck(), selectOption(value), hover(), dragTo(locator), scrollIntoView(), swipe({ direction: 'down' }), scrollUntilVisible(locator), scrollTo('bottom'), waitFor(), screenshot(label?); reads textContent(), allTextContents(), count(), inputValue(), getAttribute(name), isVisible(), isHidden(), isEnabled(), isDisabled(), isChecked(), boundingBox().",
+  LOCATOR_API,
   'expect(locator): toBeVisible, toBeHidden, toBeEnabled, toBeDisabled, toBeEditable, toBeChecked, toHaveText, toContainText, toHaveValue, toHaveAttribute, toHaveClass, toHaveCount, toHaveAccessibleName, toHaveRole, with .not. expect(screen): toHaveTitle on windows and toHaveURL on browsers. expect(value): toBe, toEqual, toContain, toMatch, toHaveLength, toBeGreaterThan, toBeLessThan, toBeTruthy.',
-  'app: open(), open({ restart: true }), close(); logs and errors, where the engine reports them: await app.logs.snapshot() and await app.errors.snapshot() return what the app wrote to its console and the errors it did not catch so far. context: storage.get(), storage.set(blob), storage.clear(); the last two leave the app closed until app.open().',
+  APP_API,
   "request: get, post, put, patch, delete, head(url, options?) and fetch(url, { method }) send an HTTP call from this process, a path against the app URL, with headers, params, json, body, timeout, redirect, signal and Fetch options. A stream body requires duplex: 'half'. It sends no cookie of the browser's. It returns a Fetch Response at headers unless you set integrity. Read the body once or clone it before reading. Example: const created = await request.post('/api/orders', { json: { sku: 'A1' } }); expect(created).toBeOK(); return await created.json(). The actionTimeout or timeout option bounds the wait for headers and any integrity check.",
   "services: the config's services by name, the same as the services fixture. Their functions are async, so await them: await services.email.sent().",
 ];
 
-function scopeNames(): string {
-  return [...BUILT_IN, 'context'].join(', ') + ', and console';
+function scopeNames(lean = false): string {
+  const names = lean ? ['screen', 'app', 'context'] : [...BUILT_IN, 'context'];
+  return names.join(', ') + ', and console';
 }
 
 export function runCodeTool(options: RunCodeOptions): ToolSet[string] {
   let handles = 0;
   const nextHandle = (): number => ++handles;
+  const lean = options.lean === true;
   return {
     description: [
-      `Run JavaScript against the live session: the body of an async function with ${scopeNames()} in scope, the objects a test body gets.`,
-      "await screen.getByLabel('Email').fill('ada@example.com'); await expect(screen.getByRole('status')).toHaveText('Saved');",
+      `Run JavaScript against the live session: the body of an async function with ${scopeNames(lean)} in scope.`,
+      ...(lean
+        ? ["await screen.getByLabel('Email').fill('ada@example.com');"]
+        : ["await screen.getByLabel('Email').fill('ada@example.com'); await expect(screen.getByRole('status')).toHaveText('Saved');"]),
       'It is ordinary JavaScript in Node, so variables, loops, conditionals, try/catch, functions, and await import() of a Node built-in or a file by its absolute path work. Read values, compute on them, and act on what you find in one call:',
       "const rows = screen.getByRole('listitem'); const prices = (await rows.allTextContents()).map((text) => Number(text.match(/\\$([\\d.]+)/)[1])); return { prices, sorted: prices.every((price, i) => i === 0 || prices[i - 1] <= price) };",
-      'return a JSON value to get it back; console.log lines come back too. The result lists each test line the code ran, then what changed on screen.',
-      ...runCodeApi(options, options.gateway),
+      lean
+        ? 'return a JSON value to get it back; console.log lines come back too. The result lists each step the code ran, then what changed on screen.'
+        : 'return a JSON value to get it back; console.log lines come back too. The result lists each test line the code ran, then what changed on screen.',
+      ...runCodeApi(options, { gateway: options.gateway, lean }),
       `Actions, matchers, and navigations wait like a test: on screen each waits timeout ms by default, and a timeout in a line's own options replaces it, so a loop rarely needs a sleep. Without timeout each waits ${String(RUN_CODE_TIMEOUT_MS)} ms, or the config's timeout when that is shorter.`,
       'A line that fails throws the error a test gets, whose code is the runner code (LOCATOR_NOT_FOUND, ASSERTION_FAILED, ...); uncaught, it stops the code and the app stays where it is. Await each line: a failure nothing awaited fails the call.',
-      "Lines that pass, except reads, join test_lines' draft in the order they ran. A read of a request response's body joins it too, unless the code read it in chunks, with getReader() or for await: the draft then says where to restore that loop.",
-      'The result shows <secret:name> where a configured secret value is.',
+      ...(lean
+        ? []
+        : [
+            "Lines that pass, except reads, join test_lines' draft in the order they ran. A read of a request response's body joins it too, unless the code read it in chunks, with getReader() or for await: the draft then says where to restore that loop.",
+            'The result shows <secret:name> where a configured secret value is.',
+          ]),
     ].join(' '),
     inputSchema: z.object({
-      code: z.string().min(1).describe(`JavaScript: the body of an async function; ${scopeNames()} are in scope`),
+      code: z.string().min(1).describe(`JavaScript: the body of an async function; ${scopeNames(lean)} are in scope`),
       timeout: z
         .number()
         .int()
