@@ -20,6 +20,7 @@ describe('windows', () => {
   it('closes a window that a beforeunload handler holds open', async () => {
     await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; new BrowserWindow({ show: false }).loadURL(${JSON.stringify(GUARDED)}); });`);
     await context.app.open();
+    await context.waitForScreen({ title: 'Loaded' });
     const guarded = await context.waitForScreen({ title: 'Guarded' });
 
     // Electron holds a window's close back for the guard even in a page its user never acted in, unlike a reload.
