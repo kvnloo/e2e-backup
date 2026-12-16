@@ -42,7 +42,7 @@ type ModelCall = {
     readonly role: string;
     readonly content: string | readonly {
       readonly type: string;
-      readonly output?: { readonly value?: readonly { readonly type: string; readonly data?: { readonly data?: unknown } }[] };
+      readonly output?: { readonly type: string; readonly value?: string | readonly { readonly type: string; readonly data?: { readonly data?: unknown } }[] };
     }[];
   }[];
 };
@@ -88,7 +88,8 @@ function inspectFile(file: string): Inspected {
 
 /**
  * An AI SDK model that asks for a screenshot, keeps the image the tool
- * answers with in `images`, and then passes the step.
+ * answers with in `images`, and then passes the step. A tool answer with no
+ * image fails the step at once, with what the tool said.
  */
 function screenshotModel(images: Uint8Array[]) {
   return {
@@ -97,7 +98,13 @@ function screenshotModel(images: Uint8Array[]) {
     modelId: 'scripted',
     async doGenerate({ prompt }: ModelCall) {
       const results = prompt.filter((message) => message.role === 'tool').flatMap((message) => (typeof message.content === 'string' ? [] : message.content));
-      const files = results.flatMap((part) => part.output?.value ?? []).filter((part) => part.type === 'file');
+      const [result] = results;
+      const value = result?.output?.value ?? [];
+      const files = (typeof value === 'string' ? [] : value).filter((part) => part.type === 'file');
+
+      if (result !== undefined && files.length === 0) {
+        throw new Error(`the screenshot tool answered with no image: ${JSON.stringify(result.output)}`);
+      }
 
       for (const file of files) {
         const data = file.data?.data;
@@ -107,7 +114,7 @@ function screenshotModel(images: Uint8Array[]) {
         }
       }
 
-      const call = files.length === 0 ? { toolName: 'screenshot', input: {} } : { toolName: 'complete_step', input: { status: 'passed', summary: 'Looked at the window.' } };
+      const call = result === undefined ? { toolName: 'screenshot', input: {} } : { toolName: 'complete_step', input: { status: 'passed', summary: 'Looked at the window.' } };
 
       return {
         content: [{ type: 'tool-call', toolCallId: String(results.length), toolName: call.toolName, input: JSON.stringify(call.input) }],

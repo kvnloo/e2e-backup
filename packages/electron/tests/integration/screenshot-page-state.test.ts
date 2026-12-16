@@ -7,9 +7,12 @@ import { describe, it } from 'vitest';
 import { expect } from 'e2e';
 import { dataUrl, launchApp } from './app.ts';
 
+/** Whether a window a test captures is shown: Windows captures nothing of a hidden one, and Linux draws on a virtual display. Hidden on macOS, where a shown one would take the developer's screen. */
+const SHOWN = process.platform !== 'darwin';
+
 /** The main process of an app with one window that shows `html`. */
 function showing(html: string): string {
-  return `app.whenReady().then(() => new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl(html))}));`;
+  return `app.whenReady().then(() => new BrowserWindow({ show: ${SHOWN} }).loadURL(${JSON.stringify(dataUrl(html))}));`;
 }
 
 describe('a screenshot', () => {

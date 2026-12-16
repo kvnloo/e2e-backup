@@ -4,20 +4,11 @@
  * page undoes or refuses it.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, it } from 'vitest';
+import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp } from './app.ts';
-
-const folders: string[] = [];
-
-afterEach(() => {
-  for (const folder of folders.splice(0)) {
-    rmSync(folder, { recursive: true, force: true });
-  }
-});
+import { dataUrl, launchApp, tempFolder } from './app.ts';
 
 /** An app whose one hidden window shows `html`. */
 function oneWindow(html: string): string {
@@ -186,8 +177,7 @@ describe('setInputFiles', () => {
   });
 
   it('gives a folder\'s files to an input that takes a folder, and refuses a folder or a file where it does not fit', async () => {
-    const folder = mkdtempSync(path.join(tmpdir(), 'e2e-electron-folder-'));
-    folders.push(folder);
+    const folder = tempFolder();
     mkdirSync(path.join(folder, 'sub'));
     writeFileSync(path.join(folder, 'a.txt'), 'a');
     writeFileSync(path.join(folder, 'sub', 'b.txt'), 'b');

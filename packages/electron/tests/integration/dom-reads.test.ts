@@ -162,6 +162,19 @@ describe('a link', () => {
 
     expect(await context.screen.tree()).toContain('https://example.com/help/faq');
   });
+
+  it('shows a link by its origin and path, without its query, fragment, or hidden text, while the locator reads the whole address', async () => {
+    await using context = await launchApp(oneWindow('<a href="https://example.com/confirm?code=SECRET#part">Confirm</a><p style="display:none">Unseen</p>'));
+    await context.app.open();
+
+    const tree = await context.screen.tree();
+
+    expect(tree).toContain('https://example.com/confirm');
+    expect(tree).not.toContain('SECRET');
+    expect(tree).not.toContain('#part');
+    expect(tree).not.toContain('Unseen');
+    await expect(context.screen.getByRole('link', 'Confirm')).toHaveAttribute('href', 'https://example.com/confirm?code=SECRET#part');
+  });
 });
 
 describe('a display: contents wrapper', () => {

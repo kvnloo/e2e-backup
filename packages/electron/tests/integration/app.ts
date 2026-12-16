@@ -56,6 +56,14 @@ export async function launchApp(main: string, options: Omit<LaunchOptions<Engine
   return await launch(electron({ executablePath }), { app: { appPath: '.' }, timeout: 20_000, ...options, cwd: directory });
 }
 
+/** A new empty folder of the test's own, removed after the test as an app's folder is. */
+export function tempFolder(): string {
+  const directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-'));
+  directories.push(directory);
+
+  return directory;
+}
+
 /** A URL that shows `html`, for `loadURL` in an app's main process. */
 export function dataUrl(html: string): string {
   return `data:text/html,${encodeURIComponent(html)}`;
