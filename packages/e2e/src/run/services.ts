@@ -9,13 +9,21 @@
  */
 
 import { deserialize, serialize } from 'node:v8';
-import { errorMessage, InfrastructureError, ConfigurationError, TestError } from '@e2e-dev/core/lib/internal/errors';
-import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
+import { errorMessage, InfrastructureError, ConfigurationError, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { optionalBoolean, timerMs } from '@e2e-dev/core/lib/config/validate';
+import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
 import { holdSecretRegistry, type SecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { Service } from '../types/services.ts';
 
 /** Marker returned when a wait ends because the runner stopped waiting. */
 const ABORTED = Symbol('aborted');
+
+/**
+ * Errors thrown when a service reads itself or a service listed after it.
+ * They keep their `INVALID_CONFIG` code when thrown from `start`, where other
+ * errors are wrapped as start or stop failures.
+ */
+const ORDER_ERRORS = new WeakSet<Error>();
 
 /** A path into a value: object keys and array indexes. */
 type ValuePath = readonly (string | number)[];
@@ -45,6 +53,12 @@ export type ServiceReply = { readonly result: string } | { readonly error: strin
 
 /** Sends a call for function index `call` with serialized `args` to the runner process. */
 export type ServiceCaller = (call: number, args: string) => Promise<ServiceReply>;
+
+/**
+ * A configured `services` entry: a service, or a function that creates one
+ * from the values of the services listed before it.
+ */
+export type ServiceEntry = Service<object, boolean> | ((context: { readonly services: never }) => unknown);
 
 /** Tracks a service generator that has been created so it can be resumed on stop. */
 type StartedService = {
@@ -85,6 +99,8 @@ export type ServiceHooks = {
 
 /** Started services for an active run. */
 export type RunServices = {
+  /** The started services, in startup order, with the service each function entry created. */
+  readonly started: readonly (readonly [string, Service<object, boolean>])[];
   /** Serialized service values ready to send to workers. */
   readonly wire: ServiceWire;
   /** Runs a service function with serialized arguments and resolves to its serialized result or error. */
@@ -98,21 +114,15 @@ export type RunServices = {
 
 /** Empty `RunServices` used when no services were started. */
 export const NO_SERVICES: RunServices = {
+  started: [],
   wire: { data: encode({}), functions: [] },
   call: async () => errorReply(new Error("this run doesn't have any services")),
   stop: async () => undefined,
 };
 
-/**
- * The services to start for `targets`, in config order: every service that
- * starts on its own, and each service with `autoStart: false` that one of
- * `targets` lists in `needs`.
- */
-export function neededServices(
-  services: readonly (readonly [string, Service<object, boolean>])[],
-  targets: readonly { readonly needs: readonly string[] }[],
-): readonly (readonly [string, Service<object, boolean>])[] {
-  return services.filter(([name, service]) => service.autoStart !== false || targets.some((target) => target.needs.includes(name)));
+/** Whether the service `name` starts when the targets list `needs`: it starts on its own, or `needs` lists it. */
+export function startsFor(name: string, service: Service<object, boolean>, needs: readonly string[]): boolean {
+  return service.autoStart !== false || needs.includes(name);
 }
 
 /**
@@ -168,6 +178,7 @@ export function mergeServices(parts: readonly RunServices[]): RunServices {
   const remaining = [...parts];
 
   return {
+    started: parts.flatMap((part) => part.started),
     wire: { data: encode(values), functions: functions.map(({ path }) => path) },
     call: forwardCalls(functions),
     stop: async (onFailure) => {
@@ -196,9 +207,95 @@ function forwardCalls(functions: readonly { readonly call: ServiceCaller; readon
 }
 
 /**
- * Starts `services` in order and validates each yielded value. If `signal`
- * aborts, remaining services don't start. If a service fails to start, any
- * services already created are stopped before the error is rethrown.
+ * Checks that `value`, found at `path`, is a service from `defineService`.
+ * Services are checked structurally rather than with `instanceof` because
+ * the config may import a different copy of `e2e`.
+ */
+export function checkService(path: string, value: unknown): Service<object, boolean> {
+  if (!isService(value)) {
+    throw new ConfigurationError('INVALID_CONFIG', `${path} must be a service from defineService({ async *start() { ... } })`);
+  }
+
+  rejectUnknownKeys(path, value, ['start', 'autoStart', 'startupTimeout', 'shutdownTimeout']);
+  optionalBoolean(value.autoStart, `${path}.autoStart`);
+  timerMs(value.startupTimeout, `${path}.startupTimeout`);
+  timerMs(value.shutdownTimeout, `${path}.shutdownTimeout`);
+
+  return value;
+}
+
+/** Whether `value` is a plain object with a `start` function. Its options are checked by `checkService`. */
+function isService(value: unknown): value is Service<object, boolean> {
+  return isPlainObject(value) && typeof value['start'] === 'function';
+}
+
+/**
+ * Calls the function entry `services.<name>` and returns the service it
+ * creates. The function receives the values of `earlier` as tests do:
+ * copies, with each function sent through `earlier.call`. `names` lists every
+ * configured service in startup order. Reading a service listed after
+ * `name`, or `name` itself, throws, and reading an earlier service that
+ * didn't start gives `undefined`.
+ *
+ * Like an `env` function, the function is setup code: an error it throws
+ * that isn't a config or infrastructure error becomes `INVALID_CONFIG`.
+ */
+export function createService(
+  name: string,
+  create: Exclude<ServiceEntry, Service<object, boolean>>,
+  names: readonly string[],
+  earlier: Pick<RunServices, 'wire' | 'call'>,
+): Service<object, boolean> {
+  const later = new Set(names.slice(names.indexOf(name)));
+
+  const services = new Proxy(copyServiceValues(earlier.wire, earlier.call), {
+    get: (values, key, receiver) => {
+      if (typeof key !== 'string' || !names.includes(key)) {
+        return Reflect.get(values, key, receiver);
+      }
+
+      if (!later.has(key)) {
+        return Object.hasOwn(values, key) ? values[key] : undefined;
+      }
+
+      const error = new ConfigurationError(
+        'INVALID_CONFIG',
+        key === name
+          ? `service "${name}" read its own value. A service reads only the services listed before it`
+          : `service "${name}" read services.${key}, which starts after it. List "${key}" before "${name}" in services`,
+      );
+
+      ORDER_ERRORS.add(error);
+
+      throw error;
+    },
+  });
+
+  let created: unknown;
+
+  try {
+    created = Reflect.apply(create, undefined, [{ services }]);
+  } catch (cause) {
+    throw isE2EError(cause) && cause.category !== 'test' ? cause : new ConfigurationError('INVALID_CONFIG', `services.${name} threw: ${errorMessage(cause)}`, { cause });
+  }
+
+  if (created instanceof Promise) {
+    // The rejection of a promise returned by mistake would go unhandled.
+    void created.catch(() => undefined);
+
+    throw new ConfigurationError('INVALID_CONFIG', `services.${name} must return a service, not a promise. Put async work inside start`);
+  }
+
+  return checkService(`services.${name}()`, created);
+}
+
+/**
+ * Starts `services` in order and validates each yielded value. A function
+ * entry is called right before its service starts, with the values of the
+ * services started before it. A service with `autoStart: false` starts only
+ * when `needs` lists it. If `signal` aborts, remaining services don't start.
+ * If a service fails to start, any services already created are stopped
+ * before the error is rethrown.
  *
  * When `force` aborts (a second Ctrl+C), the active service's stop signal
  * aborts along with the signals of any remaining services.
@@ -208,7 +305,8 @@ function forwardCalls(functions: readonly { readonly call: ServiceCaller; readon
  * `e2e run` installs it for the whole run instead.
  */
 export async function startServices(
-  services: readonly (readonly [string, Service<object, boolean>])[],
+  services: readonly (readonly [string, ServiceEntry])[],
+  needs: readonly string[],
   signal: AbortSignal,
   force: AbortSignal,
   hooks: ServiceHooks,
@@ -216,9 +314,43 @@ export async function startServices(
 ): Promise<RunServices> {
   const hold = (): (() => void) => (registry === undefined ? () => undefined : holdSecretRegistry(registry));
   const started: StartedService[] = [];
+  const ready: (readonly [string, Service<object, boolean>])[] = [];
+  const names = services.map(([name]) => name);
   // A null prototype keeps a service named `__proto__` as a plain key.
   const values: Record<string, unknown> = Object.create(null);
   const functions: { readonly path: ValuePath; readonly call: ServiceFunction }[] = [];
+
+  const wire = (): ServiceWire => ({ data: encode(values), functions: functions.map(({ path }) => path) });
+
+  const call: ServiceCaller = async (index, args) => {
+    const entry = functions[index];
+
+    if (entry === undefined) {
+      return errorReply(new Error(`no service function has index ${index}`));
+    }
+
+    let result: unknown;
+
+    try {
+      const decoded = decode(args);
+
+      result = await entry.call(Array.isArray(decoded) ? decoded : []);
+    } catch (cause) {
+      return errorReply(cause);
+    }
+
+    try {
+      const copy = copyValue(result, [], {
+        to: 'the caller',
+        refuse: (problem) => new Error(`it returned ${problem}`),
+        copies: new Map(),
+      });
+
+      return { result: encode(copy) };
+    } catch (cause) {
+      return errorReply(cause);
+    }
+  };
 
   const stop = async (onFailure: (cause: unknown) => void): Promise<void> => {
     const stopping = started.splice(0).toReversed();
@@ -255,9 +387,15 @@ export async function startServices(
   const release = hold();
 
   try {
-    for (const [name, service] of services) {
+    for (const [name, entry] of services) {
       if (signal.aborted) {
         break;
+      }
+
+      const service = typeof entry === 'function' ? createService(name, entry, names, { wire: wire(), call }) : entry;
+
+      if (!startsFor(name, service, needs)) {
+        continue;
       }
 
       hooks.starting(name);
@@ -281,8 +419,8 @@ export async function startServices(
       values[name] = copyValue(value, [], {
         to: 'tests',
         refuse: (problem) => new ConfigurationError('INVALID_SERVICE_VALUE', `service "${name}" yielded ${problem}`),
-        onFunction: (call, path) => {
-          functions.push({ path: [name, ...path], call });
+        onFunction: (run, path) => {
+          functions.push({ path: [name, ...path], call: run });
 
           return null;
         },
@@ -291,40 +429,14 @@ export async function startServices(
         copies: new Map(),
       });
 
+      ready.push([name, service]);
       hooks.ready(name, Date.now() - startedAt);
     }
 
     return {
-      wire: { data: encode(values), functions: functions.map(({ path }) => path) },
-      call: async (call, args) => {
-        const entry = functions[call];
-
-        if (entry === undefined) {
-          return errorReply(new Error(`no service function has index ${call}`));
-        }
-
-        let result: unknown;
-
-        try {
-          const decoded = decode(args);
-
-          result = await entry.call(Array.isArray(decoded) ? decoded : []);
-        } catch (cause) {
-          return errorReply(cause);
-        }
-
-        try {
-          const copy = copyValue(result, [], {
-            to: 'the caller',
-            refuse: (problem) => new Error(`it returned ${problem}`),
-            copies: new Map(),
-          });
-
-          return { result: encode(copy) };
-        } catch (cause) {
-          return errorReply(cause);
-        }
-      },
+      started: ready,
+      wire: wire(),
+      call,
       stop,
     };
   } catch (cause) {
@@ -469,7 +581,9 @@ async function stopService({ name, generator, controller, first, settled, shutdo
 
   const untilStopped = async <T>(promise: Promise<T>): Promise<T> => {
     const outcome = await Promise.race([promise, expired]).catch((cause: unknown) => {
-      throw new InfrastructureError('SERVICE_STOP_FAILED', `service "${name}" failed to stop: ${errorMessage(cause)}`, { cause });
+      throw cause instanceof Error && ORDER_ERRORS.has(cause)
+        ? cause
+        : new InfrastructureError('SERVICE_STOP_FAILED', `service "${name}" failed to stop: ${errorMessage(cause)}`, { cause });
     });
 
     if (outcome !== ABORTED) {
@@ -525,8 +639,12 @@ async function stopService({ name, generator, controller, first, settled, shutdo
   }
 }
 
-/** Wraps a service startup error with the service name. */
-function startFailure(name: string, cause: unknown): InfrastructureError {
+/** Wraps a service startup error with the service name. A read of a service listed after it keeps its own error. */
+function startFailure(name: string, cause: unknown): Error {
+  if (cause instanceof Error && ORDER_ERRORS.has(cause)) {
+    return cause;
+  }
+
   return new InfrastructureError('SERVICE_START_FAILED', `service "${name}" failed to start: ${errorMessage(cause)}`, { cause });
 }
 

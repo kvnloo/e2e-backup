@@ -62,7 +62,7 @@ import { failedSkipIds, recordSinceLastRun, type SinceLastRun } from './since-la
 import { carryForward, fileDurationKey, lastFailedIds, readLastRun, readWithReruns, reportArtifactPaths, retainCollectedHistory, type RerunCollection } from './last-run.ts';
 import { loadTimings, writeTimings } from './timings.ts';
 import { childProcessSpawner } from './worker/handle.ts';
-import { copyServiceValues, neededServices, NO_SERVICES, pickServices, startServices, type RunServices } from './services.ts';
+import { copyServiceValues, NO_SERVICES, pickServices, startServices, startsFor, type RunServices } from './services.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { RecordingMode } from '../types/project.ts';
 import type { BuiltinReporter, E2EConfig, Reporter } from '../run-types.ts';
@@ -1194,12 +1194,12 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     const serviceStep = (name: string) => ({ kind: 'service' as const, label: `service "${name}"` });
     const activeNames = new Set(plans.filter((plan) => plan.setupUnits.length + plan.fileUnits.length > 0).map((plan) => plan.target.name));
     const activeTargets = targets.filter((target) => activeNames.has(target.name));
-    const started = new Set(neededServices(config.services, activeTargets).map(([name]) => name));
 
     if (hasWork) {
       services = await debug.time('services.start', () =>
         startServices(
-          config.services.filter(([name]) => started.has(name)),
+          config.services,
+          activeTargets.flatMap((target) => target.needs),
           interrupted,
           forceController.signal,
           {
@@ -1222,7 +1222,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     // the `autoStart: false` services it needs, since none started for it.
     const views = new Map<string, ServiceView>();
     const serviceView = (target: ResolvedTarget): ServiceView => {
-      const names = neededServices(config.services, [target]).map(([name]) => name).filter((name) => started.has(name));
+      const names = services.started.filter(([name, service]) => startsFor(name, service, target.needs)).map(([name]) => name);
       const key = JSON.stringify(names);
       const known = views.get(key);
 

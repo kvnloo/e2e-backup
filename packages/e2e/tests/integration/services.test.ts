@@ -3309,3 +3309,348 @@ require('node:http').createServer((request, response) => {
     });
   });
 });
+
+describe('services that read the services listed before them', { timeout: 60_000 }, () => {
+  const projects: FixtureProject[] = [];
+
+  afterEach(() => {
+    for (const project of projects.splice(0)) {
+      project.cleanup();
+    }
+  });
+
+  /** A test file whose test logs what `services.seed` holds. */
+  const SEED_TEST = `import { appendFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+test('reads seed', async ({ services }) => {
+  appendFileSync(new URL('../events.log', import.meta.url), 'test ' + JSON.stringify(services['seed']) + '\\n');
+});
+`;
+
+  /** A project with an empty `events.log` and `SEED_TEST`. */
+  function seedProject(files: Readonly<Record<string, string>> = {}): FixtureProject {
+    const project = createProject({ 'events.log': '', 'tests/a.e2e.ts': SEED_TEST, ...files });
+
+    projects.push(project);
+
+    return project;
+  }
+
+  /** Appends `line` to the `events.log` of `project`. */
+  const log = (project: FixtureProject, line: string) => appendFileSync(path.join(project.dir, 'events.log'), `${line}\n`);
+
+  /** A service that logs its start and stop to `events.log` and yields `value`. */
+  const yielding = (project: FixtureProject, name: string, value: object, autoStart?: boolean): Service<object, boolean> =>
+    defineService({
+      ...(autoStart === undefined ? {} : { autoStart }),
+      async *start() {
+        log(project, `start ${name}`);
+
+        yield value;
+
+        log(project, `stop ${name}`);
+      },
+    });
+
+  /** Runs the project's tests on one fake target with `services`. */
+  const runWith = (project: FixtureProject, services: NonNullable<E2EConfig['services']>) =>
+    runExisting(project, { config: { services, targets: [{ name: 'fake', engine: createFakeEngine().engine }] } });
+
+  it('gives a service a copy of the value of a service listed before it, after that service yields', async () => {
+    const project = seedProject();
+    const backend = { url: 'http://backend.test', users: ['ada'] };
+
+    const outcome = await runWith(project, {
+      backend: yielding(project, 'backend', backend),
+      seed: ({ services }: { readonly services: { readonly backend?: { url: string; users: string[] } } }) => {
+        log(project, 'create seed');
+        services.backend?.users.push('grace');
+
+        return yielding(project, 'seed', { url: services.backend?.url, users: services.backend?.users });
+      },
+    });
+
+    expect(runErrors(outcome)).toEqual([]);
+    expect(eventLines(project)).toEqual([
+      'start backend',
+      'create seed',
+      'start seed',
+      'test {"url":"http://backend.test","users":["ada","grace"]}',
+      'stop seed',
+      'stop backend',
+    ]);
+    expect(backend.users).toEqual(['ada']);
+  });
+
+  it('calls a function of a service listed before it as an async function', async () => {
+    const project = seedProject();
+
+    const outcome = await runWith(project, {
+      backend: yielding(project, 'backend', { login: (user: string) => `token for ${user}` }),
+      seed: ({ services }: { readonly services: { readonly backend?: { login(user: string): Promise<string> } } }) =>
+        defineService({
+          async *start() {
+            const pending = services.backend?.login('ada');
+
+            yield { pending: pending instanceof Promise, token: await pending };
+          },
+        }),
+    });
+
+    expect(runErrors(outcome)).toEqual([]);
+    expect(eventLines(project)[1]).toBe('test {"pending":true,"token":"token for ada"}');
+  });
+
+  it('fails the run with INVALID_CONFIG when a service reads itself or a service listed after it, in its function or in start, and stops the services that started', async () => {
+    const later = 'service "seed" read services.worker, which starts after it. List "worker" before "seed" in services';
+    const stoppedEarly = ['start backend', 'stop backend'];
+    const itself = 'service "seed" read its own value. A service reads only the services listed before it';
+
+    const cases = [
+      {
+        read: 'worker',
+        message: later,
+        events: stoppedEarly,
+        seed: ({ services }: { readonly services: Readonly<Record<string, unknown>> }) => {
+          void services['worker'];
+
+          return defineService({ async *start() { yield {}; } });
+        },
+      },
+      {
+        read: 'seed',
+        message: itself,
+        events: stoppedEarly,
+        seed: ({ services }: { readonly services: Readonly<Record<string, unknown>> }) => {
+          void services['seed'];
+
+          return defineService({ async *start() { yield {}; } });
+        },
+      },
+      {
+        read: 'worker in start',
+        message: later,
+        events: stoppedEarly,
+        seed: ({ services }: { readonly services: Readonly<Record<string, unknown>> }) =>
+          defineService({
+            async *start() {
+              void services['worker'];
+              yield {};
+            },
+          }),
+      },
+      {
+        read: 'seed after yield',
+        message: itself,
+        events: ['start backend', 'start worker', 'test {}', 'stop worker', 'stop backend'],
+        seed: ({ services }: { readonly services: Readonly<Record<string, unknown>> }) =>
+          defineService({
+            async *start() {
+              yield {};
+              void services['seed'];
+            },
+          }),
+      },
+    ];
+
+    for (const { read, message, events, seed } of cases) {
+      const project = seedProject();
+
+      const outcome = await runWith(project, {
+        backend: yielding(project, 'backend', {}),
+        seed,
+        worker: yielding(project, 'worker', {}),
+      });
+
+      expect({ read, errors: runErrors(outcome), exitCode: outcome.exitCode }).toEqual({ read, errors: [{ code: 'INVALID_CONFIG', message }], exitCode: 2 });
+      expect({ read, events: eventLines(project) }).toEqual({ read, events });
+    }
+  });
+
+  it('fails the run with INVALID_CONFIG when a service function returns no service, throws, or is async, and stops the services that started', async () => {
+    const cases = [
+      { seed: () => ({ url: 'http://seed.test' }), message: 'services.seed() must be a service from defineService({ async *start() { ... } })' },
+      {
+        seed: () => {
+          throw new Error('no seed data');
+        },
+        message: 'services.seed threw: no seed data',
+      },
+      {
+        seed: async () => {
+          throw new Error('no seed data');
+        },
+        message: 'services.seed must return a service, not a promise. Put async work inside start',
+      },
+    ];
+
+    for (const { seed, message } of cases) {
+      const project = seedProject();
+
+      // @ts-expect-error each function returns what a service function must not, which the runner refuses
+      const outcome = await runWith(project, { backend: yielding(project, 'backend', {}), seed });
+
+      expect({ errors: runErrors(outcome), exitCode: outcome.exitCode }).toEqual({ errors: [{ code: 'INVALID_CONFIG', message }], exitCode: 2 });
+      expect(eventLines(project)).toEqual(['start backend', 'stop backend']);
+    }
+  });
+
+  it('calls the function of a service with autoStart: false that no target needs without starting it, and other services read it as undefined', async () => {
+    const project = seedProject();
+
+    const outcome = await runWith(project, {
+      payments: () => {
+        log(project, 'create payments');
+
+        return yielding(project, 'payments', { url: 'http://payments.test' }, false);
+      },
+      seed: ({ services }: { readonly services: { readonly payments?: { url: string } } }) => yielding(project, 'seed', { payments: services.payments?.url ?? 'none' }),
+    });
+
+    expect(runErrors(outcome)).toEqual([]);
+    expect(eventLines(project)).toEqual(['create payments', 'start seed', 'test {"payments":"none"}', 'stop seed']);
+  });
+
+  it('starts a service with autoStart: false from its function for a target that needs it, and hides it from a target that does not', async () => {
+    const project = seedProject({
+      'tests/a.e2e.ts': `import { appendFileSync } from 'node:fs';
+import { test } from 'e2e';
+
+for (const name of ['web', 'ios']) {
+  test('sees the services on ' + name, { targets: [name] }, async ({ services }) => {
+    appendFileSync(new URL('../events.log', import.meta.url), name + ' sees ' + JSON.stringify(services['payments']) + '\\n');
+  });
+}
+`,
+    });
+
+    const outcome = await runExisting(project, {
+      config: {
+        services: { payments: () => yielding(project, 'payments', { url: 'http://payments.test' }, false) },
+        targets: [
+          { name: 'web', engine: createFakeEngine().engine, needs: ['payments'] },
+          { name: 'ios', engine: createFakeEngine().engine },
+        ],
+      },
+    });
+
+    expect(runErrors(outcome)).toEqual([]);
+
+    const lines = eventLines(project);
+
+    expect(lines[0]).toBe('start payments');
+    expect(lines.slice(1, 3).toSorted()).toEqual(['ios sees undefined', 'web sees {"url":"http://payments.test"}']);
+    expect(lines.slice(3)).toEqual(['stop payments']);
+  });
+
+  it('reads an unstarted service named like an Object member as undefined, not as the inherited member', async () => {
+    const project = seedProject();
+
+    const outcome = await runWith(project, {
+      toString: yielding(project, 'toString', {}, false),
+      seed: ({ services }: { readonly services: { readonly toString?: unknown } }) => yielding(project, 'seed', { skipped: services.toString === undefined }),
+    });
+
+    expect(runErrors(outcome)).toEqual([]);
+    expect(eventLines(project)).toEqual(['start seed', 'test {"skipped":true}', 'stop seed']);
+  });
+
+  describe('e2e mcp', () => {
+    /** A session host on a fresh project whose sessions load `configFor(project)`. */
+    function mcpHost(configFor: (project: FixtureProject) => E2EConfig) {
+      const project = seedProject();
+
+      const host = new SessionHost({
+        locateConfig: () => path.join(project.dir, 'e2e.config.ts'),
+        loadConfig: async (configPath) => ({ ...resolveConfig(configFor(project), { projectRoot: project.dir, env: {}, configPath }), configPath }),
+        loadEngineConfig: async () => {
+          throw new Error('no engine sessions here');
+        },
+        env: {},
+        headed: false,
+        log: () => undefined,
+        maxSessions: 3,
+      });
+
+      return { project, host };
+    }
+
+    /** The id an opening text names. */
+    const sessionId = (opening: string): string => /^Session (\S+) open/.exec(opening)?.[1] ?? '';
+
+    /** What `code` returns in session `id`. */
+    const runCode = async (host: InstanceType<typeof SessionHost>, id: string, code: string): Promise<string> =>
+      JSON.stringify((await host.call(id, 'run_code', { code }, { signal: new AbortController().signal })).content);
+
+    it('starts the service once for sessions that share it, calling the function for each session', async () => {
+      const { project, host } = mcpHost((dir) => ({
+        services: {
+          backend: yielding(dir, 'backend', { url: 'http://backend.test' }),
+          seed: ({ services }: { readonly services: { readonly backend?: { url: string } } }) => {
+            log(dir, 'create seed');
+
+            return yielding(dir, 'seed', { url: services.backend?.url });
+          },
+        },
+        targets: [{ name: 'web', engine: createFakeEngine().engine }],
+      }));
+
+      try {
+        const first = sessionId(await host.open({ target: 'web' }));
+
+        await host.open({ target: 'web' });
+
+        expect(await runCode(host, first, 'return services.seed.url;')).toContain('http://backend.test');
+        expect(eventLines(project)).toEqual(['start backend', 'create seed', 'start seed', 'create seed']);
+      } finally {
+        await host.closeAll('done');
+      }
+    });
+
+    it('lets a service function read credentials', async () => {
+      const { host } = mcpHost((dir) => ({
+        credentials: { admin: { username: 'ada', password: 'admin-password-1' } },
+        services: { seed: () => yielding(dir, 'seed', { user: credentials.user('admin').username }) },
+        targets: [{ name: 'web', engine: createFakeEngine().engine }],
+      }));
+
+      try {
+        const id = sessionId(await host.open({ target: 'web' }));
+
+        expect(await runCode(host, id, 'return services.seed.user;')).toContain('ada');
+      } finally {
+        await host.closeAll('done');
+      }
+    });
+
+    it('stops a service once no open session needs it, while a shared service that read it keeps running', async () => {
+      const { project, host } = mcpHost((dir) => ({
+        services: {
+          backend: yielding(dir, 'backend', { url: 'http://backend.test' }, false),
+          seed: ({ services }: { readonly services: { readonly backend?: { url: string } } }) => yielding(dir, 'seed', { url: services.backend?.url ?? 'none' }),
+        },
+        targets: [
+          { name: 'shop', engine: createFakeEngine().engine, needs: ['backend'] },
+          { name: 'phone', engine: createFakeEngine().engine },
+        ],
+      }));
+
+      try {
+        const shop = sessionId(await host.open({ target: 'shop' }));
+        const phone = sessionId(await host.open({ target: 'phone' }));
+
+        await host.close('done', shop);
+
+        expect(eventLines(project)).toEqual(['start backend', 'start seed', 'stop backend']);
+        expect(await runCode(host, phone, 'return services.seed.url;')).toContain('http://backend.test');
+
+        await host.close('done', phone);
+
+        expect(eventLines(project)).toEqual(['start backend', 'start seed', 'stop backend', 'stop seed']);
+      } finally {
+        await host.closeAll('done');
+      }
+    });
+  });
+});

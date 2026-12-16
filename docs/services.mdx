@@ -219,6 +219,51 @@ test('charges the card', { targets: ['shop'] }, async ({ screen, services }) => 
 });
 ```
 
+## Use a service in another service
+
+If a service uses services listed before it, write its entry as a function that
+takes `{ services }` and returns the service. e2e calls it after the earlier
+services have yielded:
+
+```ts title="e2e.config.ts"
+import { defineConfig, defineService, type ServiceFactories, type ServiceValues } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { startBackend } from './services/backend.ts';
+
+interface Services extends Partial<ServiceValues<typeof services>> {}
+
+const services = {
+  backend: defineService({
+    async *start({ signal }) {
+      const server = await startBackend({ signal });
+
+      yield { url: server.url, createUser: (name: string) => server.createUser(name) };
+
+      await server.close();
+    },
+  }),
+
+  seed: ({ services }) =>
+    defineService({
+      async *start() {
+        yield { user: await services.backend?.createUser('ada') };
+      },
+    }),
+} satisfies ServiceFactories<Services>;
+
+export default defineConfig({
+  services,
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+});
+```
+
+You get the same copies here as in tests, so `createUser` is an async function.
+Declare `Services` as an interface and check the object with
+`satisfies ServiceFactories<Services>` so `services` is typed in each function.
+Every entry is typed as possibly `undefined`. See
+[`services`](/reference/config#services) for the rules on which services a
+function can read.
+
 ## Use a service in agent tools
 
 An agent tool can call a service too. Make the `tools` entry a function that

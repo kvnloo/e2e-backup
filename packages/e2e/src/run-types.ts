@@ -257,11 +257,12 @@ export interface E2EConfig<Services = Readonly<Record<string, unknown>>> extends
   filters?: readonly TestFilter[];
   /**
    * Dependencies of the app under test, keyed by name and defined with
-   * `defineService`. Services start in key order before the app commands and
-   * stop in reverse order after the app commands. `e2e run` and `e2e explore`
-   * share one instance of each across all workers, and `e2e mcp` shares one
-   * across sessions open on one config file. Tests read their values through
-   * the `services` fixture, and an
+   * `defineService`, or with a function that returns one from the values of
+   * the services listed before it. Services start in key order before the
+   * app commands and stop in reverse order after the app commands.
+   * `e2e run` and `e2e explore` share one instance of each across all
+   * workers, and `e2e mcp` shares one across sessions open on one config
+   * file. Tests read their values through the `services` fixture, and an
    * `app.command.env` function receives them through its argument.
    */
   services?: ServiceMap;

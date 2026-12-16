@@ -107,7 +107,7 @@ import {
   VERDICT_RULES,
   type ScreenOutput,
 } from '../../src/agent/public.ts';
-import type { AgentToolFactory, Report, ServiceValues, TestFixtures, WorkerFixtures } from '../../src/index.ts';
+import type { AgentToolFactory, Report, ServiceFactories, ServiceValues, TestFixtures, WorkerFixtures } from '../../src/index.ts';
 import type { ToolSet } from 'ai';
 import type { LanguageModelV2, LanguageModelV3, LanguageModelV4 } from '@ai-sdk/provider';
 import { chatgpt } from '../../src/oauth/chatgpt.ts';
@@ -2269,6 +2269,103 @@ const neededTarget: Target = { engine: paneEngine, needs: ['payments'] };
 defineConfig({ services: { mailbox, payments }, targets: [{ ...neededTarget, engine: paneEngine }] });
 // @ts-expect-error a target lists the services it needs as an array
 ({ targets: [{ engine: paneEngine, needs: 'payments' }] }) satisfies E2EConfig;
+
+// A services entry can be a function that creates its service from the
+// values of the services listed before it. ServiceFactories types what it
+// receives through an interface that extends the values of the services,
+// each possibly undefined.
+declare function signIn(url: string | undefined): Promise<string>;
+interface SeededServices extends Partial<ServiceValues<typeof seededServices>> {}
+const seededServices = {
+  mailbox,
+  backend: defineService({ async *start() { yield { url: 'http://127.0.0.1:4000' }; } }),
+  seed: ({ services }) =>
+    defineService({
+      async *start() {
+        // @ts-expect-error a plain service a function entry reads may be undefined
+        void services.backend.url;
+        // @ts-expect-error a yielded function becomes an async function
+        services.mailbox?.count('ada') satisfies number | undefined;
+        services.mailbox?.count('ada') satisfies Promise<number> | undefined;
+        services.mailbox?.clear() satisfies Promise<void> | undefined;
+        yield { token: await signIn(services.backend?.url) };
+      },
+    }),
+  worker: ({ services }) =>
+    defineService({
+      async *start() {
+        // @ts-expect-error a function entry another one reads may be undefined
+        void services.seed.token;
+        services.seed?.token satisfies string | undefined;
+        // @ts-expect-error a received service value keeps its type
+        services.seed?.token satisfies number | undefined;
+        yield { result: services.seed?.token.length ?? 0 };
+      },
+    }),
+  report: ({ services }) =>
+    defineService({
+      autoStart: false,
+      async *start() {
+        yield { total: services.worker?.result ?? 0 };
+      },
+    }),
+} satisfies ServiceFactories<SeededServices>;
+declare const seeded: SeededServices;
+seeded.seed?.token satisfies string | undefined;
+seeded.worker?.result satisfies number | undefined;
+// @ts-expect-error every service in the interface may be undefined
+void seeded.worker.result;
+
+// defineConfig types env functions and tests from function entries as from services.
+const seededConfig = defineConfig({
+  services: seededServices,
+  targets: [
+    {
+      name: 'shop',
+      engine: paneEngine,
+      needs: ['report'],
+      app: {
+        url: 'http://127.0.0.1:0',
+        command: {
+          executable: 'node',
+          env: ({ services }) => ({ TOKEN: services.seed.token, TOTAL: String(services.report.total) }),
+        },
+      },
+    },
+    { name: 'phone', engine: handsetEngine },
+  ],
+});
+void (seededConfig satisfies E2EConfig);
+const seededTest = test.extend<{}, {}, typeof seededConfig>();
+seededTest('reads a service a function entry creates', async ({ services }) => {
+  services.backend.url satisfies string;
+  services.seed.token satisfies string;
+  services.worker.result satisfies number;
+  services.mailbox.count('ada') satisfies Promise<number>;
+  // @ts-expect-error the phone target doesn't need report
+  void services.report.total;
+});
+seededTest('reads report on the shop', { targets: ['shop'] }, async ({ services }) => {
+  services.report.total satisfies number;
+});
+defineConfig({
+  services: { mailbox, seed: () => mailbox },
+  targets: [{ engine: paneEngine, needs: ['seed'] }],
+});
+defineConfig({
+  // @ts-expect-error a function entry returns a service from defineService
+  services: { seed: () => ({ url: 'http://127.0.0.1:4000' }) },
+  targets: [{ engine: paneEngine }],
+});
+defineConfig({
+  // @ts-expect-error a function entry that returns undefined starts nothing
+  services: { seed: () => undefined },
+  targets: [{ engine: paneEngine }],
+});
+// ServiceValues gives never for a function entry that doesn't return a service.
+declare const notServices: ServiceValues<{ empty: () => undefined; nested: () => () => typeof mailbox }>;
+notServices.empty satisfies never;
+notServices.nested satisfies never;
 
 // A service typed without autoStart starts on its own, however it is written.
 declare const typedService: Service<{ url: string }>;

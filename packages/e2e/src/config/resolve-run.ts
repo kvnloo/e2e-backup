@@ -5,10 +5,10 @@
  */
 
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
-import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
-import { optionalBoolean, timerMs } from '@e2e-dev/core/lib/config/validate';
+import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
+import { optionalBoolean } from '@e2e-dev/core/lib/config/validate';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
-import type { Service } from '../types/services.ts';
+import { checkService, type ServiceEntry } from '../run/services.ts';
 import { BUILTIN_REPORTER_LIST, builtinReporter } from '../report/builtin.ts';
 import { BUILTIN_REPORTERS, builtinMark, isBuiltinReporter } from '../report/builtin-id.ts';
 import { ellipsize } from '../report/format.ts';
@@ -26,8 +26,8 @@ export interface ResolvedRunConfig extends ResolvedConfig {
   readonly reporters: readonly Reporter[];
   /** The test filters, in order; empty when unset. A run with `--changed-since` applies them. */
   readonly filters: readonly TestFilter[];
-  /** Configured services as name and service pairs in startup order. Empty when unset. */
-  readonly services: readonly (readonly [string, Service<object, boolean>])[];
+  /** Configured services as name and entry pairs in startup order. Empty when unset. */
+  readonly services: readonly (readonly [string, ServiceEntry])[];
   /** False when the config turned telemetry off; the CLI then sends nothing for the command. */
   readonly telemetry: boolean;
 }
@@ -77,12 +77,8 @@ export function resolveConfig(
   };
 }
 
-/**
- * Resolves `services` from a map of names to `defineService` entries.
- * Entries are checked structurally rather than with `instanceof` because
- * the config may import a different copy of `e2e`.
- */
-function resolveServices(raw: E2EConfig['services']): readonly (readonly [string, Service<object, boolean>])[] {
+/** Resolves `services` from a map of names to `defineService` entries and functions that return one. */
+function resolveServices(raw: E2EConfig['services']): readonly (readonly [string, ServiceEntry])[] {
   if (raw === undefined) {
     return [];
   }
@@ -91,21 +87,16 @@ function resolveServices(raw: E2EConfig['services']): readonly (readonly [string
     throw new ConfigurationError('INVALID_CONFIG', 'services must be a plain object keyed by name, like services: { email: defineService({ ... }) }');
   }
 
-  return Object.entries(raw).flatMap(([name, service]): (readonly [string, Service<object, boolean>])[] => {
+  return Object.entries(raw).flatMap(([name, service]): (readonly [string, ServiceEntry])[] => {
     if (service === undefined) {
       return [];
     }
 
-    if (!isPlainObject(service) || typeof service['start'] !== 'function') {
-      throw new ConfigurationError('INVALID_CONFIG', `services.${name} must be a service from defineService({ async *start() { ... } })`);
+    if (typeof service === 'function') {
+      return [[name, service]];
     }
 
-    rejectUnknownKeys(`services.${name}`, service, ['start', 'autoStart', 'startupTimeout', 'shutdownTimeout']);
-    optionalBoolean(service.autoStart, `services.${name}.autoStart`);
-    timerMs(service.startupTimeout, `services.${name}.startupTimeout`);
-    timerMs(service.shutdownTimeout, `services.${name}.shutdownTimeout`);
-
-    return [[name, service]];
+    return [[name, checkService(`services.${name}`, service)]];
   });
 }
 

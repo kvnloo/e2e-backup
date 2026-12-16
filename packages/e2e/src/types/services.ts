@@ -51,8 +51,28 @@ export type Service<Value extends object = object, AutoStart extends boolean = t
   start(context: ServiceStartContext): AsyncGenerator<Value, void, undefined>;
 };
 
-/** Configured services, keyed by name. An `undefined` entry starts nothing. */
-export type ServiceMap = Readonly<Record<string, Service<object, boolean> | undefined>>;
+/**
+ * Configured services, keyed by name. An `undefined` entry starts nothing. A
+ * function entry creates its service from the values of the services listed
+ * before it. Type its argument with `ServiceFactories`.
+ */
+export type ServiceMap = Readonly<Record<string, Service<object, boolean> | undefined | ((context: { readonly services: never }) => Service<object, boolean>)>>;
+
+/**
+ * Configured services whose function entries receive `Services`, the values
+ * of the services listed before them. Use it with `satisfies` on the
+ * services object, and declare `Services` as an interface that extends
+ * `Partial<ServiceValues<typeof services>>`, so every service a function
+ * reads is possibly `undefined`.
+ *
+ * A function entry's return type isn't checked here: checking it would need
+ * the type of the services object while TypeScript is still inferring it.
+ * Instead, `defineConfig` rejects a function that doesn't return a service,
+ * and `ServiceValues` maps its value to `never`.
+ */
+export type ServiceFactories<Services> = {
+  readonly [name: string]: Service<object, boolean> | undefined | ((context: { readonly services: Services }) => void);
+};
 
 /** Built-in classes that keep their type when copied with `v8.serialize`. */
 type CopiedValue = Date | RegExp | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> | ArrayBuffer | ArrayBufferView | Error;
@@ -165,9 +185,21 @@ type InEvery<Each, Name> = Name extends unknown ? ([Each extends unknown ? (Name
 /**
  * The value of one `services` entry: `undefined` for an entry that starts
  * nothing, and possibly `undefined` for one that may not start on its own
- * and that the target doesn't need.
+ * and that the target doesn't need. A function entry has the value of the
+ * service it returns, and `never` when it returns anything else.
  */
-type ConfiguredServiceValue<Entry, Needed extends boolean> = Entry extends Service<infer Value, boolean>
+type ConfiguredServiceValue<Entry, Needed extends boolean> = Entry extends (context: never) => infer Created
+  ? [Created] extends [Service<object, boolean>]
+    ? StartedServiceValue<Created, Needed>
+    : never
+  : StartedServiceValue<Entry, Needed>;
+
+/**
+ * The value of a service entry or an `undefined` one: possibly `undefined`
+ * for a service that may not start on its own and that the target doesn't
+ * need.
+ */
+type StartedServiceValue<Entry, Needed extends boolean> = Entry extends Service<infer Value, boolean>
   ? Needed extends true
     ? ServiceValue<Value>
     : MayNotStart<Entry> extends true

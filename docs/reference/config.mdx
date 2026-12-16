@@ -1632,6 +1632,47 @@ If a service fails to start, any services already started are stopped. An
 entry set to `undefined` starts nothing, and its value in tests is
 `undefined`.
 
+An entry can also be a function that takes `{ services }` and returns a
+service. e2e calls it right before the service starts, after every service
+listed earlier has yielded:
+
+```ts
+interface Services extends Partial<ServiceValues<typeof services>> {}
+
+const services = {
+  inbox,
+  seed: ({ services }) =>
+    defineService({
+      async *start() {
+        yield { inboxUrl: services.inbox?.url };
+      },
+    }),
+} satisfies ServiceFactories<Services>;
+```
+
+- `services` contains the same copies tests get. Yielded functions become async
+  functions that run in the runner process.
+- Reading the function's entry or a later one fails with `INVALID_CONFIG`. If
+  that read happens inside a yielded function called by another service, the
+  calling service fails with `SERVICE_START_FAILED`. A service that didn't
+  start because `autoStart` is `false` reads as `undefined`.
+- e2e calls the function to check `autoStart` even when a service has
+  `autoStart: false` and no target needs it. `start` doesn't run in that case.
+- In `e2e mcp`, each session calls the function with the services available to
+  it, but `start` runs once. Later sessions join the running service instead of
+  starting a new instance. A shared service created by a function keeps running
+  after the services it read stop, so calls it makes to them reach a stopped
+  service.
+- Listing a service in `needs` doesn't start the services its function reads.
+  Add those services to `needs`, or leave them with `autoStart: true`.
+- In each function, `services` is typed as `Services`, with every entry
+  possibly `undefined`. `Services` must be an `interface`, because a type alias
+  fails with TS2456 or TS7022. Function entries that read `services` need
+  `satisfies ServiceFactories<Services>`. Writing them inline in `defineConfig`
+  fails with TS7031. Every property on `Services` is optional, so don't use it
+  to type the [`services` fixture](/reference/test#services). Tests typed
+  through `defineConfig` aren't affected.
+
 One instance of each service is shared across all workers. The values are
 available in tests through the [`services` fixture](/reference/test#services),
 in the argument to an [`env` function](#command) on `app.command`, and in a
@@ -1639,7 +1680,7 @@ in the argument to an [`env` function](#command) on `app.command`, and in a
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | At config load, `services` isn't a plain object, an entry isn't a plain object with a `start` function, an entry has an unknown key, or `autoStart` isn't a boolean. |
+| `INVALID_CONFIG` | At config load, `services` isn't a plain object, an entry isn't a function or a plain object with a `start` function, an entry has an unknown key, or `autoStart` isn't a boolean. When a function entry runs, it doesn't return a service, returns a promise, or throws an error other than a config or infrastructure error. A function entry or its `start` reads its own entry or a later one. |
 | `SERVICE_START_FAILED` | `start` throws, finishes without yielding, isn't an async generator, or doesn't yield within its `startupTimeout`. |
 | `INVALID_SERVICE_VALUE` | The yielded value isn't a plain object, contains a value that can't be copied, like a custom class instance, or contains a function inside a map or a set. See [What a service can yield](/services#what-a-service-can-yield). |
 | `SERVICE_STOP_FAILED` | The code after `yield` throws, yields a second time, or doesn't finish within the service's `shutdownTimeout`. |
@@ -2151,7 +2192,13 @@ export type ServiceStartContext = {
   readonly signal: AbortSignal;
 };
 
-export type ServiceMap = Readonly<Record<string, Service<object, boolean> | undefined>>;
+export type ServiceMap = Readonly<
+  Record<string, Service<object, boolean> | undefined | ((context: { readonly services: never }) => Service<object, boolean>)>
+>;
+
+export type ServiceFactories<Services> = {
+  readonly [name: string]: Service<object, boolean> | undefined | ((context: { readonly services: Services }) => void);
+};
 
 // Simplified
 export function defineService<Value extends object, AutoStart extends boolean = true>(
@@ -2171,6 +2218,11 @@ value becomes an async function in tests and `env` functions
 that can't be copied to tests is a type error. When `autoStart` is omitted,
 `AutoStart` defaults to `true`, so the service is always typed as defined. Services typed as `Service<Value>`, written inline in `services`, or
 checked with `satisfies Service<Value>` also default to `autoStart: true`.
+
+`ServiceFactories<Services>` types the `services` argument that function entries
+receive, without checking return types. `defineConfig` checks what each function
+returns, and `ServiceValues` maps any function that doesn't return a service to
+`never`.
 
 ### `ArtifactsConfig`
 

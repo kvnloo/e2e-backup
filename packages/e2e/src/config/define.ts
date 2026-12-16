@@ -124,7 +124,10 @@ export function defineService<Value extends object, AutoStart extends boolean | 
     // infer `boolean`, the constraint, since `undefined` isn't a boolean.
     { readonly autoStart?: AutoStart } &
     { start(context: ServiceStartContext): AsyncGenerator<NoInfer<CopyableServiceValue<Value>>, void, undefined> },
-): Service<Value, AutoStartOf<AutoStart>>;
+  // `NoInfer` keeps a contextual type, like `satisfies ServiceFactories`,
+  // from inferring `AutoStart` as `boolean` from the return type. That would
+  // type a service without `autoStart` as possibly `undefined`.
+): Service<Value, NoInfer<AutoStartOf<AutoStart>>>;
 export function defineService(service: object): object {
   return service;
 }
