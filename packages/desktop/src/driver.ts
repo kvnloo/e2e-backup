@@ -42,6 +42,7 @@ export interface RawWindow {
   readonly sheet_focused?: boolean;
   readonly sheet_id?: string;
   readonly parent_id?: string;
+  readonly parent_depth?: number;
   readonly is_main?: boolean;
   readonly visible?: boolean;
   readonly accessible?: boolean;

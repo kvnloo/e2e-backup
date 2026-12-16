@@ -162,7 +162,7 @@ export class DesktopSurface {
   private copied: string | undefined;
   private chosenWindow: string | undefined;
   private readonly points = new PointWindows();
-  private readonly openWindows = new OpenWindows({ locked: () => this.requireDriver().screenLocked() === true, appName: () => this.appProcess.appName });
+  private readonly openWindows: OpenWindows;
   private readonly bindings = new Map<string, NodeBinding>();
   private readonly ids = new Map<string, string>();
   private sequence = 0;
@@ -179,7 +179,12 @@ export class DesktopSurface {
     readonly options: ResolvedDesktopOptions,
     readonly platform: DesktopPlatform,
     private readonly loadDriver: () => DesktopDriver = loadNativeDriver,
-  ) {}
+  ) {
+    this.openWindows = new OpenWindows(
+      { locked: () => this.requireDriver().screenLocked() === true, appName: () => this.appProcess.appName },
+      options.maxDepth,
+    );
+  }
 
   async start(options: SurfaceStartOptions): Promise<void> {
     if (this.options.attach && this.platform !== 'macos') {
@@ -422,7 +427,9 @@ export class DesktopSurface {
 
   private async openScreen(screen: string, operation: EngineCall): Promise<string> {
     this.requireApp();
-    const where = this.named({ screenId: screen }, await this.ownWindows(operation, 'appMustRun'));
+    const windows = await this.ownWindows(operation, 'appMustRun');
+    const listed = this.openWindows.inOrder(windows, this.activeChoice(windows));
+    const where = this.named({ screenId: screen }, listed);
     if (where.kind !== 'window') throw closedWindow(screen);
     return where.id;
   }
@@ -442,7 +449,7 @@ export class DesktopSurface {
 
   private activeWindow(windows: readonly RawWindow[]): RawWindow | undefined {
     const chosen = this.activeChoice(windows);
-    return chosen === undefined ? byPreference(windows, this.openWindows.attachedIds(windows))[0] : windows.find((window) => window.id === chosen);
+    return chosen === undefined ? byPreference(windows, this.openWindows.attachedIds(windows), undefined, this.options.maxDepth)[0] : windows.find((window) => window.id === chosen);
   }
 
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
@@ -582,7 +589,7 @@ export class DesktopSurface {
       if (scope !== STATUS_ITEMS && !open.has(scope)) this.ids.delete(identity);
     }
     this.points.keep(open);
-    const candidates = target === undefined ? byPreference(windows, this.openWindows.attachedIds(windows)) : windows.filter((window) => window.id === target);
+    const candidates = target === undefined ? byPreference(windows, this.openWindows.attachedIds(windows), undefined, this.options.maxDepth) : windows.filter((window) => window.id === target);
     const read = { windows, candidates: candidates.length, where };
     const failures: DriverFailure[] = [];
     const { pid } = this.appProcess;
