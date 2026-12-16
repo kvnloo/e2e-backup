@@ -246,7 +246,8 @@ export class SessionHost {
     if (ended !== undefined) lines.push(`The session ended with: ${errorMessage(ended)}`);
     for (const error of cleanupErrors) {
       const hook = error.phase === 'afterEach' || error.phase === 'afterAll' ? ` (${error.phase})` : '';
-      lines.push(`Cleanup${hook}: ${error.code}: ${error.message}`);
+      const message = live.engineRef === undefined ? error.message : formatEngineOptionHints(error.message, live.engineRef, live.target.engine.name);
+      lines.push(`Cleanup${hook}: ${error.code}: ${message}`);
     }
     return processSecrets.redact(lines.join('\n'));
   }

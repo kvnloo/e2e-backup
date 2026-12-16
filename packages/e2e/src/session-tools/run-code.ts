@@ -385,9 +385,11 @@ function render(
   recordLines: boolean,
 ): string {
   const lines: string[] = [];
+  const translate = (code: string | undefined, text: string): string =>
+    code === undefined || code === 'ASSERTION_FAILED' ? text : formatError(text);
   if (result.error !== undefined) {
     const { code } = result.error;
-    const message = formatError(result.error.message);
+    const message = translate(code, result.error.message);
     lines.push(`Failed: ${code === undefined || message.startsWith(code) ? message : `${code}: ${message}`}`, 'The app is where the lines that ran left it; a line listed as failed may have acted before it failed.');
   } else {
     lines.push(result.value === undefined ? 'Ran; the code returned nothing.' : `Returned: ${show(result.value)}`);
@@ -410,7 +412,7 @@ function render(
       previous = index;
       const number = `${String(index + 1)}.`;
       if ('error' in outcome) {
-        lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${formatError(outcome.error.message)}`));
+        lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${translate(outcome.error.code, outcome.error.message)}`));
       } else {
         const value = redacted(outcome.value, redact);
         lines.push(`${number} ${outcome.source}${value === undefined ? '' : ` -> ${shortened(redact(show(value)))}`}`);

@@ -10,6 +10,7 @@ import { ConfigurationError, errorMessage, isE2EError } from '@e2e-dev/core/lib/
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { sessionHints, type SessionGateway } from '../session-tools/surface.ts';
+import { translateEngineOptionHints } from '../mcp/option-hints.ts';
 
 const ENGINE_CONDITIONS = [
   'node',
@@ -84,8 +85,12 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
     ) {
       throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: ${describe(ref)} needs the app under test. ${hints.missingAppHint}`, { cause });
     }
-    if (isE2EError(cause)) throw cause;
-    throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} refused its options: ${errorMessage(cause)}`, { cause });
+    const hintName = role === 'engine' && factory.name !== '' ? factory.name : undefined;
+    if (isE2EError(cause)) {
+      throw role === 'engine' ? translateEngineOptionHints(cause, ref, hintName) : cause;
+    }
+    const refusal = new ConfigurationError('INVALID_CONFIG', `${describe(ref)} refused its options: ${errorMessage(cause)}`, { cause });
+    throw role === 'engine' ? translateEngineOptionHints(refusal, ref, hintName) : refusal;
   }
 }
 
