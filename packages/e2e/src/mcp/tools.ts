@@ -40,7 +40,7 @@ function listAppsSpec(host: SessionHost): McpToolSpec {
         .string()
         .min(1)
         .optional()
-        .describe('Optional case-insensitive substring filter matched against app name, localized name, and bundle ID'),
+        .describe('Optional case-insensitive substring filter matched against app name, host-locale display name, bundle file name, and bundle ID (other locales are matched at launch resolution, not by query)'),
       runningOnly: z
         .boolean()
         .optional()
