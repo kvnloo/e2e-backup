@@ -160,6 +160,10 @@ export class FakeDriver implements DesktopDriver {
     this.calls.push({ method: 'cancelInput', args: [inputId] });
   }
 
+  inputPressed(_inputId: number): boolean {
+    return false;
+  }
+
   readonly untypable = new Set<string>();
 
   checkCombo(combo: string): Promise<Envelope<unknown>> {
