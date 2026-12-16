@@ -525,6 +525,20 @@ it('accepts on the command line every built-in that reports a finished run', () 
   }
 }, 60_000);
 
+it('adds up a repeated command-line --reporter, each reporter once', () => {
+  const fixture = projectWithShards();
+  const merged = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged', '--reporter', 'junit', '--reporter', 'markdown']);
+  expect(merged.status, merged.stderr).toBe(0);
+  for (const file of ['junit.xml', 'summary.md']) {
+    expect(existsSync(path.join(fixture.dir, 'merged', file)), file).toBe(true);
+  }
+
+  const live = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'refused', '--reporter', 'junit', '--reporter', 'list']);
+  expect(live.status).toBe(2);
+  expect(live.stderr).toContain('expected json, junit, markdown, ctrf');
+  expect(existsSync(path.join(fixture.dir, 'refused'))).toBe(false);
+}, 60_000);
+
 it('merges shards whose app requested a different free port each time, and rejects a different fixed port', () => {
   const fixture = project();
   const configPath = path.join(fixture.dir, 'e2e.config.ts');
