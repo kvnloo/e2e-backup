@@ -1,4 +1,4 @@
-import { currentAttempt } from '../expect/attempt.ts';
+import { processAttempt } from '../expect/attempt.ts';
 import { ConfigurationError, InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { realmSlot } from '@e2e-dev/core/lib/internal/realm-slot';
 import { onBun } from '../internal/runtime.ts';
@@ -19,7 +19,8 @@ export function refuseBun(): void {
 export function reserveSuiteRun(): () => void {
   refuseBun();
   if (suiteOwner.get(globalThis) !== undefined) throw new ConfigurationError('RUNNER_BUSY', 'a public run is already in progress; await it before starting another');
-  if (currentAttempt() !== undefined) throw new ConfigurationError('RUNNER_BUSY', 'an attempt is still running; await it before starting a suite');
+  // The process's attempt, even to a standalone MCP session's run_code: the suite would share its registries and output.
+  if (processAttempt() !== undefined) throw new ConfigurationError('RUNNER_BUSY', 'an attempt is still running; await it before starting a suite');
   const owner = {};
   suiteOwner.set(globalThis, owner);
   return () => { if (suiteOwner.get(globalThis) === owner) suiteOwner.delete(globalThis); };

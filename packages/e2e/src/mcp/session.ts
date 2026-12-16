@@ -496,7 +496,8 @@ export class SessionHost {
         warn: (message) => this.log('warning', message),
         onActionFailed: (cause) => usage.failed(classifyError(cause).code),
         onRunCodeFailed: (code) => usage.failed(code),
-        runCode: { attempt: () => attempt },
+        // Another session's test or hook may have its turn while this code runs.
+        runCode: { attempt: () => attempt, outsideAttempt: true },
       });
       const live: LiveSession = {
         kind: 'standalone',

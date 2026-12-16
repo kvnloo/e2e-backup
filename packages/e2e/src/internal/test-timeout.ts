@@ -1,6 +1,6 @@
 /** Changing the running test's timeout from inside it: `test.setTimeout(timeout)` and `test.slow()`. */
 
-import { currentAttempt, type PublishedAttempt } from '../expect/attempt.ts';
+import { currentAttempt, isOutsideAttempt, type PublishedAttempt } from '../expect/attempt.ts';
 import type { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 import type { PassOptions } from '@e2e-dev/core/lib/types';
 import { CollectionError, TestError } from '@e2e-dev/core/lib/internal/errors';
@@ -39,8 +39,9 @@ export interface RunningSuiteHook {
 /** On `globalThis`, as the published attempt is: test modules share nothing else with the runner. */
 const suiteHookSlot = realmSlot<RunningSuiteHook>('e2e.suiteHook.v1');
 
-/** Returns the suite hook running outside a test attempt. */
+/** Returns the suite hook running outside a test attempt; none to code `outsideAttempt` runs, as no attempt either. */
 export function runningSuiteHook(): RunningSuiteHook | undefined {
+  if (isOutsideAttempt()) return undefined;
   return suiteHookSlot.get(globalThis);
 }
 

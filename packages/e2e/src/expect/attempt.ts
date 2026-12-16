@@ -61,13 +61,19 @@ function outside(): AsyncLocalStorage<true> {
 }
 
 /**
- * Runs `run`, and all async work it starts, outside any published attempt:
- * an `e2e mcp` session's `run_code` while another session's test has its
- * turn. Its polls, `toPass`, and `expect.soft` then neither take that test's
- * deadline and cancellation nor record their failures on it.
+ * Runs `run`, and all async work it starts, outside any published attempt
+ * or suite hook: a standalone `e2e mcp` session's `run_code` while another
+ * session's test or hook has its turn. Its polls, `toPass`, and
+ * `expect.soft` then neither take that test's deadline and cancellation nor
+ * record their failures on it.
  */
 export function outsideAttempt<T>(run: () => T): T {
   return outside().run(true, run);
+}
+
+/** Whether the calling async context runs outside the process's attempt and suite hook (`outsideAttempt`). */
+export function isOutsideAttempt(): boolean {
+  return outsideSlot.get(globalThis)?.getStore() === true;
 }
 
 /** Names the attempt until `until` fires; a stale clear never removes a newer attempt. */
@@ -90,8 +96,17 @@ export function publishAttempt(context: PublishedAttempt, until: AbortSignal): v
   );
 }
 
-/** The attempt a poll runs inside, or undefined in a standalone script. */
+/** The attempt a poll runs inside, or undefined in a standalone script or `outsideAttempt`. */
 export function currentAttempt(): PublishedAttempt | undefined {
-  if (outsideSlot.get(globalThis)?.getStore() === true) return undefined;
+  if (isOutsideAttempt()) return undefined;
+  return slot.get(globalThis);
+}
+
+/**
+ * The attempt the process has published, even to code `outsideAttempt`
+ * runs: what process-wide state, such as a suite run's registries, must
+ * wait for whoever calls.
+ */
+export function processAttempt(): PublishedAttempt | undefined {
   return slot.get(globalThis);
 }

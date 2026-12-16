@@ -160,9 +160,16 @@ class AttachmentClient {
         return Promise.resolve(undefined);
       }
 
-      this.detachPromise = new Promise<string | undefined>((resolve) => {
+      this.detachPromise = new Promise<string | undefined>((resolve, reject) => {
         const timer = setTimeout(() => {
-          this.end(new ConfigurationError('NO_SESSION', `the run did not acknowledge detach within ${DETACH_TIMEOUT_MS / 1000} s`));
+          const timedOut = new ConfigurationError(
+            'NO_SESSION',
+            `the run did not acknowledge detach within ${DETACH_TIMEOUT_MS / 1000} s, so the session closed without its reply; a recording the run was still saving is not reported`,
+          );
+          // Rejected, not resolved with nothing: a close without the run's reply is no clean close.
+          this.detachReply = undefined;
+          reject(timedOut);
+          this.end(timedOut);
         }, DETACH_TIMEOUT_MS);
         this.detachReply = (recording) => {
           clearTimeout(timer);

@@ -28,7 +28,7 @@ describe('connectHeldTest', () => {
     for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
   });
 
-  it('gives up on a run that never acknowledges detach and closes the socket', async () => {
+  it('gives up on a run that never acknowledges detach, fails the detach, and closes the socket', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'e2e-detach-'));
     cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
     const peerClosed: Promise<unknown>[] = [];
@@ -54,10 +54,13 @@ describe('connectHeldTest', () => {
     const attachment = await connectHeldTest(dir, '0.0.0', 'held', uuidv7(), new AbortController().signal, () => undefined);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const detached = attachment.detach();
+    const settled = detached.then(() => 'resolved', (error: unknown) => error);
     await vi.advanceTimersByTimeAsync(59_000);
     expect(attachment.signal.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1_000);
-    await expect(detached).resolves.toBeUndefined();
+    // A close without the run's reply is no clean close: the session's close reports it.
+    expect(await settled).toMatchObject({ code: 'NO_SESSION', message: expect.stringContaining('did not acknowledge detach within 60 s') });
+    await expect(attachment.detach()).rejects.toMatchObject({ code: 'NO_SESSION' });
     expect(attachment.signal.reason).toMatchObject({ code: 'NO_SESSION', message: expect.stringContaining('did not acknowledge detach') });
     vi.useRealTimers();
     await Promise.all(peerClosed);

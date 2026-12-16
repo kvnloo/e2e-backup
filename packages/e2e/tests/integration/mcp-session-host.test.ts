@@ -21,6 +21,7 @@ import { freePort } from '../helpers/free-port.ts';
 import { gate } from '../helpers/gate.ts';
 import { startupLog, writeStartupScripts } from '../helpers/startup-scripts.ts';
 import type { EngineSession } from '../../src/mcp/config.ts';
+import type { HeldTestAttachment } from '../../src/run/step-attachment-wire.ts';
 import type { McpSessionSummary } from '../../src/mcp/usage.ts';
 import type { RecordingMode } from '../../src/types/project.ts';
 import type { TargetApp } from '../../src/types/project.ts';
@@ -76,6 +77,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     readonly services?: Record<string, unknown>;
     /** Told what each `engine` session asked for. */
     readonly onEngineSession?: (session: EngineSession) => void;
+    /** Connects `open_session {attach}` to a held test. */
+    readonly connectAttachment?: (id: string, sessionId: string, signal: AbortSignal) => Promise<HeldTestAttachment>;
   }
 
   /**
@@ -113,6 +116,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       ttlMs: options.ttlMs,
       maxSessions: options.maxSessions,
       onSessionEnd: options.onSessionEnd,
+      ...(options.connectAttachment === undefined ? {} : { connectAttachment: options.connectAttachment }),
     });
 
   const sessionId = (text: string): string => /^Session (\S+) open/.exec(text)![1]!;
@@ -245,6 +249,26 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(credentials.user('admin').username).toBe('admin');
     await second.close('done');
     expect(() => credentials.user('admin')).toThrow(/only available while the e2e runner is active/);
+  });
+
+  it('fails close_session on a detach the run never acknowledged, and still lets the session go', async () => {
+    const ended = new AbortController();
+    const timedOut = Object.assign(new Error('the run did not acknowledge detach within 60 s, so the session closed without its reply'), { code: 'NO_SESSION' });
+    const attachment: HeldTestAttachment = {
+      opening: { target: 'kiosk', platform: 'kiosk', engine: { name: 'fake', version: '1.0.0' }, headed: false, projectTools: [], summary: '', catalog: [], observation: '' },
+      signal: ended.signal,
+      detail: () => Promise.reject(new Error('unused')),
+      call: () => Promise.reject(new Error('unused')),
+      // As the real client does at its detach timeout: the detach fails and the attachment ends.
+      detach: () => {
+        ended.abort(timedOut);
+        return Promise.reject(timedOut);
+      },
+    };
+    const attached = host(engines().next, { connectAttachment: async () => attachment });
+    const id = sessionId(await attached.open({ attach: 'held' }));
+    await expect(attached.close('done', id)).rejects.toMatchObject({ code: 'NO_SESSION', message: expect.stringContaining('did not acknowledge detach') });
+    expect(await attached.close('done')).toBe('No session is open.');
   });
 
   it('closes every session at shutdown when one close fails, and waits for the others', async () => {

@@ -52,6 +52,13 @@ type RunCodeAttempt = Pick<AutomationSession, 'agentRuntime' | 'budget' | 'sessi
 export interface RunCodeSession {
   /** The fixtures, runtime, and budget for this call on the session's attempt. */
   readonly attempt: (signal: AbortSignal | undefined) => RunCodeAttempt;
+  /**
+   * Runs the code outside the attempt and suite hook the process has
+   * published (`outsideAttempt`): a standalone `e2e mcp` session's code
+   * belongs to no test another session runs. A held test's code is that
+   * test's, so it leaves this unset.
+   */
+  readonly outsideAttempt?: boolean | undefined;
 }
 
 interface RunCodeOptions extends RunCodeSession {
@@ -209,8 +216,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
         stray.push({ cause });
         strayed(cause);
       },
-      // Another session's test may have its turn now: the code is this session's, never that attempt's.
-      () => outsideAttempt(() => body(scope)),
+      () => (options.outsideAttempt === true ? outsideAttempt(() => body(scope)) : body(scope)),
     );
     end = call.end;
     // The code is left behind at a cancel, the timeout, or a stray error: it may never settle.
