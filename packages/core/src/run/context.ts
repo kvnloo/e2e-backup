@@ -5,6 +5,7 @@ import { asEngineError, ConfigurationError, TestError, translateEngineError } fr
 import { guardKeyboard } from '../internal/keys.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { testPattern } from '../internal/regexp.ts';
+import { matchesText, toTextPattern } from '../internal/text.ts';
 import { POLL_INTERVAL_MS, sleep } from '../internal/time.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import { createScreen, type ScreenContext } from '../locator/screen.ts';
@@ -116,14 +117,20 @@ export function ownScreen(pinned: ScreenContext, extender: ScreenExtender | unde
 
 const MATCHED = ['title', 'url'] as const satisfies readonly (keyof ScreenMatcher)[];
 
-function matchesText(text: string | undefined, wanted: string | RegExp | undefined): boolean {
+function matchesTitle(title: string | undefined, wanted: string | RegExp | undefined): boolean {
   if (wanted === undefined) return true;
-  if (text === undefined) return false;
-  return typeof wanted === 'string' ? text === wanted : testPattern(wanted.source, wanted.flags, text);
+  if (title === undefined) return false;
+  return matchesText(title, toTextPattern(wanted, { exact: true }));
+}
+
+function matchesLocation(location: string | undefined, wanted: string | RegExp | undefined): boolean {
+  if (wanted === undefined) return true;
+  if (location === undefined) return false;
+  return typeof wanted === 'string' ? location === wanted : testPattern(wanted.source, wanted.flags, location);
 }
 
 function matches(screen: EngineScreen, match: ScreenMatcher | undefined): boolean {
-  return matchesText(screen.title, match?.title) && matchesText(screen.location, match?.url);
+  return matchesTitle(screen.title, match?.title) && matchesLocation(screen.location, match?.url);
 }
 
 function checkMatcher(api: string, match: ScreenMatcher | undefined): void {

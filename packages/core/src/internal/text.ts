@@ -23,6 +23,26 @@ export function normalizeText(text: string): string {
   return text.replace(/\s+/gu, ' ').trim();
 }
 
+function hasNonAscii(text: string): boolean {
+  for (let index = 0; index < text.length; index += 1) {
+    if (text.charCodeAt(index) > 0x7f) return true;
+  }
+  return false;
+}
+
+function normalizeForMatch(text: string): string {
+  const collapsed = normalizeText(text);
+  return hasNonAscii(collapsed) ? collapsed.normalize('NFC') : collapsed;
+}
+
+function normalizeRegexpSource(source: string): string {
+  if (!hasNonAscii(source)) return source;
+  return source.replace(
+    /\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|u\{[^}]*\}|c[A-Za-z]|p\{[^}]*\}|P\{[^}]*\}|k<[^>]*>|[\s\S])|[^\\]+/g,
+    (part) => (part.startsWith('\\') ? part : part.normalize('NFC')),
+  );
+}
+
 export function collapseText(text: string): string {
   return normalizeText(sanitizeText(text));
 }
@@ -62,9 +82,10 @@ export interface TextComparison {
 const DEFAULT_MATCH_COMPARISON: TextComparison = { mode: 'equals', normalize: true };
 
 /**
- * Matches normalized text against a pattern. String matching is exact by
- * default; `exact: false` is case-insensitive substring matching. Regular
- * expressions use ECMAScript semantics with lastIndex reset before every match.
+ * Matches normalized text against a pattern. Both sides are whitespace- and
+ * Unicode-NFC-normalized before matching. String matching is exact by default;
+ * `exact: false` is case-insensitive substring matching. Regular expressions
+ * use ECMAScript semantics with lastIndex reset before every match.
  */
 export function matchesText(actual: string, pattern: TextPattern): boolean {
   return compareText(actual, pattern, DEFAULT_MATCH_COMPARISON);
@@ -74,9 +95,10 @@ export function compileTextMatcher(
   pattern: TextPattern,
   comparison: TextComparison = DEFAULT_MATCH_COMPARISON,
 ): (actual: string) => boolean {
-  const read = comparison.normalize ? normalizeText : (text: string): string => text;
+  const read = comparison.normalize ? normalizeForMatch : (text: string): string => text;
   if (pattern.kind === 'regexp') {
-    const { source, flags } = pattern;
+    const source = comparison.normalize ? normalizeRegexpSource(pattern.source) : pattern.source;
+    const { flags } = pattern;
     let test: ((input: string) => boolean) | undefined;
     return (actual) => {
       test ??= compilePattern(source, flags);
