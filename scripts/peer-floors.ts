@@ -62,7 +62,7 @@ function breakingMinor(previous: string, version: string, changelog: string): bo
   return changes?.includes(BREAKING) === true;
 }
 
-/** Changesets also patches dependents of workspace:* pins, including their fixed groups. */
+/** Changesets also patches dependents when a pin or peer range stops admitting a sibling. */
 function plannedVersions(packages: Package[], changesets: Changeset[], fixed: string[][]) {
   const current = new Map(packages.map(({ manifest }) => [manifest.name, manifest.version ?? '0.0.0']));
   const plan = [...changesets];
@@ -72,7 +72,17 @@ function plannedVersions(packages: Package[], changesets: Changeset[], fixed: st
     for (const { manifest } of packages) {
       if (next.has(manifest.name)) continue;
       const deps = { ...manifest.dependencies, ...manifest.optionalDependencies };
-      if (Object.entries(deps).some(([name, range]) => range === 'workspace:*' && next.has(name))) {
+      const pinChanged = Object.entries(deps).some(([name, range]) => range === 'workspace:*' && next.has(name));
+      const peerOutgrown = Object.entries(manifest.peerDependencies ?? {}).some(([name, range]) => {
+        const floor = wideRangeFloor(range);
+        const before = current.get(name);
+        const after = next.get(name);
+        if (!floor || !before || !after) return false;
+        // Changesets only follows peers that admit the current workspace version.
+        const major = `${floor.split('.')[0]}.`;
+        return before.startsWith(major) && versions.compare(before, floor) >= 0 && !after.startsWith(major);
+      });
+      if (pinChanged || peerOutgrown) {
         releases.push({ name: manifest.name, type: 'patch' });
       }
     }

@@ -90,6 +90,19 @@ describe('sibling peer floors', () => {
     assert.match(checkPlan([bump('dom'), bump('web', 'minor', '**Breaking:** Change web.')]).join(), /web@0.17.3.*0.18.0/);
   });
 
+  it('includes a dependent patch when a major release exceeds its current peer range', () => {
+    const packages = [
+      { name: 'runner', version: '0.24.0' },
+      { name: 'web', version: '0.17.2', peerDependencies: { runner: '>=0.23.0 <1' } },
+      { name: 'provider', version: '0.1.0', peerDependencies: { web: '>=0.17.3 <1' } },
+    ].map((manifest) => ({ path: join(dir, manifest.name, 'package.json'), manifest }));
+    const git = () => 'runner@0.23.0\nrunner@0.24.0';
+    const plan = (type: string) =>
+      peerFloors(packages, [bump('runner', type, '**Release:** Next runner.')], [], git).problems;
+    assert.match(plan('minor').join(), /web@0\.17\.3.*never released/);
+    assert.deepEqual(plan('major'), []);
+  });
+
   it('checks the generated release after changeset version consumes the pending files', () => {
     writeFileSync(join(dir, 'runner/CHANGELOG.md'), '## 0.25.0\n');
     writeFileSync(join(dir, 'engine/CHANGELOG.md'), '## 0.11.0\n\n### Minor Changes\n\n- **Breaking:** New runner.\n');

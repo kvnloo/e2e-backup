@@ -344,10 +344,17 @@ tokens from self-hosted runners, third-party runner services included.
 
 When adding a new public package:
 
-1. Publish the first version by hand from a maintainer machine. Trusted
+1. Publish the first version by hand from a clean commit on `main`. Trusted
    publishers live in package settings on npmjs, so the package has to exist
    before one can be added.
-2. On npmjs.com open the package, then Settings, then Trusted Publisher:
+2. After npm accepts the release, tag the exact commit you published. Set
+   `tag` to the full package name and version (for example,
+   `@e2e-dev/example@0.1.0`) and `commit` to that commit's SHA. Run
+   `git tag "$tag" "$commit"` and `git push origin "refs/tags/$tag"`.
+   After `git fetch origin --tags`, check that
+   `git tag --merged origin/main --list "$tag"` prints the tag. The offline
+   peer check uses that tag when another package requires this version.
+3. On npmjs.com open the package, then Settings, then Trusted Publisher:
    - Publisher: GitHub Actions
    - Organization: `e2e-inc`, Repository: `e2e`
    - Workflow filename: `release.yml`
@@ -355,7 +362,7 @@ When adding a new public package:
    - Allowed actions: check `Allow npm publish`. Changesets publishes
      directly, not through npm's staged flow, so without it the publish is
      rejected. Leave `npm dist-tag` unchecked.
-3. From then on the release workflow publishes every version. There is no
+4. From then on the release workflow publishes every version. There is no
    `NPM_TOKEN` fallback: a package without this connection fails the publish
    step.
 
