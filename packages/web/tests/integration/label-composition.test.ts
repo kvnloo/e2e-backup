@@ -191,4 +191,23 @@ describe('an exact label query composed as a has filter', () => {
     expect(await testIds(byLabel('Coworker', true))).toEqual(['coworker']);
     expect(await testIds(byLabel('Co\u00adworker', true))).toEqual(['coworker']);
   });
+
+  it('matches an NFD and NBSP label with an NFC exact label query, standalone and composed', async () => {
+    const labelNfdNbsp = `Apple\u00A0${'계정'.normalize('NFD')}`;
+    const page = await testPage(handle);
+    await page.setContent(`
+      <ul>
+        <li data-testid="row-unicode-label">
+          <label for="unicode-label-input"></label>
+          <input id="unicode-label-input" data-testid="unicode-label-input">
+        </li>
+      </ul>
+    `);
+    await page.evaluate((labelText) => {
+      const label = document.querySelector('label[for="unicode-label-input"]');
+      if (label) label.textContent = labelText;
+    }, labelNfdNbsp);
+    expect(await testIds(byLabel('Apple 계정', true))).toEqual(['unicode-label-input']);
+    expect(await testIds(rowsWith(byLabel('Apple 계정', true)))).toEqual(['row-unicode-label']);
+  });
 });
