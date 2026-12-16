@@ -2,7 +2,6 @@ import path from 'node:path';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { resolveConfig, type ResolvedRunConfig } from '../config/resolve-run.ts';
 import { preloadBuiltinReportersIfNeeded } from '../report/builtin.ts';
-import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { sessionHints, type SessionGateway } from '../session-tools/surface.ts';
 import { loadEngine, type EngineLookup, type FactoryRef } from './default-engine.ts';
 
@@ -24,19 +23,11 @@ export function locateProjectConfig(options: ProjectOptions & { readonly gateway
 
 export type EngineSession = FactoryRef;
 
-export function refuseEngineWithConfig(cwd: string, configPath: string | undefined, gateway: SessionGateway = 'mcp'): void {
-  const found = discoverConfig(cwd, configPath).configPath;
-  if (found === undefined) return;
-  const hints = sessionHints(gateway);
-  throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: ${hints.engineWithConfig(found)}`);
-}
-
 export async function loadEngineConfig(
-  options: ProjectOptions & { readonly env: NodeJS.ProcessEnv; readonly gateway?: SessionGateway | undefined } & Pick<EngineLookup, 'enginesDir'>,
+  options: EngineLookup & { readonly env: NodeJS.ProcessEnv; readonly gateway?: SessionGateway | undefined },
   session: EngineSession,
 ): Promise<ResolvedRunConfig> {
   const gateway = options.gateway ?? 'mcp';
-  refuseEngineWithConfig(options.cwd, options.configPath, gateway);
   const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir, gateway });
   await preloadBuiltinReportersIfNeeded();
   return resolveConfig(

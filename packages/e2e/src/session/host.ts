@@ -97,8 +97,6 @@ type Session = LiveSession | AttachedSession;
 
 type ConfigSource = { readonly file: string } | { readonly engine: EngineSession };
 
-const ENGINE_DEFAULTS = 'engine defaults, with no config file';
-
 export interface SessionHostOptions {
   readonly connectAttachment?: (id: string, sessionId: string, signal: AbortSignal, cwd?: string) => Promise<HeldTestAttachment>;
   readonly locateConfig: (configPath: string | undefined) => string;
@@ -413,7 +411,9 @@ export class SessionHost {
     const opening = AbortSignal.any([this.shutdown.signal, ...(request === undefined ? [] : [request])]);
     await loadAiSdkIfInstalled();
     const source = this.configSource(options);
-    this.sessions.claimConfig(id, 'file' in source ? `config ${source.file}` : ENGINE_DEFAULTS);
+    if ('file' in source) {
+      this.sessions.claimConfig(id, `config ${source.file}`);
+    }
     const withhold = this.options.withholdOutput ?? ((load) => load());
     const graph = `${this.hints.gateway}-${id}`;
     const config = await withhold(async () => {
@@ -446,7 +446,7 @@ export class SessionHost {
         env: this.options.env,
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
-        ...('file' in source && { services: { file: source.file, pool: this.services } }),
+        ...('file' in source ? { services: { file: source.file, pool: this.services } } : { holdSecrets: false }),
         notice: (scope, message, level = 'info') => {
           if (openingApp && scope === target.name) opened.push(message);
           this.log(level, `${scope}: ${message}`);

@@ -15,7 +15,6 @@ import {
   type ListedSession,
   type SkippedDaemon,
 } from '../session/daemon/client.ts';
-import { refuseEngineWithConfig } from '../session/config.ts';
 import { ensureSessionDir, resolveSessionScope } from '../session/daemon/socket.ts';
 import { OpenSessionSchema, validateOpenSessionOptions, type OpenSessionOptions } from '../session/open-options.ts';
 import { sessionHints } from '../session-tools/surface.ts';
@@ -149,7 +148,6 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags, telemet
       throw new ConfigurationError('INVALID_ARGUMENT', `e2e session open: ${issues.join('; ')}`);
     }
 
-    if (engine !== undefined) refuseEngineWithConfig(cwd, undefined, 'cli');
     const scopeInfo = resolveSessionScope(cwd, resolvedConfig);
     const options = scopeInfo.configPath === undefined || resolvedConfig === undefined ? checked.data : { ...checked.data, config: scopeInfo.configPath };
     const reply = await openOnDaemon(

@@ -23,6 +23,7 @@ interface SessionOptions {
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
   readonly services?: { file: string; pool: ServicePool };
+  readonly holdSecrets?: boolean | undefined;
   readonly notice?: StandaloneHostOptions['notice'];
   readonly test?: StandaloneTest | undefined;
 }
@@ -63,7 +64,9 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
     const servicesForTarget = serviceCopies((name) => views.get(name));
     const values = servicesForTarget(target.name);
     checkAgentTools(config.agents, values);
-    releaseRegistry = holdSecretRegistry(config);
+    if (options.holdSecrets !== false) {
+      releaseRegistry = holdSecretRegistry(config);
+    }
     host = await startHost({
       config, target, headed, signal, services: values,
       ...(notice && { notice }),
