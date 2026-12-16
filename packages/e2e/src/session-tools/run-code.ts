@@ -71,7 +71,7 @@ export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'm
     members = context === undefined ? [] : Object.keys(context).filter((name) => !CORE_CONTEXT_MEMBERS.has(name));
     appMembers = Object.entries(Object.getOwnPropertyDescriptors(attempt.client.app))
       .filter(([name]) => !CORE_APP_MEMBERS.has(name))
-      .map(([name, descriptor]) => APP_HINTS.get(name) ?? (typeof descriptor.value === 'function' ? `${name}()` : name));
+      .flatMap(([name, descriptor]) => describeAppMember(name, descriptor, context));
     screen = Object.entries(Object.getOwnPropertyDescriptors(attempt.client.screen))
       .filter(([name]) => (name !== 'navigate' && name !== 'back') || attempt.session.verbs.has(name))
       .map(([name, descriptor]) => SCREEN_HINTS.get(name) ?? (typeof descriptor.value === 'function' ? `${name}()` : name));
@@ -93,10 +93,20 @@ export function runCodeApi(session: RunCodeSession, gateway: SessionGateway = 'm
 
 const CORE_APP_MEMBERS: ReadonlySet<string> = new Set(['open', 'close', 'logs', 'errors']);
 
-const APP_HINTS = new Map([
-  ['menu', 'menu.items(), menu.click(path)'],
-  ['evaluate', 'evaluate(fn, arg?)'],
-]);
+/** Describes one engine-added `app` member from its own descriptor without invoking getters. */
+function describeAppMember(name: string, descriptor: PropertyDescriptor, context: object | undefined): readonly string[] {
+  const value: unknown = descriptor.value;
+  if (name === 'menu' && typeof value === 'object' && value !== null) {
+    const methods = Object.getOwnPropertyDescriptors(value);
+    if (typeof methods['items']?.value === 'function' && typeof methods['click']?.value === 'function') {
+      const platform = context !== undefined ? Object.getOwnPropertyDescriptor(context, 'platform')?.value : undefined;
+      if (platform === 'windows' || (platform === 'electron' && process.platform !== 'darwin')) return [];
+      return ['menu.items(), menu.click(path)'];
+    }
+  }
+  if (name === 'evaluate' && typeof value === 'function') return ['evaluate(fn, arg?)'];
+  return [typeof value === 'function' ? `${name}()` : name];
+}
 
 const SCREEN_HINTS = new Map([
   ['getByRole', 'getByRole(role, name?)'],
