@@ -172,7 +172,7 @@ describe('launch', () => {
     await launch();
     expect(await windows.require().page.title()).toBe('Late');
     await app.evaluate(({ BrowserWindow }) => void new BrowserWindow({ show: false }).loadURL('data:text/html,<title>Second</title>'), undefined);
-    await expect.poll(() => windows.open().length, { timeout: 10_000 }).toBe(2);
+    await expect.poll(() => windows.open().length).toBe(2);
   });
 
   it('waits for a first page its server is slow to send', async () => {
