@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { decodeSync } from '@swc/anyfiles-image';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
-import { dataUrl, launchApp, scriptedModel, SHOWN, SHOWN_MS, toolCall } from './app.ts';
+import { dataUrl, HIDE_AFTER_FRAME, launchApp, scriptedModel, SHOWN, toolCall } from './app.ts';
 
 /** A frame that fills itself red, which a screenshot must paint over. */
 const RED_FRAME = '<iframe style="border:0;width:200px;height:100px" srcdoc="<body style=margin:0;background:red>"></iframe>';
@@ -212,25 +212,22 @@ describe('the part of the page captured', () => {
     const showThenHide = `async (url) => {
       const window = new BrowserWindow({ show: ${SHOWN}, width: 400, height: 300 });
       await window.loadURL(url);
-      await new Promise((resolve) => setTimeout(resolve, ${SHOWN_MS}));
-      window.hide();
+      await (${HIDE_AFTER_FRAME})(window);
     }`;
-    await using context = await launchApp(`app.whenReady().then(() => (${showThenHide})(${JSON.stringify(page('Green', 'rgb(0,128,0)'))}));`);
+    // The app opens the second window itself, as it does the first, once the test asks with an event of its own.
+    await using context = await launchApp(`const showThenHide = ${showThenHide};
+app.on('open-blue', () => void showThenHide(${JSON.stringify(page('Blue', 'rgb(0,0,255)'))}));
+app.whenReady().then(() => showThenHide(${JSON.stringify(page('Green', 'rgb(0,128,0)'))}));`);
     await context.app.open();
     const visible = () => context.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()));
 
     await expect.poll(visible, { timeout: 10_000 }).toEqual([false]);
     expect(inspectFile(await context.screen.screenshot()).at(0, 0)).toEqual([0, 128, 0]);
 
-    await context.app.evaluate(async ({ BrowserWindow }, { url, shown, shownMs }) => {
-      const window = new BrowserWindow({ show: shown, width: 400, height: 300 });
-      await window.loadURL(url);
-      await new Promise((resolve) => setTimeout(resolve, shownMs));
-      window.hide();
-    }, { url: page('Blue', 'rgb(0,0,255)'), shown: SHOWN, shownMs: SHOWN_MS });
+    await context.app.evaluate(({ app }) => void app.emit('open-blue'));
     const blue = await context.waitForScreen({ title: 'Blue' });
 
-    expect(await visible()).toEqual([false, false]);
+    await expect.poll(visible, { timeout: 10_000 }).toEqual([false, false]);
     expect(inspectFile(await blue.screenshot()).at(0, 0)).toEqual([0, 0, 255]);
   });
 });
