@@ -42,7 +42,7 @@ function buildHints(gateway: SessionGateway) {
         ? `config ${file}, read with the session daemon's environment.`
         : `config ${file}, read with the e2e mcp server's environment, not your shell's.`,
     originEngine: (pkg: string) =>
-      `no config file: one target on ${pkg}, every other setting at its default. e2e run and ${cli ? 'e2e session open --test' : 'open_session {test}'} need an e2e.config.ts (npx e2e init writes one).`,
+      `ad-hoc engine session (no config file loaded): one target on ${pkg}, every other setting at its default. e2e run and ${cli ? 'e2e session open --test' : 'open_session {test}'} require an e2e.config.ts.`,
     writingGuide: cli
       ? `Before you write or edit a test, read the e2e skill: ${CLI_SKILL_GUIDE}.`
       : 'Before you write or edit a test, read the e2e skill: the resource e2e://guide, or .agents/skills/e2e/SKILL.md.',

@@ -427,7 +427,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
 
     const adhoc = await invoke('open_session', { engine: { package: '@e2e-dev/web', options: { app: { url: app.url } } } });
     expect(adhoc.isError, adhoc.text).toBe(false);
-    expect(adhoc.text).toMatch(/^Session \S+ open on target "web" \(platform web, engine web [^)]+\), headless; no config file: one target on @e2e-dev\/web, every other setting at its default\./);
+    expect(adhoc.text).toMatch(/^Session \S+ open on target "web" \(platform web, engine web [^)]+\), headless; ad-hoc engine session \(no config file loaded\): one target on @e2e-dev\/web, every other setting at its default\./);
     expect(adhoc.text).not.toContain('Credentials: "admin"');
     expect(adhoc.text).not.toContain('Secrets: "apiKey"');
     const adhocId = /^Session (\S+) open/.exec(adhoc.text)![1]!;
@@ -628,14 +628,14 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
 
       const opened = await open({ engine: { package: '@e2e-dev/web', options: { app: { url: app.url } } } });
       expect(opened.isError, opened.text).toBe(false);
-      expect(opened.text).toMatch(/^Session \S+ open on target "web" \(platform web, engine web [^)]+\), headless; no config file: one target on @e2e-dev\/web, every other setting at its default\./);
+      expect(opened.text).toMatch(/^Session \S+ open on target "web" \(platform web, engine web [^)]+\), headless; ad-hoc engine session \(no config file loaded\): one target on @e2e-dev\/web, every other setting at its default\./);
       expect(opened.text).toMatch(/\n\nScreen: revision b\d+, path \/, \d+ nodes, not listed\..*$/);
       const closed = (await other.callTool({ name: 'close_session', arguments: {} })) as { isError?: boolean };
       expect(closed.isError).not.toBe(true);
 
       const dual = await open({ engine: { package: 'dual-engine', options: { app: { url: app.url } } } });
       expect(dual.isError, dual.text).toBe(false);
-      expect(dual.text).toMatch(/^Session \S+ open on target "web" \(platform web, engine web [^)]+\), headless; no config file: one target on dual-engine, every other setting at its default\./);
+      expect(dual.text).toMatch(/^Session \S+ open on target "web" \(platform web, engine web [^)]+\), headless; ad-hoc engine session \(no config file loaded\): one target on dual-engine, every other setting at its default\./);
       expect(dual.text).toMatch(/\n\nScreen: revision b\d+, path \/, \d+ nodes, not listed\..*$/);
       const closedDual = (await other.callTool({ name: 'close_session', arguments: {} })) as { isError?: boolean };
       expect(closedDual.isError).not.toBe(true);
