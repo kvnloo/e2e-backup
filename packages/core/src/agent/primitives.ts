@@ -240,6 +240,7 @@ export interface GrammarToolOptions {
 
 interface GrammarToolSetup extends GrammarToolOptions {
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;
+  readonly formatError?: ((text: string) => string) | undefined;
   readonly screen?: ScreenPresenter;
   readonly saveScreenshot?: ((file: string) => Promise<string>) | undefined;
   readonly secretsListedByCaller?: boolean | undefined;
@@ -887,7 +888,7 @@ function verbKit(context: ActionContext, options: GrammarToolSetup) {
         else if (returned !== undefined) outcome = { lead: returned.lead, expectChange: returned.expectChange ?? expectChange };
       } catch (cause) {
         if (isRuntimeHardStop(cause)) throw cause;
-        const failed = await present(failureLead(label, cause));
+        const failed = await present(failureLead(label, cause, options.formatError));
         options.onActionFailed?.(cause);
         return failed;
       }
@@ -906,8 +907,9 @@ interface ActionLabel {
   readonly attempt: string;
 }
 
-function failureLead(label: ActionLabel, cause: unknown): string {
-  return `${label.attempt} failed: ${codedMessage(cause)}`;
+function failureLead(label: ActionLabel, cause: unknown, formatError?: (text: string) => string): string {
+  const detail = codedMessage(cause);
+  return `${label.attempt} failed: ${formatError === undefined ? detail : formatError(detail)}`;
 }
 
 function pointAttempt(tool: string, point: string): ActionLabel {

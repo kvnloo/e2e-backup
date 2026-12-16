@@ -39,7 +39,7 @@ import {
   type SessionInfo,
 } from './info.ts';
 import { runCodeApi } from '../session-tools/run-code.ts';
-import { actionResult, catalogLine, catalogTool, toolSignature, errorResult, firstScreenLine, invokeTool, redactResult, sessionScreen, unavailableSessionTool, type McpToolCallExtra, type McpToolResult } from '../session-tools/tools.ts';
+import { actionResult, catalogLine, catalogTool, toolSignature, errorResult, firstScreenLine, invokeTool, redactResult, sessionScreen, unavailableSessionTool, type McpToolCallExtra } from '../session-tools/tools.ts';
 import { validateOpenSessionOptions, type OpenSessionOptions } from './open-options.ts';
 
 const SESSION_TTL_MS = 4 * 60 * 60 * 1000;
@@ -309,8 +309,6 @@ export class SessionHost {
       throw error;
     }
     const redact = live.owner.automation.agentRuntime.redact;
-    const finish = (result: McpToolResult): McpToolResult =>
-      redactResult(translateResult(result, live.engineRef, live.target.engine.name), redact);
     let recordedFailure: CallFailureRecord | undefined;
     return this.run(
       live,
@@ -334,17 +332,18 @@ export class SessionHost {
         return {
           sessionId: live.id,
           outputDir: live.outputDir,
-          result: finish(result),
+          result: redactResult(result, redact),
           ...(errorInfo === undefined ? {} : { errorCode: errorInfo.code, errorCategory: errorInfo.category }),
         };
       },
       (cause: unknown) => {
         const classified = classifyError(cause);
         live.usage.failed(classified.code);
+        const formatted = live.engineRef === undefined ? cause : translateEngineOptionHints(cause, live.engineRef, live.target.engine.name);
         return {
           sessionId: live.id,
           outputDir: live.outputDir,
-          result: finish(errorResult(cause)),
+          result: redactResult(errorResult(formatted), redact),
           errorCode: classified.code,
           errorCategory: classified.category,
         };
@@ -515,6 +514,9 @@ export class SessionHost {
         testRan: test === undefined ? undefined : testLocation(test.pair.test),
         hasAgent: config.agent.model !== undefined || config.agent.executor !== undefined,
         testLines,
+        ...(engineRef === undefined
+          ? {}
+          : { formatError: (text: string) => formatEngineOptionHints(text, engineRef, target.engine.name) }),
         locator: commands.locator,
         warn: (message) => this.log('warning', message),
         onActionFailed: (cause) => {
@@ -670,7 +672,9 @@ export class SessionHost {
           const { category, code, retryable } = classifyError(refusal);
           throw new E2EError(category, code, cleanMessage, { retryable });
         }
-        return `Opening ${shown} failed: ${scrub(errorMessage(cause), 'navigation failed')}\nUse navigate once the app is reachable.`;
+        const scrubbed = scrub(errorMessage(cause), 'navigation failed');
+        const reason = live.engineRef === undefined ? scrubbed : formatEngineOptionHints(scrubbed, live.engineRef, live.target.engine.name);
+        return `Opening ${shown} failed: ${reason}\nUse navigate once the app is reachable.`;
       }
       if (live.testLines) live.catalog.lines.opened(path);
     } else {
@@ -683,7 +687,8 @@ export class SessionHost {
         if (base === undefined || !canNavigate) throw cause;
         const shownBase = navigationLabel(base, base) || 'the app';
         const scrubbedBase = redactUrlsInText(errorMessage(cause));
-        const reason = hasResidualSensitiveUrl(scrubbedBase) ? 'navigation failed' : scrubbedBase;
+        const scrubbed = hasResidualSensitiveUrl(scrubbedBase) ? 'navigation failed' : scrubbedBase;
+        const reason = live.engineRef === undefined ? scrubbed : formatEngineOptionHints(scrubbed, live.engineRef, live.target.engine.name);
         return `Opening ${shownBase} failed: ${reason}\nUse navigate once the app is reachable.`;
       } finally {
         setOpening(false);
@@ -750,15 +755,6 @@ export class SessionHost {
   }
 }
 
-function translateResult(result: McpToolResult, ref: FactoryRef | undefined, engineName: string): McpToolResult {
-  if (ref === undefined || result.isError !== true) return result;
-  return {
-    ...result,
-    content: result.content.map((part) =>
-      part.type === 'text' ? { type: 'text', text: formatEngineOptionHints(part.text, ref, engineName) } : part,
-    ),
-  };
-}
 function selectSessionTarget(config: ResolvedConfig, name: string | undefined, hint: string): ResolvedTarget {
   const names = config.targets.map((target) => `"${target.name}"`).join(', ');
   if (name !== undefined) {

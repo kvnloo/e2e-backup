@@ -40,6 +40,8 @@ interface RunCodeOptions extends RunCodeSession {
   readonly screen: Pick<ScreenPresenter, 'update'>;
   readonly record?: ((drafted: readonly Drafted[]) => void) | undefined;
   readonly onFailed?: ((code: string, cause: unknown) => void) | undefined;
+  /** Rewrites engine error messages without touching logged console output, code source, or screen text. */
+  readonly formatError?: ((text: string) => string) | undefined;
   /** Omit test-authoring hints (`expect`, `services`, `Secrets`, `test_lines`) for lean ad-hoc sessions. */
   readonly lean?: boolean | undefined;
 }
@@ -241,13 +243,14 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   const { outcomes } = recorder;
   if (ended.error !== undefined) options.onFailed?.(ended.error.code ?? 'ERROR', failure?.cause);
   options.record?.(recorder.drafted);
+  const formatError = options.formatError ?? ((text: string) => text);
   let screen: string;
   try {
     screen = options.screen.update(await options.context.observe(), { expectChange: false });
   } catch (cause) {
-    screen = `Observing the screen afterwards failed: ${codedMessage(cause)}`;
+    screen = `Observing the screen afterwards failed: ${formatError(codedMessage(cause))}`;
   }
-  return { text: redact(render(ended, outcomes, screen, redact)), failed: ended.error !== undefined };
+  return { text: redact(render(ended, outcomes, screen, redact, formatError)), failed: ended.error !== undefined };
 }
 
 function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures, cut: AbortSignal): Record<string, unknown> {
@@ -371,10 +374,17 @@ const MAX_LINES_SHOWN = 30;
 const SHOWN_EACH_END = 10;
 const MAX_VALUE_SHOWN = 200;
 
-function render(result: Ended, outcomes: readonly Outcome[], screen: string, redact: (text: string) => string): string {
+function render(
+  result: Ended,
+  outcomes: readonly Outcome[],
+  screen: string,
+  redact: (text: string) => string,
+  formatError: (text: string) => string,
+): string {
   const lines: string[] = [];
   if (result.error !== undefined) {
-    const { code, message } = result.error;
+    const { code } = result.error;
+    const message = formatError(result.error.message);
     lines.push(`Failed: ${code === undefined || message.startsWith(code) ? message : `${code}: ${message}`}`, 'The app is where the lines that ran left it; a line listed as failed may have acted before it failed.');
   } else {
     lines.push(result.value === undefined ? 'Ran; the code returned nothing.' : `Returned: ${show(result.value)}`);
@@ -397,7 +407,7 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
       previous = index;
       const number = `${String(index + 1)}.`;
       if ('error' in outcome) {
-        lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${outcome.error.message}`));
+        lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${formatError(outcome.error.message)}`));
       } else {
         const value = redacted(outcome.value, redact);
         lines.push(`${number} ${outcome.source}${value === undefined ? '' : ` -> ${shortened(redact(show(value)))}`}`);

@@ -59,6 +59,7 @@ export interface CatalogOptions {
   readonly testLines?: boolean | undefined;
   readonly warn: (message: string) => void;
   readonly onActionFailed?: ((cause: unknown) => void) | undefined;
+  readonly formatError?: ((text: string) => string) | undefined;
   readonly onRunCodeFailed?: ((code: string, cause: unknown) => void) | undefined;
   readonly runCode?: RunCodeSession | undefined;
 }
@@ -93,6 +94,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
   const { observe: _diffObserve, ...verbs } = grammarTools(context, {
     screen,
     onActionFailed: options.onActionFailed,
+    ...(options.formatError === undefined ? {} : { formatError: options.formatError }),
     ...(attemptDir === undefined ? {} : { saveScreenshot: (file: string) => saveScreenshot(options, attemptDir, file) }),
   });
   const recording = options.recorder === undefined ? {} : recordingTools(options.recorder);
@@ -111,6 +113,7 @@ export function createSessionCatalog(options: CatalogOptions): SessionCatalog {
             context,
             screen,
             ...(recordTestLines ? { record: (passed) => lines.ran(passed) } : { lean: true }),
+            ...(options.formatError === undefined ? {} : { formatError: options.formatError }),
             onFailed: options.onRunCodeFailed,
           }),
         }),
