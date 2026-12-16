@@ -212,7 +212,7 @@ export class SessionHost {
     const apps = await engine.listApps({ signal: effectiveSignal }).catch((cause: unknown) => {
       throw translateEngineError(cause);
     });
-    return formatDiscoveredApps(engine.name, ref.package, apps, options.query, options.runningOnly === true);
+    return formatDiscoveredApps(engine.name, ref, apps, options.query, options.runningOnly === true);
   }
   async close(reason: string, session?: string, endedBy: SessionEndedBy = 'agent'): Promise<SessionClose> {
     if (session === undefined && !this.sessions.hasLive) return { closed: false, text: NOTHING_OPEN };
@@ -750,20 +750,38 @@ export class SessionHost {
   }
 }
 
+function normalizeAppSearchKey(text: string): string {
+  return text
+    .normalize('NFC')
+    .trim()
+    .replace(/\s+/gu, ' ')
+    .toLowerCase()
+    .replaceAll('ß', 'ss')
+    .replaceAll('ς', 'σ');
+}
+
+function appPathStem(appPath: string | undefined): string | undefined {
+  if (appPath === undefined || appPath.trim() === '') return undefined;
+  const trimmed = appPath.replace(/[/\\]+$/u, '');
+  const base = trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1);
+  const stem = base.replace(/\.(?:app|exe)$/iu, '').trim();
+  return stem === '' ? undefined : stem;
+}
+
 function formatDiscoveredApps(
   engineName: string,
-  packageName: string,
+  ref: FactoryRef,
   apps: readonly EngineDiscoveredApp[],
   query: string | undefined,
   runningOnly: boolean,
 ): string {
   const trimmedQuery = query?.normalize('NFC').trim();
-  const needle = trimmedQuery !== undefined && trimmedQuery !== '' ? trimmedQuery.toLocaleLowerCase() : undefined;
+  const needle = trimmedQuery !== undefined && trimmedQuery !== '' ? normalizeAppSearchKey(trimmedQuery) : undefined;
   const filtered = apps.filter((app) => {
     if (runningOnly && !app.running) return false;
     if (needle === undefined) return true;
-    return [app.name, app.localizedName, app.bundleId].some(
-      (field) => field !== undefined && field.normalize('NFC').toLocaleLowerCase().includes(needle),
+    return [app.name, app.localizedName, appPathStem(app.appPath), app.bundleId].some(
+      (field) => field !== undefined && normalizeAppSearchKey(field).includes(needle),
     );
   });
   if (filtered.length === 0) {
@@ -779,7 +797,11 @@ function formatDiscoveredApps(
   ];
   const filterClause = filterParts.length === 0 ? '' : ` (${filterParts.join(', ')})`;
   const runningClause = runningOnly ? '' : `, ${runningCount} running`;
-  const header = `${filtered.length} ${noun} on ${engineName}${filterClause}${runningClause}. Pass app: {bundleId: "<id>"} to open_session (or set app.bundleId in e2e.config.ts); for a [running] app on engines that support attaching, pass engine: {package: ${JSON.stringify(packageName)}, options: {attach: true}}:`;
+  const attachHint =
+    ref.export === undefined && ref.options === undefined
+      ? `pass engine: {package: ${JSON.stringify(ref.package)}, options: {attach: true}}`
+      : 'reuse this engine reference with attach: true merged into its options';
+  const header = `${filtered.length} ${noun} on ${engineName}${filterClause}${runningClause}. Pass app: {bundleId: "<id>"} to open_session (or set app.bundleId in e2e.config.ts); for a [running] app on engines that support attaching, ${attachHint}:`;
   const lines = filtered.map((app) => {
     const display = formatAppDisplay(app);
     const status = app.running ? ' [running]' : '';
@@ -791,7 +813,7 @@ function formatDiscoveredApps(
 function formatAppDisplay(app: EngineDiscoveredApp): string {
   const name = app.name.normalize('NFC');
   const localized = app.localizedName?.normalize('NFC').trim();
-  if (localized === undefined || localized === '' || localized.toLocaleLowerCase() === name.toLocaleLowerCase()) {
+  if (localized === undefined || localized === '' || normalizeAppSearchKey(localized) === normalizeAppSearchKey(name)) {
     return name;
   }
   return `${localized} / ${name}`;
