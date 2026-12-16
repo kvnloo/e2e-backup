@@ -481,8 +481,8 @@ The built-in agent offers these tools:
   scrolling cannot clear the control, the agent can use `tap_at` on a part
   clearly visible in a fresh screenshot. This requires bare-point taps.
   Point tools resolved by id to a listed control or refused before
-  dispatching input omit a fresh screenshot; call `screenshot` again if a
-  listed control may have redrawn unlisted content.
+  dispatching input omit a fresh screenshot; call `screenshot` again if
+  the screen may have redrawn or shifted before aiming another point action.
 - `type_at`, `press_at`, and `select_at` check each point against the tree.
   A point on a listed control gets the same policy checks and
   [replay cache](/cache) recording as an action by id. A `tap_at` or
