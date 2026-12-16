@@ -34,7 +34,6 @@ export interface RawSnapshot {
   readonly timed_out?: boolean;
   readonly root_unread?: boolean;
   readonly truncated?: boolean;
-  /** True when a subtree was cut structurally (raw depth cap, child limit, or an unreadable container) independently of stalls or the deadline. */
   readonly subtree_cut?: boolean;
   readonly tree: RawNode;
   readonly window?: { readonly id: string; readonly title?: string };
