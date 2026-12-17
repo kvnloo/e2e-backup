@@ -24,6 +24,8 @@ const RENDER_DELAY_MS = 400;
 const SLOW_RENDER_DELAY_MS = 750;
 /** Page URL reported by the fake app and recorded on the trace. */
 const EDITOR_URL = 'https://fixture.test/editor';
+/** Starting page URL for cross-route replay checks that land on `EDITOR_URL`. */
+const HOME_URL = 'https://fixture.test/home';
 
 interface Field {
   readonly role?: string;
@@ -108,6 +110,95 @@ function app(field: Field, reacts: (action: LocatorAction) => boolean, delayMs =
   };
 }
 
+/**
+ * An app where a preceding action can move focus away from the editor before a
+ * `pressKey`, or navigate onto `EDITOR_URL` so replay captures a fresh look.
+ * Once focus leaves the editor, `pressKey` schedules the delayed "Saved"
+ * status; the follow-up tap on Save records whether "Saved" was already
+ * observed and how long elapsed since the key ran.
+ */
+function focusShiftApp(
+  options: {
+    readonly delayMs?: number;
+    readonly startLocation?: string;
+    readonly blurOnHome?: boolean;
+  } = {},
+): FakeApp {
+  const delayMs = options.delayMs ?? RENDER_DELAY_MS;
+  let location = options.startLocation ?? EDITOR_URL;
+  let editorFocused = true;
+  let renderedAt: number | undefined;
+  let savedObserved = false;
+  let done = false;
+  let keyEndedAt: number | undefined;
+  let followUpDelayMs = 0;
+  let savedBeforeFollowUp = false;
+  const save: SemanticNode = { ref: { id: 'save', revision: '' }, role: 'button', name: 'Save' };
+  const status: SemanticNode = { ref: { id: 'status', revision: '' }, role: 'status', text: 'Saved' };
+  const finished: SemanticNode = { ref: { id: 'done', revision: '' }, role: 'status', text: 'Done' };
+  const engine = defineEngine({
+    name: 'fake',
+    version: '1',
+    platform: 'custom',
+    start: startWith({
+      observe: async () => {
+        if (location !== EDITOR_URL) {
+          return snapshot([{ ref: { id: 'home', revision: '' }, role: 'heading', text: 'Home' }], { location });
+        }
+        const editor: SemanticNode = {
+          ref: { id: 'editor', revision: '' },
+          role: 'textbox',
+          text: 'release approved',
+          states: editorFocused ? { focused: true } : {},
+        };
+        const other: SemanticNode = {
+          ref: { id: 'other', revision: '' },
+          role: 'button',
+          name: 'Other',
+          states: editorFocused ? {} : { focused: true },
+        };
+        const nodes: SemanticNode[] = [editor, other, save];
+        if (renderedAt !== undefined && Date.now() >= renderedAt) {
+          savedObserved = true;
+          nodes.push(status);
+        }
+        if (done) nodes.push(finished);
+        return snapshot(nodes, { location });
+      },
+      actions: { kinds: LOCATOR_ACTION_KINDS },
+      navigate: async ({ url }) => {
+        if (url === '/editor' || url === EDITOR_URL) location = EDITOR_URL;
+      },
+      perform: async (ref, action) => {
+        if (keyEndedAt !== undefined && ref.id === 'save' && action.kind === 'tap') {
+          followUpDelayMs = Date.now() - keyEndedAt;
+          savedBeforeFollowUp = savedObserved;
+          done = true;
+          return;
+        }
+        if (ref.id === 'other') editorFocused = false;
+      },
+      keyboard: {
+        type: async () => undefined,
+        press: async ({ key }) => {
+          if (key === 'Home' && options.blurOnHome === true) {
+            editorFocused = false;
+            return;
+          }
+          const now = Date.now();
+          if (!editorFocused) renderedAt = now + delayMs;
+          keyEndedAt = now;
+        },
+      },
+    }),
+  });
+  return {
+    engine,
+    betweenMs: () => followUpDelayMs,
+    sawSavedBeforeFollowUp: () => savedBeforeFollowUp,
+  };
+}
+
 /** A read-only cache context that always serves `trace` as a hit for one step. */
 function cachedTrace(trace: ActionTrace): AgentCacheContext {
   const keyHash = 'a'.repeat(64);
@@ -146,15 +237,17 @@ function cachedTrace(trace: ActionTrace): AgentCacheContext {
   };
 }
 
-/** Replays `first` followed by a tap on Save through the trace cache. */
-async function replayAfter(
+/** Replays `actions` followed by a tap on Save through the trace cache. */
+async function replaySequence(
   fake: FakeApp,
-  first: RecordedAction,
+  actions: readonly RecordedAction[],
+  options: { readonly startPath?: string; readonly endPath?: string } = {},
 ): Promise<{ readonly betweenMs: number; readonly sawSaved: boolean }> {
   const trace: ActionTrace = {
-    startPath: EDITOR_URL,
+    startPath: options.startPath ?? EDITOR_URL,
+    ...(options.endPath === undefined ? {} : { endPath: options.endPath }),
     actions: [
-      first,
+      ...actions,
       { name: 'tap', summary: 'tap button "Save"', target: { role: 'button', name: 'Save' } },
     ],
     endAnchors: [{ role: 'status', text: 'Done' }],
@@ -178,6 +271,14 @@ async function replayAfter(
   });
   await fixtures.agent.act('edit the document');
   return { betweenMs: fake.betweenMs(), sawSaved: fake.sawSavedBeforeFollowUp() };
+}
+
+/** Replays `first` followed by a tap on Save through the trace cache. */
+function replayAfter(
+  fake: FakeApp,
+  first: RecordedAction,
+): Promise<{ readonly betweenMs: number; readonly sawSaved: boolean }> {
+  return replaySequence(fake, [first]);
 }
 
 /** Runs one live step that observes, acts once, and observes again; returns the second look. */
@@ -345,5 +446,53 @@ describe('the change wait after an agent action', () => {
       (actions) => actions.tap({ id: 'save' }),
     );
     expect(after.text).toContain('Saved');
+  });
+
+  it('retains the full change wait during cached end-route replay when tap moves focus away before pressKey', async () => {
+    const { betweenMs, sawSaved } = await replaySequence(
+      focusShiftApp({ delayMs: RENDER_DELAY_MS }),
+      [
+        { name: 'tap', summary: 'tap button "Other"', target: { role: 'button', name: 'Other' } },
+        { name: 'pressKey', summary: 'press "ArrowLeft"', key: 'ArrowLeft' },
+      ],
+    );
+    expect(sawSaved).toBe(true);
+    expect(betweenMs).toBeGreaterThanOrEqual(RENDER_DELAY_MS);
+  });
+
+  it('retains the full change wait during cached end-route replay when a brief-wait action moves focus away before pressKey', async () => {
+    const { betweenMs, sawSaved } = await replaySequence(
+      focusShiftApp({ delayMs: SLOW_RENDER_DELAY_MS }),
+      [
+        { name: 'scrollTo', summary: 'scroll button "Other" into view', target: { role: 'button', name: 'Other' } },
+        { name: 'pressKey', summary: 'press "ArrowLeft"', key: 'ArrowLeft' },
+      ],
+    );
+    expect(sawSaved).toBe(true);
+    expect(betweenMs).toBeGreaterThanOrEqual(SLOW_RENDER_DELAY_MS);
+  });
+
+  it('retains the full change wait during cached end-route replay when a preceding pressKey moves focus away before a caret pressKey', async () => {
+    const { betweenMs, sawSaved } = await replaySequence(
+      focusShiftApp({ delayMs: RENDER_DELAY_MS, blurOnHome: true }),
+      [
+        { name: 'pressKey', summary: 'press "Home"', key: 'Home' },
+        { name: 'pressKey', summary: 'press "ArrowLeft"', key: 'ArrowLeft' },
+      ],
+    );
+    expect(sawSaved).toBe(true);
+    expect(betweenMs).toBeGreaterThanOrEqual(RENDER_DELAY_MS);
+  });
+
+  it('still skips the change wait after pressKey when replay captured a fresh look proving focus on the text field', async () => {
+    const { betweenMs } = await replaySequence(
+      focusShiftApp({ startLocation: HOME_URL }),
+      [
+        { name: 'navigate', summary: 'navigate to editor', url: '/editor' },
+        { name: 'pressKey', summary: 'press "ArrowLeft"', key: 'ArrowLeft' },
+      ],
+      { startPath: HOME_URL, endPath: EDITOR_URL },
+    );
+    expect(betweenMs).toBeLessThan(1_000);
   });
 });

@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
+import type { ViewportIntersection } from '@e2e-dev/core/lib/engine/index';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, resultByTitle, runExisting } from '../helpers/run-project.ts';
@@ -112,7 +113,105 @@ describe('the look after scrolling to text', () => {
     }
   });
 
-  it('skips the change wait while keeping the stability check when scrollIntoView runs on a row already in the viewport', async () => {
+  it.each([
+    ['partially inside the viewport', { x: 0, y: 700, width: 100, height: 40 }],
+    ['missing a rect', undefined],
+  ] satisfies readonly (readonly [string, ScriptedNode['rect']])[])(
+    'still waits for the final scrollIntoView operation to change the screen when the row is %s',
+    async (_case, rect) => {
+      let afterScroll: string | undefined;
+      const fake = createFakeEngine({
+        platform: 'web',
+        actions: ['tap', 'swipe', 'scrollIntoView'],
+        measureViewportIntersection: () => ({ intersects: true, ratio: 1 }),
+        scene: (stage) => {
+          const result: ScriptedNode = { id: 'result', role: 'status', name: 'Result', text: 'waiting' };
+          return [result, {
+            id: 'row', role: 'button', name: 'Final row',
+            ...(rect === undefined ? {} : { rect }),
+            on: (action) => {
+              if (action.kind === 'scrollIntoView') stage.after(250, () => { result.text = 'in view'; });
+              if (action.kind === 'tap') result.text = 'tapped';
+            },
+          }];
+        },
+      });
+      const executor: StepExecutor = {
+        name: 'scroll-into-view',
+        async runStep(context) {
+          await context.observe();
+          await context.actions.scrollUntil('Final row', 'down');
+          const screen = await context.observe();
+          afterScroll = screen.text;
+          await context.actions.tap({ id: nodeIdFor(screen.text, /button "Final row"/u) });
+          return { status: 'passed', summary: 'tapped the final row' };
+        },
+      };
+      const project = createProject({ 'tests/scroll.e2e.ts': SUITE });
+      try {
+        const outcome = await runExisting(project, {
+          appUrl: FAKE_APP_URL,
+          config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'surface', engine: fake.engine, app: FAKE_APP }], agents: { default: { executor } } },
+        });
+        expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+        expect(afterScroll).toContain('in view');
+      } finally {
+        project.cleanup();
+      }
+    },
+  );
+
+  it.each([
+    ['the engine cannot measure viewport intersection', undefined],
+    ['a nested overflow container clips the row partially', { intersects: true, ratio: 0.5 }],
+    ['a nested overflow container clips the row completely', { intersects: false, ratio: 0 }],
+    ['the engine reports intersection without a full ratio', { intersects: true }],
+  ] satisfies readonly (readonly [string, ViewportIntersection | undefined])[])(
+    'still waits for the final scrollIntoView operation when the top-level rect fits but %s',
+    async (_case, intersection) => {
+      let afterScroll: string | undefined;
+      const fake = createFakeEngine({
+        platform: 'web',
+        actions: ['tap', 'swipe', 'scrollIntoView'],
+        ...(intersection === undefined ? {} : { measureViewportIntersection: () => intersection }),
+        scene: (stage) => {
+          const result: ScriptedNode = { id: 'result', role: 'status', name: 'Result', text: 'waiting' };
+          return [result, {
+            id: 'row', role: 'button', name: 'Final row',
+            rect: { x: 0, y: 20, width: 100, height: 40 },
+            on: (action) => {
+              if (action.kind === 'scrollIntoView') stage.after(250, () => { result.text = 'in view'; });
+              if (action.kind === 'tap') result.text = 'tapped';
+            },
+          }];
+        },
+      });
+      const executor: StepExecutor = {
+        name: 'scroll-into-view',
+        async runStep(context) {
+          await context.observe();
+          await context.actions.scrollUntil('Final row', 'down');
+          const screen = await context.observe();
+          afterScroll = screen.text;
+          await context.actions.tap({ id: nodeIdFor(screen.text, /button "Final row"/u) });
+          return { status: 'passed', summary: 'tapped the final row' };
+        },
+      };
+      const project = createProject({ 'tests/scroll.e2e.ts': SUITE });
+      try {
+        const outcome = await runExisting(project, {
+          appUrl: FAKE_APP_URL,
+          config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'surface', engine: fake.engine, app: FAKE_APP }], agents: { default: { executor } } },
+        });
+        expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+        expect(afterScroll).toContain('in view');
+      } finally {
+        project.cleanup();
+      }
+    },
+  );
+
+  it('skips the change wait while keeping the stability check when the engine confirms the row is already fully visible', async () => {
     let observations = 0;
     let scrollIntoViewCalls = 0;
     let afterScroll = 0;
@@ -120,6 +219,7 @@ describe('the look after scrolling to text', () => {
     const fake = createFakeEngine({
       platform: 'web',
       actions: ['tap', 'swipe', 'scrollIntoView'],
+      measureViewportIntersection: () => ({ intersects: true, ratio: 1 }),
       observe: () => { observations += 1; },
       perform: (_ref, action) => {
         if (action.kind === 'scrollIntoView') scrollIntoViewCalls += 1;
