@@ -111,4 +111,54 @@ describe('the look after scrolling to text', () => {
       project.cleanup();
     }
   });
+
+  it('skips the change wait while keeping the stability check when scrollIntoView runs on a row already in the viewport', async () => {
+    let observations = 0;
+    let scrollIntoViewCalls = 0;
+    let afterScroll = 0;
+    let afterScrollMs = 0;
+    const fake = createFakeEngine({
+      platform: 'web',
+      actions: ['tap', 'swipe', 'scrollIntoView'],
+      observe: () => { observations += 1; },
+      perform: (_ref, action) => {
+        if (action.kind === 'scrollIntoView') scrollIntoViewCalls += 1;
+      },
+      scene: () => {
+        const result: ScriptedNode = { id: 'result', role: 'status', name: 'Result', text: 'waiting' };
+        return [result, {
+          id: 'row', role: 'button', name: 'Final row', appearsAfterSwipes: 1,
+          rect: { x: 0, y: 20, width: 100, height: 40 },
+          on: (action) => { if (action.kind === 'tap') result.text = 'tapped'; },
+        }];
+      },
+    });
+    const executor: StepExecutor = {
+      name: 'scroll-already-in-view',
+      async runStep(context) {
+        await context.observe();
+        await context.actions.scrollUntil('Final row', 'down');
+        const started = observations;
+        const startedMs = Date.now();
+        const screen = await context.observe();
+        afterScroll = observations - started;
+        afterScrollMs = Date.now() - startedMs;
+        await context.actions.tap({ id: nodeIdFor(screen.text, /button "Final row"/u) });
+        return { status: 'passed', summary: 'tapped the final row' };
+      },
+    };
+    const project = createProject({ 'tests/scroll.e2e.ts': SUITE });
+    try {
+      const outcome = await runExisting(project, {
+        appUrl: FAKE_APP_URL,
+        config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'surface', engine: fake.engine, app: FAKE_APP }], agents: { default: { executor } } },
+      });
+      expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+      expect(scrollIntoViewCalls).toBe(1);
+      expect(afterScroll).toBe(2);
+      expect(afterScrollMs).toBeLessThan(400);
+    } finally {
+      project.cleanup();
+    }
+  });
 });

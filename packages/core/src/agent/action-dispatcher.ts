@@ -214,6 +214,8 @@ export class ActionDispatcher {
 
   /** The newest look when the last action ran: a later action addressed from it acts on a screen that action may have changed (`placementOf`). */
   private actedFrom: AgentObservation | undefined;
+  /** Whether the latest `scrollUntil` called `scrollIntoView` on a node outside the viewport (`armAfter`). */
+  private scrollIntoViewWaits = false;
 
   constructor(
     private readonly runtime: AgentContext,
@@ -763,6 +765,7 @@ export class ActionDispatcher {
           // that cannot, a device lists what it draws, takes one more page
           // for a row still past the edge.
           if (this.verbs.has('scrollTo')) {
+            this.scrollIntoViewWaits = !isInViewport(found.rect, observation.viewport);
             await this.session.perform(found.ref, { kind: 'scrollIntoView' }, this.accounting.actionOperation());
             return { name: 'scrollUntil', text, direction, screens, ...paged };
           }
@@ -1064,13 +1067,20 @@ export class ActionDispatcher {
    * Arms the change wait the action's settle policy asks for, so the next
    * settled observation reads the screen after the effect rather than
    * before. Scrolling to text already settled its final page unless the
-   * engine then scrolled that node into view: waiting for another change
-   * would wait against the destination screen. An action whose effect the
-   * tree cannot show, or shows at once (`changeWaitAfter`), arms nothing.
+   * engine then scrolled an off-viewport node into view: waiting for another
+   * change when the node was already in view would wait against the
+   * destination screen. An action whose effect the tree cannot show, or shows
+   * at once (`changeWaitAfter`), arms nothing.
    */
   private armAfter(action: RecordableAction | { readonly name: 'tool' }): void {
-    if (action.name === 'scrollUntil' && !this.verbs.has('scrollTo')) return;
-    const changeWaitMs = changeWaitAfter(action, { replaying: this.options.trace()?.replaying === true });
+    const waitsAfterScroll = this.scrollIntoViewWaits;
+    this.scrollIntoViewWaits = false;
+    if (action.name === 'scrollUntil' && (!this.verbs.has('scrollTo') || !waitsAfterScroll)) return;
+    const focused = action.name === 'pressKey' ? focusedNodeOf(this.feed.latest) : undefined;
+    const changeWaitMs = changeWaitAfter(action, {
+      replaying: this.options.trace()?.replaying === true,
+      ...(focused === undefined ? {} : { focused }),
+    });
     if (changeWaitMs !== undefined) this.feed.armChange(changeWaitMs);
   }
 
@@ -1167,3 +1177,12 @@ function isInViewport(rect: SemanticNode['rect'], viewport: { readonly width: nu
   return rect.x < viewport.width && rect.y < viewport.height && rect.x + rect.width > 0 && rect.y + rect.height > 0;
 }
 
+/** The deepest focused node in the newest semantic observation, if any. */
+function focusedNodeOf(observation: AgentObservation | undefined): RedactedNode | undefined {
+  if (observation?.kind !== 'semantic') return undefined;
+  let focused: RedactedNode | undefined;
+  for (const node of observation.nodes.values()) {
+    if (node.states?.focused === true) focused = node;
+  }
+  return focused;
+}

@@ -1,13 +1,11 @@
 /**
  * The change wait an agent action arms before the next settled look. During
- * cached replay, a key that only moves the caret in the text field that
- * already holds focus arms none: its effect shows on the first capture, and a
- * key with nowhere to go (`Shift+End` at the end of the text) would otherwise
- * cost the whole window, while replay's relocation and end-state polling still
- * wait for any delayed control. Live agent steps and every other replayed
- * action still wait for the screen to leave the shape they acted on, so a
- * delayed render (such as a debounced selection toolbar) is read before the
- * next look returns.
+ * cached replay, a key (`press` or `pressKey`) that only moves the caret in
+ * the text field that already holds focus arms none: its effect shows on the
+ * first capture, and a key with nowhere to go (`Shift+End` at the end of the
+ * text) would otherwise cost the whole window. Every other replayed action and
+ * every live agent step keeps the full change wait so a delayed semantic
+ * reaction renders before a follow-up action runs or the model looks again.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -22,6 +20,8 @@ import { snapshot } from '../helpers/snapshot.ts';
 
 /** How long after an action the fake app renders its effect: well inside the change wait, well past a held-still look. */
 const RENDER_DELAY_MS = 400;
+/** A slower delayed semantic reaction (>500 ms) that must still land before a replayed follow-up action runs. */
+const SLOW_RENDER_DELAY_MS = 750;
 /** Page URL reported by the fake app and recorded on the trace. */
 const EDITOR_URL = 'https://fixture.test/editor';
 
@@ -42,11 +42,10 @@ interface FakeApp {
 
 /**
  * An app with one text field and a Save button. `reacts` decides whether the
- * first action renders a "Saved" status `RENDER_DELAY_MS` after it returns; a
- * tap on Save renders a "Done" status so a cached replay can verify its end
- * anchor.
+ * first action renders a "Saved" status `delayMs` after it returns; a tap on
+ * Save renders a "Done" status so a cached replay can verify its end anchor.
  */
-function app(field: Field, reacts: (action: LocatorAction) => boolean): FakeApp {
+function app(field: Field, reacts: (action: LocatorAction) => boolean, delayMs = RENDER_DELAY_MS): FakeApp {
   let renderedAt: number | undefined;
   let savedObserved = false;
   let done = false;
@@ -88,8 +87,17 @@ function app(field: Field, reacts: (action: LocatorAction) => boolean): FakeApp 
           done = true;
           return;
         }
-        if (reacts(action)) renderedAt = Date.now() + RENDER_DELAY_MS;
-        firstEndedAt = Date.now();
+        const now = Date.now();
+        if (reacts(action)) renderedAt = now + delayMs;
+        firstEndedAt = now;
+      },
+      keyboard: {
+        type: async () => undefined,
+        press: async ({ key }) => {
+          const now = Date.now();
+          if (reacts({ kind: 'press', key })) renderedAt = now + delayMs;
+          firstEndedAt = now;
+        },
       },
     }),
   });
@@ -273,6 +281,67 @@ describe('the change wait after an agent action', () => {
   it('still waits in a live agent step for a delayed render after a tap on a button', async () => {
     const after = await liveLookAfter(
       app({ focused: true }, (action) => action.kind === 'tap'),
+      (actions) => actions.tap({ id: 'save' }),
+    );
+    expect(after.text).toContain('Saved');
+  });
+
+  it.each(['Shift+ArrowRight', 'ArrowLeft', 'Home', 'Control+a'])(
+    'arms none during replay after pressKey %s when a text field holds focus, which changed nothing',
+    async (key) => {
+      const { betweenMs } = await replayAfter(
+        app({ focused: true }, () => false),
+        { name: 'pressKey', summary: `press "${key}"`, key },
+      );
+      expect(betweenMs).toBeLessThan(1_000);
+    },
+  );
+
+  it('arms none during replay after a pressKey caret key when a search field holds focus, which changed nothing', async () => {
+    const { betweenMs } = await replayAfter(
+      app({ role: 'searchbox', focused: true }, () => false),
+      { name: 'pressKey', summary: 'press "End"', key: 'End' },
+    );
+    expect(betweenMs).toBeLessThan(1_000);
+  });
+
+  it.each([
+    ['a submit pressKey on the focused field', { focused: true }, 'Enter'],
+    ['a pressKey that moves through suggestions', { focused: true }, 'ArrowDown'],
+    ['a pressKey with Alt held, a browser\'s back', { focused: true }, 'Alt+ArrowLeft'],
+    ['pressKey select all with Shift held', { focused: true }, 'Control+Shift+a'],
+    ['a caret pressKey when no field holds focus', {}, 'ArrowLeft'],
+    ['a caret pressKey when a combobox holds focus', { role: 'combobox', focused: true }, 'ArrowLeft'],
+    ['a caret pressKey when the focused field reports an expand state', { focused: true, expanded: false }, 'ArrowLeft'],
+    ['a caret pressKey when the focused field is read-only', { focused: true, readonly: true }, 'ArrowLeft'],
+  ] satisfies readonly (readonly [string, Field, string])[])('still waits during replay for a delayed render after %s', async (_name, field, key) => {
+    const { sawSaved } = await replayAfter(
+      app(field, (action) => action.kind === 'press'),
+      { name: 'pressKey', summary: `press "${key}"`, key },
+    );
+    expect(sawSaved).toBe(true);
+  });
+
+  it('still waits in a live agent step for a delayed render after pressKey Shift+ArrowRight on a focused text field', async () => {
+    const after = await liveLookAfter(
+      app({ focused: true }, (action) => action.kind === 'press'),
+      (actions) => actions.pressKey('Shift+ArrowRight'),
+    );
+    expect(after.text).toContain('Saved');
+  });
+
+  it('still waits during replay for an intermediate semantic reaction slower than 500 ms before the follow-up action runs', async () => {
+    const { betweenMs, sawSaved } = await replayAfter(
+      app({ focused: true }, (action) => action.kind === 'tap', SLOW_RENDER_DELAY_MS),
+      { name: 'tap', summary: 'tap button "Save"', target: { role: 'button', name: 'Save' } },
+    );
+    expect(sawSaved).toBe(true);
+    expect(betweenMs).toBeGreaterThanOrEqual(SLOW_RENDER_DELAY_MS);
+  });
+
+  it('retains the full change wait in a live agent step for a delayed render slower than 500 ms', async () => {
+    const after = await liveLookAfter(
+      app({ focused: true }, (action) => action.kind === 'tap', SLOW_RENDER_DELAY_MS),
       (actions) => actions.tap({ id: 'save' }),
     );
     expect(after.text).toContain('Saved');
