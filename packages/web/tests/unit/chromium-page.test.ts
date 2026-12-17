@@ -606,25 +606,28 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('fails a swipe at a point as a closed tab when the tab closes as the swipe reads the viewport', async () => {
+  it('fails a touch swipe at a point as a closed tab when the tab closes as the swipe measures what it scrolls', async () => {
     const own = await tab('/plain');
     const { sessionId } = own.session;
     const { targetId } = own;
     const sent: string[] = [];
+    let detached = false;
     try {
       const send = own.session.send.bind(own.session) as (method: string, params?: unknown) => Promise<unknown>;
-      own.session.send = ((method: string, params?: unknown) => {
+      own.session.send = ((method: string, params?: { functionDeclaration?: string }) => {
         sent.push(method);
         const reply = send(method, params);
-        if (!method.startsWith('Runtime.')) return reply;
+        if (method !== 'Runtime.callFunctionOn' || params?.functionDeclaration?.includes('scrollExtent') !== true) return reply;
         // The browser's word that the tab closed arrives with the reply, before the swipe resumes.
         return reply.then((answer) => {
+          detached = true;
           browser.connection.detachSession(sessionId);
           browser.connection.root.emit('Target.detachedFromTarget', { sessionId, targetId });
           return answer;
         });
       }) as typeof own.session.send;
-      await expect(performAtPoint(own, { x: 20, y: 20 }, { kind: 'swipe', direction: 'down' }, call())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      await expect(performAtPoint(own, { x: 20, y: 20 }, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, call(), true)).rejects.toMatchObject({ code: 'INVALID_STATE' });
+      expect(detached).toBe(true);
       expect(sent.filter((method) => method.startsWith('Input.'))).toEqual([]);
     } finally {
       await browser.connection.root.send('Target.closeTarget', { targetId });

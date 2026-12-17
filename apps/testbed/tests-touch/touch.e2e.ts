@@ -38,15 +38,13 @@ test('click stays a mouse click', async ({ screen }) => {
   expect(await screen.evaluate(() => window.heard)).toEqual(['pointerdown:mouse', 'mousedown', 'click:mouse']);
 });
 
-test('swipe scrolls a list as far as a wheel swipe does', async ({ screen }) => {
+test('swipe scrolls a list at least its distance', async ({ screen }) => {
   await screen.navigate('/scroll');
 
   await screen.getByRole('list', 'Pane').swipe({ direction: 'down' });
 
   // Half of the 200px pane.
-  const position = Number(await screen.getByRole('status', 'Pane position').textContent());
-  expect(position).toBeGreaterThanOrEqual(96);
-  expect(position).toBeLessThanOrEqual(104);
+  await expect.poll(async () => Number(await screen.getByRole('status', 'Pane position').textContent())).toBeGreaterThanOrEqual(100);
   await expect(screen.getByRole('status', 'Scroll position')).toHaveText('0');
 });
 

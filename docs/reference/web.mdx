@@ -467,6 +467,12 @@ web({ touchscreen: true }); // default: false
   `screen.tapAt()`, and `screen.doubleTapAt()` don't wait for movement to stop
   or check for covering elements.
 - Touch taps and `click({ position })` both wait for a navigation they start.
+- For a touch `swipe()` or `screen.swipe({ direction })`, each drag covers at
+  most `0.65` of the element (or of the scroll container under the screen's
+  center, or the viewport if none is there), so larger `distance` values split
+  into equal drags. Each drag takes `duration`, content can coast past
+  `distance`, and a shorter `duration` scrolls further. If the remaining timeout
+  can't fit every drag, the swipe fails before touching the screen.
 - A touch `dragTo()` sends touch events and doesn't trigger HTML drag-and-drop
   on `draggable="true"` elements.
 - Taps, `longPress()`, `dragTo()`, swipes, `screen.tapAt()`, and
