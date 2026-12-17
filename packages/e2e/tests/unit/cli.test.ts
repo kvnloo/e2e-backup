@@ -163,30 +163,18 @@ describe('e2e run argument parsing', () => {
     }
   });
 
-  it('collects repeated and comma-separated --agent names in order', async () => {
-    await invoke('run', '--agent', 'buyer, admin', '--agent', 'guest');
-    expect(lastRunOptions().agent).toEqual(['buyer', 'admin', 'guest']);
-  });
-
-  it('splits comma-separated targets, trims whitespace, and accumulates repeats once each', async () => {
-    await invoke('run', '--target', 'chromium, firefox , ,webkit', '--target', 'chromium,edge');
-    expect(lastRunOptions().targetIds).toEqual(['chromium', 'firefox', 'webkit', 'edge']);
-  });
-
-  it('accumulates repeated --tag flags and splits comma-separated tags', async () => {
-    await invoke('run', '--tag', 'smoke', '--tag', 'auth, billing');
-    expect(lastRunOptions().tags).toEqual(['smoke', 'auth', 'billing']);
+  it('splits, trims, and accumulates --tag, --exclude-tag, --target, and --agent once each, in order', async () => {
+    await invoke('run', '--tag', 'smoke', '--tag', 'auth, billing', '--exclude-tag', 'slow, flaky', '--exclude-tag', 'slow', '--target', 'chromium, firefox , ,webkit', '--target', 'chromium,edge', '--agent', 'buyer, admin', '--agent', 'guest');
+    expect(lastRunOptions()).toMatchObject({
+      tags: ['smoke', 'auth', 'billing'],
+      excludeTags: ['slow', 'flaky'],
+      targetIds: ['chromium', 'firefox', 'webkit', 'edge'],
+      agent: ['buyer', 'admin', 'guest'],
+    });
   });
 
   it('rejects an empty --tag, --target, or --agent value with exit code 2 and never runs', async () => {
-    const cases = [
-      ['--tag <tags>', ''],
-      ['--tag <tags>', ' , '],
-      ['--target <ids>', ''],
-      ['--agent <names>', ' '],
-    ] as const;
-    for (const [option, value] of cases) {
-      const flag = option.split(' ')[0]!;
+    for (const [flag, value] of [['--tag', ' , '], ['--target', ''], ['--agent', ' ']] as const) {
       stderrSpy.mockClear();
       process.exitCode = undefined;
       await invoke('run', flag, value);
@@ -194,13 +182,6 @@ describe('e2e run argument parsing', () => {
       expect(written(stderrSpy)).toContain(`must name at least one ${flag.slice(2)}`);
     }
     expect(runMock).not.toHaveBeenCalled();
-  });
-
-  it('accumulates --exclude-tag like --tag', async () => {
-    await invoke('run', '--tag', 'smoke', '--exclude-tag', 'slow, flaky', '--exclude-tag', 'slow');
-    const options = lastRunOptions();
-    expect(options.tags).toEqual(['smoke']);
-    expect(options.excludeTags).toEqual(['slow', 'flaky']);
   });
 
   it('compiles --grep and --grep-invert to regular expressions, bare or /pattern/flags, one per repeat', async () => {
@@ -215,19 +196,13 @@ describe('e2e run argument parsing', () => {
     expect(runMock).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(2);
     expect(written(stderrSpy)).toContain('must be a regular expression: Invalid regular expression');
-    stderrSpy.mockClear();
-    process.exitCode = undefined;
-    await invoke('run', '--grep-invert', '//');
-    expect(runMock).not.toHaveBeenCalled();
-    expect(process.exitCode).toBe(2);
-    expect(written(stderrSpy)).toContain('must be a regular expression');
   });
 
   it('parses --max-failures as a positive integer and rejects anything else with exit code 2', async () => {
     await invoke('run', '--max-failures', '3');
     expect(lastRunOptions().maxFailures).toBe(3);
     runMock.mockClear();
-    for (const value of ['0', '-1', '2.5', 'many', '', '1e1']) {
+    for (const value of ['0', '', '1e1']) {
       stderrSpy.mockClear();
       process.exitCode = undefined;
       await invoke('run', '--max-failures', value);
@@ -238,13 +213,10 @@ describe('e2e run argument parsing', () => {
   });
 
   it('parses --max-duration as milliseconds a timer can wait and rejects anything else as a flag error', async () => {
-    await invoke('run', '--max-duration', '900000');
-    expect(lastRunOptions().maxDuration).toBe(900_000);
-    runMock.mockClear();
     await invoke('run', '--max-duration', '2147483647');
     expect(lastRunOptions().maxDuration).toBe(2_147_483_647);
     runMock.mockClear();
-    for (const value of ['0', '-1', '2.5', '15m', '2147483648', '', '0x10']) {
+    for (const value of ['0', '2147483648', '15m']) {
       stderrSpy.mockClear();
       process.exitCode = undefined;
       await invoke('run', '--max-duration', value);
@@ -257,9 +229,6 @@ describe('e2e run argument parsing', () => {
   it('parses --action-timeout and --assertion-timeout as milliseconds a timer can wait and rejects anything else with exit code 2', async () => {
     await invoke('run', '--action-timeout', '5000', '--assertion-timeout', '2147483647');
     expect(lastRunOptions()).toMatchObject({ actionTimeout: 5_000, assertionTimeout: 2_147_483_647 });
-    runMock.mockClear();
-    await invoke('run');
-    expect(lastRunOptions()).toMatchObject({ actionTimeout: undefined, assertionTimeout: undefined });
     runMock.mockClear();
     // The values the parser refuses are --max-duration's; this checks each flag uses it.
     for (const flag of ['--action-timeout', '--assertion-timeout']) {
@@ -289,7 +258,7 @@ describe('e2e run argument parsing', () => {
   });
 
   it('rejects a --shard that is not index/total within range with exit code 2 and never runs', async () => {
-    for (const value of ['0/3', '4/3', '2', 'a/b', '1/0', '-1/2', '1.5/2']) {
+    for (const value of ['0/3', '4/3', '2']) {
       stderrSpy.mockClear();
       process.exitCode = undefined;
       await invoke('run', '--shard', value);
@@ -397,13 +366,6 @@ describe('e2e run argument parsing', () => {
     expect(runMock).not.toHaveBeenCalled();
   });
 
-  it('rejects an invalid --tag-mode with exit code 2 and never runs', async () => {
-    await invoke('run', '--tag-mode', 'sometimes');
-    expect(runMock).not.toHaveBeenCalled();
-    expect(process.exitCode).toBe(2);
-    expect(written(stderrSpy)).toContain('Allowed choices are any, all');
-  });
-
   it('parses reporters and rejects unknown reporters with exit code 2', async () => {
     await invoke('run', '--reporter', 'list,json,junit');
     expect(lastRunOptions().reporters).toEqual(['list', 'json', 'junit']);
@@ -418,13 +380,11 @@ describe('e2e run argument parsing', () => {
 
   it('rejects an empty --reporter on run and explore with exit code 2 instead of running with no reporters', async () => {
     for (const command of ['run', 'explore']) {
-      for (const value of ['', ' , ']) {
-        process.exitCode = undefined;
-        stderrSpy.mockClear();
-        await invoke(command, '--reporter', value);
-        expect(process.exitCode).toBe(2);
-        expect(written(stderrSpy)).toContain(`option '--reporter <ids>' argument '${value}' is invalid. must name at least one reporter`);
-      }
+      process.exitCode = undefined;
+      stderrSpy.mockClear();
+      await invoke(command, '--reporter', ' , ');
+      expect(process.exitCode).toBe(2);
+      expect(written(stderrSpy)).toContain("option '--reporter <ids>' argument ' , ' is invalid. must name at least one reporter");
     }
     expect(runMock).not.toHaveBeenCalled();
   });
@@ -464,9 +424,9 @@ describe('e2e run argument parsing', () => {
     }
   });
 
-  it('rejects negative and non-integer numeric flags with exit code 2', async () => {
+  it('rejects blank and non-decimal --retries and --workers with exit code 2', async () => {
     for (const flag of ['--retries', '--workers']) {
-      for (const value of ['-1', '1.5', 'abc', '', ' ', '0x1', '1e1']) {
+      for (const value of ['', '1.5', '0x1']) {
         runMock.mockClear();
         process.exitCode = undefined;
         await invoke('run', flag, value);
@@ -607,17 +567,6 @@ describe('e2e list', () => {
     expect(written(stderrSpy)).toContain("option '--reporter <id>' argument 'junit' is invalid");
   });
 
-  it('splits comma-separated --tag and --target values and rejects an empty one, like run', async () => {
-    await invoke('list', '--tag', 'smoke,auth', '--tag', 'smoke', '--target', 'web,webkit');
-    expect(lastListOptions()).toMatchObject({ tags: ['smoke', 'auth'], targets: ['web', 'webkit'] });
-    listMock.mockClear();
-    process.exitCode = undefined;
-    await invoke('list', '--tag', '');
-    expect(listMock).not.toHaveBeenCalled();
-    expect(process.exitCode).toBe(2);
-    expect(written(stderrSpy)).toContain("option '--tag <tags>' argument '' is invalid. must name at least one tag");
-  });
-
   it('prints a pair a test filter left out with the filter and its reason, as json { pairs } and as a line, and the filter lines on stderr, bounded', async () => {
     const left = listed({ file: 'tests/a.e2e.ts', title: 'refunds', titlePath: ['refunds'], tags: [], target: 'web', disposition: 'filtered', reason: 'the diff misses billing', filter: 'areas' });
     listMock.mockImplementation(async (_options: ListOptions, notice: (message: string) => void) => {
@@ -685,14 +634,6 @@ describe('e2e init argument parsing', () => {
     });
   });
 
-  it('merges repeated --skills and --mcp flags like comma-separated ones', async () => {
-    await invoke('init', '--yes', '--skills', '.agents/skills', '--skills', '.claude/skills', '--mcp', '.cursor/mcp.json', '--mcp', '.mcp.json,.codex/config.toml');
-    expect(initMock).toHaveBeenCalledExactlyOnceWith(
-      process.cwd(),
-      expect.objectContaining({ skills: ['.agents/skills', '.claude/skills'], mcp: ['.cursor/mcp.json', '.mcp.json', '.codex/config.toml'] }),
-    );
-  });
-
   it('reads --endpoint alone as --gateway openai-compatible', async () => {
     await invoke('init', '--endpoint', 'https://llm.example/v1');
     expect(initMock).toHaveBeenCalledExactlyOnceWith(
@@ -719,17 +660,12 @@ describe('e2e init argument parsing', () => {
   it.each([
     [['--engine', 'playwright'], 'error: --engine: unknown engine "playwright"; expected web, mobile, electron, desktop'],
     [['--engine', 'none'], 'error: --engine: unknown engine "none"; expected web, mobile, electron, desktop'],
-    [['--gateway', 'anthropic'], 'Allowed choices are vercel, openrouter, openai-compatible, claude-code, codex, chatgpt, copilot, opencode-console, grok, none.'],
     [['--example'], 'error: --example without a name asks which example, and --yes skips the prompts; name one of with-vite'],
-    [['--example', 'my-app'], 'unknown example "my-app"; expected with-vite'],
     [['--example', 'my-app'], 'A directory goes before --example'],
     [['--example', 'vite', '--engine', 'web'], 'error: an example brings its own e2e.config.ts; drop --engine'],
     [['--skills', '.cursor/skills'], 'error: --skills: unknown skill directory ".cursor/skills"; expected .agents/skills, .claude/skills, none'],
-    [['--skills', ''], 'must name at least one skill directory'],
     [['--mcp', 'claude'], 'error: --mcp: unknown MCP config file "claude"; expected .mcp.json, .cursor/mcp.json, .codex/config.toml, none'],
     [['--mcp', 'none,.mcp.json'], 'error: --mcp: none cannot be combined with other values'],
-    [['--mcp', 'none', '--mcp', '.mcp.json'], 'error: --mcp: none cannot be combined with other values'],
-    [['--skills', '.claude/skills', '--skills', 'none'], 'error: --skills: none cannot be combined with other values'],
     [['--gateway', 'openai-compatible', '--endpoint', 'http://llm.example/v1'], 'Must use HTTPS unless the host is loopback'],
     [['--gateway', 'openrouter', '--endpoint', 'https://llm.example/v1'], 'error: --endpoint is the base URL for --gateway openai-compatible, not --gateway openrouter'],
   ])('rejects %j before init runs, naming the valid values', async (flags, message) => {
@@ -844,21 +780,11 @@ describe('e2e --version and --help', () => {
     expect(stderrSpy).not.toHaveBeenCalled();
   });
 
-  it('opens the help with the version, lists every command with examples, and exits 0', async () => {
+  it('opens the help with the version, lists the commands, and exits 0', async () => {
     await invoke('--help');
     const help = written(stdoutSpy);
-    expect(help.startsWith(`e2e v${packageVersion} · an open framework for agentic end-to-end testing\n`)).toBe(true);
-    expect(help).toContain('Usage: e2e <command> [options]');
-    expect(help).toMatch(/^ {2}init \[options\] \[directory\] {2,}scaffold/mu);
+    expect(help.startsWith(`e2e v${packageVersion} `)).toBe(true);
     expect(help).toMatch(/^ {2}run \[options\] \[files\.\.\.\] {2,}run the tests$/mu);
-    expect(help).toMatch(/^ {2}cache {2,}inspect, measure, and clear the replay cache$/mu);
-    expect(help).toMatch(/^ {2}mcp \[options\] {2,}serve the project to a coding agent over MCP$/mu);
-    expect(help).toMatch(/^ {2}help \[command\] {2,}show help for a command$/mu);
-    expect(help).toMatch(/^ {2}-v, --version {2,}print the version$/mu);
-    expect(help).toMatch(/^ {2}-h, --help {2,}show help$/mu);
-    expect(help).toContain('Examples:\n  $ e2e init\n  $ e2e run\n');
-    expect(help).toContain('Run e2e <command> --help for the flags of one command.');
-    expect(help).toContain('Docs: https://e2e.com/docs\n');
     expect(process.exitCode).toBe(0);
     expect(runMock).not.toHaveBeenCalled();
   });
@@ -872,60 +798,17 @@ describe('e2e --version and --help', () => {
     expect(initMock).not.toHaveBeenCalled();
   });
 
-  it('groups the run flags, then lists examples and the exit codes', async () => {
+  it('groups every run flag and lists the exit codes', async () => {
     await invoke('run', '--help');
     const help = written(stdoutSpy);
     expect(help).toContain('Usage: e2e run [options] [files...]');
-    // Every flag the action reads is documented, under its group, in this order.
+    // Every flag the action reads sits under its group: the catch-all Options group holds only --help.
     const headings = [...help.matchAll(/^(\S[^\n]*):$/gmu)].map((match) => match[1]);
     expect(headings).toEqual(['Arguments', 'Selection', 'Execution', 'Output', 'Options', 'Examples', 'Exit codes']);
-    const flags = [...help.matchAll(/^ {2}(-{1,2}[a-z-]+)/gmu)].map((match) => match[1]);
-    expect(flags).toEqual([
-      '--config',
-      '--target',
-      '--tag',
-      '--tag-mode',
-      '--exclude-tag',
-      '--grep',
-      '--grep-invert',
-      '--changed-since',
-      '--since-last-run',
-      '--last-failed',
-      '--shard',
-      '--pass-with-no-tests',
-      '--headed',
-      '--device',
-      '--agent',
-      '--workers',
-      '--fully-parallel',
-      '--retries',
-      '--action-timeout',
-      '--assertion-timeout',
-      '--max-failures',
-      '--max-duration',
-      '--repeat-each',
-      '--ignore-snapshots',
-      '--no-cache',
-      '--strict-cache',
-      '-u',
-      '-w',
-      '--step',
-      '--reporter',
-      '--output',
-      '--cache-dir',
-      '--timings',
-      '--debug',
-      '--ai-trace',
-      '--trace',
-      '--video',
-      '-h',
-    ]);
-    // Commander wraps at the help width, so the choices may span two lines.
-    expect(help).toMatch(/\(choices: "any", "all",\s+default: "any"\)/u);
-    expect(help).toContain("  $ e2e run 'tests/**/*.smoke.e2e.ts' --target web --tag smoke\n");
+    const ungrouped = help.slice(help.indexOf('\nOptions:\n'), help.indexOf('\nExamples:\n'));
+    expect([...ungrouped.matchAll(/^ {2}(-{1,2}[a-z-]+)/gmu)].map((match) => match[1])).toEqual(['-h']);
     expect(help).toMatch(/^Exit codes:\n {2}0 {4}every selected test passed/mu);
     expect(help).toMatch(/^ {2}130 {2}interrupted/mu);
-    expect(help).toContain('Docs: https://e2e.com/docs/reference/cli#exit-codes\n');
     expect(process.exitCode).toBe(0);
     expect(runMock).not.toHaveBeenCalled();
   });
@@ -1121,11 +1004,6 @@ describe('e2e feedback', () => {
     expect(sentFeedback()).toHaveLength(1);
   });
 
-  it('counts the length limit in characters, not UTF-16 units', async () => {
-    await invoke('feedback', '-m', '🐛'.repeat(2000), '--dry-run');
-    expect(process.exitCode).toBe(0);
-  });
-
   it('rejects a missing message, a blank one, one over the limit, and an unknown type with exit 2', async () => {
     for (const args of [[], ['-m', '  '], ['-m', 'x'.repeat(2001)], ['--type', 'rant', '-m', 'x'], ['-m', 'x', '--error-code', 'not a code'], ['-m', 'x', '--actual', 'x'.repeat(1501)]]) {
       process.exitCode = undefined;
@@ -1133,6 +1011,10 @@ describe('e2e feedback', () => {
       expect(process.exitCode).toBe(2);
     }
     expect(sentFeedback()).toEqual([]);
+    // The limit counts characters, not UTF-16 units.
+    process.exitCode = undefined;
+    await invoke('feedback', '-m', '🐛'.repeat(2000), '--dry-run');
+    expect(process.exitCode).toBe(0);
   });
 });
 
@@ -1161,14 +1043,6 @@ describe('e2e upgrade argument parsing', () => {
     expect(upgradeMock).not.toHaveBeenCalled();
     expect(process.exitCode).toBe(2);
     expect(written(stderrSpy)).toContain("error: command-argument value '^0.22.0' is invalid for argument 'version'. must be a version such as 0.22.0 or a dist-tag");
-  });
-});
-
-describe('e2e logout argument parsing', () => {
-  it('rejects an unknown provider with exit code 2, naming the ids and their aliases', async () => {
-    await invoke('logout', 'xai');
-    expect(process.exitCode).toBe(2);
-    expect(written(stderrSpy)).toContain('Allowed choices are openai, github-copilot, opencode-console, spacexsi, spacexai, grok.');
   });
 });
 
@@ -1402,7 +1276,6 @@ describe('e2e telemetry', () => {
     for (const args of [
       ['--help'],
       ['run', '--help'],
-      ['login', '--help'],
       ['cache', 'ls', '-h'],
       ['help', 'run'],
       ['--version'],

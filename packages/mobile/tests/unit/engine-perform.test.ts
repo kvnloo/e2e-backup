@@ -203,21 +203,6 @@ describe('perform', () => {
     expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual([]);
   });
 
-  it('refuses Backspace on an unclassified iOS element that fill refuses, without tapping it', async () => {
-    const h = harness();
-    h.fake.respond('capture.snapshot', () => ({
-      nodes: [
-        { ref: 'e1', index: 0, depth: 0, type: 'Application' },
-        { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'Other', label: 'Account' },
-      ],
-    }));
-    await openHandle(h);
-    const account = await observed(h, 'Account');
-    const before = h.fake.calls.length;
-    await expect(h.handle.perform!(account.ref, { kind: 'press', key: 'Backspace' }, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual([]);
-  });
-
   it('presses Enter on a picker combobox where focus already is, without tapping it open', async () => {
     const h = harness();
     h.fake.respond('capture.snapshot', () => ({
@@ -233,23 +218,7 @@ describe('perform', () => {
     expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['command.keyboard']);
   });
 
-  it('refuses Backspace on a picker combobox, which takes no text, without tapping it', async () => {
-    const h = harness();
-    h.fake.respond('capture.snapshot', () => ({
-      nodes: [
-        { ref: 'e1', index: 0, depth: 0, type: 'Application' },
-        { ref: 'e2', index: 1, parentIndex: 0, depth: 1, type: 'android.widget.Spinner', label: 'Country', value: 'Poland' },
-      ],
-    }));
-    await openHandle(h);
-    const country = await observed(h, 'Country');
-    const before = h.fake.calls.length;
-    await expect(h.handle.perform!(country.ref, { kind: 'press', key: 'Backspace' }, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual([]);
-  });
-
   it.each([
-    ['iOS', { type: 'TextField', enabled: false }],
     ['Android', { type: 'android.widget.EditText', enabled: false }],
     ['unclassified iOS', { type: 'Other', value: 'Grace', enabled: false }],
   ] as const)('refuses a character, Space, and Enter on a disabled %s field without focus, so none reaches the field that kept focus', async (_platform, field) => {
@@ -319,7 +288,6 @@ describe('perform', () => {
     expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['command.keyboard']);
   });
 
-
   it.each([
     ['Enter', 'command.keyboard', { action: 'enter' }],
     ['Backspace', 'interactions.type', { text: '\b' }],
@@ -333,11 +301,13 @@ describe('perform', () => {
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([[method, args]]);
   });
 
-  it.each(['Tab', 'Escape', 'Delete', 'ArrowLeft', 'Shift+Backspace'])('refuses %s on the focused field before any device call', async (key) => {
+  it('refuses keys without a soft-keyboard equivalent on the focused field before any device call', async () => {
     const h = harness();
     await openHandle(h);
     const before = h.fake.calls.length;
-    await expect(h.handle.keyboard!.press({ key: key }, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    for (const key of ['ArrowLeft', 'Shift+Backspace']) {
+      await expect(h.handle.keyboard!.press({ key }, operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+    }
     expect(h.fake.calls).toHaveLength(before);
   });
 

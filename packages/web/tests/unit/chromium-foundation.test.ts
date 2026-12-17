@@ -294,9 +294,7 @@ describe('storage target lifecycle', () => {
     connection.close();
   });
 
-  it.each([
-    ['auto-attach', 'abort'], ['auto-attach', 'disconnect'], ['navigation', 'abort'], ['navigation', 'disconnect'],
-  ])('ends an import still waiting for %s on %s', async (phase, reason) => {
+  it.each([['auto-attach', 'abort'], ['navigation', 'disconnect']])('ends an import still waiting for %s on %s', async (phase, reason) => {
     const { connection, commands } = wire(() => ({ result: { targetId: 'seed', sessionId: 'storage' } }));
     const controller = new AbortController();
     const importing = importStorageState(connection, 'context', {

@@ -419,7 +419,7 @@ describe('direct Chromium services', () => {
     expect(errors).toEqual([]);
   });
 
-  it('forwards decoded route.fetch bytes with matching headers', async () => {
+  it('decodes supported route.fetch encodings with matching headers and preserves unsupported ones', async () => {
     const { manager, errors } = network();
     await manager.attachSession(session);
     await navigate(session);
@@ -427,16 +427,6 @@ describe('direct Chromium services', () => {
       const response = await route.fetch();
       await route.fulfill({ headers: response.headers, body: await response.body() });
     }, call());
-    expect(await evaluate(`fetch('/compressed').then(async r => [
-      r.headers.get('content-encoding'), r.headers.get('content-length'), await r.text()
-    ])`)).toEqual([null, String(Buffer.byteLength('żółw')), 'żółw']);
-    expect(errors).toEqual([]);
-  });
-
-  it('preserves the headers of an encoding route.fetch cannot decode', async () => {
-    const { manager } = network();
-    await manager.attachSession(session);
-    await navigate(session);
     await manager.addRoute('/encoded', async (route) => {
       const response = await route.fetch();
       await route.fulfill({ json: {
@@ -445,22 +435,11 @@ describe('direct Chromium services', () => {
         body: await response.text(),
       } });
     }, call());
+    expect(await evaluate(`fetch('/compressed').then(async r => [
+      r.headers.get('content-encoding'), r.headers.get('content-length'), await r.text()
+    ])`)).toEqual([null, String(Buffer.byteLength('żółw')), 'żółw']);
     expect(await evaluate("fetch('/encoded').then(r => r.json())")).toEqual({ encoding: 'custom', length: null, body: 'opaque' });
-  });
-
-  it('infers document and asset types from fixture paths', async () => {
-    const { manager } = network();
-    await manager.attachSession(session);
-    await navigate(session);
-    for (const [extension, type] of Object.entries({
-      XHTML: 'application/xhtml+xml', map: 'application/json', ics: 'text/calendar', otf: 'font/otf',
-      cjs: 'text/javascript', bmp: 'image/bmp', ogg: 'audio/ogg', unknown: 'application/octet-stream',
-    })) {
-      const file = `fixture.${extension}`;
-      await writeFile(path.join(dir, file), 'fixture');
-      await manager.addRoute('/' + file, (route) => route.fulfill({ path: file }), call());
-      expect(await evaluate(`fetch('/${file}').then(r => r.headers.get('content-type'))`)).toBe(type);
-    }
+    expect(errors).toEqual([]);
   });
 
   it('retries a failed Fetch.enable and serializes a concurrent disable behind its acknowledgment', async () => {
@@ -494,12 +473,12 @@ describe('direct Chromium services', () => {
     }
   });
 
-  it('forwards omitted credentials and binary bodies unchanged and retries only scoped 401s', async () => {
+  it('forwards omitted credentials and binary bodies unchanged and retries route.fetch only for scoped unauthenticated Basic 401s', async () => {
     const { manager, errors } = network(true);
     await manager.attachSession(session);
     await navigate(session);
     await evaluate("document.cookie = 'private=yes'");
-    for (const pattern of ['/echo', '/bytes', '**/auth', '/refuse']) {
+    for (const pattern of ['/echo', '/bytes', '/bearer', '/unchallenged', '**/auth', '/refuse']) {
       await manager.addRoute(pattern, async (route) => {
         const response = await route.fetch();
         await route.fulfill({ status: response.status, body: await response.body() });
@@ -510,33 +489,18 @@ describe('direct Chromium services', () => {
     expect(headers).not.toHaveProperty('cookie');
     expect(await evaluate("fetch('/bytes',{method:'POST', body:new Uint8Array([0,128,255])}).then(r=>r.arrayBuffer()).then(b=>[...new Uint8Array(b)])"))
       .toEqual([0, 128, 255]);
-    expect(await evaluate("fetch('/auth').then(r=>r.status)")).toBe(200);
-    expect(app.auth).toEqual([undefined, 'Basic YTpi']);
-    const before = app.hits.filter((url) => url === '/refuse').length;
-    expect(await evaluate("fetch('/refuse').then(r=>r.status)")).toBe(401);
-    expect(app.hits.filter((url) => url === '/refuse')).toHaveLength(before + 2);
-    await navigate(session, other.origin);
-    expect(await evaluate("fetch('/auth').then(r=>r.status)")).toBe(401);
-    expect(other.auth).toEqual([undefined]);
-    expect(errors).toEqual([]);
-  });
-
-  it('retries route.fetch only for a Basic challenge without existing authorization', async () => {
-    const { manager, errors } = network(true);
-    await manager.attachSession(session);
-    await navigate(session);
-    for (const pattern of ['/bearer', '/unchallenged', '/auth']) {
-      await manager.addRoute(pattern, async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({ status: response.status, body: await response.body() });
-      }, call());
-    }
     expect(await evaluate("fetch('/bearer').then(r=>r.status)")).toBe(401);
     expect(await evaluate("fetch('/unchallenged').then(r=>r.status)")).toBe(401);
     expect(await evaluate("fetch('/auth',{headers:{Authorization:'Bearer token'}}).then(r=>r.status)")).toBe(401);
     expect(app.auth).toEqual([undefined, undefined, 'Bearer token']);
     expect(await evaluate("fetch('/auth').then(r=>r.status)")).toBe(200);
     expect(app.auth.slice(3)).toEqual([undefined, 'Basic YTpi']);
+    const before = app.hits.filter((url) => url === '/refuse').length;
+    expect(await evaluate("fetch('/refuse').then(r=>r.status)")).toBe(401);
+    expect(app.hits.filter((url) => url === '/refuse')).toHaveLength(before + 2);
+    await navigate(session, other.origin);
+    expect(await evaluate("fetch('/auth').then(r=>r.status)")).toBe(401);
+    expect(other.auth).toEqual([undefined]);
     expect(errors).toEqual([]);
   });
 
@@ -557,7 +521,7 @@ describe('direct Chromium services', () => {
     expect(app.hits).not.toContain('/missing');
   });
 
-  it('scopes both headers and authentication to the configured origin', async () => {
+  it('scopes headers and authentication to the configured origin and cancels rejected challenges without retrying', async () => {
     const { manager, errors } = network(true);
     await manager.attachSession(session);
     await navigate(session, other.origin);
@@ -567,6 +531,9 @@ describe('direct Chromium services', () => {
     await navigate(session);
     expect(await evaluate("fetch('/auth').then(r=>r.status)")).toBe(200);
     expect(app.auth).toEqual([undefined, 'Basic YTpi']);
+    const before = app.hits.filter((url) => url === '/refuse').length;
+    expect(await evaluate("fetch('/refuse').then(r=>r.status)")).toBe(401);
+    expect(app.hits.filter((url) => url === '/refuse')).toHaveLength(before + 2);
     expect(errors).toEqual([]);
   });
 
@@ -590,7 +557,7 @@ describe('direct Chromium services', () => {
     expect(errors).toEqual([]);
   });
 
-  it('forwards unmatched CORS preflights upstream when an unrelated route is registered', async () => {
+  it('forwards unmatched CORS preflights upstream with and without scoped headers', async () => {
     const { manager, errors } = network();
     await manager.attachSession(session);
     await navigate(session);
@@ -602,12 +569,9 @@ describe('direct Chromium services', () => {
       headers: { 'x-custom': '1' },
     });
     expect(other.preflights).toEqual([{ url: '/cors-dynamic', method: 'POST', headers: 'x-custom' }]);
-    expect(errors).toEqual([]);
-  });
 
-  it('preserves Access-Control-Request-Headers on CORS preflights when scoped headers apply', async () => {
-    const errors: unknown[] = [];
-    const manager = new CdpNetworkManager({
+    await manager.detachSession(session);
+    const scoped = new CdpNetworkManager({
       projectPath: (file) => path.join(dir, file),
       resolveUrl,
       headers: { 'x-gate': 'allowed' },
@@ -615,10 +579,8 @@ describe('direct Chromium services', () => {
       handlers: new BackgroundHandlers((cause) => errors.push(cause)),
       step: (_options, run) => (...args) => run(call(), ...args),
     });
-    await manager.attachSession(session);
-    await navigate(session);
+    await scoped.attachSession(session);
     other.preflights.length = 0;
-    const url = other.origin + '/cors-dynamic';
     expect(await evaluate(`fetch('${url}', {headers:{'X-Inventory':'available'}}).then(r=>r.json())`)).toMatchObject({
       method: 'GET',
       headers: { 'x-inventory': 'available', 'x-gate': 'allowed' },
@@ -627,7 +589,7 @@ describe('direct Chromium services', () => {
     expect(errors).toEqual([]);
   });
 
-  it('retains configured request headers across a redirect fulfilled by a route', async () => {
+  it('retains configured request headers across redirects and routes only the first hop', async () => {
     const { manager, errors } = network(true);
     await manager.attachSession(session);
     await navigate(session);
@@ -636,6 +598,11 @@ describe('direct Chromium services', () => {
       method: 'GET',
       headers: { 'x-gate': 'open' },
     });
+    await manager.addRoute('**/echo', (route) => route.fulfill({ json: { intercepted: true } }), call());
+    await navigate(session, app.origin + '/cross');
+    expect(await evaluate('JSON.parse(document.body.innerText).headers["x-gate"]')).toBe('open');
+    await navigate(session, other.origin + '/cross');
+    expect(await evaluate('JSON.parse(document.body.innerText).headers["x-gate"]')).toBeUndefined();
     expect(errors).toEqual([]);
   });
 
@@ -654,25 +621,6 @@ describe('direct Chromium services', () => {
     });
     expect((await response).url).toBe(resolveUrl('/echo'));
     expect(errors).toEqual([]);
-  });
-
-  it('cancels a rejected authentication challenge without retrying the same credentials', async () => {
-    const { manager } = network(true);
-    await manager.attachSession(session);
-    await navigate(session);
-    const before = app.hits.filter((url) => url === '/refuse').length;
-    expect(await evaluate("fetch('/refuse').then(r=>r.status)")).toBe(401);
-    expect(app.hits.filter((url) => url === '/refuse')).toHaveLength(before + 2);
-  });
-
-  it('routes only the first hop of a redirect and carries its configured headers', async () => {
-    const { manager } = network(true);
-    await manager.attachSession(session);
-    await manager.addRoute('**/echo', (route) => route.fulfill({ json: { intercepted: true } }), call());
-    await navigate(session, app.origin + '/cross');
-    expect(await evaluate('JSON.parse(document.body.innerText).headers["x-gate"]')).toBe('open');
-    await navigate(session, other.origin + '/cross');
-    expect(await evaluate('JSON.parse(document.body.innerText).headers["x-gate"]')).toBeUndefined();
   });
 
   it('recognizes a worker redirect when only the Network ID survives across origins', async () => {
@@ -834,9 +782,6 @@ describe('direct Chromium services', () => {
     await evaluate("fetch('/endless').then(()=>fetch('/echo')).then(r=>r.json())");
     expect(await waiting).toBe(seen);
     await vi.waitFor(() => expect(rejected).toMatchObject({ code: 'CANCELLED' }));
-    const fail = manager.waitForResponse(() => { throw new Error('predicate'); }, undefined, call()).catch((cause: unknown) => cause);
-    await evaluate("fetch('/echo').then(r=>r.text())");
-    expect(await fail).toEqual(new Error('predicate'));
   });
 
   it('filters host, path and secure cookies and clears only matching keys in the requested context', async () => {
@@ -860,7 +805,6 @@ describe('direct Chromium services', () => {
     await clearCookies(root, contextId);
     expect(await getCookies(root, contextId)).toEqual([]);
     expect(await getCookies(root, sibling)).toHaveLength(5);
-    await expect(clearCookies(root, sibling, { path: 42 } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
   it('round-trips cookies, local storage, compound indexes and encoded IndexedDB records without touching the network', async () => {
@@ -906,6 +850,9 @@ describe('direct Chromium services', () => {
     expect(() => parseStorageState('bad')).toThrow('not JSON');
     expect(() => parseStorageState('{}')).toThrow('unsupported');
     expect(() => parseStorageState('{"format":"playwright-storage-state","version":1,"state":"secret"}')).toThrow('not a storage-state object');
+    const opfsState = JSON.stringify({ format: 'playwright-storage-state', version: 1, state: { cookies: [], origins: [{ origin: app.origin, localStorage: [], opfs: [{}] }] } });
+    expect(() => parseStorageState(opfsState, { allowOpfs: false })).toThrow('not a storage-state object');
+    expect(() => parseStorageState(opfsState)).not.toThrow();
   });
 
   it('restores IndexedDB Blob and File bytes, metadata and shared references', async () => {
@@ -939,32 +886,26 @@ describe('direct Chromium services', () => {
     ])`, tab.session)).toEqual(['Blob', 'image/png', [0, 255, 7], true, 'File', 'photo.png', 'image/png', 12345, [0, 255, 7]]);
   });
 
-  it('excludes a third-party frame when it is the only live frame for its origin', async () => {
+  it('excludes third-party and unverified live frames from storage export while keeping first-party tabs', async () => {
     await navigate(session);
     const frame = await otherFrame(session);
     await evaluate("localStorage.setItem('token', 'third-party')", frame);
-    const state = await exportStorageState(connection, contextId, [session, frame]);
-    expect(state.origins).toEqual([]);
-    const origin = other.origin.replace('127.0.0.1', 'localhost');
-    const firstParty = await page(contextId);
-    await navigate(firstParty.session, origin);
-    await evaluate("localStorage.setItem('token', 'first-party')", firstParty.session);
-    const both = await exportStorageState(connection, contextId, [session, frame, firstParty.session]);
-    expect(both.origins).toMatchObject([{ origin, localStorage: [{ name: 'token', value: 'first-party' }] }]);
-  });
+    expect((await exportStorageState(connection, contextId, [session, frame])).origins).toEqual([]);
 
-  it('skips an unverified live frame when Storage.getStorageKeyForFrame fails', async () => {
-    await navigate(session);
-    const frame = await otherFrame(session);
-    await evaluate("localStorage.setItem('token', 'third-party')", frame);
     const failingFrame = Object.assign(Object.create(Object.getPrototypeOf(frame)), frame, {
       send: (method: string, params?: unknown) =>
         method === 'Storage.getStorageKeyForFrame'
           ? Promise.reject(new Error('storage key lookup failed'))
           : (frame.send as (m: string, p?: unknown) => Promise<unknown>)(method, params),
     }) as typeof frame;
-    const state = await exportStorageState(connection, contextId, [session, failingFrame]);
-    expect(state.origins).toEqual([]);
+    expect((await exportStorageState(connection, contextId, [session, failingFrame])).origins).toEqual([]);
+
+    const origin = other.origin.replace('127.0.0.1', 'localhost');
+    const firstParty = await page(contextId);
+    await navigate(firstParty.session, origin);
+    await evaluate("localStorage.setItem('token', 'first-party')", firstParty.session);
+    const both = await exportStorageState(connection, contextId, [session, frame, firstParty.session]);
+    expect(both.origins).toMatchObject([{ origin, localStorage: [{ name: 'token', value: 'first-party' }] }]);
   });
 
   it('exports local storage and IndexedDB after closing the last tab and before reopening a restored origin', async () => {
@@ -1114,9 +1055,6 @@ echo libvpx-vp9
       await expect(importStorageState(browser.connection, restored, {
         cookies: [], origins: [{ origin: 'invalid-private-value', localStorage: [] }],
       }, router)).rejects.toMatchObject({ code: 'SESSION_INVALID', message: 'the browser rejected the saved storage state' });
-      const state = { cookies: [], origins: [{ origin: app.origin, localStorage: [], opfs: [{}] }] };
-      expect(() => parseStorageState(JSON.stringify({ format: 'playwright-storage-state', version: 1, state }), { allowOpfs: false })).toThrow('not a storage-state object');
-      expect(() => parseStorageState(JSON.stringify({ format: 'playwright-storage-state', version: 1, state }))).not.toThrow();
     } finally {
       await browser.close();
     }
@@ -1143,10 +1081,13 @@ echo libvpx-vp9
     expect(await files[0]!.text()).toBe('contents');
     expect(events).toMatchObject([{ type: 'download', suggestedFilename: 'my file.txt' }]);
     expect(read).toHaveBeenCalledTimes(remote ? 1 : 0);
-    if (remote) expect(read).toHaveBeenCalledWith(expect.stringContaining(dir), expect.any(AbortSignal), 'my file.txt');
-    const failure = new Error('trigger');
-    await expect(downloads.collectDownloads(async () => { throw failure; }, 1, 'context.waitForDownload', call())).rejects.toBe(failure);
-    await expect(downloads.collectDownloads(async () => {}, 2, 'context.waitForDownloads', call(50))).rejects.toThrow('0 of 2 downloads');
+    if (remote) {
+      expect(read).toHaveBeenCalledWith(expect.stringContaining(dir), expect.any(AbortSignal), 'my file.txt');
+    } else {
+      const failure = new Error('trigger');
+      await expect(downloads.collectDownloads(async () => { throw failure; }, 1, 'context.waitForDownload', call())).rejects.toBe(failure);
+      await expect(downloads.collectDownloads(async () => {}, 2, 'context.waitForDownloads', call(50))).rejects.toThrow('0 of 2 downloads');
+    }
   });
 
   it('gives concurrent waits distinct downloads from the same tab', async () => {

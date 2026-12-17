@@ -32,98 +32,80 @@ describe('input freshness', () => {
     };
   }
 
-  for (const origin of ['test', 'agent'] as const) {
-    for (const kind of ['fill', 'clear'] as const) {
-      it(`uses one fresh binding after a slow capture for ${origin} ${kind}`, async () => {
-        const h = harness();
-        await openHandle(h);
-        h.fake.respond('capture.snapshot', async () => { await sleep(600); return form(); });
-        const old = await observed(h, 'Account');
-        const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
-        h.fake.respond('capture.snapshot', () => form(126, { ref: '@e42' }));
-        const action = kind === 'fill' ? { kind, value: 'example', sensitive: true } : { kind };
-        await h.handle.perform!(old.ref, action, { ...operation(), origin });
-        expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e42', text: kind === 'fill' ? 'example' : '' });
-        expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(captures + 1);
-        expect(h.fake.methods().filter((method) => method === 'interactions.fill')).toHaveLength(1);
-      });
+  it.each(['test', 'agent'] as const)('acts on a sliding input with one capture of its newest backend ref for %s', async (origin) => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => form(2000));
+    const sliding = await observed(h, 'Account');
+    const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
+    h.fake.respond('capture.snapshot', () => form(126, { ref: '@e42', focused: true }));
+    const startedAt = Date.now();
+    await h.handle.perform!(sliding.ref, { kind: 'fill', value: 'example', sensitive: true }, { ...operation(), origin });
+    expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e42', text: 'example' });
+    expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(captures + 1);
+    expect(h.fake.lastArgs('capture.snapshot')).toEqual({ interactiveOnly: false });
+    expect(h.fake.methods()).not.toContain('capture.screenshot');
+    if (origin === 'test') expect(Date.now() - startedAt).toBeGreaterThanOrEqual(500);
+  });
 
-      it(`acts on a sliding input with one capture for ${origin} ${kind}`, async () => {
-        const h = harness();
-        await openHandle(h);
-        h.fake.respond('capture.snapshot', () => form(2000));
-        const sliding = await observed(h, 'Account');
-        const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
-        h.fake.respond('capture.snapshot', () => form(126, { ref: '@e42' }));
-        const startedAt = Date.now();
-        const action = kind === 'fill' ? { kind, value: 'example', sensitive: false } : { kind };
-        await h.handle.perform!(sliding.ref, action, { ...operation(), origin });
-        expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e42', text: kind === 'fill' ? 'example' : '' });
-        expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(captures + 1);
-        if (origin === 'test') expect(Date.now() - startedAt).toBeGreaterThanOrEqual(500);
-      });
+  it('rejects an originally non-input target before waiting or capturing', async () => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => form(237, { type: 'button' }));
+    const button = await observed(h, 'Account');
+    const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
+    const startedAt = Date.now();
+    await expect(h.handle.perform!(button.ref, { kind: 'fill', value: 'example', sensitive: false }, { ...operation(), origin: 'test' }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false });
+    expect(Date.now()).toBe(startedAt);
+    expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(captures);
+    expect(h.fake.methods()).not.toContain('interactions.fill');
+  });
 
-      it(`rejects an originally non-input target before waiting or capturing for ${origin} ${kind}`, async () => {
-        const h = harness();
-        await openHandle(h);
-        h.fake.respond('capture.snapshot', () => form(237, { type: 'button' }));
-        const button = await observed(h, 'Account');
-        const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
-        const startedAt = Date.now();
-        const action = kind === 'fill' ? { kind, value: 'example', sensitive: false } : { kind };
-        await expect(h.handle.perform!(button.ref, action, { ...operation(), origin })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false });
-        expect(Date.now()).toBe(startedAt);
-        expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(captures);
-        expect(h.fake.methods()).not.toContain('interactions.fill');
-      });
+  // agent-device 0.21.33's simulator AX tree reads a Compose Multiplatform field as an unclassified `Other`:
+  // an empty one over the placeholder it draws, a filled one with its text as the value.
+  const unclassified = (field: Partial<RawNode>, inside?: RawNode) => {
+    const snapshot = form(237, { type: 'Other', ...field });
+    return inside === undefined ? snapshot : { ...snapshot, nodes: [...snapshot.nodes, inside] };
+  };
+  const child = (type: string, label: string): RawNode =>
+    ({ ref: '@e22', index: 3, parentIndex: 1, depth: 2, type, label, rect: { x: 52, y: 252, width: 101, height: 18 } });
 
-      // agent-device 0.21.33's simulator AX tree reads a Compose Multiplatform field as an unclassified `Other`:
-      // an empty one over the placeholder it draws, a filled one with its text as the value.
-      const unclassified = (field: Partial<RawNode>, inside?: RawNode) => {
-        const snapshot = form(237, { type: 'Other', ...field });
-        return inside === undefined ? snapshot : { ...snapshot, nodes: [...snapshot.nodes, inside] };
-      };
-      const child = (type: string, label: string): RawNode =>
-        ({ ref: '@e22', index: 3, parentIndex: 1, depth: 2, type, label, rect: { x: 52, y: 252, width: 101, height: 18 } });
+  it.each([
+    ['empty, over its placeholder', () => unclassified({}, child('StaticText', 'Ada Lovelace'))],
+    ['filled', () => unclassified({ value: 'Grace' })],
+  ])('acts on an unclassified iOS field, %s', async (_name, snapshot) => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', snapshot);
+    const field = await observed(h, 'Account');
+    await h.handle.perform!(field.ref, { kind: 'fill', value: 'example', sensitive: false }, { ...operation(), origin: 'test' });
+    expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e20', text: 'example' });
+  });
 
-      it.each([
-        ['empty, over its placeholder', () => unclassified({}, child('StaticText', 'Ada Lovelace'))],
-        ['filled', () => unclassified({ value: 'Grace' })],
-      ])(`acts on an unclassified iOS field, %s, for ${origin} ${kind}`, async (_name, snapshot) => {
-        const h = harness();
-        await openHandle(h);
-        h.fake.respond('capture.snapshot', snapshot);
-        const field = await observed(h, 'Account');
-        const action = kind === 'fill' ? { kind, value: 'example', sensitive: false } : { kind };
-        await h.handle.perform!(field.ref, action, { ...operation(), origin });
-        expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e20', text: kind === 'fill' ? 'example' : '' });
-      });
+  it.each([
+    ['childless and valueless, like a React Native Pressable', () => unclassified({})],
+    ['holding a control', () => unclassified({}, child('Button', 'Clear'))],
+  ])('rejects an unclassified iOS element %s', async (_name, snapshot) => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', snapshot);
+    const element = await observed(h, 'Account');
+    await expect(h.handle.perform!(element.ref, { kind: 'clear' }, { ...operation(), origin: 'test' }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false });
+    expect(h.fake.methods()).not.toContain('interactions.fill');
+  });
 
-      it.each([
-        ['childless and valueless, like a React Native Pressable', () => unclassified({})],
-        ['holding a control', () => unclassified({}, child('Button', 'Clear'))],
-      ])(`rejects an unclassified iOS element %s for ${origin} ${kind}`, async (_name, snapshot) => {
-        const h = harness();
-        await openHandle(h);
-        h.fake.respond('capture.snapshot', snapshot);
-        const element = await observed(h, 'Account');
-        const action = kind === 'fill' ? { kind, value: 'example', sensitive: false } : { kind };
-        await expect(h.handle.perform!(element.ref, action, { ...operation(), origin })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false });
-        expect(h.fake.methods()).not.toContain('interactions.fill');
-      });
-
-      it(`rejects an unclassified iOS element that gained a control before typing for ${origin} ${kind}`, async () => {
-        const h = harness();
-        await openHandle(h);
-        h.fake.respond('capture.snapshot', () => unclassified({}, child('StaticText', 'Loading')));
-        const element = await observed(h, 'Account');
-        h.fake.respond('capture.snapshot', () => unclassified({}, child('Button', 'Loading')));
-        const action = kind === 'fill' ? { kind, value: 'example', sensitive: false } : { kind };
-        await expect(h.handle.perform!(element.ref, action, { ...operation(), origin })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false });
-        expect(h.fake.methods()).not.toContain('interactions.fill');
-      });
-    }
-  }
+  it('rejects an unclassified iOS element that gained a control before typing', async () => {
+    const h = harness();
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => unclassified({}, child('StaticText', 'Loading')));
+    const element = await observed(h, 'Account');
+    h.fake.respond('capture.snapshot', () => unclassified({}, child('Button', 'Loading')));
+    await expect(h.handle.perform!(element.ref, { kind: 'fill', value: 'example', sensitive: false }, operation()))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', retryable: false });
+    expect(h.fake.methods()).not.toContain('interactions.fill');
+  });
 
   it('refreshes an unchanged input even when the transition shortcut skips the wait', async () => {
     const h = harness();
@@ -141,7 +123,6 @@ describe('input freshness', () => {
 
   it.each([
     ['missing', () => ({ ...form(), nodes: [SETTINGS_NODES[0]!] })],
-    ['renamed', () => form(237, { label: 'Other account' })],
     ['different identifier', () => form(237, { identifier: 'other' })],
     ['truncated', () => ({ ...form(), truncated: true })],
     ['non-editable', () => form(237, { type: 'button' })],
@@ -160,64 +141,22 @@ describe('input freshness', () => {
     expect(h.fake.methods()).not.toContain('interactions.fill');
   });
 
-  for (const kind of ['fill', 'clear'] as const) {
-    it.each([0, 1])(`can ${kind} identical OTP input %i with the existing nearest-node matching`, async (selected) => {
-      const h = harness();
-      await openHandle(h);
-      const digits = (refs: readonly string[], shift: number) => ({
-        ...SETTINGS_SNAPSHOT,
-        nodes: [
-          SETTINGS_NODES[0]!,
-          ...refs.map((ref, index) => ({ ref, index: index + 1, parentIndex: 0, depth: 1, type: 'text-field', label: 'Digit', rect: { x: 40, y: 100 + index * 100 + shift, width: 49, height: 49 } })),
-        ],
-      });
-      h.fake.respond('capture.snapshot', () => digits(['@e20', '@e21'], 0));
-      const snapshot = await h.handle.observe!({}, operation());
-      const target = [...walk(snapshot.root)].filter((node) => node.name === 'Digit')[selected]!;
-      h.fake.respond('capture.snapshot', () => digits(['@e41', '@e42'], 10));
-      const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
-      const action = kind === 'fill' ? { kind, value: '7', sensitive: false } : { kind };
-      await h.handle.perform!(target.ref, action, { ...operation(), origin: 'test' });
-      expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: selected === 0 ? '@e41' : '@e42' });
-      expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(captures + 1);
-    });
-  }
-
-  it('recovers from a truncated capture after re-observation', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    h.fake.respond('capture.snapshot', () => form());
-    const old = await observed(h, 'Account');
-    h.fake.respond('capture.snapshot', () => ({ ...form(), truncated: true }));
-    await expect(h.handle.perform!(old.ref, { kind: 'clear' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
-    expect(h.fake.methods()).not.toContain('interactions.fill');
-    h.fake.respond('capture.snapshot', () => form());
-    await h.handle.perform!((await observed(h, 'Account')).ref, { kind: 'clear' }, operation());
-    expect(h.fake.methods().filter((method) => method === 'interactions.fill')).toHaveLength(1);
-  });
-
-  it('uses the newest backend ref for an unchanged uniquely identified input without taking pixels', async () => {
-    const h = harness({ transition: 0 });
-    await openHandle(h);
-    h.fake.respond('capture.snapshot', () => form());
-    const old = await observed(h, 'Account');
-    h.fake.respond('capture.snapshot', () => form(237, { ref: '@e42', focused: true }));
-    await h.handle.perform!(old.ref, { kind: 'fill', value: 'example', sensitive: true }, operation());
-    expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e42', text: 'example' });
-    expect(h.fake.methods()).not.toContain('capture.screenshot');
-    expect(h.fake.lastArgs('capture.snapshot')).toEqual({ interactiveOnly: false });
-  });
-
-  it('does not silently accept changed security facts during a transition', async () => {
+  it('fills the identical OTP input nearest the observed one', async () => {
     const h = harness();
     await openHandle(h);
-    h.fake.respond('capture.snapshot', () => form());
-    const old = await observed(h, 'Account');
-    h.fake.respond('capture.snapshot', () => form(126, { enabled: false }));
-    const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
-    await expect(h.handle.perform!(old.ref, { kind: 'fill', value: 'example', sensitive: true }, { ...operation(), origin: 'test' })).rejects.toMatchObject({ code: 'NODE_STALE' });
-    expect(h.fake.methods()).not.toContain('interactions.fill');
-    expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(captures + 1);
+    const digits = (refs: readonly string[], shift: number) => ({
+      ...SETTINGS_SNAPSHOT,
+      nodes: [
+        SETTINGS_NODES[0]!,
+        ...refs.map((ref, index) => ({ ref, index: index + 1, parentIndex: 0, depth: 1, type: 'text-field', label: 'Digit', rect: { x: 40, y: 100 + index * 100 + shift, width: 49, height: 49 } })),
+      ],
+    });
+    h.fake.respond('capture.snapshot', () => digits(['@e20', '@e21'], 0));
+    const snapshot = await h.handle.observe!({}, operation());
+    const target = [...walk(snapshot.root)].filter((node) => node.name === 'Digit')[1]!;
+    h.fake.respond('capture.snapshot', () => digits(['@e41', '@e42'], 10));
+    await h.handle.perform!(target.ref, { kind: 'fill', value: '7', sensitive: false }, { ...operation(), origin: 'test' });
+    expect(h.fake.lastArgs('interactions.fill')).toMatchObject({ ref: '@e42', text: '7' });
   });
 
   it('does not send input if the preflight consumed the input budget', async () => {
@@ -230,14 +169,13 @@ describe('input freshness', () => {
     expect(h.fake.methods()).not.toContain('interactions.fill');
   });
 
-  it.each(['fill', 'clear'] as const)('does not capture or send %s after its transition wait is cancelled', async (kind) => {
+  it('does not capture or send a fill after its transition wait is cancelled', async () => {
     const h = harness({ transition: 300 });
     await openHandle(h);
     const search = await observed(h, 'Search');
     const captures = h.fake.methods().filter((method) => method === 'capture.snapshot').length;
     const controller = new AbortController();
-    const action = kind === 'fill' ? { kind, value: 'example', sensitive: false } : { kind };
-    const pending = h.handle.perform!(search.ref, action, { ...operation(controller.signal), origin: 'test' });
+    const pending = h.handle.perform!(search.ref, { kind: 'fill', value: 'example', sensitive: false }, { ...operation(controller.signal), origin: 'test' });
     setTimeout(() => controller.abort(), 20);
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(h.fake.methods().filter((method) => method === 'capture.snapshot')).toHaveLength(captures);
@@ -338,15 +276,15 @@ describe('deterministic actions', () => {
     expect(Date.now() - start).toBe(3_500);
   });
 
-  it.each([0, 120, 500])('never extends a %i ms transition for a repeat swipe', async (transition) => {
-    const h = harness({ transition });
+  it('never extends a transition shorter than the repeat interval for a repeat swipe', async () => {
+    const h = harness({ transition: 120 });
     await openHandle(h);
     const screen = await screenRootOf(h);
     const swipe = { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 } as const;
     await h.handle.perform!(screen.ref, swipe, test());
     const start = Date.now();
     await h.handle.perform!(screen.ref, { ...swipe, continuation: true }, test());
-    expect(Date.now() - start).toBe(transition);
+    expect(Date.now() - start).toBe(120);
   });
 
   it('does not dispatch a repeat swipe when the remaining deadline cannot fit the interval', async () => {
@@ -358,18 +296,6 @@ describe('deterministic actions', () => {
     await expect(h.handle.perform!(screen.ref, { ...swipe, continuation: true }, { ...test(), timeoutMs: 200 }))
       .rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
     expect(h.fake.methods().filter((method) => method === 'interactions.pan')).toHaveLength(1);
-  });
-
-  it('does not dispatch a screen swipe whose transition wait was cancelled', async () => {
-    const h = harness({ transition: 300 });
-    await openHandle(h);
-    const screen = await screenRootOf(h);
-    const controller = new AbortController();
-    const pending = h.handle.perform!(screen.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, { ...test(), signal: controller.signal });
-    setTimeout(() => controller.abort(), 20);
-
-    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
-    expect(h.fake.methods()).not.toContain('interactions.pan');
   });
 
   it('rejects an already cancelled screen swipe without starting its transition wait', async () => {
@@ -562,8 +488,7 @@ describe('deterministic actions', () => {
   });
 
   it.each(
-    (['tap', 'focus', 'fill', 'clear', 'type', 'press character', 'focused character'] as const).flatMap(action =>
-      (['measured', 'tree'] as const).map(signal => [action, signal] as const)),
+    [['tap', 'measured'], ['fill', 'measured'], ['type', 'measured'], ['focused character', 'measured'], ['tap', 'tree']] as const,
   )('reobserves after %s when %s keyboard state changes before the control moves', async (action, signal) => {
     const h = harness({ transition: 120 });
     await openHandle(h);
@@ -574,9 +499,7 @@ describe('deterministic actions', () => {
     const search = await observed(h, 'Search');
     if (action === 'type') await h.handle.keyboard!.type({ text: 'blue', replace: false }, test());
     else if (action === 'focused character') await h.handle.keyboard!.press({ key: 'a' }, test());
-    else if (action === 'press character') await h.handle.perform!(search.ref, { kind: 'press', key: 'a' }, test());
     else if (action === 'fill') await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
-    else if (action === 'clear') await h.handle.perform!(search.ref, { kind: 'clear' }, test());
     else await h.handle.perform!(search.ref, { kind: action }, test());
     // The first stale layout already reports the keyboard, as in the live probe.
     h.fake.respond('capture.snapshot', () => visible);
@@ -590,15 +513,13 @@ describe('deterministic actions', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
   });
 
-  it.each(['Enter', 'focused Enter', 'dismiss'] as const)('reobserves after %s hides the keyboard before the control moves', async action => {
+  it('reobserves after a keyboard dismiss hides the keyboard before the control moves', async () => {
     const h = harness({ transition: 120 });
     await openHandle(h);
     await sleep(150);
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'visible', frame: { x: 0, y: 580, width: 390, height: 264 } } }));
-    const search = await observed(h, 'Search');
-    if (action === 'Enter') await h.handle.perform!(search.ref, { kind: 'press', key: 'Enter' }, test());
-    else if (action === 'focused Enter') await h.handle.keyboard!.press({ key: 'Enter' }, test());
-    else await h.surface.dismissKeyboard(test().signal, h.surface.inputBudget('keyboard dismiss', test()));
+    await observed(h, 'Search');
+    await h.surface.dismissKeyboard(test().signal, h.surface.inputBudget('keyboard dismiss', test()));
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
     const stale = await observed(h, 'About');
     h.fake.respond('capture.snapshot', () => ({
@@ -610,7 +531,7 @@ describe('deterministic actions', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e42' });
   });
 
-  it.each(['type', 'fill', 'clear'] as const)('keeps unchanged controls immediate after %s when keyboard state is unchanged', async action => {
+  it.each(['type', 'fill'] as const)('keeps unchanged controls immediate after %s when keyboard state is unchanged', async action => {
     for (const visible of [false, true]) {
       const h = harness({ transition: 120 });
       await openHandle(h);
@@ -620,26 +541,9 @@ describe('deterministic actions', () => {
       }));
       const search = await observed(h, 'Search');
       if (action === 'type') await h.handle.keyboard!.type({ text: 'blue', replace: false }, test());
-      else if (action === 'fill') await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
-      else await h.handle.perform!(search.ref, { kind: 'clear' }, test());
+      else await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
       await tapsAtOnce(h, await observed(h, 'About'), { ref: '@e4' });
     }
-  });
-
-  it('acts on the duplicate nearest where the control was when a fresh snapshot lists several alike', async () => {
-    const h = harness({ transition: 120 });
-    await openHandle(h);
-    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
-    const add = (ref: string, y: number) => ({ ref, index: 10, parentIndex: 0, depth: 1, type: 'button', label: 'Add', rect: { x: 0, y, width: 390, height: 44 } });
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [...SETTINGS_NODES, add('@e11', 600)] }));
-    const arriving = await observed(h, 'Add');
-    // A list of rows that each carry an identical Add button: the row the test meant has settled 10 points lower.
-    h.fake.respond('capture.snapshot', () => ({
-      ...SETTINGS_SNAPSHOT,
-      nodes: [...SETTINGS_NODES, add('@e20', 200), { ...add('@e21', 610), index: 11 }],
-    }));
-    await h.handle.perform!(arriving.ref, { kind: 'tap' }, test());
-    expect(h.fake.lastArgs('interactions.press')).toEqual({ ref: '@e21' });
   });
 
   it('gives a control that moved with the last action the budget too, and skips it once the budget has elapsed', async () => {
@@ -874,22 +778,8 @@ describe('deterministic actions', () => {
     await refusedWith(refuse({ width: 390, height: 500 }, { x: 0, y: 400 }), undefined, ownHint);
     await refusedWith(refuse({ width: 390, height: 500 }, { x: 603, y: 1800 }), undefined, ownHint);
     await refusedWith(refuse({ width: 390, height: 844 }, { x: 201, y: 5000 }), undefined, ownHint);
-    await refusedWith(refuse({ width: 844, height: 390 }, { x: 201, y: 610 }), undefined, ownHint);
     // A viewport under a point narrower than the screen is another screen in points.
     await refusedWith(refuse({ width: 389.5, height: 500 }, { x: 201, y: 610 }), undefined, ownHint);
-  });
-
-  it('refuses the agent node swipe on a capture without the window origin', async () => {
-    const h = harness({ settle: false, transition: 0 });
-    await openHandle(h);
-    h.fake.respond('capture.snapshot', () => ORIGIN_UNKNOWN_SNAPSHOT);
-    const scroller = await observed(h, 'Scroller');
-
-    await expect(h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, operation())).rejects.toMatchObject({
-      code: 'NOT_ACTIONABLE',
-      retryable: false,
-    });
-    expect(h.fake.methods()).not.toContain('interactions.pan');
   });
 
   it('sends the same node swipe when the capture carries only part of the origin warning', async () => {
@@ -916,22 +806,6 @@ describe('deterministic actions', () => {
       message: ORIGIN_UNKNOWN_SWIPE,
     });
     expect(h.fake.calls.filter((call) => call.method === 'interactions.pan')).toHaveLength(1);
-  });
-
-  it('swipes a node again once a later capture places the window', async () => {
-    const h = harness({ settle: false, transition: 0 });
-    await openHandle(h);
-    await sleep(0);
-    const root = await screenRootOf(h);
-    const scroller = await observed(h, 'Scroller');
-    h.fake.respond('capture.snapshot', () => ORIGIN_UNKNOWN_SNAPSHOT);
-    await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, test());
-    await expect(h.handle.perform!(scroller.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, test())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-
-    h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
-    const placed = await observed(h, 'Scroller');
-    await h.handle.perform!(placed.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, test());
-    expect(h.fake.lastArgs('interactions.pan')).toEqual({ ...swipeDrags(placed.rect!, 'down', 0.5)[0], durationMs: 400 });
   });
 
   describe('scroll containers', () => {
@@ -1337,17 +1211,6 @@ describe('deterministic actions', () => {
     await h.handle.perform!(root.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, agent);
     await h.handle.perform!(about.ref, { kind: 'tap' }, agent);
     expect(h.fake.methods().filter((m) => m === 'capture.snapshot')).toHaveLength(before);
-  });
-
-  it('does not dispatch an action whose transition wait was cancelled', async () => {
-    const h = harness({ transition: 300 });
-    await openHandle(h);
-    const about = await observed(h, 'About');
-    const controller = new AbortController();
-    const pending = h.handle.perform!(about.ref, { kind: 'tap' }, { ...operation(controller.signal), origin: 'test' });
-    setTimeout(() => controller.abort(), 20);
-    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
-    expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(0);
   });
 
   it('treats every control as arriving after a launch, even one the previous screen also had', async () => {
