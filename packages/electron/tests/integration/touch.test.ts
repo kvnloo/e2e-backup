@@ -781,7 +781,11 @@ describe('electron({ touchscreen: true }) through the public API', () => {
     await screen.tapAt({ x: 60, y: 20 });
     await expect.poll(heard).toEqual(['ready', 'touchstart:tap', 'touchend:tap', 'click:tap']);
     await screen.swipe({ from: { x: 60, y: 170 }, to: { x: 60, y: 60 } });
-    await expect.poll(heard).toEqual(['ready', 'touchstart:tap', 'touchend:tap', 'click:tap', 'touchstart:list', 'scrolled', 'touchend:list']);
+    // The frame fires its scroll event when it next draws, which can come after the touch ends.
+    await expect.poll(heard).toHaveLength(7);
+    const swiped = (await heard()).slice(4);
+    expect(swiped).toContain('scrolled');
+    expect(swiped.filter((event) => event !== 'scrolled')).toEqual(['touchstart:list', 'touchend:list']);
   });
 
   it('taps an element that slides into place where it comes to rest, not what was under it on the way', async () => {
