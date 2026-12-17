@@ -1099,6 +1099,19 @@ describe('web({ touchscreen })', () => {
     expect(await session.screen.evaluate<string[]>('window.seen')).toEqual(['Wait true', 'Other true', 'Other false']);
   });
 
+  it('leaves the right Shift key up when the test releases Shift while a click with other modifiers has it up', async () => {
+    await using session = await launch(touchHost);
+    await session.screen.navigate('/shift-overlap');
+    await session.screen.keyboard.down('ShiftRight');
+    // The page stays busy for a second from the click's press, so the test releases Shift while the click has it up.
+    const busy = session.screen.getByRole('button', 'Busy').click({ modifiers: ['Alt'], timeout: 5_000 });
+    await sleep(300);
+    await session.screen.keyboard.up('Shift');
+    await busy;
+    await session.screen.getByRole('button', 'Other').tap();
+    expect(await session.screen.evaluate<string[]>('window.seen')).toEqual(['Busy true false', 'Other false']);
+  });
+
   it('keeps a modifier down for a tap that waits while another tap that holds the same modifier ends', async () => {
     await using session = await launch(touchHost);
     await session.screen.navigate('/shift-overlap');

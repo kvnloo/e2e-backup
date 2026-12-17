@@ -151,15 +151,17 @@ export class Keyboard {
   }
 
   /**
-   * Releases a key, and with `everySide` every held key of the modifier it
-   * names. With `pausing`, the test and the actions that hold it still own
-   * it, to press it again once the pause ends.
+   * Releases a key, and with `everySide` every key of the modifier it names
+   * that is held, or owned while a click with other modifiers has it up, so
+   * that click does not press it again. With `pausing`, the test and the
+   * actions that hold it still own it, to press it again once the pause ends.
    */
   private async keyUp(name: string, everySide: boolean, pausing = false): Promise<void> {
     const key = this.describe(name);
     const released = [key.code || key.key];
     if (everySide) {
       for (const [id, heldName] of this.heldKeys) if (modifierOf(heldName) === key.key) released.push(id);
+      for (const id of [...this.testKeys, ...this.actionHolds.keys()]) if (modifierOf(id) === key.key) released.push(id);
     }
     for (const id of released) {
       this.heldKeys.delete(id);
