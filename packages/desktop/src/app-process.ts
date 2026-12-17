@@ -154,7 +154,7 @@ export class AppProcess {
 
   private launchFailure(cause: unknown, target: LaunchTarget, launchArguments: boolean): Error {
     if (cause instanceof DriverFailure && cause.notDelivered) {
-      if (cause.code === 'APP_NOT_FOUND') return new EngineError('ENGINE_FAILURE', `${cause.message}; check the target's app.bundleId or app.appPath`, { retryable: false, cause });
+      if (cause.code === 'APP_NOT_FOUND') return new EngineError('ENGINE_FAILURE', `${cause.message}; check the engine's app.bundleId or app.appPath`, { retryable: false, cause });
       if (cause.details.kind === 'not_started') return new EngineError('ENGINE_FAILURE', `launch ${target.label}: ${cause.message}${secondCopyClause('; ', cause.runningBefore, launchArguments)}`, { retryable: false, cause });
     }
     if (cause instanceof DriverFailure && cause.details.kind === 'unclaimed') {

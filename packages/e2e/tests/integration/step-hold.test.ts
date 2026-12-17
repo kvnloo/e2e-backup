@@ -5,7 +5,7 @@ import { StepGate } from '../../src/cli/step.ts';
 import { stepPromptText } from '../../src/report/list-steps.ts';
 import type { HeldTestAttachment } from '../../src/run/step-attachment-wire.ts';
 import type { BeforeStep, HeldStep, StepHoldContext } from '../../src/run/step-hold.ts';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { gate } from '../helpers/gate.ts';
 import { printedPauseId } from '../helpers/pause-id.ts';
 import {
@@ -35,7 +35,7 @@ function holder(ms: number): { held: HeldStep[]; beforeStep: (step: HeldStep, co
 
 const OBSERVED_CONFIG = `import { appendFileSync } from 'node:fs';
 import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 const engine = createFakeEngine({
   storage: true,
@@ -43,7 +43,7 @@ const engine = createFakeEngine({
 }).engine;
 
 export default {
-  targets: [{ name: 'fake', engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine }],
   workers: 1,
 } satisfies E2EConfig;
 `;
@@ -200,7 +200,7 @@ describe('reading the held screen', () => {
     const { outcome, project } = await runProject(
       { 'tests/screen.e2e.ts': suite },
       {
-        config: { targets: [{ name: 'fake', engine, app: FAKE_APP }] },
+        config: { targets: [{ name: 'fake', engine }] },
         runOptions: { hold: { ask: readAtSecond(screens), steps: true } },
       },
     );
@@ -224,9 +224,9 @@ test('${name} is paused', async ({ screen }) => {
 });
 `])),
       {
-        configSource: `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+        configSource: `import { createFakeEngine } from '../../helpers/fake-engine.ts';
 const { engine } = createFakeEngine({ scene: () => [] });
-export default { targets: [{ name: 'fake', engine, app: FAKE_APP }], workers: 3 };
+export default { targets: [{ name: 'fake', engine }], workers: 3 };
 `,
         runOptions: {
           hold: {
@@ -260,7 +260,7 @@ export default { targets: [{ name: 'fake', engine, app: FAKE_APP }], workers: 3 
       expect(new Set(shown.map(printedPauseId)).size).toBe(3);
       for (const name of names) {
         const prompt = shown.find((text) => text.includes(` in ${name} is paused [fake]:`));
-        expect(prompt).toContain(`Screen:\n  ${FAKE_APP.url}/${name}\n`);
+        expect(prompt).toContain(`Screen:\n  ${FAKE_APP_URL}/${name}\n`);
       }
     } finally {
       project.cleanup();
@@ -546,7 +546,7 @@ test('opens a page after the pause', async ({ screen }) => {
 });
 ` });
   const run = runExisting(project, {
-    config: { targets: [{ name: 'fake', engine, app: FAKE_APP }], trace: 'on' },
+    config: { targets: [{ name: 'fake', engine }], trace: 'on' },
     runOptions: {
       hold: {
         steps: false,
@@ -602,7 +602,7 @@ test('continues after the pause', async ({ screen }) => {
   }, {
     config: {
       cleanupTimeout: 500,
-      targets: [{ name: 'fake', engine, app: FAKE_APP }],
+      targets: [{ name: 'fake', engine }],
     },
     runOptions: {
       onEvent: (event) => {

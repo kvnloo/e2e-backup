@@ -20,9 +20,7 @@ export function locateProjectConfig(options: ProjectOptions & { readonly gateway
   return configPath;
 }
 
-export interface EngineSession extends FactoryRef {
-  readonly app?: Readonly<Record<string, unknown>> | undefined;
-}
+export type EngineSession = FactoryRef;
 
 export function refuseEngineWithConfig(cwd: string, configPath: string | undefined, gateway: SessionGateway = 'mcp'): void {
   const found = discoverConfig(cwd, configPath).configPath;
@@ -39,7 +37,7 @@ export async function loadEngineConfig(
   refuseEngineWithConfig(options.cwd, options.configPath, gateway);
   const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir, gateway });
   return resolveConfig(
-    { targets: [{ engine, ...(session.app === undefined ? {} : { app: session.app }) }] },
+    { targets: [{ engine }] },
     { projectRoot: path.resolve(options.cwd), env: options.env, outputMode: 'session' },
   );
 }

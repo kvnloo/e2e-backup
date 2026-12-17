@@ -6,7 +6,10 @@ Cloudflare Browser Run hosted Chromium for `e2e`.
 import { web } from '@e2e-dev/web';
 import { browserRun } from '@e2e-dev/browser-run';
 
-web({ browser: browserRun() });
+web({
+  app: { url: 'https://staging.example.com' },
+  browser: browserRun(),
+});
 ```
 
 Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` with

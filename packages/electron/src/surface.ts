@@ -35,7 +35,7 @@ import { outsideApp } from './file-bound.ts';
 import { menuItems, pressMenuPath } from './menu.ts';
 import { nativeCombo } from './native-keys.ts';
 import { locateIn, readWindow, snapshotOf, type ReadContext, type WindowRead } from './locate.ts';
-import { checkLaunchOptions, type ElectronAppDeclaration, type ResolvedElectronOptions } from './options.ts';
+import { checkLaunchOptions, type ElectronAppOptions, type ResolvedElectronOptions } from './options.ts';
 import { retryWhileCommitting } from './page.ts';
 import { Recorder } from './video.ts';
 import { closedScreen, ROOT_ID, Windows, type AppWindow } from './windows.ts';
@@ -83,7 +83,7 @@ async function removeDirectory(directory: string, withinMs: number, check?: () =
 
 export interface SurfaceSetup {
   readonly projectRoot: string;
-  readonly app: ElectronAppDeclaration;
+  readonly app: ElectronAppOptions;
   readonly executable: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly traced?: boolean;

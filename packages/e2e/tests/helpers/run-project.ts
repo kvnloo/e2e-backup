@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { web } from '@e2e-dev/web';
 import type { ListOptions, ListedPair, ListResult, RunOptions, RunOutcome } from '../../src/run/runner.ts';
 import type { E2EConfig } from '../../src/index.ts';
-import { createFakeEngine, FAKE_APP, type FakeEngineBehavior } from './fake-engine.ts';
+import { createFakeEngine, type FakeEngineBehavior } from './fake-engine.ts';
 import type { ScriptedNode } from './scripted-scene.ts';
 
 export type { RunOptions, RunOutcome };
@@ -19,7 +19,7 @@ const TMP_ROOT = path.join(PACKAGE_ROOT, 'tests', 'tmp-projects');
 type Target = NonNullable<E2EConfig['targets']>[number];
 
 export function webTarget(name: string, url: string): Target {
-  return { name, engine: web() as unknown as NonNullable<Target['engine']>, app: { url } };
+  return { name, engine: web({ app: { url } }) as unknown as NonNullable<Target['engine']> };
 }
 
 export function counterTarget(name: string, behavior: Omit<FakeEngineBehavior, 'scene'> = {}): Target {
@@ -45,11 +45,11 @@ export function counterTarget(name: string, behavior: Omit<FakeEngineBehavior, '
     },
   });
 
-  return { name, engine, app: FAKE_APP };
+  return { name, engine };
 }
 
 function defaultTargets(appUrl: string | undefined): NonNullable<E2EConfig['targets']> {
-  if (appUrl === undefined) return [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }];
+  if (appUrl === undefined) return [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine }];
   return [webTarget('web', appUrl)];
 }
 
@@ -143,7 +143,7 @@ export function workerConfigSource(workers: number, extra = ''): string {
 import { web } from '@e2e-dev/web';
 
 export default {
-  targets: [{ name: 'web', engine: web(), app: { url: process.env.APP_URL! } }],
+  targets: [{ name: 'web', engine: web({ app: { url: process.env.APP_URL! } }) }],
   workers: ${workers},${extra}
 } satisfies E2EConfig;
 `;
@@ -151,10 +151,10 @@ export default {
 
 export function workerFakeConfigSource(workers: number, extra = ''): string {
   return `import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 export default {
-  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine }],
   workers: ${workers},${extra}
 } satisfies E2EConfig;
 `;

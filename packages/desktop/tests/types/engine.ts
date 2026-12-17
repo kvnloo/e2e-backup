@@ -2,7 +2,10 @@ import { launch, type WindowScreen } from '@e2e-dev/core';
 import { createTest, defineConfig, expect, test as e2eTest, type E2EConfig } from 'e2e';
 import { desktop, test, type DesktopFixtures } from '../../src/index.ts';
 
-desktop().platform satisfies 'macos' | 'windows' | undefined;
+// @ts-expect-error the app needs an installed bundle or a build
+desktop({ app: {} });
+desktop({ app: { bundleId: 'shop', appPath: 'Shop.app' } });
+(desktop({ app: { bundleId: 'com.example.app' } }).platform satisfies 'macos' | 'windows' | undefined);
 
 declare const fixtures: DesktopFixtures;
 void (fixtures.context.screens() satisfies Promise<readonly WindowScreen[]>);
@@ -37,13 +40,13 @@ test('a desktop test can launch a client on another target', async ({ context, s
   const buyer = await launchClient({ name: 'buyer', target: 'ios' });
   buyer.target satisfies string;
 });
-const launched = await launch(desktop());
-await launched.screens() satisfies readonly WindowScreen[];
-await launched.waitForScreen({ title: 'Settings' }) satisfies WindowScreen;
-launched.screen satisfies WindowScreen;
+const launched = await launch(desktop({ app: { bundleId: 'com.example.app' } }));
+((await launched.screens()) satisfies readonly WindowScreen[]);
+((await launched.waitForScreen({ title: 'Settings' })) satisfies WindowScreen);
+(launched.screen satisfies WindowScreen);
 // @ts-expect-error the app opens its windows: a desktop context opens none of its own
 void launched.newScreen();
-const config = { targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit' } }] } satisfies E2EConfig;
+const config = { targets: [{ engine: desktop({ app: { bundleId: 'com.apple.TextEdit' } }) }] } satisfies E2EConfig;
 e2eTest.extend<{}, {}, typeof config>()('reads the windows', async ({ context, screen }) => {
   await context.screens() satisfies readonly WindowScreen[];
   screen satisfies WindowScreen;
@@ -54,7 +57,7 @@ test.beforeAll(({ context }) => { context satisfies unknown; });
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 e2eTest.extend<{}, {}, typeof config>().beforeAll(({ context }) => { context satisfies unknown; });
 
-const createdDesktopTest = createTest(defineConfig({ targets: [{ engine: desktop(), app: { bundleId: 'com.apple.TextEdit' } }] }));
+const createdDesktopTest = createTest(defineConfig({ targets: [{ engine: desktop({ app: { bundleId: 'com.apple.TextEdit' } }) }] }));
 createdDesktopTest('requires an explicit launch target on desktop', async ({ context, launch: launchClient }) => {
   await context.app.close();
   // @ts-expect-error desktop requires a target

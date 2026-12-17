@@ -7,7 +7,7 @@ Each worker gets a device, its build installed, and automatic cleanup.
 import { mobile } from '@e2e-dev/mobile';
 import { limrun } from '@e2e-dev/limrun';
 
-const engine = mobile({ platform: 'ios', device: limrun() });
+const engine = mobile({ platform: 'ios', device: limrun(), app: { appPath: './build/App.app' } });
 ```
 
 Set `LIMRUN_API_KEY` in the run environment and install `@limrun/api`.

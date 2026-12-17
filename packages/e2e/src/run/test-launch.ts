@@ -1,4 +1,6 @@
 import { ConfigurationError, E2EError, InfrastructureError, TestError, withHint, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
+import { validateEngineOverrides } from '@e2e-dev/core/lib/engine/results';
+import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 import { rejectUnknownOptions } from '@e2e-dev/core/lib/internal/options';
 import { launchSession, type AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
@@ -6,6 +8,7 @@ import type { ClientEnvironment } from '@e2e-dev/core/lib/run/client';
 import { checkContextName, checkOverrides, checkSignal, checkStorage } from '@e2e-dev/core/lib/run/context-options';
 import type { EngineHost, RestoredState } from '@e2e-dev/core/lib/run/engine-host';
 import { throwClosingErrors } from '@e2e-dev/core/lib/run/host-lifecycle';
+import { redactOpeningError } from '@e2e-dev/core/lib/run/redact-opening';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { ReserveHost } from '@e2e-dev/core/lib/run/reservations';
 import { startHost, type StandaloneHost } from '@e2e-dev/core/lib/run/standalone';
@@ -15,6 +18,7 @@ import type { LaunchFixture, TestContext } from '../types/context.ts';
 import type { ContextRecordings } from './context-recordings.ts';
 import type { AttemptGuestSessions, GuestName } from './guests.ts';
 import type { TestArtifacts } from './screenshots.ts';
+import type { ServicesForTarget } from './services.ts';
 import { testContext } from './test-context.ts';
 
 interface Hosting {
@@ -23,10 +27,11 @@ interface Hosting {
   readonly reserveHost?: ReserveHost | undefined;
   readonly guests: AttemptGuestSessions;
   readonly sessions?: readonly string[];
-  restore?(session: string): Promise<RestoredState>;
+  restore?(session: string, guestSession: TargetSession): Promise<RestoredState>;
   readonly recordings: ContextRecordings | undefined;
   readonly engine: EngineHost;
   readonly failOnAppError: boolean;
+  readonly servicesForTarget: ServicesForTarget;
   onLaunchCleanup(error: SerializedError): void;
   notice?(message: string): void;
 }
@@ -45,8 +50,21 @@ function checkOptions(input: unknown, environment: ClientEnvironment, hosting: H
   const shared = requested === undefined || requested === environment.target.name;
   const destination = shared ? undefined : hosting.config.targets.find((item) => item.name === requested);
   if (!shared && !destination) throw new ConfigurationError('UNKNOWN_TARGET', `launch() needs a configured target name, got ${JSON.stringify(requested)}`);
-  if (destination?.app.command !== undefined) {
-    throw new ConfigurationError('UNSUPPORTED_CAPABILITY', `launch() cannot start app.command on another target "${destination.name}": start the app separately`);
+  const destinationServices = destination ? hosting.servicesForTarget(destination.name) : environment.services ?? {};
+  const unstarted = destination?.needs.find((service) => destinationServices[service] === undefined);
+  if (destination !== undefined && unstarted !== undefined) {
+    throw new ConfigurationError(
+      'UNSUPPORTED_CAPABILITY',
+      `launch() cannot open target "${destination.name}": it needs service "${unstarted}", which this run didn't start. Add the service to the needs of target "${environment.target.name}", or drop autoStart: false from the service`,
+    );
+  }
+  const effectiveTarget = destination ?? environment.target;
+  if (overrides !== undefined) {
+    try {
+      validateEngineOverrides(effectiveTarget.engine, overrides);
+    } catch (cause) {
+      throw redactOpeningError(cause);
+    }
   }
   if (session !== undefined) {
     if (storage !== undefined) throw new TestError('INVALID_ARGUMENT', 'launch() takes either storage or session, never both');
@@ -59,7 +77,7 @@ function checkOptions(input: unknown, environment: ClientEnvironment, hosting: H
       ));
     }
   }
-  return { name, session, signal, storage, overrides, destination };
+  return { name, session, signal, storage, overrides, destination, services: destinationServices };
 }
 
 export function createLaunch(environment: ClientEnvironment, hosting: Hosting): LaunchFixture {
@@ -94,7 +112,7 @@ async function openClient(
   guest: ReturnType<AttemptGuestSessions['session']>, options: ReturnType<typeof checkOptions>,
   onSessionOpen: () => void,
 ): Promise<TestContext> {
-  const { session, storage, overrides, destination } = options;
+  const { session, storage, overrides, destination, services } = options;
   const target = destination ?? environment.target;
   const { config, runId } = environment;
   const notice = (message: string) => hosting.notice?.(processSecrets.redact(`context "${name}": ${message}`));
@@ -123,11 +141,11 @@ async function openClient(
     throwClosingErrors(remaining, `closing context "${name}"`, `context "${name}": `);
   };
   try {
-    const saved = session === undefined ? undefined : await hosting.restore!(session);
+    const saved = session === undefined ? undefined : (guestSession: TargetSession) => hosting.restore!(session, guestSession);
     const state = storage === undefined ? saved : restoredStorage('launch()', storage, target);
     if (destination) {
       dedicated = await startHost({
-        config, target, headed: hosting.headed, signal: interrupt,
+        config, target, headed: hosting.headed, signal: interrupt, services,
         reserveHost: hosting.reserveHost, startupSignal: signal, overrides,
         notice: (_target, message) => notice(message), onStartupCleanup: onCleanup,
       });
@@ -135,13 +153,13 @@ async function openClient(
     const engine = dedicated?.engine ?? hosting.engine;
     opened = await launchSession({
       config, target, engine, runId,
-      signal: interrupt, services: environment.services ?? {}, holdSecrets: hosting.guests.holdSecrets, onLaunchCleanup: onCleanup,
+      signal: interrupt, services, holdSecrets: hosting.guests.holdSecrets, onLaunchCleanup: onCleanup,
       onEvent: (event) => { if (event.type === 'notice') notice(event.message); },
     }, {
       signal, parentBudget: environment.budget, overrides, onSessionOpen, state,
       test: environment.attempt, ...guest.report,
       agent: environment.agent, agentContext: environment.agentContext, models: environment.models,
-      createCache: () => hosting.recordings?.cache(name, target, overrides),
+      createCache: (guestSession) => hosting.recordings?.cache(name, target, overrides, guestSession.baseUrl),
       ...(hosting.guests.recordsVideo ? { video: 'best-effort' as const } : {}),
       cancelsOnClose: {
         closed: () => new E2EError('infrastructure', 'CANCELLED', `context "${name}" is closed`),

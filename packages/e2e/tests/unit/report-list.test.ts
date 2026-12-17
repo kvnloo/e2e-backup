@@ -915,14 +915,14 @@ describe('ListReporter', () => {
       const { lines, output } = capture();
       const reporter = plainReporter(output);
       reporter.handle(runStarted());
-      reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "compose"' }, state: 'started' });
-      reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "compose"' }, state: 'finished', durationMs: 41_200 });
-      const app = { kind: 'app', label: 'target "chromium" command', url: 'http://127.0.0.1:4310/' } as const;
+      reporter.handle({ type: 'setup', step: { kind: 'service', name: 'compose', label: 'service "compose"' }, state: 'started' });
+      reporter.handle({ type: 'setup', step: { kind: 'service', name: 'compose', label: 'service "compose"' }, state: 'finished', durationMs: 41_200 });
+      const app = { kind: 'service', name: 'app', label: 'service "app"' } as const;
       reporter.handle({ type: 'setup', step: app, state: 'started' });
-      reporter.handle({ type: 'setup', step: app, state: 'finished', durationMs: 1_800, outcome: 'reused' });
+      reporter.handle({ type: 'setup', step: app, state: 'finished', durationMs: 1_800 });
       reporter.handle(runFinished({ reportPath: 'r.json' }));
       expect(lines).toContain(' ✓ service "compose" ready 41.20s');
-      expect(lines).toContain(' ✓ target "chromium" command at http://127.0.0.1:4310/ reused 1.80s');
+      expect(lines).toContain(' ✓ service "app" ready 1.80s');
       expect(lines.find((line) => line.includes('Duration'))).toMatch(/^   Duration  \S+ \(startup 43\.00s\)$/);
     });
 
@@ -982,15 +982,41 @@ describe('ListReporter', () => {
       expect(lines.find((line) => line.includes('Duration'))).not.toContain('startup');
     });
 
+    it('keeps each step that runs at once, so an engine provisioning beside services prints only its own narration and an interrupt names them all', () => {
+      const { lines, output } = capture();
+      const reporter = plainReporter(output);
+      reporter.handle(runStarted());
+      const web = { kind: 'prepare', target: 'web', engine: 'playwright' } as const;
+      const android = { kind: 'prepare', target: 'android', engine: 'mobile' } as const;
+      const compose = { kind: 'service', name: 'compose', label: 'service "compose"' } as const;
+      const db = { kind: 'service', name: 'db', label: 'service "db"' } as const;
+      reporter.handle({ type: 'setup', step: web, state: 'started' });
+      reporter.handle({ type: 'setup', step: compose, state: 'started' });
+      reporter.handle({ type: 'notice', target: 'web', message: 'Downloading missing Playwright browsers (first run): chromium...' });
+      reporter.handle({ type: 'setup', step: compose, state: 'finished', durationMs: 900 });
+      reporter.handle({ type: 'setup', step: android, state: 'started' });
+      reporter.handle({ type: 'setup', step: db, state: 'started' });
+      reporter.handle({ type: 'notice', target: 'service', message: 'service "db": reusing the process already serving http://127.0.0.1:5432/' });
+      reporter.handle({ type: 'setup', step: web, state: 'finished', durationMs: 13_200 });
+      reporter.handle({ type: 'setup', step: android, state: 'finished', durationMs: 4 });
+      reporter.handle({ type: 'setup', step: android, state: 'started' });
+      reporter.handle({ type: 'run-interrupted', mode: 'graceful' });
+      expect(lines.filter((line) => /^( ✓|interrupted)/u.test(line))).toEqual([
+        ' ✓ service "compose" ready 900ms',
+        ' ✓ playwright engine for target "web" prepared 13.20s',
+        'interrupted while starting service "db" and preparing mobile engine for target "android": tearing down (interrupt again to force)',
+      ]);
+    });
+
     it('takes down a setup step that failed with a run error, so an interrupt after it does not name it', () => {
       const chunks: string[] = [];
       const lines: string[] = [];
       const reporter = plainReporter({ write: (line) => lines.push(line), raw: (text) => chunks.push(text) }, true);
       reporter.handle(runStarted());
-      const app = { kind: 'app', label: 'target "chromium" command', url: 'http://127.0.0.1:4310/' } as const;
+      const app = { kind: 'service', name: 'app', label: 'service "app"' } as const;
       reporter.handle({ type: 'setup', step: app, state: 'started' });
-      expect(chunks.at(-1)).toContain('starting target "chromium" command');
-      reporter.handle({ type: 'run-error', error: { category: 'infrastructure', code: 'APP_UNREACHABLE', message: 'the app command exited with code 1', retryable: false, phase: 'launch' } });
+      expect(chunks.at(-1)).toContain('starting service "app"');
+      reporter.handle({ type: 'run-error', error: { category: 'infrastructure', code: 'APP_UNREACHABLE', message: 'service "app" exited with code 1', retryable: false, phase: 'launch' } });
       expect(chunks.at(-1)).not.toContain('starting');
       reporter.handle({ type: 'run-interrupted', mode: 'graceful' });
       expect(lines.join('\n')).not.toContain('interrupted while starting');
@@ -2318,8 +2344,8 @@ describe('ListReporter goldens', () => {
     const { lines, output } = capture();
     const reporter = plainReporter(output);
     reporter.handle({ ...(runStarted({ targets: ['chromium', 'firefox'], ci: true, model: 'openai/gpt-5.6-luna-fast' }) as RunEventOf<'run-started'>), agents: ['buyer', 'admin'] });
-    reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "compose"' }, state: 'started' });
-    reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "compose"' }, state: 'finished', durationMs: 43_000 });
+    reporter.handle({ type: 'setup', step: { kind: 'service', name: 'compose', label: 'service "compose"' }, state: 'started' });
+    reporter.handle({ type: 'setup', step: { kind: 'service', name: 'compose', label: 'service "compose"' }, state: 'finished', durationMs: 43_000 });
     reporter.handle(plan([{ file: 'tests/checkout.e2e.ts', tests: 2 }, { file: 'tests/home.e2e.ts', tests: 1 }]));
     reporter.handle(testStarted('pays', 'checkout > pays', 'chromium', 'tests/checkout.e2e.ts'));
     reporter.handle(step('pays', { phase: 'start', kind: 'agent', api: 'agent.act', label: 'pay for the cart' }));
@@ -2388,7 +2414,7 @@ describe('ListReporter goldens', () => {
     const { lines, output } = capture();
     const reporter = plainReporter(output);
     reporter.handle({ ...(runStarted({ model: 'gateway/openai/gpt-5.6-luna' }) as RunEventOf<'run-started'>), agents: ['ux'] });
-    reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "postgres"' }, state: 'started' });
+    reporter.handle({ type: 'setup', step: { kind: 'service', name: 'postgres', label: 'service "postgres"' }, state: 'started' });
     reporter.handle({ type: 'run-interrupted', mode: 'graceful' });
     reporter.handle({ type: 'run-interrupted', mode: 'forced' });
     reporter.handle({ type: 'run-stopped', failures: 3, limit: 3 });
@@ -2412,10 +2438,10 @@ describe('ListReporter goldens', () => {
     reporter.handle(runStarted());
     reporter.handle({ type: 'notice', target: 'chromium', message: 'Downloading missing Playwright browsers (first run): chromium...' });
     snap('before the plan, no clock');
-    reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "compose"' }, state: 'started' });
+    reporter.handle({ type: 'setup', step: { kind: 'service', name: 'compose', label: 'service "compose"' }, state: 'started' });
     vi.advanceTimersByTime(900);
     snap('a setup step in flight');
-    reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "compose"' }, state: 'finished', durationMs: 900 });
+    reporter.handle({ type: 'setup', step: { kind: 'service', name: 'compose', label: 'service "compose"' }, state: 'finished', durationMs: 900 });
     reporter.handle(plan([{ file: 'tests/checkout.e2e.ts', tests: 2 }, { file: 'tests/home.e2e.ts', tests: 1 }, { file: 'tests/admin.e2e.ts', tests: 1 }]));
     snap('the plan');
     reporter.handle(testStarted('pays', 'pays', 'chromium', 'tests/checkout.e2e.ts'));

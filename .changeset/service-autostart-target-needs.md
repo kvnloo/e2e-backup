@@ -16,7 +16,7 @@ const seed = defineService({
 
 export default defineConfig({
   services: { backend, seed },
-  targets: [{ name: 'shop', engine: web(), needs: { seed } }],
+  targets: [{ name: 'shop', engine: web({ app: { url: 'http://localhost:3000' } }), needs: { seed } }],
 });
 ```
 

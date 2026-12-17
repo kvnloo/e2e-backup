@@ -24,6 +24,6 @@ For browser assertions, let `expect(screen)` infer its return type. The web engi
 - Enable `web({ webMcp: true })` and use `screen.webMcp.listTools()` and `screen.webMcp.callTool()` on the tab that owns the tools.
 - `FrameScreen` now extends `ScreenQueries`. Use the parent screen for navigation and input. For a screenshot inside a frame, pass a locator to `expect()`. Pass only a selector to `frame.locator()`.
 - Use `path` in place of the removed `absolutePath` on web downloads from `waitForDownload()` and `waitForDownloads()`.
-- On web, pass `overrides` to `launch(engine, { overrides })` or the test fixture `launch({ name, overrides })`. `WebLaunchOptions` accepts `viewport`, `locale`, `timezoneId` and local `dedicatedProcess`. Use `prepare(web())` to share a browser across launches.
+- On web, pass `overrides` to `launch(engine, { overrides })` or the test fixture `launch({ name, overrides })`. `WebLaunchOptions` accepts `viewport`, `locale`, `timezoneId` and local `dedicatedProcess`. Use `prepare(web({ app: { url } }))` to share a browser across launches.
 
 `screen.title()` reads only the selected tab. If the renderer does not answer before the action timeout, the read fails with `ACTION_FAILED`.

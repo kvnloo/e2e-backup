@@ -1,8 +1,9 @@
 import { deserialize, serialize } from 'node:v8';
-import { errorMessage, InfrastructureError, ConfigurationError, TestError } from '@e2e-dev/core/lib/internal/errors';
+import { errorMessage, E2EError, InfrastructureError, ConfigurationError, isE2EError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
 import { holdSecretRegistry, type SecretRegistry } from '@e2e-dev/core/lib/secrets';
-import type { Service } from '../types/services.ts';
+import type { ResolvedRunConfig, ResolvedService } from '../config/resolve-run.ts';
+import { DEFAULT_SHUTDOWN_TIMEOUT_MS, DEFAULT_STARTUP_TIMEOUT_MS } from '../config/command.ts';
 
 const ABORTED = Symbol('aborted');
 
@@ -20,19 +21,13 @@ export type ServiceReply = { readonly result: string } | { readonly error: strin
 
 export type ServiceCaller = (call: number, args: string) => Promise<ServiceReply>;
 
-/** A configured service, with the names of the services it needs. */
-export type ResolvedService = {
-  readonly name: string;
-  readonly service: Service<object, boolean>;
-  readonly needs: readonly string[];
-};
-
 type StartedService = {
   readonly name: string;
   readonly generator: AsyncGenerator<object, void, undefined>;
   readonly controller: AbortController;
   readonly first: Promise<IteratorResult<object, void>>;
   settled: boolean;
+  live: boolean;
   readonly shutdownTimeout: number;
 };
 
@@ -43,10 +38,18 @@ type CopyCheck = {
   readonly copies: Map<object, unknown>;
 };
 
-export type ServiceHooks = {
-  starting(name: string): void;
+type ServiceStartOptions = {
+  readonly signal: AbortSignal;
+  readonly force: AbortSignal;
+  starting?(name: string): void;
   ready(name: string, durationMs: number): void;
   stopFailed(cause: unknown): void;
+  readonly projectRoot: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly notice?: ((message: string) => void) | undefined;
+  readonly failed?: ((name: string, cause: E2EError) => void) | undefined;
+  readonly registry?: SecretRegistry | undefined;
+  readonly needed?: ServiceView | undefined;
 };
 
 export type RunServices = {
@@ -61,12 +64,12 @@ export const NO_SERVICES: RunServices = {
   stop: async () => undefined,
 };
 
-export function seenServices(services: readonly ResolvedService[], needs: readonly string[]): readonly ResolvedService[] {
-  return services.filter(({ name, service }) => service.autoStart !== false || needs.includes(name));
+export function visibleServiceNames(services: readonly ResolvedService[], needs: readonly string[]): readonly string[] {
+  return services.filter(({ name, service }) => service.autoStart !== false || needs.includes(name)).map(({ name }) => name);
 }
 
 export function servicesToStart(services: readonly ResolvedService[], needs: readonly string[]): readonly ResolvedService[] {
-  const starting = new Set(seenServices(services, needs).map(({ name }) => name));
+  const starting = new Set(visibleServiceNames(services, needs));
 
   for (const { name, needs: own } of services.toReversed()) {
     if (starting.has(name)) {
@@ -79,7 +82,44 @@ export function servicesToStart(services: readonly ResolvedService[], needs: rea
   return services.filter(({ name }) => starting.has(name));
 }
 
-export function pickServices(services: Pick<RunServices, 'wire' | 'call'>, names: readonly string[]): Pick<RunServices, 'wire' | 'call'> {
+export type ServiceView = Pick<RunServices, 'wire' | 'call'>;
+
+export function targetServiceViews(
+  config: ResolvedRunConfig,
+  started: readonly ResolvedService[],
+  services: RunServices,
+): ReadonlyMap<string, ServiceView> {
+  const views = new Map<string, ServiceView>();
+  const configured = config.services.map(({ name }) => name);
+  return new Map(config.targets.map((target) => {
+    const names = visibleServiceNames(started, target.needs);
+    const key = JSON.stringify(names);
+    let view = views.get(key);
+    if (!view) {
+      const { wire, call } = pickServices(services, names);
+      const hiddenNames = configured.filter((name) => !names.includes(name));
+      view = { wire: { ...wire, hiddenNames }, call };
+      views.set(key, view);
+    }
+    return [target.name, view];
+  }));
+}
+
+export type ServicesForTarget = (targetName: string) => Readonly<Record<string, unknown>>;
+
+export function serviceCopies(viewFor: (name: string) => ServiceView | undefined): ServicesForTarget {
+  const copies = new Map<string, Readonly<Record<string, unknown>>>();
+  return (name) => {
+    let values = copies.get(name);
+    if (!values) {
+      values = copyServiceValues(viewFor(name) ?? NO_SERVICES);
+      copies.set(name, values);
+    }
+    return values;
+  };
+}
+
+function pickServices(services: ServiceView, names: readonly string[]): ServiceView {
   if (names.length === 0) {
     return NO_SERVICES;
   }
@@ -100,13 +140,10 @@ export function pickServices(services: Pick<RunServices, 'wire' | 'call'>, names
 
   const functions = services.wire.functions.flatMap((path, index) => (names.includes(String(path[0])) ? [{ path, call: services.call, index }] : []));
 
-  return {
-    wire: { data: encode(values), functions: functions.map(({ path }) => path) },
-    call: forwardCalls(functions),
-  };
+  return forwardServices(values, functions);
 }
 
-export function mergeServices(parts: readonly RunServices[]): RunServices {
+export function mergeServices(parts: readonly RunServices[]): ServiceView {
   const values = Object.create(null) as Record<string, unknown>;
 
   for (const part of parts) {
@@ -118,43 +155,25 @@ export function mergeServices(parts: readonly RunServices[]): RunServices {
   }
 
   const functions = parts.flatMap((part) => part.wire.functions.map((path, index) => ({ path, call: part.call, index })));
-  const remaining = [...parts];
 
-  return {
-    wire: { data: encode(values), functions: functions.map(({ path }) => path) },
-    call: forwardCalls(functions),
-    stop: async (onFailure) => {
-      for (const part of remaining.splice(0).toReversed()) {
-        try {
-          await part.stop(onFailure);
-        } catch (cause) {
-          onFailure(cause);
-        }
-      }
-    },
-  };
+  return forwardServices(values, functions);
 }
 
-function forwardCalls(functions: readonly { readonly call: ServiceCaller; readonly index: number }[]): ServiceCaller {
-  return async (call, args) => {
-    const entry = functions[call];
+function forwardServices(values: object, functions: readonly { path: ValuePath; call: ServiceCaller; index: number }[]): ServiceView {
+  const call: ServiceCaller = async (index, args) => {
+    const entry = functions[index];
 
     if (entry === undefined) {
-      return errorReply(new Error(`no service function has index ${call}`));
+      return errorReply(new Error(`no service function has index ${index}`));
     }
 
     return entry.call(entry.index, args);
   };
+  return { wire: { data: encode(values), functions: functions.map(({ path }) => path) }, call };
 }
 
-export async function startServices(
-  services: readonly ResolvedService[],
-  signal: AbortSignal,
-  force: AbortSignal,
-  hooks: ServiceHooks,
-  registry?: SecretRegistry,
-  needed?: Pick<RunServices, 'wire' | 'call'>,
-): Promise<RunServices> {
+export async function startServices(services: readonly ResolvedService[], options: ServiceStartOptions): Promise<RunServices> {
+  const { signal, force, registry, needed } = options;
   const hold = (): (() => void) => (registry === undefined ? () => undefined : holdSecretRegistry(registry));
   const started: StartedService[] = [];
   const values = Object.create(null) as Record<string, unknown>;
@@ -225,12 +244,13 @@ export async function startServices(
   const release = hold();
 
   try {
-    for (const { name, service, needs } of services) {
+    for (const entry of services) {
+      const { name, needs } = entry;
       if (signal.aborted) {
         break;
       }
 
-      hooks.starting(name);
+      options.starting?.(name);
 
       if (signal.aborted) {
         break;
@@ -238,12 +258,10 @@ export async function startServices(
 
       const startedAt = Date.now();
       const available = needs.length === 0 ? NO_SERVICES : pickServices(needed ?? { wire: wire(), call }, needs);
-      const received = Object.assign(Object.create(null) as Record<string, unknown>, copyServiceValues(available.wire, available.call));
-      const value = await startService(name, service, received, signal, started);
-
-      if (value === ABORTED) {
-        break;
-      }
+      const received: Record<string, object | undefined> = Object.assign(Object.create(null) as Record<string, object | undefined>, copyServiceValues(available));
+      const result = await startService(entry, received, started, options);
+      if (result === ABORTED) break;
+      const { value } = result;
 
       if (!isPlainObject(value)) {
         throw new ConfigurationError('INVALID_SERVICE_VALUE', `service "${name}" yielded ${describe(value)}. Yield a plain object, like { url }`);
@@ -260,7 +278,7 @@ export async function startServices(
         copies: new Map(),
       });
 
-      hooks.ready(name, Date.now() - startedAt);
+      options.ready(name, Date.now() - startedAt);
     }
 
     return {
@@ -269,7 +287,7 @@ export async function startServices(
       stop,
     };
   } catch (cause) {
-    await stop((failure) => hooks.stopFailed(failure));
+    await stop((failure) => options.stopFailed(failure));
 
     throw cause;
   } finally {
@@ -278,20 +296,32 @@ export async function startServices(
 }
 
 async function startService(
-  name: string,
-  service: Service<object, boolean>,
-  needed: Readonly<Record<string, unknown>>,
-  signal: AbortSignal,
+  { name, service }: ResolvedService,
+  needed: Readonly<Record<string, object | undefined>>,
   started: StartedService[],
-): Promise<unknown> {
-  const limitMs = service.startupTimeout ?? 60_000;
-
+  { signal, projectRoot, env, notice, failed }: ServiceStartOptions,
+): Promise<{ value: unknown } | typeof ABORTED> {
+  const limitMs = service.startupTimeout ?? DEFAULT_STARTUP_TIMEOUT_MS;
   const controller = new AbortController();
+  const shutdownTimeout = service.shutdownTimeout ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  let entry: StartedService | undefined;
 
+  const context = {
+    signal: controller.signal,
+    services: needed,
+    projectRoot,
+    env,
+    notice: (message: string) => notice?.(`service "${name}": ${message}`),
+    fail: (cause: unknown) => {
+      if (entry?.live !== true) return;
+      entry.live = false;
+      failed?.(name, serviceFailure(name, cause));
+    },
+  };
   let generator: AsyncGenerator<object, void, undefined>;
 
   try {
-    generator = service.start({ signal: controller.signal, services: needed });
+    generator = service.start(context);
   } catch (cause) {
     throw startFailure(name, cause);
   }
@@ -310,15 +340,16 @@ async function startService(
       throw startFailure(name, cause);
     });
 
-  const entry: StartedService = { name, generator, controller, first, settled: false, shutdownTimeout: service.shutdownTimeout ?? 10_000 };
+  const startedEntry: StartedService = { name, generator, controller, first, settled: false, live: false, shutdownTimeout };
+  entry = startedEntry;
 
   const settle = (): void => {
-    entry.settled = true;
+    startedEntry.settled = true;
   };
 
   void first.then(settle, settle);
 
-  started.push(entry);
+  started.push(startedEntry);
 
   const timer = setTimeout(() => {
     controller.abort(new InfrastructureError('SERVICE_START_FAILED', `service "${name}" didn't yield within ${limitMs / 1000} seconds`));
@@ -354,14 +385,18 @@ async function startService(
       );
     }
 
-    return result.value;
+    startedEntry.live = true;
+
+    return { value: result.value };
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', cancel);
   }
 }
 
-async function stopService({ name, generator, controller, first, settled, shutdownTimeout: limitMs }: StartedService, force: AbortSignal): Promise<void> {
+async function stopService(service: StartedService, force: AbortSignal): Promise<void> {
+  service.live = false;
+  const { name, generator, controller, first, settled, shutdownTimeout: limitMs } = service;
   let resumed = false;
 
   let resolveForced = (): void => undefined;
@@ -441,8 +476,28 @@ async function stopService({ name, generator, controller, first, settled, shutdo
   }
 }
 
-function startFailure(name: string, cause: unknown): InfrastructureError {
+function startFailure(name: string, cause: unknown): E2EError {
+  if (isE2EError(cause) && cause.category !== 'test') {
+    return attributed(name, cause);
+  }
+
   return new InfrastructureError('SERVICE_START_FAILED', `service "${name}" failed to start: ${errorMessage(cause)}`, { cause });
+}
+
+function serviceFailure(name: string, cause: unknown): E2EError {
+  if (isE2EError(cause) && cause.category !== 'test') {
+    return attributed(name, cause);
+  }
+
+  return new InfrastructureError('APP_UNREACHABLE', `service "${name}" failed: ${errorMessage(cause)}`, { cause });
+}
+
+function attributed(name: string, cause: Error & { category: E2EError['category']; code: string; retryable: boolean; details?: E2EError['details'] }): E2EError {
+  return new E2EError(cause.category, cause.code, `service "${name}": ${cause.message}`, {
+    cause,
+    retryable: cause.retryable,
+    ...(cause.details === undefined ? {} : { details: cause.details }),
+  });
 }
 
 function copyValue(value: unknown, path: ValuePath, check: CopyCheck, inside?: 'a Map' | 'a Set'): unknown {
@@ -637,7 +692,7 @@ function errorReply(thrown: unknown): ServiceReply {
   }
 }
 
-export function copyServiceValues(wire: ServiceWire, caller: ServiceCaller): Readonly<Record<string, unknown>> {
+export function copyServiceValues({ wire, call: caller }: ServiceView): Readonly<Record<string, unknown>> {
   const data = decode(wire.data);
   const values = isPlainObject(data) ? data : {};
 

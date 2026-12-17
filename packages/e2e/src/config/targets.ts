@@ -1,36 +1,61 @@
 import { engineProblem } from '@e2e-dev/core/lib/engine/results';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { isRecord, obj } from '@e2e-dev/core/lib/internal/objects';
+import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
+import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
+import { describeValue } from '@e2e-dev/core/lib/config/validate';
+import { resolveTargetIdentity, targetName, TARGET_NAME_PATTERN, type ResolvedTarget as AutomationTarget } from '@e2e-dev/core/lib/config/targets';
 import type { ResolvedRecording } from '../run/recording-modes.ts';
 import type { Target } from '../types/project.ts';
-import { checkTargetApp, digestTargetApp, resolveTargetApp, TARGET_KEYS, unknownTargetKey, type ResolvedApp, type TargetAppDeclaration } from './app.ts';
-import { isRecord } from '@e2e-dev/core/lib/internal/objects';
-import { isPlainObject } from '@e2e-dev/core/lib/internal/options';
-import { describeValue } from '@e2e-dev/core/lib/config/validate';
-import { targetName, TARGET_NAME_PATTERN, type ResolvedTarget as AutomationTarget } from '@e2e-dev/core/lib/config/targets';
-
-/** The free port the run assigned to each target whose URL asked for one, by target name. */
-export type PortAssignments = Readonly<Record<string, number>>;
 
 export interface ResolvedTarget extends AutomationTarget {
-  readonly app: ResolvedApp;
   readonly index: number;
-  /** The app as declared and checked: what `bindTargets` resolves again on the run's port, and what the digest reads. */
-  readonly declaredApp: TargetAppDeclaration;
-  /** Names of the configured services the target requires, the keys of its `needs`; empty when unset. */
+  /** Direct dependencies, with the engine's service first, then the target's explicit needs. */
   readonly needs: readonly string[];
   /** Which attempts on the target record a trace: `--trace`, else the target's `trace`, else the config's, else `on` (`on-first-retry` in CI). A test's own `trace` wins over it. */
   readonly trace: ResolvedRecording;
   /** Which attempts on the target record a video: `--video`, else the target's `video`, else the config's, else `off`. A test's own `video` wins over it. */
   readonly video: ResolvedRecording;
-  /** Whether the target runs the tests of one file in parallel: `--fully-parallel`, else the target's `fullyParallel`, else the config's, else false. */
+  /** Whether tests in one file run in parallel on this target: `--fully-parallel`, else the target's, else the config's, else `false`. */
   readonly fullyParallel: boolean;
   /** Whether a test on the target fails when the app threw an error nothing caught: the target's `failOnAppError`, else the config's, else false. A test's own wins over it. */
   readonly failOnAppError: boolean;
 }
 
+export const TARGET_KEYS: ReadonlySet<string> = new Set(['name', 'engine', 'identity', 'environment', 'needs', 'trace', 'video', 'fullyParallel', 'failOnAppError']);
+
+const SERVICES_INSTEAD =
+  "Declare the process in services with server({ executable, args }) from e2e, then open it with web({ app: { service: 'frontend' } }) or list it in the target's needs";
+
+const REMOVED_TARGET_KEYS: ReadonlyMap<string, string> = new Map([
+  ['platform', 'A target gets its platform from the engine, so delete platform here or declare it on the engine'],
+  [
+    'app',
+    'The engine factory takes the app under test: web({ app: { url } }), mobile({ platform, app: { bundleId } }), desktop({ app: { bundleId } }). Move app.identity and app.environment onto the target itself, and app.command into services',
+  ],
+  ['command', SERVICES_INSTEAD],
+  ['readyUrl', `${SERVICES_INSTEAD}; server() polls its own URL at its readyPath`],
+]);
+
+function unknownTargetKey(where: string, key: string): ConfigurationError {
+  const removed = REMOVED_TARGET_KEYS.get(key);
+  if (removed !== undefined) return new ConfigurationError('INVALID_CONFIG', `${where} sets ${key}, which targets no longer accept. ${removed}`);
+  return new ConfigurationError(
+    'INVALID_CONFIG',
+    `${where} has unknown key "${key}"; a target is { name?, engine, identity?, environment?, needs?, trace?, video?, fullyParallel?, failOnAppError? }${didYouMean(key, [...TARGET_KEYS])}`,
+  );
+}
+
+function resolveNeeds(needs: unknown, service: string | undefined, where: string): readonly string[] {
+  if (needs !== undefined && !isPlainObject(needs)) {
+    throw new ConfigurationError('INVALID_CONFIG', `${where} needs must be an object of services, like needs: { email }, got ${describeValue(needs)}`);
+  }
+  const names = Object.keys(needs ?? {});
+  return Object.freeze(service === undefined ? names : [service, ...names.filter((name) => name !== service)]);
+}
+
 export function resolveTargets(
   declared: unknown,
-  projectRoot: string,
   settings: (target: Pick<Target, 'trace' | 'video' | 'fullyParallel' | 'failOnAppError'>, where: string) => Pick<ResolvedTarget, 'trace' | 'video' | 'fullyParallel' | 'failOnAppError'>,
 ): readonly ResolvedTarget[] {
   if (declared === undefined) {
@@ -60,7 +85,7 @@ export function resolveTargets(
     if (target.engine === undefined) {
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `${where} needs an engine: name the one that drives it, such as web() from @e2e-dev/web, mobile({ platform }) from @e2e-dev/mobile, or your own defineEngine(...)`,
+        `${where} needs an engine: name the one that drives it, such as web({ app: { url } }) from @e2e-dev/web, mobile({ platform, app: { bundleId } }) from @e2e-dev/mobile, or your own defineEngine(...)`,
       );
     }
     if (typeof target.engine !== 'object' || target.engine === null) {
@@ -68,14 +93,15 @@ export function resolveTargets(
       const got = typeof target.engine === 'string' ? `the string ${JSON.stringify(target.engine)}` : type;
       throw new ConfigurationError(
         'INVALID_CONFIG',
-        `${where} engine must be an engine, got ${got}; call the engine's factory: web() from @e2e-dev/web, mobile({ platform }) from @e2e-dev/mobile, or your own defineEngine(...)`,
+        `${where} engine must be an engine, got ${got}; call the engine's factory: web({ app: { url } }) from @e2e-dev/web, mobile({ platform, app: { bundleId } }) from @e2e-dev/mobile, or your own defineEngine(...)`,
       );
     }
     const problem = engineProblem(target.engine);
     if (problem !== undefined) {
       throw new ConfigurationError('INVALID_CONFIG', `${where} ${problem}`);
     }
-    const { platform } = target.engine;
+    const { engine } = target;
+    const { platform } = engine;
     const name = targetName(target, platform);
     if (typeof name !== 'string' || !TARGET_NAME_PATTERN.test(name)) {
       const source = target.name === undefined ? " (defaulted from the engine's platform)" : '';
@@ -93,46 +119,34 @@ export function resolveTargets(
     }
     seen.add(name);
     if (target.name === undefined) defaulted.add(name);
-    const { engine } = target;
-    const declaredApp = checkTargetApp(name, engine, target.app);
     return {
       name,
       index,
       platform,
       engine,
-      app: resolveTargetApp(name, declaredApp, projectRoot),
-      declaredApp,
-      needs: resolveNeeds(target.needs, where),
+      ...resolveTargetIdentity(target, name),
+      needs: resolveNeeds(target.needs, engine.service, where),
+      unreachableHint: engine.service === undefined
+        ? "start the app there, point the engine's app at where it runs, or serve it from a server() service so the runner starts it"
+        : `check that service "${engine.service}" still serves the app. Set log on its server() to keep its output; with reuseExisting the runner may use a process it did not start`,
       ...settings(target, where),
     };
   });
 }
 
-function resolveNeeds(needs: unknown, where: string): readonly string[] {
-  if (needs === undefined) {
-    return [];
-  }
-
-  if (!isPlainObject(needs)) {
-    throw new ConfigurationError('INVALID_CONFIG', `${where} needs must be an object of services, like needs: { email }, got ${describeValue(needs)}`);
-  }
-
-  return Object.freeze(Object.keys(needs));
-}
-
-export function bindTargets(targets: readonly ResolvedTarget[], projectRoot: string, ports: PortAssignments): readonly ResolvedTarget[] {
-  return targets.map((target) => ({ ...target, app: resolveTargetApp(target.name, target.declaredApp, projectRoot, Object.hasOwn(ports, target.name) ? ports[target.name] : undefined) }));
-}
-
 export function digestTargets(targets: readonly ResolvedTarget[]) {
-  return targets.map(({ name, platform, engine, declaredApp }) => ({
+  return targets.map(({ name, platform, engine, identity, environment }) => obj({
     name,
     platform,
-    app: digestTargetApp(declaredApp),
-    engine: {
+    identity,
+    environment,
+    engine: obj({
       name: engine.name,
-      ...(engine.version === undefined ? {} : { version: engine.version }),
+      version: engine.version,
       platform: engine.platform,
-    },
+      appIdentity: engine.appIdentity,
+      appFingerprint: engine.appFingerprint,
+      service: engine.service,
+    }),
   }));
 }

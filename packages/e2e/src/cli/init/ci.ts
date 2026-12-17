@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { isAlias, isMap, isNode, isScalar, isSeq, parseAllDocuments, parseDocument, visit, type Document, type Scalar, type YAMLMap, type YAMLSeq } from 'yaml';
-import { TARGET_KEYS } from '../../config/app.ts';
+import { TARGET_KEYS } from '../../config/targets.ts';
 import { isRecord } from '@e2e-dev/core/lib/internal/objects';
 import { targetName } from '@e2e-dev/core/lib/config/targets';
 import { isEngine } from '@e2e-dev/core/lib/engine/results';
@@ -615,7 +615,7 @@ export function configUsesLocalModel(config: string): boolean {
 }
 
 export function configStartsApp(config: string): boolean {
-  return config.split('\n').some((line) => !line.trimStart().startsWith('//') && /\bcommand\s*:/u.test(line));
+  return config.split('\n').some((line) => !line.trimStart().startsWith('//') && /\bserver\s*\(/u.test(line));
 }
 
 export function configRunsScript(config: string, script: string): boolean {

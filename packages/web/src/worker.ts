@@ -2,7 +2,6 @@ import type { Browser } from 'playwright-core';
 import {
   EngineError,
   raceAbort,
-  type EngineApp,
   type EngineDisposeOptions,
   type EngineDoctorCheck,
   type EngineDoctorOptions,
@@ -20,7 +19,8 @@ import { missingLibrariesMessage } from './host-libraries.ts';
 import { ConfiguredInitScripts } from './init-scripts.ts';
 import { browserCheck, ensureBrowsersInstalled, missingBrowserLibraries } from './install.ts';
 import type { WebMedia } from './media.ts';
-import { contextSettings, isPersistent, type WebConnectOptions, type WebLaunchOptions, type WebOptions, type WebScreencastOptions } from './options.ts';
+import type { ResolvedWebApp } from './definition.ts';
+import { contextSettings, isPersistent, type WebAppBaseOptions, type WebConnectOptions, type WebLaunchOptions, type WebOptions, type WebScreencastOptions } from './options.ts';
 import { credentialOrigins, lowercaseNames } from './protected-app.ts';
 import { prepareLeases, WorkerLeases, type BrowserLease, type BrowserProvider, type WebResource } from './provider.ts';
 import { PlaywrightSurface } from './surface.ts';
@@ -53,7 +53,11 @@ export interface WebSettings {
   readonly initScripts: NonNullable<WebOptions['initScripts']>;
 }
 
-export function webSettings(options: WebOptions, provider: BrowserProvider | undefined): WebSettings {
+export function webSettings(
+  options: Omit<WebOptions, 'app'>,
+  app: Pick<WebAppBaseOptions, 'headers' | 'credentialOrigins'>,
+  provider: BrowserProvider | undefined,
+): WebSettings {
   const browserName = typeof options.browser === 'string' ? options.browser : 'chromium';
   const { dedicatedProcess = false, viewport = DEFAULT_VIEWPORT } = options;
   return {
@@ -66,8 +70,8 @@ export function webSettings(options: WebOptions, provider: BrowserProvider | und
     viewport,
     deviceScaleFactor: options.deviceScaleFactor,
     screencast: options.screencast ?? {},
-    headers: options.headers === undefined ? undefined : lowercaseNames(options.headers),
-    credentialOrigins: options.credentialOrigins,
+    headers: app.headers === undefined ? undefined : lowercaseNames(app.headers),
+    credentialOrigins: app.credentialOrigins,
     testIdAttribute: options.testIdAttribute ?? DEFAULT_TEST_ID_ATTRIBUTE,
     touchscreen: options.touchscreen ?? false,
     userAgent: options.userAgent,
@@ -103,7 +107,6 @@ export interface PersistentBinding {
 }
 
 export class WebWorker implements EngineRuntime<WebExtension, WebLaunchOptions> {
-  readonly app: EngineApp;
   readonly projectRoot: string;
   readonly headed: boolean;
   readonly credentialScope: ReadonlySet<string>;
@@ -115,17 +118,16 @@ export class WebWorker implements EngineRuntime<WebExtension, WebLaunchOptions> 
   private readonly members = new Set<PlaywrightSurface>();
   private disposed = false;
 
-  private constructor(readonly settings: WebSettings, options: EngineStartOptions<unknown>) {
-    this.app = options.app;
+  private constructor(readonly settings: WebSettings, options: EngineStartOptions<unknown>, readonly app: ResolvedWebApp) {
     this.projectRoot = options.projectRoot;
     this.headed = options.headed;
-    this.credentialScope = credentialOrigins(options.app.origin, settings.credentialOrigins);
+    this.credentialScope = credentialOrigins(app.origin, settings.credentialOrigins);
     this.initScripts = new ConfiguredInitScripts(settings.initScripts);
     this.leases = settings.provider === undefined ? undefined : new WorkerLeases(settings.provider, options.resource, (line) => options.onEvent({ type: 'notice', message: line }));
   }
 
-  static async start(settings: WebSettings, options: EngineStartOptions<unknown>): Promise<WebWorker> {
-    const worker = new WebWorker(settings, options);
+  static async start(settings: WebSettings, options: EngineStartOptions<unknown>, app: ResolvedWebApp): Promise<WebWorker> {
+    const worker = new WebWorker(settings, options, app);
     const settled = await Promise.allSettled([
       worker.initScripts.load(options.projectRoot),
       isPersistent(settings) || contextSettings(settings, options.overrides).dedicatedProcess ? undefined : worker.acquireBrowser(options.signal),

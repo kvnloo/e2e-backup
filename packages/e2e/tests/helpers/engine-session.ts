@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os';
-import type { Engine, EngineApp } from '@e2e-dev/core/lib/engine/index';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import { createHandleSession, type SessionEvent } from '@e2e-dev/core/lib/engine/session';
 import type { TargetSession } from '@e2e-dev/core/lib/engine/surface';
 
@@ -9,7 +9,6 @@ export interface OpenEngineSessionOptions {
   readonly traced?: boolean;
   readonly onEvent?: (event: SessionEvent) => void;
   readonly redact?: (text: string) => string;
-  readonly app?: EngineApp;
   readonly signal?: AbortSignal;
 }
 
@@ -17,7 +16,7 @@ export async function openEngineSession(engine: Engine, options: OpenEngineSessi
   const signal = options.signal ?? new AbortController().signal;
   const worker = engine.start === undefined
     ? { launch: async () => ({ dispose: async () => undefined }), dispose: async () => undefined }
-    : await engine.start({ app: options.app ?? { declared: {} }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });
+    : await engine.start({ projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined });
   const { session, open } = createHandleSession({
     engine,
     targetName: options.targetName ?? 'fake',

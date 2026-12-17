@@ -3,11 +3,10 @@ import path from 'node:path';
 import { formatNode, prepareObservation, type AgentObservation, type RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { ResolvedConfig } from '../config/project.ts';
 import { diagnosticCall, type EngineCall, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { truncateUtf8, type E2EError } from '@e2e-dev/core/lib/internal/errors';
+import { isE2EError, truncateUtf8, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import type { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { isTypoOf } from '@e2e-dev/core/lib/internal/suggest';
-import { withAbort } from '@e2e-dev/core/lib/internal/time';
-import { isFileBase, leftFileApp, type NormalizedBaseUrl } from '@e2e-dev/core/lib/internal/urls';
+import { Deadline, withAbort } from '@e2e-dev/core/lib/internal/time';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
 import type { FailureEvidence } from './records.ts';
 
@@ -24,8 +23,6 @@ export interface FailureEvidenceOptions {
   readonly ownStep: boolean;
   readonly ledger: SecretLedger;
   readonly config: ResolvedConfig;
-  readonly appOrigin: string | undefined;
-  readonly appBase: NormalizedBaseUrl | undefined;
   readonly artifacts: ArtifactSink;
   readonly operation: (signal: AbortSignal, timeoutMs: number) => EngineCall;
   readonly interrupt: AbortSignal;
@@ -33,27 +30,37 @@ export interface FailureEvidenceOptions {
 
 export async function captureFailureEvidence(options: FailureEvidenceOptions): Promise<FailureEvidence | undefined> {
   const evidence: FailureEvidence = {};
+  const deadline = new Deadline(EVIDENCE_TIMEOUT_MS);
   const timeout = AbortSignal.timeout(EVIDENCE_TIMEOUT_MS);
   const signal = AbortSignal.any([options.interrupt, timeout]);
   if (signal.aborted) return finish(evidence);
-  const operation = diagnosticCall(options.operation(signal, EVIDENCE_TIMEOUT_MS));
+  const { screenshot } = options.session.artifacts;
+  const canCapture = options.session.allowPixels && screenshot !== undefined;
   const { redact, redactCut } = options.ledger;
+  const appOrigin = options.session.baseUrl?.origin;
 
-  const bounded = <T>(work: () => Promise<T>): Promise<T> => withAbort(work, signal, () => new Error('failure evidence ran out of budget'));
+  const exhausted = () => new Error('failure evidence ran out of budget');
 
   let observation: AgentObservation | undefined;
-  try {
-    const raw = await bounded(() => options.session.observe(operation));
-    if (leftFileApp(raw.location, options.appBase) !== undefined) {
-      return finish(raw.location === undefined ? evidence : { url: truncateUtf8(options.ledger.redact(raw.location), MAX_URL_BYTES) });
+  if (options.session.hasObserve) {
+    try {
+      const budget = canCapture ? EVIDENCE_TIMEOUT_MS / 2 : EVIDENCE_TIMEOUT_MS;
+      const read = canCapture ? AbortSignal.any([signal, AbortSignal.timeout(budget)]) : signal;
+      const operation = diagnosticCall(options.operation(read, budget));
+      const raw = await withAbort(() => options.session.observe(operation), read, exhausted);
+      if (raw.withheld !== undefined) {
+        return finish(raw.location === undefined ? evidence : { url: truncateUtf8(options.ledger.redact(raw.location), MAX_URL_BYTES) });
+      }
+      observation = prepareObservation(raw, {
+        redact,
+        redactCut,
+        maxBytes: options.config.limits.maxObservationBytes,
+        appOrigin,
+      });
+    } catch (cause) {
+      if (isE2EError(cause) && cause.code === 'POLICY_DENIED') return finish(evidence);
+      if (options.session.mayWithhold) return finish(evidence);
     }
-    observation = prepareObservation(raw, {
-      redact,
-      redactCut,
-      maxBytes: options.config.limits.maxObservationBytes,
-      appOrigin: options.appOrigin,
-    });
-  } catch {
   }
 
   if (observation?.location !== undefined) evidence.url = truncateUtf8(observation.location, MAX_URL_BYTES);
@@ -68,15 +75,15 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
       evidence.screen = options.artifacts.register('log', SCREEN_FILE);
     } catch {
     }
-    const candidates = options.ownStep ? locatorCandidates(options.error, observation, redact, options.appOrigin) : [];
+    const candidates = options.ownStep ? locatorCandidates(options.error, observation, redact, appOrigin) : [];
     if (candidates.length > 0) evidence.candidates = candidates;
   }
 
-  const fileApp = options.appBase !== undefined && isFileBase(options.appBase);
-  const { screenshot } = options.session.artifacts;
-  if (!signal.aborted && !fileApp && screenshot !== undefined) {
+  const remaining = deadline.remaining();
+  if (!signal.aborted && remaining > 0 && canCapture) {
     try {
-      const relative = await bounded(() => screenshot('failure', operation));
+      const operation = diagnosticCall(options.operation(signal, remaining));
+      const relative = await withAbort(() => screenshot('failure', operation), signal, exhausted);
       evidence.screenshot = options.artifacts.register('screenshot', relative);
     } catch {
     }

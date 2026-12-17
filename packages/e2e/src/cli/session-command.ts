@@ -84,7 +84,7 @@ export function registerSessionCommand(
       '--engine <pkg-or-json>',
       'only without a config file: engine package name ("@e2e-dev/web") or JSON factory call (\'{"package":"@e2e-dev/mobile","options":{"platform":"ios"}}\')',
     )
-    .option('--app <json>', 'with --engine: target app object as JSON (e.g. \'{"url":"http://localhost:3000"}\')')
+    .option('--app <json>', 'with --engine: the engine\'s app option as JSON (e.g. \'{"url":"http://localhost:3000"}\')')
     .option('--url <url>', 'with --engine: shorthand for app.url')
     .option('--json', 'print the response as JSON')
     .addHelpText(
@@ -169,7 +169,7 @@ export function registerSessionCommand(
   sessionCommand
     .command('close')
     .summary('close an open session')
-    .description('Close one session (or all sessions with --all). A standalone session saves any running recording and stops its engine, app processes, and services; an attached session detaches and leaves the held test running. The background daemon exits automatically once no sessions remain.')
+    .description('Close one session (or all sessions with --all). A standalone session saves any running recording and stops its engine and services; an attached session detaches and leaves the held test running. The background daemon exits automatically once no sessions remain.')
     .addOption(new Option('--session <id>', 'session ID from e2e session open; optional while one session is open').conflicts('all'))
     .option('--config <path>', 'config file (default: the nearest e2e.config.ts, .mts, .js, or .mjs)')
     .option('--all', 'close every open session and stop the daemon')

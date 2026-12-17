@@ -50,7 +50,7 @@ test('closed while recording', { video: 'on' }, async ({ app, screen, context })
   });
 
   it('serializes overlapping opens and first-screen navigations', async () => {
-    await using context = await launch(web(), { app: { url } });
+    await using context = await launch(web({ app: { url } }));
     const { app, screen } = context;
     await Promise.all([app.open(), app.open()]);
     expect(await context.screens()).toHaveLength(1);
@@ -66,7 +66,7 @@ test('closed while recording', { video: 'on' }, async ({ app, screen, context })
   });
 
   it('opens the app at its URL, closes every tab keeping cookies, and opens it again on the same screen', async () => {
-    const context = await launch(web(), { app: { url } });
+    const context = await launch(web({ app: { url } }));
     try {
       await expect(context.screen.title()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
       await expect(context.screen.url()).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
@@ -106,7 +106,7 @@ test('closed while recording', { video: 'on' }, async ({ app, screen, context })
   });
 
   it('requires an open app before adding a tab and revives the first tab beside a popup', async () => {
-    await using context = await launch(web(), { app: { url } });
+    await using context = await launch(web({ app: { url } }));
     const { screen, app } = context;
     await expect(context.newScreen('/n')).rejects.toMatchObject({ code: 'APP_NOT_OPEN' });
     expect(await context.screens()).toHaveLength(0);
@@ -130,7 +130,7 @@ test('closed while recording', { video: 'on' }, async ({ app, screen, context })
   });
 
   it('evaluates locator class assertions in the tab or context that created the locator', async () => {
-    await using browser = prepare(web(), { app: { url } });
+    await using browser = prepare(web({ app: { url } }));
     await using context = await launch(browser);
     await context.app.open();
     const popup = await context.newScreen('/popup');
@@ -142,7 +142,7 @@ test('closed while recording', { video: 'on' }, async ({ app, screen, context })
   });
 
   it('opens a fresh tab on screen.navigate() after app.close()', async () => {
-    const context = await launch(web(), { app: { url } });
+    const context = await launch(web({ app: { url } }));
     try {
       await context.screen.navigate('/a');
       await context.app.close();

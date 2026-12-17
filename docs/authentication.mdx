@@ -117,7 +117,7 @@ import type { E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 
 export default {
-  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  targets: [{ engine: web({ app: { url: 'http://127.0.0.1:3000' } }) }],
   credentials: {
     admin: {
       username: 'admin@example.test',
@@ -144,7 +144,7 @@ import { web } from '@e2e-dev/web';
 import { vault } from './support/vault.ts';
 
 export default {
-  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  targets: [{ engine: web({ app: { url: 'http://127.0.0.1:3000' } }) }],
   credentials: {
     admin: {
       username: 'admin@example.test',
@@ -197,7 +197,7 @@ import type { E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 
 export default {
-  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  targets: [{ engine: web({ app: { url: 'http://127.0.0.1:3000' } }) }],
   secrets: {
     'stripe-key': process.env.STRIPE_TEST_KEY ?? '',
     'webhook-token': process.env.WEBHOOK_TOKEN ?? '',
@@ -222,8 +222,8 @@ password fields, screenshots (including model screenshots) will show the
 value while it's visible in the input. `credentials.admin` and
 `secrets.admin` live in separate namespaces.
 
-You can also pass `secrets.get()` to the app's
-[`basicAuth`](/web#protected-previews). See
+The app's [`basicAuth`](/web#protected-previews) password is a plain string,
+not a `secrets` entry. `web()` redacts it on its own. See
 [Secrets in `app.basicAuth`](/reference/security#secrets-in-app-basicauth).
 
 ## Override a value per run

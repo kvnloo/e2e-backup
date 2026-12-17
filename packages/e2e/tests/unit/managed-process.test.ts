@@ -11,30 +11,20 @@ import type { SpawnedCommand } from '../../src/config/command.ts';
 import { freePort } from '../helpers/free-port.ts';
 
 describe('ManagedProcess', () => {
-  it('does not report planned shutdown or a successful one-shot command as an unexpected exit', async () => {
+  it('does not report planned shutdown as an unexpected exit', async () => {
     const unexpectedExit = vi.fn();
-    const ready = vi.fn();
     const port = await freePort();
-    const app = new ManagedProcess('app.command', {
+    const app = new ManagedProcess('command', {
       executable: process.execPath,
       args: ['-e', `require('node:http').createServer((_request, response) => response.end('ready')).listen(${port}, '127.0.0.1');`],
       shutdownTimeout: 1_000,
-    }, process.cwd(), { readyUrl: `http://127.0.0.1:${port}/` }, { ready, unexpectedExit });
+    }, process.cwd(), `http://127.0.0.1:${port}/`, { unexpectedExit });
     try {
       await app.stop();
       await app.start();
-      expect(ready).toHaveBeenCalledOnce();
+      expect(await isReachable(`http://127.0.0.1:${port}/`)).toBe(true);
     } finally {
       await app.stop();
-    }
-    const oneShot = new ManagedProcess('setup', {
-      executable: process.execPath,
-      args: ['-e', 'process.exit(0)'],
-    }, process.cwd(), { waitForExit: true }, { unexpectedExit });
-    try {
-      await oneShot.start();
-    } finally {
-      await oneShot.stop();
     }
     expect(unexpectedExit).not.toHaveBeenCalled();
   });
@@ -51,12 +41,14 @@ describe('ManagedProcess', () => {
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('no port');
-    const app = new ManagedProcess('app.command', {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-probe-'));
+    const app = new ManagedProcess('command', {
       executable: process.execPath,
+      log: 'server.log',
       args: ['-e', 'setInterval(() => {}, 1000)'],
       startupTimeout: 10_000,
       shutdownTimeout: 1_000,
-    }, process.cwd(), { readyUrl: `http://127.0.0.1:${address.port}/` });
+    }, dir, `http://127.0.0.1:${address.port}/`);
     const controller = new AbortController();
     const pending = app.start(controller.signal);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -72,20 +64,21 @@ describe('ManagedProcess', () => {
         new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), 500); }),
       ]);
       expect(completed).toBe(true);
-      expect(app.spawned).toBe(phase === 'startup');
+      expect(fs.existsSync(path.join(dir, 'server.log'))).toBe(phase === 'startup');
     } finally {
       clearTimeout(timer);
       controller.abort();
       server.closeAllConnections();
       await pending;
       await app.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 
   it('stops waiting for readiness and takes the process down when the signal aborts', async () => {
     const app = new ManagedProcess(
-      'app.command',
+      'command',
       {
         executable: process.execPath,
         args: ['-e', 'setInterval(() => {}, 1000)'],
@@ -93,7 +86,7 @@ describe('ManagedProcess', () => {
         shutdownTimeout: 2_000,
       },
       process.cwd(),
-      { readyUrl: 'http://127.0.0.1:1/' },
+      'http://127.0.0.1:1/',
     );
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 300);
@@ -106,7 +99,7 @@ describe('ManagedProcess', () => {
   it.skipIf(process.platform === 'win32')('keeps stopsSettled pending until a stop force-kills a process that ignores SIGTERM at shutdownTimeout', async () => {
     const port = await freePort();
     const app = new ManagedProcess(
-      'app.command',
+      'command',
       {
         executable: process.execPath,
         args: ['-e', `process.on('SIGTERM', () => {}); require('node:http').createServer((request, response) => response.end()).listen(${port}, '127.0.0.1');`],
@@ -114,7 +107,7 @@ describe('ManagedProcess', () => {
         shutdownTimeout: 500,
       },
       process.cwd(),
-      { readyUrl: `http://127.0.0.1:${port}/` },
+      `http://127.0.0.1:${port}/`,
     );
     await app.start(new AbortController().signal);
     const stopped = app.stop();
@@ -136,7 +129,7 @@ describe('ManagedProcess', () => {
     const stoppedFile = path.join(dir, 'stopped');
     const port = await freePort();
     const app = new ManagedProcess(
-      'app.command',
+      'command',
       {
         executable: process.execPath,
         args: ['-e', `
@@ -156,7 +149,7 @@ describe('ManagedProcess', () => {
         shutdownTimeout: 10_000,
       },
       dir,
-      { readyUrl: `http://127.0.0.1:${port}/` },
+      `http://127.0.0.1:${port}/`,
     );
     try {
       await app.start(new AbortController().signal);
@@ -181,8 +174,17 @@ describe('ManagedProcess', () => {
   }, 20_000);
 });
 
-function chatter(exitCode = 0): string {
-  return `console.log('to stdout'); console.error('to stderr'); process.exit(${exitCode});`;
+async function runServer(dir: string, script: string, extra: Partial<SpawnedCommand>, env?: NodeJS.ProcessEnv): Promise<void> {
+  const port = await freePort();
+  const listen = `require('node:http').createServer((_req, res) => res.end()).listen(${port}, '127.0.0.1')`;
+  const server = new ManagedProcess('command', {
+    executable: process.execPath, args: ['-e', `${script}; ${listen}`], ...extra,
+  }, dir, `http://127.0.0.1:${port}/`, env === undefined ? {} : { env });
+  try {
+    await server.start();
+  } finally {
+    await server.stop();
+  }
 }
 
 describe('ManagedProcess log', () => {
@@ -193,18 +195,12 @@ describe('ManagedProcess log', () => {
   afterEach(() => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const step = (log: string) =>
-    new ManagedProcess(
-      'app.command',
-      { executable: process.execPath, args: ['-e', chatter()], log },
-      dir,
-      { waitForExit: true },
-    );
+  const step = (log: string) => runServer(dir, "console.log('to stdout'); console.error('to stderr')", { log });
 
   it('captures stdout and stderr into nested log directories and appends across runs', async () => {
     const log = path.join('.e2e', 'logs', 'nested', 'app.log');
-    await step(log).start();
-    await step(log).start();
+    await step(log);
+    await step(log);
     const lines = fs.readFileSync(path.join(dir, log), 'utf8').trim().split('\n');
     expect(lines.filter((line) => line === 'to stdout')).toHaveLength(2);
     expect(lines.filter((line) => line === 'to stderr')).toHaveLength(2);
@@ -212,12 +208,9 @@ describe('ManagedProcess log', () => {
 
   it('fails with APP_UNREACHABLE when the log path cannot be opened', async () => {
     fs.mkdirSync(path.join(dir, 'app.log'));
-    const failure = await step('app.log')
-      .start()
-      .catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(InfrastructureError);
-    expect((failure as InfrastructureError).code).toBe('APP_UNREACHABLE');
-    expect((failure as InfrastructureError).message).toContain('could not open its log file');
+    await expect(step('app.log')).rejects.toMatchObject({
+      code: 'APP_UNREACHABLE', message: expect.stringContaining('could not open its log file'),
+    });
   });
 });
 
@@ -242,6 +235,7 @@ describe('ManagedProcess stall diagnostics', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const log = path.join('out', 'services.log');
+  const unreachable = 'http://127.0.0.1:1/';
   const stalled = (script: string, extra: Partial<SpawnedCommand> = {}): SpawnedCommand => ({
     executable: process.execPath,
     args: ['-e', script],
@@ -264,13 +258,16 @@ describe('ManagedProcess stall diagnostics', () => {
   it('ends a readiness timeout with the lines the process appended, controls stripped, earlier runs left out', async () => {
     fs.mkdirSync(path.join(dir, 'out'));
     fs.writeFileSync(path.join(dir, log), 'from an earlier run\n');
+    const notices: string[] = [];
     const app = new ManagedProcess(
       'target "web" command',
       stalled(printThen(['booting', '\u001b[32mlistening soon\u001b[0m', '']), { log }),
       dir,
-      { readyUrl: 'http://127.0.0.1:1/' },
+      unreachable,
+      { notice: (message) => notices.push(message) },
     );
     const failure = await failureOf(app, 'listening soon');
+    expect(notices).toEqual([]);
     expect(failure.message).toBe(
       `target "web" command was not reachable at http://127.0.0.1:1/ within 1000 ms\noutput in ${log} since target "web" command started:\n  booting\n  listening soon`,
     );
@@ -282,7 +279,7 @@ describe('ManagedProcess stall diagnostics', () => {
       'target "web" command',
       stalled(printThen(['migrations pending', 'fatal: database "app" does not exist'], 1), { log }),
       dir,
-      { readyUrl: 'http://127.0.0.1:1/' },
+      'http://127.0.0.1:1/',
     );
     const failure = (await app.start().catch((error: unknown) => error)) as InfrastructureError;
     expect(failure.code).toBe('APP_UNREACHABLE');
@@ -291,25 +288,9 @@ describe('ManagedProcess stall diagnostics', () => {
     );
   });
 
-  it('ends a waitForExit timeout with the tail, and a budget under 10 s never narrates progress', async () => {
-    const notices: string[] = [];
-    const app = new ManagedProcess(
-      'service "compose"',
-      stalled(printThen([' Image postgres:16.4-alpine Pulling ', ' Image redis:7-alpine Pulling ']), { log }),
-      dir,
-      { waitForExit: true },
-      { notice: (message) => notices.push(message) },
-    );
-    const failure = await failureOf(app, 'redis');
-    expect(failure.message).toBe(
-      `service "compose" did not exit within 1000 ms\noutput in ${log} since service "compose" started:\n   Image postgres:16.4-alpine Pulling\n   Image redis:7-alpine Pulling`,
-    );
-    expect(notices).toEqual([]);
-  });
-
   it('quotes the first and last 20 lines, and only those, of a log longer than both windows', async () => {
     const lines = Array.from({ length: 300 }, (_, i) => `line ${String(i + 1).padStart(3, '0')} ${'x'.repeat(40)}`);
-    const app = new ManagedProcess('service "compose"', stalled(printThen(lines), { log }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(printThen(lines), { log }), dir, unreachable);
     const failure = await failureOf(app, lines[lines.length - 1]!);
     const quoted = failure.message.split('\n').slice(2);
     expect(quoted).toHaveLength(41);
@@ -325,7 +306,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `for (let i = 1; i <= 60; i++) process.stdout.write('line ' + String(i).padStart(2, '0') + ' ' + pad + '\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log }), dir, unreachable);
     const failure = await failureOf(app, lines[lines.length - 1]!);
     const quoted = failure.message.split('\n').slice(2);
     const printed = quoted.filter((line) => line !== '  [startup output omitted]').map((line) => line.slice(2));
@@ -337,7 +318,7 @@ describe('ManagedProcess stall diagnostics', () => {
 
   it('quotes the first and last 20 lines of a log that fits the byte window but not the line budget', async () => {
     const lines = Array.from({ length: 50 }, (_, i) => `line ${i + 1}`);
-    const app = new ManagedProcess('service "compose"', stalled(printThen(lines), { log }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(printThen(lines), { log }), dir, unreachable);
     const failure = await failureOf(app, 'line 50');
     const quoted = failure.message.split('\n').slice(2);
     expect(quoted).toHaveLength(41);
@@ -352,7 +333,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `for (let i = 1; i <= 400; i++) process.stdout.write('watcher: rebuilt module ' + i + '\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log }), dir, unreachable);
     const failure = await failureOf(app, 'watcher: rebuilt module 400');
     const quoted = failure.message.split('\n').slice(2);
     expect(quoted).toHaveLength(21);
@@ -368,29 +349,29 @@ describe('ManagedProcess stall diagnostics', () => {
       `for (let i = 1; i <= 25; i++) process.stdout.write('line ' + String(i).padStart(2, '0') + ' ' + pad + '\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log }), dir, unreachable);
     const failure = await failureOf(app, lines[lines.length - 1]!);
     expect(failure.message.split('\n').slice(2)).toEqual(lines.map((line) => `  ${line}`));
   });
 
-  it('redacts command.env and inheritEnv values including multiline secrets, keeping short values and the raw log intact', async () => {
+  it('redacts env and inheritEnv values including multiline secrets, keeping short and plain values and the raw log intact', async () => {
     const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
     vi.stubEnv('E2E_TEST_INHERITED_TOKEN', 'inherited-token-value');
     try {
       const app = new ManagedProcess(
         'service "compose"',
         stalled(
-          `process.stdout.write('token=' + process.env.SECRET + ' port=' + process.env.PORT + ' inherited=' + process.env.E2E_TEST_INHERITED_TOKEN + '\\n' + process.env.KEY + '\\nfatal: bad key\\n'); setInterval(() => {}, 1000);`,
-          { log, env: { SECRET: 'hunter2-hunter2', PORT: '443', KEY: key }, inheritEnv: ['E2E_TEST_INHERITED_*'] },
+          `process.stdout.write('token=' + process.env.SECRET + ' port=' + process.env.PORT + ' mode=' + process.env.NODE_ENV + ' debug=' + process.env.DEBUG + ' inherited=' + process.env.E2E_TEST_INHERITED_TOKEN + '\\n' + process.env.KEY + '\\nfatal: bad key in test\\n'); setInterval(() => {}, 1000);`,
+          { log, env: { SECRET: 'hunter2-hunter2', PORT: '4430', NODE_ENV: 'test', DEBUG: 'true', KEY: key }, inheritEnv: ['E2E_TEST_INHERITED_*'] },
         ),
         dir,
-        { waitForExit: true },
+        unreachable,
       );
-      const failure = await failureOf(app, 'fatal: bad key');
+      const failure = await failureOf(app, 'fatal: bad key in test');
       expect(failure.message.split('\n').slice(2)).toEqual([
-        '  token=<secret:SECRET> port=443 inherited=<secret:E2E_TEST_INHERITED_TOKEN>',
+        '  token=<secret:SECRET> port=4430 mode=test debug=true inherited=<secret:E2E_TEST_INHERITED_TOKEN>',
         '  <secret:KEY>',
-        '  fatal: bad key',
+        '  fatal: bad key in test',
       ]);
       expect(failure.message).not.toContain('hunter2-hunter2');
       expect(failure.message).not.toContain('inherited-token-value');
@@ -409,7 +390,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write('fatal: done\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     const quoted = failure.message.split('\n').slice(2);
     expect(quoted).toContain('  [startup output omitted]');
@@ -427,7 +408,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write('token=' + token.slice(0, 6) + '\\u001b[1m' + token.slice(6) + '\\u001b[0m\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key, TOKEN: 'hunter2-hunter2' } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key, TOKEN: 'hunter2-hunter2' } }), dir, unreachable);
     const failure = await failureOf(app, 'token=');
     expect(failure.message.split('\n').slice(2)).toEqual(['  <secret:KEY>', '  token=<secret:TOKEN>']);
   });
@@ -439,7 +420,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write(process.env.KEY.split('\\n').join('\\r\\n') + '\\r\\nfatal: done\\r\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(2)).toEqual(['  [startup output omitted]', '  <secret:KEY>', '  fatal: done']);
   });
@@ -453,7 +434,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write('x'.repeat(1_100_000) + '\\ntoken=' + process.env.TOKEN + '\\nError: ECONNREFUSED\\nfatal: server exited')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: token } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: token } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: server exited');
     expect(failure.message.split('\n').slice(-4)).toEqual(['  [startup output omitted]', '  token=<secret:TOKEN>', '  Error: ECONNREFUSED', '  fatal: server exited']);
     for (const line of token.split('\n')) expect(failure.message).not.toContain(line);
@@ -468,7 +449,7 @@ describe('ManagedProcess stall diagnostics', () => {
         'service "compose"',
         stalled(`process.stdout.write(require('node:fs').readFileSync('key.pem', 'utf8') + '\\nfatal: bad key\\n'); setInterval(() => {}, 1000);`, { log }),
         dir,
-        { waitForExit: true },
+        unreachable,
       );
       const failure = await failureOf(app, 'fatal: bad key');
       expect(failure.message.split('\n').slice(2)).toEqual(['  <secret:deployKey>', '  fatal: bad key']);
@@ -489,7 +470,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write(require('node:fs').readFileSync('tail.txt', 'utf8'))`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
@@ -507,7 +488,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write(require('node:fs').readFileSync('tail.txt', 'utf8'))`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
@@ -523,7 +504,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write('token=' + token.slice(0, 14) + '\\u001b]0;build phase\\nwaiting on fixture\\u0007' + token.slice(14) + '\\nfatal: done\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(-2)).toEqual(['  token=<secret:TOKEN>', '  fatal: done']);
     expect(failure.message).not.toContain('tokenpart');
@@ -542,7 +523,7 @@ describe('ManagedProcess stall diagnostics', () => {
     vi.resetModules();
     const fresh = await import('../../src/run/managed-process.ts');
     const { InfrastructureError: FreshInfrastructureError } = await import('@e2e-dev/core/lib/internal/errors');
-    const app = new fresh.ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
+    const app = new fresh.ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done', FreshInfrastructureError);
     expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
     expect(failure.message).not.toContain('tokenpart');
@@ -560,7 +541,7 @@ describe('ManagedProcess stall diagnostics', () => {
           { log, env: { TOKEN: 'prefix-4410 <SECRET:deployKey> suffix-9921' } },
         ),
         dir,
-        { waitForExit: true },
+        unreachable,
       );
       const failure = await failureOf(app, 'END PRIVATE KEY');
       expect(failure.message.split('\n').slice(2)).toEqual(['  token=<secret:TOKEN>', '  <secret:deployKey>']);
@@ -582,7 +563,7 @@ describe('ManagedProcess stall diagnostics', () => {
           { log, env: { HEADER: header } },
         ),
         dir,
-        { waitForExit: true },
+        unreachable,
       );
       const failure = await failureOf(app, 'END PRIVATE KEY');
       expect(failure.message.split('\n').slice(2)).toEqual(['  header=<secret:HEADER>', '  <secret:deployKey>']);
@@ -598,7 +579,7 @@ describe('ManagedProcess stall diagnostics', () => {
       'setInterval(() => {}, 1000)',
     ].join('; ');
     const env = { KEY: '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n-----END PRIVATE KEY-----', MARKED: 'value<secret:other>held' };
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: server exited');
     expect(failure.message.split('\n').slice(-3)).toEqual(['  [startup output omitted]', '  Error: ECONNREFUSED', '  fatal: server exited']);
   });
@@ -608,7 +589,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write('fatal: missing config\\n' + 'x'.repeat(2_120_000) + '\\nshutting down\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { APP_NAME: 'Demo App' } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { APP_NAME: 'Demo App' } }), dir, unreachable);
     const failure = await failureOf(app, 'shutting down');
     expect(failure.message.split('\n').slice(2)).toEqual(['  fatal: missing config', '  [startup output omitted]', '  shutting down']);
   });
@@ -620,7 +601,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `${'\n'.repeat(1_048_576 - 140)}${keyLines.join('\n')}\n${'x'.repeat(1_100_000)}\nfatal: done\n`,
     );
     const script = [`process.stdout.write(require('node:fs').readFileSync('start.txt', 'utf8'))`, 'setInterval(() => {}, 1000)'].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
@@ -631,7 +612,7 @@ describe('ManagedProcess stall diagnostics', () => {
     const stop = block.indexOf('waiting') + 7;
     fs.writeFileSync(path.join(dir, 'start.txt'), `${'\n'.repeat(1_048_576 - stop)}${block}\n${'x'.repeat(1_100_000)}\nfatal: done\n`);
     const script = [`process.stdout.write(require('node:fs').readFileSync('start.txt', 'utf8'))`, 'setInterval(() => {}, 1000)'].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(2)).toEqual(['  [startup output omitted]', '  fatal: done']);
   });
@@ -643,7 +624,7 @@ describe('ManagedProcess stall diagnostics', () => {
     const stop = block.indexOf("\\n' +", block.indexOf('L2')) + 1;
     fs.writeFileSync(path.join(dir, 'start.txt'), `${'\n'.repeat(1_048_576 - stop)}${block}\n${'x'.repeat(1_100_000)}\nfatal: done\n`);
     const script = [`process.stdout.write(require('node:fs').readFileSync('start.txt', 'utf8'))`, 'setInterval(() => {}, 1000)'].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message).toContain('  fatal: done');
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
@@ -656,7 +637,7 @@ describe('ManagedProcess stall diagnostics', () => {
     const stop = block.indexOf(sequence) + 2;
     fs.writeFileSync(path.join(dir, 'start.txt'), `${'\n'.repeat(1_048_576 - stop)}${block}\n${'x'.repeat(1_100_000)}\nfatal: done\n`);
     const script = [`process.stdout.write(require('node:fs').readFileSync('start.txt', 'utf8'))`, 'setInterval(() => {}, 1000)'].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(2)).toEqual(['  [startup output omitted]', '  fatal: done']);
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
@@ -667,7 +648,7 @@ describe('ManagedProcess stall diagnostics', () => {
     ['whose introducer reads as no sequence', '\\u001b]!'],
   ])('withholds the quote when it holds an OSC sequence too long to strip %s, which leaves a value split', async (_kind, opener) => {
     const script = `process.stdout.write('token=' + process.env.TOKEN.slice(0, 14) + '${opener}' + 'u'.repeat(2000) + '\\u0007' + process.env.TOKEN.slice(14) + '\\nfatal: done\\n'); setInterval(() => {}, 1000);`;
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'tokenpart-A001-tokenpart-B002' } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     expect(failure.message.split('\n').slice(2)).toEqual(['  [startup output withheld: it holds a terminal sequence that could not be stripped]']);
     expect(serializeError(failure).message).not.toContain('tokenpart');
@@ -675,15 +656,13 @@ describe('ManagedProcess stall diagnostics', () => {
 
   it('quotes a line whose trailing spaces alone run past the budget, and leaves out a line of nothing but spaces', async () => {
     const script = `process.stdout.write('first\\n' + ' '.repeat(8500) + '\\nwarn' + ' '.repeat(8500) + '\\nlast\\n'); setInterval(() => {}, 1000);`;
-    const app = new ManagedProcess('service "compose"', stalled(script, { log }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log }), dir, unreachable);
     const failure = await failureOf(app, 'last');
     expect(failure.message.split('\n').slice(2)).toEqual(['  first', '  warn', '  last']);
   });
 
   it('quotes a last line with no line break after it whole when it fills the 8 KiB budget', async () => {
-    const app = new ManagedProcess('service "compose"', stalled(`process.stdout.write('X'.repeat(8192)); setInterval(() => {}, 1000);`, { log }), dir, {
-      waitForExit: true,
-    });
+    const app = new ManagedProcess('service "compose"', stalled(`process.stdout.write('X'.repeat(8192)); setInterval(() => {}, 1000);`, { log }), dir, unreachable);
     const failure = await failureOf(app, 'XXXX');
     expect(failure.message.split('\n').slice(2)).toEqual([`  ${'X'.repeat(8192)}`]);
   });
@@ -696,7 +675,7 @@ describe('ManagedProcess stall diagnostics', () => {
       `process.stdout.write(key + '\\n' + '\\n'.repeat(1_047_968) + key + '\\nfatal: done\\n')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, unreachable);
     const failure = await failureOf(app, 'fatal: done');
     const quoted = failure.message.split('\n').slice(2);
     expect(quoted.slice(-3)).toEqual(['  [startup output omitted]', '  <secret:KEY>', '  fatal: done']);
@@ -709,11 +688,11 @@ describe('ManagedProcess stall diagnostics', () => {
       'service "compose"',
       stalled(printThen(['lost without a log'])),
       dir,
-      { waitForExit: true },
+      unreachable,
     );
     const failure = await failureOf(app);
     expect(failure.message).toBe(
-      'service "compose" did not exit within 1000 ms\nset log on this command to keep its output',
+      'service "compose" was not reachable at http://127.0.0.1:1/ within 1000 ms\nset log on this server() to keep its output',
     );
     expect(fs.existsSync(path.join(dir, 'out'))).toBe(false);
   });
@@ -725,40 +704,21 @@ describe('ManagedProcess stall diagnostics', () => {
       'service "compose"',
       stalled('setInterval(() => {}, 1000)', { startupTimeout: 10_000, log }),
       dir,
-      { waitForExit: true },
+      unreachable,
       { notice: (message) => notices.push(message) },
     );
     const pending = app.start().catch((error: unknown) => error);
+    await new Promise((resolve) => process.nextTick(resolve));
     await vi.advanceTimersByTimeAsync(4_900);
     expect(notices).toEqual([]);
     await vi.advanceTimersByTimeAsync(100);
-    expect(notices).toEqual([`service "compose" still starting after 5s: waiting for it to exit; log: ${log}`]);
+    expect(notices).toEqual([`service "compose" is still starting after 5s: waiting for http://127.0.0.1:1/; log: ${log}`]);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(notices).toHaveLength(1);
     vi.useRealTimers();
     const failure = await pending;
     expect((failure as InfrastructureError).code).toBe('APP_UNREACHABLE');
-    expect((failure as InfrastructureError).message).toContain('did not exit within 10000 ms');
-  });
-
-  it('names the URL it waits for on a readyUrl command', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const notices: string[] = [];
-    const app = new ManagedProcess(
-      'target "web" command',
-      stalled('setInterval(() => {}, 1000)', { startupTimeout: 10_000 }),
-      dir,
-      { readyUrl: 'http://127.0.0.1:1/' },
-      { notice: (message) => notices.push(message) },
-    );
-    const pending = app.start().catch((error: unknown) => error);
-    await new Promise((resolve) => process.nextTick(resolve));
-    await vi.advanceTimersByTimeAsync(5_300);
-    expect(notices).toEqual(['target "web" command still starting after 5s: waiting for http://127.0.0.1:1/']);
-    await vi.advanceTimersByTimeAsync(5_000);
-    vi.useRealTimers();
-    const failure = await pending;
-    expect((failure as InfrastructureError).code).toBe('APP_UNREACHABLE');
+    expect((failure as InfrastructureError).message).toContain('was not reachable at http://127.0.0.1:1/ within 10000 ms');
   });
 });
 
@@ -800,6 +760,7 @@ describe('ManagedProcess reuseExisting', () => {
     startupTimeout: 10_000,
     shutdownTimeout: 2_000,
     reuseExisting,
+    log: 'server.log',
   });
 
   it('attaches to an app already answering at readyUrl: nothing spawns and stop leaves it running', async () => {
@@ -807,15 +768,15 @@ describe('ManagedProcess reuseExisting', () => {
     const notices: string[] = [];
     try {
       const app = new ManagedProcess(
-        'app.command',
+        'command',
         serverApp(true),
         dir,
-        { readyUrl: running.url },
+        running.url,
         { ci: false, notice: (message) => notices.push(message) },
       );
-      await app.start();
-      expect(app.spawned).toBe(false);
-      expect(notices).toEqual([`app.command: reusing the process already serving ${running.url}`]);
+      await expect(app.start()).resolves.toBe('reused');
+      expect(fs.existsSync(path.join(dir, 'server.log'))).toBe(false);
+      expect(notices).toEqual([`reusing the process already serving ${running.url}`]);
       await app.stop();
       expect(await isReachable(running.url)).toBe(true);
     } finally {
@@ -829,7 +790,7 @@ describe('ManagedProcess reuseExisting', () => {
       reuseExisting: true,
       ci: true,
       suffix: 'stop that process (reuseExisting is ignored in CI)',
-      notices: ['app.command: reuseExisting is ignored in CI, starting the command'],
+      notices: ['reuseExisting is ignored in CI, starting the server'],
     },
     {
       name: 'rejects an already-answering URL without reuseExisting',
@@ -843,19 +804,19 @@ describe('ManagedProcess reuseExisting', () => {
     const notices: string[] = [];
     try {
       const app = new ManagedProcess(
-        'app.command',
+        'command',
         serverApp(reuseExisting),
         dir,
-        { readyUrl: running.url },
+        running.url,
         { ci, notice: (message) => notices.push(message) },
       );
       const failure = await app.start().catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(InfrastructureError);
       expect((failure as InfrastructureError).code).toBe('APP_ALREADY_RUNNING');
       expect((failure as InfrastructureError).message).toBe(
-        `${running.url} already answered before app.command started; ${suffix}`,
+        `${running.url} already answered before command started; ${suffix}`,
       );
-      expect(app.spawned).toBe(false);
+      expect(fs.existsSync(path.join(dir, 'server.log'))).toBe(false);
       expect(notices).toEqual(expectedNotices);
       await app.stop();
       expect(await isReachable(running.url)).toBe(true);
@@ -876,10 +837,10 @@ describe('ManagedProcess reuseExisting', () => {
     if (address === null || typeof address === 'string') throw new Error('no port');
     try {
       const app = new ManagedProcess(
-        'app.command',
+        'command',
         { ...serverApp(true), startupTimeout: 300 },
         dir,
-        { readyUrl: `http://127.0.0.1:${address.port}/` },
+        `http://127.0.0.1:${address.port}/`,
         { ci: false },
       );
       const startedAt = Date.now();
@@ -913,13 +874,7 @@ describe('ManagedProcess env', () => {
   });
 
   const envOf = async (extra: Partial<SpawnedCommand>, runEnv?: NodeJS.ProcessEnv): Promise<Record<string, string>> => {
-    await new ManagedProcess(
-      'app.command',
-      { executable: process.execPath, args: ['-e', `require('node:fs').writeFileSync('env.json', JSON.stringify(process.env))`], cwd: dir, ...extra },
-      dir,
-      { waitForExit: true },
-      runEnv === undefined ? {} : { env: runEnv },
-    ).start();
+    await runServer(dir, `require('node:fs').writeFileSync('env.json', JSON.stringify(process.env))`, extra, runEnv);
     return JSON.parse(fs.readFileSync(path.join(dir, 'env.json'), 'utf8')) as Record<string, string>;
   };
 

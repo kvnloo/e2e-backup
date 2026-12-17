@@ -1,8 +1,10 @@
 import type { ResolvedConfig } from '../config/resolve.ts';
-import { MIN_SECRET_LENGTH, secretLength } from '../config/secrets.ts';
+import { MIN_SECRET_LENGTH, secretLength, validateRedactionValue } from '../config/secrets.ts';
+import type { Engine } from '../engine/index.ts';
 import type { TargetSession } from '../engine/surface.ts';
 import { sharedSecretsBrand } from '../internal/brands.ts';
 import { ConfigurationError, ensureErrorRedactor, setErrorRedactor } from '../internal/errors.ts';
+import { isReadonlyArray } from '../internal/objects.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
 import { createRedactor, SecretLedger, type SecretList, type SecretsBeside } from '../internal/redact.ts';
 import { requireSecret, unavailableCode } from '../secrets.ts';
@@ -218,6 +220,10 @@ function staticEntries(secrets: ResolvedConfig['allSecrets']): SecretList {
 const staticLedgers = new WeakMap<ResolvedConfig['allSecrets'], SecretLedger>();
 
 export function staticSecretLedger(secrets: ResolvedConfig['allSecrets']): Pick<SecretLedger, 'redact' | 'entries' | 'redactFragments'> {
+  return staticLedger(secrets);
+}
+
+function staticLedger(secrets: ResolvedConfig['allSecrets']): SecretLedger {
   let ledger = staticLedgers.get(secrets);
   if (ledger === undefined) {
     ledger = new SecretLedger(staticEntries(secrets));
@@ -242,11 +248,33 @@ const staticOutputLedgers = new WeakMap<ResolvedConfig['allSecrets'], SecretLedg
 export function staticOutputLedger(secrets: ResolvedConfig['allSecrets']): Pick<SecretLedger, 'redact' | 'redactFragments'> {
   let ledger = staticOutputLedgers.get(secrets);
   if (ledger === undefined) {
-    ledger = new SecretLedger(staticEntries(secrets), besideStatic);
+    ledger = new SecretLedger(staticSecretLedger(secrets).entries(), besideStatic);
     staticOutputLedgers.set(secrets, ledger);
   }
   registerProviderKeys(process.env);
   return ledger;
+}
+
+export function registerEngineRedactions(engines: Iterable<Pick<Engine, 'redactions'>>, secrets?: ResolvedConfig['allSecrets']): void {
+  for (const engine of engines) {
+    if (engine.redactions === undefined) continue;
+    if (typeof engine.redactions !== 'function') throw new ConfigurationError('INVALID_CONFIG', 'engine.redactions must be a function');
+    const redactions = engine.redactions();
+    if (!isReadonlyArray(redactions)) throw new ConfigurationError('INVALID_CONFIG', 'engine.redactions() must return an array');
+    for (const entry of redactions) {
+      if (typeof entry?.name !== 'string' || entry.name.trim() === '' || !isReadonlyArray(entry.values)) {
+        throw new ConfigurationError('INVALID_CONFIG', 'engine.redactions() entries need a non-empty name and an array of values');
+      }
+      for (const value of entry.values) {
+        validateRedactionValue(value, 'each engine.redactions() value');
+        processSecrets.register(entry.name, value);
+        if (secrets !== undefined) {
+          staticLedger(secrets).register(entry.name, value);
+          staticOutputLedgers.get(secrets)?.register(entry.name, value);
+        }
+      }
+    }
+  }
 }
 
 function seedProcess(secrets: ResolvedConfig['allSecrets']): SecretList {
@@ -294,13 +322,6 @@ export async function resolveSecretValue(
   return plaintext;
 }
 
-export function registerDerivedSecrets(name: string, derived: readonly string[], ledger: SecretLedger): void {
-  for (const value of derived) {
-    if (typeof value !== 'string' || value === '') continue;
-    learn(ledger, name, value);
-  }
-}
-
 const ledgerBySession = new WeakMap<TargetSession, SecretLedger>();
 
 export function sessionLedger(
@@ -333,7 +354,8 @@ export function redactForSession(
 export type SavedSecrets = readonly (readonly [string, string])[];
 
 export function carriedSecrets(ledger: SecretLedger, secrets: ResolvedConfig['allSecrets']): SavedSecrets {
-  return ledger.entries().filter(([name, value]) => secrets.get(name)?.value !== value);
+  const known = staticSecretLedger(secrets).entries();
+  return ledger.entries().filter(([name, value]) => !known.some(([key, fixed]) => key === name && fixed === value));
 }
 
 export function adoptSecrets(ledger: SecretLedger, saved: SavedSecrets): void {

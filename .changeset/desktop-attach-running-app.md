@@ -5,7 +5,7 @@
 Add `desktop({ attach: true })` to attach to an already-running macOS app without quitting it on close.
 
 ```ts
-desktop({ attach: true })
+desktop({ attach: true, app: { bundleId: 'com.apple.finder' } })
 ```
 
 macOS-only; requires `e2e` and `@e2e-dev/core` 0.27.0+.

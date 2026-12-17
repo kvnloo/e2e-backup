@@ -139,7 +139,7 @@ function reportedRequestSteps(report: unknown): { label: string }[] {
 }
 
 function onApi(extra: Partial<E2EConfig> = {}): Partial<E2EConfig> {
-  return { targets: [{ name: 'fake', engine: createFakeEngine().engine, app: { url: api.url } }], ...extra };
+  return { targets: [{ name: 'fake', engine: createFakeEngine({ app: { url: api.url } }).engine }], ...extra };
 }
 
 describe('request fixture', () => {

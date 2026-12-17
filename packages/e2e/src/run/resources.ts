@@ -15,7 +15,7 @@ export async function provisionResources(engines: EngineResources, target: Resol
   const label = ` while preparing engine ${engine.name} for target "${target.name}"`;
   const invalid = (message: string) => translateProvisioningError(new EngineError('ENGINE_FAILURE', message, { retryable: false }), label);
   const { resources, limit } = await engines.provision(target, slots, scope);
-  if (limit === 0 && slots > 0) throw invalid('no capacity available for this target. Release a resource or select a different target');
+  if (limit === 0) throw invalid('no capacity available for this target. Release a resource or select a different target');
   const demand = Math.min(slots, limit ?? slots);
   if (resources === undefined) return { workers: demand, limit, resources };
   try {
@@ -23,7 +23,7 @@ export async function provisionResources(engines: EngineResources, target: Resol
   } catch (cause) {
     throw invalid(errorMessage(cause));
   }
-  if (resources.length > demand && demand > 0) {
+  if (resources.length > demand) {
     scope.notice(target.name, `engine ${engine.name} provisioned ${resources.length} resources for a demand of ${demand}. Using the first ${demand}`);
   }
   const workers = Math.min(demand, resources.length);

@@ -3,6 +3,23 @@ import path from 'node:path';
 
 const MAX_LINK_HOPS = 40;
 
+/**
+ * Normalizes the declared build path for identity without resolving it against this machine's working directory.
+ * With `projectRoot`, a path inside the project, relative or absolute, becomes relative to it, so checkouts in
+ * different directories agree. A path outside the project stays as declared.
+ */
+export function portableAppPath(appPath: string, projectRoot?: string): string;
+export function portableAppPath(appPath: undefined, projectRoot?: string): undefined;
+export function portableAppPath(appPath: string | undefined, projectRoot?: string): string | undefined;
+export function portableAppPath(appPath: string | undefined, projectRoot?: string): string | undefined {
+  if (appPath === undefined) return undefined;
+  const relative = projectRoot === undefined ? undefined : path.relative(projectRoot, path.resolve(projectRoot, appPath));
+  const inProject = relative !== undefined && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`);
+  const posix = (inProject ? relative : appPath).replaceAll('\\', '/');
+  const normalized = path.posix.normalize(posix).replace(/(.)\/$/, '$1');
+  return /^\/\/[^/]/.test(posix) ? '/' + normalized : normalized;
+}
+
 export function realpathOfExisting(target: string): string {
   return resolveThroughLinks(target, 0, { realpath: realpathSync, strict: false });
 }

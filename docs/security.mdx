@@ -35,8 +35,8 @@ Redaction matches strings, and screenshots mask secure fields only:
   pass through. Assert the outcome, not the secret.
 - **Values not filled as a secret.** Only a configured secret's value is
   redacted. A value a sign-in sets in a cookie is not.
-- **Request credentials.** `headers` are sent on every request that starts
-  at the app's origin or one in `credentialOrigins` (even requests started
+- **Request credentials.** `app.headers` are sent on every request that starts
+  at the app's origin or one in `app.credentialOrigins` (even requests started
   by a third-party page), and stay on redirects to any origin. `app.basicAuth`
   answers a `401` from those origins, and on WebKit from any origin when one
   of them uses a default port or an IPv6 host. See
@@ -68,7 +68,7 @@ see [`chromiumSandbox`](/reference/web#chromiumsandbox).
 ## What runs with your permissions
 
 Your tests, config, engines, tools, reporters, stores, secret providers, and
-app commands run with your operating-system permissions, unsandboxed. Run
+services, `server()` processes included, run with your operating-system permissions, unsandboxed. Run
 untrusted pull request code in an external sandbox with no secrets or write
 tokens.
 

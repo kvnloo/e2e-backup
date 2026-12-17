@@ -87,12 +87,14 @@ function splitTopLevelStatements(source: string): string[] {
   let brace = 0;
   let paren = 0;
   let bracket = 0;
+  let angle = 0;
   let quote: string | null = null;
 
   const push = (end: number): void => {
     const stmt = source.slice(start, end).trim();
     if (stmt.length > 0 && stmt !== ';') statements.push(stmt);
     start = end;
+    angle = 0;
   };
 
   for (let i = 0; i < source.length; i++) {
@@ -113,10 +115,12 @@ function splitTopLevelStatements(source: string): string[] {
     else if (ch === ')') paren = Math.max(0, paren - 1);
     else if (ch === '[') bracket++;
     else if (ch === ']') bracket = Math.max(0, bracket - 1);
+    else if (ch === '<') angle++;
+    else if (ch === '>' && source[i - 1] !== '=') angle = Math.max(0, angle - 1);
     else if (ch === '{') brace++;
     else if (ch === '}') {
       brace = Math.max(0, brace - 1);
-      if (brace === 0 && paren === 0 && bracket === 0) {
+      if (brace === 0 && paren === 0 && bracket === 0 && angle === 0) {
         const prefix = source.slice(start, i + 1).trimStart();
         if (BLOCK_DECL.test(prefix)) {
           let end = i + 1;

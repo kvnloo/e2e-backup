@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Cookie } from '../../src/browser.ts';
-import { appAt, driverOf, openHandle, startWorker, testPage, type OpenedHandle, type Driver, type AnyWorker } from '../helpers/harness.ts';
+import { driverOf, openHandle, startWorker, testPage, type OpenedHandle, type Driver, type AnyWorker } from '../helpers/harness.ts';
 
 function startServer(): Promise<{ server: Server; port: number }> {
   const server = createServer((_request, response) => {
@@ -29,7 +29,7 @@ describe('context.setCookies', () => {
     const started = await startServer();
     server = started.server;
     origin = `http://127.0.0.1:${started.port}`;
-    ({ worker } = await startWorker({}, { projectRoot, app: appAt(`${origin}/`) }));
+    ({ worker } = await startWorker({ app: { url: `${origin}/` } }, { projectRoot }));
   });
 
   beforeEach(async () => {

@@ -61,7 +61,7 @@ describe('a window closed by its own input on Electron', () => {
     writeFileSync(path.join(directory, 'opener.html'), OPENER);
     writeFileSync(path.join(directory, 'popup.html'), POPUP);
     writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'closing-test', main: 'main.js' }));
-    host = prepare(electron({ executablePath: electronBinary() }), { app: { appPath: '.' }, cwd: directory });
+    host = prepare(electron({ executablePath: electronBinary(), app: { appPath: '.' } }), { cwd: directory });
   });
 
   afterAll(async () => {

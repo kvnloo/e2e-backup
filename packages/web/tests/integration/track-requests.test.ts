@@ -7,7 +7,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { TestError } from '@e2e-dev/core/engine';
 import type { RequestTracker } from '../../src/request-tracker.ts';
 import {
-  appAt,
   call,
   drive,
   openHandle,
@@ -206,7 +205,7 @@ describe.each(BROWSERS)('context.trackRequests and route times on %s', (browserN
     const started = await startTestServer(hits);
     server = started.server;
     origin = started.url;
-    ({ worker } = await startWorker({ browser: browserName }, { app: appAt(`${origin}/`) }));
+    ({ worker } = await startWorker({ browser: browserName, app: { url: `${origin}/` } }));
   });
 
   afterAll(async () => {

@@ -9,6 +9,7 @@ import {
 } from '../internal/errors.ts';
 import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
+import { isFileBase, leftFileApp, normalizeBaseUrl, type NormalizedBaseUrl } from '../internal/urls.ts';
 import { pollDelay, sleep, withAbort } from '../internal/time.ts';
 import { pixelsProvenMasked, registerProviderKeys } from '../run/secrecy.ts';
 import { screenPixels } from './screen-pixels.ts';
@@ -67,7 +68,6 @@ export type SessionEvent = Extract<EngineEvent, { readonly type: 'notice' | 'net
 export interface HandleSessionOpenOptions {
   readonly overrides?: object;
   readonly id?: string;
-  readonly basicAuth?: { readonly username: string; readonly password: string };
   readonly signal: AbortSignal;
 }
 
@@ -434,6 +434,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   let screenSink: ((observation: Observation) => void) | undefined;
   let screenRevision = 0;
   const traced = options.traced === true;
+  const screenPolicy = (snapshot: EngineSnapshot): string | undefined =>
+    snapshot.withheld ?? leftFileApp(snapshot.location, declared.baseUrl);
   const showScreen = (observation: Observation): void => {
     if (!traced) return;
     try {
@@ -473,7 +475,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   const pushScreen = (snapshot: EngineSnapshot): void => {
-    if (screenSink === undefined || !isEngineSnapshot(snapshot) || snapshot.treeUnavailable === true) return;
+    if (screenSink === undefined || !isEngineSnapshot(snapshot) || snapshot.treeUnavailable === true || screenPolicy(snapshot) !== undefined) return;
     screenRevision += 1;
     const minted = `${SCREEN_REVISION_PREFIX}${screenRevision}`;
     showScreen({
@@ -573,6 +575,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const restoreState = (state: EngineStorageData, operation: SessionCall): Promise<void> => storageSetRaw(operation, state);
 
   const session: TargetSession = {
+    get baseUrl() { return declared.baseUrl; },
+    get allowPixels() { return declared.allowPixels; },
+    get mayWithhold() { return declared.mayWithhold; },
+    get hasObserve() { return declared.hasObserve; },
     get verbs() {
       return declared.verbs;
     },
@@ -618,19 +624,28 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       return handle?.storage === undefined ? undefined : restoreState;
     },
     async observe(operation, observeOptions) {
+      const automated = observeOptions?.automated === true;
+      const allowPixels = !automated || declared.allowPixels;
+      const requested = allowPixels && observeOptions?.pixels === true;
+      const fallback = allowPixels && observeOptions?.pixelFallback === true;
       const snapshot = await observeRaw(operation, {
-        ...(observeOptions?.pixels === true ? { pixels: true } : {}),
-        ...(observeOptions?.pixelFallback === true ? { pixelFallback: true } : {}),
+        ...(requested ? { pixels: true } : {}),
+        ...(fallback ? { pixelFallback: true } : {}),
         ...(observeOptions?.comparable === true ? { comparable: true } : {}),
         ...(observeOptions?.fullPage === true ? { fullPage: true } : {}),
         ...(observeOptions?.scale === undefined ? {} : { scale: observeOptions.scale }),
       });
+      const withheld = screenPolicy(snapshot);
+      if (withheld !== undefined && (automated || snapshot.treeUnavailable === true)) {
+        throw new ConfigurationError('POLICY_DENIED', withheld);
+      }
       const tabs = observedTabs(snapshot.screens);
       const minted = `${OBSERVE_REVISION_PREFIX}${revision + 1}`;
       const metadata = {
         root: { ...snapshot.root.ref, revision: minted },
         revision: minted,
         capturedAt: new Date().toISOString(),
+        ...(withheld === undefined ? {} : { withheld }),
         ...(snapshot.location === undefined ? {} : { location: snapshot.location }),
         ...(tabs === undefined ? {} : { tabs }),
         viewport: snapshot.viewport,
@@ -640,7 +655,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         },
       };
       if (snapshot.treeUnavailable === true) {
-        if (observeOptions?.pixelFallback !== true || snapshot.pixels === undefined) {
+        if (!fallback || snapshot.pixels === undefined) {
           throw new TestError('UNSUPPORTED_CAPABILITY', 'unavailable semantics require permitted fallback pixels');
         }
         if (Object.keys(snapshot.root).some((key) => key !== 'ref')) {
@@ -652,8 +667,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         memory(operation).root = metadata.root;
         return { ...metadata, kind: 'pixels', pixels };
       }
-      const captured = observeOptions?.pixels === true && (snapshot.pixels !== undefined || snapshot.maskedRegionCount !== undefined);
-      const proven = snapshot.pixels !== undefined && pixelsProvenMasked(metadata.redaction);
+      const captured = requested && (snapshot.pixels !== undefined || snapshot.maskedRegionCount !== undefined);
+      const proven = allowPixels && snapshot.pixels !== undefined && pixelsProvenMasked(metadata.redaction);
       const pixels = proven ? screenPixels(snapshot.pixels, snapshot.viewport) : undefined;
       revision += 1;
       memory(operation).root = metadata.root;
@@ -666,7 +681,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         ...(pixels === undefined ? {} : { pixels }),
         ...(captured && !proven ? { pixelsWithheld: 'MASKING_UNPROVEN' as const } : {}),
       };
-      showScreen(observation);
+      if (withheld === undefined) showScreen(observation);
       return observation;
     },
     async locateNodes(expression, operation) {
@@ -798,7 +813,6 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         opened = await runtime.launch({
           ...(openOptions.overrides === undefined ? {} : { overrides: openOptions.overrides }),
           ...(openOptions.id === undefined ? {} : { id: openOptions.id }),
-          ...(openOptions.basicAuth === undefined ? {} : { basicAuth: openOptions.basicAuth }),
           ...(traced ? { traced: true } : {}),
           ...(options.onTiming === undefined ? {} : { onTiming: options.onTiming }),
           onEvent: route,
@@ -825,7 +839,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       if (problem !== undefined) {
         throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} opened a handle that ${problem}`, { retryable: false });
       }
-      declared = declaredOf(opening);
+      declared = declaredOf(opening, engine.name);
       await readFacts(openOptions.signal);
       if (ended) {
         throw new EngineError('INVALID_STATE', `the session on target "${targetName}" closed while its handle was opening`, { retryable: false });
@@ -835,16 +849,43 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
 }
 
 interface Declared {
+  readonly baseUrl: NormalizedBaseUrl | undefined;
+  readonly allowPixels: boolean;
+  readonly mayWithhold: boolean;
+  readonly hasObserve: boolean;
   readonly verbs: ReadonlySet<GrammarVerb>;
   readonly actions: ReadonlySet<LocatorActionKind>;
   readonly pointerActions: ReadonlySet<PointerActionKind>;
   readonly video: boolean;
 }
 
-const NOTHING_DECLARED: Declared = { verbs: new Set(), actions: new Set(), pointerActions: new Set(), video: false };
+const NOTHING_DECLARED: Declared = { baseUrl: undefined, allowPixels: false, mayWithhold: true, hasObserve: false, verbs: new Set(), actions: new Set(), pointerActions: new Set(), video: false };
 
-function declaredOf(handle: EngineSessionHandle): Declared {
+function declaredOf(handle: EngineSessionHandle, engineName: string): Declared {
+  const { baseUrl, allowPixels, mayWithhold } = handle;
+  if (baseUrl !== undefined && (typeof baseUrl !== 'string' || baseUrl.trim() === '')) {
+    throw new EngineError('ENGINE_FAILURE', `engine ${engineName} opened a handle whose baseUrl is not a non-empty string`, { retryable: false });
+  }
+  if (allowPixels !== undefined && typeof allowPixels !== 'boolean') {
+    throw new EngineError('ENGINE_FAILURE', `engine ${engineName} opened a handle whose allowPixels is not a boolean`, { retryable: false });
+  }
+  if (mayWithhold !== undefined && typeof mayWithhold !== 'boolean') {
+    throw new EngineError('ENGINE_FAILURE', `engine ${engineName} opened a handle whose mayWithhold is not a boolean`, { retryable: false });
+  }
+  let base: NormalizedBaseUrl | undefined;
+  if (baseUrl !== undefined) {
+    try {
+      base = normalizeBaseUrl(baseUrl);
+    } catch (cause) {
+      throw new ConfigurationError('INVALID_APP_URL', `engine ${engineName} opened a handle with an invalid baseUrl: ${errorMessage(cause)}`, { cause });
+    }
+  }
+  const file = base !== undefined && isFileBase(base);
   return {
+    baseUrl: base,
+    allowPixels: allowPixels !== false && !file,
+    mayWithhold: mayWithhold !== false || file,
+    hasObserve: typeof handle.observe === 'function',
     verbs: declaredVerbs(handle),
     actions: new Set(handle.actions?.kinds ?? []),
     pointerActions: new Set(handle.pointerActions?.kinds ?? []),

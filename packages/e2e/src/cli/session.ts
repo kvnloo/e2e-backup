@@ -26,6 +26,7 @@ import {
   parseAppOptions,
   parseCallArgs,
   parseEngineOption,
+  withEngineApp,
   saveImagePart,
   type SavedImage,
 } from './session-args.ts';
@@ -124,12 +125,13 @@ async function runSessionCommand(json: boolean, telemetry: Telemetry, body: (sig
 export function runSessionOpen(version: string, flags: SessionOpenFlags, telemetry: Telemetry): Promise<number> {
   const json = flags.json === true;
   return runSessionCommand(json, telemetry, async (signal) => {
-    if (flags.url !== undefined && flags.engine === undefined) {
-      throw new ConfigurationError('INVALID_ARGUMENT', 'e2e session open: --url requires --engine');
+    if (flags.engine === undefined) {
+      if (flags.url !== undefined) throw new ConfigurationError('INVALID_ARGUMENT', 'e2e session open: --url requires --engine');
+      if (flags.app !== undefined) throw new ConfigurationError('INVALID_ARGUMENT', 'e2e session open: --app requires --engine');
     }
     const cwd = process.cwd();
-    const engine = flags.engine === undefined ? undefined : parseEngineOption(flags.engine);
     const app = parseAppOptions({ app: flags.app, url: flags.url }, cwd);
+    const engine = flags.engine === undefined ? undefined : withEngineApp(parseEngineOption(flags.engine), app);
     const resolvedConfig = flags.config === undefined ? undefined : path.resolve(cwd, flags.config);
     const openOptions: OpenSessionOptions = {
       ...(flags.attach === undefined ? {} : { attach: flags.attach, cwd }),
@@ -139,7 +141,6 @@ export function runSessionOpen(version: string, flags: SessionOpenFlags, telemet
       ...(flags.path === undefined ? {} : { path: flags.path }),
       ...(flags.test === undefined ? {} : { test: flags.test }),
       ...(engine === undefined ? {} : { engine }),
-      ...(app === undefined ? {} : { app }),
     };
     validateOpenSessionOptions(openOptions, sessionHints('cli'));
     const checked = OpenSessionSchema.safeParse(openOptions);

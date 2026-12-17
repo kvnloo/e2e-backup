@@ -18,9 +18,9 @@ afterEach(() => {
 
 function project(retain = false) {
   const fixture = createProject({
-    'e2e.config.ts': `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+    'e2e.config.ts': `import { createFakeEngine } from '../../helpers/fake-engine.ts';
 export default {
-  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine({ storage: true }).engine }],
   workers: 1, cache: 'off',
   reporters: ['markdown', { name: 'finished', onRunFinished(run) {
     console.log('finished report:', run.report.run.summary.selected);
@@ -323,6 +323,14 @@ it('rejects incompatible target environments and setup agents', () => {
   expect(environment.status).toBe(2);
   expect(environment.stderr).toContain('different targets');
   target.environment = original;
+  const app = target.appIdentity;
+  target.appIdentity = 'https://other-deployment.example/';
+  write();
+  const otherApp = cli(fixture, args);
+  expect(otherApp.status).toBe(2);
+  expect(otherApp.stderr).toContain(`shard 2 ran target "${target.id}" against a different app`);
+  if (app === undefined) delete target.appIdentity;
+  else target.appIdentity = app;
   const setup = run.results.find((row) => row.selected && row.kind === 'setup')!;
   setup.id = '0'.repeat(64);
   setup.agent = 'different-agent';
@@ -530,32 +538,120 @@ it('adds up a repeated command-line --reporter, each reporter once', () => {
   expect(existsSync(path.join(fixture.dir, 'refused'))).toBe(false);
 }, 60_000);
 
-it('merges shards whose app requested a different free port each time, and rejects a different fixed port', () => {
+it('merges a served app across ports but refuses different preview URLs with one replay identity', () => {
+  const fixture = createProject({
+    'e2e.config.ts': `import { server } from 'e2e';
+import { web } from '@e2e-dev/web';
+const url = process.env.PREVIEW_URL;
+const served = process.env.SERVED_URL;
+export default {
+  services: { frontend: served ? { async *start() { yield { url: served }; } } : server({
+    executable: process.execPath, autoStart: false,
+    args: ({ port }) => ['-e', "require('node:http').createServer((q, r) => r.end('ready')).listen(" + port + ", '127.0.0.1')"],
+  }) },
+  targets: [{ identity: 'shop', engine: web({ app: url ? { url } : { service: 'frontend' } }) }],
+};`,
+    'tests/shop.e2e.ts': `import { test } from 'e2e';
+test('cart', async () => {});
+test('checkout', async () => {});`,
+  });
+  projects.push(fixture);
+  const merge = (output: string) => cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', output]);
+  for (const index of [1, 2]) expect(shard(fixture, index, { PREVIEW_URL: '' }).status).toBe(0);
+  const served = merge('served');
+  expect(served.status, served.stderr).toBe(0);
+
+  for (const index of [1, 2]) expect(shard(fixture, index, { PREVIEW_URL: `https://pr-${index}.example.com` }).status).toBe(0);
+  const previews = merge('previews');
+  expect(previews.status).toBe(2);
+  expect(previews.stderr).toContain('against a different app');
+
+  const servedShard = (index: number, url: string) => {
+    const result = shard(fixture, index, { PREVIEW_URL: '', SERVED_URL: url });
+    expect(result.status, result.stderr).toBe(0);
+  };
+  servedShard(1, 'https://pr-1.example.com/shop/');
+  servedShard(2, 'https://pr-2.example.com/shop/');
+  const hosts = merge('hosts');
+  expect(hosts.status, hosts.stderr).toBe(2);
+  expect(hosts.stderr).toContain('against a different app');
+  servedShard(2, 'https://pr-1.example.com/admin/');
+  const paths = merge('paths');
+  expect(paths.status, paths.stderr).toBe(2);
+  expect(paths.stderr).toContain('against a different app');
+}, 90_000);
+
+it('keeps the served fingerprint when only the second shard needed the service', () => {
+  const fixture = createProject({
+    'e2e.config.ts': `import { web } from '@e2e-dev/web';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
+export default {
+  services: { frontend: { autoStart: false, async *start() { yield { url: 'https://pr.example.com' }; } } },
+  targets: [{ engine: createFakeEngine().engine }, { engine: web({ app: { service: 'frontend' } }) }],
+};`,
+    'tests/shop.e2e.ts': `import { test } from 'e2e';
+test('cart', async () => {});`,
+  });
+  projects.push(fixture);
+  for (const index of [1, 2]) {
+    const result = shard(fixture, index);
+    expect(result.status, result.stderr).toBe(0);
+  }
+  const merged = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged']);
+  expect(merged.status, merged.stderr).toBe(0);
+  const served = report(fixture, 'shard-2').targets[1]!;
+  expect(served.appFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  expect(report(fixture, 'merged').targets[1]).toEqual(served);
+}, 60_000);
+
+it('merges a file app across checkouts but rejects a different project file', () => {
+  const checkout = () => createProject({
+    'e2e.config.ts': `import { web } from '@e2e-dev/web';
+import { pathToFileURL } from 'node:url';
+const url = pathToFileURL('dist/' + (process.env.APP_FILE || 'index.html')).href;
+export default { projectId: 'file-shop', targets: [{ engine: web({ app: { url } }) }] };`,
+    'dist/index.html': '<title>Shop</title>',
+    'dist/admin.html': '<title>Admin</title>',
+    'tests/shop.e2e.ts': `import { test } from 'e2e';
+test('cart', async () => {});
+test('checkout', async () => {});`,
+  });
+  const first = checkout();
+  const second = checkout();
+  projects.push(first, second);
+  const merge = (output: string) => cli(first, ['merge-reports', 'shard-1', path.join(second.dir, 'shard-2'), '--output', output]);
+  const one = shard(first, 1);
+  expect(one.status, one.stderr).toBe(0);
+  const two = shard(second, 2);
+  expect(two.status, two.stderr).toBe(0);
+  const same = merge('same');
+  expect(same.status, same.stderr).toBe(0);
+  const other = shard(second, 2, { APP_FILE: 'admin.html' });
+  expect(other.status, other.stderr).toBe(0);
+  const different = merge('different');
+  expect(different.status, different.stderr).toBe(2);
+  expect(different.stderr).toContain('against a different app');
+}, 60_000);
+
+it("rejects a shard run with another target environment, read from the target's config", () => {
   const fixture = project();
   const configPath = path.join(fixture.dir, 'e2e.config.ts');
   const originalConfig = readFileSync(configPath, 'utf8');
-  const config = originalConfig.replace('app: FAKE_APP', `app: {
-    url: 'http://127.0.0.1:0',
-    command: { executable: process.execPath, args: ['server.cjs'], env: { PORT: '{port}' } },
-  }`);
-  writeFileSync(configPath, config);
-  writeFileSync(path.join(fixture.dir, 'server.cjs'), `require('node:http')
-    .createServer((_request, response) => response.end('ready'))
-    .listen(Number(process.env.PORT), '127.0.0.1');`);
   expect(shard(fixture, 1).status).toBe(0);
-  expect(shard(fixture, 2).status).toBe(0);
-  const second = report(fixture, 'shard-2');
-  const firstOrigin = report(fixture, 'shard-1').targets[0]?.baseOrigin;
-  expect(second.targets[0]?.baseOrigin).not.toBe(firstOrigin);
-  const merge = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged']);
-  expect(merge.status, merge.stderr).toBe(0);
-  expect(report(fixture, 'merged').targets[0]?.baseOrigin).toBe(firstOrigin);
+  expect(report(fixture, 'shard-1').targets[0]).toMatchObject({ id: 'fake', environment: 'test' });
+  expect(report(fixture, 'shard-1').targets[0]).not.toHaveProperty('baseOrigin');
 
-  writeFileSync(configPath, originalConfig);
+  writeFileSync(configPath, originalConfig.replace("engine: createFakeEngine({ storage: true }).engine }", "engine: createFakeEngine({ storage: true }).engine, environment: 'staging' }"));
   expect(shard(fixture, 2).status).toBe(0);
+  expect(report(fixture, 'shard-2').targets[0]).toMatchObject({ id: 'fake', environment: 'staging' });
   const mismatch = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'invalid']);
   expect(mismatch.status).toBe(2);
   expect(mismatch.stderr).toContain('different targets');
+
+  writeFileSync(configPath, originalConfig);
+  expect(shard(fixture, 2).status).toBe(0);
+  const merge = cli(fixture, ['merge-reports', 'shard-1', 'shard-2', '--output', 'merged']);
+  expect(merge.status, merge.stderr).toBe(0);
 }, 60_000);
 
 it('warns when a shard used different engine metadata', () => {

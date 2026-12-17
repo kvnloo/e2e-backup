@@ -1,3 +1,4 @@
+import type { LaunchArguments } from '@e2e-dev/core';
 import type { createAgentDeviceClient } from 'agent-device';
 import type { DeviceConnection } from './bindings.ts';
 import type { DeviceProvider } from './provider.ts';
@@ -6,9 +7,18 @@ export type AgentDeviceClient = ReturnType<typeof createAgentDeviceClient>;
 
 export type ClientFactory = (session: string, connection?: DeviceConnection) => AgentDeviceClient;
 
+export type MobileAppOptions = (
+  | { readonly bundleId: string; readonly appPath?: string | undefined }
+  | { readonly appPath: string; readonly bundleId?: string | undefined }
+) & {
+  readonly launchArguments?: LaunchArguments | undefined;
+  readonly permissions?: LaunchPermissions | undefined;
+  readonly linkBase?: string | undefined;
+};
+
 export type MobilePlatform = 'ios' | 'android';
 
-/** Every permission agent-device can grant, deny, or reset on an app: what a target's `app.permissions` and `app.open` may name. */
+/** Every permission agent-device can grant, deny, or reset on an app: what an engine's `app.permissions` and `app.open` may name. */
 export const DEVICE_PERMISSIONS = [
   'camera',
   'microphone',
@@ -38,14 +48,9 @@ export type PermissionState = 'grant' | 'deny' | 'reset';
  */
 export type LaunchPermissions = Readonly<Partial<Record<DevicePermission, PermissionState>>> | 'all';
 
-/**
- * Options of the device engine: which devices it drives and how. The app
- * under test is the target's `app` (`bundleId`, `appPath`,
- * `launchArguments`, `permissions`). Every optional value also accepts
- * `undefined`, so values read straight from `process.env` need no
- * conditional spread.
- */
+/** Settings for the app, device and agent-device session. */
 export interface MobileOptions<Platform extends MobilePlatform = MobilePlatform> {
+  readonly app: MobileAppOptions;
   /** Platform the target's device runs. */
   readonly platform: Platform;
   /**

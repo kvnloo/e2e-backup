@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { checkAgentTools } from '@e2e-dev/core/lib/config/agent';
-import { classifyError, errorMessage, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
-import { NEVER_ABORTS } from '@e2e-dev/core/lib/internal/time';
+import { classifyError, serializeError, type SerializedError } from '@e2e-dev/core/lib/internal/errors';
 import { localArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { launchSession, type AutomationSession } from '@e2e-dev/core/lib/run/automation-session';
 import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
@@ -9,15 +8,12 @@ import { startHost, type StandaloneHost, type StandaloneHostOptions } from '@e2e
 import { holdSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { ResolvedTarget } from '../config/project.ts';
 import type { ResolvedRunConfig } from '../config/resolve-run.ts';
-import { startDeclaredProcesses } from '../run/app-processes.ts';
 import { createAttemptArtifacts } from '../run/artifacts.ts';
 import { AttemptGuestSessions } from '../run/guests.ts';
-import type { AppProcesses } from '../run/managed-process.ts';
 import { outputLayout } from '../run/output.ts';
-import type { ProcessPool } from '../run/process-pool.ts';
-import { copyServiceValues, mergeServices, NO_SERVICES, pickServices, seenServices, servicesToStart, startServices, type ResolvedService } from '../run/services.ts';
+import { NO_SERVICES, serviceCopies, servicesToStart, targetServiceViews } from '../run/services.ts';
 import { createStandaloneTestRun, type StandaloneTest, type StandaloneTestRun } from '../run/standalone-test.ts';
-import type { PooledService, ServicePool } from './service-pool.ts';
+import type { ServicePool } from './service-pool.ts';
 
 interface SessionOptions {
   readonly config: ResolvedRunConfig;
@@ -26,7 +22,6 @@ interface SessionOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly signal: AbortSignal;
   readonly timeoutMs: number;
-  readonly processes?: ProcessPool;
   readonly services?: { file: string; pool: ServicePool };
   readonly notice?: StandaloneHostOptions['notice'];
   readonly test?: StandaloneTest | undefined;
@@ -42,7 +37,6 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
   const { config, target, test, signal, headed, notice } = options;
   let releaseRegistry: (() => void) | undefined;
   let services = NO_SERVICES;
-  let processes: AppProcesses | undefined;
   let host: StandaloneHost | undefined;
   let automation: AutomationSession | undefined;
   let guests: AttemptGuestSessions | undefined;
@@ -54,7 +48,6 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
     try { if (guests) for (const cause of await guests.settle('passed')) failure(cause); } catch (cause) { failure(cause); }
     try { if (automation) errors.push(...await automation.close()); } catch (cause) { failure(cause); }
     try { if (host) errors.push(...await host.close()); } catch (cause) { failure(cause); }
-    try { await processes?.stop(failure); } catch (cause) { failure(cause); }
     try { await services.stop(failure); } catch (cause) { failure(cause); }
     guests?.[Symbol.dispose]();
     releaseRegistry?.();
@@ -64,158 +57,16 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
   const close = () => closing ??= finish();
   try {
     const shared = options.services;
-    const seen = seenServices(config.services, target.needs);
-    const cleanupFailed = (cause: unknown) => notice?.('service', `cleanup after a failed start: ${errorMessage(cause)}`, 'warning');
-    const release = async (holds: PooledService[], onFailure: (cause: unknown) => void) => {
-      for (const held of holds.splice(0).toSorted((first, second) => second.order - first.order)) {
-        try {
-          await held.stop(onFailure);
-        } catch (cause) {
-          onFailure(cause);
-        }
-      }
-    };
-    const hold = (service: ResolvedService, holdSignal: AbortSignal): Promise<PooledService> => {
-      if (shared === undefined) {
-        return Promise.resolve({ ...NO_SERVICES, order: 0 });
-      }
-
-      return shared.pool.acquire(
-        JSON.stringify([shared.file, service.name]),
-        async (scope) => {
-          const needed: PooledService[] = [];
-
-          try {
-            for (const need of config.services.filter(({ name }) => service.needs.includes(name))) {
-              needed.push(await hold(need, scope));
-            }
-
-            const order = shared.pool.nextOrder();
-
-            const started = await startServices([service], scope, NEVER_ABORTS, {
-              starting: () => undefined,
-              ready: (name, ms) => notice?.('service', `"${name}" started in ${ms} ms`),
-              stopFailed: cleanupFailed,
-            }, config, mergeServices(needed));
-
-            return {
-              ...started,
-              order,
-              stop: async (onFailure) => {
-                try {
-                  await started.stop(onFailure);
-                } finally {
-                  await release(needed, onFailure);
-                }
-              },
-            };
-          } catch (cause) {
-            await release(needed, cleanupFailed);
-
-            throw cause;
-          }
-        },
-        holdSignal,
-      );
-    };
-    const held: PooledService[] = [];
-
-    try {
-      for (const service of servicesToStart(config.services, target.needs)) {
-        held.push(await hold(service, signal));
-      }
-    } finally {
-      services = mergeServices(held.toSorted((first, second) => first.order - second.order));
-    }
-
-    const read = new Set<string>();
-    const apps = options.processes;
-    const pool: ProcessPool | undefined = apps === undefined ? undefined : {
-      acquire: (key, start, acquireSignal) =>
-        apps.acquire(key, async (scope, exited) => {
-          const kept: PooledService[] = [];
-
-          try {
-            for (const service of seen) {
-              if (read.has(service.name)) {
-                kept.push(await hold(service, scope));
-              }
-            }
-
-            const app = await start(scope, exited);
-            const failures: unknown[] = [];
-            const record = (cause: unknown) => failures.push(cause);
-            const stopAll = async () => {
-              try {
-                await app.stop(record);
-              } finally {
-                await release(kept, record);
-              }
-            };
-            let stopping: Promise<void> | undefined;
-
-            return {
-              stop: async (onFailure) => {
-                stopping ??= stopAll();
-                await stopping;
-
-                for (const cause of failures) {
-                  onFailure(cause);
-                }
-              },
-            };
-          } catch (cause) {
-            await release(kept, cleanupFailed);
-
-            throw cause;
-          }
-        }, acquireSignal),
-    };
-    const seenNames = new Set(seen.map(({ name }) => name));
-    const hiddenNames = config.services.flatMap(({ name }) => (seenNames.has(name) ? [] : [name]));
-    const visible = pickServices(services, [...seenNames]);
-    const values = copyServiceValues({ ...visible.wire, hiddenNames }, visible.call);
-    const recordRead = (key: string | symbol) => {
-      if (typeof key === 'string' && seenNames.has(key)) {
-        read.add(key);
-      }
-    };
-    const recording = new Proxy(values, {
-      get: (object, key, receiver): unknown => {
-        recordRead(key);
-
-        return Reflect.get(object, key, receiver);
-      },
-      has: (object, key) => {
-        recordRead(key);
-
-        return Reflect.has(object, key);
-      },
-      getOwnPropertyDescriptor: (object, key) => {
-        recordRead(key);
-
-        return Reflect.getOwnPropertyDescriptor(object, key);
-      },
-      ownKeys: (object) => {
-        for (const name of seenNames) {
-          read.add(name);
-        }
-
-        return Reflect.ownKeys(object);
-      },
-    });
+    const starting = servicesToStart(config.services, target.needs);
+    if (shared) services = await shared.pool.start(shared.file, starting, options, failure);
+    const views = targetServiceViews(config, starting, services);
+    const servicesForTarget = serviceCopies((name) => views.get(name));
+    const values = servicesForTarget(target.name);
     checkAgentTools(config.agents, values);
     releaseRegistry = holdSecretRegistry(config);
     host = await startHost({
       config, target, headed, signal, services: values,
       ...(notice && { notice }),
-      beforeStart: async (starting, debug) => {
-        processes = await startDeclaredProcesses([target], config.projectRoot, {
-          ci: config.ci, env: options.env,
-          notice: (message) => notice?.('app', processSecrets.redact(message)),
-          commandExited: (_targets, cause) => notice?.('app', processSecrets.redact(cause.message), 'warning'),
-        }, starting, debug, { services: () => recording, pool });
-      },
     });
     const testId = test?.pair.test.id ?? `session:${target.name}`;
     const { runId } = host;
@@ -237,7 +88,7 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
     });
     if (test && guests) {
       testRun = createStandaloneTestRun(automation, test, {
-        config, target, headed, engine: host.engine, guests,
+        config, target, headed, engine: host.engine, guests, servicesForTarget,
         onLaunchCleanup: (error) => errors.push(error),
         notice: (message) => notice?.(target.name, message),
       });

@@ -381,12 +381,12 @@ describe('context apps and settings', () => {
     await openHandle(h);
     const cases: ReadonlyArray<readonly [string, string]> = [
       ['myapp://reset?token=SECRET#HASH', 'myapp://reset'],
-      ['/reset?token=SECRET#HASH', 'myapp://reset'],
+      ['/reset?token=SECRET#HASH', '/reset'],
       ['myapp://user:secret@example/test', 'myapp://example/test'],
-      ['/user:secret@example/test', 'myapp://example/test'],
+      ['/user:secret@example/test', ''],
     ];
     for (const [link, expectedLabel] of cases) {
-      expect(navigationLabel(link, 'myapp://')).toBe(expectedLabel);
+      expect(navigationLabel(link)).toBe(expectedLabel);
       h.fake.respond('apps.open', () => { throw new Error(`ECONNREFUSED ${link}`); });
       const error = await navigatorFor(h)(link).catch((cause: unknown) => cause);
       expect(error).toMatchObject({ code: 'ENGINE_FAILURE' });
@@ -399,17 +399,17 @@ describe('context apps and settings', () => {
   it('screen.navigate opens a link into the pinned app or a named one, and the location follows the app it landed in', async () => {
     const h = harness();
     await openHandle(h);
-    h.fake.respond('apps.open', () => ({ session: 's', appName: 'Benchmark', appBundleId: 'dev.e2e.benchmark', identifiers: {} }));
     h.fake.respond('capture.snapshot', () => ({ nodes: SETTINGS_NODES }));
     const before = h.fake.calls.length;
     const navigate = navigatorFor(h);
     await navigate('e2e-benchmark://orders/42?token=abc');
+    h.fake.respond('apps.open', () => ({ session: 's', appName: 'Safari', appBundleId: 'com.apple.mobilesafari', identifiers: {} }));
     await navigate('https://example.com/verify', { app: 'com.apple.mobilesafari' });
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['apps.open', { snapshot: false, platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/42?token=abc' }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.apple.mobilesafari', url: 'https://example.com/verify' }],
     ]);
-    expect((await h.handle.observe!({}, operation())).location).toBe('dev.e2e.benchmark / General');
+    expect((await h.handle.observe!({}, operation())).location).toBe('com.apple.mobilesafari / General');
   });
 
   it('agent navigate joins paths on app.linkBase, restricts schemes, and requires linkBase for paths', async () => {
@@ -869,7 +869,7 @@ describe('context apps and settings', () => {
     const restart = await h.handle.openApp!({ restart: true }, operation()).then(() => undefined, (error: unknown) => error as Error);
     expect(restart).toEqual(notInstalled('open'));
     expect(restart?.message).toContain('app.install(path)');
-    expect(restart?.message).toContain("set the target's app.appPath and call app.install()");
+    expect(restart?.message).toContain("set the engine's app.appPath and call app.install()");
     expect(restart?.message).not.toContain(hint);
     await expect(h.handle.openApp!({ app: 'Settings', restart: true }, operation())).rejects.toEqual(notInstalled('open'));
     await expect(navigatorFor(h)('https://example.com/verify', { app: 'Other' })).rejects.toMatchObject({ code: 'TEST_SETUP_FAILED', message: expect.stringContaining('Other is not installed') });
@@ -896,8 +896,6 @@ describe('context apps and settings', () => {
     expect(labelOf('app.uninstall', 'com.apple.Preferences')).toBe('com.apple.Preferences');
     expect(navigationLabel('myapp://orders/42?ref=mail')).toBe('myapp://orders/42');
     expect(navigationLabel('https://user:pw@app.example.com/magic?token=s3cret#frag')).toBe('https://app.example.com/magic');
-    expect(navigationLabel('/verify?token=s3cret#frag', 'myapp://')).toBe('myapp://verify');
-    expect(navigationLabel('/example-credential@orders/42', 'myapp://')).toBe('myapp://orders/42');
     expect(labelOf('context.setClipboard', '482913')).toBe('6 chars');
   });
 

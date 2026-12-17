@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { isFileApp } from '@e2e-dev/core/lib/config/app';
 import { BLOCKABLE_CODES } from '@e2e-dev/core/lib/agent/executor';
 import { DEFAULT_LIMITS } from '@e2e-dev/core/lib/config/agent';
 import type { ResolvedConfig, ResolvedLimits, ResolvedTarget } from '../config/project.ts';
@@ -8,6 +7,7 @@ import type { ErrorCategory, ErrorDetails, ErrorPhase, HookScope, SerializedErro
 import { resultId, timestamp } from '@e2e-dev/core/lib/internal/ids';
 import { obj } from '@e2e-dev/core/lib/internal/objects';
 import { projectRelativePath } from '@e2e-dev/core/lib/internal/source';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { CiInfo } from '../internal/ci.ts';
 import type { GitInfo } from '../internal/git-info.ts';
 import { machineInfo, runnerInfo, type RunnerInfo } from './run-context.ts';
@@ -42,6 +42,7 @@ export interface ReportSource {
 }
 
 export interface BuildReportOptions {
+  readonly appFingerprints?: ReadonlyMap<string, string>;
   runId: string;
   config: ResolvedConfig | undefined;
   startedAt: string;
@@ -411,7 +412,11 @@ export interface ReportTarget {
   id: string;
   index: number;
   platform: string;
-  /** Origin of the target's declared app URL; absent for a surface without one. */
+  /** The app the target ran against: its `identity`, else its engine's app identity. Shards of one run must agree on it. */
+  appIdentity?: string;
+  /** Digest of the engine's non-secret app settings, independent of the target's replay identity. */
+  appFingerprint?: string;
+  /** The app origin of an older report, before `appIdentity`; read when merging such shards, never written. */
   baseOrigin?: string;
   environment: string;
   engine: { name: string; version: string };
@@ -689,14 +694,19 @@ function expectedFailureField(result: ResultRecord): Pick<ReportResult, 'expecte
   return mark === undefined ? {} : { expectedFailure: { reason: mark.reason } };
 }
 
-function serializeTarget(target: ResolvedTarget): ReportTarget {
+function serializeTarget(target: ResolvedTarget, resolved: string | undefined): ReportTarget {
+  const { engine } = target;
+  const appFingerprint = engine.reportAppFingerprint === undefined ? engine.appFingerprint : resolved;
+  const rawIdentity = target.identity ?? target.engine.appIdentity;
+  const appIdentity = rawIdentity === undefined ? undefined : processSecrets.redact(rawIdentity);
   return {
     ...obj({
       id: target.name,
       index: target.index,
       platform: target.platform,
-      baseOrigin: isFileApp(target.app) ? undefined : target.app.base?.origin,
-      environment: target.app.environment,
+      appIdentity,
+      appFingerprint,
+      environment: target.environment,
     }),
     engine: { name: target.engine.name, version: target.engine.version },
   };
@@ -821,7 +831,7 @@ function computeUsage(options: {
 
 export function buildReport(options: BuildReportOptions): Report1Document {
   const { config } = options;
-  const targets = config?.targets.map((target) => serializeTarget(target)) ?? [];
+  const targets = config?.targets.map((target) => serializeTarget(target, options.appFingerprints?.get(target.name))) ?? [];
 
   const results = options.results
     .toSorted(compareResults)

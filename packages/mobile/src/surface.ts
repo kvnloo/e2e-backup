@@ -109,7 +109,7 @@ export interface InstalledApp {
   readonly bundleId?: string;
 }
 
-const UNINSTALLED_BUILD = "the build the target's `app.appPath` names installed first with `app.install()`";
+const UNINSTALLED_BUILD = "the build the engine's `app.appPath` names installed first with `app.install()`";
 
 export interface AppLaunchOptions {
   readonly app?: string;
@@ -359,6 +359,7 @@ const DEFAULT_SETTLE_QUIET_MS = 150;
 
 const MOBILE_OPTION_KEYS: readonly string[] = Object.keys({
   platform: true,
+  app: true,
   device: true,
   session: true,
   snapshot: true,
@@ -454,6 +455,7 @@ export function surfaceSettings(options: MobileOptions): SurfaceSettings {
 }
 
 export interface SurfaceStart {
+  readonly identity?: string | undefined;
   readonly app: MobileAppDeclaration;
   readonly projectRoot: string;
   readonly resource: MobileResource;
@@ -469,6 +471,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private generation = new Map<string, NodeBinding>();
   private readonly located = new Map<string, NodeBinding>();
   private idCounter = 0;
+  private declaredIdentity: string | undefined;
   private appIdentity: string | undefined;
   private launching = false;
   private installedApp: string | undefined;
@@ -691,9 +694,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return deviceSelection(this.options.platform, this.device);
   }
 
-  async start({ app, projectRoot, resource, signal }: SurfaceStart): Promise<void> {
+  async start({ app, identity, projectRoot, resource, signal }: SurfaceStart): Promise<void> {
     this.projectRoot = projectRoot;
     this.app = app;
+    this.declaredIdentity = identity;
     const { binding, session } = resource;
     const key = deviceKey(binding);
     this.driving = { session, devices: key === undefined ? [] : [key] };
@@ -1239,7 +1243,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (target === undefined && this.options.platform === 'ios') {
       throw new TestError(
         'INVALID_ARGUMENT',
-        "screen.navigate() needs an app on iOS: pass { app }, or pin one with the target's app.bundleId or app.appPath; the session observes the app a link is opened into",
+        "screen.navigate() needs an app on iOS: pass { app }, or pin one with the engine's app.bundleId or app.appPath; the session observes the app a link is opened into",
       );
     }
     const result = await this.appCommand(
@@ -1367,7 +1371,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private async install(appPath: string | undefined, options: InstallAppOptions, signal: AbortSignal): Promise<InstalledApp> {
     const build = appPath ?? this.app.appPath;
-    if (build === undefined) throw invalidState("installApp needs a build: pass a path, or name one with the target's app.appPath");
+    if (build === undefined) throw invalidState("installApp needs a build: pass a path, or name one with the engine's app.appPath");
     const resolved = path.resolve(this.projectRoot, build);
     const daemonCanResolve = this.device?.daemon !== undefined && path.isAbsolute(build);
     if (appPath !== undefined && (appPath.trim() === '' || (!daemonCanResolve && !existsSync(resolved)))) {
@@ -1377,7 +1381,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const engineBuild = appPath === undefined || (this.app.appPath !== undefined && resolved === path.resolve(this.projectRoot, this.app.appPath));
     const app = options.app ?? (engineBuild ? this.app.bundleId : undefined) ?? (options.reinstall === true ? this.pinnedApp : undefined);
     if (options.reinstall === true && app === undefined) {
-      throw invalidState("reinstall needs an app: pass `app`, or pin one with the target's app.bundleId or app.appPath");
+      throw invalidState("reinstall needs an app: pass `app`, or pin one with the engine's app.bundleId or app.appPath");
     }
     const result: InstallIdentity = await this.appCommand(
       `install ${resolved}`,
@@ -1387,7 +1391,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           : client.apps.install({ ...selection, ...(app === undefined ? {} : { app }), appPath: resolved }),
       signal,
     );
-    const installed: InstalledApp = installedIdentity(result, app, resolved, "the target's `app.bundleId` or installApp's `app` option");
+    const installed: InstalledApp = installedIdentity(result, app, resolved, "the engine's `app.bundleId` or installApp's `app` option");
     if (options.reinstall === true && app !== undefined) this.forgetRemovedApp(app, installed.app);
     if (engineBuild) {
       const pinned = this.pinnedApp;
@@ -1435,7 +1439,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private appArgument(method: string, app: string | undefined): string {
     const target = app ?? this.pinnedApp;
     if (target === undefined) {
-      throw invalidState(`${method} needs an app: pass a bundle id or package, pin one with the target's app.bundleId, or ${UNINSTALLED_BUILD}`);
+      throw invalidState(`${method} needs an app: pass a bundle id or package, pin one with the engine's app.bundleId, or ${UNINSTALLED_BUILD}`);
     }
     return target;
   }
@@ -1639,7 +1643,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private locationApp(raw: RawSnapshot): string | undefined {
     const foreground = raw.appBundleId ?? raw.appName ?? this.appIdentity;
-    const { identity } = this.app;
+    const identity = this.declaredIdentity;
     const pinned = this.pinnedApp;
     if (identity === undefined || foreground === undefined || pinned === undefined) return foreground;
     const launched = this.handle?.launched;

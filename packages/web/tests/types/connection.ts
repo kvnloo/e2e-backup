@@ -8,12 +8,12 @@ void launchClient({ name: 'bob', overrides: { locale: 'pl-PL', dedicatedProcess:
 // @ts-expect-error a sibling cannot change the browser type
 void launchClient({ name: 'bob', overrides: { browser: 'firefox' } });
 
-void launch(web(), { overrides: { viewport: null, locale: 'de-DE', timezoneId: 'Europe/Berlin' } });
-void launch(prepare(web()), { name: 'bob', overrides: { viewport: { width: 390, height: 844 } } });
+void launch(web({ app: { url: 'https://app.example' } }), { overrides: { viewport: null, locale: 'de-DE', timezoneId: 'Europe/Berlin' } });
+void launch(prepare(web({ app: { url: 'https://app.example' } })), { name: 'bob', overrides: { viewport: { width: 390, height: 844 } } });
 // @ts-expect-error the shared browser is fixed by web()
-void launch(prepare(web()), { overrides: { browser: 'webkit' } });
+void launch(prepare(web({ app: { url: 'https://app.example' } })), { overrides: { browser: 'webkit' } });
 // @ts-expect-error per-context viewport must include both dimensions
-void launch(web(), { overrides: { viewport: { width: 390 } } });
+void launch(web({ app: { url: 'https://app.example' } }), { overrides: { viewport: { width: 390 } } });
 
 ({ cdpEndpoint: () => 'ws://localhost:9222', reconnectEndpoint: async (signal) => {
   signal.throwIfAborted();
@@ -34,7 +34,7 @@ void launch(web(), { overrides: { viewport: { width: 390 } } });
 // @ts-expect-error CDP handshake headers carry string values.
 ({ name: 'hosted', acquire: async () => ({ id: 's', cdpEndpoint: 'ws://localhost:9222' }), release: async () => undefined, cdpHeaders: async () => ({ Authorization: 42 }) }) satisfies BrowserProvider;
 
-({ browser: { name: 'hosted', acquire: async () => ({ id: 's', cdpEndpoint: 'ws://localhost:9222' }), release: async () => undefined } }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, browser: { name: 'hosted', acquire: async () => ({ id: 's', cdpEndpoint: 'ws://localhost:9222' }), release: async () => undefined } }) satisfies WebOptions;
 
 // @ts-expect-error a lease names its endpoint; a browser object or a page is not one.
 ({ id: 's', cdpEndpoint: 9222 }) satisfies BrowserLease;
@@ -57,32 +57,43 @@ void launch(web(), { overrides: { viewport: { width: 390 } } });
 // @ts-expect-error: a sweep resolves to the ids it released.
 ({ name: 'hosted', acquire: async () => ({ id: 's', cdpEndpoint: 'ws://x' }), release: async () => undefined, sweep: async () => 2 }) satisfies BrowserProvider;
 
-({ headers: { 'x-vercel-protection-bypass': 'token' }, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, testIdAttribute: 'data-qa', userAgent: 'Mozilla/5.0 playwright' }) satisfies WebOptions;
+({ app: { url: 'https://app.example', headers: { 'x-vercel-protection-bypass': 'token' } }, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, testIdAttribute: 'data-qa', userAgent: 'Mozilla/5.0 playwright' }) satisfies WebOptions;
 // @ts-expect-error the device scale factor is a number.
-({ deviceScaleFactor: '2' }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, deviceScaleFactor: '2' }) satisfies WebOptions;
+// @ts-expect-error headers are the app's: app: { url, headers }.
+({ app: { url: 'https://app.example' }, headers: { 'x-preview': 'token' } }) satisfies WebOptions;
+// @ts-expect-error credential origins are the app's: app: { url, credentialOrigins }.
+({ app: { url: 'https://app.example', headers: { 'x-preview': 'token' } }, credentialOrigins: ['https://api.example.com'] }) satisfies WebOptions;
+({ app: { url: 'https://app.example', basicAuth: { username: 'qa', password: process.env['STAGING_PASSWORD'] } } }) satisfies WebOptions;
 // @ts-expect-error basic auth is the app's: app: { url, basicAuth }.
-({ basicAuth: { username: 'preview', password: secrets.get('previewPassword') } }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, basicAuth: { username: 'preview', password: secrets.get('previewPassword') } }) satisfies WebOptions;
+// @ts-expect-error Basic authentication requires the plain password at config time.
+web({ app: { url: 'https://app.example', basicAuth: { username: 'preview', password: secrets.get('previewPassword') } } });
+web({ app: { url: 'https://app.example', basicAuth: { username: 'qa', password: 'staging' } } });
+web({ app: { url: 'https://app.example', basicAuth: { username: 'qa', password: process.env['STAGING_PASSWORD'] } } });
+// @ts-expect-error basic auth takes a username and a password only.
+web({ app: { url: 'https://app.example', basicAuth: { username: 'qa', password: 'staging', realm: 'preview' } } });
 // @ts-expect-error a header value is a string; nothing else is sent.
-({ headers: { 'x-vercel-protection-bypass': 1 } }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, headers: { 'x-vercel-protection-bypass': 1 } }) satisfies WebOptions;
 // @ts-expect-error a viewport is a width and a height.
-({ viewport: { width: 1280 } }) satisfies WebOptions;
-({ viewport: null }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, viewport: { width: 1280 } }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, viewport: null }) satisfies WebOptions;
 // @ts-expect-error the test id attribute is one attribute name.
-({ testIdAttribute: ['data-qa', 'data-test'] }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, testIdAttribute: ['data-qa', 'data-test'] }) satisfies WebOptions;
 // @ts-expect-error a user agent is one string.
-({ userAgent: 3 }) satisfies WebOptions;
-({ locale: 'de-DE', timezoneId: 'Europe/Berlin' }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, userAgent: 3 }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, locale: 'de-DE', timezoneId: 'Europe/Berlin' }) satisfies WebOptions;
 // @ts-expect-error a locale is one tag; Playwright takes no fallback list.
-({ locale: ['de-DE', 'en-US'] }) satisfies WebOptions;
-({ initScripts: ['window.x = 1', { path: 'shim.js' }, () => undefined] }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, locale: ['de-DE', 'en-US'] }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, initScripts: ['window.x = 1', { path: 'shim.js' }, () => undefined] }) satisfies WebOptions;
 ({ path: 'shim.js' }) satisfies WebInitScript;
 // @ts-expect-error a configured script takes no argument; inline the value or use browser.addInitScript.
-({ initScripts: [(arg: { a: number }) => arg.a] }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, initScripts: [(arg: { a: number }) => arg.a] }) satisfies WebOptions;
 // @ts-expect-error Playwright's { content } is a plain string here.
-({ initScripts: [{ content: 'window.x = 1' }] }) satisfies WebOptions;
-({ screencast: { size: { width: 1280, height: 720 }, quality: 80 } }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, initScripts: [{ content: 'window.x = 1' }] }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, screencast: { size: { width: 1280, height: 720 }, quality: 80 } }) satisfies WebOptions;
 // @ts-expect-error web({ video }) was renamed web({ screencast }).
-({ video: { quality: 80 } }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, video: { quality: 80 } }) satisfies WebOptions;
 
 ({ endpoint: 'wss://browser.example', headers: { Authorization: 'token' } }) satisfies CdpTarget;
 ({ cdpEndpoint: () => ({ endpoint: 'wss://browser.example', headers: { Authorization: 'token' } }), reconnectEndpoint: async () => ({ endpoint: 'wss://browser.example' }) }) satisfies WebConnectOptions;
@@ -90,10 +101,10 @@ void launch(web(), { overrides: { viewport: { width: 390 } } });
 ({ endpoint: 'wss://browser.example', headers: { Authorization: 42 } }) satisfies CdpTarget;
 // @ts-expect-error a CDP target must name its endpoint.
 ({ cdpEndpoint: () => ({ headers: {} }) }) satisfies WebConnectOptions;
-({ chromiumSandbox: false }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, chromiumSandbox: false }) satisfies WebOptions;
 // @ts-expect-error chromiumSandbox is a boolean.
-({ chromiumSandbox: 'yes' }) satisfies WebOptions;
-({ touchscreen: true }) satisfies WebOptions;
-({ touchscreen: undefined }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, chromiumSandbox: 'yes' }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, touchscreen: true }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, touchscreen: undefined }) satisfies WebOptions;
 // @ts-expect-error touchscreen is a boolean.
-({ touchscreen: 'false' }) satisfies WebOptions;
+({ app: { url: 'https://app.example' }, touchscreen: 'false' }) satisfies WebOptions;

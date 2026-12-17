@@ -56,14 +56,14 @@ import { mobile } from '@e2e-dev/mobile';
 export default {
   agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
   targets: [
-    { name: 'ios', engine: mobile({ platform: 'ios' }), app: { bundleId: 'org.example.myapp' } },
-    { name: 'android', engine: mobile({ platform: 'android' }), app: { bundleId: 'org.example.myapp' } },
+    { name: 'ios', engine: mobile({ platform: 'ios', app: { bundleId: 'org.example.myapp' } }) },
+    { name: 'android', engine: mobile({ platform: 'android', app: { bundleId: 'org.example.myapp' } }) },
   ],
   workers: 1,
 } satisfies E2EConfig;
 ```
 
-- Norrix sets each target's `app.appPath` to its build. Leave `device` out
+- Norrix sets `app.appPath` on each `mobile()` engine to its build. Leave `device` out
   of `mobile()` to use the simulator or emulator Norrix booted.
 - Give the elements your tests check a `testID`, and find them with
   `getByTestId`. See [Test ids by framework](/mobile#test-ids-by-framework).

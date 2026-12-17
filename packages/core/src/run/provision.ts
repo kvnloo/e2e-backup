@@ -1,4 +1,3 @@
-import { engineApp } from '../config/app.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
 import { EngineError } from '../engine/contract.ts';
 import type { EngineDisposable } from '../engine/index.ts';
@@ -48,7 +47,6 @@ export class EngineResources {
       const result = await engine.provision({
         runId: scope.runId,
         targetName: target.name,
-        app: engineApp(target.app),
         projectRoot: scope.projectRoot,
         headed: scope.headed,
         ...(reservedResources.length === 0 ? {} : { reservedResources }),
@@ -71,7 +69,7 @@ export class EngineResources {
       const { resources, limit, reservedResources: reserved } = result;
       if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) throw invalid('provision() limit must be a non-negative integer');
       if (resources !== undefined && !Array.isArray(resources)) throw invalid('provision() resources must be an array');
-      if (resources?.length === 0 && demand > 0 && limit !== 0) throw invalid('provision() returned no resources to prepare a runtime with');
+      if (resources?.length === 0 && limit !== 0) throw invalid('provision() returned no resources to prepare a runtime with');
       if (reserved !== undefined) {
         const ids = isReadonlyArray(reserved) ? [...reserved] : undefined;
         if (ids === undefined || ids.some((id) => typeof id !== 'string' || id.length === 0)) {

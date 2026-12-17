@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { assertValidReport } from '../helpers/report-schema.ts';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { createFakeEngine } from '../helpers/fake-engine.ts';
 import {
   createProject,
   listProject,
@@ -13,19 +13,19 @@ import {
 
 function mobileTargets() {
   return [
-    { name: 'ios-sim', engine: createFakeEngine({ platform: 'ios', storage: true }).engine, app: FAKE_APP },
-    { name: 'android-emu', engine: createFakeEngine({ platform: 'android', storage: true }).engine, app: FAKE_APP },
+    { name: 'ios-sim', engine: createFakeEngine({ platform: 'ios', storage: true }).engine },
+    { name: 'android-emu', engine: createFakeEngine({ platform: 'android', storage: true }).engine },
   ];
 }
 
 function workerMobileConfigSource(workers: number): string {
   return `import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 export default {
   targets: [
-    { name: 'ios-sim', engine: createFakeEngine({ platform: 'ios', storage: true }).engine, app: FAKE_APP },
-    { name: 'android-emu', engine: createFakeEngine({ platform: 'android', storage: true }).engine, app: FAKE_APP },
+    { name: 'ios-sim', engine: createFakeEngine({ platform: 'ios', storage: true }).engine },
+    { name: 'android-emu', engine: createFakeEngine({ platform: 'android', storage: true }).engine },
   ],
   workers: ${workers},
 } satisfies E2EConfig;
@@ -206,8 +206,8 @@ test('fetches device token', { platforms: ['android'] }, async ({ platform }) =>
     'runs same-titled tests with disjoint targets on their own targets',
     async () => {
       const targets = [
-        { name: 'alpha', engine: createFakeEngine({ platform: 'web' }).engine, app: FAKE_APP },
-        { name: 'beta', engine: createFakeEngine({ platform: 'web' }).engine, app: FAKE_APP },
+        { name: 'alpha', engine: createFakeEngine({ platform: 'web' }).engine },
+        { name: 'beta', engine: createFakeEngine({ platform: 'web' }).engine },
       ];
       const project = createProject({
         'tests/targets.e2e.ts': `import { appendFileSync } from 'node:fs';

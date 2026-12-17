@@ -31,11 +31,11 @@ export interface SavedSession {
 }
 
 export class SessionStaging {
-  private readonly staged = new Map<string, SavedSession>();
+  private readonly staged = new Map<string, SavedSession & { readonly identity: SessionIdentity }>();
 
   constructor(private readonly declared: readonly string[]) {}
 
-  stage(name: string, state: EngineStorageData, secrets: SavedSecrets): void {
+  stage(name: string, state: EngineStorageData, secrets: SavedSecrets, identity: SessionIdentity): void {
     if (this.staged.has(name)) {
       throw new E2EError('test', 'SESSION_CONTRACT', `session "${name}" saved twice`);
     }
@@ -46,14 +46,14 @@ export class SessionStaging {
         `session "${name}" was not declared by this setup test`,
       );
     }
-    this.staged.set(name, { state, secrets });
+    this.staged.set(name, { state, secrets, identity });
   }
 
   missing(): string[] {
     return this.declared.filter((name) => !this.staged.has(name));
   }
 
-  entries(): IterableIterator<[string, SavedSession]> {
+  entries(): IterableIterator<[string, SavedSession & { readonly identity: SessionIdentity }]> {
     return this.staged.entries();
   }
 }
@@ -141,7 +141,14 @@ export class SessionStore {
   }
 
   async load(name: string, identity: SessionIdentity): Promise<SavedSession> {
-    const memoKey = `${identity.targetId}\u0000${name}`;
+    const memoKey = [
+      identity.targetId,
+      identity.engineName,
+      identity.engineVersion,
+      identity.platform,
+      identity.appIdentity,
+      name,
+    ].join('\u0000');
     const cached = this.loaded.get(memoKey);
     if (cached !== undefined) {
       const saved = await cached;

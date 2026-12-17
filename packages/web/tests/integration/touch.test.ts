@@ -285,8 +285,8 @@ describe('web({ touchscreen })', () => {
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test server has no port');
     url = `http://127.0.0.1:${address.port}`;
-    touchHost = prepare(web({ touchscreen: true }), { app: { url }, agents: { default: { executor: TAP_GO }, scroll: { executor: SCROLL_DOWN } } });
-    defaultHost = prepare(web(), { app: { url } });
+    touchHost = prepare(web({ touchscreen: true, app: { url } }), { agents: { default: { executor: TAP_GO }, scroll: { executor: SCROLL_DOWN } } });
+    defaultHost = prepare(web({ app: { url } }));
   }, 60_000);
 
   afterAll(async () => {
@@ -609,7 +609,7 @@ describe('web({ touchscreen })', () => {
   });
 
   it('fails a swipe whose touch the page holds past its timeout as a touch cut short, and lifts its finger', async () => {
-    await using session = await launch(web({ touchscreen: true }), { app: { url }, timeout: 500 });
+    await using session = await launch(web({ touchscreen: true, app: { url } }), { timeout: 500 });
     await session.screen.navigate('/briefly-blocking-touch');
     await expect(session.screen.swipe({ from: { x: 100, y: 80 }, to: { x: 100, y: 20 } })).rejects.toMatchObject({
       message: expect.stringContaining('the touch was cancelled before it ended'),
@@ -626,7 +626,7 @@ describe('web({ touchscreen })', () => {
   });
 
   it('fails a paced swipe that outlasts the step timeout as a timeout, with the finger lifted', async () => {
-    await using host = await launch(web({ touchscreen: true }), { app: { url }, timeout: 4_000 });
+    await using host = await launch(web({ touchscreen: true, app: { url } }), { timeout: 4_000 });
     await host.screen.navigate('/drag');
     await expect(host.screen.swipe({ from: { x: 40, y: 120 }, to: { x: 240, y: 120 }, duration: 10_000 })).rejects.toMatchObject({
       code: 'ACTION_FAILED',

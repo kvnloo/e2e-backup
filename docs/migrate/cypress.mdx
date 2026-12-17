@@ -13,7 +13,7 @@ export const migrationPrompt = `Migrate this project's Cypress tests to e2e, one
 2. Keep my chosen or configured provider. If I haven't chosen, ask which login to use (Claude Code, Codex, GitHub Copilot or another subscription) before offering a local model or API access. Stop and wait for my reply before setup or writing tests. Use locators only on explicit request, even without an API key.
 3. For a new config, run \`npx e2e init --yes --gateway <id>\` in the test project (or the pnpm or bun equivalent). Choose \`<id>\` from \`e2e init --help\` or \`--gateway none\` for locators only.
 4. Follow the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` or \`node_modules/e2e/skills/e2e/SKILL.md\`). For a new provider, configure it and show any required login command. Wait for me to sign in if prompted.
-5. Port \`cypress.config.*\` into the e2e config: \`baseUrl\` and the dev server command become the target's \`app\`, and if the specs select by \`data-cy\`, set \`web({ testIdAttribute: 'data-cy' })\` so \`screen.getByTestId\` reads it. Keep Cypress installed while both suites run.
+5. Port \`cypress.config.*\` into the e2e config: \`baseUrl\` becomes \`web({ app: { url } })\`, a dev server the suite starts becomes a \`server()\` service opened with \`web({ app: { service } })\`, and if the specs select by \`data-cy\`, set \`web({ testIdAttribute: 'data-cy' })\` so \`screen.getByTestId\` reads it. Keep Cypress installed while both suites run.
 6. Install dependencies.
 7. List the Cypress end-to-end specs and ask me which one to move first. Suggest one that breaks often or waits with \`cy.wait(ms)\`. Component tests have no e2e equivalent; leave them in Cypress.
 8. Rewrite that spec as a \`.e2e.ts\` file under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default) with the guide's tables, one awaited call per line. Before you port a test, check "What e2e doesn't have yet": use the "Use today" workaround, or leave the test in Cypress and say why. Where \`cy.contains\` matched a fragment, pass \`{ exact: false }\`. Replace each \`cy.wait(ms)\` with an assertion on the state the test waits for.
@@ -38,9 +38,9 @@ For a migration that spans several sessions, install the [`e2e` skill](/migrate#
 
 | Cypress | e2e |
 | --- | --- |
-| `baseUrl`, `start-server-and-test` | `app: { url, command }` on the target, see [Starting your app](/web#starting-your-app) |
+| `baseUrl`, `start-server-and-test` | `web({ app: { url } })`, or a `server()` service opened with `web({ app: { service } })`, see [Starting your app](/web#starting-your-app) |
 | `data-cy` selectors | `web({ testIdAttribute: 'data-cy' })`, then `screen.getByTestId` |
-| `viewportWidth`, `viewportHeight`, `cy.visit(url, { auth, headers })` | `web({ viewport, headers })`, and `app: { url, basicAuth }` |
+| `viewportWidth`, `viewportHeight`, `cy.visit(url, { auth, headers })` | `web({ viewport, app: { url, basicAuth, headers } })` |
 | `retries: { runMode: 2, openMode: 0 }` | `retries: process.env.CI ? 2 : 0`, a number only |
 | `env`, `Cypress.env()`, `cypress.env.json` | `process.env`; sign-in values go in `credentials` and `secrets`, see [Authentication](/authentication) |
 | `cypress run --browser firefox` | A target with `web({ browser: 'firefox' })`, run with `--target <name>` |
@@ -51,8 +51,7 @@ import { web } from '@e2e-dev/web';
 
 export default {
   targets: [{
-    engine: web({ testIdAttribute: 'data-cy' }),
-    app: { url: 'http://localhost:3000' },
+    engine: web({ testIdAttribute: 'data-cy', app: { url: 'http://localhost:3000' } }),
   }],
 } satisfies E2EConfig;
 ```

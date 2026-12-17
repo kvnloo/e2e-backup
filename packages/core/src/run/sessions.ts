@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { ResolvedTarget } from '../config/resolve.ts';
 import { ConfigurationError } from '../internal/errors.ts';
+import type { NormalizedBaseUrl } from '../internal/urls.ts';
 import { canonicalDigest, canonicalJson } from '../internal/ids.ts';
 import { snapshotJsonOptions } from '../internal/json-value.ts';
 import { isRecord, obj } from '../internal/objects.ts';
@@ -15,18 +16,19 @@ export interface SessionIdentity {
   readonly appIdentity: string;
 }
 
-export function targetIdentity(target: ResolvedTarget): SessionIdentity {
+export function targetIdentity(target: ResolvedTarget, baseUrl?: NormalizedBaseUrl): SessionIdentity {
+  const identity = target.identity ?? target.engine.appIdentity ?? (baseUrl === undefined ? undefined : baseUrl.origin + baseUrl.basePath);
   return {
     targetId: target.name,
     engineName: target.engine.name,
     engineVersion: target.engine.version,
     platform: target.platform,
-    appIdentity: canonicalDigest(obj({ identity: target.app.identity, environment: target.app.environment })),
+    appIdentity: canonicalDigest(obj({ identity, environment: target.environment })),
   };
 }
 
-export function replayIdentity(target: ResolvedTarget, options?: object): SessionIdentity {
-  const identity = targetIdentity(target);
+export function replayIdentity(target: ResolvedTarget, options?: object, baseUrl?: NormalizedBaseUrl): SessionIdentity {
+  const identity = targetIdentity(target, baseUrl);
   try {
     const resolved = target.engine.replayProfile ? target.engine.replayProfile(options) : options;
     if (resolved === undefined) return identity;

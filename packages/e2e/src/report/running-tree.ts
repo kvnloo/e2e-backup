@@ -4,7 +4,7 @@ import { eventLine, heldStepRows, quotedLabel, stepLine } from './list-steps.ts'
 import { REPAINT_INTERVAL_MS, WIDTH_MARGIN } from './live-window.ts';
 
 type RunningTreeOptions = {
-  readonly setup?: SetupInFlight | undefined;
+  readonly setup?: readonly SetupInFlight[];
   readonly paused?: PausedTest | undefined;
   readonly footer?: readonly string[];
 };
@@ -57,7 +57,7 @@ export class RunningTree {
     summary: readonly string[],
     now: number,
     room: number,
-    { setup, paused, footer = [] }: RunningTreeOptions = {},
+    { setup = [], paused, footer = [] }: RunningTreeOptions = {},
   ): string[] {
     const { pc } = this;
     const active = new Map<FileGroup, RunningTest[]>();
@@ -76,9 +76,10 @@ export class RunningTree {
     );
     const lines: string[] = [];
     let hidden = 0;
-    if (setup !== undefined && budget > 0) {
+    for (const step of setup) {
+      if (budget <= 0) break;
       lines.push(
-        `${pc.bold(pc.yellow(` ${F_POINTER} `))}${pc.dim(setup.verb)} ${setup.subject} ${this.clock(now - setup.startedMs)}`,
+        `${pc.bold(pc.yellow(` ${F_POINTER} `))}${pc.dim(step.verb)} ${step.subject} ${this.clock(now - step.startedMs)}`,
       );
       budget -= 1;
     }

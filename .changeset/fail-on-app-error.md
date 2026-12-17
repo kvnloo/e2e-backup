@@ -7,7 +7,7 @@ Add `failOnAppError` to fail a test with `APP_ERROR` when the app throws an erro
 ```ts
 export default defineConfig({
   failOnAppError: true,
-  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 ```
 

@@ -29,7 +29,7 @@ function nodeApp(
       ...(options.reuseExisting === undefined ? {} : { reuseExisting: options.reuseExisting }),
     },
     os.tmpdir(),
-    { readyUrl: `http://127.0.0.1:${port}/` },
+    `http://127.0.0.1:${port}/`,
   );
 }
 
@@ -80,7 +80,7 @@ describe('ManagedProcess', () => {
       executable: process.execPath,
       args: ['-e', wrapper],
       shutdownTimeout: 100,
-    }, dir, { readyUrl: `http://127.0.0.1:${port}/` });
+    }, dir, `http://127.0.0.1:${port}/`);
     try {
       await app.start();
       await app.stop();
@@ -116,7 +116,7 @@ describe('ManagedProcess', () => {
       executable: process.execPath,
       args: ['-e', wrapper],
       shutdownTimeout: 1_000,
-    }, dir, { readyUrl: `http://127.0.0.1:${port}/` });
+    }, dir, `http://127.0.0.1:${port}/`);
     try {
       await app.start();
       await app.stop();
@@ -135,7 +135,7 @@ describe('ManagedProcess', () => {
       'app.command',
       { executable: process.execPath, args: ['-e', 'process.exit(3)'] },
       os.tmpdir(),
-      { readyUrl: `http://127.0.0.1:${port}/` },
+      `http://127.0.0.1:${port}/`,
     );
     const failure = await app.start().catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(InfrastructureError);
@@ -149,7 +149,7 @@ describe('ManagedProcess', () => {
       'app.command',
       { executable: '/definitely/not/a/real/binary' },
       os.tmpdir(),
-      { readyUrl: `http://127.0.0.1:${port}/` },
+      `http://127.0.0.1:${port}/`,
     );
     const failure = await app.start().catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(InfrastructureError);
@@ -168,7 +168,7 @@ describe('ManagedProcess', () => {
         shutdownTimeout: 2_000,
       },
       os.tmpdir(),
-      { readyUrl: `http://127.0.0.1:${port}/` },
+      `http://127.0.0.1:${port}/`,
     );
     const failure = await app.start().catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(InfrastructureError);
@@ -179,7 +179,6 @@ describe('ManagedProcess', () => {
     const port = await freePort();
     const app = nodeApp(port, { reuseExisting: true });
     await app.start();
-    expect(app.spawned).toBe(true);
     expect(await isReachable(`http://127.0.0.1:${port}/`)).toBe(true);
     await app.stop();
     expect(await isReachable(`http://127.0.0.1:${port}/`)).toBe(false);

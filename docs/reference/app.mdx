@@ -230,8 +230,8 @@ What the target's engine adds to `app`:
 | `mobile()` | `install`, `uninstall`, `isInstalled` | [mobile](/reference/mobile#app) |
 | `electron()` | `userDataDir`, `evaluate`, `menu` | [Electron](/reference/electron#app) |
 
-`app.baseUrl` is the target's `app.url` with the run's port and no trailing
-slash, for requests beside the browser:
+`app.baseUrl` is the resolved app URL (from `app.url` or `app.service`) with
+no trailing slash, for requests beside the browser:
 
 ```ts
 const health = await request.get(`${app.baseUrl}/api/health`);

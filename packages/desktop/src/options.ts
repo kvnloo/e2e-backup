@@ -1,4 +1,12 @@
+import type { LaunchArguments } from '@e2e-dev/core';
 import { ConfigurationError, rejectUnknownKeys } from '@e2e-dev/core/engine';
+
+export type DesktopAppOptions = (
+  | { readonly bundleId: string; readonly appPath?: string | undefined }
+  | { readonly appPath: string; readonly bundleId?: string | undefined }
+) & {
+  readonly launchArguments?: LaunchArguments | undefined;
+};
 
 /** The desktop operating system the engine drives, as its platform label. */
 export type DesktopPlatform = 'macos' | 'windows';
@@ -9,6 +17,7 @@ export type DesktopPlatform = 'macos' | 'windows';
  * conditional spread.
  */
 export interface DesktopOptions {
+  readonly app: DesktopAppOptions;
   /**
    * What an observation captures. `full` (default) includes static text, so
    * judgments can read labels; `interactive` keeps only the controls and
@@ -47,7 +56,7 @@ export interface DesktopOptions {
   readonly attach?: boolean | undefined;
 }
 
-const OPTION_KEYS = Object.keys({ snapshot: true, physicalInput: true, settle: true, maxDepth: true, attach: true } satisfies Record<keyof DesktopOptions, true>);
+const OPTION_KEYS = Object.keys({ app: true, snapshot: true, physicalInput: true, settle: true, maxDepth: true, attach: true } satisfies Record<keyof DesktopOptions, true>);
 
 export interface ResolvedDesktopOptions {
   readonly interactiveOnly: boolean;
@@ -63,8 +72,8 @@ const DEFAULT_MAX_DEPTH = 24;
 
 const MAX_DEPTH_LIMIT = 50;
 
-export function resolveOptions(options: DesktopOptions | undefined): ResolvedDesktopOptions {
-  const bag: DesktopOptions = options === undefined ? {} : options;
+export function resolveOptions(options: Omit<DesktopOptions, 'app'> | undefined): ResolvedDesktopOptions {
+  const bag = options === undefined ? {} : options;
   if (typeof bag !== 'object' || bag === null) throw new ConfigurationError('INVALID_CONFIG', 'desktop() options must be an object');
   rejectUnknownKeys('desktop() options', bag, OPTION_KEYS);
   const { snapshot, physicalInput, settle, maxDepth, attach } = bag;

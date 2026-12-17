@@ -1,11 +1,12 @@
-import { existsSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { firefox, webkit } from 'playwright-core';
-import { launch, prepare } from '@e2e-dev/core';
+import { launch, prepare, secrets } from '@e2e-dev/core';
 import { missingBrowserLibraries } from '../../src/install.ts';
 import { ChromiumWorker } from '../../src/chromium/worker.ts';
 import { surfaceOf, web } from '../../src/engine.ts';
@@ -70,13 +71,76 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  const open = (timeout?: number) => launch(web(), { app: { url }, cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
+  const open = (timeout?: number) => launch(web({ app: { url } }), { cwd: mkdtempSync(path.join(tmpdir(), 'e2e-web-launch-')), ...(timeout === undefined ? {} : { timeout }) });
+
+  it('opens the caller-provided service URL in direct and prepared contexts', async () => {
+    const engine = web({ app: { service: 'frontend' } });
+    const services = { frontend: { url: `${url}/shop/` } };
+    await using direct = await launch(engine, { services });
+    await direct.app.open();
+    expect(await direct.screen.url()).toBe(services.frontend.url);
+    await using prepared = prepare(engine, { services });
+    await using shared = await launch(prepared);
+    await shared.app.open();
+    expect(await shared.screen.title()).toBe('Form');
+  });
+
+  it('redacts the Basic password and both token spellings without making them fillable', async () => {
+    const basicAuth = { username: 'ada', password: 'preview-key-1' };
+    const encoded = Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString('base64');
+    expect(encoded).toMatch(/=$/);
+    const echo = [basicAuth.password, encoded, encoded.replace(/=+$/, '')].join(' ');
+    const masked = Array(3).fill('<secret:basicAuth.password>').join(' ');
+    const logs: string[] = [];
+    const errors: string[] = [];
+    await using context = await launch(web({ app: { url, basicAuth } }), {
+      onEvent: (event) => {
+        if (event.type === 'console') logs.push(event.text);
+        if (event.type === 'pageError') errors.push(event.error?.message ?? event.text);
+      },
+    });
+    await context.app.open();
+    await context.screen.evaluate((text) => {
+      console.log(text);
+      setTimeout(() => { throw new Error(text); }, 0);
+      return null;
+    }, echo);
+    await expect.poll(() => logs).toContain(masked);
+    await expect.poll(() => errors).toContain(masked);
+    await expect(context.screen.getByRole('textbox', { name: 'Name' }).fill(secrets.get('basicAuth.password'))).rejects.toMatchObject({
+      code: 'SECRET_UNAVAILABLE',
+    });
+  });
+
+  it('allows test reads after a local page escapes its directory but withholds the screen from agents', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'e2e-file-site-'));
+    try {
+      const index = path.join(root, 'site', 'index.html');
+      mkdirSync(path.dirname(index));
+      writeFileSync(index, '<a href="../outside.html">Open file</a>');
+      writeFileSync(path.join(root, 'outside.html'), '<h1>Private file</h1>');
+      const engine = web({ app: { url: pathToFileURL(index).href } });
+      await using context = await launch(engine, {
+        agents: { default: { executor: { name: 'reader', runStep: async (step) => {
+          await step.observe();
+          return { status: 'passed', summary: 'read' };
+        } } } },
+      });
+      await context.app.open();
+      expect(context.app.baseUrl).toBe(pathToFileURL(index).href);
+      await context.screen.getByRole('link', { name: 'Open file' }).tap();
+      await expect.poll(() => context.screen.tree()).toContain('Private file');
+      await expect(context.agent.act('Read this screen')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 
   it('shares a browser while keeping viewport, locale and time zone local to each launch', async () => {
     const defaults = { locale: 'en-US', timezoneId: 'UTC', viewport: { width: 1024, height: 768 } };
     const options = { locale: 'pl-PL', timezoneId: 'Europe/Warsaw', viewport: { width: 390, height: 844 } };
-    const engine = web(defaults);
-    await using prepared = prepare(engine, { app: { url } });
+    const engine = web({ ...defaults, app: { url } });
+    await using prepared = prepare(engine);
     using acquire = vi.spyOn(ChromiumWorker.prototype, 'acquireBrowser');
     await using alice = await launch(prepared, { name: 'alice', overrides: options });
     const browser = await acquire.mock.results.at(-1)!.value;
@@ -102,7 +166,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
   });
 
   it.runIf(hasWebKit)('exposes the live Playwright page and context until the client closes', async () => {
-    await using client = await launch(web({ browser: 'webkit' }), { app: { url } });
+    await using client = await launch(web({ browser: 'webkit', app: { url } }));
     await client.app.open();
     const live = surfaceOf(client)!;
     expect(live.page().context()).toBe(live.context());
@@ -114,12 +178,12 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
 
   it('redacts configured secrets in override validation errors', async () => {
     const token = 'not_a_locale_12345';
-    const client = launch(web(), { app: { url }, secrets: { TOKEN: token }, overrides: { locale: token } });
+    const client = launch(web({ app: { url } }), { secrets: { TOKEN: token }, overrides: { locale: token } });
     await expect(client).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: expect.not.stringContaining(token) });
   });
 
   it.each([true, false])('closes only the dedicated browser with its client (dedicatedProcess default %s)', async (dedicatedProcess) => {
-    await using prepared = prepare(web({ dedicatedProcess }), { app: { url } });
+    await using prepared = prepare(web({ dedicatedProcess, app: { url } }));
     using acquire = vi.spyOn(ChromiumWorker.prototype, 'acquireBrowser');
     await using first = await launch(prepared);
     const firstBrowser = await acquire.mock.results.at(-1)!.value;
@@ -149,7 +213,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
   for (const browser of ['chromium', 'firefox', 'webkit'] as const) {
     const available = browser === 'chromium' || (browser === 'webkit' ? hasWebKit : existsSync(firefox.executablePath()));
     it.runIf(available)(`reports navigations without a document as test failures in ${browser}`, async () => {
-      await using context = await launch(web({ browser }), { app: { url } });
+      await using context = await launch(web({ browser, app: { url } }));
       await context.app.open();
       await expect(context.screen.navigate('/empty')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
       await expect(context.screen.navigate('/download')).rejects.toMatchObject({ code: 'ACTION_FAILED' });
@@ -177,7 +241,7 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
   });
 
   it('opens and navigates past a stalled image and hides unrecognized key text', async () => {
-    await using context = await launch(web(), { app: { url: `${url}/stalled` } });
+    await using context = await launch(web({ app: { url: `${url}/stalled` } }));
     await context.app.open({ timeout: 5_000 });
     expect(await context.screen.title()).toBe('Ready');
     await context.screen.navigate('/stalled', { timeout: 5_000 });

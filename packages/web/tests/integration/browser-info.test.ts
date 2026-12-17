@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BrowserName, WebEngine, WebOptions } from '../../src/index.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { appAt, driverOf, call, openHandle, startWorker, testStep, type OpenedHandle, type Driver, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
+import { driverOf, call, openHandle, startWorker, testStep, type OpenedHandle, type Driver, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 function pageVersion(browser: Driver): Promise<string> {
   return browser.shown.evaluate(async () => {
@@ -37,8 +37,8 @@ function fixtureOf(handle: AnySurface): Driver {
   return driverOf(handle, [], { action: 30_000, test: 30_000 });
 }
 
-async function withBrowser(options: WebOptions, body: (browser: Driver, running: Running) => Promise<void>): Promise<void> {
-  const { engine, worker } = await startWorker(options, { app: appAt(`${app.url}/`) });
+async function withBrowser(options: Omit<WebOptions, 'app'>, body: (browser: Driver, running: Running) => Promise<void>): Promise<void> {
+  const { engine, worker } = await startWorker({ app: { url: `${app.url}/` }, ...options });
   try {
     const opened = await openHandle(worker);
     try {

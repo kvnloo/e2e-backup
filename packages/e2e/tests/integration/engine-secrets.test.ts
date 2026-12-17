@@ -2,8 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { web } from '@e2e-dev/web';
 import type { E2EConfig } from '../../src/index.ts';
 import type { RunOutcome } from '../../src/run/runner.ts';
-import { secrets } from '@e2e-dev/core/lib/secrets';
-import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { fakeCalls, installFakeModel, judgment } from '../helpers/fake-model.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
 import { contentsUnder, createProject, resultByTitle, runExistingWithConfigFile, runProject, runProjectWithConfigFile, type FixtureProject } from '../helpers/run-project.ts';
@@ -12,20 +11,23 @@ const PASSWORD = 'basic-Pa55-7Qz';
 const CREDENTIAL = Buffer.from(`ada:${PASSWORD}`).toString('base64');
 
 const CONFIG = `import type { E2EConfig } from 'e2e';
-import { secrets } from 'e2e';
 import { web } from '@e2e-dev/web';
+
+const password = ${JSON.stringify(PASSWORD)};
 
 export default {
   targets: [
     {
       name: 'web',
-      engine: web(),
-      app: { url: process.env.APP_URL!, basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } },
+      engine: web({ app: { url: process.env.APP_URL!, basicAuth: { username: 'ada', password } } }),
     },
   ],
   workers: 2,
   reporters: ['markdown', 'junit'],
-  secrets: { stagingPassword: () => ${JSON.stringify(PASSWORD)} },
+  secrets: {
+    stagingPassword: password,
+    stagingCredential: Buffer.from(\`ada:\${password}\`).toString('base64'),
+  },
 } satisfies E2EConfig;
 `;
 
@@ -57,7 +59,7 @@ test('takes a screenshot of the page with an engine-held secret', async ({ scree
 });
 `;
 
-describe('a secret in an engine option', () => {
+describe('a declared secret an engine option holds', () => {
   let app: FixtureApp;
   let project: FixtureProject;
   let outcome: RunOutcome;
@@ -75,7 +77,7 @@ describe('a secret in an engine option', () => {
     await app?.close();
   });
 
-  it('answers the challenge with the resolved value', () => {
+  it('answers the challenge with the plain value', () => {
     expect(resultByTitle(outcome, 'signs in through basic auth').status, JSON.stringify(outcome.report.run.errors)).toBe('passed');
   });
 
@@ -89,7 +91,7 @@ describe('a secret in an engine option', () => {
 
   it('redacts the base64 credential of the echoed header everywhere: failure, screen, trace pages, download', () => {
     const error = resultByTitle(outcome, 'fails on the echoed Authorization header').attempts[0]!.error!;
-    expect(error.message).toContain('Basic <secret:stagingPassword>');
+    expect(error.message).toContain('Basic <secret:stagingCredential>');
     expect(JSON.stringify(outcome.report)).not.toContain(CREDENTIAL);
     const contents = contentsUnder(`${project.dir}/.e2e`);
     for (const written of ['/screen-at-failure.txt', '/trace.md', '/downloads/']) {
@@ -106,6 +108,45 @@ describe('a secret in an engine option', () => {
     const download = resultByTitle(outcome, 'downloads the echoed headers').attempts[0]!.artifacts.find((artifact) => artifact.kind === 'download')!;
     expect(download.redaction).toBe('complete');
   });
+});
+
+describe('an app.basicAuth password left unset', () => {
+  const config = `import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [
+    { name: 'local', engine: web({ app: { url: process.env.APP_URL! } }) },
+    { name: 'staging', engine: web({ app: { url: process.env.APP_URL!, basicAuth: { username: 'qa', password: process.env.E2E_TEST_UNSET_PASSWORD } } }) },
+  ],
+} satisfies E2EConfig;
+`;
+  let app: FixtureApp;
+  let project: FixtureProject;
+
+  beforeAll(async () => {
+    app = await startFixtureApp();
+    project = createProject({
+      'e2e.config.ts': config,
+      'tests/open.e2e.ts': "import { test } from 'e2e';\ntest('opens the app', async ({ screen }) => { await screen.navigate('/basic-auth'); });\n",
+    });
+  });
+
+  afterAll(async () => {
+    project?.cleanup();
+    await app?.close();
+  });
+
+  it('runs another target, and fails with INVALID_CONFIG when its own target starts', async () => {
+    const local = await runExistingWithConfigFile(project, { appUrl: app.url, runOptions: { targetIds: ['local'] } });
+    expect(local.results.map((result) => result.status)).toEqual(['passed']);
+
+    const staging = await runExistingWithConfigFile(project, { appUrl: app.url, runOptions: { targetIds: ['staging'] } });
+    expect(staging.exitCode).toBe(2);
+    expect(staging.results.map((result) => [result.status, result.attempts.at(-1)?.error])).toEqual([
+      ['failed', expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('app.basicAuth.password is undefined or empty') })],
+    ]);
+  }, 120_000);
 });
 
 describe('what the model sees of an engine-held secret', () => {
@@ -128,12 +169,11 @@ test('judges the echo with vision on', async ({ screen, agent }) => {
           targets: [
             {
               name: 'web',
-              engine: web(),
-              app: { url: app.url, basicAuth: { username: 'ada', password: secrets.get('stagingPassword') } },
+              engine: web({ app: { url: app.url, basicAuth: { username: 'ada', password: PASSWORD } } }),
             },
           ],
           agents: { default: { model } },
-          secrets: { stagingPassword: () => PASSWORD },
+          secrets: { stagingPassword: PASSWORD, stagingCredential: CREDENTIAL },
         },
       },
     );
@@ -141,7 +181,7 @@ test('judges the echo with vision on', async ({ screen, agent }) => {
       const result = resultByTitle(outcome, 'judges the echo with vision on');
       expect(result.status, JSON.stringify(result.attempts[0]?.error)).toBe('passed');
       const judged = fakeCalls.find((call) => call.instruction === 'the page shows a Basic credential')!;
-      expect(judged.observation).toContain('Basic <secret:stagingPassword>');
+      expect(judged.observation).toContain('Basic <secret:stagingCredential>');
       expect(judged.prompt).not.toContain(CREDENTIAL);
       expect(judged.prompt).not.toContain(PASSWORD);
       expect(judged.images).toHaveLength(1);
@@ -160,18 +200,18 @@ describe('re-evaluating e2e.config.ts during test collection', () => {
     const project = createProject({
       'e2e.config.ts': `import type { E2EConfig } from 'e2e';
 import { secrets } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 const previewSecret = secrets.get('previewPassword');
 const engine = createFakeEngine({
   scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }],
-  onOpen: (options) => {
-    if (options.basicAuth?.password !== 'preview-secret-99') throw new Error('unexpected preview value');
+  onOpen: () => {
+    if (previewSecret.name !== 'previewPassword') throw new Error('unexpected preview handle');
   },
 }).engine;
 
 export default {
-  targets: [{ name: 'local', engine, app: { ...FAKE_APP, basicAuth: { username: 'ada', password: previewSecret } } }],
+  targets: [{ name: 'local', engine }],
   workers: 1,
   secrets: { previewPassword: 'preview-secret-99' },
   credentials: { admin: { username: 'admin@example.com', password: 'admin-password-99' } },
@@ -179,18 +219,18 @@ export default {
 `,
       'e2e.staging.ts': `import type { E2EConfig } from 'e2e';
 import { secrets } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 const stagingSecret = secrets.get('stagingToken');
 const engine = createFakeEngine({
   scene: () => [{ id: 'token', role: 'textbox', name: 'Token', value: '' }],
-  onOpen: (options) => {
-    if (options.basicAuth?.password !== 'staging-secret-42') throw new Error('unexpected staging value');
+  onOpen: () => {
+    if (stagingSecret.name !== 'stagingToken') throw new Error('unexpected staging handle');
   },
 }).engine;
 
 export default {
-  targets: [{ name: 'staging', engine, app: { ...FAKE_APP, basicAuth: { username: 'ada', password: stagingSecret } } }],
+  targets: [{ name: 'staging', engine }],
   workers: 1,
   secrets: { stagingToken: 'staging-secret-42' },
 } satisfies E2EConfig;
@@ -301,7 +341,7 @@ test('agent.waitFor with missing secret', async ({ app, agent }) => {
       {
         appUrl: FAKE_APP_URL,
         config: {
-          targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
+          targets: [{ name: 'fake', engine: fake.engine }],
           workers: 1,
           agents: { default: { model } },
           credentials: { admin: { username: 'ada', password: 'admin-password-99' } },

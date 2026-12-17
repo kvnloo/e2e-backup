@@ -291,14 +291,6 @@ describe('device provider', () => {
     expect(withLink.released.map((lease) => lease.id)).toEqual(['lease-0']);
   });
 
-  it('leases nothing for a target with no slots', async () => {
-    const cloud = provider();
-    const h = harness({ device: cloud.impl });
-    expect(await prepare(h, 0)).toEqual({});
-    expect(cloud.acquired).toEqual([]);
-    expect(cloud.released).toEqual([]);
-  });
-
   it('hands the workers only the declared lease fields and gives release the provider\'s own object back', async () => {
     const acquiredLeases: DeviceLease[] = [];
     const releasedLeases: DeviceLease[] = [];

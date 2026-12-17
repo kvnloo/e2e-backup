@@ -87,7 +87,7 @@ describe('toBeInViewport on Electron', () => {
     directory = mkdtempSync(path.join(tmpdir(), 'e2e-electron-viewport-'));
     writeFileSync(path.join(directory, 'main.js'), MAIN);
     writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: 'viewport-test', main: 'main.js' }));
-    session = await launch(electron({ executablePath: electronBinary(), env: { E2E_PAGE: PAGE } }), { app: { appPath: '.' }, cwd: directory });
+    session = await launch(electron({ executablePath: electronBinary(), env: { E2E_PAGE: PAGE }, app: { appPath: '.' } }), { cwd: directory });
     await session.app.open();
   });
 

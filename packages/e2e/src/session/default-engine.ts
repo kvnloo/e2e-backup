@@ -73,10 +73,17 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
       `${describe(ref)} (${entry}) is not a function, so there is nothing to call; ${others}. Name one with export, or declare the target in an e2e.config.ts`,
     );
   }
-  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup);
+  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup, APP_KEY);
   try {
     return await (factory as (options: unknown) => unknown)(options);
   } catch (cause) {
+    if (
+      role === 'engine' &&
+      (ref.options === undefined || !Object.hasOwn(ref.options, 'app')) &&
+      MISSING_APP_ERROR.test(errorMessage(cause))
+    ) {
+      throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: ${describe(ref)} needs the app under test. ${hints.missingAppHint}`, { cause });
+    }
     if (isE2EError(cause)) throw cause;
     throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} refused its options: ${errorMessage(cause)}`, { cause });
   }
@@ -92,9 +99,12 @@ async function resolveOptions(value: unknown, lookup: EngineLookup): Promise<unk
   return isFactoryRef(value) ? callFactory(value, lookup, 'option') : resolveEntries(value, lookup);
 }
 
-async function resolveEntries(value: object, lookup: EngineLookup): Promise<Record<string, unknown>> {
+const APP_KEY = 'app';
+const MISSING_APP_ERROR = /\bneeds\b[^.\n]*\bapp\b/i;
+
+async function resolveEntries(value: object, lookup: EngineLookup, dataKey?: string): Promise<Record<string, unknown>> {
   const entries: [string, unknown][] = [];
-  for (const [key, item] of Object.entries(value)) entries.push([key, await resolveOptions(item, lookup)]);
+  for (const [key, item] of Object.entries(value)) entries.push([key, key === dataKey ? item : await resolveOptions(item, lookup)]);
   return Object.fromEntries(entries);
 }
 

@@ -1,49 +1,41 @@
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
-import type { AppProcesses } from './managed-process.ts';
+import { abortError, withAbort } from '@e2e-dev/core/lib/internal/time';
 
-export interface ProcessPool {
-  acquire(key: string, start: (signal: AbortSignal, exited: () => void) => Promise<AppProcesses>, signal: AbortSignal): Promise<AppProcesses>;
+interface SharedProcess {
+  stop(onFailure: (cause: unknown) => void): Promise<void>;
 }
 
-export const UNSHARED: ProcessPool = { acquire: (_key, start, signal) => start(signal, () => undefined) };
-
-interface SharedEntry<Held extends AppProcesses> {
+interface SharedEntry<Held extends SharedProcess> {
   users: number;
-  startedWork: boolean;
-  settled: boolean;
-  waiting: number;
   readonly abandon: AbortController;
+  readonly exit: AbortController;
   readonly started: Promise<Held>;
 }
 
-export class SharedProcesses<Held extends AppProcesses = AppProcesses> implements ProcessPool {
+const gaveUp = (): Error => new InfrastructureError('CANCELLED', 'gave up waiting on a shared process start');
+
+export class SharedProcesses<Held extends SharedProcess = SharedProcess> {
   private readonly entries = new Map<string, SharedEntry<Held>>();
   private readonly draining = new Map<string, Promise<unknown>>();
 
-  constructor(private readonly options: { readonly waitForAbandonedStart?: boolean } = {}) {}
-
-  async acquire(key: string, start: (signal: AbortSignal, exited: () => void) => Promise<Held>, signal: AbortSignal): Promise<Held> {
+  async acquire(
+    key: string,
+    start: (signal: AbortSignal, exited: (cause: unknown) => void) => Promise<Held>,
+    signal: AbortSignal,
+  ): Promise<Held & { readonly exited: AbortSignal }> {
+    if (signal.aborted) throw abortError(signal, gaveUp);
     let entry = this.entries.get(key);
     if (entry === undefined) {
       const drained = (this.draining.get(key) ?? Promise.resolve()).catch(() => undefined);
       const abandon = new AbortController();
       const created: SharedEntry<Held> = {
         users: 0,
-        startedWork: false,
-        settled: false,
-        waiting: 0,
         abandon,
-        started: drained.then(async () => {
-          if (abandon.signal.aborted) {
-            throw new InfrastructureError('CANCELLED', 'gave up waiting on a shared process start');
-          }
-          created.startedWork = true;
+        exit: new AbortController(),
+        started: withAbort(drained, abandon.signal, gaveUp).then(async () => {
           try {
-            const held = await start(abandon.signal, () => this.exited(key, created));
-            created.settled = true;
-            return held;
+            return await start(abandon.signal, (cause) => this.exited(key, created, cause));
           } catch (cause) {
-            created.settled = true;
             this.forget(key, created);
             throw cause;
           }
@@ -55,56 +47,17 @@ export class SharedProcesses<Held extends AppProcesses = AppProcesses> implement
     }
     const shared = entry;
     shared.users += 1;
-    shared.waiting += 1;
-    let abandoned: Promise<unknown> | undefined;
-    const giveUp = (): void => {
-      shared.waiting -= 1;
-      if (shared.waiting > 0 || shared.settled) return;
-      shared.abandon.abort();
-      this.forget(key, shared);
-      if (!shared.startedWork) return;
-      abandoned = this.drain(key, shared.started.then(
-        (started) => started.stop(() => undefined),
-        () => undefined,
-      ));
-    };
-    if (signal.aborted) giveUp();
-    else signal.addEventListener('abort', giveUp, { once: true });
-
-    let processes: Held;
 
     try {
-      processes = await Promise.race([shared.started, cancelled(signal, shared.started)]);
-      if (abandoned !== undefined || shared.abandon.signal.aborted) {
-        throw new InfrastructureError('CANCELLED', 'gave up waiting on a shared process start');
-      }
+      const processes = await withAbort(shared.started, signal, gaveUp);
+      return { ...processes, exited: shared.exit.signal, stop: (onFailure) => this.release(key, shared, onFailure) };
     } catch (cause) {
-      if (abandoned !== undefined) {
-        shared.users -= 1;
-        if (this.options.waitForAbandonedStart) {
-          await abandoned.catch(() => undefined);
-        }
-        throw cause;
-      }
-      const held = shared.settled && !shared.abandon.signal.aborted ? await shared.started.catch(() => undefined) : undefined;
-      if (held === undefined) {
-        shared.users -= 1;
-        throw cause;
-      }
-      const released = this.release(key, shared, held, () => undefined).catch(() => undefined);
-      if (this.options.waitForAbandonedStart) {
-        await released;
-      }
+      await this.release(key, shared, () => undefined).catch(() => undefined);
       throw cause;
-    } finally {
-      signal.removeEventListener('abort', giveUp);
-      if (!signal.aborted) shared.waiting -= 1;
     }
-
-    return { ...processes, stop: (onFailure) => this.release(key, shared, processes, onFailure) };
   }
 
-  private async release(key: string, entry: SharedEntry<Held>, processes: Held, onFailure: Parameters<Held['stop']>[0]): Promise<void> {
+  private async release(key: string, entry: SharedEntry<Held>, onFailure: Parameters<Held['stop']>[0]): Promise<void> {
     entry.users -= 1;
 
     if (entry.users > 0) {
@@ -112,19 +65,21 @@ export class SharedProcesses<Held extends AppProcesses = AppProcesses> implement
     }
 
     this.forget(key, entry);
+    entry.abandon.abort();
 
-    const stopping = processes.stop(onFailure);
-    void this.drain(key, stopping);
+    const stopping = entry.started.then((held) => held.stop(onFailure), () => undefined);
+    this.drain(key, stopping);
     await stopping;
   }
 
-  private exited(key: string, entry: SharedEntry<Held>): void {
+  private exited(key: string, entry: SharedEntry<Held>, cause: unknown): void {
     if (this.entries.get(key) !== entry) return;
     this.forget(key, entry);
-    void this.drain(key, entry.started.then((held) => held.stop(() => undefined), () => undefined));
+    this.drain(key, entry.started.then((held) => held.stop(() => undefined), () => undefined));
+    entry.exit.abort(cause);
   }
 
-  private drain(key: string, work: Promise<unknown>): Promise<unknown> {
+  private drain(key: string, work: Promise<unknown>): void {
     const prior = this.draining.get(key);
     const tracked = prior === undefined ? work : Promise.allSettled([prior, work]);
     this.draining.set(key, tracked);
@@ -132,41 +87,13 @@ export class SharedProcesses<Held extends AppProcesses = AppProcesses> implement
       if (this.draining.get(key) === tracked) this.draining.delete(key);
     };
     tracked.then(clear, clear);
-    return tracked;
   }
 
   async drained(): Promise<void> {
-    const waited = new Set<Promise<unknown>>();
-
-    for (;;) {
-      const pending = [...this.draining.values()].filter((stopping) => !waited.has(stopping));
-
-      if (pending.length === 0) {
-        return;
-      }
-
-      await Promise.allSettled(pending);
-
-      for (const stopping of pending) {
-        waited.add(stopping);
-      }
-    }
+    while (this.draining.size > 0) await Promise.allSettled(this.draining.values());
   }
 
   private forget(key: string, entry: SharedEntry<Held>): void {
     if (this.entries.get(key) === entry) this.entries.delete(key);
   }
-}
-
-function cancelled(signal: AbortSignal, started: Promise<unknown>): Promise<never> {
-  return new Promise((_resolve, reject) => {
-    const abort = (): void => reject(new InfrastructureError('CANCELLED', 'gave up waiting on a shared process start'));
-    if (signal.aborted) {
-      abort();
-      return;
-    }
-    signal.addEventListener('abort', abort, { once: true });
-    const forget = (): void => signal.removeEventListener('abort', abort);
-    started.then(forget, forget);
-  });
 }

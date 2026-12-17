@@ -35,6 +35,7 @@ async function operate<T>(
 
 export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): MobileHandle {
   const handle: MobileHandle = {
+    mayWithhold: false,
     observe: (options, call) => operate(held, 'observe', call, (surface, budget) => surface.observe(call, options, budget)),
     locate: (expression, call) => operate(held, 'locate', call, (surface, budget) => surface.locate(expression, call, budget)),
     measureViewportIntersection: (ref, call) => operate(held, 'viewport intersection', call, (surface, budget) => surface.viewportIntersection(ref, call, budget)),

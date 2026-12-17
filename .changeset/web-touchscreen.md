@@ -8,7 +8,7 @@ It turns on touch only and doesn't emulate a phone's viewport, user agent, or sc
 
 ```ts
 export default defineConfig({
-  targets: [{ name: 'web', engine: web({ touchscreen: true }), app: { url: 'http://localhost:3000' } }],
+  targets: [{ name: 'web', engine: web({ touchscreen: true, app: { url: 'http://localhost:3000' } }) }],
 });
 ```
 

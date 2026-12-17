@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { validateApp } from '../../src/app.ts';
 import { assertLaunchArgumentsFor, checkLaunchArguments, launchArgumentList, launchArgumentsForOpen } from '../../src/launch-arguments.ts';
 
 describe('launchArgumentList', () => {
@@ -134,6 +135,15 @@ describe('launchArgumentsForOpen', () => {
 });
 
 describe('checkLaunchArguments', () => {
+  it('launches with the arguments captured at validation even if the caller edits them', () => {
+    const args = ['fr'];
+    const list = validateApp({ bundleId: 'shop', launchArguments: args }, 'ios');
+    const defaults = validateApp({ bundleId: 'shop', launchArguments: { AppleLanguages: args } }, 'ios');
+    args.push('pl');
+    expect(launchArgumentList('ios', list.launchArguments)).toEqual(['fr']);
+    expect(launchArgumentList('ios', defaults.launchArguments)).toEqual(['-AppleLanguages', '(fr)']);
+  });
+
   it('checks launch arguments as an object of name to string, number, boolean, or list of strings, and leaves out an undefined value', () => {
     const check = (declared: unknown) => checkLaunchArguments('app.launchArguments', declared);
     const launchArguments = { AppleLanguages: ['fr'], AppleLocale: 'fr_FR', e2e: true, retries: 3, skipOnboarding: undefined };

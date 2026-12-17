@@ -1,5 +1,4 @@
 import type { ToolExecutionOptions } from 'ai';
-import { isFileApp } from '../config/app.ts';
 import { diagnosticCall } from '../engine/surface.ts';
 import { plainToolOutput } from '../cache/tool-call.ts';
 import { executorRedactors } from './redaction.ts';
@@ -185,7 +184,7 @@ class ActDispatch {
         contextBytes: new TextEncoder().encode(agent.agentContext ?? '').byteLength,
       },
       observation: {
-        pixelsAllowed: spec.vision !== false && !isFileApp(runtime.app),
+        pixelsAllowed: spec.vision !== false && runtime.engine.session.allowPixels,
         maxObservationBytes: agent.config.maxObservationBytes,
         maxInputTokens: agent.config.maxInputTokens,
       },
@@ -310,7 +309,8 @@ class ActDispatch {
 
   async captureEvidence(): Promise<string | undefined> {
     const { screenshot } = this.runtime.engine.session.artifacts;
-    if (this.spec.kind !== 'assert' || this.spec.screenshot === false || isFileApp(this.runtime.app) || screenshot === undefined) return undefined;
+    if (this.spec.kind !== 'assert' || this.spec.screenshot === false) return undefined;
+    if (!this.runtime.engine.session.allowPixels || !this.feed.allowsEvidence || screenshot === undefined) return undefined;
     const { signal } = this.accounting;
     if (signal.aborted) return undefined;
     try {
@@ -424,7 +424,7 @@ class ActDispatch {
     const feed = this.feed;
     return {
       get traceEligible() { return feed.traceEligible; },
-      observe: async (mode) => screenOf(await this.feed.probe(mode), this.runtime.app.base?.origin),
+      observe: async (mode) => screenOf(await this.feed.probe(mode), this.runtime.engine.session.baseUrl?.origin),
       actions: this.bindings.actions,
       callTool: (call: ReplayToolCall) => this.replayTool(call),
       signal: this.accounting.signal,

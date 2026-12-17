@@ -61,6 +61,15 @@ export function parseAppOptions(input: AppFlagInput, cwd?: string): Record<strin
   return base;
 }
 
+export function withEngineApp(engine: string | FactoryRef, app: Record<string, unknown> | undefined): string | FactoryRef {
+  if (app === undefined) return engine;
+  const ref = typeof engine === 'string' ? { package: engine } : engine;
+  if (ref.options !== undefined && Object.hasOwn(ref.options, 'app')) {
+    throw new ConfigurationError('INVALID_ARGUMENT', 'cannot set the app in both --engine options and --app or --url');
+  }
+  return { ...ref, options: { ...ref.options, app } };
+}
+
 export async function parseCallArgs(
   positional: string | undefined,
   files: readonly string[],

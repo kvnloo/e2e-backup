@@ -51,6 +51,19 @@ void test('parseDts handles overloads, multi-declarator consts, strips private f
   assert.ok(!runner.includes('queue'));
 });
 
+void test('parseDts keeps a block declaration whole when a type parameter defaults to an empty object type', () => {
+  const parsed = parseDts(`
+    export interface Context<Needs = {}> {
+      readonly port: number;
+    }
+    export interface Options<Run extends (value: string) => void = () => void, Needs = {}> {
+      context?: Context<Needs>;
+    }
+  `);
+  assert.ok(parsed.declarations.get('Context')?.[0]?.includes('readonly port: number;'));
+  assert.ok(parsed.declarations.get('Options')?.[0]?.includes('context?: Context<Needs>;'));
+});
+
 void test('extractPublicSurface ignores comments, private members, and unexported internal symbols in shared files', () => {
   const baseFiles: Record<string, string> = {
     'packages/mobile/package.json': JSON.stringify({

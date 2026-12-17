@@ -83,14 +83,26 @@ Returns an engine unchanged with its inferred `Resource`, `Platform`,
 [session handle](#enginesessionhandle) as it opens.
 
 ```ts
-import { defineEngine, type Engine } from 'e2e/engine';
+import { defineEngine, type EngineDefinition, type EngineExtension, type EngineRuntime } from 'e2e/engine';
 
 export function defineEngine<
   Resource = undefined,
   Platform extends string = string,
   Extension extends EngineExtension = EngineExtension,
   Options extends object = object,
->(engine: Engine<Resource, Platform, Extension, Options>): Engine<Resource, Platform, Extension, Options>;
+  Started extends EngineRuntime<Extension, Options> = EngineRuntime<Extension, Options>,
+  Service extends string = string,
+>(
+  engine: EngineDefinition<Resource, Platform, Options, Started> & { readonly service: Service },
+): EngineDefinition<Resource, Platform, Options, Started> & { readonly service: Service };
+
+export function defineEngine<
+  Resource = undefined,
+  Platform extends string = string,
+  Extension extends EngineExtension = EngineExtension,
+  Options extends object = object,
+  Started extends EngineRuntime<Extension, Options> = EngineRuntime<Extension, Options>,
+>(engine: EngineDefinition<Resource, Platform, Options, Started>): EngineDefinition<Resource, Platform, Options, Started>;
 ```
 
 Both object literals and class instances work directly.
@@ -101,10 +113,36 @@ Both object literals and class instances work directly.
 | `Platform` | The literal type of `platform`, such as `'ios'`. It tells targets apart when [a config's fixtures are typed](/reference/test#engine-fixtures-across-targets), and it is the type of `context.platform`. |
 | `Extension` | What [`extend`](#extensions) returns. TypeScript infers the members from the hooks. To declare the full context explicitly, pass `EngineExtensionOf<MyContext>`. |
 | `Options` | The `overrides` accepted by the [test fixture](/reference/context#launch) and [standalone launch](/reference/core#launch). Validate and apply them in `runtime.launch`. |
+| `Started` | The runtime type returned by [`start`](#start). Defaults to `EngineRuntime<Extension, Options>`. |
+| `Service` | The literal [`service`](#engine) name when the engine declares one, such as `'bus'`. |
 
-`defineEngine` infers them from the engine. Pass them explicitly to name
-your own types, as the web engine does:
-`defineEngine<WebResource, 'web', WebExtension, WebLaunchOptions>(...)`.
+`defineEngine` infers these parameters from the engine, and keeps a literal
+[`service`](#engine) name (`service: 'bus'` rather than `service: string`)
+when you pass no type arguments. Pass explicit arguments to name your own
+types, as in
+`defineEngine<WebResource, 'web', WebExtension, WebLaunchOptions>(...)`. On an
+engine with `service`, passing fewer than all six arguments widens `service`
+to `string` and makes `defineConfig` reject the config. To keep a literal
+service name with explicit arguments, pass all six with the name last:
+
+```ts
+defineEngine<KioskResource, 'kiosk', EngineExtension, object, EngineRuntime<EngineExtension, object>, 'bus'>(/* ... */)
+```
+
+To type the value a standalone `launch()` must pass for that service,
+extend `EngineService<Name, Value>` in the factory's return type, as
+`web({ app: { service } })` does with `{ url: string }`. Then
+[`launch()` and `prepare()`](/reference/core#services) require
+`services: { [Name]: Value }` at compile time, and `defineConfig` refuses a
+service that does not yield `Value`.
+
+```ts
+import type { Engine, EngineService } from 'e2e/engine';
+
+export interface KioskServedEngine<Name extends string> extends Engine, EngineService<Name, { readonly url: string }> {
+  readonly service: Name;
+}
+```
 
 Return your own interface from the factory, as `KioskEngine` does above. A
 config that infers its type then names your package. A bare `Engine` can
@@ -129,7 +167,12 @@ const empty = defineEngine({ name: 'empty', version: '1.0.0', platform: 'none' }
 | `name` | `string` |
 | `version` | `string` |
 | `platform` | `string` |
-| [`validate`](#validate) | method |
+| `appIdentity` | `string` |
+| `appFingerprint` | `string` |
+| `reportAppFingerprint` | method |
+| `service` | `string` |
+| `redactions` | `() => { name: string; values: string[] }[]` |
+| `validateOverrides` | method |
 | [`doctor`](#doctor) | method |
 | `replayProfile` | method |
 | [`provision`](#provision) | method |
@@ -140,7 +183,12 @@ export interface Engine<Resource = unknown, Platform extends string = string, Ex
   readonly name: string;
   readonly version: string;
   readonly platform: Platform;
-  validate?(app: EngineAppDeclaration, options: EngineValidateOptions): EngineValidateResult | void;
+  readonly appIdentity?: string;
+  readonly appFingerprint?: string;
+  reportAppFingerprint?(options: { projectRoot: string; services?: Readonly<Record<string, unknown>> }): string;
+  readonly service?: string;
+  redactions?(): readonly { readonly name: string; readonly values: readonly string[] }[];
+  validateOverrides?(overrides: Options): void;
   doctor?(options: EngineDoctorOptions): Promise<readonly EngineDoctorCheck[]>;
   replayProfile?(overrides?: Options): object | undefined;
   provision?(options: EngineProvisionOptions): Promise<EngineProvisionResult<Resource>>;
@@ -153,8 +201,14 @@ The members with no section of their own:
 | Member | Description |
 | --- | --- |
 | `name` | Shown in diagnostics. |
-| `version` | Recorded in reports and sessions. A saved session never restores across engine versions; a cached trace replays across them and re-finds its nodes. |
+| `version` | Recorded in reports and sessions. It stays out of the replay cache key, so a cached trace replays across versions and re-finds its nodes. A saved session never restores across engine versions. |
 | `platform` | The platform label: `web`, `ios`, `android`, or one of the engine's own. Tests filter on it through `platforms`, read it as `context.platform`, and tool packs are scoped by it; the harness attaches no meaning to any value. A target inherits it. |
+| `appIdentity` | A stable, non-secret name for the app, such as a bundle ID. Replay cache and saved session entries key on the target's `identity` (or `launch()`'s), then this, then the handle's `baseUrl`. A declared `identity` reaches `start` as [`identity`](#start). |
+| `appFingerprint` | A lowercase SHA-256 hex digest of non-secret app settings, such as a URL or build path. Build it with [`canonicalDigest`](#app-identity-helpers), leave credentials out, and return the same value in every worker process. |
+| `reportAppFingerprint` | Optional fingerprint recorded in reports for [shard merges](/reference/cli#e2e-merge-reports) when `appFingerprint` differs across shards of one app (for example, a served app on a free port) or matches across different apps. Receives `projectRoot` and `services`. Defaults to `appFingerprint`. |
+| `service` | Name of a runner [service](/reference/config#services) the engine needs. A run starts it before calling `start`, which receives its value in `services`. Return a literal type (or extend `EngineService`) so `defineConfig` checks the name. |
+| `redactions` | Credentials the engine holds, such as a provider access key, each value at least 6 characters. The runner reads them when the config loads or `launch()` starts, so return values the factory already has. It replaces them with `<secret:NAME>` in output, reports, and sessions. They never become fillable secrets. |
+| `validateOverrides` | Validates per-client `overrides` before a launch starts or reuses a runtime. Throw `INVALID_CONFIG` for overrides the engine can't honor, without changing runtime defaults. |
 
 Use `replayProfile(overrides)` to identify settings that change what the agent
 sees. Return a plain object containing only non-secret values after applying
@@ -175,6 +229,7 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 
 | Member | Type |
 | --- | --- |
+| [`baseUrl`, `allowPixels`, `mayWithhold`](#app) | `string`, `boolean`, `boolean` |
 | [`observe`](#observation) | method |
 | `locate` | method |
 | [`perform`, `actions`](#actions) | method, `EngineActions` |
@@ -193,6 +248,9 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 
 ```ts
 export interface EngineSessionHandle<Extension extends EngineExtension = EngineExtension> extends EngineDisposable {
+  readonly baseUrl?: string;
+  readonly allowPixels?: boolean;
+  readonly mayWithhold?: boolean;
   observe?(options: EngineObserveOptions, call: EngineCall): Promise<EngineSnapshot>;
   locate?(expression: LocatorExpression, call: EngineCall): Promise<readonly SemanticNode[]>;
   perform?(ref: NodeRef, action: LocatorAction, call: EngineCall): Promise<void>;
@@ -230,8 +288,9 @@ without `actions` with at least one kind, `performAt` without
 `pointerActions` with at least one kind (or either group without its
 method), `keyboard` without `type` and `press`, `screens` without `list`,
 `focus`, and `close`, `storage` without `get` and `set`, `artifacts` without
-`screenshot`, `startVideo` without `stopVideo`, or a `logs` or `errors`
-that is not a boolean.
+`screenshot`, `startVideo` without `stopVideo`, a `logs`, `errors`,
+`allowPixels`, or `mayWithhold` that is not a boolean, or a `baseUrl` that
+is not a non-empty string.
 
 #### `EngineCall`
 
@@ -402,7 +461,7 @@ reaches the engine.
 | `app.errors`, `screen.errors` | `errors: true` |
 | `context.storage.clear()` | `reset` |
 
-For a target with `app.url`, `e2e explore` calls `openApp` or falls back to
+For a handle with a `baseUrl`, `e2e explore` calls `openApp` or falls back to
 `navigate`. Without either hook it fails with `UNSUPPORTED_CAPABILITY` before
 the first observation.
 
@@ -477,7 +536,8 @@ The [config](/reference/config) sets the timeouts.
 #### `provision`
 
 The runner calls the optional `provision` hook once per scheduled target
-after collection and before workers, app commands and the run clock start.
+after collection, while the run's services start, and before workers and
+the run clock start.
 A [test launch](/reference/context#launch) on another target provisions its
 own runtime with `demand: 1`. Standalone automation and MCP sessions also
 use `demand: 1`.
@@ -521,7 +581,6 @@ export interface EngineProvisionOptions {
   readonly overrides?: object | undefined;
   readonly runId: string;
   readonly targetName: string;
-  readonly app: EngineApp;
   readonly projectRoot: string;
   readonly headed: boolean;
   readonly demand: number;
@@ -562,10 +621,9 @@ between independent runs.
 | --- | --- |
 | `runId` | An opaque run id, for a cloud provider's build names and sweep ledgers. |
 | `targetName` | The target being prepared, for a cloud provider's tags and logs. |
-| `app` | The app the target declares; see [`EngineApp`](#engineapp). What a device installs or warms up here. |
 | `projectRoot` | The directory relative paths in the config resolve against: the config file's directory, or the run's `cwd` for a programmatic config. Resolve an engine option naming a file, such as a build to install, here and never against `process.cwd()`, which an in-process run does not change. |
 | `headed` | Whether the run asked for a visible surface (`--headed`). |
-| `demand` | Maximum number of runtimes requested, limited by available work and runner concurrency. Zero means preflight only. |
+| `demand` | Maximum number of runtimes requested, limited by available work and runner concurrency. |
 | `reservedResources` | IDs already reserved for this engine across the run. |
 | `overrides` | Settings for a dedicated launch, such as a requested local device. |
 | `signal` | Aborts on interrupt or cancellation of a dedicated launch. |
@@ -602,7 +660,6 @@ Return within 5 seconds of it.
 
 ```ts
 export interface EngineDoctorOptions {
-  readonly app: EngineApp;
   readonly projectRoot: string;
   readonly headed: boolean;
   readonly signal: AbortSignal;
@@ -618,7 +675,6 @@ export interface EngineDoctorCheck {
 
 | Field | Description |
 | --- | --- |
-| `app` | The app the target declares, as `provision` receives it. |
 | `projectRoot` | The directory relative paths in the config resolve against, as in [`provision`](#provision). |
 | `headed` | Whether the run would show the surface (`--headed`). |
 | `onEvent` | Reports one line of progress as `{ type: 'notice', message }`; `e2e doctor` prints it to stderr. |
@@ -650,8 +706,9 @@ async start({ resource, signal, onEvent }) {
   The shared worker runtime's startup signal aborts on interrupt or launch timeout.
 - A failure is memoized for the worker: every attempt on it fails with the
   same cause, and none is retried.
-- `start` never learns a URL to open; URLs arrive through
-  [`navigate`](#navigation) only.
+- `start` learns a URL only from the engine's own options or a
+  `services` value; tests' URLs arrive through
+  [`navigate`](#navigation).
 - Read what `provision` provisioned from `resource`, never from `process.env`: an
   in-process worker shares its process with the runner and every other
   target.
@@ -663,9 +720,10 @@ async start({ resource, signal, onEvent }) {
 
 ```ts
 export interface EngineStartOptions<Resource> {
+  readonly identity?: string | undefined;
+  readonly services?: Readonly<Record<string, unknown>> | undefined;
   readonly overrides?: object | undefined;
   readonly getReservedResources?: (signal: AbortSignal) => Promise<readonly string[]>;
-  readonly app: EngineApp;
   readonly projectRoot: string;
   readonly resource?: Resource;
   readonly headed: boolean;
@@ -680,8 +738,9 @@ export interface EngineRuntime<Extension extends EngineExtension = EngineExtensi
 
 | Field | Description |
 | --- | --- |
-| `app` | The app the target declares; see [`EngineApp`](#engineapp). |
+| `identity` | The `identity` declared on the target or passed to `launch()`, if any. |
 | `projectRoot` | The directory relative paths in the config resolve against, as in [`provision`](#provision). |
+| `services` | The values of the runner services available to the target, keyed by name. |
 | `overrides` | Settings for a dedicated runtime. Shared runtimes use the engine defaults. |
 | `getReservedResources` | Returns IDs currently reserved for this engine. Call it with the launch signal each time you need an extra resource. |
 | `resource` | One reservation from `provision`. A replacement runtime gets the same reservation. Omitted for engines without reservations. |
@@ -699,8 +758,8 @@ another handle. Several may be open on one runtime at once. Core closes
 each when its context ends.
 
 ```ts
-launch: async ({ basicAuth, onEvent, signal }) => {
-  const session = await client.openSession({ basicAuth, signal });
+launch: async ({ onEvent, signal }) => {
+  const session = await client.openSession({ signal });
   session.on('console', (line) => onEvent?.({ type: 'console', level: line.level, text: line.text }));
   session.on('handlerError', (error) => onEvent?.({ type: 'error', error }));
   return {
@@ -721,7 +780,6 @@ launch: async ({ basicAuth, onEvent, signal }) => {
 export interface EngineLaunchOptions<Options extends object = object> {
   readonly overrides?: Options;
   readonly id?: string;
-  readonly basicAuth?: { readonly username: string; readonly password: string };
   readonly traced?: boolean;
   readonly onTiming?: (phase: string, durationMs: number) => void;
   readonly onEvent?: (event: EngineEvent) => void;
@@ -733,7 +791,6 @@ export interface EngineLaunchOptions<Options extends object = object> {
 | --- | --- |
 | `overrides` | The [per-client settings](/reference/web#per-context-options) passed to the `launch` fixture or `launch(engine, { overrides })`. Apply them to this handle only. |
 | `id` | Opaque client ID for leases and recordings. When the runner opens a test’s own handle, this matches the attempt ID in the report. |
-| `basicAuth` | Resolved HTTP Basic credentials for `app.origin`, when the target's app declares [`basicAuth`](/reference/config#the-app-under-test). The harness has already registered the password and the base64 forms of `username:password` for redaction, so a page echoing its request headers is redacted too. A page that shows the password outside a secure field is not masked in screenshots. |
 | `traced` | The handle keeps a trace: the engine may emit `snapshot` events. |
 | `onTiming` | With [`--debug`](/reference/cli#debug-output), records one completed phase in milliseconds. Use a fixed name such as `mobile.snapshot`. Keep arguments and app content out of phase names. |
 | `onEvent` | Reports what the app did on its own, progress, and failures on a path no step awaited. See [Events](#events). |
@@ -952,6 +1009,7 @@ reads `MASKING_UNPROVEN`, not a missing screenshot.
 
 ```ts
 export interface EngineSnapshot {
+  readonly withheld?: string;
   readonly location?: string;
   readonly root: SemanticNode;
   readonly viewport: ViewportSize;
@@ -982,6 +1040,7 @@ export interface EngineObserveOptions {
 
 | Field | Description |
 | --- | --- |
+| `withheld` | Why this screen must stay out of automated use, as one sentence. An observation for the agent fails with `POLICY_DENIED` and this reason, and the trace and failure evidence leave the screen out. A test's own reads still see the tree. Set it for a screen the engine reached outside what the app may show, such as a file outside a `file:` app's directory. |
 | `location` | Where the surface is, as an opaque address the platform understands: a URL on a document platform, the foreground screen or activity on a device, the front window on a desktop. The harness shows it to the model and the report, anchors trace replay on it, and applies the origin policy to it only when it parses as a URL. Omit it when the platform has no notion of a current location. |
 | `root` | The tree under one root the engine minted. The root's id must be stable for the surface across observations: `perform(root, swipe)` is the viewport swipe, and the harness addresses it from an earlier observation, possibly one taken before a `restart` or `reset`. So the root swipe must not depend on a live handle from that observation. A platform with several top-level elements, such as a device's windows, wraps them in a root of its own. |
 | `viewport` | The viewport size in the platform's logical unit: CSS pixels in a browser, points on iOS and macOS, and dp or physical pixels on Android. `SemanticNode.rect`, `ViewportPoint`, and `Engine.performAt` all use this unit. |
@@ -1401,130 +1460,94 @@ export function parseKey(key: string): ParsedKey | undefined;
 
 ### App
 
-The app under test is declared on the target (`targets: [{ engine, app }]`,
-see [the app under test](/reference/config#the-app-under-test)); an engine
-only drives it. The harness checks the shape of every field. Then it hands
-the declaration to [`validate`](#validate) at config load.
+<a id="validate" />
+<a id="engineapp" />
 
-| Target field | Reaches the engine as |
-| --- | --- |
-| `url` | `validate`, and `app.declared.url`. Browser engines open it in `openApp`. |
-| the origin of `url`, on the run's port | `app.origin` in `provision`, `start`, and `doctor` |
-| the site of `url` | `app.site` in `provision`, `start`, and `doctor` |
-| `basicAuth` | `validate`, and resolved in [`launch`](#launch) |
-| `bundleId`, `appPath`, `linkBase`, `launchArguments`, `permissions` | `validate`, and `app.declared`, as the target declared them |
-| `command`, `readyUrl` | Never. The runner starts the app. |
-
-`CommandConfig` is exported from `e2e`, not `e2e/engine`.
-
-#### `validate`
-
-Checks the declared app at config load, synchronously.
+The engine factory takes the app under test, checks it when called, and
+throws `INVALID_CONFIG` for missing or unsupported fields. The target keeps
+`identity` (passed to [`start`](#start)), `environment`, and `needs`. For an
+app the runner starts as a [`server()`](/reference/config#server) service,
+declare its name on `service` and read its `url` from `services` in `start`,
+as `web({ app: { service } })` does.
 
 ```ts
-validate(app, { fileApp }) {
-  if (app.url === undefined) throw new ConfigurationError('INVALID_CONFIG', 'kiosk needs app.url');
-  if (fileApp) throw new ConfigurationError('INVALID_CONFIG', 'kiosk cannot open a file from this machine');
-},
+import { canonicalDigest, defineEngine, normalizeBaseUrl } from '@e2e-dev/core/engine';
+
+export function kiosk(options: { host: string; app: { url: string } }): KioskEngine {
+  const base = normalizeBaseUrl(options.app.url);
+  return defineEngine({
+    // ...
+    appIdentity: base.origin + base.basePath,
+    appFingerprint: canonicalDigest({ url: base.href }),
+    async start({ signal }) {
+      const client = await connect(options.host, { signal });
+      return {
+        async launch() {
+          const session = await client.openSession();
+          return { baseUrl: base.href, /* ... */ dispose: () => session.dispose() };
+        },
+        dispose: () => client.close(),
+      };
+    },
+  });
+}
 ```
 
-- It runs for every target the engine serves, with `{}` for a target that
-  declares no `app`. Core checks `url`, `basicAuth`, and the shape of every
-  field first; what the platform needs is the engine's to say.
-- `basicAuth.password` is a placeholder here, so an error can never show
-  it. The password reaches [`launch`](#lifecycle).
-- `@e2e-dev/web` requires `url`; `@e2e-dev/mobile` requires `bundleId` or
-  `appPath` and refuses `url`.
-- Standalone launch passes the first client's `options.overrides` here
-  before startup. Validate them without changing shared runtime defaults.
-- `options.fileApp` is set when the app's `url` names a file on the
-  runner's disk. Core allows one by default and checks every file navigation
-  against that disk, so refuse it here on a surface that cannot read that
-  disk, such as a browser on another machine. The harness checks only the
-  snapshot's `location`, so `observe` must report the location of the
-  top-level document it read, and leave out a child document unless both the
-  document read and the browser's URL for it after the read are the app's. A
-  URL taken before the read decides nothing.
-- `launchArguments` arrives as the target wrote it, a list or an object, and
-  `permissions` as a map or `'all'`. Refuse a form the platform cannot honor.
-- Return `{ appIdentity }` to bind saved sessions and cached traces when the
-  app has no `url`: a stable, non-secret identity such as a bundle id or a
-  resolved build path. A target's own `app.identity`, and then its URL, come
-  first.
-- The harness prefixes the message with the target's name. A runner error
-  keeps its code; anything else becomes `INVALID_CONFIG`.
+- Take the app in an `app` option, as the built-in factories do, and refuse
+  an unknown key in it.
+- A handle that opens URLs declares `baseUrl`, normally the app's URL. Core
+  uses its origin to label routes and record same-origin paths in replays.
+  Replay cache and saved session entries key on the target's `identity`, then
+  the engine's `appIdentity`, then `baseUrl`'s origin and base path. Without
+  any of those, they key on the target, the engine, and the environment alone.
+  The engine resolves `navigate` URLs itself with
+  [`resolveNavigationUrl`](#resolvenavigationurl), which allows any `http:` or
+  `https:` URL and `about:blank`.
+- A `file:` `baseUrl` restricts `file:` navigation to files inside that file's
+  directory (never outside it or to a directory), keeps observations inside
+  that directory, and turns screenshots off for automated observations.
+  The harness checks only the snapshot's `location`, so `observe` must
+  report the location of the top-level document it read, and leave out a
+  child document unless both the document read and the browser's URL for it
+  after the read are the app's. A URL taken before the read decides nothing.
+- Set `allowPixels: false` on a handle whose screenshots must never reach a
+  model. It defaults to `true`, but `false` for a `file:` `baseUrl`.
+- Set `mayWithhold: false` only on a handle whose `observe` never withholds a
+  screen, to skip extra checks around automated locator reads. It defaults to
+  `true`, and a `file:` `baseUrl` always checks.
+- HTTP Basic credentials, request headers, and other secrets the engine
+  sends are its own to keep out of events and errors. The harness redacts
+  the values in `config.secrets`, `launch(..., { secrets })`, and the
+  engine's `redactions`. Call [`validateRedactionValue`](#validateredactionvalue)
+  in the factory to reject a credential that's too short to redact.
 
-| Throws | When |
-| --- | --- |
-| `INVALID_CONFIG` | A field the platform needs is missing, or the engine cannot drive one. From the harness: an `appIdentity` that is not a non-empty string. |
+#### App identity helpers
+
+`canonicalDigest(value)` hashes a JSON value in its RFC 8785 canonical form
+and returns the lowercase SHA-256 hex that `appFingerprint` takes.
+`portableAppPath(appPath, projectRoot?)` normalizes a build path the same way
+on every machine for `appIdentity` or `reportAppFingerprint`: backslashes
+become `/`, `.` and `..` segments collapse, and a trailing slash is dropped.
+Without `projectRoot`, an absolute path stays absolute and a relative one is
+not resolved against the working directory. With `projectRoot`, a path inside
+the project becomes relative to `projectRoot` so `reportAppFingerprint`
+matches across checkouts in different directories, while paths outside stay
+as given.
 
 ```ts
-export interface EngineAppDeclaration {
-  readonly url?: string;
-  readonly basicAuth?: EngineBasicAuth;
-  readonly [field: string]: unknown;
-}
+export function canonicalDigest(value: unknown): string;
+export function portableAppPath(appPath: string, projectRoot?: string): string;
+export function portableAppPath(appPath: undefined, projectRoot?: string): undefined;
+export function portableAppPath(appPath: string | undefined, projectRoot?: string): string | undefined;
+```
 
-export interface EngineBasicAuth {
-  readonly username: string;
-  readonly password: string | Secret;
-}
+`AppPermissionState` is exported from `e2e/engine`, and `LaunchArgumentValue`
+and `LaunchArguments` from `@e2e-dev/core` and `e2e`, for an engine that takes
+the same `permissions` and `launchArguments` as the built-in ones.
 
-export interface EngineValidateOptions {
-  readonly overrides?: object | undefined;
-  readonly fileApp?: boolean;
-}
-
-export interface EngineValidateResult {
-  readonly appIdentity?: string;
-}
-
+```ts
 export type AppPermissionState = 'grant' | 'deny' | 'reset';
 ```
-
-`LaunchArgumentValue` and `LaunchArguments` are exported from `@e2e-dev/core` and `e2e`.
-
-| Field | Description |
-| --- | --- |
-| `bundleId` | The installed app to launch. |
-| `appPath` | The build to install, relative to `projectRoot`. |
-| `launchArguments` | A list of strings, or an object of `LaunchArgumentValue`s with every `undefined` property left out. An iOS or macOS engine spells an object as user defaults (`-name value`); an engine for another platform spells it its own way. |
-| `permissions` | The permissions the app holds, by name: `'grant'` for held, `'deny'` for refused, `'reset'` for not asked for yet, so the OS asks again. What each state means on the platform is the engine's; a device sets them before every fresh launch. `'all'` grants every permission the engine can grant. |
-
-#### `EngineApp`
-
-The resolved app, as `provision`, `start`, and `doctor` receive it: the
-normalized URL, its origin and site, and the declaration `validate` accepted,
-with every relative path as written. Resolve a URL a test writes against
-`base`. Scope a credential the engine injects to the exact origin. Apply the
-site to observed frames with [`sameSite`](#site-helpers).
-
-```ts
-const { url } = resolveNavigationUrl(written, app.base);
-if (new URL(request.url).origin === app.origin) request.headers.set('x-api-key', key);
-```
-
-```ts
-export interface EngineApp {
-  readonly origin?: string;
-  readonly base?: NormalizedBaseUrl;
-  readonly site?: string;
-  readonly declared: EngineAppDeclaration;
-}
-
-export interface NormalizedBaseUrl {
-  readonly href: string;
-  readonly origin: string;
-  readonly basePath: string;
-}
-```
-
-| Field | Description |
-| --- | --- |
-| `base` | The app's `url` as core normalized it, on the run's port: what [`resolveNavigationUrl`](#resolvenavigationurl) resolves a relative URL against. A file app has one, with `origin` `file://`. Absent when the app has no URL, and for a free port the run has not assigned. |
-| `origin` | The app URL's origin on the run's port (`scheme://host:port`, as `URL.origin` serializes it). Absent when the app has no URL or its URL is a file, and for a free port the run has not assigned (`e2e doctor`). |
-| `site` | The app URL's registrable domain. Absent when the app has no URL or its URL is a file. |
-| `declared` | The declaration [`validate`](#validate) accepted. |
 
 ### Navigation
 
@@ -1662,7 +1685,7 @@ each code to the error a test sees.
 | `CANCELLED` | infrastructure `CANCELLED` | no |
 | `UNSUPPORTED_CAPABILITY` | configuration `UNSUPPORTED_CAPABILITY` | no |
 | `INVALID_STATE` | `APP_NOT_OPEN` | no |
-| `APP_UNREACHABLE` | infrastructure `APP_UNREACHABLE` (core attaches the `app.url` / `app.command` hint) | no |
+| `APP_UNREACHABLE` | infrastructure `APP_UNREACHABLE` (core attaches a hint naming the app's service, or how to start one) | no |
 | `ENGINE_FAILURE`, any non-`EngineError` | infrastructure `ENGINE_FAILURE` | no |
 
 #### `EngineError`
@@ -1769,14 +1792,15 @@ carrying a copy.
 | [`matchesText`, `toTextPattern`, `describePattern`](#text-patterns) | `boolean`, `TextPattern`, `string` |
 | [`resolveExpression`](#resolveexpression) | `SemanticNode[]` |
 | [`urlMatches`](#urlmatches) | `boolean` |
-| [`resolveNavigationUrl`](#resolvenavigationurl) | `{ url }` |
-| [`sameSite`](#site-helpers) | `boolean` |
+| [`normalizeBaseUrl`, `resolveNavigationUrl`, `leftFileApp`](#resolvenavigationurl) | `NormalizedBaseUrl`, `{ url }`, `string \| undefined` |
+| [`siteOf`, `sameSite`](#site-helpers) | `string`, `boolean` |
 | [`pollCondition`, `Deadline`](#pollcondition) | `Promise<void>`, `Deadline` |
 | [`validateJsonValue`](#validatejsonvalue) | `void` |
 | [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
 | [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
 | [`raceAbort`, `callAborted`, `withTimeout`, `sleep`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `EngineError`, `Promise<T>`, `Promise<void>`, `Promise<void>` |
 | [`CallBudget`, `waitDeadline`, `translateCallFailure`](#callbudget) | `CallBudget`, `Deadline`, `Error` |
+| [`validateRedactionValue`](#validateredactionvalue) | `void` |
 | [`isSecret`](#issecret) | `boolean` |
 | `OperationQueue` | Call `queue.run(work, signal?)` on the same queue to run async functions in order. Aborting skips a waiting call. Work already running keeps its turn until it settles. |
 | `guardKeyboard(keyboard, owner?)` | A keyboard that rejects secret arguments with `POLICY_DENIED`. The owner defaults to `screen`. |
@@ -1934,21 +1958,28 @@ urlMatches('https://shop.test/cart', '/cart', 'https://shop.test/'); // true
 
 #### `resolveNavigationUrl`
 
-The browser rule for a URL a test or the agent navigates to, for `navigate`
-and for a member that navigates on its own, such as `screen.navigate`.
-Resolves `input` against
-the app's base URL, [`EngineApp.base`](#engineapp), and refuses every scheme
-but `http:` and `https:`, except the exact `about:blank`.
+`normalizeBaseUrl` accepts HTTPS, loopback HTTP, or a local file. It throws
+`INVALID_APP_URL` for an invalid base, including one with credentials, a query,
+or a fragment. Use that base to resolve navigation and check observations.
 
 ```ts
+export function normalizeBaseUrl(raw: string): NormalizedBaseUrl;
 export function resolveNavigationUrl(input: string, base: NormalizedBaseUrl | undefined): { url: string };
+export function leftFileApp(location: string | undefined, base: NormalizedBaseUrl | undefined): string | undefined;
 ```
+
+`resolveNavigationUrl` resolves a test or agent navigation against the
+handle's [`baseUrl`](#app). The rules below apply to the resolved URL.
+For an observation, pass the document's URL to `leftFileApp`. It returns
+a reason to set [`withheld`](#observation) when a file app reaches a file outside
+its directory or a directory listing, and `undefined` otherwise.
 
 ```ts
-const { url } = resolveNavigationUrl('/cart', app.base);
+const base = normalizeBaseUrl('https://shop.example.com');
+const { url } = resolveNavigationUrl('/cart', base);
 ```
 
-- Any `http(s)` origin is admitted: a click can reach one just as well.
+- Navigation allows any `http(s)` origin and the exact URL `about:blank`.
 - A `file:` URL passes only when the base is itself a file, and only for a
   file in that file's directory or below it, never a directory.
 
@@ -1959,11 +1990,15 @@ const { url } = resolveNavigationUrl('/cart', app.base);
 
 #### Site helpers
 
-`sameSite` tells whether a URL is on a site, a registrable domain such as
-[`EngineApp.site`](#engineapp).
+`siteOf` returns a hostname's site, its registrable domain, and `sameSite`
+tells whether a URL is on a site, such as the app's. `isLoopbackHost` tells
+whether a hostname is this machine (`localhost`, `*.localhost`, `127.0.0.0/8`,
+or `::1`), where plain HTTP is allowed and a port can change between runs.
 
 ```ts
+export function siteOf(hostname: string): string;
 export function sameSite(url: string | URL, site: string): boolean;
+export function isLoopbackHost(hostname: string): boolean;
 ```
 
 #### `pollCondition`
@@ -2151,6 +2186,16 @@ an `EngineError` from any copy of the contract as they are, applies the rule
 anything else `ENGINE_FAILURE`, or `ACTION_MAY_HAVE_COMMITTED` once input went
 out. An engine with its own failures, such as a protocol's "node is gone",
 maps those first and hands the rest to `translateCallFailure`.
+
+#### `validateRedactionValue`
+
+Checks a value before the engine returns it from `redactions()`. Throws
+`INVALID_CONFIG` unless the value is a string of at least six Unicode code
+points. The error names the field by its `label` and omits the value.
+
+```ts
+export function validateRedactionValue(value: unknown, label: string): asserts value is string;
+```
 
 #### `isSecret`
 
@@ -2578,7 +2623,7 @@ screen: (screen) => ({
 
 Implement [`screens.url`](#screens) to enable the runner's
 [browser matchers](/reference/expect#browser-matchers). The runner resolves
-relative URLs against `app.url`. For a window without a base URL, use an
+relative URLs against the handle's `baseUrl`. For a window without a base URL, use an
 absolute URL or a regular expression.
 
 Implement `screens.title` if listing windows can return a placeholder title.

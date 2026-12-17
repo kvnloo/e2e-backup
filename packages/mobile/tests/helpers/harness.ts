@@ -1,5 +1,4 @@
 import type {
-  EngineApp,
   EngineCall,
   EngineNoticeEvent,
   EngineEvent,
@@ -15,12 +14,12 @@ import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
 import { afterEach } from 'vitest';
 import { buildEngine, mobileRuntime, type MobileExtension, type MobileEngine } from '../../src/engine.ts';
-import type { LaunchPermissions, MobileOptions, MobilePlatform } from '../../src/options.ts';
+import type { MobileOptions, MobilePlatform } from '../../src/options.ts';
 import type { DeviceConnection, MobileResource, SlotBinding } from '../../src/bindings.ts';
 import type { MobileContextMembers } from '../../src/device.ts';
 import type { StateCommandRunner } from '../../src/state/index.ts';
 import type { AgentDeviceSurface } from '../../src/surface.ts';
-import type { ResolvedLaunchArguments } from '../../src/launch-arguments.ts';
+import type { MobileAppDeclaration } from '../../src/app.ts';
 import { obj } from '../../src/objects.ts';
 import type { MobileKeyboard, MobileNavigateOptions } from '../../src/fixtures.ts';
 import { surfaceOf, type MobileHandle } from '../../src/handle.ts';
@@ -49,6 +48,7 @@ export function cleanup(reuse?: boolean | AbortSignal): { readonly signal: Abort
 }
 
 export interface StartOptions {
+  readonly identity?: string;
   readonly getReservedResources?: () => Promise<readonly string[]>;
   readonly resource?: MobileResource | null;
   readonly signal?: AbortSignal;
@@ -61,7 +61,6 @@ export interface Harness {
   readonly fake: FakeClient;
   readonly sessions: string[];
   readonly connections: (DeviceConnection | undefined)[];
-  readonly app: EngineApp;
   readonly events: EngineEvent[];
   readonly worker: EngineRuntime<MobileExtension>;
   readonly handle: MobileHandle;
@@ -71,14 +70,7 @@ export interface Harness {
   open(options?: Partial<EngineLaunchOptions>): Promise<MobileHandle>;
 }
 
-export type HarnessOptions = Partial<MobileOptions> & {
-  readonly bundleId?: string | undefined;
-  readonly appPath?: string | undefined;
-  readonly launchArguments?: ResolvedLaunchArguments | undefined;
-  readonly permissions?: LaunchPermissions | undefined;
-  readonly linkBase?: string | undefined;
-  readonly identity?: string | undefined;
-};
+export type HarnessOptions = Partial<Omit<MobileOptions, 'app'>> & MobileAppDeclaration;
 
 function firstBinding(device: MobileOptions['device']): SlotBinding {
   if (typeof device === 'string') return { device };
@@ -115,17 +107,17 @@ export function harness(options: HarnessOptions = {}, pinned = true, stateRunner
   const sessions: string[] = [];
   const connections: (DeviceConnection | undefined)[] = [];
   const events: EngineEvent[] = [];
-  const { bundleId, appPath, launchArguments, permissions, linkBase, identity, ...engineOptions } = options;
+  const { bundleId, appPath, launchArguments, permissions, linkBase, ...engineOptions } = options;
+  const app = obj({ bundleId: bundleId ?? (pinned ? 'Settings' : undefined), appPath, launchArguments, permissions, linkBase });
   const runtime = {
-    ...mobileRuntime({ platform: 'ios', ...engineOptions }, (session, connection) => {
+    ...mobileRuntime({ platform: 'ios', app: app as MobileOptions['app'], ...engineOptions }, (session, connection) => {
       sessions.push(session);
       connections.push(connection);
       return fake.client;
-    }),
+    }, undefined, app),
     stateRunner,
   };
   const engine = buildEngine(runtime);
-  const app: EngineApp = { declared: obj({ bundleId: bundleId ?? (pinned ? 'Settings' : undefined), appPath, launchArguments, permissions, linkBase, identity }) };
   let worker: EngineRuntime<MobileExtension> | undefined;
   let handle: MobileHandle | undefined;
   const h: Harness = {
@@ -134,7 +126,6 @@ export function harness(options: HarnessOptions = {}, pinned = true, stateRunner
     fake,
     sessions,
     connections,
-    app,
     events,
     get worker() {
       if (worker === undefined) throw new Error('no worker: call start() first');
@@ -154,7 +145,6 @@ export function harness(options: HarnessOptions = {}, pinned = true, stateRunner
       const prepared = await engine.provision!({
         runId: 'run-1',
         targetName: 'ios',
-        app,
         projectRoot: PROJECT_ROOT,
         headed: false,
         demand: 1,
@@ -165,10 +155,10 @@ export function harness(options: HarnessOptions = {}, pinned = true, stateRunner
       if (prepared.dispose !== undefined) track(prepared as Required<Pick<typeof prepared, 'dispose'>>);
       return prepared;
     },
-    start: async ({ resource: data, getReservedResources = async () => [], signal = new AbortController().signal, onEvent = () => undefined } = {}) => {
+    start: async ({ identity, resource: data, getReservedResources = async () => [], signal = new AbortController().signal, onEvent = () => undefined } = {}) => {
       const binding = firstBinding(engineOptions.device);
       const own = data === null ? undefined : (data ?? { binding, session: runtime.pool.sessionFor('run-1', 0, 'ios'), runId: 'run-1', targetName: 'ios' });
-      worker = track(await engine.start!({ app, getReservedResources, projectRoot: PROJECT_ROOT, headed: false, signal, onEvent, ...(own === undefined ? {} : { resource: own }) }));
+      worker = track(await engine.start!({ identity, getReservedResources, projectRoot: PROJECT_ROOT, headed: false, signal, onEvent, ...(own === undefined ? {} : { resource: own }) }));
       return worker;
     },
     open: async (overrides = {}) => {
@@ -232,7 +222,7 @@ export function navigatorFor(h: Harness): (url: string, options?: MobileNavigate
 export async function openHandle(h: Harness, options: StartOptions = {}): Promise<MobileHandle> {
   await h.start(options);
   const handle = await h.open();
-  const { declared } = h.app;
+  const declared = h.runtime.app;
   if (declared['bundleId'] !== undefined || declared['appPath'] !== undefined) await handle.openApp!(undefined, operation());
   return handle;
 }

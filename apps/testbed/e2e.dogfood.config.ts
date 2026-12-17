@@ -1,4 +1,4 @@
-import type { E2EConfig } from 'e2e';
+import { server, type E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 import { defineTool } from 'e2e/agent';
 import { gateway, tool } from 'ai';
@@ -37,14 +37,13 @@ const resetExpenses = defineTool(
 export default {
   projectId: 'dev.e2e.testbed-dogfood',
   tests: 'tests-dogfood/**/*.e2e.ts',
+  services: {
+    app: server({ executable: 'node', args: ['dogfood/server.mjs'], env: { PORT: '4310' }, port: 4310 }),
+  },
   targets: [
     {
       name: 'web',
-      engine: web(),
-      app: {
-        url: APP_URL,
-        command: { executable: 'node', args: ['dogfood/server.mjs'], env: { PORT: '4310' } },
-      },
+      engine: web({ app: { service: 'app' } }),
     },
   ],
   timeout: 300_000,

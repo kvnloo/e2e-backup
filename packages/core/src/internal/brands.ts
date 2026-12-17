@@ -10,6 +10,7 @@ export const secretReferenceBrand: unique symbol = Symbol.for('e2e.secret.refere
 export const credentialBrand = brand('e2e.credential');
 export const uniqueBrand = brand('e2e.unique');
 export const testCaseBrand = brand('e2e.testCase');
+export declare const engineServiceType: 'e2e.engine.service.v1';
 export declare const engineSurfaceTypes: 'e2e.engine.surface.v2';
 export const locatorBrand = brand('e2e.locator');
 export const pollScopesBrand: unique symbol = Symbol.for('e2e.pollScopes.v1');

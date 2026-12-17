@@ -15,13 +15,13 @@ import type { CacheMode, ModelInstance, PassOptions } from '@e2e-dev/core/lib/ty
 import type { ProjectConfig, RecordingMode } from '../types/project.ts';
 import { resolveSnapshotPathTemplate } from './snapshot-path.ts';
 import { isModelInstance, runLimits } from '@e2e-dev/core/lib/config/agent';
-import { basicAuthPasswords, checkBasicAuthSecrets } from '@e2e-dev/core/lib/config/basic-auth';
-import { isCiMode, resolveAgents, resolveCacheConfig, resolveSecrets, withProjectSecrets, type CacheDirSource, type ResolvedConfig as AutomationConfig } from '@e2e-dev/core/lib/config/resolve';
+import { isCiMode, resolveAgents, resolveAvailableSecrets, resolveCacheConfig, resolveSecrets, withProjectSecrets, type CacheDirSource, type ResolvedConfig as AutomationConfig } from '@e2e-dev/core/lib/config/resolve';
 import { resolveExpectConfig } from './expect-group.ts';
-import { bindTargets, digestTargets, resolveTargets, type PortAssignments, type ResolvedTarget } from './targets.ts';
+import { digestTargets, resolveTargets, type ResolvedTarget } from './targets.ts';
+import { registerEngineRedactions, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 
-export { isCiMode, resolveAvailableSecrets, type ResolvedCredential, type ResolvedLimits } from '@e2e-dev/core/lib/config/resolve';
-export type { PortAssignments, ResolvedTarget } from './targets.ts';
+export { isCiMode, type ResolvedCredential, type ResolvedLimits } from '@e2e-dev/core/lib/config/resolve';
+export type { ResolvedTarget } from './targets.ts';
 
 export interface ResolvedConfig extends AutomationConfig {
   /** Host store every produced artifact is handed to; undefined keeps files local only. */
@@ -31,8 +31,6 @@ export interface ResolvedConfig extends AutomationConfig {
   readonly projectId: string;
   readonly configPath: string | undefined;
   readonly targets: readonly ResolvedTarget[];
-  /** The free ports the run assigned (`assignPorts`), by target name; empty until it did. */
-  readonly ports: PortAssignments;
   readonly tests: readonly string[];
   readonly toPass: Readonly<Required<PassOptions>>;
   /** The tolerance and scale a `toHaveScreenshot` call starts from: the config's `expect.toHaveScreenshot` over the defaults. */
@@ -101,8 +99,8 @@ const TOP_LEVEL_KEYS = new Set([
   'telemetry',
 ]);
 
-const APP_BELONGS_TO_TARGET =
-  "the app under test is declared on its target: targets: [{ engine: web(), app: { url } }] for a browser, targets: [{ engine: mobile({ platform }), app: { bundleId } }] for a device";
+const APP_BELONGS_TO_ENGINE =
+  "the engine takes the app under test: targets: [{ engine: web({ app: { url } }) }] for a browser, targets: [{ engine: mobile({ platform, app: { bundleId } }) }] for a device";
 
 const REMOVED_TOP_LEVEL_KEYS: ReadonlyMap<string, string> = new Map([
   ['specVersion', 'delete it; the runner version is the format version'],
@@ -115,12 +113,12 @@ const REMOVED_TOP_LEVEL_KEYS: ReadonlyMap<string, string> = new Map([
 const FOREIGN_TOP_LEVEL_KEYS: Readonly<Record<string, string>> = {
   testDir: 'test files are selected by tests, a glob such as "tests/**/*.e2e.ts"',
   testMatch: 'test files are selected by tests, a glob such as "tests/**/*.e2e.ts"',
-  app: APP_BELONGS_TO_TARGET,
-  url: APP_BELONGS_TO_TARGET,
-  baseURL: APP_BELONGS_TO_TARGET,
-  baseUrl: APP_BELONGS_TO_TARGET,
-  webServer: 'the runner starts the app from the target: targets: [{ engine: web(), app: { url, command: { executable, args } } }]',
-  use: "browser options are engine options (engine: web({ ... })), and the app under test is the target's app: { url }",
+  app: APP_BELONGS_TO_ENGINE,
+  url: APP_BELONGS_TO_ENGINE,
+  baseURL: APP_BELONGS_TO_ENGINE,
+  baseUrl: APP_BELONGS_TO_ENGINE,
+  webServer: "the runner starts the app as a service: services: { frontend: server({ executable, args: ({ port }) => [...] }) }, targets: [{ engine: web({ app: { service: 'frontend' } }) }]",
+  use: 'browser options are engine options, and so is the app under test: engine: web({ app: { url }, ... })',
   projects: 'one target per browser or device: targets: [{ engine }]',
   agent: 'agents are named: agents: { default: <what agent held> }; e2e run --agent <name> runs with another',
   screen: 'the test-id attribute is an engine option: engine: web({ testIdAttribute })',
@@ -129,11 +127,6 @@ const FOREIGN_TOP_LEVEL_KEYS: Readonly<Record<string, string>> = {
 function unknownTopLevelKeyHint(key: string): string {
   const foreign = FOREIGN_TOP_LEVEL_KEYS[key];
   return foreign === undefined ? didYouMean(key, [...TOP_LEVEL_KEYS]) : `; ${foreign}`;
-}
-
-export function resolveProjectConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConfig {
-  const env = options.env ?? process.env;
-  return resolveConfig(withProjectSecrets(raw, env), options);
 }
 
 interface ConfigOptions {
@@ -145,8 +138,22 @@ interface ConfigOptions {
   cli?: CliOverrides;
 }
 
-function resolveConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConfig {
+function configEngines(raw: unknown): readonly Pick<ResolvedTarget['engine'], 'redactions'>[] {
+  const targets = isRecord(raw) ? raw['targets'] : undefined;
+  if (!Array.isArray(targets)) return [];
+  return targets.flatMap((target: unknown) => isRecord(target) && isRecord(target['engine']) ? [target['engine']] : []);
+}
+
+export function registerAvailableSecrets(raw: ProjectConfig): void {
+  const secrets = resolveAvailableSecrets(raw, process.env);
+  registerEngineRedactions(configEngines(raw), secrets);
+  registerStaticSecrets(secrets);
+}
+
+export function resolveProjectConfig(input: ProjectConfig, options: ConfigOptions): ResolvedConfig {
+  registerEngineRedactions(configEngines(input));
   const env = options.env ?? process.env;
+  const raw = withProjectSecrets(input, env);
   const cli = options.cli ?? {};
   const ci = isCiMode(env);
 
@@ -169,7 +176,7 @@ function resolveConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConf
   const recordings = runRecordings(raw, cli);
   const fullyParallel = optionalBoolean(raw.fullyParallel, 'fullyParallel');
   const failOnAppError = optionalBoolean(raw.failOnAppError, 'failOnAppError');
-  const targets = resolveTargets(raw.targets, options.projectRoot, (target, where) => {
+  const targets = resolveTargets(raw.targets, (target, where) => {
     const own = optionalBoolean(target.fullyParallel, `${where} fullyParallel`);
     return {
       trace: targetRecording(recordings.trace, target.trace, `${where} trace`, 'trace'),
@@ -207,20 +214,19 @@ function resolveConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConf
   const artifactStore = resolveArtifactStore(raw);
 
   const projectId = resolveProjectId(raw.projectId, options.projectRoot);
-  const { credentials, secrets, allSecrets } = resolveSecrets(raw, env, basicAuthPasswords(targets));
-  checkBasicAuthSecrets(targets, secrets, credentials);
+  const { credentials, secrets, allSecrets } = resolveSecrets(raw, env);
   const { agents, agentNames, agent } = resolveAgents(raw.agents, cli.agents);
   const limits = runLimits(agents.values());
   const { cache, source: cacheSource } = resolveCacheConfig(raw.cache, ci, options.projectRoot, cli, env);
   const output = options.runnerOutput ?? resolveOutputDir(raw.output, cli.output, options.projectRoot);
 
+  registerEngineRedactions(targets.map((target) => target.engine), allSecrets);
   const resolved: ResolvedConfig = {
     projectId,
     projectRoot: options.projectRoot,
     configPath: options.configPath,
     ci,
     targets,
-    ports: {},
     tests,
     timeout,
     launchTimeout,
@@ -254,10 +260,6 @@ function resolveConfig(raw: ProjectConfig, options: ConfigOptions): ResolvedConf
   const mode = options.runnerOutput === undefined ? options.outputMode ?? 'run' : 'bootstrap';
   validateOutput(resolved, mode, named, cacheSource);
   return resolved;
-}
-
-export function assignPorts<Config extends ResolvedConfig>(config: Config, ports: PortAssignments): Config {
-  return { ...config, targets: bindTargets(config.targets, config.projectRoot, ports), ports };
 }
 
 const OUTPUT_OWNED_DIRS = ['results', 'sessions', 'videos'] as const;
@@ -566,7 +568,22 @@ function computeConfigDigest(
     );
   }
   sanitized['targets'] = digestTargets(targets);
+  const services = digestServices(raw.services);
+  if (services !== undefined) sanitized['services'] = services;
   return canonicalDigest(sanitized);
+}
+
+function digestServices(services: unknown): unknown {
+  if (!isRecord(services)) return undefined;
+  const entries = Object.entries(services).flatMap(([name, service]) => {
+    if (!isRecord(service)) return [];
+    const needs = isRecord(service['needs']) ? Object.keys(service['needs']).toSorted() : [];
+    return [[name, {
+      autoStart: service['autoStart'] !== false,
+      ...(needs.length === 0 ? {} : { needs }),
+    }] as const];
+  });
+  return entries.length === 0 ? undefined : entries;
 }
 
 function digestAgents(agents: NonNullable<ProjectConfig['agents']>): unknown {

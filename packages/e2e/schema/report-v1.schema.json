@@ -679,6 +679,8 @@
         "id": { "type": "string", "minLength": 1 },
         "index": { "type": "integer", "minimum": 0 },
         "platform": { "type": "string", "minLength": 1 },
+        "appIdentity": { "type": "string", "minLength": 1 },
+        "appFingerprint": { "$ref": "#/$defs/sha256" },
         "baseOrigin": { "type": "string", "format": "uri" },
         "environment": { "enum": ["test", "staging", "production"] },
         "engine": {

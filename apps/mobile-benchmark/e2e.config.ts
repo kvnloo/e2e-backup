@@ -15,12 +15,14 @@ export const ios = mobile({
   platform: 'ios',
   device: iosDevices === undefined || iosDevices.length !== 1 ? iosDevices : iosDevices[0],
   session: 'e2e-mobile-benchmark-ios',
+  app: { bundleId: APP_ID, appPath: process.env.E2E_MOBILE_BENCHMARK_IOS_APP },
   transition: 1_500,
 });
 
 export const android = mobile({
   platform: 'android',
   session: 'e2e-mobile-benchmark-android',
+  app: { bundleId: APP_ID, appPath: process.env.E2E_MOBILE_BENCHMARK_ANDROID_APP },
   transition: 1_500,
 });
 
@@ -31,12 +33,12 @@ export default {
     {
       name: 'ios-simulator',
       engine: ios,
-      app: { bundleId: APP_ID, appPath: process.env.E2E_MOBILE_BENCHMARK_IOS_APP, identity: `${APP_ID}-ios` },
+      identity: `${APP_ID}-ios`,
     },
     {
       name: 'android-emulator',
       engine: android,
-      app: { bundleId: APP_ID, appPath: process.env.E2E_MOBILE_BENCHMARK_ANDROID_APP, identity: `${APP_ID}-android` },
+      identity: `${APP_ID}-android`,
     },
   ],
   workers: Math.max(1, iosDevices?.length ?? 1),

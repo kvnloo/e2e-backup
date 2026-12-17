@@ -18,11 +18,11 @@ afterEach(() => {
 
 function fakeConfig(behavior = '{}', extra = ''): string {
   return `import type { E2EConfig } from 'e2e';
-import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'fake', engine: createFakeEngine(${behavior}).engine, app: FAKE_APP }],
+  targets: [{ name: 'fake', engine: createFakeEngine(${behavior}).engine }],
   workers: 1,
   cache: 'off',${extra}
 } satisfies E2EConfig;
@@ -334,10 +334,10 @@ test('x', async () => { if (!existsSync(new URL('../x-ready', import.meta.url)))
 
   it('keeps a filtered target in rerun history until the config removes it', () => {
     const project = fixture({
-      'e2e.config.ts': `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+      'e2e.config.ts': `import { createFakeEngine } from '../../helpers/fake-engine.ts';
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: ['fake', 'retired'].map(name => ({ name, engine: createFakeEngine().engine, app: FAKE_APP })),
+  targets: ['fake', 'retired'].map(name => ({ name, engine: createFakeEngine().engine })),
   workers: 1,
   cache: 'off',
 };

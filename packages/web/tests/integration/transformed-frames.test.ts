@@ -6,7 +6,7 @@ import { launch, prepare, type PreparedEngine } from '@e2e-dev/core';
 import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 import { web, type BrowserName } from '../../src/index.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
-import { appAt, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { call, openHandle, startWorker } from '../helpers/harness.ts';
 
 const FRAME_DOCUMENT = "<style>body{margin:0}button{display:block;float:left;width:100px;height:40px;margin:0;border:0}</style><button onclick='top.clicked.push(this.textContent)'>Left</button><button onclick='top.clicked.push(this.textContent)'>Right</button>";
 
@@ -74,7 +74,7 @@ describe('an iframe a CSS transform draws', () => {
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test server has no port');
     url = `http://127.0.0.1:${address.port}`;
-    prepared = prepare(web(), { app: { url } });
+    prepared = prepare(web({ app: { url } }));
   });
 
   afterAll(async () => {
@@ -133,7 +133,7 @@ describe('an iframe a CSS transform draws', () => {
   });
 
   it('shows the agent the box of an element in a frame where it shows, a scale of a hair included, and none in one a transform mirrors or turns', async () => {
-    const { worker } = await startWorker(web({}), { app: appAt(url) });
+    const { worker } = await startWorker(web({ app: { url } }));
     const opened = await openHandle(worker);
     try {
       const boxes: Record<string, SemanticNode['rect']> = {};
@@ -184,7 +184,7 @@ describe('an iframe a CSS transform draws', () => {
     let other: PreparedEngine<ReturnType<typeof web>>;
 
     beforeAll(() => {
-      if (installed) other = prepare(web({ browser: name }), { app: { url } });
+      if (installed) other = prepare(web({ browser: name, app: { url } }));
     });
 
     afterAll(async () => {
@@ -209,7 +209,7 @@ describe('an iframe a CSS transform draws', () => {
     }, 60_000);
 
     it.skipIf(!installed)('shows the agent the box of an element in a frame CSS alone places, and none in one only the drawing places', async () => {
-      const { worker } = await startWorker(web({ browser: name }), { app: appAt(url) });
+      const { worker } = await startWorker(web({ browser: name, app: { url } }));
       const opened = await openHandle(worker);
       try {
         const boxes: Record<string, SemanticNode['rect']> = {};
@@ -241,7 +241,7 @@ describe('an iframe a CSS transform draws', () => {
     }, 60_000);
 
     it.skipIf(!installed)('locates an element the agent saw in a scaled frame at the box the agent saw', async () => {
-      const { worker } = await startWorker(web({ browser: name }), { app: appAt(url) });
+      const { worker } = await startWorker(web({ browser: name, app: { url } }));
       const opened = await openHandle(worker);
       try {
         await opened.handle.navigate({ url: `${url}/scaled` }, call());
@@ -287,7 +287,7 @@ describe('an out-of-process iframe a CSS transform draws', () => {
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test server has no port');
     chrome = await launchRemoteChrome(['--site-per-process']);
-    prepared = prepare(web({ connect: { cdpEndpoint: () => chrome.endpoint } }), { app: { url: `http://127.0.0.1:${address.port}` } });
+    prepared = prepare(web({ connect: { cdpEndpoint: () => chrome.endpoint }, app: { url: `http://127.0.0.1:${address.port}` } }));
   }, 60_000);
 
   afterAll(async () => {

@@ -12,58 +12,57 @@ export interface NormalizedBaseUrl {
   readonly basePath: string;
 }
 
+/**
+ * Parses and normalizes the app base URL. Rejects userinfo, query, and
+ * fragment. WHATWG parsing handles IDNA ASCII hosts, dot segments, and
+ * default-port removal. A URL without a scheme gets `https://`, or `http://`
+ * for a loopback host, so `tester.army` and `localhost:3000` both work as-is.
+ * A `file:` URL names one file on this machine (see `fileBase`).
+ */
 export function normalizeBaseUrl(raw: string): NormalizedBaseUrl {
   let url: URL;
   try {
     url = new URL(withScheme(raw));
   } catch {
-    throw new ConfigurationError('INVALID_APP_URL', `invalid app URL: ${raw}`);
+    throw new ConfigurationError('INVALID_APP_URL', 'invalid app URL');
   }
   if (url.username !== '' || url.password !== '') {
     throw new ConfigurationError('INVALID_APP_URL', 'app URL must not contain userinfo');
   }
-  if (url.search !== '') {
+  if (url.href.includes('?')) {
     throw new ConfigurationError('INVALID_APP_URL', 'app URL must not contain a query');
   }
-  if (url.hash !== '') {
+  if (url.href.includes('#')) {
     throw new ConfigurationError('INVALID_APP_URL', 'app URL must not contain a fragment');
   }
-  if (url.protocol === 'file:') return fileBase(url, raw);
+  if (url.protocol === 'file:') return fileBase(url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new ConfigurationError('INVALID_APP_URL', `app URL must be http(s), or a file: URL of a file on this machine: ${raw}`);
+    throw new ConfigurationError('INVALID_APP_URL', 'app URL must be http(s), or a file: URL of a file on this machine');
   }
   if (url.protocol === 'http:' && !isLoopbackHost(url.hostname)) {
     throw new ConfigurationError(
       'INVALID_APP_URL',
-      `plain HTTP is allowed only for loopback hosts: ${raw}`,
+      'plain HTTP is allowed only for loopback hosts',
     );
   }
-  if (url.port === '0' && !isLoopbackAddress(url.hostname)) {
-    throw new ConfigurationError(
-      'INVALID_APP_URL',
-      `port 0 asks the run for a free port and takes only the loopback address the command will bind, 127.0.0.1 or [::1]; a name like localhost may resolve to another one: ${raw}`,
-    );
+  if (url.port === '0') {
+    throw new ConfigurationError('INVALID_APP_URL', 'port 0 is not supported; pass a concrete port');
   }
   return { href: url.href, origin: url.origin, basePath: url.pathname };
 }
 
-function fileBase(url: URL, raw: string): NormalizedBaseUrl {
+function fileBase(url: URL): NormalizedBaseUrl {
   if (url.hostname !== '') {
-    throw new ConfigurationError('INVALID_APP_URL', `a file app URL names a file on this machine, with no host, such as file:///path/to/index.html: ${raw}`);
+    throw new ConfigurationError('INVALID_APP_URL', 'a file app URL names a file on this machine, with no host, such as file:///path/to/index.html');
   }
   const base: NormalizedBaseUrl = { href: url.href, origin: FILE_ORIGIN, basePath: url.pathname };
   if (fileScope(url, base) !== 'inside') {
-    throw new ConfigurationError('INVALID_APP_URL', `a file app URL names one file this machine can reach, not a directory, such as file:///path/to/index.html: ${raw}`);
+    throw new ConfigurationError('INVALID_APP_URL', 'a file app URL names one file this machine can reach, not a directory, such as file:///path/to/index.html');
   }
   return base;
 }
 
 const FILE_ORIGIN = 'file://';
-
-export function namesFile(raw: string): boolean {
-  const spelled = withScheme(raw);
-  return URL.canParse(spelled) && new URL(spelled).protocol === 'file:';
-}
 
 export function isFileBase(base: NormalizedBaseUrl): boolean {
   return base.origin === FILE_ORIGIN;
@@ -115,23 +114,15 @@ function fileScopeProblem(url: URL, base: NormalizedBaseUrl, what: string): stri
   return undefined;
 }
 
+/**
+ * Why the screen at `location` is not one a file app may show, or undefined
+ * when it is: a link or a script in a local page can take the browser to any
+ * file the user can read, where a typed URL cannot. A session checks every captured or pushed screen.
+ */
 export function leftFileApp(location: string | undefined, base: NormalizedBaseUrl | undefined): string | undefined {
   if (location === undefined || base === undefined || !isFileBase(base) || !URL.canParse(location)) return undefined;
   const url = new URL(location);
   return url.protocol === 'file:' ? fileScopeProblem(url, base, 'a file app') : undefined;
-}
-
-export function checkObservedLocation(location: string | undefined, base: NormalizedBaseUrl | undefined): void {
-  const problem = leftFileApp(location, base);
-  if (problem !== undefined) throw new ConfigurationError('POLICY_DENIED', problem);
-}
-
-export function isLoopbackAddress(hostname: string): boolean {
-  return hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname);
-}
-
-export function requestsFreePort(base: NormalizedBaseUrl): boolean {
-  return new URL(base.href).port === '0';
 }
 
 export function portOf(base: NormalizedBaseUrl): number | undefined {
@@ -139,12 +130,6 @@ export function portOf(base: NormalizedBaseUrl): number | undefined {
   const url = new URL(base.href);
   if (url.port !== '') return Number(url.port);
   return url.protocol === 'https:' ? 443 : 80;
-}
-
-export function withPort(base: NormalizedBaseUrl, port: number): NormalizedBaseUrl {
-  const url = new URL(base.href);
-  url.port = String(port);
-  return { href: url.href, origin: url.origin, basePath: url.pathname };
 }
 
 function withScheme(raw: string): string {
@@ -278,36 +263,31 @@ export function redactUrlsInText(text: string): string {
 /**
  * Shared redaction rule for HTTP(S) URLs and custom-scheme deep links:
  * strips credentials, query strings, and fragments; keeps relative paths as
- * written unless joined to a bare custom-scheme base or carrying userinfo.
+ * written unless they carry userinfo.
  */
 export function navigationLabel(input: unknown, base?: string): string {
   if (typeof input !== 'string') return '';
   const trimmed = input.trim();
-  if (base === undefined && /^\/[^/?#]*:[^/?#]*@/.test(trimmed)) return '';
-  const bareSchemeBase = base !== undefined && base.endsWith('://');
-  const joined = bareSchemeBase && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(trimmed) ? `${base}${trimmed.replace(/^\/+/, '')}` : trimmed;
-  const parsed = URL.parse(joined, base !== undefined && !bareSchemeBase ? base : 'https://example.invalid/');
+  if (base === undefined && !/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(trimmed) && /^\/?[^/?#]*@/.test(trimmed)) return '';
+  const parsed = (base === undefined ? URL.parse(trimmed) : null) ?? URL.parse(trimmed, base ?? 'https://example.invalid/');
   if (parsed === null) return '';
-  if (parsed.username !== '' || parsed.password !== '' || bareSchemeBase) {
+  if (parsed.username !== '' || parsed.password !== '') {
     parsed.username = '';
     parsed.password = '';
     parsed.search = '';
     parsed.hash = '';
     return parsed.href;
   }
-  return joined.split(/[?#]/, 1)[0] ?? '';
+  return trimmed.split(/[?#]/, 1)[0] ?? '';
 }
 
+/** True for loopback hosts where plain HTTP is allowed. */
 export function isLoopbackHost(hostname: string): boolean {
   const host = withoutRootDot(hostname);
   if (host === 'localhost' || host.endsWith('.localhost')) return true;
   if (host === '::1' || host === '[::1]') return true;
   if (/^127(\.\d{1,3}){3}$/.test(host)) return true;
   return false;
-}
-
-export function isImplicitTestHost(hostname: string): boolean {
-  return isLoopbackHost(hostname) || withoutRootDot(hostname).endsWith('.test');
 }
 
 const NAVIGABLE_PROTOCOLS = new Set(['http:', 'https:']);
@@ -326,7 +306,7 @@ const BLANK_PAGE = 'about:blank';
  * a file in that file's directory or below it, never a directory. The agent
  * names navigation URLs too, and a page can tell it to: without the bound, a
  * local page could have it open any file the user can read and then carry
- * what it read to an http(s) address. `checkObservedLocation` holds the same
+ * what it read to an http(s) address. `leftFileApp` holds the same
  * bound over where the page itself goes.
  */
 export function resolveNavigationUrl(input: string, base: NormalizedBaseUrl | undefined): { url: string } {
@@ -337,7 +317,7 @@ export function resolveNavigationUrl(input: string, base: NormalizedBaseUrl | un
     if (base === undefined && !URL.canParse(input)) {
       throw new ConfigurationError(
         'APP_URL_REQUIRED',
-        `navigation to "${input}" needs an app URL; the target declares no app.url`,
+        `navigation to "${input}" needs a base URL from the engine handle`,
       );
     }
     throw new ConfigurationError('POLICY_DENIED', `malformed URL: ${input}`);
@@ -353,6 +333,15 @@ export function resolveNavigationUrl(input: string, base: NormalizedBaseUrl | un
   return { url: url.href };
 }
 
+/**
+ * The site a hostname belongs to: its registrable domain, approximated
+ * without a public suffix list as the last two labels, or the last three
+ * when the last is a two-letter country code and the one before it a short
+ * second-level label (`example.co.uk`, `shop.com.au`). An IP literal or a
+ * single-label host such as `localhost` is a site of its own. Where the
+ * approximation errs it errs narrow, except on shared hosting suffixes such
+ * as `vercel.app`, which it reads as one site.
+ */
 export function siteOf(hostname: string): string {
   const host = hostname.toLowerCase();
   if (host.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;

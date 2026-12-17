@@ -23,14 +23,15 @@ function config(
   close = '',
 ): string {
   return `import { appendFileSync } from 'node:fs';
-import type { E2EConfig } from 'e2e';
+import { server, type E2EConfig } from 'e2e';
 import { defineEngine } from 'e2e/engine';
 
 ${LOG_HELPER}
 const node = { ref: { id: 'n1', revision: '' }, role: 'button', name: 'Go', states: { hidden: false } };
+${app === '' ? '' : `const app = server({ ${app} });`}
 
 export default {
-  tests: 'tests/**/*.e2e.ts',
+  tests: 'tests/**/*.e2e.ts',${app === '' ? '' : '\n  services: { app },'}
   targets: [{ name: 'fake', engine: defineEngine({
     name: 'signal-fake',
     version: '1.0.0',
@@ -54,7 +55,7 @@ export default {
           log('dispose.end'); },
       };
     },
-  }), ${app} }],
+  })${app === '' ? '' : ', needs: { app }'} }],
   timeout: 60_000,
   cleanupTimeout: ${CLEANUP_TIMEOUT_MS},
   workers: 1,
@@ -76,13 +77,11 @@ if (process.argv[2] === 'child') {
 setInterval(() => {}, 1000);
 `;
 
-const STUCK_APP_COMMAND = `app: { url: 'http://127.0.0.1:1/', command: {
-    executable: process.execPath,
+const STUCK_SERVER = `executable: process.execPath,
     args: ['service.cjs'],
-    env: { SIGNAL_LOG: process.env.SIGNAL_LOG! },
+    env: () => ({ SIGNAL_LOG: process.env.SIGNAL_LOG! }),
     startupTimeout: 600_000,
-    shutdownTimeout: 600_000,
-  } },`;
+    shutdownTimeout: 600_000`;
 
 const SLEEPING_TEST = `import { appendFileSync } from 'node:fs';
 import { test } from 'e2e';
@@ -119,7 +118,7 @@ import { web } from '@e2e-dev/web';
 
 export default {
   tests: 'tests/**/*.e2e.ts',
-  targets: [{ name: 'web', engine: web(), app: { url: ${JSON.stringify(appUrl)} } }],
+  targets: [{ name: 'web', engine: web({ app: { url: ${JSON.stringify(appUrl)} } }) }],
   timeout: 60_000,
   cleanupTimeout: ${CLEANUP_TIMEOUT_MS},
   workers: 1,
@@ -340,11 +339,10 @@ test('sleeps until interrupted', async () => {
       const port = await freePort();
       await withRunningCli({
         files: {
-          'e2e.config.ts': config(`app: { url: 'http://127.0.0.1:${port}', command: {
-    executable: process.execPath,
+          'e2e.config.ts': config(`executable: process.execPath,
     args: ['service.cjs', '${port}'],
     env: { SIGNAL_LOG: process.env.SIGNAL_LOG! },
-  } },`, undefined, `
+    port: ${port}`, undefined, `
       const { existsSync, writeFileSync } = await import('node:fs');
       writeFileSync('exit-now', 'requested');
       log('close.waiting');
@@ -549,12 +547,12 @@ test('fails before replacement', () => { log('test.start'); throw new Error('rep
   );
 
   it(
-    'a third Ctrl-C during app command startup exits at once and takes the command process group with it',
+    'a forced Ctrl-C during server startup exits at once and takes the server process group with it',
     () =>
       withRunningCli(
         {
           files: {
-            'e2e.config.ts': config(STUCK_APP_COMMAND),
+            'e2e.config.ts': config(STUCK_SERVER),
             'service.cjs': STUCK_SERVICE,
             'tests/sleep.e2e.ts': SLEEPING_TEST,
           },
@@ -571,14 +569,13 @@ test('fails before replacement', () => { log('test.start'); throw new Error('rep
             run.signalGroup('SIGINT');
             await waitFor(() => run.output().includes('interrupted'), 10_000, 'the interrupt notice');
             expect(alive(servicePid)).toBe(true);
-            run.signalGroup('SIGINT');
-            await waitFor(() => run.output().includes('interrupted again'), 10_000, 'the force notice');
-            const forcedExitAt = Date.now();
+            const forcedAt = Date.now();
             run.signalGroup('SIGINT');
             const code = await run.exit;
 
+            expect(run.output()).toContain('interrupted again');
             expect(code).toBe(130);
-            expect(Date.now() - forcedExitAt).toBeLessThan(5_000);
+            expect(Date.now() - forcedAt).toBeLessThan(5_000);
             await waitFor(() => !alive(servicePid) && !alive(grandchildPid), 5_000, 'the service group to die');
           } finally {
             for (const pid of [servicePid, grandchildPid]) {

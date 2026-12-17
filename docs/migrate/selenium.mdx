@@ -14,7 +14,7 @@ export const migrationPrompt = `Migrate this project's Selenium tests to e2e, on
 3. e2e tests are TypeScript. If the Selenium suite is Java, Python, or another language, ask me where the new test project should live, for example an \`e2e/\` folder with its own \`package.json\`.
 4. For a new config, run \`npx e2e init --yes --gateway <id>\` in the test project (or the pnpm or bun equivalent). Choose \`<id>\` from \`e2e init --help\` or \`--gateway none\` for locators only.
 5. Follow the e2e skill (\`.agents/skills/e2e/SKILL.md\`, \`.claude/skills/e2e/SKILL.md\` or \`node_modules/e2e/skills/e2e/SKILL.md\`). For a new provider, configure it and show any required login command. Wait for me to sign in if prompted.
-6. Set the target's \`app\` to the URL every \`driver.get\` used, and the command that starts the app if the suite starts it. Move passwords and tokens into \`credentials\` or \`secrets\`.
+6. Set \`web({ app: { url } })\` to the URL every \`driver.get\` used. If the suite starts the app, declare it as a \`server()\` service and use \`web({ app: { service } })\` instead. Move passwords and tokens into \`credentials\` or \`secrets\`.
 7. Install dependencies.
 8. List the page objects and the flows that use them, and ask me which to move first. Suggest one page object and its flows.
 9. Rewrite those flows as \`.e2e.ts\` files under \`tests/\` (e2e runs \`tests/**/*.e2e.ts\` by default) with the guide's tables. Check "What e2e doesn't have yet" before you port a flow. If it lists a call the flow needs, use the "Use today" workaround, or leave the flow in Selenium and say why. Prefer role, label, and test id queries over CSS and XPath. Replace every wait and \`Thread.sleep\` with a locator assertion. Narrow queries that match several nodes. Turn the page object's setup code into a fixture.
@@ -40,8 +40,8 @@ For a migration that spans several sessions, install the [`e2e` skill](/migrate#
 
 | Selenium | e2e |
 | --- | --- |
-| The URL in every `driver.get` | `app: { url }` on the target, then relative paths |
-| Starting the app in a script | `app: { url, command }`, see [Starting your app](/web#starting-your-app) |
+| The URL in every `driver.get` | `web({ app: { url } })`, then relative paths |
+| Starting the app in a script | A [`server()`](/reference/config#server) service and `web({ app: { service } })`, see [Starting your app](/web#starting-your-app) |
 | One driver per browser | One target per `web({ browser })` build, `chromium`, `firefox`, or `webkit`, not Chrome, Edge, or Safari |
 | Selenium Grid | `workers` for parallel runs, a [browser provider](/reference/web#hosted-browsers) for hosted Chromium |
 | Passwords from `System.getenv` | `credentials` or `secrets` in the config, see [Authentication](/authentication) |
@@ -113,7 +113,7 @@ e2e leaves it out on purpose.
 | --- | --- |
 | `executeScript(script, element)`, `getDomProperty`, `getCssValue` | A locator action such as `.tap()` or `.scrollIntoView()`, or `screen.evaluate` with a CSS selector |
 | `ChromeOptions.addArguments`, `setBinary`, `Proxy`, `acceptInsecureCerts` | Start Chrome or Edge with the flags, then attach with `web({ connect })` |
-| `@BeforeSuite`, `@AfterSuite`, pytest session-scoped fixtures, WebdriverIO `onPrepare` | Once for the run: the script `app.command` starts, or a wrapper around `e2e run`. Once for a file: `beforeAll` and `afterAll`. Sign-in: a top-level `test.setup` that saves a session |
+| `@BeforeSuite`, `@AfterSuite`, pytest session-scoped fixtures, WebdriverIO `onPrepare` | Once for the run: a [`server()`](/reference/config#server) service or your own [service](/services), or a wrapper around `e2e run`. Once for a file: `beforeAll` and `afterAll`. Sign-in: a top-level `test.setup` that saves a session |
 | BrowserStack or Sauce Labs for web | Your own [browser provider](/reference/web#write-a-provider), if the vendor has a CDP endpoint |
 | Request listeners, geolocation | Stub geolocation in `context.addInitScript`. For network request listeners (Selenium network listeners, `wdio mock.calls`), use [`context.trackRequests()`](/reference/web#trackrequests) |
 | `setNetworkConditions` | For offline, [`context.setNetwork('offline')`](/reference/web#setnetwork). No throttling or latency, keep those tests in Selenium |

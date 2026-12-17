@@ -106,6 +106,11 @@ describe('session load', () => {
       const loaded = await store.load('member', identity);
       expect(await decoded(loaded.state.data)).toEqual({ cookies: [{ name: 'sid', value: 'abc' }] });
       expect(loaded.secrets).toEqual([]);
+      const otherApp = { ...identity, appIdentity: 'b'.repeat(64) };
+      await expect(store.load('member', otherApp)).rejects.toMatchObject({ code: 'SESSION_MISMATCH' });
+      const [ok, rejected] = await Promise.allSettled([store.load('member', identity), store.load('member', otherApp)]);
+      expect(ok.status).toBe('fulfilled');
+      expect(rejected).toMatchObject({ status: 'rejected', reason: { code: 'SESSION_MISMATCH' } });
     } finally {
       store.cleanup();
     }

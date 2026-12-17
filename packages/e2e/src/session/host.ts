@@ -8,9 +8,7 @@ import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 import { resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { hasResidualSensitiveUrl, navigationLabel, redactUrlsInText } from '@e2e-dev/core/lib/internal/urls';
-import { allocateTargetPorts } from '../run/app-ports.ts';
 import { NO_HELD_TEST, type HeldTestAttachment } from '../run/step-attachment-wire.ts';
-import { SharedProcesses } from '../run/process-pool.ts';
 import { outputLayout } from '../run/output.ts';
 import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { openStandaloneSession, type StandaloneSession } from './standalone.ts';
@@ -122,7 +120,6 @@ export interface SessionHostOptions {
 export class SessionHost {
   private readonly sessions: SessionRegistry<Session>;
   private readonly hints: SessionHints;
-  private readonly apps = new SharedProcesses({ waitForAbandonedStart: true });
   private readonly services = new ServicePool();
   private readonly shutdown = new AbortController();
 
@@ -208,7 +205,6 @@ export class SessionHost {
       ));
       return summaries.length === 0 ? undefined : summaries.join('\n');
     } finally {
-      await this.apps.drained();
       await this.services.drained();
     }
   }
@@ -419,14 +415,14 @@ export class SessionHost {
     this.sessions.claimConfig(id, 'file' in source ? `config ${source.file}` : ENGINE_DEFAULTS);
     const withhold = this.options.withholdOutput ?? ((load) => load());
     const graph = `${this.hints.gateway}-${id}`;
-    const loaded = await withhold(async () => {
+    const config = await withhold(async () => {
       const fresh = 'file' in source ? await this.options.loadConfig(source.file, graph) : await this.options.loadEngineConfig(source.engine);
       registerStaticSecrets(fresh.allSecrets);
       return fresh;
     });
     if (opening.aborted) throw abortError(opening, cancelledError);
     const named = 'file' in source ? (options.target ?? this.options.defaultTarget) : undefined;
-    const { config, target } = await allocateTargetPorts(loaded, selectSessionTarget(loaded, named, this.hints.targetHint));
+    const target = selectSessionTarget(config, named, this.hints.targetHint);
     usage.resolved(target.platform, target.engine);
     this.sessions.claimEngine(id, target.name, target.engine);
     const test = options.test === undefined ? undefined : await selectStandaloneTest(config, target, options.test, graph);
@@ -449,7 +445,6 @@ export class SessionHost {
         env: this.options.env,
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
-        processes: this.apps,
         ...('file' in source && { services: { file: source.file, pool: this.services } }),
         notice: (scope, message, level = 'info') => {
           if (openingApp && scope === target.name) opened.push(message);
@@ -459,7 +454,7 @@ export class SessionHost {
       });
       const { automation: attempt } = owner;
       let openedApp = false;
-      if (test === undefined && target.app.base === undefined && options.path !== undefined) {
+      if (test === undefined && attempt.session.baseUrl === undefined && options.path !== undefined) {
         if (!attempt.session.verbs.has('navigate')) {
           throw new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: path opens a page by navigating, and target "${target.name}"'s engine has no navigate`);
         }
@@ -499,7 +494,7 @@ export class SessionHost {
         projectRoot: config.projectRoot,
         attemptDir: attempt.artifacts.dir,
         recorder,
-        appBase: target.app.base,
+        appBase: attempt.session.baseUrl,
         fills: sessionFills(config),
         testRan: test === undefined ? undefined : testLocation(test.pair.test),
         hasAgent: config.agent.model !== undefined || config.agent.executor !== undefined,
@@ -572,9 +567,9 @@ export class SessionHost {
   }
 
   private configSource(options: OpenSessionOptions): ConfigSource {
-    const { engine, app } = options;
+    const { engine } = options;
     if (engine === undefined) return { file: this.options.locateConfig(options.config) };
-    return { engine: { ...(typeof engine === 'string' ? { package: engine } : engine), ...(app === undefined ? {} : { app }) } };
+    return { engine: typeof engine === 'string' ? { package: engine } : engine };
   }
 
   private endOnItsOwn(live: Session, why: string, endedBy: SessionEndedBy): void {
@@ -616,7 +611,7 @@ export class SessionHost {
         return `No screen to show: ${errorMessage(cause)}`;
       }
     }
-    const base = live.target.app.base?.href;
+    const base = live.owner.automation.session.baseUrl?.href;
     if (path !== undefined) {
       if (!live.commands.context.target.verbs.has('navigate')) {
         throw new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: path opens a page by navigating, and target "${live.target.name}"'s engine has no navigate`);
@@ -675,7 +670,7 @@ export class SessionHost {
         setOpening(false);
       }
       if (!opened) {
-        return `No screen to show: target "${live.target.name}" has no app.url and its engine launches no pinned app, so nothing is open yet.`;
+        return `No screen to show: target "${live.target.name}" has no base URL and its engine launches no pinned app, so nothing is open yet.`;
       }
       live.openedApp = true;
       live.catalog.lines.opened(canNavigate ? base : undefined);
@@ -684,13 +679,13 @@ export class SessionHost {
     return firstScreenLine(live.screen, observation, this.hints.gateway);
   }
 
-  private openingText(live: LiveSession, config: ResolvedConfig, screen: string, outcome: string | undefined): string {
+  private openingText(live: LiveSession, config: ResolvedRunConfig, screen: string, outcome: string | undefined): string {
     const engine = live.target.engine;
     const lines = [
       ...(outcome === undefined ? [] : [outcome, '']),
       `Session ${live.id} open on target "${live.target.name}" (platform ${live.target.platform}, engine ${engine.name} ${engine.version}), ${live.headed ? 'headed' : 'headless'}; ${live.origin}`,
     ];
-    lines.push(...appLines(live.target, live.owner.automation.session, outcome !== undefined, Object.keys(live.owner.automation.client.services), live.opened, live.openedApp));
+    lines.push(...appLines(live.target, live.owner.automation, config.services, outcome !== undefined, live.opened, live.openedApp));
     lines.push(...sessionSecretLines(config));
     lines.push(this.hints.passSession(live.id));
     const entries = Object.entries(live.catalog.tools);

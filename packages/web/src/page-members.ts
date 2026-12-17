@@ -6,7 +6,7 @@ import {
   resolveNavigationUrl,
   scopeScreen,
   TestError,
-  type EngineApp,
+  type NormalizedBaseUrl,
   type EngineCall,
   type EngineStepBudget,
   type EngineStepFactory,
@@ -31,7 +31,7 @@ import { createWebMcp } from './webmcp.ts';
 /** The event a navigation waits for. */
 export type NavigationEvent = 'load' | 'domcontentloaded' | 'networkidle';
 
-export function urlResolver(app: EngineApp): (url: string) => string {
+export function urlResolver(app: { readonly base?: NormalizedBaseUrl }): (url: string) => string {
   return (url) => resolveNavigationUrl(url, app.base).url;
 }
 

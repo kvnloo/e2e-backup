@@ -1,7 +1,6 @@
 import { diagnosticCall, type SemanticNode } from '../engine/surface.ts';
 import { hasTwinsWithoutTestId, matchedTierRank, relocateDescriptor } from '../cache/relocate.ts';
 import { TestError } from '../internal/errors.ts';
-import { checkObservedLocation } from '../internal/urls.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import type { TraceTargetDescriptor } from '../cache/trace.ts';
@@ -65,6 +64,7 @@ export class ObservationFeed {
   private pixelsDecided: string | undefined;
   private visionDegraded: VisionDegradation | undefined;
   private pixelsSent = false;
+  private evidencePermitted = false;
   private observationTruncated = false;
   private oneTimeCodeSeen = false;
 
@@ -93,6 +93,10 @@ export class ObservationFeed {
 
   get pixelsShown(): boolean {
     return this.pixelsSent;
+  }
+
+  get allowsEvidence(): boolean {
+    return this.evidencePermitted;
   }
 
   get oneTimeCodeShown(): boolean {
@@ -150,7 +154,7 @@ export class ObservationFeed {
       text: observation.text,
       truncated: observation.truncated,
       ...(observation.keyboardVisible === undefined ? {} : { keyboardVisible: observation.keyboardVisible }),
-      ...(options.tree === true ? { tree: projectTree(observation.tree, this.runtime.app.base?.origin) } : {}),
+      ...(options.tree === true ? { tree: projectTree(observation.tree, this.runtime.engine.session.baseUrl?.origin) } : {}),
       ...pixels,
     };
   }
@@ -355,15 +359,15 @@ export class ObservationFeed {
 
   private async capture(pixels: boolean, diagnostic = false): Promise<AgentObservation> {
     this.opening = undefined;
+    this.evidencePermitted = false;
     const raw = await retryingObserve({
       capture: () => {
         const operation = this.accounting.operation();
-        return this.runtime.engine.session.observe(diagnostic ? diagnosticCall(operation) : operation, { pixels, pixelFallback: this.options.pixelsAllowed });
+        return this.runtime.engine.session.observe(diagnostic ? diagnosticCall(operation) : operation, { automated: true, pixels, pixelFallback: this.options.pixelsAllowed });
       },
       guard: (cause) => this.accounting.checkpoint(cause),
       signal: this.runtime.engine.signal,
     });
-    checkObservedLocation(raw.location, this.runtime.app.base);
     if (raw.kind === 'pixels') {
       this.semanticHistory = false;
       this.newest = undefined;
@@ -374,8 +378,9 @@ export class ObservationFeed {
       redactCut: this.runtime.redactCut,
       maxBytes: this.byteBudget(pixels || raw.kind === 'pixels'),
       pixelsAllowed: this.options.pixelsAllowed,
-      appOrigin: this.runtime.app.base?.origin,
+      appOrigin: this.runtime.engine.session.baseUrl?.origin,
     });
+    this.evidencePermitted = true;
     return prepared;
   }
 

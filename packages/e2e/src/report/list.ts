@@ -294,7 +294,7 @@ export class ListReporter {
   private readonly pendingSerial = new Map<string, { group: SerialGroupRecord; remaining: number }>();
   private readonly errors: SerializedError[] = [];
   private interrupted = false;
-  private inFlight: { readonly step: SetupStep; readonly verb: string; readonly subject: string; readonly startedMs: number; narrated: boolean } | undefined;
+  private readonly inFlight = new Map<string, { readonly step: SetupStep; readonly verb: string; readonly subject: string; readonly startedMs: number; narrated: boolean }>();
   private startupMs = 0;
   private readonly runUsage = emptyUsage();
   private readonly runModels: ModelTally = new Map();
@@ -330,7 +330,9 @@ export class ListReporter {
         this.collected(event);
         break;
       case 'notice':
-        if (this.inFlight !== undefined) this.inFlight.narrated = true;
+        for (const running of this.inFlight.values()) {
+          if (running.step.kind !== 'prepare' || running.step.target === event.target) running.narrated = true;
+        }
         this.print(`${this.pc.dim('ℹ')} ${bounded(event.message)}`);
         break;
       case 'setup':
@@ -366,7 +368,7 @@ export class ListReporter {
         break;
       case 'run-error':
         this.errors.push(event.error);
-        this.inFlight = undefined;
+        this.inFlight.clear();
         this.window.redraw();
         break;
       case 'run-interrupted':
@@ -537,25 +539,25 @@ export class ListReporter {
   private setupStep(event: RunEventOf<'setup'>): void {
     const { pc } = this;
     const { verb, subject, done } = setupWording(event.step);
+    const key = JSON.stringify(event.step.kind === 'service' ? { kind: event.step.kind, label: event.step.label } : event.step);
     if (event.state === 'started') {
-      this.inFlight = { step: event.step, verb, subject, startedMs: Date.now(), narrated: false };
+      this.inFlight.set(key, { step: event.step, verb, subject, startedMs: Date.now(), narrated: false });
       this.window.redraw();
       return;
     }
-    const narrated = this.inFlight?.narrated ?? false;
-    this.inFlight = undefined;
-    const process = event.step.kind === 'service' || event.step.kind === 'app';
+    const narrated = this.inFlight.get(key)?.narrated ?? false;
+    this.inFlight.delete(key);
+    const process = event.step.kind === 'service';
     if (process) this.startupMs += event.durationMs;
     if (!process && !narrated) {
       this.window.redraw();
       return;
     }
-    if (event.outcome !== undefined && event.outcome !== 'reused') {
+    if (event.outcome !== undefined) {
       this.print(` ${pc.yellow(F_CROSS)} ${subject} ${pc.yellow(`${STATUS_WORD[event.outcome]} ${formatTime(event.durationMs)}`)}`);
       return;
     }
-    const outcome = event.outcome ?? done;
-    this.print(` ${pc.green(F_CHECK)} ${subject} ${pc.dim(`${outcome} ${formatTime(event.durationMs)}`)}`);
+    this.print(` ${pc.green(F_CHECK)} ${subject} ${pc.dim(`${done} ${formatTime(event.durationMs)}`)}`);
   }
 
   private runInterrupted(event: RunEventOf<'run-interrupted'>): void {
@@ -564,9 +566,10 @@ export class ListReporter {
       this.print(this.pc.yellow('interrupted again: tearing every worker down now'));
       return;
     }
-    const message = this.inFlight === undefined
+    const steps = [...this.inFlight.values()].map((step) => `${step.verb} ${step.subject}`);
+    const message = steps.length === 0
       ? 'interrupted: stopping the running test and tearing down (interrupt again to force)'
-      : `interrupted while ${this.inFlight.verb} ${this.inFlight.subject}: tearing down (interrupt again to force)`;
+      : `interrupted while ${steps.join(' and ')}: tearing down (interrupt again to force)`;
     this.print(this.pc.yellow(message));
   }
 
@@ -955,7 +958,7 @@ export class ListReporter {
     }
     const footer = this.waiting === undefined ? [] : stepPromptRows(this.pc, this.waiting).slice(0, terminalRows() - 1);
 
-    return this.tree.render(running, this.summaryRows(false), Date.now(), room, { setup: this.inFlight, paused: this.paused(), footer });
+    return this.tree.render(running, this.summaryRows(false), Date.now(), room, { setup: [...this.inFlight.values()], paused: this.paused(), footer });
   }
 
   private paused(): PausedTest | undefined {
@@ -1187,7 +1190,5 @@ function setupWording(step: SetupStep): { verb: string; subject: string; done: s
       };
     case 'service':
       return { verb: 'starting', subject: bounded(step.label), done: 'ready' };
-    case 'app':
-      return { verb: 'starting', subject: step.url === undefined ? bounded(step.label) : `${bounded(step.label)} at ${bounded(step.url)}`, done: 'ready' };
   }
 }

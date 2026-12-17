@@ -28,7 +28,16 @@
         }
       ]
     },
-    "targets": [],
+    "targets": [
+      {
+        "id": "web",
+        "index": 0,
+        "platform": "web",
+        "appFingerprint": "short",
+        "environment": "test",
+        "engine": { "name": "web", "version": "1.0.0" }
+      }
+    ],
     "serialGroups": [
       { "attempts": [{ "shard": 0 }] }
     ],

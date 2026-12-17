@@ -16,6 +16,7 @@ export const RUNTIME_EXPORTS: readonly string[] = [
   'createTest',
   'defineConfig',
   'defineService',
+  'server',
   'expect',
   'credentials',
   'secrets',

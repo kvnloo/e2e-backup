@@ -1,8 +1,8 @@
 import { createRequire } from 'node:module';
 import { createAgentDeviceClient, ensureDaemon } from 'agent-device';
-import { ConfigurationError, defineEngine, raceAbort, type Engine, type EngineExtensionOf } from '@e2e-dev/core/engine';
+import { canonicalDigest, ConfigurationError, defineEngine, portableAppPath, raceAbort, type Engine, type EngineExtensionOf } from '@e2e-dev/core/engine';
 import { obj } from './objects.ts';
-import { mobileApp, validateApp } from './app.ts';
+import { validateApp } from './app.ts';
 import { attachTarget, prepareAttached } from './attach.ts';
 import type { MobileResource } from './bindings.ts';
 import type { MobileContext } from './fixtures.ts';
@@ -32,18 +32,20 @@ export interface MobileEngine<Platform extends string = string> extends Engine<M
 const runtimes = new WeakMap<Engine, MobileRuntime>();
 
 export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRuntime<Platform>): MobileEngine<Platform> {
-  const { platform } = runtime.options;
+  const { app, options: { platform } } = runtime;
+  const appPath = portableAppPath(app.appPath);
+  const appIdentity = app.bundleId ?? appPath;
   const engine = defineEngine<MobileResource, Platform, MobileExtension, MobileLaunchOptions>({
     name: 'mobile',
     version: ownVersion(),
     replayProfile: () => undefined,
     platform,
-    validate: (app, options) => {
-      runtime.pool.launchDevice(options.overrides);
-      return validateApp(app, options.fileApp === true, platform);
-    },
+    ...(appIdentity === undefined ? {} : { appIdentity }),
+    appFingerprint: canonicalDigest({ ...app, appPath }),
+    reportAppFingerprint: ({ projectRoot }) => canonicalDigest({ ...app, appPath: portableAppPath(app.appPath, projectRoot) }),
+    validateOverrides: (overrides) => { runtime.pool.launchDevice(overrides); },
     doctor: async (options) => mobileDoctor(runtime, {
-      app: mobileApp(options.app.declared),
+      app,
       projectRoot: options.projectRoot,
       signal: options.signal,
       log: (message) => options.onEvent({ type: 'notice', message }),
@@ -52,7 +54,7 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
       const info = {
         runId: options.runId,
         targetName: options.targetName,
-        app: mobileApp(options.app.declared),
+        app,
         projectRoot: options.projectRoot,
         slots: options.demand,
         device: runtime.pool.launchDevice(options.overrides),
@@ -66,7 +68,6 @@ export function buildEngine<Platform extends MobilePlatform>(runtime: MobileRunt
       if (provider !== undefined) {
         provisioned = await prepareLeased(runtime, provider, info);
       } else {
-        if (options.demand <= 0) return runtime.pool.prepareLocal(info);
         const attached = await attachTarget(runtime, info.signal, info);
         if (attached !== undefined) {
           provisioned = prepareAttached(runtime, attached, info);
@@ -121,10 +122,16 @@ async function ensureLocalDaemon(): Promise<void> {
   if (ambientDaemonIsLocal()) await ensureDaemon();
 }
 
-export function mobileRuntime<Platform extends MobilePlatform>(options: MobileOptions<Platform>, createClient: ClientFactory, startDaemon: () => Promise<void> = async () => {}): MobileRuntime<Platform> {
+export function mobileRuntime<Platform extends MobilePlatform>(
+  options: MobileOptions<Platform>,
+  createClient: ClientFactory,
+  startDaemon: () => Promise<void> = async () => {},
+  app = validateApp(options.app, options.platform),
+): MobileRuntime<Platform> {
   const settings = surfaceSettings(options);
   return {
     options,
+    app,
     createClient,
     pool: new DevicePool(options, createClient),
     settings,

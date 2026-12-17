@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach } from 'vitest';
 import { launch, type EngineOverridesOf, type LaunchOptions } from '@e2e-dev/core';
-import { electron, type ElectronEngine } from '@e2e-dev/electron/engine';
+import { electron, type ElectronAppOptions, type ElectronEngine } from '@e2e-dev/electron/engine';
 import { electronBinary } from './electron-binary.ts';
 
 type AppFolder = {
@@ -31,7 +31,11 @@ afterEach(() => {
   }
 });
 
-export async function launchApp(main: string, options: Omit<LaunchOptions<EngineOverridesOf<ElectronEngine>>, 'cwd'> = {}, folder: AppFolder = {}) {
+export async function launchApp(
+  main: string,
+  options: Omit<LaunchOptions<EngineOverridesOf<ElectronEngine>>, 'cwd'> & { readonly app?: ElectronAppOptions } = {},
+  folder: AppFolder = {},
+) {
   const directory = tempFolder();
 
   writeFileSync(path.join(directory, 'main.js'), `const { app, BrowserWindow } = require('electron');\n${main}\n`);
@@ -47,8 +51,9 @@ export async function launchApp(main: string, options: Omit<LaunchOptions<Engine
   }
 
   const executablePath = folder.executable === undefined ? electronBinary() : path.join(directory, 'executable');
+  const { app = { appPath: '.' }, ...launchOptions } = options;
 
-  return await launch(electron({ executablePath }), { app: { appPath: '.' }, timeout: 20_000, ...options, cwd: directory });
+  return await launch(electron({ executablePath, app }), { timeout: 20_000, ...launchOptions, cwd: directory });
 }
 
 export function tempFolder(): string {

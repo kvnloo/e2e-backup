@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
 import { web } from '../../src/index.ts';
-import { testPage, type TestPage, appAt, call, chromiumOf, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
+import { testPage, type TestPage, call, chromiumOf, openHandle, startWorker, type OpenedHandle, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 function attribute(html: string): string {
   return html.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -67,7 +67,7 @@ const INNER_BUTTON = buttonNamed('Inner button');
 const DEEP_BUTTON = buttonNamed('Deep button');
 
 describe('nested frame locators', () => {
-  const engine = web({});
+  const engine = web({ app: { url: 'http://127.0.0.1/' } });
   let worker: AnyWorker;
   let opened: OpenedHandle;
   let handle: AnySurface;
@@ -76,7 +76,7 @@ describe('nested frame locators', () => {
   let page: TestPage;
 
   beforeAll(async () => {
-    ({ worker } = await startWorker(engine, { app: appAt(undefined) }));
+    ({ worker } = await startWorker(engine));
     opened = await openHandle(worker);
     handle = opened.handle;
     await handle.navigate({ url: 'about:blank' }, operation);

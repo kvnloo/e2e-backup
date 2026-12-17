@@ -203,13 +203,12 @@ describe('mobile session state lifecycle', () => {
     h.fake.respond('devices.list', () => [{ platform: 'ios', target: 'mobile', kind: 'simulator', id: 'UDID-CORE', name: 'iPhone', booted: true, identifiers: {} }]);
     h.fake.respond('command.prepare', () => ({ action: 'ios-runner', platform: 'ios', deviceId: 'UDID-CORE', deviceName: 'iPhone', kind: 'simulator', durationMs: 1, runner: {}, connectMs: 1, healthCheckMs: 1, timing: { totalMs: 1, additiveParts: { connectAfterBuildMs: 1, healthCheckMs: 1 }, containment: { healthCheckMs: [] }, note: '' }, message: 'ok' }));
 
-    const app = { bundleId: 'com.example.core' };
-    await using first = await launch(h.engine, { app });
+    await using first = await launch(h.engine);
     const storage = await first.storage.get();
     await first.dispose();
     expect(existsSync(path.join(sim.dataDir, 'Documents', 'auth.txt'))).toBe(false);
 
-    await using second = await launch(h.engine, { app, storage });
+    await using second = await launch(h.engine, { storage });
     expect(readFileSync(path.join(sim.dataDir, 'Documents', 'auth.txt'), 'utf8')).toBe('signed-in-user');
     expect(defaults.get('com.example.core.plist')).toContain('alice');
     await second.dispose();

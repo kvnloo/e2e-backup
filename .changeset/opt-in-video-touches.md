@@ -9,6 +9,7 @@
 ```diff
   mobile({
     platform: 'ios',
+    app: { bundleId: 'com.example.app' },
 +   videoTouches: true,
   })
 ```

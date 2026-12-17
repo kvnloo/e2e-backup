@@ -12,7 +12,7 @@ import type { APIRequest, APIRequestError, APIRequestFetchOptions, APIRequestOpt
 import type { ClientEnvironment } from '@e2e-dev/core/lib/run/client';
 
 export interface RequestWiring {
-  readonly environment: Pick<ClientEnvironment, 'steps' | 'budget'> & { readonly target: Pick<ClientEnvironment['target'], 'app'> };
+  readonly environment: Pick<ClientEnvironment, 'steps' | 'budget' | 'session'>;
   readonly lifetime: AbortSignal;
   readonly actionTimeout: () => number;
 }
@@ -44,7 +44,7 @@ function send(
   options: APIRequestOptions | undefined,
 ): Promise<Response> {
   const { environment } = wiring;
-  const prepared = prepare(api, readMethod, input, options, environment.target.app.base);
+  const prepared = prepare(api, readMethod, input, options, environment.session.baseUrl);
   const step = environment.steps.run('resource', api, prepared.label, () => {
     if ('refused' in prepared) return Promise.reject(prepared.refused);
     const { url, init, label, signal: caller } = prepared;
@@ -236,7 +236,7 @@ function requestUrl(input: unknown, base: NormalizedBaseUrl | undefined): URL {
   if (base === undefined && !/^[a-z][a-z0-9+.-]*:/i.test(input)) {
     throw new ConfigurationError(
       'APP_URL_REQUIRED',
-      'request: a path needs an app URL to resolve against; the target declares no app.url, so pass an absolute URL',
+      'request: a path needs an app URL to resolve against; the engine handle has no base URL, so pass an absolute URL',
     );
   }
   let url: URL;

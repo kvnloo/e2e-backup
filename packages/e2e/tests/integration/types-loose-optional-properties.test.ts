@@ -31,12 +31,7 @@ const config = defineConfig({
   agents: { default: { tools: ci ? { lookup } : {}, providerOptions: ci ? { openai: { reasoningEffort: 'low' } } : {} } },
   targets: [
     {
-      engine: web(),
-      app: {
-        url: 'http://localhost:3000',
-        permissions: ci ? { geolocation: 'grant' } : {},
-        command: { executable: 'node', args: ['server.mjs'], env: ({ services }) => ({ EMAIL_URL: services.email?.url ?? '' }) },
-      },
+      engine: web({ app: { url: 'http://localhost:3000', permissions: ci ? { geolocation: 'grant' } : {} } }),
     },
   ],
 });
@@ -54,7 +49,7 @@ extended('types the fixtures', async ({ context, services }) => {
 
 const agentsConfig = defineConfig({
   agents: ci ? { buyer: { system: 'buy' } } : {},
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 void run({ config: agentsConfig });
 test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ context }) => void context.app.baseUrl);
@@ -62,13 +57,13 @@ test.extend<{}, {}, typeof agentsConfig>()('types the fixtures', async ({ contex
 defineConfig({
   // @ts-expect-error a secret is a string or a provider
   secrets: ci ? { token: 1 } : {},
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 
 defineConfig({
   // @ts-expect-error a service comes from defineService
   services: { email, db: 42 },
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 
 const payments = defineService({
@@ -83,11 +78,10 @@ const neededConfig = defineConfig({
   targets: [
     {
       name: 'shop',
-      engine: web(),
+      engine: web({ app: { url: 'http://localhost:3000' } }),
       needs: { payments },
-      app: { url: 'http://localhost:3000', command: { executable: 'node', env: ({ services }) => ({ PAYMENTS_URL: services.payments.url }) } },
     },
-    { name: 'blog', engine: web(), app: { url: 'http://localhost:3001' } },
+    { name: 'blog', engine: web({ app: { url: 'http://localhost:3001' } }) },
   ],
 });
 void run({ config: neededConfig });
@@ -105,7 +99,7 @@ neededTest('reads a service its target needs', { targets: ['shop'] }, async ({ s
 defineConfig({
   services: { email, payments },
   // @ts-expect-error the config defines no sms service
-  targets: [{ engine: web(), needs: { sms: email } }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }), needs: { sms: email } }],
 });
 
 // autoStart: undefined starts the service on its own, like leaving it out.
@@ -118,7 +112,7 @@ const unsetConfig = defineConfig({
       },
     }),
   },
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 test.extend<{}, {}, typeof unsetConfig>()('reads a service with autoStart: undefined', async ({ services }) => {
   const url: string = services.unset.url;
@@ -134,7 +128,7 @@ const seed = defineService({
 });
 const seededConfig = defineConfig({
   services: { email, payments, seed },
-  targets: [{ engine: web(), needs: { seed } }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }), needs: { seed } }],
 });
 test.extend<{}, {}, typeof seededConfig>()('reads a service that needs another', async ({ services }) => {
   const url: string = services.seed.paymentsUrl;
@@ -157,19 +151,8 @@ defineService({
 const maybeNeedsConfig = defineConfig({
   services: { payments },
   targets: [{
-    engine: web(),
+    engine: web({ app: { url: 'http://localhost:3000' } }),
     needs: ci ? { payments } : {},
-    app: {
-      url: 'http://localhost:3000',
-      command: {
-        executable: 'node',
-        env: ({ services }) => {
-          // @ts-expect-error the target may not need payments
-          void services.payments.url;
-          return {};
-        },
-      },
-    },
   }],
 });
 test.extend<{}, {}, typeof maybeNeedsConfig>()('reads a service the target may not need', async ({ services }) => {
@@ -193,16 +176,16 @@ const maybeSeed = defineService({
     yield { url: services.backend?.url ?? '' };
   },
 });
-const maybeSeedConfig = defineConfig({ services: { backend, maybeSeed }, targets: [{ engine: web() }] });
+const maybeSeedConfig = defineConfig({ services: { backend, maybeSeed }, targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }] });
 void run({ config: maybeSeedConfig });
 const unlisted = defineService({ needs: ci ? { payments } : {}, async *start() { yield {}; } });
 defineConfig({
   // @ts-expect-error the config defines no payments service
   services: { backend, unlisted },
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 const listedNeeds = ci ? { payments } : {};
-const listedConfig = defineConfig({ services: { payments }, targets: [{ engine: web(), needs: listedNeeds }] });
+const listedConfig = defineConfig({ services: { payments }, targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }), needs: listedNeeds }] });
 test.extend<{}, {}, typeof listedConfig>()('reads a service from needs in a variable', async ({ services }) => {
   // @ts-expect-error the target may not need payments
   void services.payments.url;
@@ -223,7 +206,7 @@ defineService<{ url: string }, true, { backend: typeof backend }>({ start: reade
 defineConfig({
   // @ts-expect-error the entry doesn't need backend, which its start reads
   services: { backend, copied: { start: reader.start } },
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 
 // A copy of a service keeps its needs, the start of an entry written in
@@ -241,31 +224,31 @@ defineConfig({
       },
     },
   },
-  targets: [{ engine: web() }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 });
 defineConfig({
   services: { backend },
   // @ts-expect-error the config defines no payments service
-  targets: ci ? [{ name: 'shop', engine: web(), needs: { payments } }] : [{ name: 'blog', engine: web() }],
+  targets: ci ? [{ name: 'shop', engine: web({ app: { url: 'http://localhost:3000' } }), needs: { payments } }] : [{ name: 'blog', engine: web({ app: { url: 'http://localhost:3001' } }) }],
 });
 defineConfig({
   // @ts-expect-error needs holds services
-  targets: ci ? [{ name: 'shop', engine: web(), needs: { payments: 5 } }] : [{ name: 'blog', engine: web() }],
+  targets: ci ? [{ name: 'shop', engine: web({ app: { url: 'http://localhost:3000' } }), needs: { payments: 5 } }] : [{ name: 'blog', engine: web({ app: { url: 'http://localhost:3001' } }) }],
 });
 // The same config with a valid needs compiles, so the error above is about needs.
 const conditionalConfig = defineConfig({
   services: ci ? { backend, payments } : {},
-  targets: ci ? [{ name: 'shop', engine: web(), needs: { backend } }] : [{ name: 'blog', engine: web() }],
+  targets: ci ? [{ name: 'shop', engine: web({ app: { url: 'http://localhost:3000' } }), needs: { backend } }] : [{ name: 'blog', engine: web({ app: { url: 'http://localhost:3001' } }) }],
 });
 void run({ config: conditionalConfig });
 defineConfig({
   services: ci ? { backend, payments } : {},
   // @ts-expect-error needs is an object of services
-  targets: ci ? [{ name: 'shop', engine: web(), needs: 'payments' }] : [{ name: 'blog', engine: web() }],
+  targets: ci ? [{ name: 'shop', engine: web({ app: { url: 'http://localhost:3000' } }), needs: 'payments' }] : [{ name: 'blog', engine: web({ app: { url: 'http://localhost:3001' } }) }],
 });
 defineConfig({
   services: ci ? {} : { backend },
-  targets: ci ? [{ name: 'shop', engine: web(), needs: { backend } }] : [{ name: 'blog', engine: web() }],
+  targets: ci ? [{ name: 'shop', engine: web({ app: { url: 'http://localhost:3000' } }), needs: { backend } }] : [{ name: 'blog', engine: web({ app: { url: 'http://localhost:3001' } }) }],
 });
 
 // A copy of a service whose needs depend on a condition keeps every branch.
@@ -274,10 +257,8 @@ const bothSeed = defineService({ needs: ci ? { backend, payments } : { backend }
 defineService({ ...eitherSeed });
 defineService({ ...bothSeed });
 
-defineConfig({
-  // @ts-expect-error a permission state is grant, deny, or reset
-  targets: [{ engine: web(), app: { url: 'http://localhost:3000', permissions: ci ? { geolocation: 'granted' } : {} } }],
-});
+// @ts-expect-error a permission state is grant, deny, or reset
+web({ app: { url: 'http://localhost:3000', permissions: ci ? { geolocation: 'granted' } : {} } });
 `;
 
 const TSCONFIG = {

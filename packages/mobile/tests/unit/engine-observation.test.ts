@@ -42,8 +42,8 @@ describe('observation', () => {
   });
 
   it('names the pinned app by the declared identity in the location, and any other app by its own id', async () => {
-    const h = harness({ bundleId: 'Settings', identity: 'settings:app' });
-    await openHandle(h);
+    const h = harness({ bundleId: 'Settings' });
+    await openHandle(h, { identity: 'settings:app' });
     expect((await h.handle.observe!({}, operation())).location).toBe('settings app / General');
 
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, appName: 'Safari', appBundleId: 'com.apple.mobilesafari' }));
@@ -53,9 +53,37 @@ describe('observation', () => {
     expect((await h.handle.observe!({}, operation())).location).toBe('settings app (another app) / General');
   });
 
+  it('names the foreground app by its own id when the target declares no identity', async () => {
+    const byBundleId = harness();
+    await openHandle(byBundleId);
+    expect((await byBundleId.handle.observe!({}, operation())).location).toBe('com.apple.Preferences / General');
+
+    const byAppPath = harness({ appPath: './build/App.app' }, false);
+    byAppPath.fake.respond('apps.install', () => ({ app: './build/App.app', appPath: '/project/build/App.app', platform: 'ios', bundleId: 'com.example.app', identifiers: {} }));
+    byAppPath.fake.respond('apps.open', () => ({ session: 's', appName: 'Example', appBundleId: 'com.example.app', identifiers: {} }));
+    byAppPath.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, appName: 'Example', appBundleId: 'com.example.app' }));
+    await byAppPath.start();
+    await byAppPath.open();
+    await byAppPath.surface.installApp(undefined, {}, new AbortController().signal);
+    await byAppPath.handle.openApp!(undefined, operation());
+    expect((await byAppPath.handle.observe!({}, operation())).location).toBe('com.example.app / General');
+  });
+
+  it('names an installed build by the declared identity in the location', async () => {
+    const h = harness({ appPath: './build/App.app' }, false);
+    h.fake.respond('apps.install', () => ({ app: './build/App.app', appPath: '/project/build/App.app', platform: 'ios', bundleId: 'com.example.app', identifiers: {} }));
+    h.fake.respond('apps.open', () => ({ session: 's', appName: 'Example', appBundleId: 'com.example.app', identifiers: {} }));
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, appName: 'Example', appBundleId: 'com.example.app' }));
+    await h.start({ identity: 'example' });
+    await h.open();
+    await h.surface.installApp(undefined, {}, new AbortController().signal);
+    await h.handle.openApp!(undefined, operation());
+    expect((await h.handle.observe!({}, operation())).location).toBe('example / General');
+  });
+
   it('keeps the declared identity on the pinned build when another build takes over its display name', async () => {
-    const h = harness({ bundleId: 'Example', identity: 'stable' });
-    await openHandle(h);
+    const h = harness({ bundleId: 'Example' });
+    await openHandle(h, { identity: 'stable' });
     h.fake.respond('apps.open', () => ({ appName: 'Example', appBundleId: 'com.example.pr' }));
     await h.handle.openApp!(undefined, operation());
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, appName: 'Other', appBundleId: 'Example' }));

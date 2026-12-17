@@ -1,6 +1,5 @@
 import { describeNode, redactNode, type RedactedNode } from '../agent/observation.ts';
 import { bound } from '../internal/text.ts';
-import { leftFileApp, type NormalizedBaseUrl } from '../internal/urls.ts';
 import type { Observation } from '../engine/surface.ts';
 import type { SecretLedger } from '../internal/redact.ts';
 
@@ -85,14 +84,12 @@ export interface TraceScreenOptions {
   readonly ledger: SecretLedger;
   readonly maxBytes: number;
   readonly appOrigin: string | undefined;
-  readonly appBase: NormalizedBaseUrl | undefined;
 }
 
 const UNCOMPARED_STATES: ReadonlySet<string> = new Set(['focused']);
 
 export function traceScreen(observation: Observation, options: TraceScreenOptions): ScreenText | undefined {
   if (observation.kind !== 'semantic') return undefined;
-  if (leftFileApp(observation.location, options.appBase) !== undefined) return undefined;
   const { redact, redactCut } = options.ledger;
   const lines: ScreenLine[] = [];
   let bytes = 0;

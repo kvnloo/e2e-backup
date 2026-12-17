@@ -15,6 +15,7 @@ import {
   parseAppOptions,
   parseCallArgs,
   parseEngineOption,
+  withEngineApp,
   saveImagePart,
 } from '../../src/cli/session-args.ts';
 import { openOnDaemon, sendDaemonRequest } from '../../src/session/daemon/client.ts';
@@ -94,11 +95,16 @@ describe('session CLI argument parsing', () => {
     expect(String(invalid)).not.toContain('bad-secret-excerpt');
   });
 
-  it('merges --app and --url, resolves relative appPath, and refuses duplicates', () => {
+  it('merges --app and --url into the engine options, resolves relative appPath, and refuses duplicates', () => {
     const cwd = makeTemp('e2e-app-');
     expect(parseAppOptions({ url: 'http://localhost:3000' }, cwd)).toEqual({ url: 'http://localhost:3000' });
     expect(parseAppOptions({ app: '{"appPath":"build/App.app"}' }, cwd)).toEqual({ appPath: path.resolve(cwd, 'build/App.app') });
     expect(() => parseAppOptions({ app: '{"url":"http://a"}', url: 'http://b' })).toThrow(/both --app and --url/);
+    expect(withEngineApp({ package: '@e2e-dev/web', options: { browser: 'firefox' } }, { url: 'http://a' })).toEqual({
+      package: '@e2e-dev/web',
+      options: { browser: 'firefox', app: { url: 'http://a' } },
+    });
+    expect(() => withEngineApp({ package: '@e2e-dev/web', options: { app: { url: 'http://a' } } }, { url: 'http://b' })).toThrow(/both --engine options and --app/);
   });
 
   it('validates mutually exclusive open option combinations locally', () => {
@@ -107,7 +113,6 @@ describe('session CLI argument parsing', () => {
     expect(() => validateOpenSessionOptions({ attach: 'k3f9', headed: true }, hints)).toThrow(/--attach cannot be combined with --headed/);
     expect(() => validateOpenSessionOptions({ engine: '@e2e-dev/web', config: 'e2e.config.ts' }, hints)).toThrow(/--config names part of a config file/);
     expect(() => validateOpenSessionOptions({ engine: '@e2e-dev/web', test: 'a.e2e.ts' }, hints)).toThrow(/--test names part of a config file/);
-    expect(() => validateOpenSessionOptions({ app: { url: 'http://localhost:3000' } }, hints)).toThrow(/--app describes the session --engine opens/);
     expect(() => validateOpenSessionOptions({ path: '/x', test: 'a.e2e.ts' }, hints)).toThrow(/--test leaves the session/);
   });
 

@@ -2,7 +2,7 @@ import { holdsSecret } from './fixture-arguments.ts';
 import type { LaunchExtra } from './app-process.ts';
 import { statSync } from 'node:fs';
 import path from 'node:path';
-import { ConfigurationError, rejectUnknownKeys, TestError, type EngineAppDeclaration } from '@e2e-dev/core/engine';
+import { ConfigurationError, rejectUnknownKeys, TestError } from '@e2e-dev/core/engine';
 
 export const REFUSED_ENV: ReadonlySet<string> = new Set(['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS']);
 
@@ -11,11 +11,17 @@ export const REFUSED_ENV: ReadonlySet<string> = new Set(['ELECTRON_RUN_AS_NODE',
  * `undefined`, so values read straight from `process.env` need no
  * conditional spread.
  */
-export interface ElectronOptions {
+export type ElectronOptions = ElectronSettings & (
+  | { readonly executablePath: string }
+  | { readonly app: ElectronAppOptions & { readonly appPath: string } }
+);
+
+interface ElectronSettings {
+  readonly app?: ElectronAppOptions | undefined;
   /**
    * The executable to start: a packaged app's binary, or an Electron binary
    * of your own; relative to the project root. Default: the `electron`
-   * package installed in the project, which runs the target's `app.appPath`.
+   * package installed in the project, which runs the engine's `app.appPath`.
    */
   readonly executablePath?: string | undefined;
   /**
@@ -46,6 +52,7 @@ export interface ElectronOptions {
 }
 
 const OPTION_KEYS = Object.keys({
+  app: true,
   executablePath: true,
   env: true,
   cwd: true,
@@ -71,30 +78,20 @@ export function ownedArgument(argument: string, platform: NodeJS.Platform = proc
   return undefined;
 }
 
-export interface ElectronAppDeclaration {
-  readonly appPath?: string;
-  readonly launchArguments?: readonly string[];
-}
-
-export function electronApp(declared: EngineAppDeclaration): ElectronAppDeclaration {
-  const { appPath, launchArguments } = declared;
-  return {
-    ...(typeof appPath === 'string' ? { appPath } : {}),
-    ...(Array.isArray(launchArguments) ? { launchArguments: launchArguments.filter((argument): argument is string => typeof argument === 'string') } : {}),
-  };
-}
-
-export function checkLaunchArguments(launchArguments: readonly string[] | undefined): void {
-  const owned = launchArguments?.map((argument) => ownedArgument(argument)).find((reason) => reason !== undefined);
-  if (owned !== undefined) throw new ConfigurationError('INVALID_CONFIG', `app.launchArguments ${owned}`);
+/** The fields of an engine's `app` an Electron target reads. */
+export interface ElectronAppOptions {
+  /** The app the Electron binary runs: its directory or main script, relative to the project root. */
+  readonly appPath?: string | undefined;
+  /** Arguments after the app path: the app's own switches and Chromium's. */
+  readonly launchArguments?: readonly string[] | undefined;
 }
 
 const DEFAULT_SETTLE_MS = 100;
 
 const ATTRIBUTE_NAME = /^[A-Za-z_:][A-Za-z0-9_:.-]*$/;
 
-export function resolveOptions(options: ElectronOptions | undefined): ResolvedElectronOptions {
-  const bag: ElectronOptions = options === undefined ? {} : options;
+export function resolveOptions(options: ElectronSettings | undefined): ResolvedElectronOptions {
+  const bag: ElectronSettings = options === undefined ? {} : options;
   if (typeof bag !== 'object' || bag === null || Array.isArray(bag)) throw new ConfigurationError('INVALID_CONFIG', 'electron() options must be an object');
   rejectUnknownKeys('electron() options', bag, OPTION_KEYS);
   const { executablePath, env, cwd, testIdAttribute, settle, touchscreen } = bag;
@@ -124,6 +121,18 @@ type RefusalCode = 'INVALID_CONFIG' | 'INVALID_ARGUMENT';
 
 function refusal(code: RefusalCode, message: string): Error {
   return code === 'INVALID_CONFIG' ? new ConfigurationError(code, message) : new TestError(code, message);
+}
+
+export function checkLaunchArguments(value: unknown, code: RefusalCode = 'INVALID_CONFIG'): string[] {
+  const label = code === 'INVALID_CONFIG' ? 'app.launchArguments' : 'app.open({ launchArguments })';
+  const args: unknown[] | undefined = Array.isArray(value) ? [...(value as readonly unknown[])] : undefined;
+  if (!args?.every((argument) => typeof argument === 'string')) throw refusal(code, `${label} must be a list of strings`);
+  for (const [index, argument] of args.entries()) {
+    if (argument.includes('\u0000')) throw refusal(code, `${label} item ${index} holds a NUL character`);
+    const owned = ownedArgument(argument);
+    if (owned !== undefined) throw refusal(code, `${label} ${owned}`);
+  }
+  return args;
 }
 
 function checkEnv(label: string, env: unknown, code: RefusalCode): asserts env is Readonly<Record<string, string>> | undefined {
@@ -163,12 +172,9 @@ export function checkLaunchOptions(
   if (holdsSecret(options)) throw new ConfigurationError('POLICY_DENIED', 'app.open() cannot take a secret in its arguments or variables');
   const { restart = false, launchArguments, env, cwd } = options as Record<string, unknown> & { restart?: boolean };
   if (launchArguments === undefined && env === undefined && cwd === undefined) return { restart };
-  const args = launchArguments === undefined ? [] : launchArguments;
-  if (!Array.isArray(args) || args.some((argument) => typeof argument !== 'string')) throw refusal('INVALID_ARGUMENT', 'app.open({ launchArguments }) must be a list of strings');
-  const owned = (args as string[]).map((argument) => ownedArgument(argument)).find((reason) => reason !== undefined);
-  if (owned !== undefined) throw refusal('INVALID_ARGUMENT', `app.open({ launchArguments }) ${owned}`);
+  const args = launchArguments === undefined ? [] : checkLaunchArguments(launchArguments, 'INVALID_ARGUMENT');
   checkEnv('app.open({ env })', env, 'INVALID_ARGUMENT');
   checkCwdShape('app.open({ cwd })', cwd, 'INVALID_ARGUMENT');
   checkCwd('app.open({ cwd })', projectRoot, cwd, 'INVALID_ARGUMENT');
-  return { restart, extra: { args: [...(args as string[])], env: { ...env }, ...(cwd === undefined ? {} : { cwd }) } };
+  return { restart, extra: { args, env: { ...env }, ...(cwd === undefined ? {} : { cwd }) } };
 }

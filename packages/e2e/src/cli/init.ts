@@ -414,7 +414,7 @@ function planProjectFiles(
   if (framework?.kind === 'app') {
     clack.log.info(describeApp(framework, manager));
   } else if (framework?.kind === 'unsupported') {
-    clack.log.warn(`Found ${framework.framework}, but ${framework.reason}; set app.url and app.command in e2e.config.ts, see ${DOCS_URL}${framework.docs}`);
+    clack.log.warn(`Found ${framework.framework}, but ${framework.reason}; set the web engine's app.url, or add a server() service and open it with web({ app: { service } }) in e2e.config.ts, see ${DOCS_URL}${framework.docs}`);
   }
   const fixturePath = path.join(cwd, 'tests', `${TEST_FIXTURE_NAME}.ts`);
   const fixtureRelative = posixRelative(cwd, fixturePath);
@@ -729,7 +729,7 @@ async function writePipeline(input: {
     clack.log.warn(`The model endpoint is on this machine, so agent steps fail in CI; point it at a server the runner can reach, see ${DOCS_URL}/ci#model-credentials`);
   }
   if (jobs.web !== undefined && !workflow.startsApp) {
-    clack.log.warn(`Nothing starts the app in CI: set app.command in e2e.config.ts so the runner starts it, see ${DOCS_URL}/web#starting-your-app`);
+    clack.log.warn(`Nothing starts the app in CI: declare it as a server() service in e2e.config.ts so the runner starts it, see ${DOCS_URL}/web#starting-your-app`);
   }
 }
 

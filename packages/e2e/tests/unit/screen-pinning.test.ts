@@ -4,14 +4,14 @@ import { credentials, setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import type { TestWindowContext as WindowContext } from '../../src/types/context.ts';
 import type { Keyboard, Locator } from '@e2e-dev/core/lib/types';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
-import { createFakeEngine, FAKE_APP, type FakeEngineBehavior, type RecordedOperation } from '../helpers/fake-engine.ts';
+import { createFakeEngine, type FakeEngineBehavior, type RecordedOperation } from '../helpers/fake-engine.ts';
 import { installFakeModel, judgment } from '../helpers/fake-model.ts';
 
 const BEHAVIOR: FakeEngineBehavior = { artifacts: true, keyboard: true, navigation: true, pointerActions: ['tap'] };
 
 async function driveScreenAndApp(behavior: FakeEngineBehavior): Promise<readonly RecordedOperation[]> {
   const fake = createFakeEngine({ ...BEHAVIOR, ...behavior });
-  const { fixtures } = await attemptFixtures(fake.engine, { app: FAKE_APP });
+  const { fixtures } = await attemptFixtures(fake.engine);
   await fixtures.app.open();
   await fixtures.screen.getByRole('button').tap();
   await fixtures.screen.tree();
@@ -32,7 +32,7 @@ async function failure(act: () => unknown): Promise<unknown> {
 
 describe('the screen an operation names', () => {
   it('preserves a navigation policy refusal even when the malformed URL names a transport error', async () => {
-    const { fixtures } = await attemptFixtures(createFakeEngine(BEHAVIOR).engine, { app: FAKE_APP });
+    const { fixtures } = await attemptFixtures(createFakeEngine(BEHAVIOR).engine);
     await expect(fixtures.screen.navigate('https://[ENOTFOUND')).rejects.toMatchObject({ code: 'POLICY_DENIED' });
     await expect(fixtures.app.open({ restart: 'yes' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });

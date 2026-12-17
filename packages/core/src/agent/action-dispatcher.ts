@@ -640,12 +640,12 @@ export class ActionDispatcher {
     if (URL.canParse(trimmed, CREDENTIAL_PROBE_BASE)) {
       const parsed = new URL(trimmed, CREDENTIAL_PROBE_BASE);
       if (parsed.username !== '' || parsed.password !== '') {
-        throw new ConfigurationError('POLICY_DENIED', 'navigate refuses a URL with credentials; configure app.basicAuth instead');
+        throw new ConfigurationError('POLICY_DENIED', 'navigate refuses a URL with credentials');
       }
     }
     await this.runAction('navigate', async () => {
       await this.session.app.navigate(trimmed, this.accounting.operation());
-      return { name: 'navigate', url: appNavigation(trimmed, this.runtime.app.base?.origin) };
+      return { name: 'navigate', url: appNavigation(trimmed, this.runtime.engine.session.baseUrl?.origin) };
     });
   }
 

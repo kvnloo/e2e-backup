@@ -1,10 +1,10 @@
 import { lstat, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { resolveAvailableSecrets, resolveOutputDir } from '../config/project.ts';
+import { registerAvailableSecrets, resolveOutputDir } from '../config/project.ts';
 import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
 import { isStrictlyInside, realpathOfExisting } from '@e2e-dev/core/lib/internal/paths';
 import { outputLayout } from '../run/output.ts';
-import { processSecrets, redactError, registerProviderKeys, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import { processSecrets, redactError, registerProviderKeys } from '@e2e-dev/core/lib/run/secrecy';
 import { discoverConfig, loadConfigModule } from '../config/load.ts';
 import { detectCi, redactCi } from '../internal/ci.ts';
 import { resolveReporters } from '../config/resolve-run.ts';
@@ -86,7 +86,7 @@ export async function mergeReports(directories: readonly string[], options: Merg
     }
     const reporters = await terminal.withholdDuring(async () => {
       const raw = discovered.configPath === undefined ? undefined : await loadConfigModule(discovered.configPath);
-      if (raw !== undefined) registerStaticSecrets(resolveAvailableSecrets(raw, process.env));
+      if (raw !== undefined) registerAvailableSecrets(raw);
       const configured = resolveReporters(
         { reporters: raw?.reporters ?? [] },
         options.reporter === undefined ? {} : { reporters: options.reporter },

@@ -18,9 +18,8 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
     client: { stateDir: '/leased-daemon', leaseId: 'lease-1' },
     ...(remote ? { daemon: { baseUrl: 'https://leased.example', authToken: 'lease-token' } } : {}),
   };
-  const engine = mobile({ platform: 'ios', device: 'leased-device' });
+  const engine = mobile({ app: { bundleId: 'com.example.app' }, platform: 'ios', device: 'leased-device' });
   const worker = await engine.start!({
-    app: { declared: { bundleId: 'com.example.app' } },
     projectRoot: '/project',
     resource: { binding: { ...binding, session: 'e2e-lease-lease-1' }, session: 'e2e-lease-lease-1', runId: 'run', targetName: 'ios' },
     headed: false,
@@ -39,9 +38,8 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
 
 it('omits storage on opened handles when AGENT_DEVICE_DAEMON_BASE_URL points at a remote daemon', async () => {
   vi.stubEnv('AGENT_DEVICE_DAEMON_BASE_URL', 'https://ambient.example');
-  const engine = mobile({ platform: 'android', device: 'R5CT1234ABC' });
+  const engine = mobile({ platform: 'android', device: 'R5CT1234ABC', app: { bundleId: 'com.example.app' } });
   const worker = await engine.start!({
-    app: { declared: { bundleId: 'com.example.app' } },
     projectRoot: '/project',
     resource: { binding: { device: 'R5CT1234ABC' }, session: 'e2e-android-0', runId: 'run', targetName: 'android' },
     headed: false,

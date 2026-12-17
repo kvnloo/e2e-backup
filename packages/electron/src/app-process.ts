@@ -14,7 +14,7 @@ import { appDirectory } from './file-bound.ts';
 import { ElectronProcess, type ProcessExit } from './launcher.ts';
 import { EvaluateError } from './evaluate.ts';
 import { MainProcess } from './main-process.ts';
-import { REFUSED_ENV, type ElectronAppDeclaration, type ResolvedElectronOptions } from './options.ts';
+import { REFUSED_ENV, type ElectronAppOptions, type ResolvedElectronOptions } from './options.ts';
 import { PageTarget, retryWhileCommitting } from './page.ts';
 import { screenId, type AppWindow, type Windows } from './windows.ts';
 
@@ -39,7 +39,7 @@ export interface AppEvents {
 export interface LaunchSetup {
   readonly executable: string;
   readonly projectRoot: string;
-  readonly app: ElectronAppDeclaration;
+  readonly app: ElectronAppOptions;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly userDataDir: string;
   readonly events: AppEvents;

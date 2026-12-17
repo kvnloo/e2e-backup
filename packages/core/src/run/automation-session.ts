@@ -7,7 +7,7 @@ import { uuidv7 } from '../internal/ids.ts';
 import { Deadline, MAX_TIMER_MS, withTimeout } from '../internal/time.ts';
 import type { SecretLedger } from '../internal/redact.ts';
 import { AttemptBudget } from './budget.ts';
-import type { EngineHost, RestoredState, SessionPlan } from './engine-host.ts';
+import type { EngineHost, SessionPlan } from './engine-host.ts';
 import { createClient, preloadAgentIfNeeded, type ArtifactSink, type Client, type ClientEnvironment } from './client.ts';
 import { routeDownloads } from './downloads.ts';
 import { processSecrets, redactForSession, sessionLedger } from './secrecy.ts';
@@ -36,7 +36,7 @@ interface SessionOptions {
   steps?(own: Required<Pick<StepRecorderOptions, 'redact' | 'redactCut' | 'signal'>>): StepRecorder;
   output(options: SessionOutputOptions): SessionOutput;
   readonly models?: ModelAdapters;
-  createCache?(): ClientEnvironment['cache'];
+  createCache?(session: TargetSession): ClientEnvironment['cache'];
   readonly agentContext?: string | undefined;
   onSessionOpen?(): void;
   readonly cancelsOnClose?: {
@@ -44,7 +44,7 @@ interface SessionOptions {
     readonly cut: (call: string) => E2EError;
   };
   readonly redactThrown?: boolean;
-  readonly state?: RestoredState | undefined;
+  readonly state?: SessionPlan['session'];
   readonly video?: SessionPlan['video'] | undefined;
 }
 
@@ -141,7 +141,7 @@ export async function launchSession(
   let environment: ClientEnvironment;
   let acquired: Client;
   try {
-    const cache = options.createCache?.();
+    const cache = options.createCache?.(opened);
     environment = {
       config, target, session: opened, steps, runId, attemptId, attempt, artifacts,
       priorSteps: () => steps.completed(), agent: options.agent, budget, agentContext: options.agentContext,

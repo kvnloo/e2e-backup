@@ -37,7 +37,7 @@ bun add -d e2e @e2e-dev/mobile @e2e-dev/eas
 ```
 </CodeGroup>
 
-Set the target's `device` to `expoSimulators()`:
+Set `device` on `mobile()` to `expoSimulators()`:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -51,8 +51,8 @@ export default {
       engine: mobile({
         platform: 'ios',
         device: expoSimulators({ buildId: process.env.E2E_IOS_BUILD_ID }),
+        app: { bundleId: 'com.example.app' },
       }),
-      app: { bundleId: 'com.example.app' },
     },
   ],
   workers: 2,
@@ -121,7 +121,7 @@ account.
 
 The simulator boots with no apps. Choose one way to put yours on it:
 
-| Way | `expoSimulators()` | Target's `app` |
+| Way | `expoSimulators()` | `mobile()`'s `app` |
 | --- | --- | --- |
 | A build from Expo Build | `buildId`: a simulator build (`"ios": { "simulator": true }` in `eas.json`) or an APK. Expo installs and launches it before the session is ready. The build never leaves Expo. | `bundleId`, so the test knows what to launch. No `appPath`, or the lease fails. |
 | A URL | `applicationArchiveUrl`: an app archive that Expo downloads and installs the same way. | `bundleId`, no `appPath`. |

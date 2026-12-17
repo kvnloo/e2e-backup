@@ -83,7 +83,7 @@ function secretReference(name: string): Secret {
   const notAValue = (): never => {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `secrets.get(${JSON.stringify(name)}) is a reference to a secret, not its value: pass it to locator.fill, agent.act params, or a target's app.basicAuth.password; where a string is needed, such as a command's env or an agent's context, read the value yourself (process.env)`,
+      `secrets.get(${JSON.stringify(name)}) is a reference to a secret, not its value: pass it to locator.fill or agent.act params; where a string is needed, such as a command's env or an agent's context, read the value yourself (process.env)`,
     );
   };
   const handle = {

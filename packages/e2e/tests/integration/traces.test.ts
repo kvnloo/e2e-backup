@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { E2EConfig } from '../../src/index.ts';
 import type { RunEvent } from '../../src/run/events.ts';
-import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { runProject } from '../helpers/run-project.ts';
 
@@ -45,7 +45,7 @@ describe('traces', () => {
         { 'tests/save.e2e.ts': SUITE },
         {
           appUrl: FAKE_APP_URL,
-          config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }], actionTimeout: 300 } as E2EConfig,
+          config: { targets: [{ name: 'fake', engine: fake.engine }], actionTimeout: 300 } as E2EConfig,
           runOptions: { onEvent: (event) => void events.push(event) },
         },
       );
@@ -134,7 +134,7 @@ describe('traces', () => {
         {
           appUrl: FAKE_APP_URL,
           config: {
-            targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
+            targets: [{ name: 'fake', engine: fake.engine }],
             actionTimeout: 300,
             secrets: { apiKey: 'super-secret-value' },
           } as E2EConfig,
@@ -182,7 +182,7 @@ describe('traces', () => {
       });
       const { outcome, project } = await runProject(
         { 'tests/orders.e2e.ts': PASSING_ORDER },
-        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }], trace: 'on' } as E2EConfig },
+        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine }], trace: 'on' } as E2EConfig },
       );
       try {
         assertValidReport(outcome.report);
@@ -223,7 +223,7 @@ describe('traces', () => {
       const suite = SUITE.replace("await screen.getByRole('button', { name: 'Submit' }).tap();", "await screen.getByRole('button', { name: 'Submit' }).tap();\n  await screen.getByRole('button', { name: 'Submit' }).tap();");
       const { outcome, project } = await runProject(
         { 'tests/save.e2e.ts': suite },
-        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine, app: FAKE_APP }], actionTimeout: 300 } as E2EConfig },
+        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine }], actionTimeout: 300 } as E2EConfig },
       );
       try {
         assertValidReport(outcome.report);
@@ -249,7 +249,7 @@ describe('traces', () => {
       });
       const off = await runProject(
         { 'tests/save.e2e.ts': suite },
-        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: untraced.engine, app: FAKE_APP }], actionTimeout: 300, trace: 'off' } as E2EConfig },
+        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: untraced.engine }], actionTimeout: 300, trace: 'off' } as E2EConfig },
       );
       off.project.cleanup();
       expect(asked).toBe(false);
@@ -290,7 +290,7 @@ test('tolerates a missing banner, then expects two buttons', async ({ screen }) 
         { 'tests/banner.e2e.ts': suite },
         {
           appUrl: FAKE_APP_URL,
-          config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }], reporters: ['markdown'], actionTimeout: 300 } as E2EConfig,
+          config: { targets: [{ name: 'fake', engine: fake.engine }], reporters: ['markdown'], actionTimeout: 300 } as E2EConfig,
         },
       );
       try {
@@ -336,7 +336,7 @@ test('split call', async ({ screen }) => {
         { 'tests/split.e2e.mjs': suite },
         {
           appUrl: FAKE_APP_URL,
-          config: { tests: 'tests/**/*.e2e.mjs', targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }], reporters: ['markdown'], actionTimeout: 300 } as E2EConfig,
+          config: { tests: 'tests/**/*.e2e.mjs', targets: [{ name: 'fake', engine: fake.engine }], reporters: ['markdown'], actionTimeout: 300 } as E2EConfig,
         },
       );
       try {
@@ -360,7 +360,7 @@ test('split call', async ({ screen }) => {
       const passing = SUITE.replace('toHaveCount(2', 'toHaveCount(1');
       const { outcome, project } = await runProject(
         { 'tests/save.e2e.ts': passing },
-        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }] } as E2EConfig },
+        { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine }] } as E2EConfig },
       );
       try {
         expect(outcome.status).toBe('passed');
@@ -390,7 +390,7 @@ test('fails', async ({ screen }) => {
         const fake = createFakeEngine({ platform: 'web' });
         const { outcome, project } = await runProject(
           { 'tests/modes.e2e.ts': suite },
-          { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }], ...config } as E2EConfig, runOptions },
+          { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine }], ...config } as E2EConfig, runOptions },
         );
         try {
           const finished = outcome.report.run.results.filter((result) => readTrace(project.dir, result.id) !== undefined);

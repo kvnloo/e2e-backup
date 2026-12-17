@@ -3,25 +3,17 @@ import { buildEngine, mobileRuntime } from '../../src/engine.ts';
 import { createFakeClient } from '../helpers/fake-client.ts';
 import { PROJECT_ROOT } from '../helpers/harness.ts';
 
-const app = { declared: { bundleId: 'Settings' } };
-const common = { app, projectRoot: PROJECT_ROOT, headed: false, onEvent: () => undefined };
+const common = { projectRoot: PROJECT_ROOT, headed: false, onEvent: () => undefined };
 
 function engine(startDaemon: () => Promise<void>) {
-  return buildEngine(mobileRuntime({ platform: 'ios' }, () => createFakeClient().client, startDaemon));
+  return buildEngine(mobileRuntime({ app: { bundleId: 'Settings' }, platform: 'ios' }, () => createFakeClient().client, startDaemon));
 }
 
 describe('agent-device daemon start', () => {
-  it('starts no daemon for a target with no workers', async () => {
-    const startDaemon = vi.fn(async () => undefined);
-    const prepared = await engine(startDaemon).provision!({ ...common, runId: 'run-1', targetName: 'ios', demand: 0, signal: new AbortController().signal });
-    expect(prepared.resources ?? []).toEqual([]);
-    expect(startDaemon).not.toHaveBeenCalled();
-  });
-
   it('starts no local daemon when starting a provider-backed worker without prepared data', async () => {
     const startDaemon = vi.fn(async () => undefined);
     const provider = { name: 'toy-cloud', acquire: vi.fn(), release: vi.fn() };
-    const handle = buildEngine(mobileRuntime({ platform: 'ios', device: provider }, () => createFakeClient().client, startDaemon));
+    const handle = buildEngine(mobileRuntime({ app: { bundleId: 'Settings' }, platform: 'ios', device: provider }, () => createFakeClient().client, startDaemon));
     await expect(handle.start!({ ...common, signal: new AbortController().signal })).rejects.toThrow(/provider|prepare/i);
     expect(startDaemon).not.toHaveBeenCalled();
   });

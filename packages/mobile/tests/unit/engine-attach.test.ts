@@ -101,7 +101,7 @@ describe('naming the session', () => {
   });
 
   it('adds no option of its own', () => {
-    expect(() => mobile({ platform: 'ios', attachSession: 'mine' } as never)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('attachSession') }));
+    expect(() => mobile({ platform: 'ios', app: { bundleId: 'com.example.app' }, attachSession: 'mine' } as never)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('attachSession') }));
   });
 });
 
@@ -398,11 +398,7 @@ describe('provision on an attached session', () => {
     expect(single).toEqual(['running inside agent-device session "mine" on iPhone 17: one worker, and the session stays open when the run ends']);
   });
 
-  it('binds nothing and lists nothing for no demand, and binds an Android session the same way', async () => {
-    const idle = attached([open('mine')]);
-    expect(await idle.prepare({ demand: 0 })).toEqual({});
-    expect(idle.fake.methods()).toEqual([]);
-
+  it('binds an Android session the same way', async () => {
     const android = attached([open('mine', { platform: 'android', id: 'emulator-5554', name: 'Pixel 9' })], { platform: 'android' });
     const resource = (await android.prepare()).resources![0]!;
     expect(resource.binding).toEqual({ deviceId: 'emulator-5554', device: 'Pixel 9', session: 'mine', attached: true });

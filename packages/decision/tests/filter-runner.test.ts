@@ -46,7 +46,7 @@ describe('decisionFilter through e2e/runner', () => {
       cwd: repo.root,
       changedSince: repo.base,
       env: { ...process.env, CI: '', GITHUB_ACTIONS: '' },
-      config: { targets: [{ engine: web(), app: { url: 'http://127.0.0.1:9' } }], filters: [decisionFilter({ model })] },
+      config: { targets: [{ engine: web({ app: { url: 'http://127.0.0.1:9' } }) }], filters: [decisionFilter({ model })] },
     });
     expect(pairs.map((pair) => [pair.title, pair.disposition, pair.filter])).toEqual([
       ['adds an item', 'run', undefined],
@@ -73,7 +73,7 @@ describe('decisionFilter through e2e/runner', () => {
       changedSince: repo.base,
       env: { ...process.env, CI: '', GITHUB_ACTIONS: '' },
       config: {
-        targets: [{ engine: web(), app: { url: 'http://127.0.0.1:9' } }],
+        targets: [{ engine: web({ app: { url: 'http://127.0.0.1:9' } }) }],
         secrets: { deployKey: PRIVATE_KEY },
         filters: [decisionFilter({ model })],
       },

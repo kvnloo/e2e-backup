@@ -1,6 +1,7 @@
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { replayIdentity } from '@e2e-dev/core/lib/run/sessions';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
+import type { NormalizedBaseUrl } from '@e2e-dev/core/lib/internal/urls';
 import { createAgentCacheContext, settleStagedTraces, type AgentCacheContext, type AttemptSettlement, type CacheWrite } from '@e2e-dev/core/lib/cache/context';
 
 type AttemptCacheIdentity = Omit<Parameters<typeof createAgentCacheContext>[0], 'actor'>;
@@ -10,9 +11,9 @@ export class ContextRecordings {
 
   constructor(private readonly identity: AttemptCacheIdentity) {}
 
-  cache(key?: string, destination?: ResolvedTarget, overrides?: object): AgentCacheContext | undefined {
+  cache(key?: string, destination?: ResolvedTarget, overrides?: object, baseUrl?: NormalizedBaseUrl): AgentCacheContext | undefined {
     const parent = this.identity.target;
-    const resolved = destination ? replayIdentity(destination, overrides) : parent;
+    const resolved = destination ? replayIdentity(destination, overrides, baseUrl) : parent;
     const target = resolved.targetId === parent.targetId ? resolved : {
       ...resolved,
       appIdentity: canonicalDigest({

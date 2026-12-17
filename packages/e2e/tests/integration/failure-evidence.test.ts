@@ -4,13 +4,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { EngineCall, SemanticNode } from '@e2e-dev/core/lib/engine/index';
 import type { E2EConfig } from '../../src/index.ts';
-import { createFakeEngine, FAKE_APP, FAKE_APP_URL, type FakeEngineHandle } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP_URL, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 import { assertValidReport } from '../helpers/report-schema.ts';
 import { runProject, type RunOutcome } from '../helpers/run-project.ts';
 
 function fakeConfig(fake: FakeEngineHandle, extra: Partial<E2EConfig> = {}): E2EConfig {
   return {
-    targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }],
+    targets: [{ name: 'fake', engine: fake.engine }],
     actionTimeout: 300,
     ...extra,
   } as E2EConfig;
@@ -363,17 +363,16 @@ describe('failure evidence', () => {
     ],
     ['ignores its cancellation', () => new Promise<void>(() => undefined)],
   ])(
-    'looks once and gives up at the evidence budget when the screen never answers and the engine %s, keeping the original failure',
+    'keeps a screenshot and the original failure when observe hangs on a handle that never withholds screens and the engine %s',
     async (_, observe) => {
-      const fake = createFakeEngine({ artifacts: true, locate: () => [], observe });
+      const fake = createFakeEngine({ artifacts: true, mayWithhold: false, locate: () => [], observe });
       const { outcome, project } = await runProject({ 'tests/teardown.e2e.ts': TEARDOWN_TEST }, { appUrl: FAKE_APP_URL, config: fakeConfig(fake) });
       try {
         assertValidReport(outcome.report);
         const attempt = reported(outcome, 'fails, then tears down').attempts.at(-1)!;
         expect(attempt.error?.code).toBe('LOCATOR_NOT_FOUND');
-        expect(attempt.failure).toBeUndefined();
+        expect(attempt.failure).toEqual({ screenshot: expect.any(String) });
         expect(fake.operations.filter((operation) => operation.method === 'observe')).toHaveLength(1);
-        expect(attempt.durationMs).toBeLessThan(8_000);
       } finally {
         project.cleanup();
       }

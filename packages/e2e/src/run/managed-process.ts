@@ -2,15 +2,15 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import type { Readiness, SpawnedCommand } from '../config/command.ts';
+import { DEFAULT_SHUTDOWN_TIMEOUT_MS, DEFAULT_STARTUP_TIMEOUT_MS, type SpawnedCommand } from '../config/command.ts';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { SecretLedger, StreamRedactor, type SecretList } from '@e2e-dev/core/lib/internal/redact';
 import { sleep } from '@e2e-dev/core/lib/internal/time';
+import { printableUrl } from '@e2e-dev/core/lib/internal/urls';
 import { processSecrets, processSecretsBeside } from '@e2e-dev/core/lib/run/secrecy';
 
 const INHERITED_ENV = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot', 'COMSPEC'] as const;
 
-export const DEFAULT_STARTUP_TIMEOUT_MS = 60_000;
 const READY_POLL_MIN_MS = 25;
 const READY_POLL_MAX_MS = 250;
 const READY_PROBE_TIMEOUT_MS = 2_000;
@@ -25,6 +25,7 @@ const LINE_BREAK = /\r\n|\n|\r/;
 const OUTPUT_OMITTED = '[startup output omitted]';
 const OUTPUT_WITHHELD = '[startup output withheld: it holds a terminal sequence that could not be stripped]';
 const REDACTED_ENV_MIN_LENGTH = 4;
+const PLAIN_ENV_VALUE = /^(?:\d{1,5}|true|false|test|development|production)$/;
 
 function childEnv(
   command: SpawnedCommand,
@@ -99,12 +100,10 @@ async function answers(url: string, timeoutMs: number, signal?: AbortSignal): Pr
   }
 }
 
-export interface ManagedProcessHooks {
+interface ManagedProcessHooks {
   readonly ci?: boolean;
   readonly env?: NodeJS.ProcessEnv;
-  readonly notice?: (message: string) => void;
-  readonly starting?: (label: string, url: string | undefined) => void;
-  readonly ready?: (label: string, url: string | undefined, durationMs: number, reused: boolean) => void;
+  readonly notice?: ((message: string) => void) | undefined;
   readonly unexpectedExit?: (cause: InfrastructureError) => void;
 }
 
@@ -112,62 +111,45 @@ export class ManagedProcess {
   private child: ChildProcess | null = null;
   private stopping: Promise<void> | undefined;
   private watching = false;
-  private reusedExisting = false;
-  private spawnedProcess = false;
   private envSecrets: SecretList = [];
 
   constructor(
     private readonly label: string,
     private readonly command: SpawnedCommand,
     private readonly projectRoot: string,
-    private readonly readiness: Readiness,
+    private readonly readyUrl: string,
     private readonly hooks: ManagedProcessHooks = {},
   ) {}
 
-  get spawned(): boolean {
-    return this.spawnedProcess;
-  }
-
-  async start(signal?: AbortSignal): Promise<void> {
+  async start(signal?: AbortSignal, force?: AbortSignal): Promise<'reused' | void> {
     const aborted = (): boolean => signal?.aborted === true;
     if (aborted()) return;
-    const startedAt = Date.now();
-    const url = 'readyUrl' in this.readiness ? this.readiness.readyUrl : undefined;
-    this.hooks.starting?.(this.label, url);
-    await this.launch(signal);
-    if (!aborted()) this.hooks.ready?.(this.label, url, Date.now() - startedAt, this.reusedExisting);
-  }
-
-  private async launch(signal?: AbortSignal): Promise<void> {
-    const aborted = (): boolean => signal?.aborted === true;
-    if (aborted()) return;
-    const readyUrl = 'readyUrl' in this.readiness ? this.readiness.readyUrl : undefined;
+    const { readyUrl } = this;
+    const displayUrl = printableUrl(readyUrl);
     const startupTimeout = this.command.startupTimeout ?? DEFAULT_STARTUP_TIMEOUT_MS;
     const deadline = Date.now() + startupTimeout;
-    if (readyUrl !== undefined) {
-      const reuse = this.command.reuseExisting === true && this.hooks.ci !== true;
-      if (this.command.reuseExisting === true && !reuse) {
-        this.hooks.notice?.(`${this.label}: reuseExisting is ignored in CI, starting the command`);
-      }
-      if (await answers(readyUrl, Math.min(READY_PROBE_TIMEOUT_MS, startupTimeout), signal)) {
-        if (reuse) {
-          this.reusedExisting = true;
-          this.hooks.notice?.(`${this.label}: reusing the process already serving ${readyUrl}`);
-          return;
-        }
-        throw new InfrastructureError(
-          'APP_ALREADY_RUNNING',
-          `${readyUrl} already answered before ${this.label} started; ${
-            this.hooks.ci === true
-              ? 'stop that process (reuseExisting is ignored in CI)'
-              : 'stop that process or set reuseExisting: true'
-          }`,
-        );
-      }
-      if (aborted()) return;
+    const reuse = this.command.reuseExisting === true && this.hooks.ci !== true;
+    if (this.command.reuseExisting === true && !reuse) {
+      this.hooks.notice?.('reuseExisting is ignored in CI, starting the server');
     }
+    if (await answers(readyUrl, Math.min(READY_PROBE_TIMEOUT_MS, startupTimeout), signal)) {
+      if (reuse) {
+        this.hooks.notice?.(`reusing the process already serving ${displayUrl}`);
+        return 'reused';
+      }
+      throw new InfrastructureError(
+        'APP_ALREADY_RUNNING',
+        `${displayUrl} already answered before ${this.label} started; ${
+          this.hooks.ci === true
+            ? 'stop that process (reuseExisting is ignored in CI)'
+            : 'stop that process or set reuseExisting: true'
+        }`,
+      );
+    }
+    if (aborted()) return;
     const { env, inherited } = childEnv(this.command, this.hooks.env ?? process.env);
-    this.envSecrets = [...inherited, ...Object.entries(this.command.env ?? {})].filter(([, value]) => value.length >= REDACTED_ENV_MIN_LENGTH);
+    const configured = Object.entries(this.command.env ?? {}).filter(([, value]) => !PLAIN_ENV_VALUE.test(value));
+    this.envSecrets = [...inherited, ...configured].filter(([, value]) => value.length >= REDACTED_ENV_MIN_LENGTH);
 
     const logFd = this.openLog();
     const logOffset = logFd === undefined ? undefined : fs.fstatSync(logFd).size;
@@ -183,7 +165,6 @@ export class ManagedProcess {
       if (logFd !== undefined) fs.closeSync(logFd);
     }
     this.child = child;
-    this.spawnedProcess = child.pid !== undefined;
     live.add(child);
     let spawnError: Error | undefined;
     child.on('error', (error) => {
@@ -207,7 +188,7 @@ export class ManagedProcess {
     let pollMs = READY_POLL_MIN_MS;
     for (;;) {
       if (aborted()) {
-        await this.stop();
+        await this.stop(force);
         return;
       }
       if (spawnError !== undefined) {
@@ -218,35 +199,22 @@ export class ManagedProcess {
         );
       }
       if (exit !== undefined) {
-        if (readyUrl === undefined && exit.code === 0) return;
-        throw this.unreachable(
-          `${this.label} ${describeExit(exit)} ${readyUrl === undefined ? 'instead of 0' : 'before becoming ready'}`,
-          logOffset,
-        );
+        throw this.unreachable(`${this.label} ${describeExit(exit)} before becoming ready`, logOffset);
       }
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
-        await this.stop();
-        throw this.unreachable(
-          readyUrl === undefined
-            ? `${this.label} did not exit within ${startupTimeout} ms`
-            : `${this.label} was not reachable at ${readyUrl} within ${startupTimeout} ms`,
-          logOffset,
-        );
+        await this.stop(force);
+        throw this.unreachable(`${this.label} was not reachable at ${displayUrl} within ${startupTimeout} ms`, logOffset);
       }
       if (!noticed && remaining <= half) {
         noticed = true;
-        const waitingFor = readyUrl === undefined ? 'waiting for it to exit' : `waiting for ${readyUrl}`;
         const log = this.command.log === undefined ? '' : `; log: ${this.logDisplayPath()}`;
         this.hooks.notice?.(
-          `${this.label} still starting after ${Math.round((startupTimeout - remaining) / 1000)}s: ${waitingFor}${log}`,
+          `${this.label} is still starting after ${Math.round((startupTimeout - remaining) / 1000)}s: waiting for ${displayUrl}${log}`,
         );
       }
       const untilHalf = noticed ? Number.POSITIVE_INFINITY : Math.max(READY_POLL_MIN_MS, remaining - half);
-      if (
-        readyUrl !== undefined &&
-        (await answers(readyUrl, Math.min(READY_PROBE_TIMEOUT_MS, remaining, untilHalf), signal))
-      ) {
+      if (await answers(readyUrl, Math.min(READY_PROBE_TIMEOUT_MS, remaining, untilHalf), signal)) {
         if (exit !== undefined || aborted()) continue;
         this.watching = true;
         return;
@@ -261,7 +229,7 @@ export class ManagedProcess {
 
   private unreachable(message: string, logOffset: number | undefined): InfrastructureError {
     if (logOffset === undefined) {
-      return new InfrastructureError('APP_UNREACHABLE', `${message}\nset log on this command to keep its output`);
+      return new InfrastructureError('APP_UNREACHABLE', `${message}\nset log on this server() to keep its output`);
     }
     const lines = this.outputSince(logOffset);
     const detail =
@@ -323,14 +291,13 @@ export class ManagedProcess {
     }
   }
 
-  async stop(): Promise<void> {
-    if (this.reusedExisting) return;
+  async stop(force?: AbortSignal): Promise<void> {
     if (this.stopping !== undefined) return this.stopping;
     this.watching = false;
     const child = this.child;
     this.child = null;
     if (child === null) return;
-    const stopped = this.terminate(child);
+    const stopped = this.terminate(child, force);
     this.stopping = stopped;
     stopping.add(stopped);
     try {
@@ -341,8 +308,8 @@ export class ManagedProcess {
     }
   }
 
-  private async terminate(child: ChildProcess): Promise<void> {
-    const shutdownTimeout = this.command.shutdownTimeout ?? 10_000;
+  private async terminate(child: ChildProcess, force?: AbortSignal): Promise<void> {
+    const shutdownTimeout = this.command.shutdownTimeout ?? DEFAULT_SHUTDOWN_TIMEOUT_MS;
     signalProcessGroup(child, 'SIGTERM');
     const exited = child.exitCode !== null || child.signalCode !== null
       ? Promise.resolve()
@@ -352,13 +319,18 @@ export class ManagedProcess {
       () => 'timeout' as const,
       () => 'exited' as const,
     );
+    const forced = new Promise<'timeout'>((resolve) => {
+      if (force === undefined) return;
+      if (force.aborted) resolve('timeout');
+      else force.addEventListener('abort', () => resolve('timeout'), { once: true, signal: timer.signal });
+    });
     const groupExited = (async () => {
       while (processGroupRunning(child)) {
         const poll = sleep(25, timer.signal);
         await (child.exitCode === null && child.signalCode === null ? Promise.race([exited, poll]) : poll);
       }
     })().catch(() => undefined);
-    const winner = await Promise.race([groupExited.then(() => 'exited' as const), timedOut]);
+    const winner = await Promise.race([groupExited.then(() => 'exited' as const), timedOut, forced]);
     timer.abort();
     if (winner === 'timeout') {
       signalProcessGroup(child, 'SIGKILL');
@@ -610,8 +582,4 @@ class OutputQuote {
 
 function quotedBytes(line: string, broken = true): number {
   return Buffer.byteLength(line) + (broken ? 1 : 0);
-}
-
-export interface AppProcesses {
-  stop(onFailure: (cause: unknown) => void): Promise<void>;
 }

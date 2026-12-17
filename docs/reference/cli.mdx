@@ -195,7 +195,7 @@ the lockfile, in CI too.
 | Creates | Content |
 | --- | --- |
 | `package.json` | Created as a private ESM package when missing; otherwise gets only the missing dependencies and scripts. Sibling packages (`@e2e-dev/core`, `@e2e-dev/web`, `@e2e-dev/mobile`, `@e2e-dev/electron`, `@e2e-dev/desktop`) get the caret range of the version released with the CLI, or that exact version when the CLI is a prerelease. Adds a `test:e2e` script that runs `e2e run`, unless one exists |
-| `e2e.config.ts` | Written with `defineConfig` and one target per selected engine, with the app in its `app`. Playwright reads `APP_URL` (default `http://localhost:3000`) into `app.url` and shows `app.command` in a comment. In a Next.js or Vite app, it sets `app.url` and `app.command` instead; see [Next.js apps](#nextjs-apps) and [Vite apps](#vite-apps). Mobile sets `app: { bundleId: 'Settings' }` on iOS and `com.android.settings` on Android, and `workers: 1`. Desktop sets `app: { bundleId: 'com.apple.calculator' }`. With a gateway, `agents.default` is `{ model, system }` |
+| `e2e.config.ts` | Written with `defineConfig` and one target per selected engine, each engine given its app. Playwright reads `APP_URL` (default `http://localhost:3000`) into `web({ app: { url } })` and shows a `server()` service in a comment. In a Next.js or Vite app, it declares the app as an `app` [`server()`](/reference/config#server) service and opens it with `web({ app: { service: 'app' } })` instead; see [Next.js apps](#nextjs-apps) and [Vite apps](#vite-apps). Mobile sets `app: { bundleId: 'Settings' }` on iOS and `com.android.settings` on Android, and `workers: 1`. Desktop sets `desktop({ app: { bundleId: 'com.apple.calculator' } })`. With a gateway, `agents.default` is `{ model, system }` |
 | `tests/e2e-fixtures.ts` | With a new config only. Calls [`createTest(config)`](/reference/test#createtest) on `../e2e.config.js` and exports `test`, `describe`, `beforeEach`, `afterEach`, `beforeAll`, and `afterAll` typed from the config's targets and services |
 | `tests/example.e2e.ts` | With a new config only. Imports `test` from `./e2e-fixtures.js` and `expect` from `e2e`. An app-open test that passes against any page, plus a commented agent test. Device setup gets a Settings check instead, and desktop a Calculator check. With several engines, one file per engine instead, such as `tests/web.e2e.ts` and `tests/electron.e2e.ts`, each test with `platforms` set to its own target's platform so the other target skips it |
 | `.gitignore` | Appends `node_modules/`, `.e2e/results/`, `.e2e/cache/`, `.e2e/sessions/`, `.e2e/report.json`, `.e2e/ai-trace.json`, `.e2e/timings.json`, `.e2e/junit.xml`, `.e2e/summary.md`, `.e2e/ctrf.json`, `.e2e/logs/`, and `.e2e/videos/`. Committing the cache is opt-in; see [commit the replay cache](/cache#commit-the-replay-cache) |
@@ -212,13 +212,13 @@ or `devDependencies`. The web target then runs the app's own scripts with
 the project's package manager, and `init` prints the commands and the URL
 it wrote:
 
-- `app.url` is `http://localhost:<port>`, with the port from the `--port`
+- The service listens on `localhost` and the port from the `--port`
   or `-p` flag or `PORT=` variable of the `next` command in the `dev`
   script, or 3000 by default. It's never `127.0.0.1`, which
   [doesn't hydrate](/frameworks/nextjs#fix-next-js-problems) on `next dev`.
-- Locally, `app.command` runs the `dev` script with `reuseExisting: true`.
+- Locally, the service runs the `dev` script with `reuseExisting: true`.
 - When the app also has `build` and `start` scripts on the same port,
-  `app.command` runs `start` in CI, on the production build. A
+  the service runs `start` in CI, on the production build. A
   [CI pipeline](#ci-pipeline) from `init` runs `build` before the tests.
   Otherwise, CI runs `dev` too.
 
@@ -241,7 +241,7 @@ prints what to set. The common cases:
 
 - The root `vite.config.*` sets another port.
 - A backend serves the app and Vite only serves its assets (Laravel,
-  Symfony, Rails, Django). Point `app.url` at the backend's server.
+  Symfony, Rails, Django). Point the engine's `app.url` at the backend's server.
 - The dev server uses HTTPS.
 
 <a id="ci-pipeline" />
@@ -313,11 +313,11 @@ bunx e2e init --yes --ci gitlab
   with the `gh` or `glab` command that adds it.
 - For a project in a subfolder, the file goes to the repository root and the
   jobs run in the subfolder.
-- When the config serves a Next.js production build (its `app.command`
-  runs the `start` script), the web job runs the `build` script before
+- When the config serves a Next.js production build (a `server()`
+  service runs the `start` script), the web job runs the `build` script before
   `e2e run`.
-- `init` warns when the config has no `app.command`, since nothing else
-  starts the app on the runner. It also warns about a subscription gateway,
+- `init` warns when the config has no `server()` service, since nothing
+  else starts the app on the runner. It also warns about a subscription gateway,
   whose sign-in stays on your machine, and an OpenAI-compatible `baseURL` on
   your machine: agent steps fail in CI with either.
 - An existing pipeline file stays unchanged. Beside an existing
@@ -706,9 +706,9 @@ bunx e2e session close [--session <id>] [--all]
 | `list` | Lists open sessions for the current scope. `list --json` includes `scope` for each session. `--all` queries every live daemon, adds a `SCOPE` column in text, and includes `skipped` in JSON if a daemon could not be queried. `--all` excludes `--config`. |
 | `tools [tool]` | Lists every tool available for the open session's config and engine, or prints one tool's full description and JSON Schema. Pass `--json` for machine-readable output. |
 | `call <tool> [args]` | Validates arguments against the tool's schema, runs the tool, and prints its redacted result. Pass a JSON object or `-` to read JSON from stdin; pass `--file <field=path>` (or `field=-` for stdin) for multi-line values such as `run_code` (which executes unconfined in the daemon or held test worker, like `e2e mcp`). Inline images from `screenshot` are saved at mode `0600` to `--out <path>` (a client-side path, unlike `screenshot`'s project-relative `path` argument) or the session artifact directory and printed as file paths. |
-| `close` | Closes one session (or every open session with `--all`, which excludes `--session` and stops the daemon), saving any running recording. A standalone session stops its engine, app processes, and services; an attached session detaches and leaves its test held. |
+| `close` | Closes one session (or every open session with `--all`, which excludes `--session` and stops the daemon), saving any running recording. A standalone session stops its engine and services. An attached session detaches and leaves its test held. |
 
-The daemon keeps the environment of the `open` that started it, so variables you export later reach it only after `e2e session close --all` (with the same `--config` if you opened with one) stops it. Up to 4 sessions can be open at once per daemon (1 on Bun). `open` refuses flags that can't go together before it starts a daemon: `--attach` with any other target flag, `--engine` with `--config`, `--target`, or `--test`, `--app` or `--url` without `--engine`, and `--path` with `--test`. `E2E_SESSION_DIR` moves the daemon's sockets, metadata, and redacted crash logs out of the default user-private temp directory (logs are deleted on clean exit and kept on crash).
+The daemon keeps the environment of the `open` that started it, so variables you export later reach it only after `e2e session close --all` (with the same `--config` if you opened with one) stops it. A running service also keeps the config it started with, so close every session that uses it to apply a config edit to that service. Up to 4 sessions can be open at once per daemon (1 on Bun). `open` refuses flags that can't go together before it starts a daemon: `--attach` with any other target flag, `--engine` with `--config`, `--target`, or `--test`, `--app` or `--url` without `--engine`, and `--path` with `--test`. `E2E_SESSION_DIR` moves the daemon's sockets, metadata, and redacted crash logs out of the default user-private temp directory (logs are deleted on clean exit and kept on crash).
 
 With `--json`, every subcommand prints one JSON object with `ok`, on stdout. A failure, from the command, from its flags, or from the tool a `call` ran, is `{ "ok": false, "code", "category", "message" }`; a flag or argument the command rejects is `INVALID_ARGUMENT`. A `call` that failed once it reached an open session adds `sessionId` and `content`. `tools --json` prints `{ ok, sessionId, target, tools }`, or `{ ok, sessionId, target, tool }` for one tool, where each tool has `name`, `description`, `signature`, `readOnly`, `project`, and `inputSchema`. `close --json` prints `closed: false` when no session was open.
 
@@ -819,7 +819,7 @@ Test files, directories, or globs relative to the project root:
 | Option | Description |
 | --- | --- |
 | `--config <path>` | Explicit config path. Default: the nearest `e2e.config.ts`, `.mts`, `.js`, or `.mjs` (see [Loading](/reference/config#loading)). A missing file is `CONFIG_NOT_FOUND`. |
-| `--target <ids>` | Targets by name, comma-separated or repeated. Default: every configured target. Only selected targets' app commands start. An unknown ID is `UNKNOWN_TARGET`. |
+| `--target <ids>` | Targets by name, comma-separated or repeated. Default: every configured target. Services with `autoStart: false` start only for the selected targets that name them. An unknown ID is `UNKNOWN_TARGET`. |
 | `--selection <file>` | Narrows the run to a [UTF-8 JSON selection](/filters#use-a-selection-from-ci) described by `schema/selection-v1.schema.json` in the package. The document path and its `include` entries resolve from the project root. Each entry must match a discovered `file` exactly, including case and forward slashes. A missing or invalid document, extra key, or unknown file is `INVALID_CONFIG`. An empty array selects no tests. File arguments and other filters narrow the selection further. Required setup tests still run. |
 | `--tag <tags>` | Only tests with the tags, comma-separated or repeated: any of them, or every one with `--tag-mode all`. |
 | `--tag-mode <mode>` | How several tags combine: `any` or `all`. Default: `any`. |
@@ -830,7 +830,7 @@ Test files, directories, or globs relative to the project root:
 | `--since-last-run` | Leaves out every test that has passed against the working tree as it is: only the tests that have not passed since the last file change run. No test filter is called; [the list after these tables](#since-last-run) says how. Not with `--changed-since`. |
 | `--last-failed` | Only the tests the previous run did not pass; the list after these tables says which. |
 | `--shard <index/total>` | Runs one contiguous slice of the selected tests, such as `2/3`, cut after every other flag. Slices differ by at most one test. A serial group counts as one and is never split. Each shard brings only the setup tests its own tests need. Each skipped test is reported by one shard only. Every shard runs the same command with a different index, and a suite shards the same way on every machine. A shard with no test is `NO_TESTS` unless `--pass-with-no-tests`. The report records the shard as `run.shard`, and marks each test the cut gives another shard with `skip.otherShard`. With `--last-failed`, the cut slices the tests the last run did not pass. See [Sharding](/ci#sharding). |
-| `--pass-with-no-tests` | Exits 0 instead of `NO_TESTS` when nothing is selected. A run with nothing to run prepares no engine and starts no app or service command. |
+| `--pass-with-no-tests` | Exits 0 instead of `NO_TESTS` when nothing is selected. A run with nothing to run prepares no engine and starts no service. |
 
 **Execution**
 
@@ -1050,7 +1050,7 @@ Every run that gets to its tests writes, under the
 
 A run that stops before its tests writes none of them and leaves the previous
 run's files in place. That covers a config or collection error, `NO_TESTS`,
-`NO_LAST_RUN`, an app command that fails to start, and
+`NO_LAST_RUN`, a service that fails to start, and
 an interrupt. Its errors are on the terminal and in the exit code. A
 `junit.xml`, `summary.md`, or `ctrf.json` that could not be written is a line on stderr,
 never a run error.
@@ -1196,9 +1196,9 @@ On a terminal, keys drive it as in vitest:
   or `t` prompt too. Escape does the same outside a prompt, and inside one
   only closes the prompt. Ctrl-Z suspends the process as usual.
 - Every rerun is a complete run: once the config loads, it writes
-  `report.json` and the reporter files, and starts and stops the app command,
+  `report.json` and the reporter files, and starts and stops its services,
   unless it has nothing to run. To keep a dev server up across reruns, start it yourself and set
-  [`reuseExisting`](/reference/config#command) on the command.
+  [`reuseExisting`](/reference/config#server) on its `server()`.
 - `--last-failed`, `--since-last-run`, and the test filters apply to the first run only, so a
   rerun never calls a filter's model; a rerun that selects nothing passes
   empty.
@@ -1355,13 +1355,14 @@ Signals escalate.
    starts (during collection, an engine's `start`, or app startup) writes
    no report and leaves the previous one in place.
 2. A second signal forces. Workers dispose their engines at once and are
-   killed when the cleanup budget is spent. The report is still written,
+   killed when the cleanup budget is spent. `server()` processes are killed
+   without waiting out their `shutdownTimeout`. The report is still written,
    and so are `junit.xml`, `summary.md`, and `ctrf.json` when the `junit`,
    `markdown`, and `ctrf` reporters are on. Reporter files and
    `onRunFinished` share 5 more seconds, then a reporter call still running
    is abandoned and the files it had not returned are not written.
 3. A third signal exits on the spot, after killing the process groups of
-   every app command the run started. A process attached through
+   every `server()` the run started. A process attached through
    `reuseExisting` is left alone.
 
 #### `e2e explore`
@@ -1399,7 +1400,7 @@ bunx e2e explore 'Hunt for broken forms and dead links' --agent thorough --video
 | `--config <path>` | Explicit config path, with the errors of `run`. Default: discovered. When no config is found and both stdin and stdout are a terminal, the [`e2e init`](#e2e-init) wizard runs in the working directory first. The exploration follows when nothing is left to do by hand: dependencies installed, a model with its key set or its sign-in done, and a web target (it names the URL it explores). Otherwise init ends with the steps left, then the `e2e explore` command as typed. Without a terminal, no config is `CONFIG_NOT_FOUND`. |
 | `--target <id>` | The one target to explore. Default: the first configured target; with several targets and no flag, it explores the first and says so on stderr. An unknown name is `UNKNOWN_TARGET`. |
 | `--agent <name>` | The configured agent to explore as. Default: `default`. The built-in agent's model, `system`, tools, and context are reused. A `StepExecutor` with `extend`, such as `@e2e-dev/acp`'s, keeps running and gets the exploration rules and `report_finding`; the built-in agent replaces one without it, with a notice. `MODEL_UNAVAILABLE` before anything starts when the built-in agent has no model, or when a kept executor has no `answer` and neither it nor its entry a `judge` or `model` to plan the steps with. An unknown name is `INVALID_CONFIG`. |
-| `--session <name>` | Starts signed in. The setup test in the config's test files that declares this session runs first. The exploration restores what it saved, as a test with `{ session }` does. No other test runs. A name no setup test declares is `COLLECTION_ERROR`, naming the declared ones, before any app process starts. See [Start signed in](/explore#start-signed-in). |
+| `--session <name>` | Starts signed in. The setup test in the config's test files that declares this session runs first. The exploration restores what it saved, as a test with `{ session }` does. No other test runs. A name no setup test declares is `COLLECTION_ERROR`, naming the declared ones, before any service starts. See [Start signed in](/explore#start-signed-in). |
 | `--changed-since <ref>` | Explores the change since the merge base of the ref and HEAD. The planner reads its commit messages and committed diff, and in a GitHub Actions `pull_request` job or a GitLab merge request pipeline, the pull request's title and description. With no goal, the goal is `Explore what this change affects and find bugs in it`, and the planner can skip a change no user can see; the run ends `skipped` and passes. An empty ref, one starting with `-`, or one git can't measure from is `INVALID_CHANGED_SINCE`. The report records the change as `run.explore.change`. See [Explore a pull request's change](/explore#explore-a-pull-requests-change), and [Security](/reference/security#mcp-and-explore) for what the model reads. |
 | `--max-steps <n>` | Exploration steps at most, an integer 1-100. Default: `8`. Out of range exits 2. |
 | `--timeout <ms>` | The run's wall clock, an integer 180000-7200000. Default: `600000`. The last minute is kept for the closing assessment. Out of range exits 2. |
@@ -1421,7 +1422,7 @@ flag, or write `--trace=<mode>` or `--video=<mode>`.
 
 - The run has one result, under the virtual file `explore`, titled by the
   goal.
-- The exploration opens the app first: the target's `app.url`, or on a device
+- The exploration opens the app first: the engine's `app.url`, or on a device
   the [pinned app](/mobile#point-at-your-app), launched fresh. It installs no
   build, so a local device target needs `app.bundleId`.
 - With `--session`, the report also holds the setup test's result. It lists
@@ -1470,7 +1471,7 @@ finding do (`stuck`).
 #### `e2e list`
 
 A dry run: `list` selects tests exactly as `run` does, prints one line per
-test-target pair, and exits. It starts no app process, engine, or worker, and
+test-target pair, and exits. It starts no service, engine, or worker, and
 writes nothing, except the git objects `--since-last-run` records.
 
 <CodeGroup>
@@ -1880,13 +1881,27 @@ names that run in `run.ci.runId`, but the
 command doesn't compare them.
 A matching `report-with-reruns.json` takes precedence over
 `report.json`. The command checks the shard indexes and totals, project, runner version,
-recorded commits, targets and their environments, and test and agent
-selection. Fresh shards with runnable tests must have the same repeat
+recorded commits, targets with their environments and the apps they ran
+against, and test and agent selection. Fresh shards with runnable tests must have the same repeat
 count. A shard with no recorded commit can merge with shards that agree on
 a commit. Different config digests or engine metadata produce a warning.
-Shards with the same config can use different assigned ports on the same
-loopback address. A missing shard fails the merge. A shard that
+A missing shard fails the merge. A shard that
 still owes results after a rerun requires its matching folded report.
+
+Shards ran the same app when each target has the same identity
+(`appIdentity`) and app fingerprint (`appFingerprint`) in every shard that
+ran it. The fingerprint covers what the engine drove:
+
+- A [served web app](/reference/config#a-served-app) on a loopback host
+  compares without its port, so shards whose `server()` picked different
+  free ports merge. On another host it compares the whole URL, so shards
+  that ran against different preview deployments fail the merge. Give each
+  deployment its own target `identity` to keep their recordings apart too.
+- A `file:` app, a native `app.appPath`, or a packaged Electron
+  `executablePath` (when `app.appPath` is omitted) inside the project compares
+  by its path from the project root, so checkouts in different directories
+  merge. Paths outside the project compare as given.
+- Other apps compare the engine's app settings, such as the URL or `bundleId`.
 
 | Flag | Meaning |
 | --- | --- |
@@ -1956,7 +1971,7 @@ bunx e2e report --output out
 | 0 | All selected tests passed, were flaky, or were explicitly skipped |
 | 1 | Final test or setup failure, or test timeout |
 | 2 | CLI, config, collection, dependency, credential, model-config, or policy error |
-| 3 | Engine, app process, model provider, artifact, or cleanup infrastructure failure; `e2e feedback` that could not be delivered; `e2e upgrade` that could not reach the registry |
+| 3 | Engine, server process, model provider, artifact, or cleanup infrastructure failure; `e2e feedback` that could not be delivered; `e2e upgrade` that could not reach the registry |
 | 4 | Internal runner invariant or unhandled runner error |
 | 130 | Interrupted by a user or CI signal, by `q` at a `--step` or `screen.pause()` prompt, or by `e2e run --step stop` |
 
@@ -1997,7 +2012,7 @@ that differs from Node.js:
   did not find.
 - `e2e mcp` opens one session at a time and ignores `--max-sessions`.
 - [`e2e/runner`](/reference/runner) needs Node.js.
-- An app `command` with `executable: 'node'` needs Node.js, unless `bun run`
+- A `server()` with `executable: 'node'` needs Node.js, unless `bun run`
   or `bunx` started the CLI. They put a `node` on `PATH` that runs Bun.
 - A test that a helper declares after an `await` reports the line in the
   helper.

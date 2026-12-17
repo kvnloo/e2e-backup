@@ -19,7 +19,7 @@ type LoadTests = (unit: RunUnitMessage, reusable: ModuleRegistration | undefined
 
 export interface TargetWorkerDeps extends Pick<TargetExecutorOptions,
   'config' | 'target' | 'sessionStore' | 'runId' | 'artifactsRoot' | 'rerunDir' | 'headed' | 'resource' |
-  'reserveHost' | 'isolated' | 'debug' | 'inMemory' | 'services'> {
+  'reserveHost' | 'isolated' | 'debug' | 'inMemory' | 'servicesForTarget'> {
   readonly workerSlot: number;
   readonly loadTests: LoadTests;
   readonly holdSteps: boolean;

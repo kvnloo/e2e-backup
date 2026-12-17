@@ -1,7 +1,9 @@
 import { createRequire } from 'node:module';
 import {
+  canonicalDigest,
   defineEngine,
   EngineError,
+  portableAppPath,
   revocableHandle,
   rejectUnknownOptions,
   type Engine,
@@ -9,7 +11,7 @@ import {
   type LocatorActionKind,
   type PointerActionKind,
 } from '@e2e-dev/core/engine';
-import { validateDesktopApp } from './app.ts';
+import { validateDesktopApp, type DesktopApp } from './app.ts';
 import type { AppOpenOptions } from '@e2e-dev/core';
 import { loadNativeDriver, type DesktopDriver } from './driver.ts';
 import type { DesktopExtension } from './fixtures.ts';
@@ -36,35 +38,41 @@ export interface DesktopEngine<Platform extends string = string> extends Engine<
  * is the host OS (`macos` or `windows`). A config can load on any OS,
  * but preparation rejects an unsupported host before the first test.
  */
-export function desktop(options: DesktopOptions = {}): DesktopEngine<DesktopPlatform> {
-  return defineDesktop(resolveOptions(options), hostPlatform() ?? 'macos', loadNativeDriver, true);
+export function desktop(options: DesktopOptions): DesktopEngine<DesktopPlatform> {
+  const platform = hostPlatform() ?? 'macos';
+  return defineDesktop(resolveOptions(options), platform, loadNativeDriver, validateDesktopApp(options?.app, platform), true);
 }
 
 export function defineDesktop(
   resolved: ResolvedDesktopOptions,
   platform: DesktopPlatform,
   loadDriver: () => DesktopDriver,
+  app: DesktopApp,
   checkHost = false,
 ): DesktopEngine<DesktopPlatform> {
+  const appPath = portableAppPath(app.appPath);
+  const appIdentity = app.bundleId ?? appPath;
   return defineEngine<undefined, DesktopPlatform, DesktopExtension>({
     name: 'desktop',
     version: ownVersion(),
     platform,
-    validate: (app, validateOptions) => validateDesktopApp(app, validateOptions, platform),
+    ...(appIdentity === undefined ? {} : { appIdentity }),
+    appFingerprint: canonicalDigest({ ...app, appPath }),
+    reportAppFingerprint: ({ projectRoot }) => canonicalDigest({ ...app, appPath: portableAppPath(app.appPath, projectRoot) }),
     doctor: async (doctorOptions) =>
       checkHost && hostPlatform() === undefined
         ? [{ id: 'platform', status: 'fail' as const, message: unsupportedPlatform() }]
-        : await new DesktopSurface(resolved, platform, loadDriver).doctor(doctorOptions),
-    async provision({ demand }) {
+        : await new DesktopSurface(resolved, platform, loadDriver).doctor({ ...doctorOptions, app }),
+    async provision() {
       if (checkHost) requireSupportedOS();
       loadDriver();
-      return { limit: 1, reservedResources: demand > 0 ? ['desktop'] : [] };
+      return { limit: 1, reservedResources: ['desktop'] };
     },
     start: async (startOptions) => {
       if (checkHost) requireSupportedOS();
       const surface = new DesktopSurface(resolved, platform, loadDriver);
       try {
-        await surface.start({ ...startOptions, env: process.env });
+        await surface.start({ ...startOptions, app, env: process.env });
       } catch (cause) {
         await surface.dispose(startOptions.signal).catch(() => undefined);
         throw cause;
@@ -87,6 +95,7 @@ export function defineDesktop(
 function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
   const held = revocableHandle(surface, ({ signal, timeoutMs }) => surface.close(signal, timeoutMs), 'desktop context');
   return {
+    mayWithhold: false,
     observe: async (options, call) => held.value.observe(call, options),
     locate: async (expression, call) => held.value.locate(expression, call),
     perform: async (ref, action, call) => held.value.perform(ref, action, call),

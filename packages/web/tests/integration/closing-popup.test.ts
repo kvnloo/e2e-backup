@@ -109,7 +109,7 @@ describe.each(BROWSERS)('a popup tab a checkbox closes, in $name', ({ name, inst
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test server has no port');
-    if (installed) prepared = prepare(web({ browser: name }), { app: { url: `http://127.0.0.1:${address.port}` } });
+    if (installed) prepared = prepare(web({ browser: name, app: { url: `http://127.0.0.1:${address.port}` } }));
   });
 
   afterAll(async () => {
@@ -204,7 +204,7 @@ describe('a popup tab a checkbox in an out-of-process frame closes', () => {
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test server has no port');
     chrome = await launchRemoteChrome(['--site-per-process']);
-    prepared = prepare(web({ connect: { cdpEndpoint: () => chrome.endpoint } }), { app: { url: `http://127.0.0.1:${address.port}` } });
+    prepared = prepare(web({ connect: { cdpEndpoint: () => chrome.endpoint }, app: { url: `http://127.0.0.1:${address.port}` } }));
   }, 60_000);
 
   afterAll(async () => {
@@ -244,7 +244,7 @@ describe('a browser that goes away while a check waits for its box', () => {
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test server has no port');
     chrome = await launchRemoteChrome();
-    prepared = prepare(web({ connect: { cdpEndpoint: () => chrome.endpoint } }), { app: { url: `http://127.0.0.1:${address.port}` } });
+    prepared = prepare(web({ connect: { cdpEndpoint: () => chrome.endpoint }, app: { url: `http://127.0.0.1:${address.port}` } }));
   }, 60_000);
 
   afterAll(async () => {
@@ -302,7 +302,7 @@ describe.each(BROWSERS.filter(({ name }) => name !== 'chromium'))('a $name brows
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();
     if (address === null || typeof address === 'string') throw new Error('test server has no port');
-    if (installed) prepared = prepare(web({ browser: name }), { app: { url: `http://127.0.0.1:${address.port}` } });
+    if (installed) prepared = prepare(web({ browser: name, app: { url: `http://127.0.0.1:${address.port}` } }));
   });
 
   afterAll(async () => {

@@ -1,5 +1,4 @@
 import { combineExitCodes } from '@e2e-dev/core/lib/internal/errors';
-import { isLoopbackAddress } from '@e2e-dev/core/lib/internal/urls';
 import { uuidv7 } from '@e2e-dev/core/lib/internal/ids';
 import type { CiInfo } from '../internal/ci.ts';
 import { compareTests, statusOf, type Report1Document, type ReportMerge, type ReportMergeShard, type ReportResult, type ReportSerialGroup } from './build.ts';
@@ -78,15 +77,6 @@ function checkCoverage(inputs: readonly ShardInput[]): void {
   }
 }
 
-function sameOrigin(first: string | undefined, other: string | undefined, sameConfig: boolean): boolean {
-  if (first === other) return true;
-  if (!sameConfig || first === undefined || other === undefined) return false;
-  const a = URL.parse(first);
-  const b = URL.parse(other);
-  return a !== null && b !== null && a.origin === first && b.origin === other &&
-    isLoopbackAddress(a.hostname) && a.hostname === b.hostname && a.protocol === b.protocol;
-}
-
 function engineIdentity(target: Target): string {
   const { name, version } = target.engine;
   return JSON.stringify([name, version]);
@@ -100,9 +90,11 @@ function checkRun(first: Run, other: Run, index: number, warnings: string[]): vo
   if (first.targets.length !== other.targets.length) throw new Error(`shard ${index} has different targets`);
   for (const target of other.targets) {
     const original = firstTargets.get(target.id);
-    if (original === undefined || original.platform !== target.platform || original.environment !== target.environment ||
-        !sameOrigin(original.baseOrigin, target.baseOrigin, sameConfig)) {
+    if (original === undefined || original.platform !== target.platform || original.environment !== target.environment) {
       throw new Error(`shard ${index} has different targets`);
+    }
+    if (original.appIdentity !== target.appIdentity || original.baseOrigin !== target.baseOrigin) {
+      throw new Error(`shard ${index} ran target "${target.id}" against a different app`);
     }
     firstTargets.delete(target.id);
     if (engineIdentity(original) !== engineIdentity(target)) {
@@ -195,6 +187,7 @@ export function mergeShardReports(shards: readonly ShardInput[], ci?: CiInfo): M
   if (repeatCounts.size > 1) throw new Error('shards used different repeat counts; use the same --repeat-each for each shard');
   const first = inputs[0]!.document.run;
   const warnings: string[] = [];
+  const fingerprints = new Map<string, string | undefined>();
   const git = inputs.find((input) => input.document.run.git?.commit !== undefined)?.document.run.git ?? first.git;
   for (const { shard, document: { run } } of inputs) {
     if (run.git?.commit !== undefined && git?.commit !== run.git.commit) {
@@ -203,8 +196,15 @@ export function mergeShardReports(shards: readonly ShardInput[], ci?: CiInfo): M
     if (run.git?.commit === undefined && git?.commit !== undefined) {
       warnings.push(`shard ${shard.index} did not record a commit`);
     }
-    if (run === first) continue;
-    checkRun(first, run, shard.index, warnings);
+    if (run !== first) checkRun(first, run, shard.index, warnings);
+    const ran = new Set(run.results.filter((row) => row.status !== 'skipped').map((row) => row.targetId));
+    for (const { id, appFingerprint } of run.targets) {
+      if (appFingerprint === undefined && !ran.has(id)) continue;
+      if (fingerprints.has(id) && fingerprints.get(id) !== appFingerprint) {
+        throw new Error(`shard ${shard.index} ran target "${id}" against a different app`);
+      }
+      fingerprints.set(id, appFingerprint);
+    }
   }
   const { results, serialGroups } = mergeResults(inputs);
   assertUniqueIds(results, 'merged report repeats result id');
@@ -261,7 +261,10 @@ export function mergeShardReports(shards: readonly ShardInput[], ci?: CiInfo): M
         durationMs: Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt)),
         status,
         exitCode,
-        targets: first.targets,
+        targets: first.targets.map((target) => {
+          const appFingerprint = fingerprints.get(target.id);
+          return appFingerprint === undefined ? target : { ...target, appFingerprint };
+        }),
         limits: first.limits,
         results,
         serialGroups,

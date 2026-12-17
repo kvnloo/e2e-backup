@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { decodeSync } from '@swc/anyfiles-image';
 import { EngineError, type EngineCall, type EngineEvent, type EngineStepFactory, type EngineStepOptions, type EngineRuntime, type Screen } from '@e2e-dev/core/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -24,14 +25,33 @@ const steps: EngineStepFactory = <Args extends unknown[], Result>(options: Engin
   };
 
 async function started(fake: FakeDriver = fakeDriver({ snapshot: [snapshotAnswer('macos/sign-in-form')] }), options: Parameters<typeof resolveOptions>[0] = {}) {
-  const engine = defineDesktop(resolveOptions({ settle: false, ...options }), 'macos', () => fake);
+  const engine = defineDesktop(resolveOptions({ settle: false, ...options }), 'macos', () => fake, { bundleId: 'dev.e2e.spike.form' });
   const notices: string[] = [];
-  const runtime = await engine.start!({ app: { declared: { bundleId: 'dev.e2e.spike.form' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: (event) => notices.push(event.message) });
+  const runtime = await engine.start!({ projectRoot: process.cwd(), headed: false, signal, onEvent: (event) => notices.push(event.message) });
   runtimes.push(runtime);
   return { engine, runtime, fake, notices };
 }
 
 describe('desktop()', () => {
+  it('prefers the bundle id and otherwise uses the normalized app path for identity', () => {
+    const app = { appPath: './build/../Example.app' };
+    expect(desktop({ app }).appIdentity).toBe('Example.app');
+    expect(desktop({ app: { appPath: '\\\\buildhost\\share\\App.exe' } }).appIdentity).toBe('//buildhost/share/App.exe');
+    expect(desktop({ app: { appPath: '\\buildhost\\share\\App.exe' } }).appIdentity).toBe('/buildhost/share/App.exe');
+    expect(desktop({ app: { ...app, bundleId: 'com.example.app' } }).appIdentity).toBe('com.example.app');
+  });
+
+  it('reports an app inside the project by its project-relative path, so checkouts in different directories merge', () => {
+    const reported = (appPath: string, projectRoot: string) => desktop({ app: { appPath } }).reportAppFingerprint?.({ projectRoot });
+    const first = path.resolve('/runner-a/repo');
+    const second = path.resolve('/runner-b/checkout');
+    const fingerprint = reported(path.join(first, 'build', 'Example.app'), first);
+    expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(reported(path.join(second, 'build', 'Example.app'), second)).toBe(fingerprint);
+    expect(reported('build/Example.app', first)).toBe(fingerprint);
+    expect(reported(path.resolve('/apps/a/Example.app'), first)).not.toBe(reported(path.resolve('/apps/b/Example.app'), first));
+  });
+
   it('offers keys without physicalInput, and the pointer-only actions with physicalInput alone', async () => {
     const plainRuntime = (await started()).runtime;
     const plain = await plainRuntime.launch({ signal });
@@ -64,30 +84,29 @@ describe('desktop()', () => {
     expect(() => resolveOptions(null as unknown as undefined)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
   });
 
-  it('refuses an app it cannot launch, and names the app it binds saved sessions to', () => {
-    const engine = desktop();
-    const check = (app: Record<string, unknown>, fileApp = false) => () => engine.validate?.(app, fileApp ? { fileApp } : {});
+  it('refuses apps it cannot launch at factory time', () => {
+    const check = (app: object) => () => desktop({ app: app as never });
     expect(check({ url: 'http://localhost:3000' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-    expect(check({ url: 'file:///tmp/index.html' }, true)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/names a file/) }));
+    expect(check({ url: 'file:///tmp/index.html' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     expect(check({})).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     expect(check({ bundleId: 42 })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     expect(check({ bundleId: 'com.example.app', permissions: { camera: 'grant' } })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     expect(check({ bundleId: 'com.example.app', launchArguments: { '-e2e': true } })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-    expect(check({ bundleId: 'com.example.app', launchArguments: { e2e: true } })()).toEqual({ appIdentity: 'com.example.app' });
+    expect(check({ bundleId: 'com.example.app', launchArguments: ['--profile', 'test'] })).not.toThrow();
     expect(check({ appPath: 'build/App.zip' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-    expect(check({ appPath: 'build/App.app' })()).toEqual({ appIdentity: 'build/App.app' });
+    expect(check({ appPath: 'build/App.app' })).not.toThrow();
     expect(check({ appPath: 'build\\App.exe' })).not.toThrow();
     expect(check({ appPath: 'build/APP.EXE' })).not.toThrow();
     expect(check({ appPath: 'build/App.exe.zip' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
     expect(check({ bundleId: 'com.example.app', bundleID: 'com.example.app' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/unknown key "bundleID"/) }));
     expect(check({ bundleId: 'com.example.app', linkBase: 'example://' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringMatching(/opens no links/) }));
     expect(check({ bundleId: 'com.example.app', launchArguments: 'yes' })).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG' }));
-    expect(check({ bundleId: 'com.example.app', launchArguments: ['--profile', 'test'], identity: 'mac-app', environment: 'test' })()).toEqual({ appIdentity: 'com.example.app' });
+    expect(check({ bundleId: 'com.example.app', launchArguments: ['--profile', 'test'], identity: 'mac-app', environment: 'test' })).toThrow('app.identity belongs on the target: { engine: desktop({ app }), identity }');
   });
 
   it('labels its platform with the OS the config loads on', async () => {
-    await onPlatform('darwin', async () => expect(desktop().platform).toBe('macos'));
-    await onPlatform('win32', async () => expect(desktop().platform).toBe('windows'));
+    await onPlatform('darwin', async () => expect(desktop({ app: { bundleId: 'Example' } }).platform).toBe('macos'));
+    await onPlatform('win32', async () => expect(desktop({ app: { bundleId: 'Example' } }).platform).toBe('windows'));
   });
 
   it("gives the app's quit the budget core gave the runtime's dispose", async () => {
@@ -108,24 +127,23 @@ describe('desktop()', () => {
     await disposing;
   });
 
-  it('limits the target to one runtime and checks the driver during preflight', async () => {
+  it('limits the target to one runtime, reserves the desktop, and checks the driver', async () => {
     let loads = 0;
     const engine = defineDesktop(resolveOptions({}), 'macos', () => {
       loads += 1;
       return fakeDriver();
-    });
+    }, { bundleId: 'com.example.app' });
     const scope = {
-      runId: 'run', targetName: 'mac', app: { declared: { bundleId: 'com.example.app' } },
+      runId: 'run', targetName: 'mac',
       projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined,
     };
-    await expect(engine.provision?.({ ...scope, demand: 0 })).resolves.toEqual({ limit: 1, reservedResources: [] });
     await expect(engine.provision?.({ ...scope, demand: 4 })).resolves.toEqual({ limit: 1, reservedResources: ['desktop'] });
-    expect(loads).toBe(2);
+    expect(loads).toBe(1);
   });
 
   it.each(['linux', 'freebsd'] as const)('loads on %s, and reports a target there as unsupported before it starts', async (platform) => {
     await onPlatform(platform, async () => {
-      const engine = desktop();
+      const engine = desktop({ app: { bundleId: 'Example' } });
       const unsupported = { code: 'UNSUPPORTED_CAPABILITY', message: `desktop() is not supported on ${platform}: it drives macOS and Windows apps only` };
       await expect(Promise.resolve().then(() => engine.provision?.({} as never))).rejects.toMatchObject(unsupported);
       await expect(Promise.resolve().then(() => engine.start!({} as never))).rejects.toMatchObject(unsupported);
@@ -207,8 +225,8 @@ describe('desktop(): runtime and handles', () => {
 
   it('attaches to a running copy on macOS in any session, and refuses attach on Windows', async () => {
     await expect(started(undefined, { attach: true })).resolves.toBeDefined();
-    const windows = defineDesktop(resolveOptions({ attach: true }), 'windows', () => fakeDriver());
-    await expect(windows.start!({ app: { declared: { bundleId: 'notepad' } }, projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined })).rejects.toMatchObject({
+    const windows = defineDesktop(resolveOptions({ attach: true }), 'windows', () => fakeDriver(), { bundleId: 'notepad' });
+    await expect(windows.start!({ projectRoot: process.cwd(), headed: false, signal, onEvent: () => undefined })).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message: expect.stringMatching(/attaches on macOS only/),
     });
@@ -217,7 +235,7 @@ describe('desktop(): runtime and handles', () => {
   it('opens a handle whose own keys are contract members only', async () => {
     const { runtime } = await started(undefined, { physicalInput: true });
     const handle = await runtime.launch({ signal });
-    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'screens']);
+    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'mayWithhold', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'screens']);
     await handle.dispose({ signal });
   });
 

@@ -2,7 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { LocatorExpression, NodeRef } from '@e2e-dev/core/engine';
-import { appAt, call, chromiumOf, driverOf, openHandle, startWorker, type AnyWorker, type Driver, type OpenedHandle } from '../helpers/harness.ts';
+import { call, chromiumOf, driverOf, openHandle, startWorker, type AnyWorker, type Driver, type OpenedHandle } from '../helpers/harness.ts';
 
 const PAGES: Readonly<Record<string, string>> = {
   '/analytics': '<!doctype html><title>Analytics</title><h1>Analytics</h1><button onclick="while (true) {}">Export everything</button>',
@@ -32,7 +32,7 @@ describe('a crashed tab', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    ({ worker } = await startWorker({}, { app: appAt(`${origin}/`) }));
+    ({ worker } = await startWorker({ app: { url: `${origin}/` } }));
   });
 
   afterAll(async () => {

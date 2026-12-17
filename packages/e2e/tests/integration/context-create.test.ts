@@ -4,8 +4,9 @@ import { encodeSync } from '@swc/anyfiles-image';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { StepExecutor, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { RunOutcome } from '../../src/run/runner.ts';
+import { defineService } from '../../src/index.ts';
 import { TestError } from '../helpers/engine-runtime.ts';
-import { createFakeEngine, FAKE_APP, FAKE_APP_URL, type FakeEngineBehavior, type FakeEngineHandle } from '../helpers/fake-engine.ts';
+import { createFakeEngine, FAKE_APP_URL, type FakeEngineBehavior, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { gate } from '../helpers/gate.ts';
 import { engineConfig } from '../helpers/fixture-config.ts';
@@ -383,9 +384,9 @@ it('replays a named client on its own target even when an earlier launch is skip
   const calls = { count: 0 };
   const config = {
     targets: [
-      { name: 'shop', engine: site.engine, app: FAKE_APP },
-      { name: 'admin', engine: site.engine, app: FAKE_APP },
-      { name: 'phone', engine: phone.engine, app: { bundleId: 'com.example.app' } },
+      { name: 'shop', engine: site.engine },
+      { name: 'admin', engine: site.engine },
+      { name: 'phone', engine: phone.engine, identity: 'com.example.app' },
     ],
     agents: { default: { executor: incrementExecutor(calls) } },
     cache: 'read-write' as const,
@@ -439,18 +440,59 @@ test('invalid destinations', { sessions: ['author'] }, async ({ launch }) => {
   await expect(launch({ name: 'foreign', target: 'other', session: 'author' })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   await expect(launch({ name: 'server', target: 'managed' })).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
 });`;
+  const backend = defineService({ autoStart: false, async *start() { yield {}; } });
   const { outcome, project } = await runProject({ 'tests/cross.e2e.ts': suite, 'tests/auth.setup.e2e.ts': SETUP }, {
-    config: { targets: [
-      { name: 'site', engine: site.engine, app: FAKE_APP },
-      { name: 'other', engine: other.engine, app: FAKE_APP },
-      { name: 'managed', engine: other.engine, app: { ...FAKE_APP, command: { executable: process.execPath, args: ['unused.js'] } } },
-    ] },
+    config: {
+      services: { backend },
+      targets: [
+        { name: 'site', engine: site.engine },
+        { name: 'other', engine: other.engine },
+        { name: 'managed', engine: other.engine, needs: { backend } },
+      ],
+    },
     runOptions: { targetIds: ['site'] },
   });
   try {
     const attempt = resultByTitle(outcome, 'invalid destinations').attempts[0]!;
     expect(attempt.status, JSON.stringify(attempt.error)).toBe('passed');
     expect(other.events).toEqual([]);
+  } finally {
+    project.cleanup();
+  }
+});
+
+it('allows cross-target launch() when the destination target is active with an autoStart: false service, and passes only the destination services', async () => {
+  const site = createFakeEngine();
+  const admin = createFakeEngine();
+  const siteOnly = defineService({ autoStart: false, async *start() { yield { label: 'site-only' }; } });
+  const adminOnly = defineService({ autoStart: false, async *start() { yield { label: 'admin-only' }; } });
+  const suite = `import { test, expect } from 'e2e';
+test('launches active admin target', { targets: ['site'] }, async ({ launch }) => {
+  const guest = await launch({ name: 'admin-guest', target: 'admin' });
+  await guest.app.open();
+  expect(guest.platform).toBe('fake');
+});
+test('keeps admin active in the run', { targets: ['admin'] }, async ({ app }) => {
+  await app.open();
+});`;
+  const { outcome, project } = await runProject({ 'tests/cross-services.e2e.ts': suite }, {
+    config: {
+      services: { siteOnly, adminOnly },
+      targets: [
+        { name: 'site', engine: site.engine, needs: { siteOnly } },
+        { name: 'admin', engine: admin.engine, needs: { adminOnly } },
+      ],
+    },
+  });
+  try {
+    const result = outcome.results.find((entry) => entry.test.title === 'launches active admin target' && entry.target.name === 'site');
+    const attempt = result?.attempts[0];
+    expect(attempt?.status, JSON.stringify({ runErrors: outcome.report.run.errors, attempt })).toBe('passed');
+    expect(admin.starts).toHaveLength(2);
+    for (const { services } of admin.starts) {
+      expect(services).toEqual({ adminOnly: { label: 'admin-only' } });
+      expect(Object.hasOwn(services ?? {}, 'siteOnly')).toBe(false);
+    }
   } finally {
     project.cleanup();
   }
@@ -472,9 +514,9 @@ test('guests', { targets: ['site'] }, async ({ launch }) => {
   await open('next');
 });`,
   }, { runOptions: { targetIds: ['site'] }, config: { targets: [
-    { name: 'site', engine: createFakeEngine().engine, app: FAKE_APP },
-    { name: 'desk', engine, app: FAKE_APP },
-    { name: 'alias', engine, app: FAKE_APP },
+    { name: 'site', engine: createFakeEngine().engine },
+    { name: 'desk', engine },
+    { name: 'alias', engine },
   ] } });
   try {
     const attempt = resultByTitle(outcome, 'guests').attempts[0]!;
@@ -494,8 +536,8 @@ test('site', { targets: ['site'] }, async ({ launch }) => {
 });
 test('desk', { targets: ['desk'] }, async () => {});`,
   }, { config: { targets: [
-    { name: 'site', engine: createFakeEngine().engine, app: FAKE_APP },
-    { name: 'desk', engine, app: FAKE_APP },
+    { name: 'site', engine: createFakeEngine().engine },
+    { name: 'desk', engine },
   ] } });
   try {
     const selected = outcome.results.filter((result) => result.selected);
@@ -543,8 +585,8 @@ test('caught startup', async ({ launch }) => {
   await expect(launch({ name: 'buyer', target: 'phone' })).rejects.toThrow('startup failed');
 });`,
   }, { runOptions: { targetIds: ['site'] }, config: { targets: [
-    { name: 'site', engine: createFakeEngine().engine, app: FAKE_APP },
-    { name: 'phone', engine: phone.engine, app: FAKE_APP },
+    { name: 'site', engine: createFakeEngine().engine },
+    { name: 'phone', engine: phone.engine },
   ] } });
   try {
     const attempt = resultByTitle(outcome, 'caught startup').attempts[0]!;
@@ -703,7 +745,7 @@ test('receipt', async ({ launch }) => {
   await buyer.dispose();
 });`,
   }, {
-    config: { video: 'on', targets: ['site', 'other'].map((name) => ({ name, engine: fake.engine, app: FAKE_APP })) },
+    config: { video: 'on', targets: ['site', 'other'].map((name) => ({ name, engine: fake.engine })) },
     runOptions: { targetIds: ['site'], onEvent(event) { if (event.type === 'notice') notices.push(event.message); } },
   });
   try {
@@ -962,7 +1004,7 @@ describe('toHaveScreenshot on a made context', { timeout: 60_000 }, () => {
     const fake = createFakeEngine({ platform: 'web', scene, pixels: () => ({ pixels: { data, mediaType: 'image/png', scale: 1 } }) });
     const { outcome, project } = await runProject(
       { 'tests/shots.e2e.ts': SCREENSHOTS },
-      { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine, app: FAKE_APP }] }, runOptions: { updateSnapshots: true } },
+      { appUrl: FAKE_APP_URL, config: { targets: [{ name: 'fake', engine: fake.engine }] }, runOptions: { updateSnapshots: true } },
     );
     try {
       const attempt = resultByTitle(outcome, 'Both users see the counter').attempts[0]!;

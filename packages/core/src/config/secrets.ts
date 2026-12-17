@@ -1,4 +1,5 @@
 import type { credentialBrand, secretBrand } from '../internal/brands.ts';
+import { ConfigurationError } from '../internal/error-classes.ts';
 
 /**
  * What a secret is for, which decides where it may be filled: a `password`
@@ -37,12 +38,10 @@ export interface Secrets {
    * Returns an opaque `Secret` reference by name for an entry declared under
    * `config.secrets`. A credential's password is not one of them: it is
    * `credentials.user(name).password`. Test code cannot read the value;
-   * `locator.fill`, `agent.act` params, and a target's
-   * `app.basicAuth.password` accept the reference and resolve it
+   * `locator.fill`, `agent.act` params accept the reference and resolve it
    * against the active run's `config.secrets`. `agent.assert` and
    * `agent.waitFor` params check that the name is configured; their secrets
-   * are never filled. An unconfigured name fails config load with
-   * `INVALID_CONFIG` when held by `app.basicAuth`, or fails the step with
+   * are never filled. An unconfigured name fails the step with
    * `SECRET_UNAVAILABLE` when used during a run.
    */
   get(name: string): Secret;
@@ -82,6 +81,13 @@ export const MIN_SECRET_LENGTH = 6;
 
 export function secretLength(value: string): number {
   return [...value].length;
+}
+
+/** Check an engine credential before use without including its contents in errors. */
+export function validateRedactionValue(value: unknown, label: string): asserts value is string {
+  if (typeof value !== 'string' || secretLength(value) < MIN_SECRET_LENGTH) {
+    throw new ConfigurationError('INVALID_CONFIG', `${label} must be a string of at least ${MIN_SECRET_LENGTH} characters (code points)`);
+  }
 }
 
 export function isSecretValue(value: unknown): value is string | SecretProvider {

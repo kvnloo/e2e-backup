@@ -19,7 +19,7 @@ import { mobile } from '@e2e-dev/mobile';
 
 export default {
   targets: [
-    { name: 'iphone', engine: mobile({ platform: 'ios' }), app: { bundleId: 'com.apple.Preferences' } },
+    { name: 'iphone', engine: mobile({ platform: 'ios', app: { bundleId: 'com.apple.Preferences' } }) },
   ],
 } satisfies E2EConfig;
 ```
@@ -58,13 +58,13 @@ import { mobile } from '@e2e-dev/mobile';
 import { mobileTools } from '@e2e-dev/mobile/tools';
 import { gateway } from 'ai';
 
-const iphone = mobile({ platform: 'ios' });
-const pixel = mobile({ platform: 'android' });
+const iphone = mobile({ platform: 'ios', app: { bundleId: 'Settings' } });
+const pixel = mobile({ platform: 'android', app: { bundleId: 'com.android.settings' } });
 
 export default {
   targets: [
-    { name: 'iphone', engine: iphone, app: { bundleId: 'Settings' } },
-    { name: 'pixel', engine: pixel, app: { bundleId: 'com.android.settings' } },
+    { name: 'iphone', engine: iphone },
+    { name: 'pixel', engine: pixel },
   ],
   workers: 1,
   agents: {
@@ -76,9 +76,8 @@ export default {
 } satisfies E2EConfig;
 ```
 
-`mobile()` takes `MobileOptions`: which devices the engine drives and how.
-The app under test is the target's `app`, not an engine option; see
-[The app under test](#the-app-under-test).
+`mobile()` takes `MobileOptions`: the app under test, and which devices the
+engine drives and how. See [The app under test](#the-app-under-test).
 
 Every optional value also accepts `undefined`, so values read straight from
 `process.env` need no conditional spread.
@@ -90,7 +89,7 @@ Every optional value also accepts `undefined`, so values read straight from
 | `INVALID_CONFIG` | `platform` is missing or not `'ios'` or `'android'`; the match is case-sensitive. |
 | `INVALID_CONFIG` | A provided `snapshot` value is not `'full'` or `'interactive'`, or a provided `videoTouches` value is not a boolean. |
 | `INVALID_CONFIG` | A provided `coordinates` value is set on `platform: 'ios'`, or is not `'dp'` or `'px'` on Android. |
-| `INVALID_CONFIG` | An option `mobile()` does not take, such as `mobile({ app })` and the other old app options. The message names the nearest known option for a likely typo, or lists every option. |
+| `INVALID_CONFIG` | An option `mobile()` does not take, such as `bundleId` outside `app`. The message names the nearest known option for a likely typo, or lists every option. |
 | `INVALID_CONFIG` | `settle` or `transition` is not a non-negative integer of milliseconds (`settle` may also be `false`). |
 
 <Fold>
@@ -98,6 +97,7 @@ Every optional value also accepts `undefined`, so values read straight from
 | Option | Type | Default |
 | --- | --- | --- |
 | [`platform`](#platform) | `'ios' \| 'android'` | required |
+| [`app`](#the-app-under-test) | `MobileAppOptions` | required |
 | [`device`](#device-option) | `string \| readonly string[] \| DeviceProvider` | every booted device |
 | [`session`](#session) | `string` | `'e2e'` |
 | [`snapshot`](#snapshot) | `'full' \| 'interactive'` | `'full'` |
@@ -113,7 +113,7 @@ readonly platform: MobilePlatform;
 ```
 
 ```ts
-mobile({ platform: 'android' });
+mobile({ platform: 'android', app: { bundleId: 'com.example.app' } });
 ```
 
 #### `device` option
@@ -123,10 +123,12 @@ readonly device?: string | readonly string[] | DeviceProvider | undefined;
 ```
 
 ```ts
-mobile({ platform: 'ios' }); // default: every booted iOS device no other agent-device session holds
-mobile({ platform: 'ios', device: 'iPhone 17' });
-mobile({ platform: 'android', device: 'emulator-5554' });
-mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
+const app = { bundleId: 'com.example.app' };
+
+mobile({ platform: 'ios', app }); // default: every booted iOS device no other agent-device session holds
+mobile({ platform: 'ios', app, device: 'iPhone 17' });
+mobile({ platform: 'android', app, device: 'emulator-5554' });
+mobile({ platform: 'ios', app, device: ['iPhone 17', 'iPhone 17 Pro'] });
 ```
 
 - A name picks a simulator or emulator by name, simulator UDID, or emulator
@@ -383,22 +385,22 @@ provider's own recording ignores this option.
 
 #### The app under test
 
-The app is the target's `app`: `bundleId`, `appPath`, `launchArguments`,
-`permissions`, `identity`, and `environment` are documented under
+`mobile({ app })` takes the app: `bundleId`, `appPath`, `launchArguments`,
+`permissions`, and `linkBase` are documented under
 [the app under test](/reference/config#the-app-under-test).
 
 ```ts title="e2e.config.ts"
 export default {
-  targets: [{ name: 'ios', engine: mobile({ platform: 'ios' }), app: { appPath: './build/MyApp.app' } }],
+  targets: [{ name: 'ios', engine: mobile({ platform: 'ios', app: { appPath: './build/MyApp.app' } }) }],
 } satisfies E2EConfig;
 ```
 
-- A device target needs `app.bundleId` or `app.appPath`.
+- `mobile()` needs `app.bundleId` or `app.appPath`.
 - Nothing launches the app on its own: a test calls
   [`app.open()`](#open) or [`screen.navigate(url)`](#navigate) first.
   Until then, a screen read fails with `APP_NOT_OPEN`.
 - [`screen.navigate(url)`](#navigate) opens a path as a link in the app
-  when the target declares [`app.linkBase`](/reference/config#linkbase),
+  with [`app.linkBase`](/reference/config#linkbase),
   and a web link or a deep link as given. It launches the app first when
   this test has not launched it.
 - `app.appPath` is the build the suite runs against. The engine installs
@@ -406,13 +408,16 @@ export default {
   the suite says so. A device provider installs it on the device it leases.
 - Without `bundleId`, the installed bundle id or package becomes the app
   the test launches.
-- Declare an `identity` when the build path or the bundle id changes per
-  build (a version in the path, a per-branch bundle id suffix), so
-  recordings survive the rename.
+- Recordings and saved sessions key on the target's
+  [`identity`](/reference/config#identity), then `bundleId`, then the
+  normalized `appPath`. Set a target `identity` when the build path or the
+  bundle id changes per build (a version in the file name, a per-branch
+  bundle id suffix), so recordings survive the rename. It also names the
+  app in a step's location.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | At config load: no `app.bundleId` and no `app.appPath`; an `app.url` (not supported yet); a link in `bundleId` (a test opens one with `screen.navigate`); an unknown permission name; an Apple launch argument such as `AppleLocale`, or a list item `am start` cannot carry, in an object on an Android target. |
+| `INVALID_CONFIG` | When `mobile()` is called: no `app.bundleId` and no `app.appPath`; an unknown key in `app`, `url` included; a link in `bundleId` (a test opens one with `screen.navigate`); an unknown permission name; an Apple launch argument such as `AppleLocale`, or a list item `am start` cannot carry, in an object on an Android target. |
 | `UNSUPPORTED_CAPABILITY` | `app.open()` (including `restart: true`) or `context.storage.clear()` before installing a build on a target with no `app.bundleId`. On a physical iPhone, `context.storage.clear()` and launches that set permissions fail before checking whether the app is installed. |
 | `TEST_SETUP_FAILED` | `app.open()` (including `restart: true`) or `context.storage.clear()` when the device reports the pinned app as missing. This includes a missing dotted bundle id on a physical iPhone relaunch without permissions, and on an iOS simulator when clearing state or setting permissions. |
 | `ENGINE_FAILURE` | On an iOS simulator, `app.open()` can launch a dotted bundle id without an install check when there are no permissions to set. The launch fails if the app is missing. |
@@ -428,12 +433,14 @@ export default {
   targets: [
     {
       name: 'pixel',
-      engine: mobile({ platform: 'android' }),
-      app: {
-        bundleId: 'com.example.app',
-        launchArguments: ['--ez', 'e2e', 'true'],
-        permissions: { camera: 'grant', notifications: 'deny' },
-      },
+      engine: mobile({
+        platform: 'android',
+        app: {
+          bundleId: 'com.example.app',
+          launchArguments: ['--ez', 'e2e', 'true'],
+          permissions: { camera: 'grant', notifications: 'deny' },
+        },
+      }),
     },
   ],
 } satisfies E2EConfig;
@@ -535,7 +542,6 @@ timeout; the next attempt waits for them to finish.
 | `performAt` | `tap`, `doubleTap`, `longPress`, and `swipeTo` at screen coordinates (`screen.tapAt`, `screen.doubleTapAt`, `tap({ position })`, `screen.swipe({ from, to })`). On Android, points are in dp unless [`coordinates: 'px'`](#coordinates) is set. No `hover`, `secondaryTap`, or `dragTo` at a bare point. |
 | `keyboard` | `type` and `press` into the focused field, the agent's `type` and `press` without a target and the fallback of `type_at` and `press_at`, and `dismiss`, the agent's `dismiss_keyboard`. |
 | `locate` | Every `screen` query. Text and label queries answer with the innermost match. On Android a test id query, a string or a RegExp, also matches a resource id without its `<package>:id/` prefix, for any package but the framework's `android`, when nothing on the screen matches the full id. `screen.locator('id=…')` is agent-device's selector and takes the full id. |
-| `validate` | Requires `app.bundleId` or `app.appPath` and refuses `app.url` for now, with a note on reaching this machine from the platform's device. |
 | `navigate`, `back`, `openApp`, `closeApp`, `reset` | `navigate` opens a link in the pinned app. `openApp` launches or foregrounds it. With `{ restart: true }`, it starts a fresh process. `closeApp` quits the app and keeps its storage. `reset` clears storage. |
 | `artifacts` | Redacted screenshots under `screenshots/NNN-<label>.png`; a screenshot that cannot be redacted fails instead of being written. Video, when the attempt's [video mode](/reference/config#video) records, as `video/video.mp4`, or a device provider's own recording. |
 | `location` | `<bundle id> / <screen title>`, the replay cache's anchor. iOS uses the navigation bar title. Without a navigation bar, iOS uses the first drawn heading only if it starts in the top third of the screen. Android uses the toolbar title. |
@@ -636,7 +642,7 @@ await app.open(); // return to the pinned app
   installed app for this call. The same restart rule applies to that app.
   It gets only the arguments and permissions you pass. `app.close()`,
   `context.storage.clear()`, `app.install()`, and plain `app.open()` still
-  use the target's app.
+  use the pinned app.
 
 | Throws | When |
 | --- | --- |
@@ -677,7 +683,7 @@ install(appPath?: string, options?: InstallAppOptions): Promise<InstalledApp>;
 ```
 
 ```ts
-await app.install(); // the target's app.appPath
+await app.install(); // the engine's app.appPath
 await app.install('./build/MyApp.app', { reinstall: true });
 await app.open({ launchArguments: ['--onboarding'] });
 ```
@@ -719,7 +725,7 @@ await app.open();
 - `app` is a bundle id or package; without one, the pinned app is removed.
 - It resolves to whether the app was installed, so removing an app that is
   not there passes.
-- Without `app.bundleId` on the target, removing the build `install`
+- Without `app.bundleId` in `mobile()`, removing the build `install`
   pinned unpins it: launching the app then needs another install.
 - Removing the app on screen leaves the device on its home screen, and
   locators resolved before point at nothing. Install it again with
@@ -1542,7 +1548,7 @@ tools: mobileTools(iphone, pixel),
 
 | Tool | Replay | Purpose |
 | --- | --- | --- |
-| `open_app` | gap | Bring an app to the foreground by id, optionally relaunched. Without an id it returns to the target's app. Use `screen.navigate()` for links. |
+| `open_app` | gap | Bring an app to the foreground by id, optionally relaunched. Without an id it returns to the pinned app. Use `screen.navigate()` for links. |
 | `alert` | gap | Accept or dismiss a system alert; prefer a listed button, whose tap replays. |
 
 `tvTools(...engines)` adds the TV remote for engines that drive an Android TV
@@ -1816,7 +1822,7 @@ await agent.act('Open About and read the iOS version');
 - Switch apps between steps.
 - A step recorded after [`screen.navigate(url)`](#navigate) replays when the link
   lands on the same screen again.
-- With an [`app.identity`](/reference/config#identity), the location names
+- With a target [`identity`](/reference/config#identity), the location names
   the app under test by that identity instead of its bundle id, so a
   recording replays on a build with another bundle id, such as
   `com.example.app.pr123`. Any other app keeps its own bundle id.

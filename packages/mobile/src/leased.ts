@@ -13,7 +13,6 @@ const REJECTED_LEASE =
   'returned a lease without an id and a daemon baseUrl or JSON client configuration (no `session`, daemon keys, `coordinateUnit`, or `coordinateDensity`, since the coordinates follow `mobile({ coordinates })`)';
 
 export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProvider, info: PoolPrepareInfo): Promise<EngineProvisionResult<MobileResource>> {
-  if (info.slots <= 0) return {};
   const { platform } = runtime.options;
   const { runId, targetName, env, slots } = info;
   const log = (line: string): void => info.log(`${provider.name}: ${line}`);

@@ -69,10 +69,10 @@ your tests there.
 
 | TesterArmy | e2e |
 | --- | --- |
-| web project `url` | `app: { url }` on a `web()` target |
-| mobile project and its uploaded builds | a `mobile({ platform })` target with `app: { bundleId, appPath }`. You build the app, and `app.install()` installs it, see [Mobile](/mobile) |
-| static environments (Staging, QA) | one target per environment, each with its own `app.url`. `--target staging` runs one |
-| PR preview environment | a CI job that sets `app.url` to the preview URL, see [Protected previews](/web#protected-previews) |
+| web project `url` | `web({ app: { url } })` |
+| mobile project and its uploaded builds | `mobile({ platform, app: { bundleId, appPath } })`. You build the app, and `app.install()` installs it, see [Mobile](/mobile) |
+| static environments (Staging, QA) | one target per environment, each with its own `web({ app: { url } })`. `--target staging` runs one |
+| PR preview environment | a CI job that passes the preview URL to `web({ app: { url } })`, see [Protected previews](/web#protected-previews) |
 | `login` credential | a `credentials` entry. TesterArmy never returns the password or TOTP secret, so read it from an environment variable, see [Authentication](/authentication#credentials) |
 | credential `totpSecret` | a `secrets` entry whose value is a function that computes the code. e2e ships no TOTP generator, so add a TOTP library |
 | credential environment overrides | one `credentials` entry, with `E2E_USER_<NAME>_PASSWORD` set per environment, see [Override a value per run](/authentication#override-a-value-per-run) |

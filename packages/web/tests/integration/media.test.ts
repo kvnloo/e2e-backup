@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { type WebEngine, type WebMedia, type WebOptions } from '../../src/index.ts';
 import { startFixtureApp, type FixtureApp } from '../helpers/fixture-app.ts';
-import { focusOpened, testPage, appAt, driverOf, call, openHandle, startWorker, type OpenedHandle, type Driver, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
+import { focusOpened, testPage, driverOf, call, openHandle, startWorker, type OpenedHandle, type Driver, type AnySurface, type AnyWorker } from '../helpers/harness.ts';
 
 const operation = () => call({ timeoutMs: 30_000 });
 
@@ -34,8 +34,8 @@ describe('media emulation', () => {
     await app.close();
   });
 
-  async function boot(options: WebOptions): Promise<Booted> {
-    const { engine, worker } = await startWorker(options, { app: appAt(`${app.url}/`) });
+  async function boot(options: Omit<WebOptions, 'app'>): Promise<Booted> {
+    const { engine, worker } = await startWorker({ app: { url: `${app.url}/` }, ...options });
     const opened = await openHandle(worker);
     return { engine, worker, opened, handle: opened.handle };
   }

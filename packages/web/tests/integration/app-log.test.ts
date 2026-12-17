@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib';
 import { firefox } from 'playwright-core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineEvent, EngineSnapshot } from '@e2e-dev/core/engine';
-import { appAt, driverOf, call, openHandle, startWorker } from '../helpers/harness.ts';
+import { driverOf, call, openHandle, startWorker } from '../helpers/harness.ts';
 
 const PAGE = `<!doctype html><html><body><h1>Todos</h1><script>
   console.log('ready');
@@ -167,7 +167,7 @@ describe('app log', () => {
   });
 
   it('reports console output, uncaught exceptions, and error responses, one event each', async () => {
-    const { worker } = await startWorker({}, { app: appAt(`${url}/`) });
+    const { worker } = await startWorker({ app: { url: `${url}/` } });
     try {
       const opened = await openHandle(worker);
       try {
@@ -200,7 +200,7 @@ describe('app log', () => {
     { browser: 'chromium', transportError: /^net::ERR_/ },
     ...(existsSync(firefox.executablePath()) ? [{ browser: 'firefox' as const, transportError: /^NS_ERROR_/ }] : []),
   ] as const)('captures 2xx API/document metadata and 4xx/5xx bounded bodies when traced on $browser', async ({ browser: browserName, transportError }) => {
-    const { worker } = await startWorker({ browser: browserName }, { app: appAt(`${url}/`) });
+    const { worker } = await startWorker({ browser: browserName, app: { url: `${url}/` } });
     try {
       const opened = await openHandle(worker, { traced: true });
       try {
@@ -247,7 +247,7 @@ describe('app log', () => {
   });
 
   it('reports a traced 5xx the page never reads, or whose body stalls, before the handle flushes, once', async () => {
-    const { worker } = await startWorker({}, { app: appAt(`${url}/`) });
+    const { worker } = await startWorker({ app: { url: `${url}/` } });
     try {
       const opened = await openHandle(worker, { traced: true });
       try {
@@ -279,7 +279,7 @@ describe('app log', () => {
       const indexFile = path.join(appDir, 'index.html');
       const secretUrl = pathToFileURL(secretFile).href;
       await writeFile(indexFile, `<!doctype html><iframe src="${secretUrl}"></iframe>`, 'utf8');
-      const fileApp = await startWorker({}, { app: appAt(pathToFileURL(indexFile).href) });
+      const fileApp = await startWorker({ app: { url: pathToFileURL(indexFile).href } });
       try {
         const opened = await openHandle(fileApp.worker, { traced: true });
         try {
@@ -294,7 +294,7 @@ describe('app log', () => {
         await fileApp.worker.dispose({ signal: AbortSignal.timeout(30_000) });
       }
 
-      const httpApp = await startWorker({}, { app: appAt(`${url}/`) });
+      const httpApp = await startWorker({ app: { url: `${url}/` } });
       try {
         const opened = await openHandle(httpApp.worker, { traced: true });
         try {
@@ -329,7 +329,7 @@ describe('app log', () => {
   });
 
   it('tells where the page went, apart from its own navigations, the screen each action left, and the browser', async () => {
-    const { worker } = await startWorker({}, { app: appAt(`${url}/`) });
+    const { worker } = await startWorker({ app: { url: `${url}/` } });
     try {
       const opened = await openHandle(worker, { traced: true });
       const surface = opened.handle;

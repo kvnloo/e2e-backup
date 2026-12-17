@@ -1,6 +1,6 @@
 import type { ResolvedTestOptions } from '../../collect/select.ts';
 import type { SkipInfo, TestIdentity } from '../records.ts';
-import type { CliOverrides, PortAssignments, ResolvedTarget } from '../../config/project.ts';
+import type { CliOverrides, ResolvedTarget } from '../../config/project.ts';
 import type { AiTraceSnapshot } from '@e2e-dev/otel';
 import type { DebugSnapshot } from '@e2e-dev/core/lib/internal/debug';
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
@@ -39,7 +39,6 @@ export interface WorkerBootstrap {
   readonly projectRoot: string;
   readonly configDigest: string;
   readonly cli: CliOverrides;
-  readonly ports: PortAssignments;
   readonly targetName: string;
   readonly workerSlot: number;
   readonly resource?: unknown;
@@ -51,7 +50,7 @@ export interface WorkerBootstrap {
   readonly debug: boolean;
   readonly aiTrace: boolean;
   readonly holdSteps: boolean;
-  readonly services: ServiceWire;
+  readonly services: Readonly<Record<string, ServiceWire>>;
 }
 
 export interface RunUnitMessage {
@@ -240,6 +239,7 @@ type StepAttachmentReplyMessage = {
 type ServiceCallMessage = {
   readonly type: 'service-call';
   readonly requestId: string;
+  readonly target: string;
   readonly call: number;
   readonly args: string;
 };

@@ -3,7 +3,7 @@ import { onTestFinished } from 'vitest';
 import { resolveOptions, type ElectronOptions } from '../../../src/options.ts';
 import { ElectronSurface, type SurfaceSetup } from '../../../src/surface.ts';
 
-export function testSurface(setup: Partial<SurfaceSetup> = {}, options: ElectronOptions = {}): ElectronSurface {
+export function testSurface(setup: Partial<SurfaceSetup> = {}, options: Partial<ElectronOptions> = {}): ElectronSurface {
   const surface = new ElectronSurface(resolveOptions(options), { projectRoot: process.cwd(), app: {}, executable: '/bin/electron', env: {}, ...setup });
   onTestFinished(() => surface.dispose({ signal: new AbortController().signal }));
   return surface;

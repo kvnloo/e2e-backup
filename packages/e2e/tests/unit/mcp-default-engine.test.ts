@@ -97,6 +97,13 @@ describe('loadEngine', () => {
     expect(await loadEngine({ package: 'engine', options: { package: 'com.example.app' } }, lookup)).toMatchObject({ options: { package: 'com.example.app' } });
   });
 
+  it('passes the app as data, so a launch argument named package is not read as a factory call', async () => {
+    install(lookup.cwd, 'engine', FACTORY);
+    const app = { bundleId: 'com.example.product', launchArguments: { package: 'com.example.product' }, extras: [{ package: 'com.example.other' }] };
+    const engine = (await loadEngine({ package: 'engine', options: { platform: 'android', app } }, lookup)) as unknown as { options: { app: unknown } };
+    expect(engine.options.app).toEqual(app);
+  });
+
   it('keeps a __proto__ key from JSON an own property, so it cannot give the options inherited values', async () => {
     install(lookup.cwd, 'engine', FACTORY);
     const options = JSON.parse('{"platform":"ios","__proto__":{"device":"smuggled"}}') as Record<string, unknown>;
@@ -159,6 +166,28 @@ describe('loadEngine', () => {
     });
     await expect(loadEngine({ package: 'named-only', export: 'constructor.prototype' }, lookup)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(loadEngine({ package: 'not-an-engine' }, lookup)).rejects.toMatchObject({ code: 'INVALID_CONFIG', message: expect.stringContaining('did not return an engine') });
+  });
+
+  it('answers a factory that refuses to run without an app with the open request\'s app flags, not its config keys', async () => {
+    install(lookup.cwd, 'needs-app', `export default (options) => {
+  if (options?.bad === true) throw new Error('needs a valid platform');
+  if (options?.app === undefined) throw new Error('web() needs app.url or app.service');
+  return { name: 'fake', version: '1.0.0', platform: 'web', options };
+};\n`);
+    const refusal = { code: 'INVALID_ARGUMENT', message: expect.not.stringContaining('app.service') };
+    await expect(loadEngine({ package: 'needs-app' }, { ...lookup, gateway: 'cli' })).rejects.toMatchObject({
+      ...refusal,
+      message: expect.stringMatching(/^e2e session open: the default export of needs-app needs the app under test\. Pass --url <app URL> for a web app/),
+    });
+    await expect(loadEngine({ package: 'needs-app', options: { platform: 'web' } }, lookup)).rejects.toMatchObject({
+      ...refusal,
+      message: expect.stringContaining('options: {app: {url: "<app URL>"}}'),
+    });
+    await expect(loadEngine({ package: 'needs-app', options: { bad: true } }, { ...lookup, gateway: 'cli' })).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringContaining('needs a valid platform'),
+    });
+    expect(await loadEngine({ package: 'needs-app', options: { app: { url: 'http://localhost:3000' } } }, lookup)).toMatchObject({ name: 'fake' });
   });
 });
 

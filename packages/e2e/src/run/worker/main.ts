@@ -2,7 +2,7 @@ import { collectFromRegistration, type CollectedTest } from '../../collect/colle
 import { collectFile } from '../../collect/collect-file.ts';
 import type { ModuleRegistration } from '../../collect/registry.ts';
 import { loadConfigModule } from '../../config/load.ts';
-import { assignPorts, resolveProjectConfig } from '../../config/project.ts';
+import { resolveProjectConfig } from '../../config/project.ts';
 import { setSecretRegistry } from '@e2e-dev/core/lib/secrets';
 import { aiTraceOptions, type AiTraceRecorder, loadAiTraceSdk } from '../ai-trace.ts';
 import { DebugTrace } from '@e2e-dev/core/lib/internal/debug';
@@ -13,7 +13,7 @@ import { processSecrets, registerStaticSecrets, staticSecretLedger } from '@e2e-
 import type { HostAvailability, ReserveHost } from '@e2e-dev/core/lib/run/reservations';
 import { SessionStore } from '../sessions.ts';
 import { outputLayout } from '../output.ts';
-import { copyServiceValues, type ServiceReply } from '../services.ts';
+import { serviceCopies, type ServiceReply } from '../services.ts';
 import type {
   ChildProcessInbound,
   ChildProcessOutbound,
@@ -138,16 +138,13 @@ async function bootstrap(
   const { config, target } = await configLoad.during(
     async () => {
       const raw = await loadConfigModule(message.configPath);
-      const resolved = assignPorts(
-        resolveProjectConfig(raw, {
-          projectRoot: message.projectRoot,
-          configPath: message.configPath,
-          runnerOutput: message.output,
-          env: process.env,
-          cli: message.cli,
-        }),
-        message.ports,
-      );
+      const resolved = resolveProjectConfig(raw, {
+        projectRoot: message.projectRoot,
+        configPath: message.configPath,
+        runnerOutput: message.output,
+        env: process.env,
+        cli: message.cli,
+      });
       if (resolved.configDigest !== message.configDigest) {
         throw new ConfigurationError(
           'CONFIG_NOT_DETERMINISTIC',
@@ -182,6 +179,20 @@ async function bootstrap(
     return { tests: byId, registration };
   };
 
+  const servicesForTarget = serviceCopies((name) => {
+    const wire = message.services[name];
+    if (!wire || !Object.hasOwn(message.services, name)) return undefined;
+    return {
+      wire,
+      call: (call, args) => {
+        const requestId = String(++serviceCallCount);
+        const reply = new Promise<ServiceReply>((resolve) => serviceCalls.set(requestId, resolve));
+        void send({ type: 'service-call', requestId, target: name, call, args });
+        return reply;
+      },
+    };
+  });
+
   const layout = outputLayout(config.output);
   return {
     config,
@@ -198,16 +209,7 @@ async function bootstrap(
     loadTests,
     debug,
     holdSteps: message.holdSteps,
-    services: copyServiceValues(message.services, (call, args) => {
-      serviceCallCount += 1;
-
-      const requestId = String(serviceCallCount);
-      const reply = new Promise<ServiceReply>((resolve) => serviceCalls.set(requestId, resolve));
-
-      void send({ type: 'service-call', requestId, call, args });
-
-      return reply;
-    }),
+    servicesForTarget,
   };
 }
 

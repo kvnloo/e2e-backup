@@ -16,7 +16,7 @@ import type { E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 
 export default {
-  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  targets: [{ engine: web({ app: { url: 'http://localhost:3000' } }) }],
 } satisfies E2EConfig;
 ```
 
@@ -38,30 +38,33 @@ test('orders in dark mode', async ({ screen, context }) => {
 
 ### Options
 
-`web(options)` sets how the engine drives the app. The app itself (its
-`url`, `environment`, `identity`, and the command that starts it) is the
-target's `app`, documented under
-[the app under test](/reference/config#the-app-under-test).
+`web(options)` takes the app under test in `app` and sets how the engine
+drives it. The `app` fields are documented under
+[the app under test](/reference/config#the-app-under-test). A
+[`server()`](/reference/config#server) service starts the app, and its
+`identity` and `environment` stay on the target.
 
 ```ts
-web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
+web({ app: { url: 'http://localhost:3000' }, viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 ```
 
-- A `web()` target needs `app.url` and refuses the device keys (`bundleId`,
-  `appPath`, `launchArguments`). Its `app.permissions` takes `'grant'` only,
-  for names its browser grants, or `'all'` for every one; see
-  [`permissions`](/reference/config#permissions).
+- `web()` needs `app.url`, or `app.service` to open the URL a
+  [service](/reference/config#a-served-app) yields, and takes `app.basicAuth`,
+  `app.headers`, `app.credentialOrigins`, and `app.permissions` beside it. Its
+  `app.permissions` takes `'grant'` only, for names its browser grants, or
+  `'all'` for every one. See [`permissions`](/reference/config#permissions).
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | An option `web()` does not take (`url`, `basicAuth`, or any other app key included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
-| `INVALID_CONFIG` | A browser provider, `connect`, `headers`, or `app.basicAuth` on a target whose [`app.url` is a file](/reference/config#a-file-as-the-app). |
-| `INVALID_CONFIG` | `headers`, `app.basicAuth`, `touchscreen: true`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
+| `INVALID_CONFIG` | Neither or both of `app.url` and `app.service`, an unknown key in `app` (a device key such as `bundleId` included), an option `web()` does not take (`url`, `basicAuth`, `headers`, and `credentialOrigins` outside `app` included), or an unknown key inside `connect`. The message names the nearest known key for a likely typo (`viewprt` is `viewport`), or lists every key. |
+| `INVALID_CONFIG` | A browser provider, `connect`, `app.headers`, or `app.basicAuth` with an [`app.url` that is a file](/reference/config#a-file-as-the-app). |
+| `INVALID_CONFIG` | `app.headers`, `app.basicAuth`, `touchscreen: true`, `userAgent`, `locale`, `timezoneId`, or `deviceScaleFactor` on a [persistent context](#recovering-a-cdp-transport) (`connect.reconnectEndpoint`, or a provider with `scope: 'attempt'`). |
 
 <Fold>
 
 | Option | Type | Default |
 | --- | --- | --- |
+| [`app`](/reference/config#the-app-under-test) | `WebAppOptions` | required |
 | [`browser`](#browser) | `BrowserName \| BrowserProvider` | `'chromium'` |
 | [`chromiumSandbox`](#chromiumsandbox) | `boolean` | `true`, `false` on Linux |
 | [`dedicatedProcess`](#dedicatedprocess) | `boolean` | `false` |
@@ -69,8 +72,6 @@ web({ viewport: { width: 390, height: 844 }, locale: 'de-DE' });
 | [`deviceScaleFactor`](#devicescalefactor) | `number` | `1` |
 | [`screencast`](#screencast) | `WebScreencastOptions` | the viewport's size |
 | [`connect`](#connect) | `WebConnectOptions` | launches locally |
-| [`headers`](#headers) | `Record<string, string>` | - |
-| [`credentialOrigins`](#credentialorigins) | `string[]` | - |
 | [`testIdAttribute`](#testidattribute) | `string` | `'data-testid'` |
 | [`touchscreen`](#touchscreen) | `boolean` | `false` |
 | [`userAgent`](#useragent) | `string` | the browser's own |
@@ -95,7 +96,7 @@ import { launch, prepare } from '@e2e-dev/core';
 import { web } from '@e2e-dev/web/engine';
 
 const app = { url: 'https://example.com' };
-await using browser = prepare(web({ locale: 'en-US' }), { app });
+await using browser = prepare(web({ locale: 'en-US', app }));
 await using alice = await launch(browser, { name: 'alice' });
 await using bob = await launch(browser, {
   name: 'bob',
@@ -129,7 +130,7 @@ web({ browser: 'firefox' }); // default: 'chromium'
   browser by name with the [install command](#installing-browsers).
 
 ```ts title="Target fragment"
-{ name: 'webkit', engine: web({ browser: 'webkit' }), app },
+{ name: 'webkit', engine: web({ app, browser: 'webkit' }) },
 ```
 
 | Throws | When |
@@ -259,7 +260,7 @@ web({ connect: { cdpEndpoint: async () => 'ws://127.0.0.1:9222' } });
 `reconnectEndpoint` opts into a persistent context; see
 [Recovering a CDP transport](#recovering-a-cdp-transport).
 
-Either resolver can return `{ endpoint, headers }` as a `CdpTarget` to authenticate the CDP handshake. These headers are separate from `web({ headers })`, which sends headers to the app.
+Either resolver can return `{ endpoint, headers }` as a `CdpTarget` to authenticate the CDP handshake. These headers are separate from `web({ app: { headers } })`, which sends headers to the app.
 
 ```ts
 interface WebConnectOptions {
@@ -343,66 +344,75 @@ context instead. `app.open({ restart: true })` remains available.
 
 #### `headers`
 
-Headers added to every request that starts at the app's origin: the scheme,
-host, and port of `app.url`. A request that starts at another port, a
-subdomain, or any other host gets none, and so does a WebSocket handshake,
-even to the app's origin. A redirect keeps the headers its request started
-with, to any origin.
+Headers declared on `app.headers` and added to every request that starts at
+the app's origin: the scheme, host, and port of `app.url`. A request that
+starts at another port, a subdomain, or any other host gets none, and so does
+a WebSocket handshake, even to the app's origin. A redirect keeps the headers
+its request started with, to any origin.
 
 ```ts
-web({ headers: { 'x-preview-token': process.env.PREVIEW_TOKEN ?? '' } });
+web({
+  app: {
+    url: 'https://preview.example.com',
+    headers: { 'x-preview-token': process.env.PREVIEW_TOKEN ?? '' },
+  },
+});
 ```
 
 - A [continued](#route) request bound for an allowed origin still carries
   them.
 - Names are case-insensitive. A configured header replaces a request's own
   header of the same name.
-- `headers` and [`app.basicAuth`](#basicauth) are how a test reaches a
+- `app.headers` and [`app.basicAuth`](#basicauth) are how a test reaches a
   [protected preview](/web#protected-previews).
 - See [request credentials](/reference/security#request-credentials).
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | A `user-agent` entry beside [`userAgent`](#useragent), or an `accept-language` entry beside [`locale`](#locale). |
+| `INVALID_CONFIG` | `headers` passed to `web()` outside `app`, a `user-agent` entry beside [`userAgent`](#useragent), or an `accept-language` entry beside [`locale`](#locale). |
 
 <Note>
-`headers` disables the browser's HTTP cache and blocks service workers.
+`app.headers` disables the browser's HTTP cache and blocks service workers.
 </Note>
 
 #### `basicAuth`
 
-HTTP basic authentication, declared as the target's
+HTTP basic authentication, declared as
 [`app.basicAuth`](/reference/config#basicauth). The browser answers a `401`
 challenge from the app's origin with these credentials. A challenge from any
 other origin goes unanswered unless
-[`credentialOrigins`](#credentialorigins) lists it.
+[`app.credentialOrigins`](#credentialorigins) lists it.
 
 ```ts
-import { secrets } from 'e2e';
-
-{
-  engine: web(),
-  app: {
-    url: 'https://staging.example.com',
-    basicAuth: { username: 'staging', password: secrets.get('staging-password') },
-  },
-}
+export default defineConfig({
+  targets: [{
+    engine: web({
+      app: {
+        url: 'https://staging.example.com',
+        basicAuth: { username: 'staging', password: process.env.STAGING_PASSWORD },
+      },
+    }),
+  }],
+});
 ```
 
-The password and the base64 credential of the `Authorization` header it
-becomes are redacted like any configured secret. Type the credentials with
-`EngineBasicAuth` from `e2e/engine`, `{ username: string; password: string
-| Secret }`; `@e2e-dev/web` no longer exports `WebBasicAuth`.
+`password` is `string | undefined` and must be a plain string of at least 6
+characters when the target runs. An `undefined` or empty password loads
+cleanly so unselected targets don't break a run, and fails with
+`INVALID_CONFIG` when that target starts. `web()` redacts the password, and
+the base64 `Authorization` token it makes, from output, reports, traces, and
+model input. A non-empty string shorter than 6 characters or a `secrets.get()`
+reference fails with `INVALID_CONFIG` at config load.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | `basicAuth` passed to `web()`. |
+| `INVALID_CONFIG` | `basicAuth` passed to `web()` outside `app`, an empty `username` or one with `:`, a non-empty `password` shorter than 6 characters, a `secrets.get()` reference, an unset or empty `password` when the target starts, or a persistent context. |
 
 <Note>
 WebKit can't scope a credential to an origin on its scheme's default port
 (`https://staging.example.com`) or with an IPv6 host. When the app's origin
-or one in `credentialOrigins` is such an origin, WebKit answers a `401` from
-any origin, as Playwright does by default.
+or one in `app.credentialOrigins` is such an origin, WebKit answers a `401`
+from any origin, as Playwright does by default.
 </Note>
 
 <Warning>
@@ -413,14 +423,17 @@ screen is not masked in screenshots or model pixels
 
 #### `credentialOrigins`
 
-More origins that receive [`headers`](#headers) and
-[`basicAuth`](#basicauth), beyond the app's own, such as an API on another
-host behind the same gate.
+More origins, declared on `app.credentialOrigins`, that receive
+[`app.headers`](#headers) and [`app.basicAuth`](#basicauth) beyond the app's
+own, such as an API on another host behind the same gate.
 
 ```ts
 web({
-  headers: { 'x-preview-token': process.env.PREVIEW_TOKEN ?? '' },
-  credentialOrigins: ['https://api.staging.example.com'],
+  app: {
+    url: 'https://staging.example.com',
+    headers: { 'x-preview-token': process.env.PREVIEW_TOKEN ?? '' },
+    credentialOrigins: ['https://api.staging.example.com'],
+  },
 });
 ```
 
@@ -428,7 +441,7 @@ List each origin exactly. A `*` in the host and port `0` match no request.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_CONFIG` | No `headers` or `basicAuth`, an entry that is not an `http:` or `https:` origin with no path, query, or fragment, a `*` in the host, or port `0`. |
+| `INVALID_CONFIG` | `credentialOrigins` passed to `web()` outside `app`, no `app.headers` or `app.basicAuth`, an entry that is not an `http:` or `https:` origin with no path, query, or fragment, a `*` in the host, or port `0`. |
 
 #### `testIdAttribute`
 
@@ -589,7 +602,7 @@ export type WebInitScript = string | { readonly path: string } | (() => unknown)
 
 ### App
 
-A web target's `app` is the browser's tabs at `app.url`. `app.open()` opens
+A web target's `app` fixture is the browser's tabs at `app.url`. `app.open()` opens
 the first tab there. If it's open, the call activates it without navigating.
 Use `screen.navigate('/')` to go home. `app.open({ restart: true })`
 replaces all tabs with one at `app.url` in the same browser context.
@@ -608,8 +621,8 @@ await screen.navigate('/orders'); // the same screen, open again
 
 #### `baseUrl`
 
-`app.baseUrl` returns the target's required `app.url` with the run's port
-and no trailing slash. To access it on `WebApp`, import `test` from
+`app.baseUrl` returns the resolved app URL (from `app.url` or `app.service`)
+with no trailing slash. To access it on `WebApp`, import `test` from
 `@e2e-dev/web` or use `createTest(config)`.
 
 ```ts
@@ -959,7 +972,7 @@ import type { E2EConfig } from 'e2e';
 import { web } from '@e2e-dev/web';
 
 export default {
-  targets: [{ engine: web({ webMcp: true }), app: { url: 'http://localhost:3000' } }],
+  targets: [{ engine: web({ webMcp: true, app: { url: 'http://localhost:3000' } }) }],
 } satisfies E2EConfig;
 ```
 
@@ -1058,7 +1071,7 @@ A web target's `context` holds the operations shared by its tabs. Use
 - A tab the app opens stays in the background until `activate` on its
   screen makes it active. See [Tabs](#tabs).
 - Every call is a recorded `context.<method>` step, such as `context.route`.
-- A relative URL resolves against the target's `app.url`, else
+- A relative URL resolves against the engine's `app.url`, else
   `APP_URL_REQUIRED`.
 - In a suite with device targets, add `{ platforms: ['web'] }` to a test
   that uses these members, so the runner skips it on devices, or check
@@ -2005,8 +2018,8 @@ export default {
       name: 'hosted',
       engine: web({
         browser: hostedBrowsers({ serviceUrl: 'https://browsers.example.com' }),
+        app: { url: 'https://staging.example.com' },
       }),
-      app: { url: 'https://staging.example.com' },
     },
   ],
   workers: 2,

@@ -4,7 +4,6 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { freePort } from '../helpers/free-port.ts';
 import { createProject, type FixtureProject } from '../helpers/run-project.ts';
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -22,28 +21,24 @@ require('node:http').createServer((request, response) => {
 const STUBBORN_APP = `${APP}process.on('SIGTERM', () => writeFileSync('sigterm', ''));
 `;
 
-const config = (port: number, command = ''): string => `import type { E2EConfig } from 'e2e';
+const config = (options = ''): string => `import { defineConfig, server } from 'e2e';
 import { createFakeEngine } from '../../helpers/fake-engine.ts';
 
-const { engine } = createFakeEngine();
+const { engine } = createFakeEngine({ app: { service: 'app' } });
 
-export default {
-  targets: [{ name: 'fake', engine, app: {
-    url: 'http://127.0.0.1:${port}',
-    command: { executable: process.execPath, args: ['app.cjs', '${port}']${command} },
-  } }],
-} satisfies E2EConfig;
+export default defineConfig({
+  services: { app: server({ executable: process.execPath, args: ({ port }) => ['app.cjs', String(port)]${options} }) },
+  targets: [{ name: 'fake', engine }],
+});
 `;
 
-const webConfig = (port: number): string => `import type { E2EConfig } from 'e2e';
+const webConfig = `import { defineConfig, server } from 'e2e';
 import { web } from '@e2e-dev/web';
 
-export default {
-  targets: [{ name: 'web', engine: web(), app: {
-    url: 'http://127.0.0.1:${port}',
-    command: { executable: process.execPath, args: ['app.cjs', '${port}'] },
-  } }],
-} satisfies E2EConfig;
+export default defineConfig({
+  services: { app: server({ executable: process.execPath, args: ({ port }) => ['app.cjs', String(port)] }) },
+  targets: [{ name: 'web', engine: web({ app: { service: 'app' } }) }],
+});
 `;
 
 interface Deferred {
@@ -64,7 +59,6 @@ function alive(pid: number): boolean {
 describe('e2e mcp when the client goes away', { timeout: 90_000 }, () => {
   let project: FixtureProject;
   let server: ChildProcessWithoutNullStreams;
-  let port: number;
   let stderr: string;
   let responses: Map<number, Deferred>;
 
@@ -101,8 +95,7 @@ describe('e2e mcp when the client goes away', { timeout: 90_000 }, () => {
   };
 
   beforeEach(async () => {
-    port = await freePort();
-    project = createProject({ 'e2e.config.ts': config(port), 'app.cjs': APP });
+    project = createProject({ 'e2e.config.ts': config(), 'app.cjs': APP });
     stderr = '';
     responses = new Map();
     server = spawn(process.execPath, [CLI, 'mcp'], {
@@ -184,7 +177,7 @@ describe('e2e mcp when the client goes away', { timeout: 90_000 }, () => {
 
   it.skipIf(process.platform === 'win32')('kills the app and exits at once on a second signal while the sessions close', async () => {
     writeFileSync(path.join(project.dir, 'app.cjs'), STUBBORN_APP);
-    writeFileSync(path.join(project.dir, 'e2e.config.ts'), config(port, ', shutdownTimeout: 60_000'));
+    writeFileSync(path.join(project.dir, 'e2e.config.ts'), config(', shutdownTimeout: 60_000'));
     await openSession();
     const pid = appPid();
     expect(pid !== undefined && alive(pid)).toBe(true);
@@ -197,7 +190,7 @@ describe('e2e mcp when the client goes away', { timeout: 90_000 }, () => {
   });
 
   it('closes the session, stops the app, and exits 0 when the client dies with a call in flight', async () => {
-    writeFileSync(path.join(project.dir, 'e2e.config.ts'), webConfig(port));
+    writeFileSync(path.join(project.dir, 'e2e.config.ts'), webConfig);
     await openSession();
     const pid = appPid();
     expect(pid !== undefined && alive(pid)).toBe(true);
