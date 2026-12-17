@@ -660,7 +660,7 @@ const SERVED: Record<string, string> = {
     document.addEventListener(type, (event) => parent.postMessage(type + ':' + event.target.closest('[id]')?.id, '*'), { capture: true, passive: true });
   }
   document.getElementById('list').addEventListener('scroll', () => parent.postMessage('scrolled', '*'), { once: true });
-  parent.postMessage('ready', '*');
+  document.addEventListener('mousemove', () => parent.postMessage('ready', '*'), { once: true });
 </script>`,
 };
 
@@ -763,7 +763,21 @@ describe('electron({ touchscreen: true }) through the public API', () => {
   it('taps and swipes inside a frame of another site', async () => {
     const { screen } = await openOn('/framed');
     const heard = (): Promise<string[]> => screen.evaluate(() => window.frame);
-    await expect.poll(heard, { timeout: 10_000 }).toContain('ready');
+    // FIXME: Chromium can route input to a frame of another site only some time after the frame's script runs. A tap
+    // sent before then lost its touch events, or all of its events, on a busy machine. The frame says it is ready on
+    // the first mouse move that reaches it at the point of the tap. The mouse moves 1px each time, so each move is new.
+    let x = 60;
+    await expect
+      .poll(
+        async () => {
+          x = x === 60 ? 61 : 60;
+          await screen.mouse.move(x, 20);
+
+          return heard();
+        },
+        { timeout: 10_000 },
+      )
+      .toContain('ready');
     await screen.tapAt({ x: 60, y: 20 });
     await expect.poll(heard).toEqual(['ready', 'touchstart:tap', 'touchend:tap', 'click:tap']);
     await screen.swipe({ from: { x: 60, y: 170 }, to: { x: 60, y: 60 } });
