@@ -8,6 +8,7 @@
  * Re-exports the contract vocabulary so internal modules import one path.
  */
 
+import type { NormalizedBaseUrl } from '../internal/urls.ts';
 import type {
   EngineCall,
   LocatorAction,
@@ -177,6 +178,7 @@ export type Observation = ObservationMetadata & (
 
 /** Capture identity and geometry, independent of whether semantic evidence exists. */
 interface ObservationMetadata {
+  readonly withheld?: string;
   /** Stable viewport action reference; it is not evidence that semantic nodes were captured. */
   readonly root: NodeRef;
   /** Where the surface was when captured, when the platform has a location. */
@@ -330,6 +332,11 @@ export interface EnvironmentFacts {
  * it opens: before that, every set below is empty and every flag false.
  */
 export interface TargetSession {
+  readonly baseUrl: NormalizedBaseUrl | undefined;
+  readonly allowPixels: boolean;
+  readonly mayWithhold: boolean;
+  /** Whether the open handle implements `observe`. */
+  readonly hasObserve: boolean;
   /** Grammar verbs the engine can honor, derived from its declared action kinds and hooks. */
   readonly verbs: ReadonlySet<GrammarVerb>;
   /** Action kinds the engine declared for `perform`; empty without the actions capability. */
@@ -345,8 +352,8 @@ export interface TargetSession {
   readonly domClasses: boolean;
   /** Whether the engine implements `measureViewportIntersection`, so `toBeInViewport` can refuse before it waits for a match. */
   readonly measuresViewport: boolean;
-  /** Captures one atomic agent observation; the harness redacts it downstream. */
-  observe(operation: SessionCall, options?: EngineObserveOptions): Promise<Observation>;
+  /** Explicit test reads retain withheld trees. Automated reads reject them before returning any content. */
+  observe(operation: SessionCall, options?: EngineObserveOptions & { readonly automated?: boolean }): Promise<Observation>;
   /** Returns each match with a fresh ref and its own fields. Only observations include children. */
   locateNodes(expression: LocatorExpression, operation: SessionCall): Promise<readonly SemanticNode[]>;
   /** Measures how much of a located node is inside the viewport, checked against the contract's shape. */

@@ -5,10 +5,10 @@ import { createAgentCacheContext, settleStagedTraces } from '../cache/context.ts
 import { storedRecordingsFor, type StoredRecordings } from '../cache/rekeyed.ts';
 import { checkPlainTools, runLimits } from '../config/agent.ts';
 import { envName } from '../config/secrets.ts';
-import { checkTargetApp, resolveApp } from '../config/app.ts';
-import { declaredBasicAuthPasswords, checkBasicAuthSecrets } from '../config/basic-auth.ts';
+import { resolveTargetIdentity } from '../config/targets.ts';
 import { isCiMode, resolveAgents, resolveCacheConfig, resolveSecrets, type ResolvedConfig, type ResolvedTarget } from '../config/resolve.ts';
-import { engineProblem } from '../engine/results.ts';
+import type { EngineService } from '../engine/index.ts';
+import { engineProblem, validateEngineOverrides } from '../engine/results.ts';
 import type { SessionEvent } from '../engine/session.ts';
 import { tell } from '../engine/session-routes.ts';
 import { preparedBrand as prepared } from '../internal/brands.ts';
@@ -22,23 +22,27 @@ import { createLaunchedContext } from '../run/context.ts';
 import { checkContextName, checkOverrides, checkSignal, checkStorage } from '../run/context-options.ts';
 import { cleanupFailure, hostOutput, throwClosingErrors, type ClosingFailure, type HostOutput } from '../run/host-lifecycle.ts';
 import { redactOpening, redactOpeningError } from '../run/redact-opening.ts';
-import { processSecrets, registerProviderKeys, shareLaunchSecrets } from '../run/secrecy.ts';
+import { processSecrets, registerEngineRedactions, registerProviderKeys, shareLaunchSecrets } from '../run/secrecy.ts';
 import { replayIdentity } from '../run/sessions.ts';
 import { restoredStorage, restorableStorage } from '../run/storage-blob.ts';
 import { startHost, type StandaloneHost } from '../run/standalone.ts';
 import { ModelAdapters } from '../run/model-adapters.ts';
-import type { AppConfig, CacheConfig, CacheMode, SecretsConfig } from '../types.ts';
+import type { CacheConfig, CacheMode, SecretsConfig } from '../types.ts';
 import type { AgentsConfig } from '../types/agent-config.ts';
 import type { Context, ContextOptions, EngineOverridesOf, LaunchEngine } from '../types/context.ts';
 import { FailureWatch } from './internals.ts';
 
 /** Settings shared by every client of a runtime. */
 export interface PrepareOptions {
-  /** The app: `url` on a browser; `bundleId` or `appPath` on a device, and `linkBase` for `screen.navigate(path)` there. */
-  readonly app?: AppConfig | undefined;
+  /** Already running services by name. The caller owns their lifetime. */
+  readonly services?: Readonly<Record<string, unknown>> | undefined;
+  /** Stable cache and storage identity. Defaults to the engine's app identity, then the handle's base URL. */
+  readonly identity?: string | undefined;
+  /** Isolates recordings and storage across environments. Defaults to test. */
+  readonly environment?: 'test' | 'staging' | 'production' | undefined;
   /**
    * Secret values by name, at least 6 characters each. Read one with
-   * `secrets.get(name)` and pass it to `fill`, `app.basicAuth`, or an
+   * `secrets.get(name)` and pass it to `fill` or an
    * agent's params; an agent receives it by name only. The values are
    * redacted from what `screen.tree()` and the agent read, and from the
    * errors a context throws. A locator read such as `textContent()` returns
@@ -84,16 +88,19 @@ export interface PrepareOptions {
    *   context fails before it reaches the engine. If the error is still
    *   pending at dispose, disposal fails.
    *
-   * Every event arrives with the secrets redacted, the `app.basicAuth`
-   * password among them. What it throws is ignored.
+   * Every event arrives with the configured secrets redacted. What it throws is ignored.
    */
   readonly onEvent?: ((event: SessionEvent) => void) | undefined;
 }
 
 export type LaunchOptions<Overrides extends object = object> = PrepareOptions & ContextOptions<Overrides>;
 
+type RuntimeOptions<E, Options> = E extends EngineService<infer Name, infer Value>
+  ? [options: Options & { readonly services: Readonly<Record<Name, Value>> }]
+  : [options?: Options];
+
 const CLIENT_KEYS = ['name', 'overrides', 'storage', 'signal'];
-const RUNTIME_KEYS = ['app', 'secrets', 'agents', 'cache', 'headed', 'timeout', 'artifactsDir', 'cwd', 'onEvent'];
+const RUNTIME_KEYS = ['services', 'identity', 'environment', 'secrets', 'agents', 'cache', 'headed', 'timeout', 'artifactsDir', 'cwd', 'onEvent'];
 
 /** A process-local owner. Nothing starts before its first launch. */
 export interface PreparedEngine<E extends LaunchEngine> extends AsyncDisposable {
@@ -102,8 +109,10 @@ export interface PreparedEngine<E extends LaunchEngine> extends AsyncDisposable 
 }
 
 /** Share one runtime across independent clients until the owner closes. */
+export function prepare<E extends LaunchEngine>(engine: E, ...args: RuntimeOptions<NoInfer<E>, PrepareOptions>): PreparedEngine<E>;
 export function prepare<E extends LaunchEngine>(engine: E, options: PrepareOptions = {}): PreparedEngine<E> {
-  checkEngine(engine, 'prepare');
+  checkEngine(engine, 'prepare', options.services);
+  registerEngineRedactions([engine]);
   rejectUnknownOptions('prepare', options, RUNTIME_KEYS);
   const startup = new AbortController();
   const startupCleanup: ClosingFailure[] = [];
@@ -121,6 +130,9 @@ export function prepare<E extends LaunchEngine>(engine: E, options: PrepareOptio
         running = family;
         return family;
       });
+    } else if (client.overrides !== undefined) {
+      try { validateEngineOverrides(engine, client.overrides); }
+      catch (cause) { throw redactOpeningError(cause); }
     }
     const startupSignal = signal ? AbortSignal.any([signal, startup.signal]) : startup.signal;
     const family = await withAbort(started, startupSignal, cancelledError);
@@ -156,13 +168,13 @@ export function prepare<E extends LaunchEngine>(engine: E, options: PrepareOptio
 
 /** Open one isolated context on a fresh or explicitly shared engine. */
 export function launch<E extends LaunchEngine>(engine: PreparedEngine<E>, options?: ContextOptions<EngineOverridesOf<NoInfer<E>>>): Promise<Context<E>>;
-export function launch<E extends LaunchEngine>(engine: E, options?: LaunchOptions<EngineOverridesOf<NoInfer<E>>>): Promise<Context<E>>;
+export function launch<E extends LaunchEngine>(engine: E, ...args: RuntimeOptions<NoInfer<E>, LaunchOptions<EngineOverridesOf<NoInfer<E>>>>): Promise<Context<E>>;
 export async function launch(engine: LaunchEngine | PreparedEngine<LaunchEngine>, options: LaunchOptions = {}): Promise<Context> {
   if (typeof engine === 'object' && engine !== null && prepared in engine) {
     rejectUnknownOptions('launch', options, CLIENT_KEYS);
     return engine[prepared].open(checkClient(options));
   }
-  checkEngine(engine, 'launch');
+  checkEngine(engine, 'launch', options.services);
   rejectUnknownOptions('launch', options, [...CLIENT_KEYS, ...RUNTIME_KEYS]);
   const client = checkClient(options);
   const resolved = resolveLaunchConfig(engine, options, client);
@@ -170,14 +182,18 @@ export async function launch(engine: LaunchEngine | PreparedEngine<LaunchEngine>
   return openClient(family, client, { dedicated: true });
 }
 
-function checkEngine(engine: unknown, api: 'launch' | 'prepare'): void {
+function checkEngine(engine: LaunchEngine, api: 'launch' | 'prepare', services: PrepareOptions['services']): void {
   if (typeof engine !== 'object' || engine === null) {
     const got = typeof engine === 'function' ? 'a function' : describeType(engine);
-    throw new TestError('INVALID_ARGUMENT', `${api} takes an engine as its first argument and got ${got}: call the engine's factory, such as ${api}(web()) with web from @e2e-dev/web/engine`);
+    throw new TestError('INVALID_ARGUMENT', `${api} takes an engine as its first argument and got ${got}: call the engine's factory, such as ${api}(web({ app: { url } })) with web from @e2e-dev/web/engine`);
   }
   const problem = engineProblem(engine);
   if (problem !== undefined) {
     throw new TestError('INVALID_ARGUMENT', `${api} takes an engine as its first argument (${problem})`);
+  }
+  const { service } = engine;
+  if (service !== undefined && (services == null || !Object.hasOwn(services, service))) {
+    throw new ConfigurationError('INVALID_CONFIG', `${api}() with engine "${engine.name}" needs services.${service}. Pass its resolved value in the options`);
   }
 }
 
@@ -192,15 +208,6 @@ function checkClient(options: ContextOptions): ContextOptions {
     storage: checkStorage('launch', options.storage),
     overrides: checkOverrides('launch', options.overrides),
   };
-}
-
-/** Standalone launches leave app startup to the caller. */
-function checkLaunchApp(app: unknown): void {
-  if (typeof app !== 'object' || app === null || Array.isArray(app)) {
-    throw new TestError('INVALID_ARGUMENT', `launch app must be an object, got ${describeType(app)}`);
-  }
-  const refused = ['command', 'readyUrl'].find((key) => Object.hasOwn(app, key));
-  if (refused !== undefined) throw new TestError('INVALID_ARGUMENT', `launch app does not take ${refused}: launch runs no app process, so start the app before launch()`);
 }
 
 /** Resources shared by all contexts launched on the same engine. */
@@ -227,9 +234,9 @@ interface ContextLifetime {
 
 type LaunchConfig = { target: ResolvedTarget; config: ResolvedConfig; withdrawSecrets: () => void };
 
-/** Validate storage before memoizing startup or provisioning anything. */
+/** Preflight options, overrides, and static storage facts before provisioning; base-URL storage binding runs after open. */
 function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { storage, overrides }: ContextOptions): LaunchConfig {
-  if (options.app !== undefined) checkLaunchApp(options.app);
+  const identity = resolveTargetIdentity(options);
   const { timeout } = options;
   if (timeout !== undefined && (!Number.isInteger(timeout) || timeout <= 0 || timeout > MAX_TIMER_MS)) {
     throw new TestError('INVALID_ARGUMENT', `launch timeout must be a positive integer number of milliseconds at most ${MAX_TIMER_MS}`);
@@ -244,16 +251,11 @@ function resolveLaunchConfig(engine: LaunchEngine, options: PrepareOptions, { st
       Object.entries(options.secrets).map(([name, value]) => [name, value === undefined ? env[envName('E2E_SECRET', name)] : value]),
     );
     const { platform } = engine;
-    // Keep the Secret handle intact while isolating the engine's app data from caller mutations.
-    const { basicAuth, ...app } = options.app ?? {};
-    const passwords = declaredBasicAuthPasswords([{ name: platform, app: { basicAuth } }]);
-    const auth = resolveSecrets(secrets === undefined ? {} : { secrets }, env, passwords);
-    // Validation can echo a value from the app or the client overrides.
+    const auth = resolveSecrets(secrets === undefined ? {} : { secrets }, env);
+    registerEngineRedactions([engine], auth.allSecrets);
     withdrawSecrets = shareLaunchSecrets(auth.allSecrets);
-    const declaredApp = checkTargetApp(platform, engine, { ...structuredClone(app), basicAuth }, overrides);
-    const target = { name: platform, platform, engine, app: resolveApp(declaredApp) };
-    if (target.app.portRequest) throw new ConfigurationError('INVALID_CONFIG', 'launch requires an app URL with a fixed port');
-    checkBasicAuthSecrets([target], auth.secrets, auth.credentials);
+    if (overrides !== undefined) validateEngineOverrides(engine, overrides);
+    const target = { name: platform, platform, engine, ...identity };
     const agents = resolveAgents(options.agents, undefined);
     for (const [name, agent] of agents.agents) {
       checkPlainTools(agent.tools, `agents.${name}`, (message) => new ConfigurationError('INVALID_CONFIG', message));
@@ -295,7 +297,7 @@ async function startFamily(
     const onEvent = listener === undefined ? undefined : (event: SessionEvent) => tell(listener, event);
     const hostId = randomBytes(12).toString('hex');
     const host = await redactOpening(() => startHost({
-      config, target, headed: headed ?? false, onEvent,
+      config, target, headed: headed ?? false, onEvent, services: options.services,
       ...('client' in owner
         ? { signal: NEVER_ABORTS, startupSignal: owner.client.signal, overrides: owner.client.overrides }
         : { signal: owner.signal }),
@@ -375,14 +377,6 @@ async function openSession(family: Family, own: ContextLifetime, options: Contex
   // Preparation can take long enough for a Blob to expire. Check again here and once more as it restores.
   const restored = storage === undefined ? undefined : restoredStorage('launch()', storage, target);
   const failures = new FailureWatch();
-  const cache = config.cache.mode === 'off' ? undefined : createAgentCacheContext({
-    cache: config.cache,
-    projectRoot: config.projectRoot,
-    projectId: '@e2e-dev/core',
-    testId: `core:${options.name ?? 'default'}`,
-    target: replayIdentity(target, options.overrides),
-    recordings: family.recordings,
-  });
   // An engine's open or storage restore can fail with a cause holding a cookie or a proxy password; none of it leaves core.
   const opened = await redactOpening(() => launchSession(family.host, {
     output: ({ id, ledger }) => localArtifacts(path.join(family.output.dir, 'results', 'core', `host-${family.hostId}-${id}`), id, ledger),
@@ -396,7 +390,14 @@ async function openSession(family: Family, own: ContextLifetime, options: Contex
     // No report stands between an operation's error and the program, so the error itself is classified and redacted.
     redactThrown: true,
     ...(restored === undefined ? {} : { state: restored }),
-    createCache: () => cache,
+    createCache: (session) => config.cache.mode === 'off' ? undefined : createAgentCacheContext({
+      cache: config.cache,
+      projectRoot: config.projectRoot,
+      projectId: '@e2e-dev/core',
+      testId: `core:${options.name ?? 'default'}`,
+      target: replayIdentity(target, options.overrides, session.baseUrl),
+      recordings: family.recordings,
+    }),
     // A model failure a program caught belongs to that call alone.
     models: new ModelAdapters(),
   }));
@@ -406,6 +407,7 @@ async function openSession(family: Family, own: ContextLifetime, options: Contex
     const settlement = opened.budget.signal.aborted ? undefined : failures.settlement(opened.steps);
     opened.cancel();
     const errors: ClosingFailure[] = [];
+    const { cache } = opened.environment;
     if (cache) {
       try { await waitAtMost(settleStagedTraces(cache, settlement), config.cleanupTimeout); }
       catch (cause) { errors.push(cleanupFailure(cause)); }

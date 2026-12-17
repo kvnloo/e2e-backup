@@ -3,15 +3,24 @@ import { launch } from '@e2e-dev/core';
 import { createTest, defineConfig, expect, test as baseTest } from 'e2e';
 import { electron, test, type ElectronContextMembers, type ElectronScreen } from '../../src/index.ts';
 
+// @ts-expect-error electron needs an app or a packaged executable
+electron();
+// @ts-expect-error no executable or app was provided
+electron({});
+// @ts-expect-error an unpackaged app needs its entry point
+electron({ app: {} });
+electron({ executablePath: 'build/Shop' });
+electron({ executablePath: 'bin/electron', app: { appPath: '.' } });
+
 // A literal platform keeps a config-typed `test` narrowing on `platform`: a
 // `string` one would widen every target's `platform` to `string`.
-electron().platform satisfies 'electron' | undefined;
+(electron({ app: { appPath: '.' } }).platform satisfies 'electron' | undefined);
 
 // `touchscreen` accepts boolean or undefined, matching the rest of `ElectronOptions`.
-void electron({ touchscreen: true });
-void electron({ touchscreen: undefined });
+void electron({ app: { appPath: '.' }, touchscreen: true });
+void electron({ app: { appPath: '.' }, touchscreen: undefined });
 // @ts-expect-error touchscreen must be a boolean
-void electron({ touchscreen: 'yes' });
+void electron({ app: { appPath: '.' }, touchscreen: 'yes' });
 
 test('a window the app opens on its own is a screen, waited for by title or URL', async ({ context }) => {
   const updates = await context.waitForScreen({ title: 'Updates', url: /updates\.html$/ });
@@ -69,15 +78,17 @@ test('no alias', ({ electron: alias }) => { alias satisfies unknown; });
 
 // `context` is a test fixture, on the engine's own `test` and inferred from a config.
 // @ts-expect-error context is a test fixture: a suite hook does not get it
-test.beforeAll(({ context }) => { context satisfies unknown; });
-const electronConfig = { targets: [{ engine: electron() }] } as const;
+test.beforeAll(({ context }) => {
+  context satisfies object;
+});
+const electronConfig = { targets: [{ engine: electron({ app: { appPath: '.' } }) }] } as const;
 const electronConfigTest = baseTest.extend<{}, {}, typeof electronConfig>();
 electronConfigTest('reads the electron context', async ({ context }) => { await context.screens(); });
 // @ts-expect-error context is a test fixture: a suite hook does not get it
 electronConfigTest.beforeAll(({ context }) => { context satisfies unknown; });
 
 // createTest preserves the electron context type on launch().
-const createdElectronTest = createTest(defineConfig({ targets: [{ engine: electron() }] }));
+const createdElectronTest = createTest(defineConfig({ targets: [{ engine: electron({ app: { appPath: '.' } }) }] }));
 createdElectronTest('preserves electron context on launch()', async ({ launch: launchClient }) => {
   const second = await launchClient({ name: 'second' });
   await second.waitForScreen({ title: 'Updates' });
@@ -87,7 +98,7 @@ createdElectronTest('preserves electron context on launch()', async ({ launch: l
 
 // A context `launch()` opens opens the app with Electron's launch options too, and only those.
 export async function launchedApp(): Promise<void> {
-  const context = await launch(electron());
+  const context = await launch(electron({ app: { appPath: '.' } }));
   await context.app.open();
   await context.app.close();
   await context.app.open({ launchArguments: ['--lang=de'] });

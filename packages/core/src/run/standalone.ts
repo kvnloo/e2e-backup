@@ -8,7 +8,7 @@ import { availability, HostReservations, resourceBusy, type HostAllocation, type
 import { EngineHost } from './engine-host.ts';
 import type { SessionEvent } from '../engine/session.ts';
 import { EngineResources } from './provision.ts';
-import { processSecrets } from './secrecy.ts';
+import { processSecrets, registerEngineRedactions } from './secrecy.ts';
 import type { SessionHost } from './automation-session.ts';
 
 const standalone = new HostReservations();
@@ -23,7 +23,6 @@ export interface StandaloneHostOptions {
   readonly signal: AbortSignal;
   /** A failed startup has no host for the caller to close and collect these errors from. */
   readonly onStartupCleanup?: (error: SerializedError) => void;
-  readonly beforeStart?: (signal: AbortSignal, debug: DebugTrace) => Promise<void>;
   readonly services?: Readonly<Record<string, unknown>> | undefined;
   readonly notice?: (target: string, message: string, level?: 'info' | 'warning') => void;
   /** Events from all open handles. Progress notices go to `notice`. */
@@ -39,6 +38,7 @@ export interface StandaloneHost extends SessionHost {
 /** Prepare the runtime. Callers close their own sessions before releasing it. */
 export async function startHost(options: StandaloneHostOptions): Promise<StandaloneHost> {
   const { config, target } = options;
+  registerEngineRedactions([target.engine], config.allSecrets);
   const end = new AbortController();
   const signal = AbortSignal.any([options.signal, end.signal]);
   // A client can cancel startup. Once open, its signal must not interrupt the host's cleanup.
@@ -115,11 +115,9 @@ export async function startHost(options: StandaloneHostOptions): Promise<Standal
     checkCapacity(limit);
     commit({ reservedResources: engines.reservedResources(target.engine.name), limit });
     if (signal.aborted) throw cancelled();
-    await options.beforeStart?.(signal, debug);
-    if (signal.aborted) throw cancelled();
     const resource = resources?.[0];
     engine = new EngineHost({
-      config, target, headed: options.headed, reserveHost, overrides: options.overrides,
+      config, target, headed: options.headed, reserveHost, overrides: options.overrides, services: options.services,
       ...(resource === undefined ? {} : { resource }),
       interruptSignal: signal, debug, track,
       onEvent: (event) => {

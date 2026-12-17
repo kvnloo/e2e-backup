@@ -21,7 +21,7 @@ describe('observation', () => {
     await openHandle(h);
     const first = await h.handle.observe!({}, operation());
     expect(first.viewport).toEqual({ width: 390, height: 844 });
-    expect(first.location).toBe('com.apple.Preferences / General');
+    expect(first.location).toBe('Settings / General');
     // The device's application node sits under a root the engine mints: same id every time, the viewport as its box.
     expect(first.root).toMatchObject({ ref: { id: 'root' }, role: 'screen', rect: { x: 0, y: 0, width: 390, height: 844 } });
     expect(first.root.children).toHaveLength(1);
@@ -46,8 +46,8 @@ describe('observation', () => {
 
   it('names the pinned app by the declared identity in the location, and any other app by its own id', async () => {
     // The device reports the pinned app as `com.apple.Preferences`, the id a build flavor would change.
-    const h = harness({ bundleId: 'Settings', identity: 'settings:app' });
-    await openHandle(h);
+    const h = harness({ bundleId: 'Settings' });
+    await openHandle(h, { appIdentity: 'settings:app' });
     // Colon-free, so the location never parses as a URL.
     expect((await h.handle.observe!({}, operation())).location).toBe('settings app / General');
 
@@ -60,8 +60,8 @@ describe('observation', () => {
   });
 
   it('keeps the declared identity on the pinned build when another build takes over its display name', async () => {
-    const h = harness({ bundleId: 'Example', identity: 'stable' });
-    await openHandle(h);
+    const h = harness({ bundleId: 'Example' });
+    await openHandle(h, { appIdentity: 'stable' });
     h.fake.respond('apps.open', () => ({ appName: 'Example', appBundleId: 'com.example.pr' }));
     await h.handle.openApp!(undefined, operation());
     // An app whose bundle id is the target's display name is still another app.
@@ -1163,7 +1163,7 @@ describe('the trace', () => {
     expect(h.fake.calls.filter((call) => call.method === 'capture.snapshot')).toHaveLength(snapshots + 1);
     expect(screens()).toHaveLength(1);
     expect(named(screens()[0]!.root, 'Back').role).toBe('button');
-    expect(screens()[0]!.location).toContain('com.apple.Preferences');
+    expect(screens()[0]!.location).toContain('Settings');
 
     const untraced = harness();
     await openHandle(untraced);

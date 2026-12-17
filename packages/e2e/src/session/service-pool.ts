@@ -1,42 +1,136 @@
-/** The services `e2e mcp` sessions share, each with its place in the order sessions started them. */
+/** Sessions on one config file share each service until its last user closes. */
 
+import { errorMessage } from '@e2e-dev/core/lib/internal/errors';
+import { sha256Hex } from '@e2e-dev/core/lib/internal/ids';
+import { NEVER_ABORTS } from '@e2e-dev/core/lib/internal/time';
+import { processSecrets } from '@e2e-dev/core/lib/run/secrecy';
+import type { StandaloneHostOptions } from '@e2e-dev/core/lib/run/standalone';
+import type { ResolvedRunConfig, ResolvedService } from '../config/resolve-run.ts';
+import type { ServerSpec } from '../config/server.ts';
 import { SharedProcesses } from '../run/process-pool.ts';
-import type { RunServices } from '../run/services.ts';
+import { mergeServices, startServices, type RunServices } from '../run/services.ts';
 
-/** A service in the pool, with `order`, its place among the services that sessions started. */
-export type PooledService = RunServices & { readonly order: number };
+interface SessionStart {
+  readonly config: ResolvedRunConfig;
+  readonly signal: AbortSignal;
+  readonly env: NodeJS.ProcessEnv;
+  readonly notice?: StandaloneHostOptions['notice'];
+}
+
+type HeldService = RunServices & { readonly order: number };
+type Failure = (cause: unknown) => void;
+
+/**
+ * What a `server()` spawns, so a session opened after its `args`, `env`, or
+ * another spawn option was edited starts a fresh process rather than joining
+ * the one the old options started. A function counts by its source. Knobs
+ * that don't change the process (`log`, timeouts, `reuseExisting`) stay out,
+ * as in the config digest.
+ */
+function spawnFingerprint(spec: ServerSpec | undefined): string | undefined {
+  if (spec === undefined) return undefined;
+  const { log: _log, startupTimeout: _startup, shutdownTimeout: _shutdown, reuseExisting: _reuse, ...spawned } = spec;
+  return sha256Hex(JSON.stringify(spawned, (_key, value: unknown) => (typeof value === 'function' ? String(value) : value)));
+}
+
+/** Services can be shared across config edits, so release them in reverse of their actual start order. */
+async function release(held: HeldService[], onFailure: Failure): Promise<void> {
+  for (const part of held.splice(0).toSorted((a, b) => b.order - a.order)) {
+    try {
+      await part.stop(onFailure);
+    } catch (cause) {
+      onFailure(cause);
+    }
+  }
+}
 
 export class ServicePool {
-  /**
-   * Sessions on the same config file share each of its services, keyed by
-   * the file's absolute path and the service's name. The first session that
-   * needs a service starts it, and the last one holding it stops it. An open
-   * cancelled while a service starts waits for that service to stop, so the
-   * services it already holds stop after it.
-   */
-  private readonly shared = new SharedProcesses<PooledService>({ waitForAbandonedStart: true });
+  private readonly shared = new SharedProcesses<HeldService>();
   private started = 0;
 
-  /** Joins the service `key` names, or starts it with `start` once a stop of it still running has finished. */
-  acquire(key: string, start: (signal: AbortSignal) => Promise<PooledService>, signal: AbortSignal): Promise<PooledService> {
-    return this.shared.acquire(key, start, signal);
+  /** Acquire dependencies first so two concurrent opens never wait on each other's starts. */
+  async start(file: string, services: readonly ResolvedService[], options: SessionStart, onFailure: Failure): Promise<RunServices> {
+    const held: HeldService[] = [];
+    try {
+      for (const service of services) {
+        held.push(await this.hold(file, service, options, options.signal));
+      }
+      const values = mergeServices(held.toSorted((a, b) => a.order - b.order));
+      return { ...values, stop: (failure) => release(held, failure) };
+    } catch (cause) {
+      await release(held, onFailure);
+      throw cause;
+    }
   }
 
-  /**
-   * The place in the start order of a service whose own start begins now,
-   * after the services it needs are held, so a service that is slow to
-   * start keeps its place.
-   */
-  nextOrder(): number {
-    this.started += 1;
+  /** Each service keeps its own holds on its dependencies until its shutdown finishes. */
+  private hold(file: string, service: ResolvedService, options: SessionStart, signal: AbortSignal) {
+    const { config, env, notice } = options;
+    const cleanupFailed = (cause: unknown) => notice?.('service', `cleanup after a failed start: ${errorMessage(cause)}`, 'warning');
+    const group = JSON.stringify([file, service.name]);
+    const key = JSON.stringify([file, service.name, spawnFingerprint(service.server)]);
+    return this.shared.acquire(key, async (scope, exited): Promise<HeldService> => {
+      const needed: HeldService[] = [];
+      const watching = new AbortController();
+      try {
+        for (const need of config.services) {
+          if (!service.needs.includes(need.name)) continue;
+          const dependency = await this.hold(file, need, options, scope);
+          needed.push(dependency);
+          if (dependency.exited.aborted) exited();
+          else dependency.exited.addEventListener('abort', exited, { once: true, signal: watching.signal });
+        }
 
-    return this.started;
+        const order = ++this.started;
+        // A second interrupt ends the session host process immediately.
+        const started = await startServices([service], {
+          signal: scope,
+          force: NEVER_ABORTS,
+          ready: (name, ms) => notice?.('service', `"${name}" started in ${ms} ms`),
+          stopFailed: cleanupFailed,
+          registry: config,
+          needed: mergeServices(needed),
+          runtime: {
+            projectRoot: config.projectRoot,
+            ci: config.ci,
+            env,
+            notice: (message) => notice?.('service', processSecrets.redact(message)),
+            onUnexpectedExit: (_service, cause) => {
+              exited();
+              notice?.('service', processSecrets.redact(cause.message), 'warning');
+            },
+          },
+        });
+
+        // Both eviction and the last session release wait for the same stop and see its failures.
+        let stopping: Promise<void> | undefined;
+        const failures: unknown[] = [];
+        const record = (cause: unknown) => failures.push(cause);
+        const stop = async () => {
+          watching.abort();
+          try {
+            await started.stop(record);
+          } finally {
+            await release(needed, record);
+          }
+        };
+        return {
+          ...started,
+          order,
+          async stop(onFailure) {
+            await (stopping ??= stop());
+            for (const cause of failures) onFailure(cause);
+          },
+        };
+      } catch (cause) {
+        watching.abort();
+        await release(needed, cleanupFailed);
+        throw cause;
+      }
+    }, signal, group);
   }
 
-  /**
-   * Resolves once every stop still running, and every abandoned start's
-   * cleanup, has finished, including ones that begin while it waits.
-   */
+  /** Wait for abandoned starts and any stops they trigger. */
   drained(): Promise<void> {
     return this.shared.drained();
   }

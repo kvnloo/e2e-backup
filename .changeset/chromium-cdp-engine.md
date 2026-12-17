@@ -10,8 +10,8 @@
 #### Migration
 
 ```diff
-- web() // used surfaceOf(context) for Playwright Page / BrowserContext
-+ web({ browser: 'firefox' }) // or 'webkit' when code needs surfaceOf(context)
+- web({ app: { url } }) // used surfaceOf(context) for Playwright Page / BrowserContext
++ web({ browser: 'firefox', app: { url } }) // or 'webkit' when code needs surfaceOf(context)
 ```
 
 See [surfaceOf](https://e2e.com/docs/reference/web#surfaceof).

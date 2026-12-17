@@ -930,12 +930,12 @@ describe('ListReporter', () => {
       reporter.handle(runStarted());
       reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "compose"' }, state: 'started' });
       reporter.handle({ type: 'setup', step: { kind: 'service', label: 'service "compose"' }, state: 'finished', durationMs: 41_200 });
-      const app = { kind: 'app', label: 'target "chromium" command', url: 'http://127.0.0.1:4310/' } as const;
+      const app = { kind: 'service', label: 'service "app"' } as const;
       reporter.handle({ type: 'setup', step: app, state: 'started' });
       reporter.handle({ type: 'setup', step: app, state: 'finished', durationMs: 1_800, outcome: 'reused' });
       reporter.handle(runFinished({ reportPath: 'r.json' }));
       expect(lines).toContain(' ✓ service "compose" ready 41.20s');
-      expect(lines).toContain(' ✓ target "chromium" command at http://127.0.0.1:4310/ reused 1.80s');
+      expect(lines).toContain(' ✓ service "app" reused 1.80s');
       expect(lines.find((line) => line.includes('Duration'))).toMatch(/^   Duration  \S+ \(startup 43\.00s\)$/);
     });
 
@@ -996,15 +996,41 @@ describe('ListReporter', () => {
       expect(lines.find((line) => line.includes('Duration'))).not.toContain('startup');
     });
 
+    it('keeps each step that runs at once, so an engine provisioning beside services prints only its own narration and an interrupt names them all', () => {
+      const { lines, output } = capture();
+      const reporter = plainReporter(output);
+      reporter.handle(runStarted());
+      const web = { kind: 'prepare', target: 'web', engine: 'playwright' } as const;
+      const android = { kind: 'prepare', target: 'android', engine: 'mobile' } as const;
+      const compose = { kind: 'service', label: 'service "compose"' } as const;
+      const db = { kind: 'service', label: 'service "db"' } as const;
+      reporter.handle({ type: 'setup', step: web, state: 'started' });
+      reporter.handle({ type: 'setup', step: compose, state: 'started' });
+      reporter.handle({ type: 'notice', target: 'web', message: 'Downloading missing Playwright browsers (first run): chromium...' });
+      reporter.handle({ type: 'setup', step: compose, state: 'finished', durationMs: 900 });
+      reporter.handle({ type: 'setup', step: android, state: 'started' });
+      reporter.handle({ type: 'setup', step: db, state: 'started' });
+      reporter.handle({ type: 'notice', target: 'app', message: 'service "db": reusing the process already serving http://127.0.0.1:5432/' });
+      reporter.handle({ type: 'setup', step: web, state: 'finished', durationMs: 13_200 });
+      reporter.handle({ type: 'setup', step: android, state: 'finished', durationMs: 4 });
+      reporter.handle({ type: 'setup', step: android, state: 'started' });
+      reporter.handle({ type: 'run-interrupted', mode: 'graceful' });
+      expect(lines.filter((line) => /^( ✓|interrupted)/u.test(line))).toEqual([
+        ' ✓ service "compose" ready 900ms',
+        ' ✓ playwright engine for target "web" prepared 13.20s',
+        'interrupted while starting service "db" and preparing mobile engine for target "android": tearing down (interrupt again to force)',
+      ]);
+    });
+
     it('takes down a setup step that failed with a run error, so an interrupt after it does not name it', () => {
       const chunks: string[] = [];
       const lines: string[] = [];
       const reporter = plainReporter({ write: (line) => lines.push(line), raw: (text) => chunks.push(text) }, true);
       reporter.handle(runStarted());
-      const app = { kind: 'app', label: 'target "chromium" command', url: 'http://127.0.0.1:4310/' } as const;
+      const app = { kind: 'service', label: 'service "app"' } as const;
       reporter.handle({ type: 'setup', step: app, state: 'started' });
-      expect(chunks.at(-1)).toContain('starting target "chromium" command');
-      reporter.handle({ type: 'run-error', error: { category: 'infrastructure', code: 'APP_UNREACHABLE', message: 'the app command exited with code 1', retryable: false, phase: 'launch' } });
+      expect(chunks.at(-1)).toContain('starting service "app"');
+      reporter.handle({ type: 'run-error', error: { category: 'infrastructure', code: 'APP_UNREACHABLE', message: 'service "app" exited with code 1', retryable: false, phase: 'launch' } });
       expect(chunks.at(-1)).not.toContain('starting');
       reporter.handle({ type: 'run-interrupted', mode: 'graceful' });
       expect(lines.join('\n')).not.toContain('interrupted while starting');

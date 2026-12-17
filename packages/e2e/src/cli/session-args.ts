@@ -74,6 +74,20 @@ export function parseAppOptions(input: AppFlagInput, cwd?: string): Record<strin
 }
 
 /**
+ * The engine with `--app` / `--url` folded into its factory options as
+ * `app`, where the engine owns the app under test. Refuses an `app` the
+ * `--engine` JSON already sets.
+ */
+export function withEngineApp(engine: string | FactoryRef, app: Record<string, unknown> | undefined): string | FactoryRef {
+  if (app === undefined) return engine;
+  const ref = typeof engine === 'string' ? { package: engine } : engine;
+  if (ref.options !== undefined && Object.hasOwn(ref.options, 'app')) {
+    throw new ConfigurationError('INVALID_ARGUMENT', 'cannot set the app in both --engine options and --app or --url');
+  }
+  return { ...ref, options: { ...ref.options, app } };
+}
+
+/**
  * Parses `e2e session call <tool> [args]` arguments from an optional JSON
  * positional (or `-` for stdin) and repeatable `--file <field=path>` flags.
  */

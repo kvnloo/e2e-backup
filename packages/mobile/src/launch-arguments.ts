@@ -122,7 +122,7 @@ export function checkLaunchArguments(label: string, declared: unknown, code: Cod
     }
     const nul = declared.findIndex((argument: string) => argument.includes('\u0000'));
     if (nul !== -1) fail(code, `${label} item ${nul} holds a NUL character`);
-    return declared as readonly string[];
+    return [...declared] as string[];
   }
 
   if (!isPlainObject(declared)) {
@@ -148,7 +148,7 @@ export function checkLaunchArguments(label: string, declared: unknown, code: Cod
       fail(code, `${label}.${name} must be a string, number, boolean, or array of strings, got ${describe(value)}`);
     }
     if (holdsNul(value)) fail(code, `${label}.${name} holds a NUL character`);
-    entries.push([name, value]);
+    entries.push([name, Array.isArray(value) ? [...value] : value]);
   }
   return Object.fromEntries(entries);
 }

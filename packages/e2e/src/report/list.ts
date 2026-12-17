@@ -398,12 +398,13 @@ export class ListReporter {
    */
   private interrupted = false;
   /**
-   * The setup step in flight, ticking in the live window. `narrated` once a
-   * notice printed under it: a step that said something (a browser download)
-   * prints its total when done, a silent one (an instant `prepare`) does not.
+   * The setup steps in flight, ticking in the live window, keyed by step:
+   * services start while engines provision. `narrated` once a notice printed
+   * for it: a step that said something (a browser download) prints its
+   * total when done, a silent one (an instant `prepare`) does not.
    */
-  private inFlight: { readonly step: SetupStep; readonly verb: string; readonly subject: string; readonly startedMs: number; narrated: boolean } | undefined;
-  /** Time spent starting services and app commands, split out of the summary's `Duration`. */
+  private readonly inFlight = new Map<string, { readonly step: SetupStep; readonly verb: string; readonly subject: string; readonly startedMs: number; narrated: boolean }>();
+  /** Time spent starting services, split out of the summary's `Duration`. */
   private startupMs = 0;
   /** Run-wide model usage, summed from every reported result and serial group. */
   private readonly runUsage = emptyUsage();
@@ -467,7 +468,10 @@ export class ListReporter {
         this.collected(event);
         break;
       case 'notice':
-        if (this.inFlight !== undefined) this.inFlight.narrated = true;
+        for (const running of this.inFlight.values()) {
+          // A service's notice says nothing about an engine provisioning beside it.
+          if (running.step.kind !== 'prepare' || running.step.target === event.target) running.narrated = true;
+        }
         this.print(`${this.pc.dim('ℹ')} ${bounded(event.message)}`);
         break;
       case 'setup':
@@ -505,7 +509,7 @@ export class ListReporter {
       case 'run-error':
         this.errors.push(event.error);
         // A setup step that fails ends as a run error, with no `finished`.
-        this.inFlight = undefined;
+        this.inFlight.clear();
         this.window.redraw();
         break;
       case 'run-interrupted':
@@ -710,25 +714,27 @@ export class ListReporter {
   }
 
   /**
-   * The setup stretch before any test: collection, each target's `provision`,
-   * then the services and app commands. Without this the window showed only
-   * zero counters while a database booted or a browser downloaded. The step
-   * in flight ticks in the live window; a finished process prints once with
-   * its wait, a finished collection, provisioning, or filter only when it
-   * narrated, a filter that failed or timed out in yellow and never checked
-   * off; the process waits sum into the summary's startup split.
+   * The setup stretch before any test: collection, filters, then services
+   * starting while each target's engine provisions. Without this the window
+   * showed only zero counters while a database booted or a browser
+   * downloaded. Each step in flight ticks in the live window; a finished
+   * service prints once with its wait, a finished collection, provisioning,
+   * or filter only when it narrated, a filter that failed or timed out in
+   * yellow and never checked off; the service waits sum into the summary's
+   * startup split.
    */
   private setupStep(event: RunEventOf<'setup'>): void {
     const { pc } = this;
     const { verb, subject, done } = setupWording(event.step);
+    const key = JSON.stringify(event.step);
     if (event.state === 'started') {
-      this.inFlight = { step: event.step, verb, subject, startedMs: Date.now(), narrated: false };
+      this.inFlight.set(key, { step: event.step, verb, subject, startedMs: Date.now(), narrated: false });
       this.window.redraw();
       return;
     }
-    const narrated = this.inFlight?.narrated ?? false;
-    this.inFlight = undefined;
-    const process = event.step.kind === 'service' || event.step.kind === 'app';
+    const narrated = this.inFlight.get(key)?.narrated ?? false;
+    this.inFlight.delete(key);
+    const process = event.step.kind === 'service';
     if (process) this.startupMs += event.durationMs;
     if (!process && !narrated) {
       this.window.redraw();
@@ -744,7 +750,7 @@ export class ListReporter {
 
   /**
    * Acknowledged immediately, so a bounded teardown is not mistaken for a
-   * hang. An interrupt that lands during setup names the step it cut short
+   * hang. An interrupt that lands during setup names the steps it cut short
    * (`interrupted while starting service "postgres"`), since no test was
    * running to stop.
    */
@@ -754,9 +760,10 @@ export class ListReporter {
       this.print(this.pc.yellow('interrupted again: tearing every worker down now'));
       return;
     }
-    const message = this.inFlight === undefined
+    const steps = [...this.inFlight.values()].map((step) => `${step.verb} ${step.subject}`);
+    const message = steps.length === 0
       ? 'interrupted: stopping the running test and tearing down (interrupt again to force)'
-      : `interrupted while ${this.inFlight.verb} ${this.inFlight.subject}: tearing down (interrupt again to force)`;
+      : `interrupted while ${steps.join(' and ')}: tearing down (interrupt again to force)`;
     this.print(this.pc.yellow(message));
   }
 
@@ -1222,7 +1229,7 @@ export class ListReporter {
     }
     const footer = this.waiting === undefined ? [] : stepPromptRows(this.pc, this.waiting).slice(0, terminalRows() - 1);
 
-    return this.tree.render(running, this.summaryRows(false), Date.now(), room, { setup: this.inFlight, paused: this.paused(), footer });
+    return this.tree.render(running, this.summaryRows(false), Date.now(), room, { setup: [...this.inFlight.values()], paused: this.paused(), footer });
   }
 
   /** The running test that waits for a key, with its `paused` event. */
@@ -1516,7 +1523,5 @@ function setupWording(step: SetupStep): { verb: string; subject: string; done: s
       };
     case 'service':
       return { verb: 'starting', subject: bounded(step.label), done: 'ready' };
-    case 'app':
-      return { verb: 'starting', subject: step.url === undefined ? bounded(step.label) : `${bounded(step.label)} at ${bounded(step.url)}`, done: 'ready' };
   }
 }

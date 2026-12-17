@@ -53,22 +53,19 @@ export interface RunEventResult extends WireResultRecord {
  * What one setup step is about. `collect` loads the test files; `filter` is
  * one test filter deciding what runs, by its name;
  * `prepare` is one target's engine provisioning (a first-run browser
- * download); `service` and `app` are the processes the run owns, labelled the
- * way the runner names them (`service "postgres"`, `target "web" command`).
- * An `app` step's `url` is the one its readiness probe polls, with a free
- * port already assigned and without userinfo or query.
+ * download); `service` is one configured service starting, labelled
+ * `service "postgres"`.
  */
 export type SetupStep =
   | { readonly kind: 'collect' }
   | { readonly kind: 'filter'; readonly name: string }
   | { readonly kind: 'prepare'; readonly target: string; readonly engine: string }
-  | { readonly kind: 'service'; readonly label: string }
-  | { readonly kind: 'app'; readonly label: string; readonly url?: string };
+  | { readonly kind: 'service'; readonly label: string };
 
 /**
- * How a setup step ended other than plainly done: `reused` when a service
- * or app command attached to a process already serving its URL instead of
- * spawning; `failed` when a test filter threw or answered with something
+ * How a setup step ended other than plainly done: `reused` when a
+ * `server()` service attached to a process already serving its URL instead
+ * of spawning; `failed` when a test filter threw or answered with something
  * other than `{ exclude, relevance?, note? }`, and `timed-out` when one ran past 5
  * minutes and the run stopped waiting for it. Either way it left nothing out.
  */
@@ -235,9 +232,9 @@ export type RunEventFact =
   | {
       /**
        * One step of the run's setup, before any test: `started` as it begins,
-       * `finished` once it is done, with how long it took. Collection and each
-       * target's engine `provision` come before `collected`; the services and app
-       * commands start after it. A step that fails ends as a `run-error`
+       * `finished` once it is done, with how long it took. After collection,
+       * service startup and engine provisioning overlap before `collected`.
+       * A step that fails ends as a `run-error`
        * instead, and a step the interrupt cuts short reports nothing more.
        */
       readonly type: 'setup';

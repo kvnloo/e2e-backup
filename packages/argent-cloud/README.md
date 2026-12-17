@@ -7,7 +7,7 @@ Each worker gets its own cloud machine and simulator, its build installed, and a
 import { mobile } from '@e2e-dev/mobile';
 import { argent } from '@e2e-dev/argent-cloud';
 
-const engine = mobile({ platform: 'ios', device: argent() });
+const engine = mobile({ platform: 'ios', device: argent(), app: { appPath: './build/App.app' } });
 ```
 
 Set `ARGENT_CLOUD_API_KEY` in the run environment. The provider drives Argent Cloud through

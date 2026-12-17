@@ -64,7 +64,6 @@ describe('ChildProcessRunner', () => {
         projectRoot: PACKAGE_ROOT,
         configDigest: 'none',
         cli: {},
-        ports: {},
         runId: 'run',
         artifactsRoot: dir,
         rerunDir: undefined,
@@ -74,7 +73,7 @@ describe('ChildProcessRunner', () => {
         debug: false,
         aiTrace: false,
         holdSteps: false,
-        servicesFor: () => NO_SERVICES,
+        targetViews: new Map([['web', NO_SERVICES]]),
         env: { ...process.env, NODE_OPTIONS: `--import ${pathToFileURL(preload).href}` },
         resourceFor: () => undefined,
         reserveHost: new HostReservations().reserve,
@@ -163,7 +162,7 @@ async function bootedWorker(engine: Engine, host: Pick<TargetWorkerHost, 'fatal'
   }, async () => ({
     config, target, sessionStore: SessionStore.create('run', tmpdir()),
     runId: 'run', artifactsRoot: ARTIFACTS_ROOT, rerunDir: undefined, headed: false, workerSlot: 0,
-    isolated: true, holdSteps: false, services: {}, reserveHost: new HostReservations().reserve,
+    isolated: true, holdSteps: false, servicesForTarget: () => ({}), reserveHost: new HostReservations().reserve,
     loadTests: async () => ({ tests: new Map([[BOOT_TEST.id, BOOT_TEST]]), registration: { tests: [BOOT_TEST], hooks: [] } }),
   }));
   worker.start();

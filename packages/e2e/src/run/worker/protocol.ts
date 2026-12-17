@@ -9,7 +9,7 @@
 
 import type { ResolvedTestOptions } from '../../collect/select.ts';
 import type { SkipInfo, TestIdentity } from '../records.ts';
-import type { CliOverrides, PortAssignments, ResolvedTarget } from '../../config/project.ts';
+import type { CliOverrides, ResolvedTarget } from '../../config/project.ts';
 import type { AiTraceSnapshot } from '@e2e-dev/otel';
 import type { DebugSnapshot } from '@e2e-dev/core/lib/internal/debug';
 import type { SerializedError } from '@e2e-dev/core/lib/internal/errors';
@@ -65,12 +65,6 @@ export interface WorkerBootstrap {
    * catch it. Runner-only flags such as `--reporter` never cross.
    */
   readonly cli: CliOverrides;
-  /**
-   * The free ports the runner assigned to app URLs declared with port 0, by
-   * target name. Chosen once in the runner and outside the digest, so a
-   * worker must be told them to resolve the same URLs.
-   */
-  readonly ports: PortAssignments;
   readonly targetName: string;
   /** This worker's slot among the target's workers, which names it in its engine's notices. */
   readonly workerSlot: number;
@@ -94,8 +88,8 @@ export interface WorkerBootstrap {
   readonly aiTrace: boolean;
   /** Whether each top-level step waits for the runner's `step-release` (`e2e run --step`). */
   readonly holdSteps: boolean;
-  /** Serialized service values from the runner for the `services` fixture. */
-  readonly services: ServiceWire;
+  /** Started services visible to each target, including cross-target `launch({ target })` destinations. */
+  readonly services: Readonly<Record<string, ServiceWire>>;
 }
 
 export interface RunUnitMessage {
@@ -382,6 +376,8 @@ type StepAttachmentReplyMessage = {
 type ServiceCallMessage = {
   readonly type: 'service-call';
   readonly requestId: string;
+  /** The target whose service table assigned this function index. */
+  readonly target: string;
   /** The function's index in `ServiceWire.functions`. */
   readonly call: number;
   /** The arguments, serialized in base64. */

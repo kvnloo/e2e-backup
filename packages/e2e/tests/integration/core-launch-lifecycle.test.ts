@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineTool } from '@e2e-dev/core/agent';
 import { launch, prepare, secrets, type Context, type Engine } from '@e2e-dev/core';
 import { z } from 'zod';
-import { createFakeEngine, FAKE_APP } from '../helpers/fake-engine.ts';
+import { createFakeEngine } from '../helpers/fake-engine.ts';
 import { gate } from '../helpers/gate.ts';
 import { scripted, shop } from '../helpers/core-shop.ts';
 
@@ -26,7 +26,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     for (const opened of launched) await opened.dispose().catch(() => undefined);
   });
 
-  async function host<E extends Engine>(engine: E, options: Parameters<typeof launch>[1] = {}): Promise<Context<E>> {
+  async function host(engine: Engine, options: Parameters<typeof launch>[1] = {}): Promise<Context> {
     const opened = await launch(engine, { cwd: dir, ...options });
     launched.push(opened);
     return opened;
@@ -37,13 +37,29 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
 
   it('refuses an aborted signal with CANCELLED before the engine prepares, for direct and prepared launches', async () => {
     const fake = createFakeEngine({ preparedWorkers: 1 });
-    await expect(launch(fake.engine, { cwd: dir, app: FAKE_APP, signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(launch(fake.engine, { cwd: dir, signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.events).toEqual([]);
-    await using runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    await using runtime = prepare(fake.engine, { cwd: dir });
     await expect(launch(runtime, { signal: AbortSignal.abort() })).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(fake.events).toEqual([]);
     await launch(runtime);
     expect(fake.stats()).toMatchObject({ opens: 1 });
+  });
+
+  it('checks service bindings before provisioning and starts with resolved values and the effective identity', async () => {
+    const starts: unknown[] = [];
+    const fake = createFakeEngine({ preparedWorkers: 1, onStart: ({ services, appIdentity }) => { starts.push({ services, appIdentity }); } });
+    const engine: Engine = { ...fake.engine, service: 'bus', appIdentity: 'default' };
+    const problem = { code: 'INVALID_CONFIG', message: expect.stringContaining('services.bus') };
+    await expect(launch(engine)).rejects.toMatchObject(problem);
+    expect(() => prepare(engine, { services: { backend: {} } })).toThrow(expect.objectContaining(problem));
+    expect(fake.events).toEqual([]);
+
+    const services = { bus: { socketPath: '/tmp/bus.sock' } };
+    await (await launch(engine, { cwd: dir, services })).dispose();
+    await using runtime = prepare(engine, { cwd: dir, services, identity: 'store' });
+    await launch(runtime);
+    expect(starts).toEqual([{ services, appIdentity: 'default' }, { services, appIdentity: 'store' }]);
   });
 
   it('blocks reuse while a timed-out launch still holds its slot', async () => {
@@ -88,7 +104,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     const reserve = vi.fn();
     await expect(launch({ ...engine, start() {}, prepare: reserve } as never)).rejects.toThrow('prepare() is no longer supported');
     expect(reserve).not.toHaveBeenCalled();
-    await expect(launch({ ...engine, start: async () => ({ open: vi.fn(), dispose }) } as never, { cwd: dir })).rejects.toThrow('Replace worker.open()');
+    await expect(launch({ ...engine, start: async () => ({ open: vi.fn(), dispose }) } as unknown as Engine, { cwd: dir })).rejects.toThrow('Replace worker.open()');
     expect(dispose).toHaveBeenCalledOnce();
   });
 
@@ -108,10 +124,10 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       onStart: () => { throw new Error('startup failed'); },
       onPrepareDispose: () => { throw new Error('release failed'); },
     });
-    const runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    const runtime = prepare(fake.engine, { cwd: dir });
     await expect(launch(runtime)).rejects.toThrow('startup failed');
     await expect(runtime.dispose()).rejects.toMatchObject({ errors: [{ message: expect.stringContaining('release failed') }] });
-    await expect(launch(fake.engine, { cwd: dir, app: FAKE_APP })).rejects.toMatchObject({
+    await expect(launch(fake.engine, { cwd: dir })).rejects.toMatchObject({
       code: 'ENGINE_FAILURE',
       errors: [{ message: expect.stringContaining('startup failed') }, { message: expect.stringContaining('release failed') }],
     });
@@ -136,7 +152,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         events.push('closed');
       },
     });
-    await using runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    await using runtime = prepare(fake.engine, { cwd: dir });
     const first = await launch(runtime);
     const storage = await first.storage.get();
     await first.dispose();
@@ -162,7 +178,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         await release.promise;
       },
     });
-    await using runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    await using runtime = prepare(fake.engine, { cwd: dir });
     const controller = new AbortController();
     const first = launch(runtime, { signal: controller.signal });
     await starting.promise;
@@ -183,7 +199,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         return {};
       },
     });
-    await using runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    await using runtime = prepare(fake.engine, { cwd: dir });
     const context = await launch(runtime);
     const cancelled = new AbortController();
     await using sibling = await launch(runtime, { signal: cancelled.signal });
@@ -207,7 +223,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         }, { once: true });
       }),
     });
-    const context = await host(fake.engine, { app: FAKE_APP });
+    const context = await host(fake.engine);
     opened.context = context;
     await context.app.open();
     const running = context.screen.getByRole('button', 'Send').tap().catch((cause: unknown) => cause);
@@ -223,7 +239,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     const fake = createFakeEngine({
       onDispose: () => { throw new Error('runtime cleanup failed'); },
     });
-    const runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    const runtime = prepare(fake.engine, { cwd: dir });
     const first = await launch(runtime);
     const second = await launch(runtime);
     fake.emit(0, { type: 'error', error: new Error('first route failed') });
@@ -245,7 +261,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
 
   it('reports a queued engine error when runtime.dispose() closes an outstanding context', async () => {
     const fake = createFakeEngine();
-    const runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    const runtime = prepare(fake.engine, { cwd: dir });
     const first = await launch(runtime);
     await launch(runtime);
     await first.dispose();
@@ -264,7 +280,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         if (index === 0) throw new Error('first handle failed to close');
       },
     });
-    await using runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    await using runtime = prepare(fake.engine, { cwd: dir });
     const first = await launch(runtime);
     await using sibling = await launch(runtime);
     const closing = first.dispose();
@@ -294,7 +310,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
         throw new Error('the handle did not close');
       },
     });
-    const runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP });
+    const runtime = prepare(fake.engine, { cwd: dir });
     const context = await launch(runtime);
     const opening = launch(runtime);
     await closing.promise;
@@ -310,7 +326,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
   });
 
   it('keeps a caught model failure to its call: the close succeeds and another agent still runs', async () => {
-    const cacheless = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: {}, working: { executor: scripted() } } });
+    const cacheless = await host(createFakeEngine({ scene: shop }).engine, { agents: { default: {}, working: { executor: scripted() } } });
     await cacheless.screen.navigate('/');
     await expect(cacheless.agent.act('checkout')).rejects.toMatchObject({ code: 'MODEL_UNAVAILABLE' });
     await expect(cacheless.agent.act('checkout', { agent: 'working' })).resolves.toBeDefined();
@@ -318,7 +334,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
   });
 
   it('refuses act options that are not a plain object', async () => {
-    const context = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor: scripted() } } });
+    const context = await host(createFakeEngine({ scene: shop }).engine, { agents: { default: { executor: scripted() } } });
     for (const options of [[], 'checkout', null]) {
       await expect(context.agent.act('checkout', options as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
@@ -326,7 +342,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
 
   it('refuses a tool factory in launch({ agents }), since a program starts no services for one to read', async () => {
     const lookup = defineTool({ inputSchema: z.object({}), execute: async () => 'found' }, { mutates: false });
-    await expect(launch(createFakeEngine().engine, { cwd: dir, app: FAKE_APP, agents: { default: { tools: { lookup: () => lookup } } } as never })).rejects.toMatchObject({
+    await expect(launch(createFakeEngine().engine, { cwd: dir, agents: { default: { tools: { lookup: () => lookup } } } as never })).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message: expect.stringContaining('agents.default'),
     });
@@ -339,7 +355,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     const fields = ['Token', 'Key', 'Pin'].map((name) => ({ id: name.toLowerCase(), role: 'textbox', name, value: '' }));
     const fake = createFakeEngine({ scene: () => fields });
     // An entry left undefined still reads its E2E_SECRET_<NAME>, beside ones given in code.
-    const context = await host(fake.engine, { app: FAKE_APP, secrets: { TOKEN: 'given-in-code', KEY: () => 'from-a-provider', PIN: undefined } });
+    const context = await host(fake.engine, { secrets: { TOKEN: 'given-in-code', KEY: () => 'from-a-provider', PIN: undefined } });
     await context.screen.navigate('/');
     await context.screen.getByLabel('Token').fill(secrets.get('TOKEN'));
     await context.screen.getByLabel('Key').fill(secrets.get('KEY'));
@@ -361,9 +377,9 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       { id: 'code', role: 'textbox', name: 'Code', value: '' },
       { id: 'echo', role: 'paragraph', name: '', text: `Your code is ${code}` },
     ] });
-    const observer = await host(fake.engine, { app: FAKE_APP });
+    const observer = await host(fake.engine);
     await observer.app.open();
-    await using runtime = prepare(fake.engine, { cwd: dir, app: FAKE_APP, secrets: { CODE: () => code } });
+    await using runtime = prepare(fake.engine, { cwd: dir, secrets: { CODE: () => code } });
     const first = await launch(runtime);
     await using second = await launch(runtime);
     await first.app.open();
@@ -388,10 +404,10 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
     const now = Date.now();
     using clock = vi.spyOn(Date, 'now').mockReturnValue(now);
     const expiring = createFakeEngine({ storage: true, storageExpiresAt: new Date(now + 1_000).toISOString() });
-    const storage = await (await host(expiring.engine, { app: FAKE_APP })).storage.get();
+    const storage = await (await host(expiring.engine)).storage.get();
     const onPrepare = vi.fn(() => { clock.mockReturnValue(now + 1_001); });
     const slow = createFakeEngine({ storage: true, preparedWorkers: 1, onPrepare });
-    await expect(launch(slow.engine, { cwd: dir, app: FAKE_APP, storage })).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+    await expect(launch(slow.engine, { cwd: dir, storage })).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
     expect(onPrepare).toHaveBeenCalledOnce();
     expect(slow.stats()).toMatchObject({ opens: 0, disposes: 1 });
   });
@@ -408,7 +424,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       const cacheDir = path.join(dir, 'cache');
       const executor = scripted();
       await using runtime = prepare(createFakeEngine({ scene: shop }).engine, {
-        cwd: dir, app: FAKE_APP, cache: { dir: cacheDir, mode: 'read-write' as const },
+        cwd: dir, cache: { dir: cacheDir, mode: 'read-write' as const },
         agents: { default: { executor }, express: { executor } },
       });
       const round = async (name?: string, agent?: string) => {
@@ -429,7 +445,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       const cacheDir = path.join(dir, 'cache');
       const round = async (TOKEN: string) => {
         await using opened = await host(createFakeEngine({ scene: shop }).engine, {
-          app: FAKE_APP, secrets: { TOKEN }, cache: { dir: cacheDir, mode: 'read-write' },
+          secrets: { TOKEN }, cache: { dir: cacheDir, mode: 'read-write' },
           agents: { default: { executor: scripted(), context: `Sign in with ${TOKEN}.` } },
         });
         return await checkout(opened);
@@ -444,7 +460,7 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       const cacheDir = path.join(dir, 'from-env');
       vi.stubEnv('E2E_CACHE_DIR', cacheDir);
       const round = async (cache: 'read-write' | 'off' | { mode?: 'read-write' }) => {
-        await using session = await host(createFakeEngine({ scene: shop }).engine, { app: FAKE_APP, agents: { default: { executor: scripted() } }, cache });
+        await using session = await host(createFakeEngine({ scene: shop }).engine, { agents: { default: { executor: scripted() } }, cache });
         return await checkout(session);
       };
       expect(await round({})).toBe('missed');

@@ -8,7 +8,11 @@ import { EngineError, KNOWN_LOCATOR_ACTION_KINDS, POINTER_ACTION_KINDS } from '.
 import type { Engine, EngineExtension, EngineSessionHandle, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { ViewportIntersection } from './surface.ts';
 
-const ENGINE_FUNCTIONS = ['validate', 'doctor', 'replayProfile', 'provision', 'start'] as const;
+const ENGINE_FUNCTIONS = ['reportAppFingerprint', 'redactions', 'validateOverrides', 'doctor', 'replayProfile', 'provision', 'start'] as const;
+
+export function isAppFingerprint(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
 
 /** Why an object is not an `Engine`, or undefined when it is one. */
 export function engineProblem(value: object): string | undefined {
@@ -23,10 +27,27 @@ export function engineProblem(value: object): string | undefined {
     const field = candidate[key];
     if (typeof field !== 'string' || field.trim() === '') return `${prefix}: ${key} must be a non-empty string`;
   }
+  for (const key of ['appIdentity', 'service'] as const) {
+    const field = candidate[key];
+    if (field !== undefined && (typeof field !== 'string' || field.trim() === '')) return `${prefix}: ${key} must be a non-empty string`;
+  }
+  const fingerprint = candidate['appFingerprint'];
+  if (fingerprint !== undefined && !isAppFingerprint(fingerprint)) {
+    return `${prefix}: appFingerprint must be a lowercase SHA-256 hex digest`;
+  }
   for (const key of ENGINE_FUNCTIONS) {
     if (candidate[key] !== undefined && typeof candidate[key] !== 'function') return `${prefix}: ${key} must be a function`;
   }
   return undefined;
+}
+
+/** Runs `engine.validateOverrides` synchronously; rejects thenable returns so async validators never escape. */
+export function validateEngineOverrides(engine: Pick<Engine, 'name' | 'validateOverrides'>, overrides: object): void {
+  const result: unknown = engine.validateOverrides?.(overrides);
+  if (typeof result === 'object' && result !== null && 'then' in result && typeof result.then === 'function') {
+    Promise.resolve(result).catch(() => undefined);
+    throw new EngineError('ENGINE_FAILURE', `engine ${engine.name} validateOverrides() must be synchronous`, { retryable: false });
+  }
 }
 
 /** Structural check for an `Engine` at untyped config, `launch`, and MCP boundaries. */

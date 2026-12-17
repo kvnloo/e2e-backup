@@ -15,11 +15,10 @@ import path from 'node:path';
 import { formatNode, prepareObservation, type AgentObservation, type RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { ResolvedConfig } from '../config/project.ts';
 import { diagnosticCall, type EngineCall, type TargetSession } from '@e2e-dev/core/lib/engine/surface';
-import { truncateUtf8, type E2EError } from '@e2e-dev/core/lib/internal/errors';
+import { isE2EError, truncateUtf8, type E2EError } from '@e2e-dev/core/lib/internal/errors';
 import type { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { isTypoOf } from '@e2e-dev/core/lib/internal/suggest';
-import { withAbort } from '@e2e-dev/core/lib/internal/time';
-import { isFileBase, leftFileApp, type NormalizedBaseUrl } from '@e2e-dev/core/lib/internal/urls';
+import { Deadline, withAbort } from '@e2e-dev/core/lib/internal/time';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
 import type { FailureEvidence } from './records.ts';
 
@@ -45,10 +44,6 @@ export interface FailureEvidenceOptions {
   readonly ownStep: boolean;
   readonly ledger: SecretLedger;
   readonly config: ResolvedConfig;
-  /** The app base URL's origin, whose link targets the screen lists as paths. */
-  readonly appOrigin: string | undefined;
-  /** The app's base URL: a file app that left the directory of its file keeps its location and nothing of the screen. */
-  readonly appBase: NormalizedBaseUrl | undefined;
   readonly artifacts: ArtifactSink;
   readonly operation: (signal: AbortSignal, timeoutMs: number) => EngineCall;
   /** Aborts the capture: a run interrupt has no time for evidence. */
@@ -62,32 +57,41 @@ export interface FailureEvidenceOptions {
  */
 export async function captureFailureEvidence(options: FailureEvidenceOptions): Promise<FailureEvidence | undefined> {
   const evidence: FailureEvidence = {};
+  const deadline = new Deadline(EVIDENCE_TIMEOUT_MS);
   const timeout = AbortSignal.timeout(EVIDENCE_TIMEOUT_MS);
   const signal = AbortSignal.any([options.interrupt, timeout]);
   if (signal.aborted) return finish(evidence);
-  // Diagnostic: a pending failure stays for the settle, the attempt's verdict.
-  const operation = diagnosticCall(options.operation(signal, EVIDENCE_TIMEOUT_MS));
+  const { screenshot } = options.session.artifacts;
+  const canCapture = options.session.allowPixels && screenshot !== undefined;
   const { redact, redactCut } = options.ledger;
+  // Link targets on the base's origin read as paths; a file app that left its directory keeps only where it went.
+  const appOrigin = options.session.baseUrl?.origin;
 
   // The engine is handed the budget, and the wait is abandoned at its end
   // either way: an engine stuck on a hung app may never honor it.
-  const bounded = <T>(work: () => Promise<T>): Promise<T> => withAbort(work, signal, () => new Error('failure evidence ran out of budget'));
+  const exhausted = () => new Error('failure evidence ran out of budget');
 
   let observation: AgentObservation | undefined;
-  try {
-    const raw = await bounded(() => options.session.observe(operation));
-    // The screen withheld from a model is not written beside the report either: only where it was.
-    if (leftFileApp(raw.location, options.appBase) !== undefined) {
-      return finish(raw.location === undefined ? evidence : { url: truncateUtf8(options.ledger.redact(raw.location), MAX_URL_BYTES) });
+  if (options.session.hasObserve) {
+    try {
+      // Leave time for a screenshot even when a hung app never returns a tree.
+      const budget = canCapture ? EVIDENCE_TIMEOUT_MS / 2 : EVIDENCE_TIMEOUT_MS;
+      const read = canCapture ? AbortSignal.any([signal, AbortSignal.timeout(budget)]) : signal;
+      const operation = diagnosticCall(options.operation(read, budget));
+      const raw = await withAbort(() => options.session.observe(operation), read, exhausted);
+      // The screen withheld from a model is not written beside the report either: only where it was.
+      if (raw.withheld !== undefined) {
+        return finish(raw.location === undefined ? evidence : { url: truncateUtf8(options.ledger.redact(raw.location), MAX_URL_BYTES) });
+      }
+      observation = prepareObservation(raw, {
+        redact,
+        redactCut,
+        maxBytes: options.config.limits.maxObservationBytes,
+        appOrigin,
+      });
+    } catch (cause) {
+      if (isE2EError(cause) && cause.code === 'POLICY_DENIED') return finish(evidence);
     }
-    observation = prepareObservation(raw, {
-      redact,
-      redactCut,
-      maxBytes: options.config.limits.maxObservationBytes,
-      appOrigin: options.appOrigin,
-    });
-  } catch {
-    // The session may be gone with the failure (a crashed page, a closed app).
   }
 
   // The location rides on the observation when the platform has one.
@@ -106,16 +110,15 @@ export async function captureFailureEvidence(options: FailureEvidenceOptions): P
     } catch {
       // An unwritable directory: the tree stays unrecorded.
     }
-    const candidates = options.ownStep ? locatorCandidates(options.error, observation, redact, options.appOrigin) : [];
+    const candidates = options.ownStep ? locatorCandidates(options.error, observation, redact, appOrigin) : [];
     if (candidates.length > 0) evidence.candidates = candidates;
   }
 
-  // The screenshot is a second capture nothing places, so a file app gets none: its page can leave the directory in between.
-  const fileApp = options.appBase !== undefined && isFileBase(options.appBase);
-  const { screenshot } = options.session.artifacts;
-  if (!signal.aborted && !fileApp && screenshot !== undefined) {
+  const remaining = deadline.remaining();
+  if (!signal.aborted && remaining > 0 && canCapture) {
     try {
-      const relative = await bounded(() => screenshot('failure', operation));
+      const operation = diagnosticCall(options.operation(signal, remaining));
+      const relative = await withAbort(() => screenshot('failure', operation), signal, exhausted);
       evidence.screenshot = options.artifacts.register('screenshot', relative);
     } catch {
       // A screenshot the engine could not take is not evidence the report claims.

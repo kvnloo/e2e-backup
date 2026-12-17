@@ -7,8 +7,7 @@
  */
 
 import type { BrowserContext, Page } from 'playwright-core';
-import { ConfigurationError, rejectUnknownKeys, type Engine } from '@e2e-dev/core/engine';
-import { chromiumEngine } from './chromium/engine.ts';
+import { ConfigurationError, rejectUnknownKeys, type Engine, type EngineService } from '@e2e-dev/core/engine';
 import { defineWebEngine } from './definition.ts';
 import type { WebExtension } from './fixtures.ts';
 import { isPlainObject, validateContextOptions, validatePixelSize, type WebLaunchOptions, type WebOptions } from './options.ts';
@@ -18,7 +17,7 @@ import { validateInitScripts } from './init-scripts.ts';
 import { MEDIA_KEYS, mediaProblem } from './media.ts';
 import { FIELD_VALUE_CONTROL, headerProblem, originProblem } from './protected-app.ts';
 import { BROWSER_NAMES, isBrowserName } from './browser-connection.ts';
-import { WebWorker, webSettings, type WebSettings } from './worker.ts';
+import { webSettings, type WebSettings } from './worker.ts';
 
 /**
  * The live browser objects behind a `web()` context, for code that drives
@@ -62,30 +61,27 @@ function boundSurface(value: unknown): PlaywrightSurface | undefined {
  * dependencies, and TypeScript cannot write that path in a declaration.
  */
 export interface WebEngine extends Engine<WebResource, 'web', WebExtension, WebLaunchOptions> {}
+/** A `web()` engine configured with `app: { service }`: `service` is required so `defineConfig` distinguishes it from a broadly-typed `WebEngine`. */
+export interface WebServedEngine<ServiceName extends string = string> extends WebEngine, EngineService<ServiceName, { readonly url: string }> {
+  readonly service: ServiceName;
+}
 
 /**
  * Creates a browser engine with a fresh browser context per launch:
  * Chromium driven over the DevTools protocol, Firefox and WebKit through
  * Playwright.
  */
-export function web(options: WebOptions = {}): WebEngine {
-  const settings = resolveWebSettings(options);
-  switch (settings.browserName) {
-    case 'chromium':
-      return chromiumEngine(settings);
-    case 'firefox':
-    case 'webkit':
-      return playwrightEngine(settings);
-  }
-}
-
-/** The Playwright engine for resolved settings, which drives Firefox and WebKit. */
-function playwrightEngine(settings: WebSettings): WebEngine {
-  return defineWebEngine(settings, (startOptions) => WebWorker.start(settings, startOptions));
+export function web<const ServiceName extends string>(
+  options: WebOptions<ServiceName> & { readonly app: { readonly service: ServiceName } },
+): WebServedEngine<ServiceName>;
+export function web(options: WebOptions): WebEngine;
+export function web(options: WebOptions): WebEngine {
+  return defineWebEngine(resolveWebSettings(options), options);
 }
 
 /** Checks every `web()` option at config load and resolves the settings each engine runs with. */
 function resolveWebSettings(options: WebOptions): WebSettings {
+  if (!isRecord(options)) throw new ConfigurationError('INVALID_CONFIG', 'web() needs app.url or app.service');
   if ('allowedOrigins' in options) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
@@ -101,7 +97,7 @@ function resolveWebSettings(options: WebOptions): WebSettings {
   if ('basicAuth' in options) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      "web({ basicAuth }) moved to the target's app: app: { url, basicAuth: { username, password } }",
+      "use web({ app: { url, basicAuth: { username, password } } })",
     );
   }
   rejectUnknownKeys('web()', options, WEB_OPTION_KEYS);
@@ -145,6 +141,7 @@ function resolveWebSettings(options: WebOptions): WebSettings {
 
 /** Every option `web()` takes, kept equal to `WebOptions` by the compiler. */
 const WEB_OPTION_KEYS: readonly string[] = Object.keys({
+  app: true,
   browser: true,
   dedicatedProcess: true,
   chromiumSandbox: true,
@@ -226,7 +223,7 @@ function validateHeaders(headers: unknown): void {
 /**
  * Refuses a list of credential origins that is not an array, and any entry
  * that is not an exact `http:` or `https:` origin, naming the entry. Whether
- * there is anything to send them is the app's to say (`validateApp`).
+ * there is anything to send them is the app's to say (`validateWebApp`).
  */
 function validateCredentialOrigins(credentialOrigins: unknown): void {
   if (!Array.isArray(credentialOrigins)) {

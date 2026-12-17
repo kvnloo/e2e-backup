@@ -286,7 +286,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
  * the same app, request, screen, services and context as the session's fixtures.
  */
 function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures, cut: AbortSignal): Record<string, unknown> {
-  const { app, config, steps } = attempt.agentRuntime;
+  const { config, steps } = attempt.agentRuntime;
   // Credentials come from the session's own config, not the registry the process holds: with several sessions open that is the newest one's.
   // `secrets.get()` returns pure references that resolve against this session's config at fill time.
   const credentials: Credentials = { user: (name) => credentialIn(config, name) };
@@ -298,7 +298,7 @@ function objects(attempt: RunCodeAttempt, recorder: Recorder, soft: SoftFailures
     app: attempt.client.app,
     // The session temporarily shortens engine timeouts for screen actions. HTTP keeps the configured action timeout.
     request: createRequest({
-      environment: { steps, target: { app }, budget: attempt.budget },
+      environment: { steps, session: attempt.session, budget: attempt.budget },
       lifetime: AbortSignal.any([attempt.signal, cut]),
       actionTimeout: () => config.actionTimeout,
     }),

@@ -13,9 +13,7 @@ import { openInitialApp } from '@e2e-dev/core/lib/run/app';
 import { resolveAgentTools } from '@e2e-dev/core/lib/config/agent';
 import { abortError, cancelledError } from '@e2e-dev/core/lib/internal/time';
 import { hasResidualSensitiveUrl, navigationLabel, redactUrlsInText } from '@e2e-dev/core/lib/internal/urls';
-import { allocateTargetPorts } from '../run/app-ports.ts';
 import { NO_HELD_TEST, type HeldTestAttachment } from '../run/step-attachment-wire.ts';
-import { SharedProcesses } from '../run/process-pool.ts';
 import { outputLayout } from '../run/output.ts';
 import { processSecrets, registerStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import { openStandaloneSession, type StandaloneSession } from './standalone.ts';
@@ -156,8 +154,6 @@ export interface SessionHostOptions {
 export class SessionHost {
   private readonly sessions: SessionRegistry<Session>;
   private readonly hints: SessionHints;
-  /** Sessions share app commands and keep their services until an abandoned app start has stopped. */
-  private readonly apps = new SharedProcesses({ waitForAbandonedStart: true });
   /** The services sessions on the same config file share, and the order they started in. */
   private readonly services = new ServicePool();
   /** Aborts every open still running once the server shuts down, so none leaves a process behind. */
@@ -263,9 +259,8 @@ export class SessionHost {
       ));
       return summaries.length === 0 ? undefined : summaries.join('\n');
     } finally {
-      // An open the shutdown cancelled leaves its cleanup in the pools, and the
+      // An open the shutdown cancelled leaves its cleanup in the pool, and the
       // process must not exit before that cleanup stops what it started.
-      await this.apps.drained();
       await this.services.drained();
     }
   }
@@ -498,7 +493,7 @@ export class SessionHost {
     const withhold = this.options.withholdOutput ?? ((load) => load());
     // The session's own module graph: a test it runs sees every project file as it is now.
     const graph = `${this.hints.gateway}-${id}`;
-    const loaded = await withhold(async () => {
+    const config = await withhold(async () => {
       const fresh = 'file' in source ? await this.options.loadConfig(source.file, graph) : await this.options.loadEngineConfig(source.engine);
       // Known to the process before anything can fail with one, so an open
       // failure and what the config printed while it loaded are redacted
@@ -508,11 +503,9 @@ export class SessionHost {
       return fresh;
     });
     if (opening.aborted) throw abortError(opening, cancelledError);
-    // A session is its own run: a URL declared with port 0 gets a port here,
-    // for the opened target alone, so another target's URL cannot fail the open.
     // An engine session has one target, whatever `--target` names in a config.
     const named = 'file' in source ? (options.target ?? this.options.defaultTarget) : undefined;
-    const { config, target } = await allocateTargetPorts(loaded, selectSessionTarget(loaded, named, this.hints.targetHint));
+    const target = selectSessionTarget(config, named, this.hints.targetHint);
     usage.resolved(target.platform, target.engine);
     this.sessions.claimEngine(id, target.name, target.engine);
     // Selected before anything boots: a name that selects no test, or several, costs no engine.
@@ -540,7 +533,6 @@ export class SessionHost {
         env: this.options.env,
         signal: abort.signal,
         timeoutMs: ttlMs + CLOSE_GRACE_MS,
-        processes: this.apps,
         ...('file' in source && { services: { file: source.file, pool: this.services } }),
         notice: (scope, message, level = 'info') => {
           if (openingApp && scope === target.name) opened.push(message);
@@ -549,9 +541,9 @@ export class SessionHost {
         test,
       });
       const { automation: attempt } = owner;
-      // When opening a path on a target without app.url (e.g. a mobile deep link), launch any pinned app first.
+      // When opening a path on a handle without a base URL (e.g. a mobile deep link), launch any pinned app first.
       let openedApp = false;
-      if (test === undefined && target.app.base === undefined && options.path !== undefined) {
+      if (test === undefined && attempt.session.baseUrl === undefined && options.path !== undefined) {
         if (!attempt.session.verbs.has('navigate')) {
           throw new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: path opens a page by navigating, and target "${target.name}"'s engine has no navigate`);
         }
@@ -591,7 +583,7 @@ export class SessionHost {
         projectRoot: config.projectRoot,
         attemptDir: attempt.artifacts.dir,
         recorder,
-        appBase: target.app.base,
+        appBase: attempt.session.baseUrl,
         fills: sessionFills(config),
         testRan: test === undefined ? undefined : testLocation(test.pair.test),
         hasAgent: config.agent.model !== undefined || config.agent.executor !== undefined,
@@ -669,9 +661,9 @@ export class SessionHost {
 
   /** The project's config file, or the engine the call names for a project without one; `open` refused what cannot go with an engine. */
   private configSource(options: OpenSessionOptions): ConfigSource {
-    const { engine, app } = options;
+    const { engine } = options;
     if (engine === undefined) return { file: this.options.locateConfig(options.config) };
-    return { engine: { ...(typeof engine === 'string' ? { package: engine } : engine), ...(app === undefined ? {} : { app }) } };
+    return { engine: typeof engine === 'string' ? { package: engine } : engine };
   }
 
   /** Closes a live session that ended without a close: its deadline expired, or it sat idle. */
@@ -728,16 +720,16 @@ export class SessionHost {
         return `No screen to show: ${errorMessage(cause)}`;
       }
     }
-    const base = live.target.app.base?.href;
+    const base = live.owner.automation.session.baseUrl?.href;
     if (path !== undefined) {
       if (!live.commands.context.target.verbs.has('navigate')) {
         throw new ConfigurationError('INVALID_ARGUMENT', `${this.hints.openName}: path opens a page by navigating, and target "${live.target.name}"'s engine has no navigate`);
       }
       try {
-        // The engine's navigate resolves a path against app.url, or a device's app.linkBase.
+        // The engine's navigate resolves a path against the handle's base URL, or a device's linkBase.
         await live.commands.run('navigate', () => live.commands.context.actions.navigate(path));
       } catch (cause) {
-        // With no app.url a path the engine cannot resolve (no app.linkBase on a device) is the call's mistake, APP_URL_REQUIRED: no later navigate fixes it.
+        // With no base URL a path the engine cannot resolve (no linkBase on a device) is the call's mistake, APP_URL_REQUIRED: no later navigate fixes it.
         // The action reports the engine's refusal as its own failure, with what the engine threw as its cause.
         const rawLabel = navigationLabel(path, base);
         const shown = rawLabel || 'the app';
@@ -791,7 +783,7 @@ export class SessionHost {
         setOpening(false);
       }
       if (!opened) {
-        return `No screen to show: target "${live.target.name}" has no app.url and its engine launches no pinned app, so nothing is open yet.`;
+        return `No screen to show: target "${live.target.name}" has no base URL and its engine launches no pinned app, so nothing is open yet.`;
       }
       live.openedApp = true;
       live.catalog.lines.opened(canNavigate ? base : undefined);
@@ -801,13 +793,13 @@ export class SessionHost {
   }
 
   /** The summary, the catalog, and the line that names the screen, after how the session's test ran when it ran one. */
-  private openingText(live: LiveSession, config: ResolvedConfig, screen: string, outcome: string | undefined): string {
+  private openingText(live: LiveSession, config: ResolvedRunConfig, screen: string, outcome: string | undefined): string {
     const engine = live.target.engine;
     const lines = [
       ...(outcome === undefined ? [] : [outcome, '']),
       `Session ${live.id} open on target "${live.target.name}" (platform ${live.target.platform}, engine ${engine.name} ${engine.version}), ${live.headed ? 'headed' : 'headless'}; ${live.origin}`,
     ];
-    lines.push(...appLines(live.target, live.owner.automation.session, outcome !== undefined, Object.keys(live.owner.automation.client.services), live.opened, live.openedApp));
+    lines.push(...appLines(live.target, live.owner.automation, config.services, outcome !== undefined, live.opened, live.openedApp));
     lines.push(...sessionSecretLines(config));
     lines.push(this.hints.passSession(live.id));
     // The actions go by name and arguments alone: there are many, each says what it does, and `tools` holds the rest.

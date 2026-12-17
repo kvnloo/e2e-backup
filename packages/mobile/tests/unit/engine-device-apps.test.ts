@@ -408,17 +408,17 @@ describe('context apps and settings', () => {
   it('screen.navigate opens a link into the pinned app or a named one, and the location follows the app it landed in', async () => {
     const h = harness();
     await openHandle(h);
-    h.fake.respond('apps.open', () => ({ session: 's', appName: 'Benchmark', appBundleId: 'dev.e2e.benchmark', identifiers: {} }));
     h.fake.respond('capture.snapshot', () => ({ nodes: SETTINGS_NODES }));
     const before = h.fake.calls.length;
     const navigate = navigatorFor(h);
     await navigate('e2e-benchmark://orders/42?token=abc');
+    h.fake.respond('apps.open', () => ({ session: 's', appName: 'Safari', appBundleId: 'com.apple.mobilesafari', identifiers: {} }));
     await navigate('https://example.com/verify', { app: 'com.apple.mobilesafari' });
     expect(h.fake.calls.slice(before).map((call) => [call.method, call.args])).toEqual([
       ['apps.open', { snapshot: false, platform: 'ios', app: 'Settings', url: 'e2e-benchmark://orders/42?token=abc' }],
       ['apps.open', { snapshot: false, platform: 'ios', app: 'com.apple.mobilesafari', url: 'https://example.com/verify' }],
     ]);
-    expect((await h.handle.observe!({}, operation())).location).toBe('dev.e2e.benchmark / General');
+    expect((await h.handle.observe!({}, operation())).location).toBe('com.apple.mobilesafari / General');
   });
 
   it('agent navigate joins paths on app.linkBase, restricts schemes, and requires linkBase for paths', async () => {
@@ -884,7 +884,7 @@ describe('context apps and settings', () => {
     const restart = await h.handle.openApp!({ restart: true }, operation()).then(() => undefined, (error: unknown) => error as Error);
     expect(restart).toEqual(notInstalled('open'));
     expect(restart?.message).toContain('app.install(path)');
-    expect(restart?.message).toContain("set the target's app.appPath and call app.install()");
+    expect(restart?.message).toContain("set the engine's app.appPath and call app.install()");
     expect(restart?.message).not.toContain(hint);
     await expect(h.handle.openApp!({ app: 'Settings', restart: true }, operation())).rejects.toEqual(notInstalled('open'));
     await expect(navigatorFor(h)('https://example.com/verify', { app: 'Other' })).rejects.toMatchObject({ code: 'TEST_SETUP_FAILED', message: expect.stringContaining('Other is not installed') });

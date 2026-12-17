@@ -8,7 +8,7 @@ Add `electron({ touchscreen: true })` to emulate a touchscreen in every window a
 
 ```ts
 export default defineConfig({
-  targets: [{ name: 'electron', engine: electron({ touchscreen: true }), app: { appPath: '.' } }],
+  targets: [{ name: 'electron', engine: electron({ app: { appPath: '.' }, touchscreen: true }) }],
 });
 ```
 

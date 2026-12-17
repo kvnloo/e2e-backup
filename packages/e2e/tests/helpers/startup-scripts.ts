@@ -4,14 +4,17 @@ import path from 'node:path';
 /**
  * Scripts a fixture project starts as app processes, each appending to
  * `startup.log` so a test reads what started and in which order:
- * `server.cjs <port>` logs `app` and serves `ready`, `service.cjs <name>`
- * logs its name and exits.
+ * `server.cjs <port>` logs `app` and serves `ready` (503 at `/never-ready`,
+ * a readiness path that never passes), `service.cjs <name>` logs its name
+ * and exits.
  */
 export const STARTUP_SCRIPTS = {
   'service.cjs': `require('node:fs').appendFileSync('startup.log', process.argv[2] + '\\n');`,
   'server.cjs': `require('node:fs').appendFileSync('startup.log', 'app\\n');
-require('node:http').createServer((_request, response) => response.end('ready'))
-  .listen(Number(process.argv[2]), '127.0.0.1');`,
+require('node:http').createServer((request, response) => {
+  if (request.url === '/never-ready') response.statusCode = 503;
+  response.end('ready');
+}).listen(Number(process.argv[2]), '127.0.0.1');`,
 } as const;
 
 /** Writes `STARTUP_SCRIPTS` into `dir`. */

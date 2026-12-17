@@ -13,7 +13,7 @@ Set `device` on the mobile target or pass `--device` (`E2E_DEVICE`) in CI jobs t
 ```diff
   targets: [{
     name: 'ios',
--   engine: mobile({ platform: 'ios' }),
-+   engine: mobile({ platform: 'ios', device: process.env.E2E_IOS_DEVICE }),
+-   engine: mobile({ platform: 'ios', app: { bundleId: 'com.example.app' } }),
++   engine: mobile({ platform: 'ios', device: process.env.E2E_IOS_DEVICE, app: { bundleId: 'com.example.app' } }),
   }]
 ```

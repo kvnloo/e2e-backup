@@ -8,14 +8,24 @@ import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
 import { isPlainObject, rejectUnknownKeys } from '@e2e-dev/core/lib/internal/options';
 import { describeValue, optionalBoolean, timerMs } from '@e2e-dev/core/lib/config/validate';
 import { didYouMean } from '@e2e-dev/core/lib/internal/suggest';
-import type { ResolvedService } from '../run/services.ts';
 import type { Service } from '../types/services.ts';
+import { checkLog } from './command.ts';
+import { serverSpec, type ServerSpec } from './server.ts';
 import { BUILTIN_REPORTER_LIST, builtinReporter } from '../report/builtin.ts';
 import { BUILTIN_REPORTERS, builtinMark, isBuiltinReporter } from '../report/builtin-id.ts';
 import { ellipsize } from '../report/format.ts';
 import type { BuiltinReporter, E2EConfig, Reporter, TestFilter } from '../run-types.ts';
 import { resolveProjectConfig, type CliOverrides, type ResolvedConfig } from './project.ts';
 import { TARGET_NAME_PATTERN } from '@e2e-dev/core/lib/config/targets';
+
+/** A configured service, with the names of the services it needs. */
+export type ResolvedService = {
+  readonly name: string;
+  readonly service: Service<object, boolean>;
+  readonly needs: readonly string[];
+  /** The options of a `server()` service; undefined for `defineService`. */
+  readonly server: ServerSpec | undefined;
+};
 
 /** A resolved config with what only a run reads. */
 export interface ResolvedRunConfig extends ResolvedConfig {
@@ -49,10 +59,10 @@ export function resolveConfig(
   },
 ): ResolvedRunConfig {
   const resolved = resolveProjectConfig(raw, options);
-  const configured = resolveServices(raw.services);
+  const configured = resolveServices(raw.services, options.projectRoot);
   const names = new Map<unknown, string>();
 
-  for (const [name, service] of configured) {
+  for (const { name, service } of configured) {
     const other = names.get(service);
 
     if (other !== undefined) {
@@ -66,11 +76,20 @@ export function resolveConfig(
   }
 
   const services = startupOrder(
-    configured.map(([name, service]) => ({ name, service, needs: neededNames(`service "${name}"`, service.needs, names, raw.services) })),
+    configured.map((entry) => ({
+      ...entry,
+      needs: neededNames(`service "${entry.name}"`, entry.service.needs, names, raw.services),
+    })),
   );
 
+  const known = services.map(({ name }) => name);
   for (const target of resolved.targets) {
     neededNames(`target "${target.name}"`, raw.targets[target.index]?.needs, names, raw.services);
+    const { service } = target.engine;
+    if (service !== undefined && !known.includes(service)) {
+      const available = known.length === 0 ? 'the config has no services' : `services are ${known.join(', ')}`;
+      throw new ConfigurationError('INVALID_CONFIG', `target "${target.name}" engine app.service names service "${service}", which isn't configured; ${available}${didYouMean(service, known)}`);
+    }
   }
 
   return {
@@ -83,26 +102,26 @@ export function resolveConfig(
 }
 
 /**
- * Resolves `services` from a map of names to `defineService` entries.
- * Entries are checked structurally rather than with `instanceof` because
- * the config may import a different copy of `e2e`.
+ * Resolves `services` from a map of names to `server()` and `defineService`
+ * entries. Entries are checked structurally rather than with `instanceof`
+ * because the config may import a different copy of `e2e`.
  */
-function resolveServices(raw: E2EConfig['services']): readonly (readonly [string, Service<object, boolean>])[] {
+function resolveServices(raw: E2EConfig['services'], projectRoot: string): readonly Omit<ResolvedService, 'needs'>[] {
   if (raw === undefined) {
     return [];
   }
 
   if (!isPlainObject(raw)) {
-    throw new ConfigurationError('INVALID_CONFIG', 'services must be a plain object keyed by name, like services: { email: defineService({ ... }) }');
+    throw new ConfigurationError('INVALID_CONFIG', 'services must be a plain object keyed by name, like services: { frontend: server({ ... }) }');
   }
 
-  return Object.entries(raw).flatMap(([name, service]): (readonly [string, Service<object, boolean>])[] => {
+  return Object.entries(raw).flatMap(([name, service]) => {
     if (service === undefined) {
       return [];
     }
 
     if (!isPlainObject(service) || typeof service['start'] !== 'function') {
-      throw new ConfigurationError('INVALID_CONFIG', `services.${name} must be a service from defineService({ async *start() { ... } })`);
+      throw new ConfigurationError('INVALID_CONFIG', `services.${name} must be a service from server({ executable }) or defineService({ async *start() { ... } })`);
     }
 
     rejectUnknownKeys(`services.${name}`, service, ['start', 'autoStart', 'needs', 'startupTimeout', 'shutdownTimeout']);
@@ -114,8 +133,10 @@ function resolveServices(raw: E2EConfig['services']): readonly (readonly [string
 
     timerMs(service.startupTimeout, `services.${name}.startupTimeout`);
     timerMs(service.shutdownTimeout, `services.${name}.shutdownTimeout`);
+    const server = serverSpec(service, `services.${name}`);
+    checkLog(server?.log, `services.${name}`, projectRoot);
 
-    return [[name, service]];
+    return [{ name, service, server }];
   });
 }
 
@@ -145,7 +166,7 @@ function neededNames(owner: string, needs: Readonly<Record<string, unknown>> | u
     }
 
     if (!isPlainObject(service) || typeof service['start'] !== 'function') {
-      throw new ConfigurationError('INVALID_CONFIG', `${owner} needs.${key} must be a service from defineService, got ${describeValue(service)}`);
+      throw new ConfigurationError('INVALID_CONFIG', `${owner} needs.${key} must be a service from defineService or server(), got ${describeValue(service)}`);
     }
 
     if (registered) {

@@ -11,7 +11,6 @@
 import picocolors from 'picocolors';
 import { loadAiSdk } from '@e2e-dev/core/lib/agent/ai-sdk';
 import { AgentError, isAgentError } from '@e2e-dev/core/lib/agent/error';
-import { engineApp } from '@e2e-dev/core/lib/config/app';
 import { modelLabel, type ResolvedAgentConfig, type ResolvedModel } from '@e2e-dev/core/lib/config/agent';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { type ResolvedConfig } from '../config/project.ts';
@@ -204,7 +203,6 @@ async function engineChecks(target: ResolvedTarget, config: ResolvedConfig, opti
   const pending = Promise.resolve().then(() =>
     hook({
       projectRoot: config.projectRoot,
-      app: engineApp(target.app),
       headed: options.headed,
       signal,
       onEvent: (event) => options.notice(target.name, event.message),

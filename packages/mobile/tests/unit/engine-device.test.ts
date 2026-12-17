@@ -53,7 +53,7 @@ describe('context device members', () => {
 
   it('screen.keyboard types and presses into the focused field', async () => {
     const h = harness({ device: 'iPhone' });
-    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await using context = await launch(h.engine);
     await context.app.open();
     const { screen } = context;
     const before = h.fake.calls.length;
@@ -69,7 +69,7 @@ describe('context device members', () => {
 
   it('screen.keyboard refuses unsupported keys, non-key strings without echoing them, secrets, and non-string arguments before any device call', async () => {
     const h = harness({ device: 'iPhone' });
-    await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
+    await using context = await launch(h.engine);
     await context.app.open();
     const { screen } = context;
     const before = h.fake.calls.length;

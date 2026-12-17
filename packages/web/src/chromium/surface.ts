@@ -51,6 +51,7 @@ import {
   type ViewportSize,
 } from '@e2e-dev/core/engine';
 import type { AppOpenOptions } from '@e2e-dev/core';
+import { applyFileScreenPolicy } from '../support.ts';
 import type { BrowserMembers } from '../browser.ts';
 import type { ClockCall } from '../clock.ts';
 import { DialogRouter } from '../dialogs.ts';
@@ -364,6 +365,9 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
   readonly handlers: BackgroundHandlers;
   readonly dialogs: DialogRouter;
   readonly testIdAttribute: string;
+  get baseUrl(): string { return this.worker.app.base.href; }
+  get mayWithhold(): boolean { return this.worker.app.file; }
+  get allowPixels(): boolean { return !this.worker.app.file; }
   /** Reports one event to the harness; a listener that throws is ignored. */
   readonly emit: (event: EngineEvent) => void;
   readonly settings: WebSettings;
@@ -426,7 +430,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     this.media = this.settings.media;
     this.viewport = this.settings.viewport;
     this.traced = options.traced === true;
-    this.basicAuth = options.basicAuth;
+    this.basicAuth = worker.app.basicAuth;
     const onEvent = options.onEvent;
     this.emit = (event) => {
       try {
@@ -624,7 +628,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
 
   /** Grants the app's declared permissions on the context. */
   private async grant(binding: Binding): Promise<void> {
-    const permissions = this.worker.app.declared['permissions'];
+    const { permissions } = this.worker.app;
     const granted = grantedPermissions('chromium', permissions);
     if (granted.length === 0) return;
     const { root } = binding.browser.connection;
@@ -1674,7 +1678,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       const budget = { signal: operation.signal, timeoutMs: TRACE_SCREEN_TIMEOUT_MS };
       const snapshot = await withOperationDeadline(budget, 'trace screen', (remaining) =>
         observePage(page, new CdpRefRegistry(refs.ids), this.readSettings(), undefined, { ...operation, ...remaining() }));
-      this.emit({ type: 'snapshot', snapshot });
+      this.emit({ type: 'snapshot', snapshot: this.screenPolicy(snapshot) });
     } catch {
       // A screen the page could not give in time is no evidence the trace claims.
     }
@@ -1696,7 +1700,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
         if (first !== this.shownTab()) await this.guard(current, 'tab', (focus) => this.showTab(first, focus.signal));
         return;
       }
-      const url = this.worker.app.base?.href ?? urlResolver(this.worker.app)('');
+      const url = this.baseUrl;
       if (options?.restart) await this.guard(current, 'close', () => this.closeAllTabs(), translateCdpError, 'mutation');
       else if (first?.needsNavigation) await this.guard(current, 'tab', () => this.closeTab(first));
       await this.navigateTab({ url }, { ...current, screenId: FIRST_SCREEN, timeoutMs: deadline.remaining() });
@@ -1917,13 +1921,18 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     }));
   }
 
+  /** A page can navigate itself outside the directory even when typed navigation is restricted. */
+  private screenPolicy(snapshot: EngineSnapshot): EngineSnapshot {
+    return applyFileScreenPolicy(snapshot, this.worker.app.base);
+  }
+
   /** Captures one atomic semantic observation of the tab. */
   observe(options: EngineObserveOptions, operation: EngineCall): Promise<EngineSnapshot> {
     return this.guard(operation, 'observe', (current) => this.readingTab(current, (tab) => tab.observeInTurn(current, async (turn) => {
       const snapshot = await observePage(tab.page, tab.refs, this.readSettings(), options, turn);
       if (turn.signal.aborted) throw callAborted(turn.signal, 'observe');
       tab.observed();
-      return this.withScreens(snapshot, tab.tab);
+      return this.screenPolicy(this.withScreens(snapshot, tab.tab));
     })));
   }
 

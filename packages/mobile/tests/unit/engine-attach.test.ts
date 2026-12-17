@@ -116,7 +116,7 @@ describe('naming the session', () => {
   });
 
   it('adds no option of its own', () => {
-    expect(() => mobile({ platform: 'ios', attachSession: 'mine' } as never)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('attachSession') }));
+    expect(() => mobile({ platform: 'ios', app: { bundleId: 'com.example.app' }, attachSession: 'mine' } as never)).toThrow(expect.objectContaining({ code: 'INVALID_CONFIG', message: expect.stringContaining('attachSession') }));
   });
 });
 

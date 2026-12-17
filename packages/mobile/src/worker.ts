@@ -5,7 +5,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { EngineError, raceAbort, revocableHandle, type EngineDisposeOptions, type EngineLaunchOptions, type EngineStartOptions, type EngineRuntime } from '@e2e-dev/core/engine';
-import { mobileApp, type MobileAppDeclaration } from './app.ts';
+import type { MobileAppDeclaration } from './app.ts';
 import { attachedResource, attachTarget, claimAttached } from './attach.ts';
 import { deviceKey, reservationId, type MobileResource } from './bindings.ts';
 import type { MobileExtension } from './engine.ts';
@@ -20,6 +20,7 @@ import { AgentDeviceSurface, type SurfaceSettings } from './surface.ts';
 /** What every worker of one `mobile()` engine shares: its options, client factory, pool, and the surfaces with a handle open. */
 export interface MobileRuntime<Platform extends MobilePlatform = MobilePlatform> {
   readonly options: MobileOptions<Platform>;
+  readonly app: MobileAppDeclaration;
   readonly createClient: ClientFactory;
   readonly pool: DevicePool;
   readonly settings: SurfaceSettings;
@@ -34,12 +35,10 @@ export interface MobileRuntime<Platform extends MobilePlatform = MobilePlatform>
 /** How long giving back what a start or an open took may take once it failed or its worker went. */
 const CLEANUP_MS = 10_000;
 
-type ReadReservations = EngineStartOptions<MobileResource>['getReservedResources'];
+type WorkerSettings = Pick<EngineStartOptions<MobileResource>, 'projectRoot' | 'getReservedResources' | 'appIdentity'>;
 
 /** What a surface on a device the pool acquires starts with: the session it runs under, and the run it belongs to. */
-interface FreeDeviceStart {
-  readonly app: MobileAppDeclaration;
-  readonly projectRoot: string;
+interface FreeDeviceStart extends WorkerSettings {
   readonly session: string;
   readonly runId: string;
   readonly targetName: string;
@@ -47,7 +46,6 @@ interface FreeDeviceStart {
   /** Whether this is the worker's own device, which follows `E2E_DEVICE`; see `DevicePool.acquire`. */
   readonly primary: boolean;
   readonly device?: string | undefined;
-  readonly getReservedResources: ReadReservations;
 }
 
 /**
@@ -75,7 +73,7 @@ async function startOnFreeDevice(
     const surface = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings, runtime.stateRunner);
     try {
       const { session, runId, targetName, receiptDir } = start;
-      await surface.start({ app: start.app, projectRoot: start.projectRoot, resource: { binding, session, runId, targetName, receiptDir }, signal });
+      await surface.start({ app: runtime.app, appIdentity: start.appIdentity, projectRoot: start.projectRoot, resource: { binding, session, runId, targetName, receiptDir }, signal });
       return surface;
     } catch (cause) {
       await surface.dispose({ signal: AbortSignal.timeout(CLEANUP_MS), timeoutMs: CLEANUP_MS }).catch(() => undefined);
@@ -94,8 +92,8 @@ async function startOnFreeDevice(
  * gives back what it took.
  */
 export async function startWorker(runtime: MobileRuntime, options: EngineStartOptions<MobileResource>): Promise<EngineRuntime<MobileExtension>> {
-  const app = mobileApp(options.app.declared);
-  const { signal, projectRoot, getReservedResources } = options;
+  const { signal, projectRoot, getReservedResources, appIdentity } = options;
+  const settings = { projectRoot, appIdentity, ...(getReservedResources === undefined ? {} : { getReservedResources }) };
   const notice = (message: string): void => options.onEvent({ type: 'notice', message });
   let resource = options.resource;
   let releaseWorker: (() => void) | undefined;
@@ -118,7 +116,7 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
         await runtime.ensureDaemon(signal);
       }
     }
-    if (resource === undefined) return startUnprepared(runtime, app, projectRoot, signal, notice, getReservedResources);
+    if (resource === undefined) return startUnprepared(runtime, settings, signal, notice);
   } else if (resource.binding.attached === true) {
     // Join provision's claim (or claim fresh in a forked worker process) and hold until all in-flight commands settle.
     releaseWorker = claimAttached(resource.session, `${resource.runId}\0${resource.targetName}`, 'worker', resource.session);
@@ -128,13 +126,13 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
   }
   const primary = new AgentDeviceSurface(runtime.options, runtime.createClient, runtime.pool, runtime.settings, runtime.stateRunner);
   try {
-    await primary.start({ app, projectRoot, resource, signal });
+    await primary.start({ app: runtime.app, appIdentity, projectRoot, resource, signal });
   } catch (cause) {
     await primary.dispose({ signal: AbortSignal.timeout(CLEANUP_MS) }).catch(() => undefined);
     releaseWorker?.();
     throw cause;
   }
-  return new MobileWorkerScope(runtime, primary, resource, app, projectRoot, notice, getReservedResources, releaseWorker);
+  return new MobileWorkerScope(runtime, primary, resource, settings, notice, releaseWorker);
 }
 
 /**
@@ -142,10 +140,10 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
  * drive, under the first slot's session of a run id of its own. A provider
  * leases only in `provision`, so a leased pool without one has nothing to drive.
  */
-async function startUnprepared(runtime: MobileRuntime, app: MobileAppDeclaration, projectRoot: string, signal: AbortSignal, notice: (line: string) => void, getReservedResources: ReadReservations): Promise<MobileWorkerScope> {
+async function startUnprepared(runtime: MobileRuntime, settings: WorkerSettings, signal: AbortSignal, notice: (line: string) => void): Promise<MobileWorkerScope> {
   const runId = randomUUID();
   const own = { session: runtime.pool.sessionFor(runId, 0, 'unprepared'), runId, targetName: 'unprepared', receiptDir: receiptDirectory() };
-  const primary = await startOnFreeDevice(runtime, { ...own, app, projectRoot, primary: true, getReservedResources }, new Set(), signal, notice);
+  const primary = await startOnFreeDevice(runtime, { ...own, ...settings, primary: true }, new Set(), signal, notice);
   if (primary === undefined) {
     const attach = runtime.pool.drivesLocalDevices ? '; to drive a device a session you opened holds, run inside it with `AGENT_DEVICE_SESSION=<name>`' : '';
     throw new EngineError(
@@ -154,7 +152,7 @@ async function startUnprepared(runtime: MobileRuntime, app: MobileAppDeclaration
       { retryable: false },
     );
   }
-  return new MobileWorkerScope(runtime, primary, { ...own, binding: {} }, app, projectRoot, notice, getReservedResources, () => pruneDirtySlotLedger(own.receiptDir));
+  return new MobileWorkerScope(runtime, primary, { ...own, binding: {} }, settings, notice, () => pruneDirtySlotLedger(own.receiptDir));
 }
 
 export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
@@ -176,10 +174,8 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     /** The surface on the worker's own device, which its first handle drives. */
     readonly primary: AgentDeviceSurface,
     private readonly own: MobileResource,
-    private readonly app: MobileAppDeclaration,
-    private readonly projectRoot: string,
+    private readonly settings: WorkerSettings,
     private readonly notice: (line: string) => void,
-    private readonly getReservedResources: ReadReservations,
     /** Release the worker's own receipts or attached session claim after its last command settles. */
     private readonly releaseWorker?: () => void,
   ) {}
@@ -246,14 +242,12 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
    */
   private async openAnother(options: EngineLaunchOptions, device: string | undefined): Promise<MobileHandle> {
     const start = {
-      app: this.app,
-      projectRoot: this.projectRoot,
+      ...this.settings,
       session: this.runtime.pool.contextSessionFor(this.own.session),
       runId: this.own.runId,
       targetName: this.own.targetName,
       receiptDir: this.own.receiptDir,
       primary: false,
-      getReservedResources: this.getReservedResources,
       device,
     };
     const claimed: string[] = [];

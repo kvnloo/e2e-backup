@@ -27,7 +27,7 @@ import * as install from '../../src/install.ts';
 import { selectorNode } from '../../src/locators.ts';
 import { parseStorageState, restoreStorage, serializeStorageState } from '../../src/storage-state.ts';
 import { BackgroundHandlers } from '../../src/support.ts';
-import { appAt, chromiumOf, driverOf, openHandle, startWorker, testPage } from '../helpers/harness.ts';
+import { chromiumOf, driverOf, openHandle, startWorker, testPage } from '../helpers/harness.ts';
 import { closeRemoteChrome, launchRemoteChrome, type RemoteChrome } from '../helpers/cdp-host.ts';
 import { blobBytes, decodePng } from '../helpers/png.ts';
 
@@ -266,7 +266,7 @@ describe('direct Chromium services', () => {
   });
 
   it('closes the remaining tabs even when the first close fails', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const surface = chromiumOf((await openHandle(worker)).handle);
       await testPage(surface);
@@ -281,7 +281,7 @@ describe('direct Chromium services', () => {
   });
 
   it('disposes the browser context even when a session never finishes detaching', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const opened = await openHandle(worker);
       const surface = chromiumOf(opened.handle);
@@ -304,6 +304,7 @@ describe('direct Chromium services', () => {
       throw new Error('lease release failed');
     });
     const engine = web({
+      app: { url: app.origin },
       browser: {
         name: 'test-provider',
         scope: 'attempt',
@@ -314,7 +315,6 @@ describe('direct Chromium services', () => {
     const prepared = await engine.provision!({
       runId: 'run-1',
       targetName: 'web',
-      app: appAt(app.origin),
       projectRoot: process.cwd(),
       headed: false,
       demand: 1,
@@ -322,10 +322,7 @@ describe('direct Chromium services', () => {
       onEvent() {},
     });
     const resource = prepared.resources?.[0];
-    const { worker } = await startWorker(engine, {
-      app: appAt(app.origin),
-      ...(resource === undefined ? {} : { resource }),
-    });
+    const { worker } = await startWorker(engine, resource === undefined ? {} : { resource });
     try {
       const opened = await openHandle(worker);
       const surface = chromiumOf(opened.handle);
@@ -347,7 +344,7 @@ describe('direct Chromium services', () => {
   });
 
   it('retries screenshot capture with fresh masks when a child iframe navigates inside the capture window, without retrying invalid clips', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const opened = await openHandle(worker);
       const surface = chromiumOf(opened.handle);
@@ -434,7 +431,7 @@ describe('direct Chromium services', () => {
   });
 
   it('lets a one-shot route replace itself during first-screen navigation', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const { handle, errors } = await openHandle(worker);
       const driver = driverOf(handle);
@@ -458,7 +455,7 @@ describe('direct Chromium services', () => {
   });
 
   it.each(['setup', 'route replay'])('keeps concurrent route changes during storage replacement: %s', async (phase) => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     let resume!: () => void;
     const held = new Promise<string>((resolve) => { resume = () => resolve(dir); });
     try {
@@ -494,7 +491,7 @@ describe('direct Chromium services', () => {
   });
 
   it('closes an app popup whose network setup failed', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const surface = chromiumOf((await openHandle(worker)).handle);
       const main = await testPage(surface);
@@ -509,7 +506,7 @@ describe('direct Chromium services', () => {
   });
 
   it('keeps applying scripts and clock changes when a background tab closes mid-call', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const surface = chromiumOf((await openHandle(worker)).handle);
       const main = await testPage(surface);
@@ -1319,7 +1316,7 @@ describe('direct Chromium services', () => {
   });
 
   it('exports local storage and IndexedDB after closing the last tab and before reopening a restored origin', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const { handle, events } = await openHandle(worker);
       const tab = await testPage(handle);
@@ -1464,7 +1461,7 @@ process.stdin.on('end', () => {
   });
 
   it('sends upload bytes to a connected browser without exposing the local path', async () => {
-    const { worker } = await startWorker({ connect: { cdpEndpoint: () => chrome.endpoint } }, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin }, connect: { cdpEndpoint: () => chrome.endpoint } });
     try {
       const surface = chromiumOf((await openHandle(worker)).handle);
       const tab = await testPage(surface);
@@ -1482,7 +1479,7 @@ process.stdin.on('end', () => {
   });
 
   it('routes and observes dedicated worker fetches with the configured headers', async () => {
-    const { worker } = await startWorker({ headers: { 'X-Gate': 'open' } }, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin }, headers: { 'X-Gate': 'open' } });
     try {
       const surface = chromiumOf((await openHandle(worker)).handle);
       const tab = await testPage(surface);
@@ -1518,7 +1515,7 @@ process.stdin.on('end', () => {
 
   // Its navigator.userAgent stays the browser's own: a service worker takes it as it starts, before any session can override it.
   it('gives a service worker the configured user agent and locale', async () => {
-    const { worker } = await startWorker({ userAgent: 'Dispatch/23', locale: 'de-DE' }, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ userAgent: 'Dispatch/23', locale: 'de-DE', app: { url: app.origin } });
     try {
       const tab = await testPage((await openHandle(worker)).handle);
       await tab.goto(app.origin);
@@ -1537,7 +1534,7 @@ process.stdin.on('end', () => {
   });
 
   it('records service-worker console output from the first script instruction', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const { handle, events } = await openHandle(worker);
       const tab = await testPage(handle);
@@ -1550,7 +1547,7 @@ process.stdin.on('end', () => {
   });
 
   it('keeps a page fetching through its service worker after an update restarts the old version', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const tab = await testPage((await openHandle(worker)).handle);
       await tab.goto(app.origin);
@@ -1577,7 +1574,7 @@ process.stdin.on('end', () => {
   });
 
   it('starts a shared worker that no handle sets up', async () => {
-    const { worker } = await startWorker({}, { app: appAt(app.origin) });
+    const { worker } = await startWorker({ app: { url: app.origin } });
     try {
       const tab = await testPage((await openHandle(worker)).handle);
       await tab.goto(app.origin);

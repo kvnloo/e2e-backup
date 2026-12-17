@@ -13,8 +13,8 @@ Set `coordinates: 'px'` on `mobile()` to keep physical pixels. Revyl Android and
 ```diff
   targets: [{
     name: 'android',
--   engine: mobile({ platform: 'android' }),
-+   engine: mobile({ platform: 'android', coordinates: 'px' }),
+-   engine: mobile({ platform: 'android', app: { bundleId: 'com.example.app' } }),
++   engine: mobile({ platform: 'android', coordinates: 'px', app: { bundleId: 'com.example.app' } }),
   }]
 ```
 

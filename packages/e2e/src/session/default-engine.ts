@@ -109,10 +109,21 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
     );
   }
   // The options object is the factory's argument, never a call itself, whatever its keys.
-  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup);
+  // `app` is the app under test: plain data such as launch arguments, which can hold a `package` key.
+  const options = ref.options === undefined ? undefined : await resolveEntries(ref.options, lookup, APP_KEY);
   try {
     return await (factory as (options: unknown) => unknown)(options);
   } catch (cause) {
+    // Without a config, the app comes from the open request, not from config keys the factory's message names.
+    // Only rewrite errors that actually complain about a missing app; other option refusals (such as packaged
+    // electron({ executablePath, env }) or mobile({}) missing platform) must pass through untouched.
+    if (
+      role === 'engine' &&
+      (ref.options === undefined || !Object.hasOwn(ref.options, 'app')) &&
+      MISSING_APP_ERROR.test(errorMessage(cause))
+    ) {
+      throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: ${describe(ref)} needs the app under test. ${hints.missingAppHint}`, { cause });
+    }
     // The factory's own refusal (`mobile()` without a platform) already says what to pass.
     if (isE2EError(cause)) throw cause;
     throw new ConfigurationError('INVALID_CONFIG', `${describe(ref)} refused its options: ${errorMessage(cause)}`, { cause });
@@ -130,10 +141,15 @@ async function resolveOptions(value: unknown, lookup: EngineLookup): Promise<unk
   return isFactoryRef(value) ? callFactory(value, lookup, 'option') : resolveEntries(value, lookup);
 }
 
-/** A copy of `value` with each of its values resolved. */
-async function resolveEntries(value: object, lookup: EngineLookup): Promise<Record<string, unknown>> {
+/** The factory option that names the app under test, passed on as data. */
+const APP_KEY = 'app';
+/** Matches a factory refusal specifically about a missing `app` option. */
+const MISSING_APP_ERROR = /\bneeds\b[^.\n]*\bapp\b/i;
+
+/** A copy of `value` with each of its values resolved, except the one under `dataKey`, which is copied as it is. */
+async function resolveEntries(value: object, lookup: EngineLookup, dataKey?: string): Promise<Record<string, unknown>> {
   const entries: [string, unknown][] = [];
-  for (const [key, item] of Object.entries(value)) entries.push([key, await resolveOptions(item, lookup)]);
+  for (const [key, item] of Object.entries(value)) entries.push([key, key === dataKey ? item : await resolveOptions(item, lookup)]);
   // Not assignment: a `__proto__` key from JSON stays an own property instead of becoming the object's prototype.
   return Object.fromEntries(entries);
 }

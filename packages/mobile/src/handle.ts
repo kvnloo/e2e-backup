@@ -52,6 +52,7 @@ async function operate<T>(
 /** The handle on `held`'s surface; disposing it revokes the surface and runs the worker's close once. */
 export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): MobileHandle {
   const handle: MobileHandle = {
+    mayWithhold: false,
     observe: (options, call) => operate(held, 'observe', call, (surface, budget) => surface.observe(call, options, budget)),
     locate: (expression, call) => operate(held, 'locate', call, (surface, budget) => surface.locate(expression, call, budget)),
     measureViewportIntersection: (ref, call) => operate(held, 'viewport intersection', call, (surface, budget) => surface.viewportIntersection(ref, call, budget)),

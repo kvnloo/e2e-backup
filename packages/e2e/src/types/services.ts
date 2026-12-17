@@ -1,7 +1,7 @@
 /**
  * Types for configured services, including the input to `defineService` and
- * the values tests and `env` functions receive. Re-exported from the
- * package entry.
+ * `server()`, and the values tests and `env` functions receive. Re-exported
+ * from the package entry.
  */
 
 /** Context passed to a service's `start` function. `Needs` is the service's `needs`. */
@@ -17,27 +17,31 @@ export type ServiceStartContext<Needs = {}> = {
    *   during the tests or while services are stopping.
    */
   readonly signal: AbortSignal;
+  // Spelled out, not `ServiceValues<Needs, Needs>`: that alias reaches this
+  // type again through `Service`'s `start`, so its measured variance depended
+  // on check order and could accept a `start` that reads services `needs` lacks.
   /**
    * The values of the services in `needs`, keyed by name. They're copies,
    * as tests get them: each function becomes an async function that runs in
    * the process that started the services.
    */
-  readonly services: ServiceValues<Needs, Needs>;
+  readonly services: { readonly [Name in keyof Needs]: ConfiguredServiceValue<Needs[Name], Name extends NeededName<Needs> ? true : false> };
 };
 
 /**
- * A dependency of the app under test (like an email API, an OAuth provider,
- * or a database) started before the app commands and stopped at the end of
- * the run. One instance is shared across all workers. `needs` is required
- * when `Needs` always holds a service, so a copy of the service, like
- * `{ ...seed }`, keeps it.
+ * A dependency of the app under test (like a dev server, an email API, an
+ * OAuth provider, or a database) started before the engines and stopped at the
+ * end of the run. One instance is shared across all workers and targets.
+ * `needs` is required when `Needs` always holds a service, so a copy of the
+ * service, like `{ ...seed }`, keeps it.
  */
 export type Service<Value extends object = object, AutoStart extends boolean = true, Needs extends ServiceNeeds = {}> = {
   /**
    * Whether the service starts in every run and `e2e mcp` session (default
-   * `true`). With `false`, it starts only when a target that runs tests, or
-   * a service that starts, needs it. Only the targets that list it in
-   * `needs` see its value. Other targets read `undefined`.
+   * `true`). With `false`, it starts only when a target that runs tests names
+   * it in its engine's `app: { service }` or `needs`, or a service that starts
+   * needs it. Only the targets that require it see its value. Other targets
+   * read `undefined`.
    */
   autoStart?: AutoStart;
   /**
@@ -80,6 +84,31 @@ export type ServiceMap = Readonly<Record<string, Service<object, boolean, Servic
  * the config's `services`. Each value is the same object `services` has.
  */
 export type ServiceNeeds = { readonly [name: string]: Service<object, boolean, ServiceNeeds> | undefined };
+
+/** The services a service needs: none for `needs: undefined`. */
+export type NeedsOf<Needs> = Needs extends undefined ? {} : Needs;
+
+/** The `autoStart` a service has: `undefined` starts it on its own, like `true`. */
+export type AutoStartOf<AutoStart> = Exclude<AutoStart, undefined> | (undefined extends AutoStart ? true : never);
+
+/**
+ * `Needs` with `never` for each name a member lists without `?` whose value
+ * may be `undefined`, like `needs: { backend: undefined }`, which needs a
+ * service that starts nothing. `ServiceNeeds` allows `undefined` values, so
+ * `ci ? { backend } : {}` fits it without `exactOptionalPropertyTypes`, where
+ * TypeScript types the `{}` as `{ backend?: undefined }`.
+ */
+export type PresentNeeds<Needs> = Needs extends unknown ? { readonly [Name in keyof Needs]: {} extends Pick<Needs, Name> ? Needs[Name] : Exclude<Needs[Name], undefined> } : never;
+
+/**
+ * Infer `autoStart` and `needs` separately from their checks. This keeps
+ * conditional needs intact and treats explicit undefined like omission
+ * without `exactOptionalPropertyTypes`.
+ */
+export type ServiceDeclaration<AutoStart, Needs> =
+  { readonly autoStart?: AutoStart } &
+  { readonly needs?: Needs } &
+  { readonly needs?: ServiceNeeds & NoInfer<PresentNeeds<Needs>> };
 
 /** Built-in classes that keep their type when copied with `v8.serialize`. */
 type CopiedValue = Date | RegExp | ReadonlyMap<unknown, unknown> | ReadonlySet<unknown> | ArrayBuffer | ArrayBufferView | Error;
@@ -164,7 +193,7 @@ export type ServiceValue<Value> = Value extends (...args: infer Args) => infer R
 
 /**
  * Service values from `Services`, keyed by name, as tests and `env` functions
- * receive them. `Needs` is a target's `needs`: a service with
+ * receive them. `Needs` is a target's or service's `needs`: a service with
  * `autoStart: false` is `undefined` unless `Needs` always has it under its
  * name.
  */
@@ -202,9 +231,79 @@ type ConfiguredServiceValue<Entry, Needed extends boolean> = Entry extends Servi
  * property, or one typed `undefined`, starts on its own.
  */
 type MayNotStart<Entry> = 'autoStart' extends keyof Entry
-  ? Entry extends { readonly autoStart?: infer AutoStart }
-    ? false extends AutoStart
-      ? true
-      : false
-    : false
+  ? false extends Entry['autoStart'] ? true : false
   : false;
+
+/** The value a `server()` service yields. */
+export type ServerValue = {
+  /** `http://<host>:<port>`, with an IPv6 host in brackets. */
+  readonly url: string;
+  readonly port: number;
+};
+
+/** Variables a `server()` process gets, an `undefined` value dropped. */
+type ServerEnv = Readonly<Record<string, string | undefined>>;
+
+/**
+ * What a `server()` `args` or `env` function receives: the port the server
+ * listens on, and the values of the services in its `needs`, keyed by name.
+ */
+export interface ServerContext<Needs = {}> {
+  readonly port: number;
+  readonly services: ServiceValues<Needs, Needs>;
+}
+
+/**
+ * Options of `server()`: a process the runner spawns, structured and never
+ * shell-interpreted, and the URL it polls until the process is ready.
+ */
+export interface ServerOptions<AutoStart extends boolean = boolean, Needs extends ServiceNeeds = {}> {
+  /** Resolved with `PATH`; never shell-interpreted. */
+  executable: string;
+  /**
+   * Passed verbatim, or built by a function called once per run, after the
+   * services in `needs` started, with the port and their values.
+   */
+  args?: readonly string[] | ((context: ServerContext<Needs>) => readonly string[]);
+  /** Working directory, resolved from the project root. */
+  cwd?: string;
+  /**
+   * Added to the inherited set. A function is called once per run, after the
+   * services in `needs` started, with the port and their values. An
+   * `undefined` value is dropped. The child otherwise inherits only `PATH`,
+   * `HOME`, the temp-directory variables, and `inheritEnv`.
+   */
+  env?: ServerEnv | ((context: ServerContext<Needs>) => ServerEnv | Promise<ServerEnv>);
+  /**
+   * Variables copied from the runner's environment when set: exact names, or
+   * prefixes ending in `*` (`'STRIPE_*'`). `env` wins. A bare `'*'` is
+   * `INVALID_CONFIG`.
+   */
+  inheritEnv?: readonly string[];
+  /** Fixed port, 1 through 65535. Omitted, each run picks a free port on `host`, so runs of one config never collide. */
+  port?: number;
+  /** The loopback or interface the server listens on; default `127.0.0.1`. */
+  host?: string;
+  /** Path polled on the server's URL until it answers 200 through 499; default `/`. */
+  readyPath?: string;
+  /** Milliseconds the `env` function gets to return, and then the readiness probe gets; default 60000 each. */
+  startupTimeout?: number;
+  /** Grace period before the process group is force-killed, in milliseconds; default 10000. */
+  shutdownTimeout?: number;
+  /** File inside the project root that receives the process's stdout and stderr, appended. Omitted discards output. */
+  log?: string;
+  /**
+   * Use a process already answering on the readiness URL instead of spawning
+   * one; nothing is started or stopped. Needs a fixed `port`. Off by
+   * default, and ignored in CI.
+   */
+  reuseExisting?: boolean;
+  /** Whether every run starts the server; default `true`. See `Service.autoStart`. */
+  autoStart?: AutoStart;
+  /**
+   * The services this server uses, keyed by the names they have in `services`.
+   * They start before this server, even with `autoStart: false`, and stop
+   * after it. `args` and `env` get their values.
+   */
+  needs?: Needs;
+}

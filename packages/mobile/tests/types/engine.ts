@@ -15,19 +15,24 @@ import type {
   ViewportSize as EntryViewportSize,
 } from '../../src/engine-entry.ts';
 
-void (mobile({ platform: 'ios' }) satisfies MobileEngine);
-void (mobile({ platform: 'ios' }) satisfies Engine<MobileResource, string, MobileExtension>);
+// @ts-expect-error the app needs an installed bundle or a build
+mobile({ platform: 'ios', app: {} });
+// @ts-expect-error identity belongs to the target or launch
+mobile({ platform: 'ios', app: { bundleId: 'shop', identity: 'stable' } });
+mobile({ platform: 'ios', app: { bundleId: 'shop', appPath: 'Shop.app' } });
+void (mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }) satisfies MobileEngine);
+void (mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }) satisfies Engine<MobileResource, string, MobileExtension>);
 // Accepted wherever any engine is, as `launch()` and a target's `engine` take one.
-void (mobile({ platform: 'ios' }) satisfies Engine<MobileResource>);
+void (mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }) satisfies Engine<MobileResource>);
 declare const handle: Engine<MobileResource, string, MobileExtension, MobileLaunchOptions>;
 handle satisfies MobileEngine;
 handle satisfies EntryMobileEngine;
 // What a worker opens is a session handle whose `extend` adds the device's members to `context`, flat.
 declare const opened: MobileHandle;
-opened satisfies EngineSessionHandle<MobileExtension>;
-mobile({ platform: 'ios' }).platform satisfies 'ios' | undefined;
+(opened satisfies EngineSessionHandle<MobileExtension>);
+(mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }).platform satisfies 'ios' | undefined);
 // @ts-expect-error an iOS handle isn't an Android one
-mobile({ platform: 'ios' }).platform satisfies 'android' | undefined;
+(mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }).platform satisfies 'android' | undefined);
 
 declare const mobileContext: MobileContext;
 declare const entryContext: EntryContext;
@@ -41,7 +46,7 @@ fixtures.context.metadata.deviceId satisfies string;
 fixtures.context.platform satisfies 'ios' | 'android';
 fixtures.context satisfies TestContext;
 void (fixtures.context.storage.clear() satisfies Promise<void>);
-await using devices = prepare(mobile({ platform: 'ios' }));
+await using devices = prepare(mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }));
 const phone = await launchCore(devices);
 phone satisfies Context<MobileEngine<'ios'>>;
 phone satisfies Context;
@@ -125,7 +130,7 @@ test('a mobile context drives its device through its own members', async ({ cont
 });
 
 // Inferred from a config, `context` stays a test fixture: the device outlives a test, the context does not.
-const mobileConfig = { targets: [{ engine: mobile({ platform: 'ios' }) }] } as const;
+const mobileConfig = { targets: [{ engine: mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }) }] } as const;
 const configTest = baseTest.extend<{}, {}, typeof mobileConfig>();
 configTest('reads the mobile context', async ({ context }) => { context.screen satisfies MobileFixtures['screen']; });
 configTest.beforeAll(async ({ platform }) => { platform satisfies unknown; });
@@ -135,7 +140,7 @@ configTest.beforeAll(async ({ device: workerDevice }) => { await workerDevice.lo
 configTest.beforeAll(async ({ context }) => { context.name satisfies unknown; });
 
 // createTest preserves the mobile context type on launch().
-const createdMobileTest = createTest(defineConfig({ targets: [{ engine: mobile({ platform: 'ios' }) }] }));
+const createdMobileTest = createTest(defineConfig({ targets: [{ engine: mobile({ app: { bundleId: 'Settings' }, platform: 'ios' }) }] }));
 createdMobileTest('preserves mobile context on launch()', async ({ launch }) => {
   const second = await launch({ name: 'second' });
   await second.setLocale('pl-PL');
