@@ -36,7 +36,7 @@ import { checkAppPath, inheritedEnv, sleep, sweepStateDirectories } from './laun
 import { launchArgumentList, type DesktopApp } from './app.ts';
 import type { WindowsRead } from './launch-report.ts';
 import { QUIT, STATUS_ITEMS_UNREAD, windowReadable } from './launch-wait.ts';
-import { ancestors, bounded, holds, pressable, sameNode, sameRects, takesPress, wholeInReadWithItemsOutOfView } from './node-checks.ts';
+import { ancestors, bounded, holds, pressable, sameNode, sameRect, sameRects, takesPress, wholeInReadWithItemsOutOfView } from './node-checks.ts';
 import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type ProjectOptions, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
 import { describeCapture, windowPng } from './png.ts';
@@ -89,6 +89,14 @@ function unsupported(text: string): EngineError {
 
 function invalidState(text: string): EngineError {
   return new EngineError('INVALID_STATE', text, { retryable: false });
+}
+
+function checkPointsInWindow(points: readonly ViewportPoint[], bounds: Rect, what: 'click' | 'drag'): void {
+  for (const point of points) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 || point.x >= bounds.width || point.y >= bounds.height) {
+      throw notActionable(`(${point.x}, ${point.y}) is outside the ${bounds.width}x${bounds.height} window; a ${what} there would land on another app`);
+    }
+  }
 }
 
 function withDeadline(operation: EngineCall): EngineCall {
@@ -1157,20 +1165,23 @@ export class DesktopSurface {
     readonly sheet: string | undefined;
     readonly sourceRef: string | undefined;
     readonly targetRef: string | undefined;
+    readonly sourceWindow: Rect;
+    readonly targetWindow: Rect;
   }> {
     const sourceRead = await this.capture(operation, windowId, false, !source.interactive, source.offscreenItems);
     if (sourceRead?.cutShort === true) throw partialRead(`whether node ${source.id} is still on screen`);
     if (sourceRead?.truncated === true) {
       throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${source.id} cannot be told`, { retryable: true });
     }
-    const freshSource = [...(sourceRead?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, source));
+    if (sourceRead === undefined) throw new EngineError('NODE_STALE', `node ${source.id} (${source.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
+    const freshSource = [...sourceRead.bindings.values()].find((candidate) => sameNode(candidate, source));
     if (freshSource === undefined) throw new EngineError('NODE_STALE', `node ${source.id} (${source.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
     if (freshSource.states?.hidden === true) throw notActionable(`node ${source.id} is not on screen; scroll it into view first`);
     const fromRect = freshSource.rect;
     if (fromRect === undefined || fromRect.width <= 0 || fromRect.height <= 0) throw notActionable(`node ${source.id} (${source.role ?? 'unknown'}) has no box on screen to drag`);
     const from = { x: fromRect.x + fromRect.width / 2, y: fromRect.y + fromRect.height / 2 };
-    const around = new Set(sourceRead === undefined ? [] : ancestors(sourceRead.root, freshSource.id));
-    const other = [...(sourceRead?.bindings.values() ?? [])].find(
+    const around = new Set(ancestors(sourceRead.root, freshSource.id));
+    const other = [...sourceRead.bindings.values()].find(
       (candidate) =>
         candidate.id !== freshSource.id &&
         (!around.has(candidate.id) || (source.ref === undefined && pressable(candidate))) &&
@@ -1184,7 +1195,8 @@ export class DesktopSurface {
     const sameRead = source.interactive === target.interactive && source.offscreenItems === target.offscreenItems;
     const targetRead = sameRead ? sourceRead : await this.capture(operation, windowId, false, !target.interactive, target.offscreenItems);
     if (targetRead?.cutShort === true) throw partialRead(`whether node ${target.id} is still on screen`);
-    const freshTarget = [...(targetRead?.bindings.values() ?? [])].find((candidate) => sameNode(candidate, target));
+    if (targetRead === undefined) throw new EngineError('NODE_STALE', `node ${target.id} (${target.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
+    const freshTarget = [...targetRead.bindings.values()].find((candidate) => sameNode(candidate, target));
     if (freshTarget === undefined) throw new EngineError('NODE_STALE', `node ${target.id} (${target.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
     if (freshTarget.states?.hidden === true) throw notActionable(`node ${target.id} is not on screen; scroll it into view first`);
     const toRect = freshTarget.rect;
@@ -1192,7 +1204,7 @@ export class DesktopSurface {
     const to = { x: toRect.x + toRect.width / 2, y: toRect.y + toRect.height / 2 };
     const sourceRef = source.ref === undefined ? undefined : (freshSource.ref ?? source.ref);
     const targetRef = freshTarget.ref ?? target.ref;
-    return { from, to, sheet: targetRead?.sheet ?? sourceRead?.sheet, sourceRef, targetRef };
+    return { from, to, sheet: targetRead.sheet ?? sourceRead.sheet, sourceRef, targetRef, sourceWindow: sourceRead.window, targetWindow: targetRead.window };
   }
 
   private async dragNode(source: NodeBinding, targetRef: NodeRef, where: CallWindow, operation: EngineCall): Promise<void> {
@@ -1208,16 +1220,21 @@ export class DesktopSurface {
     if (target.states?.hidden === true) throw notActionable(`node ${target.id} is not on screen; scroll it into view first`);
     let measured = await this.measureDragEndpoints(source, target, source.windowId, operation);
     this.points.taken(where, { id: source.windowId, sheet: measured.sheet });
-    const resolved = await this.resolvePointWindow([measured.from, measured.to], 'drag', operation);
-    if (resolved.refocused) {
-      // Bringing an unfocused or resized window forward can reflow its layout: re-measure both nodes before dragging.
+    // Locator endpoints can reflow when the window focuses or resizes, so raise first and validate bounds after any re-measurement.
+    const resolved = await this.resolvePointWindow(undefined, 'drag', operation);
+    const geometryChanged = !sameRect(measured.sourceWindow, resolved.bounds) || !sameRect(measured.targetWindow, resolved.bounds);
+    if (resolved.refocused || geometryChanged) {
+      // Bringing an unfocused window forward or resizing/moving it between measurement and dispatch can reflow its layout: re-measure both nodes before dragging.
       measured = await this.measureDragEndpoints(source, target, source.windowId, operation);
-      for (const point of [measured.from, measured.to]) {
-        if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 || point.x >= resolved.bounds.width || point.y >= resolved.bounds.height) {
-          throw notActionable(`(${point.x}, ${point.y}) is outside the ${resolved.bounds.width}x${resolved.bounds.height} window; a drag there would land on another app`);
-        }
+      const change = sheetChange(resolved.sheetNow, measured.sheet);
+      if (change !== undefined) {
+        throw notActionable(`${change} while re-measuring the drag, and the drag could land on something else; observe again`);
+      }
+      if (!sameRect(measured.sourceWindow, resolved.bounds) || !sameRect(measured.targetWindow, resolved.bounds)) {
+        throw new EngineError('NODE_STALE', 'the window moved or changed size while re-measuring the drag; observe again', { retryable: true });
       }
     }
+    checkPointsInWindow([measured.from, measured.to], resolved.bounds, 'drag');
     await this.dispatchDrag(measured.from, measured.to, resolved, operation, measured.sourceRef === undefined, measured.sourceRef, measured.targetRef);
   }
 
@@ -1237,7 +1254,7 @@ export class DesktopSurface {
   }
 
   private async resolvePointWindow(
-    points: readonly ViewportPoint[],
+    points: readonly ViewportPoint[] | undefined,
     what: 'click' | 'drag',
     operation: EngineCall,
   ): Promise<{ readonly pid: number; readonly windowId: string; readonly bounds: Rect; readonly sheetNow: string | undefined; readonly refocused: boolean }> {
@@ -1248,11 +1265,7 @@ export class DesktopSurface {
     const target = where.kind === 'active' && measured === undefined ? this.activeWindow(windows) : windows.find((candidate) => candidate.id === measured);
     const window = target?.bounds;
     if (target === undefined || window === undefined) throw notActionable('the window the point was taken from is no longer on screen; observe again');
-    for (const point of points) {
-      if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 || point.x >= window.width || point.y >= window.height) {
-        throw notActionable(`(${point.x}, ${point.y}) is outside the ${window.width}x${window.height} window; a ${what} there would land on another app`);
-      }
-    }
+    if (points !== undefined) checkPointsInWindow(points, window, what);
     const pid = this.appProcess.pid;
     if (pid === undefined) throw invalidState('the app is not running; open it with app.open()');
     await this.raise(pid, target.id, operation);
@@ -1264,12 +1277,8 @@ export class DesktopSurface {
     const sheetNow = sheetKey(forward);
     const change = sheetChange(sheetThen, sheetNow);
     if (change !== undefined) throw notActionable(`${change} since the point was taken, and the ${what} could land on something else; observe again`);
-    for (const point of points) {
-      if (point.x >= focused.width || point.y >= focused.height) {
-        throw notActionable(`(${point.x}, ${point.y}) is outside the ${focused.width}x${focused.height} window; a ${what} there would land on another app`);
-      }
-    }
-    const refocused = target.is_focused !== true || focused.width !== window.width || focused.height !== window.height;
+    if (points !== undefined) checkPointsInWindow(points, focused, what);
+    const refocused = target.is_focused !== true || !sameRect(focused, window);
     return { pid, windowId: target.id, bounds: focused, sheetNow, refocused };
   }
 
