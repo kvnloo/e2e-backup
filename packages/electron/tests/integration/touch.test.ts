@@ -294,42 +294,99 @@ describe('electron({ touchscreen: true })', () => {
   it('swipes a list whose touch takes the window to another document, and is done', async () => {
     const { handle, find, evaluate } = await launch(true);
     await evaluate(() => document.getElementById('list')?.addEventListener('touchend', () => { location.href = 'about:blank'; }));
-    await expect(handle.perform(await find('list', 'Items'), { kind: 'swipe', direction: 'down' }, callOf())).resolves.toBeUndefined();
+    await expect(handle.perform(await find('list', 'Items'), { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, callOf())).resolves.toBeUndefined();
   });
 
-  it('swipes a list with a finger as far as a wheel swipe scrolls it, and the list stops where the finger lifted', async () => {
+  it.each([
+    [0.5, 1],
+    [0.65, 1],
+    [0.6501, 2],
+    [0.75, 2],
+    [1, 2],
+  ])('swipes a list with a finger at least %s of the list, in %s equal drags of at most 0.65 of it', async (distance, drags) => {
+    const { handle, find, touches, evaluate } = await launch(true);
+    await handle.perform(await find('list', 'Items'), { kind: 'swipe', direction: 'down', distance, durationMs: 400 }, callOf());
+    // Each drag moves the finger as far as its share of the list's 150px, and further by the few pixels Chromium waits before a touch pans.
+    const travel = (150 * distance) / drags;
+    const recorded = await touches();
+    const starts = recorded.filter((touch) => touch.type === 'touchstart');
+    const ends = recorded.filter((touch) => touch.type === 'touchend');
+    expect(starts).toHaveLength(drags);
+    expect(ends).toHaveLength(drags);
+    for (const [index, start] of starts.entries()) {
+      const moved = start.y - (ends[index]?.y ?? start.y);
+      expect(moved).toBeGreaterThanOrEqual(travel);
+      expect(moved).toBeLessThanOrEqual(travel + 20);
+    }
+    // Each drag scrolls its share rounded to a whole pixel, and the list may coast on past that.
+    await expect.poll(() => evaluate(() => document.getElementById('list')?.scrollTop ?? -1)).toBeGreaterThanOrEqual(Math.floor(150 * distance));
+  });
+
+  it('scrolls a list further on a shorter swipe, which lifts the finger faster', async () => {
+    const scrolled: number[] = [];
+    for (const durationMs of [2_000, 100]) {
+      const { handle, find, evaluate } = await launch(true);
+      await handle.perform(await find('list', 'Items'), { kind: 'swipe', direction: 'down', distance: 0.5, durationMs }, callOf());
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      scrolled.push(await evaluate(() => document.getElementById('list')?.scrollTop ?? -1));
+    }
+    const [slow = 0, fast = 0] = scrolled;
+    expect(slow).toBeGreaterThanOrEqual(75);
+    expect(fast).toBeGreaterThan(slow);
+  });
+
+  it('sends no drag of a split swipe when its timeout has no room for every drag', async () => {
+    const { handle, find, heard } = await launch(true);
+    const error = await handle.perform(await find('list', 'Items'), { kind: 'swipe', direction: 'down', distance: 1, durationMs: 2_000 }, callOf(undefined, 3_000)).then(() => undefined, (cause: unknown) => cause);
+    expect(error).toMatchObject({ code: 'OPERATION_TIMEOUT', cause: { code: 'OPERATION_TIMEOUT' } });
+    expect(await heard()).toEqual([]);
+  });
+
+  it('starts no later drag of a split swipe once its timeout has no room for it, and reports the swipe as possibly committed', async () => {
     const { handle, find, heard, evaluate } = await launch(true);
-    const scrolled = (): Promise<number> => evaluate(() => document.getElementById('list')?.scrollTop ?? -1);
-    const list = await find('list', 'Items');
-    await handle.perform(list, { kind: 'swipe', direction: 'down' }, callOf());
-    const after = await scrolled();
-    // Half the list's 150px height, as a wheel swipe scrolls it.
-    expect(after).toBeGreaterThanOrEqual(71);
-    expect(after).toBeLessThanOrEqual(79);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(await scrolled()).toBe(after);
-    expect(await heard()).toEqual(['pointerdown:touch:list', 'touchstart::list', 'touchend::list']);
-    await evaluate(() => document.getElementById('list')?.scrollTo(0, 0));
-    await handle.perform(list, { kind: 'swipe', direction: 'down', momentum: 'slow' }, callOf());
-    // Three quarters of it.
-    expect(await scrolled()).toBeGreaterThanOrEqual(108);
-    expect(await scrolled()).toBeLessThanOrEqual(117);
+    // The first touch holds the page long enough that the first drag ends with less time left than a drag takes, and
+    // seconds before the call's end, so a hidden window's slow frames cannot cut the first drag short.
+    await evaluate(() => {
+      let touches = 0;
+      document.getElementById('list')?.addEventListener('touchstart', () => {
+        touches += 1;
+        if (touches === 1) {
+          const end = Date.now() + 2_500;
+          while (Date.now() < end);
+        }
+      }, { passive: false });
+    });
+    const error = await handle.perform(await find('list', 'Items'), { kind: 'swipe', direction: 'down', distance: 1, durationMs: 3_000 }, callOf(undefined, 8_000)).then(() => undefined, (cause: unknown) => cause);
+    expect(error).toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', cause: { code: 'OPERATION_TIMEOUT' } });
+    // Chromium sends the touchend of a touch that scrolls without waiting for the page, so the page can read it later.
+    await expect.poll(async () => (await heard()).filter((event) => event.startsWith('touch'))).toEqual(['touchstart::list', 'touchend::list']);
   });
 
-  it('flings a list on a fast swipe, past where a slow one stops', async () => {
-    const { handle, find, evaluate } = await launch(true);
-    await handle.perform(await find('list', 'Items'), { kind: 'swipe', direction: 'down', momentum: 'fast' }, callOf());
-    await expect.poll(() => evaluate(() => document.getElementById('list')?.scrollTop)).toBeGreaterThan(150);
+  it('reports a split swipe whose later drag is cut short by its timeout as possibly committed', async () => {
+    const { handle, find, heard, evaluate } = await launch(true);
+    // The second touch holds the page past the call's end. The call leaves the second drag room to start even when a
+    // hidden window's slow frames hold the first drag's lift for a second or two.
+    await evaluate(() => {
+      let touches = 0;
+      document.getElementById('list')?.addEventListener('touchstart', () => {
+        touches += 1;
+        if (touches === 2) {
+          const end = Date.now() + 4_000;
+          while (Date.now() < end);
+        }
+      }, { passive: false });
+    });
+    const error = await handle.perform(await find('list', 'Items'), { kind: 'swipe', direction: 'down', distance: 1, durationMs: 300 }, callOf(undefined, 4_000)).then(() => undefined, (cause: unknown) => cause);
+    expect(error).toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', cause: { code: 'OPERATION_TIMEOUT' } });
+    await expect.poll(async () => (await heard()).filter((event) => event.startsWith('touch')), { timeout: 8_000 }).toEqual(['touchstart::list', 'touchend::list', 'touchstart::list', 'touchcancel::list']);
   });
 
   it('starts a swipe on the part of a list its wrapper leaves in view', async () => {
     const { handle, find, heard, evaluate } = await launch(true, mainOf(CLIPPED_PAGE));
-    await handle.perform(await find('list', 'Feed'), { kind: 'swipe', direction: 'down' }, callOf());
+    await handle.perform(await find('list', 'Feed'), { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, callOf());
     expect(await heard()).toEqual(['pointerdown:touch:feed', 'touchstart::feed', 'touchend::feed']);
-    // Half the list's 300px height.
-    const after = await evaluate(() => document.getElementById('feed')?.scrollTop);
-    expect(after).toBeGreaterThanOrEqual(146);
-    expect(after).toBeLessThanOrEqual(154);
+    // Half the list's 300px height, and further as the list coasts on.
+    expect(await evaluate(() => document.getElementById('feed')?.scrollTop)).toBeGreaterThanOrEqual(150);
   });
 
   it.each([
@@ -339,7 +396,7 @@ describe('electron({ touchscreen: true })', () => {
   ])('swipes a list inside %s from the part of it in view', async (_name, wrapper) => {
     const list = '<div id="feed" role="list" aria-label="Feed" style="height: 150px; overflow: auto"><div style="height: 2000px">Rows</div></div>';
     const { handle, find, evaluate } = await launch(true, mainOf(`<title>Wrapped</title><style>body { margin: 0 }</style>${wrapper.replace('LIST', list)}`));
-    await handle.perform(await find('list', 'Feed'), { kind: 'swipe', direction: 'down' }, callOf());
+    await handle.perform(await find('list', 'Feed'), { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, callOf());
     expect(await evaluate(() => document.getElementById('feed')?.scrollTop)).toBeGreaterThan(0);
   });
 
@@ -359,13 +416,13 @@ describe('electron({ touchscreen: true })', () => {
 
   it('refuses a swipe that would start where another element covers the list, before the finger goes down', async () => {
     const { handle, find, heard } = await launch(true, mainOf(COVERED_PAGE));
-    await expect(handle.perform(await find('list', 'Feed'), { kind: 'swipe', direction: 'down' }, callOf(undefined, 2_000))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    await expect(handle.perform(await find('list', 'Feed'), { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, callOf(undefined, 2_000))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
     expect(await heard()).toEqual([]);
   });
 
   it('scrolls a list whose lower part a fixed footer covers to the window centre, then swipes it', async () => {
     const { handle, find, evaluate } = await launch(true, mainOf(FOOTER_PAGE));
-    await handle.perform(await find('list', 'Feed'), { kind: 'swipe', direction: 'down' }, callOf());
+    await handle.perform(await find('list', 'Feed'), { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, callOf());
     expect(await evaluate(() => document.getElementById('feed')?.scrollTop)).toBeGreaterThan(0);
   });
 
@@ -459,7 +516,8 @@ describe('electron({ touchscreen: true })', () => {
     ['tap with Shift', 'button', 'Close', { kind: 'tap', modifiers: ['Shift'] }],
     ['doubleTap', 'button', 'Close', { kind: 'doubleTap' }],
     ['longPress', 'button', 'Close', { kind: 'longPress', durationMs: 300 }],
-    ['swipe', 'list', 'Items', { kind: 'swipe', direction: 'down' }],
+    ['swipe', 'list', 'Items', { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }],
+    ['swipe of two drags', 'list', 'Items', { kind: 'swipe', direction: 'down', distance: 1, durationMs: 400 }],
     ['dragTo', 'button', 'Close', 'dragTo'],
   ];
 
@@ -545,6 +603,8 @@ const SERVED: Record<string, string> = {
   globalThis.taps = [];
   for (const type of ['touchstart', 'click']) document.addEventListener(type, (event) => taps.push(type + ':' + event.target.id), { capture: true, passive: true });
 </script>`,
+  // A pane that covers the window's centre and ends 40px below it, above a page that scrolls.
+  '/pane-past-centre': `<title>Pane past centre</title><style>body { margin: 0 }</style><div role="list" style="height: calc(50vh + 40px); overflow: auto"><div style="height: 4000px">Rows</div></div><div style="height: 3000px"></div>`,
   '/nav': '<title>Nav</title><a href="/next">Next</a>',
   '/disabled-on-scroll': `<title>Disabled on scroll</title><style>body { margin: 0; height: 3000px }</style>
 <button id="go" style="position: absolute; left: 0; top: 2000px; width: 120px; height: 60px">Go</button>
@@ -758,6 +818,14 @@ describe('electron({ touchscreen: true }) through the public API', () => {
     await box.check();
     expect(await screen.evaluate(() => window.seen)).toEqual(['LABEL']);
     expect(await box.isChecked()).toBe(true);
+  });
+
+  it('starts a window swipe on the scroll container under the window\'s centre, sized by it, when the container ends just past the centre', async () => {
+    const { screen } = await openOn('/pane-past-centre');
+    await screen.swipe({ direction: 'down' });
+    const height = await screen.evaluate(() => document.querySelector('[role="list"]')?.clientHeight ?? 0);
+    await expect.poll(() => screen.evaluate(() => document.querySelector('[role="list"]')?.scrollTop ?? -1)).toBeGreaterThanOrEqual(Math.floor(height * 0.5));
+    expect(await screen.evaluate(() => window.scrollY)).toBe(0);
   });
 
   it('taps and swipes inside a frame of another site', async () => {

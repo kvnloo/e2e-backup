@@ -204,6 +204,12 @@ reads `1` from its first script. Older Electron releases read `0`.
   `screen.doubleTapAt()`, and `screen.swipe()` that close their own window
   succeed as long as the app stays open. Touch `check()` and `uncheck()`
   follow the [closing-window rules](#windows-and-the-active-window).
+- For a touch `swipe()` or `screen.swipe({ direction })`, each drag covers at
+  most `0.65` of the element (or of the scroll container under the screen's
+  center, or the window if none is there), so larger `distance` values split
+  into equal drags. Each drag takes `duration`, content can coast past
+  `distance`, and a shorter `duration` scrolls further. If the remaining timeout
+  can't fit every drag, the swipe fails before touching the screen.
 - A touch `dragTo()` sends touch events and doesn't start HTML drag and drop
   on `draggable="true"` elements.
 

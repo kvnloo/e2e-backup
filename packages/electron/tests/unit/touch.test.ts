@@ -6,7 +6,7 @@ import { withBudget } from '../../src/budget.ts';
 import { Connection, type Session } from '../../src/cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, Touchscreen } from '../../src/cdp/input.ts';
 import { followOtherRenderers, type DevTools } from '../../src/devtools.ts';
-import { viewportSize } from '../../src/in-page/node-ops.ts';
+import { scrollExtent, viewportSize } from '../../src/in-page/node-ops.ts';
 import { PageTarget } from '../../src/page.ts';
 import type { AppWindow } from '../../src/windows.ts';
 
@@ -23,6 +23,8 @@ type WindowOptions = {
   readonly closeAt?: string;
   /** Drops the connection once the send of this touch event type was answered: the window closes with no target destroyed. */
   readonly dropAfter?: string;
+  /** Takes the window to another document once the send of this touch event type was answered. */
+  readonly navigateAfter?: string;
   /** Answers the send of this touch event type only after 500ms, as a renderer busy with a long task. */
   readonly slowAt?: string;
   /** The content box of every node, read again on each call. */
@@ -34,6 +36,7 @@ function windowOf(options: WindowOptions = {}): { readonly window: AppWindow; re
   const sent: Sent[] = [];
   let closed = false;
   let destroyed = false;
+  let generation = 0;
   const session = {
     send: async (method: string, params: Record<string, unknown> = {}) => {
       if (closed) throw new Error('Target closed');
@@ -46,6 +49,7 @@ function windowOf(options: WindowOptions = {}): { readonly window: AppWindow; re
         throw new Error('Target closed');
       }
       if (type === options.dropAfter) closed = true;
+      if (type === options.navigateAfter) generation += 1;
       if (type === options.slowAt) await new Promise((resolve) => setTimeout(resolve, 500));
       if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: VIEWPORT.width, clientHeight: VIEWPORT.height } };
       if (method === 'DOM.getContentQuads' && options.box !== undefined) {
@@ -64,8 +68,17 @@ function windowOf(options: WindowOptions = {}): { readonly window: AppWindow; re
     mouse: new Mouse(target, keyboard, held),
     touchscreen: new Touchscreen(target, keyboard),
     isClosed: () => closed,
+    get generation() {
+      return generation;
+    },
     closedAlone: () => Promise.resolve(destroyed),
-    evaluate: (fn: unknown) => (closed ? Promise.reject(new Error('Target closed')) : Promise.resolve(fn === viewportSize ? VIEWPORT : undefined)),
+    evaluate: (fn: unknown, direction?: string) => {
+      if (closed) return Promise.reject(new Error('Target closed'));
+      if (fn === viewportSize) return Promise.resolve(VIEWPORT);
+      // No container scrolls in the window, so a swipe of the window measures the window.
+      if (fn === scrollExtent) return Promise.resolve({ extent: direction === 'left' || direction === 'right' ? VIEWPORT.width : VIEWPORT.height });
+      return Promise.resolve(undefined);
+    },
   };
   return {
     window: { page } as unknown as AppWindow,
@@ -103,7 +116,7 @@ function nodeOps(hit: (x: number, y: number) => { readonly ok: boolean; readonly
 
 /** Swipes a node the way the engine does: within one operation's budget. */
 function swipeOn(window: AppWindow, devtools: DevTools, operation = call()): Promise<void> {
-  return withBudget(operation, 'swipe', (budget) => performOnNode(context(true, devtools), window, 7, { kind: 'swipe', direction: 'down' }, budget));
+  return withBudget(operation, 'swipe', (budget) => performOnNode(context(true, devtools), window, 7, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, budget));
 }
 
 /** When each event `sent` records from now on was sent, read by the event: NaN for one never sent. */
@@ -260,7 +273,7 @@ describe('a touchscreen', () => {
 
   it('swipes the content down by moving the finger up, and lifts it at the end of the path', async () => {
     const { window, sent } = windowOf();
-    await at(window, { kind: 'swipe', direction: 'down' });
+    await at(window, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 });
     const touches = sent.filter((event) => event.method === 'Input.dispatchTouchEvent');
     const [start] = touches;
     const last = touches.at(-2);
@@ -270,18 +283,22 @@ describe('a touchscreen', () => {
     expect(touches.at(-1)?.type).toBe('touchEnd');
   });
 
-  it('lifts a fast swipe while the finger still moves, so the page flings on', async () => {
+  it('lifts a swipe while the finger still moves, so the page coasts on', async () => {
     const { window, sent } = windowOf();
-    await at(window, { kind: 'swipe', direction: 'right', momentum: 'fast' });
-    const touches = sent.filter((event) => event.method === 'Input.dispatchTouchEvent');
+    const time = timed(sent);
+    await at(window, { kind: 'swipe', direction: 'right', distance: 0.5, durationMs: 400 });
+    const touches = touchesOf(sent);
+    expect(touches.at(-1)?.type).toBe('touchEnd');
     expect(touches.at(-2)?.touchPoints?.[0]).toEqual({ x: 1, y: 150 });
     expect(touches.at(-3)?.touchPoints).not.toEqual(touches.at(-2)?.touchPoints);
+    // A finger that rested before its last moves or its lift, 60 ms for Chromium to take it to have stopped, would end the coast.
+    for (const index of [-3, -2, -1]) expect(time(touches.at(index)) - time(touches.at(index - 1))).toBeLessThan(50);
   });
 
   it('refuses a swipe with no room on screen before the finger goes down', async () => {
     const { window, sent } = windowOf();
     await expect(
-      withBudget(call(), 'swipe', (budget) => performAtPoint(context(true), window, { x: 395, y: 150 }, { kind: 'swipe', direction: 'left' }, budget)),
+      withBudget(call(), 'swipe', (budget) => performAtPoint(context(true), window, { x: 395, y: 150 }, { kind: 'swipe', direction: 'left', distance: 0.5, durationMs: 400 }, budget)),
     ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
     expect(touchesOf(sent)).toEqual([]);
   });
@@ -392,7 +409,7 @@ describe('a touchscreen', () => {
 
   it('swipes the window from its centre', async () => {
     const { window, sent } = windowOf();
-    await withBudget(call(), 'swipe', (budget) => swipeWindow(context(true), window, { kind: 'swipe', direction: 'up' }, budget));
+    await withBudget(call(), 'swipe', (budget) => swipeWindow(context(true), window, { kind: 'swipe', direction: 'up', distance: 0.5, durationMs: 400 }, budget));
     const touches = sent.filter((event) => event.method === 'Input.dispatchTouchEvent');
     // Half the height and the slop, centred on the window's centre.
     expect(touches[0]?.touchPoints?.[0]).toEqual({ x: 200, y: 68 });
@@ -404,7 +421,8 @@ describe('a touchscreen', () => {
     ['doubleTap', { kind: 'doubleTap' }, 'touchEnd'],
     ['longPress', { kind: 'longPress', durationMs: 50 }, 'touchStart'],
     ['dragTo', { kind: 'dragTo', target: { x: 200, y: 150 } }, 'touchMove'],
-    ['swipe', { kind: 'swipe', direction: 'down' }, 'touchMove'],
+    ['swipe', { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, 'touchMove'],
+    ['swipe of two drags', { kind: 'swipe', direction: 'down', distance: 1, durationMs: 400 }, 'touchEnd'],
   ] satisfies [string, PointerAction, string][])('succeeds at a %s whose window closes once the finger went down', async (_name, action, closeAt) => {
     const { window, sent } = windowOf({ closeAt });
     await expect(at(window, action)).resolves.toBeUndefined();
@@ -435,7 +453,19 @@ describe('a touchscreen', () => {
 
   it('reports a swipe whose connection to the app dropped once the finger lifted as one that may have landed', async () => {
     const { window } = windowOf({ dropAfter: 'touchEnd' });
-    await expect(withBudget(call(), 'swipe', (budget) => swipeWindow(context(true), window, { kind: 'swipe', direction: 'up' }, budget))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect(withBudget(call(), 'swipe', (budget) => swipeWindow(context(true), window, { kind: 'swipe', direction: 'up', distance: 0.5, durationMs: 400 }, budget))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+  });
+
+  it('reports a swipe of two drags whose app quit between its drags as one that may have landed, and sends no second drag', async () => {
+    const { window, sent } = windowOf({ dropAfter: 'touchEnd' });
+    await expect(at(window, { kind: 'swipe', direction: 'down', distance: 1, durationMs: 400 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(kinds(touchesOf(sent)).filter((kind) => kind === 'TouchEvent touchStart')).toHaveLength(1);
+  });
+
+  it('stops a swipe of two drags whose first drag took its window to another document, as done', async () => {
+    const { window, sent } = windowOf({ navigateAfter: 'touchEnd' });
+    await expect(at(window, { kind: 'swipe', direction: 'down', distance: 1, durationMs: 400 })).resolves.toBeUndefined();
+    expect(kinds(touchesOf(sent)).filter((kind) => kind === 'TouchEvent touchStart')).toHaveLength(1);
   });
 
   it('fails a tap whose window closed before the finger went down, and sends nothing', async () => {

@@ -20,6 +20,7 @@ import {
   type LocatorAction,
   type PointerAction,
   type ScrollDirection,
+  type SwipeAction,
   type ViewportPoint,
 } from '@e2e-dev/core/engine';
 import { actionablePoint, checkStable, contentBox, waitReady, whole, type Box, type WaitTarget } from './actionability.ts';
@@ -27,7 +28,7 @@ import { answerWithin, type Budget } from './budget.ts';
 import { hasKey, type MouseButton } from './cdp/input.ts';
 import type { DevTools } from './devtools.ts';
 import { closedWindow, GONE, invalidState, lostFocus, notActionable, unsupported } from './errors.ts';
-import { nextFrame, viewportSize } from './in-page/node-ops.ts';
+import { nextFrame, scrollExtent, viewportSize } from './in-page/node-ops.ts';
 import { WORLD_NAME, type PageTarget } from './page.ts';
 import type { AppWindow, Windows } from './windows.ts';
 
@@ -45,9 +46,6 @@ const SWIPE_TO_MS = 300;
 /** The time between two moves of a paced drag: one frame at 60 Hz. */
 const FRAME_MS = 16;
 
-/** The share of a box one wheel scroll covers, by momentum, as the web engine scrolls. */
-const WHEEL_SHARE: Readonly<Record<Momentum, number>> = { none: 0.5, slow: 0.75, fast: 1.5 };
-
 /** How far a finger moves before Chromium starts to scroll the content under it, in window pixels; the content never makes it up. */
 const TOUCH_SLOP_PX = 15;
 
@@ -62,6 +60,9 @@ const MIN_TOUCH_SWIPE_PX = 16;
 
 /** How long a finger rests for Chromium to take it to have stopped: past the 40ms after which it does. */
 const TOUCH_REST_MS = 60;
+
+/** The most of its box one drag of a touch swipe scrolls, as the mobile engine's drags do: a longer swipe is several equal drags. */
+const MAX_DRAG_SHARE = 0.65;
 
 /** How long an input whose window closed under it waits for the browser to confirm that window's target was destroyed. */
 const CLOSE_CONFIRM_MS = 1_000;
@@ -84,9 +85,6 @@ interface Step extends WaitTarget {
 }
 
 type ActionOf<K extends LocatorAction['kind']> = Extract<LocatorAction, { readonly kind: K }>;
-
-/** What a swipe asks for, whether on a node, the window, or a point. */
-type SwipeAction = { readonly direction: ScrollDirection; readonly momentum?: Momentum };
 
 /** Where a finger goes down and where it lifts. */
 type SwipePath = { readonly from: ViewportPoint; readonly to: ViewportPoint };
@@ -599,7 +597,7 @@ async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
 }
 
 /**
- * A touch swipe on the node, as far as a wheel swipe on it scrolls, from the
+ * A touch swipe on the node for `distance` of its box, from the
  * part of its box its overflow-clipping ancestors and the window leave in
  * view. The box and the point the swipe starts at are read again until the
  * node is there to take it, has stopped moving, with room for a pan, and nothing covers the
@@ -609,6 +607,8 @@ async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
  */
 async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
   const { devtools, window, backendNodeId } = step;
+  const vertical = action.direction === 'up' || action.direction === 'down';
+  const drags = Math.ceil(action.distance / MAX_DRAG_SHARE);
   let reason: string | undefined;
   let route: SwipePath | undefined;
   let covered = false;
@@ -636,7 +636,7 @@ async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<vo
         reason = 'it has no box on screen to swipe';
         return false;
       }
-      route = touchSwipePath(shown, box, action, await window.page.evaluate(viewportSize), await zoomOf(window));
+      route = touchSwipePath(shown, ((vertical ? box.height : box.width) * action.distance) / drags, action.direction, await window.page.evaluate(viewportSize), await zoomOf(window));
       if (route === undefined) {
         reason = `it has too little room on screen to swipe ${action.direction}`;
         return false;
@@ -649,7 +649,7 @@ async function touchSwipeNode(step: Step, action: ActionOf<'swipe'>): Promise<vo
     onTimeout: () => notActionable(`the element cannot take the swipe: ${reason ?? 'it never became actionable'}`),
   });
   if (route === undefined) throw notActionable(`the element cannot take the swipe: ${reason ?? 'it never became actionable'}`);
-  await touchSwipe(step.budget, window, route, action);
+  await touchSwipe(step.budget, window, route, drags, action.durationMs);
 }
 
 // --- pointer gestures at a point, which node and point actions share ---
@@ -832,15 +832,14 @@ async function touchLongPress(budget: Budget, window: AppWindow, point: () => Pr
 /**
  * Puts a finger down at `route.from`, holds it there for `holdMs` when given,
  * moves it to `route.to`, and lifts it; paced over `durationMs` when given.
- * With `settle` an unpaced finger comes to rest before its last move, so a
- * swipe ends where it lifts and the content does not fling on. Every wait is
- * bound by the operation's end, and the lift goes out only once every move
- * was answered, so a move that failed is followed by a cancel instead.
+ * Every wait is bound by the operation's end, and the lift goes out only once
+ * every move was answered, so a move that failed is followed by a cancel
+ * instead.
  */
-async function touchDrag(budget: Budget, window: AppWindow, route: SwipePath, options: { readonly holdMs?: number; readonly durationMs?: number; readonly settle?: boolean }): Promise<void> {
+async function touchDrag(budget: Budget, window: AppWindow, route: SwipePath, options: { readonly holdMs?: number; readonly durationMs?: number }): Promise<void> {
   const { touchscreen } = window.page;
   const { from, to } = route;
-  const { holdMs, durationMs, settle = false } = options;
+  const { holdMs, durationMs } = options;
   const steps = durationMs === undefined ? TOUCH_STEPS : Math.max(2, Math.round(durationMs / FRAME_MS));
   const moves = Array.from({ length: steps - 1 }, (_, index) => whole({ x: from.x + ((to.x - from.x) * (index + 1)) / steps, y: from.y + ((to.y - from.y) * (index + 1)) / steps }));
   const move = (point: ViewportPoint): Promise<void> => budget.send(() => touchscreen.move(point.x, point.y));
@@ -861,15 +860,12 @@ async function touchDrag(budget: Budget, window: AppWindow, route: SwipePath, op
       if (holdMs !== undefined) await holdFinger(budget, holdMs);
       if (durationMs === undefined) {
         // FIXME: Chromium reads moves sent together as a jump, and a fling from a jump can run backwards, so the finger then
-        // rests until Chromium takes it to have stopped. One that does not settle makes its last two moves after the
-        // rest, and flings from them.
-        const last = settle ? undefined : moves.pop();
+        // rests until Chromium takes it to have stopped, and makes its last two moves after the rest.
+        const last = moves.pop();
         moves.forEach(send);
         await Promise.all(replies);
         await holdFinger(budget, TOUCH_REST_MS);
         if (last !== undefined) await move(last);
-        // A move after the rest starts the finger's velocity anew: a finger that settles lifts after a single sample,
-        // and the content stops where the finger did.
         await move(to);
       } else {
         const started = performance.now();
@@ -895,17 +891,15 @@ async function zoomOf(window: AppWindow): Promise<number> {
 }
 
 /**
- * The path of one finger that scrolls the content under it in `direction` as
- * far as a wheel swipe of `box` scrolls it: the finger moves the other way,
- * that far and the slop Chromium takes before it scrolls, at the page's
- * `zoom`. From `at` when given, else centred on `area`, a pixel inside it; it
- * ends where it gets to inside the window. Undefined when the path is too
- * short for Chromium to read as a pan.
+ * The path of one finger that drags the content under it `scroll` pixels in
+ * `direction`: the finger moves the other way, that far and the slop
+ * Chromium takes before it scrolls, at the page's `zoom`. From `at` when
+ * given, else centred on `area`, a pixel inside it; it ends where it gets to
+ * inside the window. Undefined when the path is too short for Chromium to
+ * read as a pan.
  */
-function touchSwipePath(area: Box, box: Size, action: SwipeAction, viewport: Size, zoom: number, at?: ViewportPoint): SwipePath | undefined {
-  const { direction, momentum = 'none' } = action;
-  const vertical = direction === 'up' || direction === 'down';
-  const travel = Math.max(1, Math.round((vertical ? box.height : box.width) * WHEEL_SHARE[momentum])) + TOUCH_SLOP_PX / zoom;
+function touchSwipePath(area: Box, scroll: number, direction: ScrollDirection, viewport: Size, zoom: number, at?: ViewportPoint): SwipePath | undefined {
+  const travel = Math.max(1, Math.round(scroll)) + TOUCH_SLOP_PX / zoom;
   // Content scrolls down as the finger moves up.
   const [dx, dy] = direction === 'down' ? [0, -1] : direction === 'up' ? [0, 1] : direction === 'right' ? [-1, 0] : [1, 0];
   const inside = (value: number, start: number, extent: number): number => Math.min(start + extent - 1, Math.max(start + 1, value));
@@ -914,29 +908,70 @@ function touchSwipePath(area: Box, box: Size, action: SwipeAction, viewport: Siz
   return Math.hypot(to.x - from.x, to.y - from.y) < MIN_TOUCH_SWIPE_PX / zoom ? undefined : { from, to };
 }
 
-/** A touch swipe in the window, as far as a wheel swipe of the window scrolls: from `at` when given, else centred on the window. A path too short for a pan fails before the finger goes down. */
+/**
+ * A touch swipe in the window for `distance` of the scroll container under
+ * `at`, or under the window's centre, as `SwipeAction` sizes a swipe of the
+ * screen: from `at` when given, else centred on the part of that container
+ * the window shows, or on the window when no container scrolls there, so the
+ * finger goes down on what was measured. A path too short for a pan fails
+ * before the finger goes down.
+ */
 async function touchSwipeWindow(budget: Budget, window: AppWindow, action: SwipeAction, at?: ViewportPoint): Promise<void> {
   const viewport = await window.page.evaluate(viewportSize);
-  const route = touchSwipePath({ x: 0, y: 0, ...viewport }, viewport, action, viewport, await zoomOf(window), at);
+  const { extent, box } = await window.page.evaluate(scrollExtent, action.direction, at ?? whole({ x: viewport.width / 2, y: viewport.height / 2 }));
+  const drags = Math.ceil(action.distance / MAX_DRAG_SHARE);
+  const route = touchSwipePath(box ?? { x: 0, y: 0, ...viewport }, (extent * action.distance) / drags, action.direction, viewport, await zoomOf(window), at);
   if (route === undefined) throw notActionable(`there is no room on screen to swipe ${action.direction} from there`);
-  await touchSwipe(budget, window, route, action);
+  await touchSwipe(budget, window, route, drags, action.durationMs);
 }
 
 /**
- * Swipes one finger along `route`, then waits a frame for the app to render
- * the scroll. Unless the swipe is fast, the finger rests before it lifts, so
- * the content stops where it did; a fast one lifts while it moves, and the
- * content flings on. A window the swipe closes needs no frame once the
- * browser confirms it destroyed that window's target while the app stays
- * open, and neither does one
- * the swipe took to another document; one whose connection drops after the
- * finger lifted may have scrolled, and the swipe fails as one that may have
- * committed.
+ * Swipes one finger along `route` `drags` times, as the mobile engine does:
+ * each drag takes `durationMs` and lifts while the finger moves, so the
+ * content coasts on, further after a shorter drag. Then it waits a frame for
+ * the app to render the scroll. Drags that cannot fit in the time left fail
+ * with `OPERATION_TIMEOUT` before the finger goes down, with an
+ * `OPERATION_TIMEOUT` cause, as `SwipeAction.durationMs` asks. A later drag
+ * that no longer fits is not started, and one cut short once a drag went
+ * out fails too, both as input that may have reached the app. A window the
+ * swipe closes is done with, no further drag and no frame, once the browser
+ * confirms it destroyed that window's target while the app stays open, and
+ * so is one the swipe took to another document. One whose app quits between
+ * drags, or whose connection drops after the finger lifted, may have
+ * scrolled, and the swipe fails as one that may have committed.
  */
-async function touchSwipe(budget: Budget, window: AppWindow, route: SwipePath, action: SwipeAction): Promise<void> {
+async function touchSwipe(budget: Budget, window: AppWindow, route: SwipePath, drags: number, durationMs: number): Promise<void> {
   const { page } = window;
   const generation = page.generation;
-  await touchDrag(budget, window, route, { settle: action.momentum !== 'fast' });
+  const needed = drags * durationMs;
+  const left = budget.deadline.remaining() - RELEASE_MARGIN_MS;
+  if (needed >= left) {
+    const short = new EngineError('OPERATION_TIMEOUT', `the swipe's drags take ${needed} ms, but only ${Math.max(0, Math.floor(left))} ms of its timeout remain`, { retryable: false });
+    throw new EngineError('OPERATION_TIMEOUT', `${short.message}. Nothing was sent.`, { retryable: false, cause: short });
+  }
+
+  for (let sent = 0; sent < drags; sent += 1) {
+    if (sent > 0) {
+      if (page.isClosed()) {
+        if (await closedAlone(page, budget)) return;
+        throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `the window closed after the swipe sent ${sent} of its ${drags} drags`, { retryable: false });
+      }
+
+      if (page.generation !== generation) return;
+
+      const remaining = budget.deadline.remaining() - RELEASE_MARGIN_MS;
+      if (durationMs >= remaining) {
+        const short = `the next takes ${durationMs} ms, but only ${Math.max(0, Math.floor(remaining))} ms of its timeout remain`;
+        throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `the swipe sent ${sent} of its ${drags} drags, and ${short}. Raise the timeout.`, {
+          retryable: false,
+          cause: new EngineError('OPERATION_TIMEOUT', `the swipe's ${short}`, { retryable: false }),
+        });
+      }
+    }
+
+    await touchDrag(budget, window, route, { durationMs });
+  }
+
   try {
     await page.evaluate(nextFrame);
   } catch (cause) {

@@ -923,6 +923,64 @@ export function viewportSize(): { readonly width: number; readonly height: numbe
   return { width: innerWidth, height: innerHeight };
 }
 
+/**
+ * The client size along the swipe axis of the container a swipe at `at`
+ * scrolls, and the part of that container's box the window shows, as the
+ * web engine's `scrollExtent` reads them. Walks up from the hit element to
+ * the nearest overflowing ancestor that scrolls on that axis. Skips
+ * containers within 1 px of their end in `direction`, unless
+ * `overscroll-behavior` stops the chain. Pierces open shadow roots to find
+ * the hit element, and walks across slots and shadow hosts on the way up. A
+ * closed root's host is as deep as it gets: the isolated world this runs in
+ * cannot see the reader's record of closed roots. Falls back to the window's
+ * size, with no box, when nothing scrolls. Sent as source text:
+ * self-contained.
+ */
+export function scrollExtent(direction: 'up' | 'down' | 'left' | 'right', at: { readonly x: number; readonly y: number }): { extent: number; box?: { x: number; y: number; width: number; height: number } } {
+  const vertical = direction === 'up' || direction === 'down';
+  const axis = vertical ? 'overflowY' : 'overflowX';
+  let node = document.elementFromPoint(at.x, at.y);
+  while (node?.shadowRoot != null) {
+    const inner = node.shadowRoot.elementFromPoint(at.x, at.y);
+    if (inner === null || inner === node) break;
+    node = inner;
+  }
+
+  // The root element scrolls the viewport, and `body` does too unless the root
+  // sets non-`visible` overflow on either axis (CSS Overflow 3, section 3.3)
+  // or either element has containment, which makes `body` scroll on its own.
+  const contained = (style: CSSStyleDeclaration): boolean => style.contain !== 'none' || style.containerType.split(' ').some((type) => type !== 'normal' && type !== 'scroll-state');
+  const rootStyle = getComputedStyle(document.documentElement);
+  const bodyScrollsViewport = document.body !== null && rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible' && !contained(rootStyle) && !contained(getComputedStyle(document.body));
+  const parentOf = (element: Element): Element | null => {
+    if (element.assignedSlot !== null) return element.assignedSlot;
+    if (element.parentElement !== null) return element.parentElement;
+    const parent = element.getRootNode();
+    return parent instanceof ShadowRoot ? parent.host : null;
+  };
+
+  while (node !== null && node !== document.documentElement) {
+    const clientExtent = vertical ? node.clientHeight : node.clientWidth;
+    const scrollSize = vertical ? node.scrollHeight : node.scrollWidth;
+    const style = getComputedStyle(node);
+    const scrolls = !(node === document.body && bodyScrollsViewport) && /auto|scroll|overlay/.test(style[axis]);
+    if (scrollSize > clientExtent && scrolls && clientExtent > 0) {
+      // A right-to-left container's `scrollLeft` runs from 0 at its right edge to negative values, so its end is to the left.
+      const offset = Math.abs(vertical ? node.scrollTop : node.scrollLeft);
+      const towardEnd = (direction === 'down' || direction === 'right') !== (!vertical && style.direction === 'rtl');
+      const room = towardEnd ? scrollSize - clientExtent - offset : offset;
+      if (room > 1 || style[vertical ? 'overscrollBehaviorY' : 'overscrollBehaviorX'] !== 'auto') {
+        const rect = node.getBoundingClientRect();
+        const x = Math.max(0, rect.left);
+        const y = Math.max(0, rect.top);
+        return { extent: clientExtent, box: { x, y, width: Math.min(innerWidth, rect.right) - x, height: Math.min(innerHeight, rect.bottom) - y } };
+      }
+    }
+    node = parentOf(node);
+  }
+  return { extent: vertical ? innerHeight : innerWidth };
+}
+
 /** How many device pixels one CSS pixel covers. */
 export function pixelRatio(): number {
   return devicePixelRatio;
