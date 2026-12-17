@@ -1059,7 +1059,16 @@ async function touchGesture(page: CdpPage, budget: CallBudget, modifiers: readon
     let stopped = false;
     let lifting: Promise<void> | undefined;
     const lift = (cancel: boolean): Promise<void> => {
-      if (lifting === undefined && down) lifting = cancel ? page.touchscreen.cancel() : page.touchscreen.end();
+      if (lifting === undefined && down) {
+        // A lift the browser refused can leave the touch active, and the next gesture would start inside it.
+        lifting = cancel
+          ? page.touchscreen.cancel()
+          : page.touchscreen.end().catch(async (cause: unknown) => {
+              await page.touchscreen.cancel().catch(() => undefined);
+              throw cause;
+            });
+      }
+
       return lifting ?? Promise.resolve();
     };
     const stop = (): void => {
