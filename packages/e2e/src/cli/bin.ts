@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { captureTrustedDefaultStackFormatter } from '../internal/default-stack-formatter.ts';
 import { unsupportedRuntimeMessage } from '../internal/runtime.ts';
 import { packageVersion } from '@e2e-dev/core/lib/internal/package-version';
 import { ignoreBrokenPipes } from './broken-pipe.ts';
@@ -26,6 +27,7 @@ if (unsupported !== undefined) {
   process.exit(2);
 }
 
+captureTrustedDefaultStackFormatter();
 const { main } = await import('./index.ts');
 await main(process.argv);
 const { exitAfterGrace, exitIfStopped } = await import('./run-output.ts');

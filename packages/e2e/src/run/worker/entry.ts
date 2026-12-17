@@ -32,6 +32,7 @@ import type {
 import { inHeldTestToolCall } from './held-test-tool-scope.ts';
 import { TargetWorker, type TargetWorkerDeps } from './session.ts';
 import { isAbandonedRejection } from '@e2e-dev/core/lib/internal/abandoned';
+import { captureTrustedDefaultStackFormatter } from '../../internal/default-stack-formatter.ts';
 import { claimRunCodeStray } from '../../session-tools/code-strays.ts';
 
 /**
@@ -265,6 +266,7 @@ async function bootstrap(
 }
 
 function main(): void {
+  captureTrustedDefaultStackFormatter();
   if (process.send === undefined) {
     process.stderr.write('e2e worker requires an IPC channel\n');
     process.exit(1);
