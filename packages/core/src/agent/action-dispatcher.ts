@@ -11,7 +11,7 @@
  */
 
 import { isKeyModifier, KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
-import type { LocatorAction, LocatorActionKind, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
+import { diagnosticCall, type EngineErrorCode, type LocatorAction, type LocatorActionKind, type SemanticNode, type ViewportPoint, type ViewportSize } from '../engine/surface.ts';
 import { asEngineError, ConfigurationError, TestError } from '../internal/errors.ts';
 import { requireKey } from '../internal/keys.ts';
 import { sleep } from '../internal/time.ts';
@@ -103,6 +103,23 @@ const MAX_SCROLL_UNTIL_TEXT_CHARS = 200;
  */
 const SCROLL_UNTIL_STILL_PAGES = 3;
 const SCROLL_UNTIL_WRONG_LIST_PAGES = 2;
+
+/** Ceiling on one pre-scroll visibility probe: never spend longer probing than the brief settle wait it may save. */
+const VISIBILITY_PROBE_TIMEOUT_MS = 500;
+/**
+ * Measurement-only engine errors that cannot confirm visibility without ruling
+ * out an otherwise working `scrollIntoView`. Cancellation and terminal engine
+ * failures (`CANCELLED`, `INVALID_STATE`, `APP_UNREACHABLE`, `ENGINE_FAILURE`,
+ * `ACTION_MAY_HAVE_COMMITTED`) are excluded so they still propagate.
+ */
+const RECOVERABLE_VISIBILITY_ERROR_CODES: ReadonlySet<EngineErrorCode> = new Set([
+  'UNSUPPORTED_CAPABILITY',
+  'NODE_STALE',
+  'FRAME_NOT_FOUND',
+  'FRAME_AMBIGUOUS',
+  'NOT_ACTIONABLE',
+  'OPERATION_TIMEOUT',
+]);
 
 /**
  * How many typed values in a row are judged joined: room for a code typed
@@ -214,7 +231,7 @@ export class ActionDispatcher {
 
   /** The newest look when the last action ran: a later action addressed from it acts on a screen that action may have changed (`placementOf`). */
   private actedFrom: AgentObservation | undefined;
-  /** Whether the latest `scrollUntil` called `scrollIntoView` without engine-confirmed full visibility (`armAfter`). */
+  /** Whether the latest `scrollUntil` ran `scrollIntoView` and therefore needs a change wait (`armAfter`). */
   private scrollIntoViewWaits = false;
 
   constructor(
@@ -761,13 +778,21 @@ export class ActionDispatcher {
         const scope = within === undefined || observation.kind !== 'semantic' ? undefined : this.scrollTargetOrLost(within)?.node;
         const found = observation.kind === 'semantic' ? nodeReading(observation, needle, scope) : undefined;
         if (found !== undefined) {
-          // An engine that can bring a node in does, whatever the box says: a
-          // windowed list renders a row a little before it is visible. One
-          // that cannot, a device lists what it draws, takes one more page
-          // for a row still past the edge.
+          // An engine that can bring a node in does unless it first confirms
+          // the node is already wholly visible (unclipped by the viewport and
+          // every ancestor): skipping `scrollIntoView` itself ensures a proven
+          // no-op — no engine fallback can center or move the viewport — so
+          // the extra change wait is omitted only when no scroll ran. One that
+          // cannot scroll into view takes one more page for a row past the edge.
           if (this.verbs.has('scrollTo')) {
-            this.scrollIntoViewWaits = !(await this.isConfirmedFullyVisible(found, observation.viewport));
-            await this.session.perform(found.ref, { kind: 'scrollIntoView' }, this.accounting.actionOperation());
+            this.session.throwPending();
+            const fullyVisible = await this.isConfirmedFullyVisible(found, observation.viewport);
+            this.scrollIntoViewWaits = !fullyVisible;
+            if (fullyVisible) {
+              this.session.throwPending();
+            } else {
+              await this.session.perform(found.ref, { kind: 'scrollIntoView' }, this.accounting.actionOperation());
+            }
             return { name: 'scrollUntil', text, direction, screens, ...paged };
           }
           if (isInViewport(found.rect, observation.viewport)) return { name: 'scrollUntil', text, direction, screens, ...paged };
@@ -800,17 +825,24 @@ export class ActionDispatcher {
    * the viewport or any ancestor (`measureViewportIntersection`). Top-level
    * rect containment rejects missing, empty, or partially off-viewport boxes
    * up front, while `viewportIntersection` rules out nested overflow or scroll
-   * clipping. Engines without `measureViewportIntersection`, or non-fatal
-   * refusals for a node, fall back to `false` so the settle wait is kept.
+   * clipping. Engines without `measureViewportIntersection`, or recoverable
+   * measurement-only failures while the step clock still holds, fall back to
+   * `false` so `scrollIntoView` and its settle wait still run.
    */
   private async isConfirmedFullyVisible(node: Pick<SemanticNode, 'ref' | 'rect'>, viewport: ViewportSize): Promise<boolean> {
     if (!this.session.measuresViewport || !isFullyInViewport(node.rect, viewport)) return false;
+    const operation = this.accounting.actionOperation();
+    const probe = diagnosticCall({
+      ...operation,
+      timeoutMs: Math.min(operation.timeoutMs, VISIBILITY_PROBE_TIMEOUT_MS),
+    });
     try {
-      const intersection = await this.session.viewportIntersection(node.ref, this.accounting.actionOperation());
+      const intersection = await this.session.viewportIntersection(node.ref, probe);
       return intersection.intersects && intersection.ratio === 1;
     } catch (cause) {
+      if (this.accounting.signal.aborted || this.accounting.remainingMs() <= 0) throw cause;
       const code = asEngineError(cause)?.code;
-      if (code === 'UNSUPPORTED_CAPABILITY' || code === 'NODE_STALE') return false;
+      if (code !== undefined && RECOVERABLE_VISIBILITY_ERROR_CODES.has(code)) return false;
       throw cause;
     }
   }
@@ -959,8 +991,9 @@ export class ActionDispatcher {
     // Scrolling to text reads its last page after its last swipe, unless the
     // engine then scrolled the node into view (`armAfter`): that page is a
     // fresh look, not one the scroll acted from. A scroll that found its
-    // text on the look in hand took no page and no look, and leaves the mark.
-    if (action.name !== 'scrollUntil' || this.verbs.has('scrollTo')) this.actedFrom = this.feed.latest;
+    // text on the look in hand without scrolling took no page and no look, and
+    // leaves the mark.
+    if (action.name !== 'scrollUntil' || this.scrollIntoViewWaits) this.actedFrom = this.feed.latest;
     else if (action.screens > 0) this.actedFrom = undefined;
     this.armAfter(action, freshObservation);
     this.recordTrace(action);
@@ -1088,14 +1121,14 @@ export class ActionDispatcher {
   /**
    * Arms the change wait the action's settle policy asks for, so the next
    * settled observation reads the screen after the effect rather than
-   * before. Scrolling to text already settled its final page unless the
-   * engine then ran `scrollIntoView` without confirming the node was already
-   * wholly visible: waiting for another change on a confirmed no-op scroll
-   * would wait against the destination screen. For `pressKey`, focus is only
-   * trusted when the latest observation is still fresh (no earlier action has
-   * acted from it without a new look), so cached end-route replay cannot skip
-   * the wait on stale focus. An action whose effect the tree cannot show, or
-   * shows at once (`changeWaitAfter`), arms nothing.
+   * before. Scrolling to text already settled its final page unless it then
+   * ran `scrollIntoView`: when engine visibility confirmed no scroll was
+   * needed, no `scrollIntoView` ran and waiting for another change would wait
+   * against the destination screen. For `pressKey`, focus is only trusted when
+   * the latest observation is still fresh (no earlier action has acted from it
+   * without a new look), so cached end-route replay cannot skip the wait on
+   * stale focus. An action whose effect the tree cannot show, or shows at once
+   * (`changeWaitAfter`), arms nothing.
    */
   private armAfter(action: RecordableAction | { readonly name: 'tool' }, freshObservation = false): void {
     const waitsAfterScroll = this.scrollIntoViewWaits;

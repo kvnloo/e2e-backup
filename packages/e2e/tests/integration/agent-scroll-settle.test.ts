@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import type { StepExecutor } from '@e2e-dev/core/lib/agent/executor';
-import type { ViewportIntersection } from '@e2e-dev/core/lib/engine/index';
+import type { EngineErrorCode, ViewportIntersection } from '@e2e-dev/core/lib/engine/index';
+import { engineFailure } from '../helpers/engine-runtime.ts';
 import { createFakeEngine, FAKE_APP, FAKE_APP_URL } from '../helpers/fake-engine.ts';
 import { nodeIdFor } from '../helpers/fake-loop-model.ts';
 import { createProject, resultByTitle, runExisting } from '../helpers/run-project.ts';
@@ -211,7 +212,7 @@ describe('the look after scrolling to text', () => {
     },
   );
 
-  it('skips the change wait while keeping the stability check when the engine confirms the row is already fully visible', async () => {
+  it('skips scrollIntoView and the change wait while keeping the stability check when the engine confirms the row is already fully visible', async () => {
     let observations = 0;
     let scrollIntoViewCalls = 0;
     let afterScroll = 0;
@@ -224,12 +225,16 @@ describe('the look after scrolling to text', () => {
       perform: (_ref, action) => {
         if (action.kind === 'scrollIntoView') scrollIntoViewCalls += 1;
       },
-      scene: () => {
+      scene: (stage) => {
         const result: ScriptedNode = { id: 'result', role: 'status', name: 'Result', text: 'waiting' };
         return [result, {
           id: 'row', role: 'button', name: 'Final row', appearsAfterSwipes: 1,
           rect: { x: 0, y: 20, width: 100, height: 40 },
-          on: (action) => { if (action.kind === 'tap') result.text = 'tapped'; },
+          on: (action) => {
+            // Simulates an engine whose scrollIntoView fallback centers the row and triggers a delayed update.
+            if (action.kind === 'scrollIntoView') stage.after(250, () => { result.text = 'centered'; });
+            if (action.kind === 'tap') result.text = 'tapped';
+          },
         }];
       },
     });
@@ -254,11 +259,117 @@ describe('the look after scrolling to text', () => {
         config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'surface', engine: fake.engine, app: FAKE_APP }], agents: { default: { executor } } },
       });
       expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
-      expect(scrollIntoViewCalls).toBe(1);
+      expect(scrollIntoViewCalls).toBe(0);
       expect(afterScroll).toBe(2);
       expect(afterScrollMs).toBeLessThan(400);
     } finally {
       project.cleanup();
     }
   });
+
+  it.each([
+    ['OPERATION_TIMEOUT', false],
+    ['FRAME_NOT_FOUND', true],
+    ['FRAME_AMBIGUOUS', false],
+    ['NOT_ACTIONABLE', false],
+    ['NODE_STALE', true],
+    ['UNSUPPORTED_CAPABILITY', false],
+  ] satisfies readonly (readonly [EngineErrorCode, boolean])[])(
+    'falls back to scrollIntoView and keeps the change wait when viewportIntersection fails recoverably with %s',
+    async (code, retryable) => {
+      let scrollIntoViewCalls = 0;
+      let afterScroll: string | undefined;
+      const fake = createFakeEngine({
+        platform: 'web',
+        actions: ['tap', 'swipe', 'scrollIntoView'],
+        measureViewportIntersection: () => {
+          throw engineFailure(code, `measurement failed (${code})`, retryable);
+        },
+        perform: (_ref, action) => {
+          if (action.kind === 'scrollIntoView') scrollIntoViewCalls += 1;
+        },
+        scene: (stage) => {
+          const result: ScriptedNode = { id: 'result', role: 'status', name: 'Result', text: 'waiting' };
+          return [result, {
+            id: 'row', role: 'button', name: 'Final row',
+            rect: { x: 0, y: 20, width: 100, height: 40 },
+            on: (action) => {
+              if (action.kind === 'scrollIntoView') stage.after(250, () => { result.text = 'in view'; });
+              if (action.kind === 'tap') result.text = 'tapped';
+            },
+          }];
+        },
+      });
+      const executor: StepExecutor = {
+        name: 'scroll-probe-fallback',
+        async runStep(context) {
+          await context.observe();
+          await context.actions.scrollUntil('Final row', 'down');
+          const screen = await context.observe();
+          afterScroll = screen.text;
+          await context.actions.tap({ id: nodeIdFor(screen.text, /button "Final row"/u) });
+          return { status: 'passed', summary: 'tapped the final row' };
+        },
+      };
+      const project = createProject({ 'tests/scroll.e2e.ts': SUITE });
+      try {
+        const outcome = await runExisting(project, {
+          appUrl: FAKE_APP_URL,
+          config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'surface', engine: fake.engine, app: FAKE_APP }], agents: { default: { executor } } },
+        });
+        expect(outcome.exitCode, JSON.stringify(outcome.report.run.errors)).toBe(0);
+        expect(scrollIntoViewCalls).toBe(1);
+        expect(afterScroll).toContain('in view');
+      } finally {
+        project.cleanup();
+      }
+    },
+  );
+
+  it.each(['CANCELLED', 'ENGINE_FAILURE', 'INVALID_STATE', 'APP_UNREACHABLE'] satisfies readonly EngineErrorCode[])(
+    'propagates %s from viewportIntersection without attempting scrollIntoView',
+    async (code) => {
+      let scrollIntoViewCalls = 0;
+      let caught: unknown;
+      const fake = createFakeEngine({
+        platform: 'web',
+        actions: ['tap', 'swipe', 'scrollIntoView'],
+        measureViewportIntersection: () => {
+          throw engineFailure(code, `terminal failure (${code})`);
+        },
+        perform: (_ref, action) => {
+          if (action.kind === 'scrollIntoView') scrollIntoViewCalls += 1;
+        },
+        scene: () => [
+          { id: 'result', role: 'status', name: 'Result', text: 'waiting' },
+          { id: 'row', role: 'button', name: 'Final row', rect: { x: 0, y: 20, width: 100, height: 40 } },
+        ],
+      });
+      const executor: StepExecutor = {
+        name: 'scroll-probe-terminal',
+        async runStep(context) {
+          await context.observe();
+          try {
+            await context.actions.scrollUntil('Final row', 'down');
+          } catch (cause) {
+            caught = cause;
+            throw cause;
+          }
+          return { status: 'passed', summary: 'unreachable' };
+        },
+      };
+      const project = createProject({ 'tests/scroll.e2e.ts': SUITE });
+      try {
+        const outcome = await runExisting(project, {
+          appUrl: FAKE_APP_URL,
+          config: { tests: 'tests/**/*.e2e.ts', targets: [{ name: 'surface', engine: fake.engine, app: FAKE_APP }], agents: { default: { executor } } },
+        });
+        expect(outcome.exitCode).not.toBe(0);
+        expect(scrollIntoViewCalls).toBe(0);
+        expect(caught).toBeDefined();
+      } finally {
+        project.cleanup();
+      }
+    },
+  );
 });

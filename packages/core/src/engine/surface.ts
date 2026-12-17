@@ -342,7 +342,7 @@ export interface TargetSession {
   /** Returns each match with a fresh ref and its own fields. Only observations include children. */
   locateNodes(expression: LocatorExpression, operation: SessionCall): Promise<readonly SemanticNode[]>;
   /** Measures how much of a located node is inside the viewport, checked against the contract's shape. */
-  viewportIntersection(ref: NodeRef, operation: EngineCall): Promise<ViewportIntersection>;
+  viewportIntersection(ref: NodeRef, operation: SessionCall): Promise<ViewportIntersection>;
   /** Performs exactly one action on a located or observed node. */
   perform(ref: NodeRef, action: LocatorAction, operation: EngineCall): Promise<void>;
   /**
