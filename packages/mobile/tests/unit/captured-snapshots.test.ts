@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CaptureSnapshotResult } from 'agent-device';
 import type { SemanticNode } from '@e2e-dev/core/engine';
-import { keyboardRegions, projectSnapshot, screenRoot, screenTitle } from '../../src/nodes.ts';
+import { keyboardBand, projectSnapshot, screenRoot, screenTitle } from '../../src/nodes.ts';
 
 const ROOT = path.join(import.meta.dirname, '../fixtures/snapshots');
 const UPDATE = process.env['E2E_GOLDEN_UPDATE'] === '1';
@@ -69,7 +69,7 @@ function project(file: string) {
     projected: projectSnapshot(raw.nodes, {
       mintId: () => `n${(counter += 1)}`,
       viewport: raw.viewport,
-      keyboard: keyboardRegions(raw.nodes, raw.keyboard, raw.viewport),
+      keyboard: keyboardBand(raw.nodes, raw.keyboard, raw.viewport),
     }),
   };
 }

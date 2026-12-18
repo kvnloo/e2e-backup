@@ -155,7 +155,7 @@ interface KeyboardRegions {
   readonly accessories: readonly Rect[];
 }
 
-export function keyboardRegions(
+export function keyboardBand(
   nodes: readonly RawNode[],
   fact: CaptureSnapshotResult['keyboard'],
   viewport: ViewportSize | undefined,
