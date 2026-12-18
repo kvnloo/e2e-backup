@@ -223,26 +223,31 @@ function withDock(frame: Rect, screen: ViewportSize | undefined, keysOnly = fals
   return { ...frame, height: screen.height - frame.y };
 }
 
-/** A rejected docked frame can still have a keyboard drawn on screen. Bound it by the visible elements. */
-export function keyboardBand(
+interface KeyboardRegions {
+  readonly body: Rect | undefined;
+  readonly accessories: readonly Rect[];
+}
+
+/** A suggestion strip can touch the keys or appear alone with a hardware keyboard. */
+export function keyboardRegions(
   nodes: readonly RawNode[],
   fact: CaptureSnapshotResult['keyboard'],
   viewport: ViewportSize | undefined,
-): Rect | undefined {
+): KeyboardRegions | undefined {
   if (fact?.kind === 'absent' || ((fact?.kind === 'visibility-only' || fact?.kind === 'tree-rejected') && fact.visible === false)) return undefined;
   const screen = viewport ?? screenOf(nodes);
   const visible = (include: (node: RawNode) => boolean): Rect[] => {
     const rects = drawnKeyboardRects(nodes, include);
     return screen === undefined ? rects : onScreenRects(rects, screen);
   };
-  const measured = fact?.kind === 'visible' || fact?.kind === 'derived';
-  const body = measured ? fact.frame : enclosingRect(visible(isKeyboardBody));
-  const boards = visible(isKeyboardElement);
-  if (body === undefined) return enclosingRect(boards);
+  const accessories = visible(node => isDockButton(node) || node.identifier === 'SystemInputAssistantView');
+  const boards = visible(isKeyboardBody);
+  const body = fact?.kind === 'visible' || fact?.kind === 'derived' ? fact.frame : enclosingRect(boards);
+  if (body === undefined) return accessories.length === 0 ? undefined : { body, accessories };
   // Older simulator captures can list only inset keys, with no frame to measure the dock gap from.
   const keysOnly = fact === undefined && nodes.some((node) => kindOf(node) === 'key') && !nodes.some((node) => kindOf(node) === 'keyboard');
   const frame = withDock(body, screen, keysOnly);
-  // Include the strip touching the keys without filling the gap to a floating keyboard.
+  // The keyboard placeholder can extend beyond the first row reported by XCTest.
   let left = frame.x;
   let right = frame.x + frame.width;
   let top = frame.y;
@@ -252,14 +257,7 @@ export function keyboardBand(
     left = Math.min(left, rect.x);
     right = Math.max(right, rect.x + rect.width);
   }
-  return { x: left, y: top, width: right - left, height: frame.height + frame.y - top };
-}
-
-/** Keep the space between a floating keyboard and separate controls available to the app. */
-export function keyboardRegions(nodes: readonly RawNode[], band: Rect | undefined): readonly Rect[] {
-  if (band === undefined) return [];
-  const accessories = drawnKeyboardRects(nodes, node => isDockButton(node) || node.identifier === 'SystemInputAssistantView');
-  return [band, ...accessories];
+  return { body: { x: left, y: top, width: right - left, height: frame.height + frame.y - top }, accessories };
 }
 
 /** Smallest rectangle containing the drawn keys. */
@@ -719,15 +717,20 @@ function isSystemBar(node: RawNode, screen: ViewportSize | undefined, displayOnl
   return y <= 0 || y + height >= screen.height - 1e-6;
 }
 
-/** A detached accessory can block the default press while leaving a safe locator offset. */
-function keyboardCoverage(rect: Rect | undefined, band: Rect | undefined, regions: readonly Rect[]): 'centre' | 'node' | undefined {
-  if (rect === undefined || band === undefined) return undefined;
+/** An accessory can block the default press while leaving a safe locator offset. */
+function keyboardCoverage(rect: Rect | undefined, keyboard: KeyboardRegions | undefined): 'centre' | 'node' | undefined {
+  if (rect === undefined || keyboard === undefined) return undefined;
   const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-  const cover = regions.find(region => contains(region, centre));
+  const { body, accessories } = keyboard;
+  if (body && contains(body, centre)) return 'node';
+  const cover = accessories.find(region => contains(region, centre));
   if (cover === undefined) return undefined;
-  if (cover === band) return 'node';
   const end = { x: rect.x + rect.width, y: rect.y + rect.height };
-  return contains(cover, rect) && contains(cover, end) ? 'node' : 'centre';
+  if (!contains(cover, rect) || end.x > cover.x + cover.width) return 'centre';
+  if (end.y <= cover.y + cover.height) return 'node';
+  // The strip and the keys together can hide a row that spans their shared edge.
+  if (body && body.y <= cover.y + cover.height && body.x <= rect.x && contains(body, end)) return 'node';
+  return 'centre';
 }
 
 /** A `SemanticNode` built one property at a time, so an absent one is left out rather than spread in. */
@@ -742,9 +745,8 @@ type MutableStates = { -readonly [Key in keyof NodeStates]: NodeStates[Key] };
  * none leaves it to `viewportOf`. Android's system bars are left out with
  * their children, see `isSystemBar`.
  *
- * `keyboard` is the band the soft keyboard covers. A node the keyboard draws
- * over is hidden, as one scrolled off screen is: its centre is in the band
- * and none of its children shows. Exempt are the keyboard's own nodes (see
+ * A node with no visible children is hidden when its centre lies under the
+ * keyboard body or an accessory covers the whole node. Exempt are the keyboard's own nodes (see
  * `keyboardSide`) and the focused node, the field the keyboard types into:
  * the platform keeps it above the keyboard, and on iOS its reported frame can
  * lag behind where it moved to.
@@ -755,7 +757,7 @@ export function projectSnapshot(
     readonly mintId: () => string;
     readonly viewport?: ViewportSize | undefined;
     readonly refsGeneration?: number | undefined;
-    readonly keyboard?: Rect | undefined;
+    readonly keyboard?: KeyboardRegions | undefined;
   },
 ): ProjectedSnapshot {
   const viewport = options.viewport ?? viewportOf(raw);
@@ -774,8 +776,8 @@ export function projectSnapshot(
     else siblings.push(position);
   });
 
-  const regions = keyboardRegions(raw, options.keyboard);
-  const keyboard = options.keyboard === undefined ? new Set<number>() : keyboardSide(raw, parents, roots, children, options.keyboard);
+  const body = options.keyboard?.body;
+  const keyboard = body === undefined ? new Set<number>() : keyboardSide(raw, parents, roots, children, body);
   const index: ProjectedNode[] = [];
   const build = (position: number, parent: ProjectedNode | undefined, parentOnKeyboard: boolean): SemanticNode => {
     const source = raw[position] as RawNode;
@@ -803,7 +805,7 @@ export function projectSnapshot(
     const name = nonEmpty(source.contentDescription) ?? label;
     const placeholder = folded?.placeholder ?? nonEmpty(source.placeholder);
     const attributes = nodeAttributes(source, android, { identifier, placeholder });
-    const coverage = onKeyboard ? undefined : keyboardCoverage(source.rect, options.keyboard, regions);
+    const coverage = onKeyboard ? undefined : keyboardCoverage(source.rect, options.keyboard);
     const projected: { node: SemanticNode | undefined } = { node: undefined };
     const entry: ProjectedNode = {
       id,
