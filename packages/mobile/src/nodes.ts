@@ -153,9 +153,14 @@ const UNCHECKED_VALUES = new Set(['0', 'off', 'false', 'unchecked']);
 /** Platform element types that are the soft keyboard or one of its keys, as agent-device names them. */
 const KEYBOARD_KINDS: ReadonlySet<string> = new Set(['keyboard', 'key']);
 
+/** A dock item alone establishes presence but cannot locate the rows of keys. */
+function isKeyboardBody(node: RawNode): boolean {
+  return KEYBOARD_KINDS.has(kindOf(node)) || node.role === '_UIRemoteKeyboardPlaceholderView';
+}
+
 /** XCTest lists the dock and the placeholder around the keys as separate siblings. */
 function isKeyboardSurface(node: RawNode): boolean {
-  return KEYBOARD_KINDS.has(kindOf(node)) || node.role === '_UIRemoteKeyboardPlaceholderView' || node.role === 'UIKeyboardDockItemButton';
+  return isKeyboardBody(node) || node.role === 'UIKeyboardDockItemButton';
 }
 
 /** The suggestion strip can also appear by itself with a hardware keyboard. */
@@ -172,9 +177,9 @@ function isKeyboardElement(node: RawNode): boolean {
  * counts, since the tree's own extent would hold the keyboard it is asked
  * about.
  */
-export function keyboardOnScreen(nodes: readonly RawNode[], viewport: ViewportSize | undefined): boolean {
+export function keyboardOnScreen(nodes: readonly RawNode[], viewport: ViewportSize | undefined, part: 'any' | 'body' = 'any'): boolean {
   const screen = viewport ?? screenOf(nodes);
-  return screen !== undefined && onScreenRects(drawnKeyboardRects(nodes, isKeyboardSurface), screen).length > 0;
+  return screen !== undefined && onScreenRects(drawnKeyboardRects(nodes, part === 'body' ? isKeyboardBody : isKeyboardSurface), screen).length > 0;
 }
 
 /**
@@ -226,11 +231,16 @@ export function keyboardBand(
   if (fact?.kind === 'visible' || fact?.kind === 'derived') {
     const frame = withDock(fact.frame, screen);
     // XCTest can report just the keys. Include the strip touching their top edge without bridging a gap to a floating keyboard.
+    let left = frame.x;
+    let right = frame.x + frame.width;
     let top = frame.y;
     for (const rect of boards) {
-      if (rect.y + rect.height >= frame.y && rect.x < frame.x + frame.width && rect.x + rect.width > frame.x) top = Math.min(top, rect.y);
+      if (rect.y > frame.y || rect.y + rect.height < frame.y || rect.x >= frame.x + frame.width || rect.x + rect.width <= frame.x) continue;
+      top = Math.min(top, rect.y);
+      left = Math.min(left, rect.x);
+      right = Math.max(right, rect.x + rect.width);
     }
-    return { ...frame, y: top, height: frame.height + frame.y - top };
+    return { x: left, y: top, width: right - left, height: frame.height + frame.y - top };
   }
   if (boards.length === 0) return undefined;
   let left = Infinity;
