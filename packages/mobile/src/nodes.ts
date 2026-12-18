@@ -229,7 +229,7 @@ interface KeyboardRegions {
 }
 
 /** A suggestion strip can touch the keys or appear alone with a hardware keyboard. */
-export function keyboardRegions(
+export function keyboardBand(
   nodes: readonly RawNode[],
   fact: CaptureSnapshotResult['keyboard'],
   viewport: ViewportSize | undefined,
