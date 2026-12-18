@@ -486,13 +486,16 @@ function keyboardCoverage(rect: Rect | undefined, keyboard: KeyboardRegions | un
   const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   const { body, accessories } = keyboard;
   if (body && contains(body, centre)) return 'node';
-  const cover = accessories.find(region => contains(region, centre));
-  if (cover === undefined) return undefined;
   const end = { x: rect.x + rect.width, y: rect.y + rect.height };
-  if (!contains(cover, rect) || end.x > cover.x + cover.width) return 'centre';
-  if (end.y <= cover.y + cover.height) return 'node';
-  if (body && body.y <= cover.y + cover.height && body.x <= rect.x && contains(body, end)) return 'node';
-  return 'centre';
+  let coveredCentre = false;
+  for (const cover of accessories) {
+    if (!contains(cover, centre)) continue;
+    coveredCentre = true;
+    if (!contains(cover, rect) || end.x > cover.x + cover.width) continue;
+    if (end.y <= cover.y + cover.height) return 'node';
+    if (body && body.y <= cover.y + cover.height && body.x <= rect.x && contains(body, end)) return 'node';
+  }
+  return coveredCentre ? 'centre' : undefined;
 }
 
 type MutableNode = { -readonly [Key in keyof SemanticNode]: SemanticNode[Key] };

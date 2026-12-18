@@ -102,10 +102,12 @@ describe('keyboard tap safety', () => {
       SETTINGS_NODES[0],
       { ref: 'e2', index: 1, parentIndex: 0, type: 'Button', label: 'Save', rect: { x: 20, y: 440, width: 100, height: 60 } },
       { index: 2, parentIndex: 0, identifier: 'SystemInputAssistantView', rect: { x: 0, y: 460, width: 390, height: 44 } },
-      { ref: 'e4', index: 3, parentIndex: 0, type: 'Button', label: 'Cancel', rect: { x: 180, y: 476, width: 100, height: 44 } },
+      { ref: 'e4', index: 3, parentIndex: 0, type: 'Button', label: 'Cancel', rect: { x: 180, y: 476, width: 210, height: 44 } },
     ];
     const placeholder = { index: 4, parentIndex: 0, type: 'Other', role: '_UIRemoteKeyboardPlaceholderView', rect: { x: 0, y: 460, width: 390, height: 384 } };
-    const keys = { kind: 'visible', frame: { x: 0, y: 504, width: 390, height: 340 } };
+    // Only the placeholder reaches the right edge of Cancel below the strip when the keys are inset.
+    const inset = placement === 'inside the keyboard placeholder' ? 4 : 0;
+    const keys = { kind: 'visible', frame: { x: inset, y: 504, width: 390 - 2 * inset, height: 340 } };
     h.fake.respond('capture.snapshot', () => ({
       ...SETTINGS_SNAPSHOT,
       nodes: placement === 'inside the keyboard placeholder' ? [...nodes, placeholder] : nodes,
