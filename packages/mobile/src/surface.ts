@@ -706,6 +706,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private unchangedCapture: { readonly raw: RawSnapshot; readonly projected: ProjectedScreen; readonly at: number } | undefined;
   /** A viewport read or an unrelated action cannot refresh coordinates the caller already saved. */
   private movingBounds: { readonly rect: Rect; readonly target?: LocatedBinding }[] = [];
+  private motionVersion = 0;
   private movingAgentScreen = false;
   /** Budget a control that came with the last action gets to finish arriving; see DEFAULT_TRANSITION_MS. */
   private readonly transitionMs: number;
@@ -1956,7 +1957,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async observe(operation: EngineCall, options: EngineObserveOptions | undefined, budget: InputBudget): Promise<EngineSnapshot> {
     this.requireApp();
     if (options?.pixels === true && options.fullPage === true) throw unsupported('a device observation captures the screen; there is no page beyond it to capture');
-    const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots, budget);
+    const motion = this.motionVersion;
+    // An interactive tree can omit a saved target even when it is still on screen.
+    const checkMissing = operation.onScreenRead !== undefined && this.movingBounds.some(saved => saved.target !== undefined);
+    const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots && !checkMissing, budget);
     const projected = this.project(raw);
     this.generation = new Map(projected.index.map((entry) => [entry.id, this.bind(entry, projected)]));
     const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
@@ -1966,8 +1970,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (operation.origin === 'agent') {
       if (projected.keyboardSettling) this.movingAgentScreen = true;
       else if (this.movingAgentScreen && pointCaptureBlock(raw) === undefined) this.movingAgentScreen = false;
-    } else if (capture?.pixels !== undefined) {
-      this.refreshBounds(raw, projected, 'visual');
+    } else {
+      this.refreshAfterRead(operation, raw, projected, motion);
     }
     const shown = this.shownViewport(viewport);
     return {
@@ -1990,10 +1994,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.traceScreen(raw, projected);
     const matches = resolveExpression(expression, projected.index, this.options.platform);
     for (const entry of matches) this.located.set(entry.id, { ...this.bind(entry, projected), locator: expression });
-    if (this.options.platform === 'ios') {
-      const target = matches.length === 1 ? this.located.get(matches[0]!.id) : undefined;
-      if (projected.keyboardSettling && target?.node.rect !== undefined) this.rememberBounds(target.node.rect, target);
-      else this.refreshBounds(raw, projected, target?.node.rect === undefined ? undefined : expression);
+    const target = matches.length === 1 ? this.located.get(matches[0]!.id) : undefined;
+    if (this.options.platform === 'ios' && target?.node.rect !== undefined) {
+      if (projected.keyboardSettling) this.rememberBounds(target.node.rect, target);
+      else if (this.movingBounds.length > 0 && pointCaptureBlock(raw) === undefined) {
+        this.movingBounds = this.movingBounds.filter(saved => !isDeepStrictEqual(saved.target?.locator, expression));
+      }
     }
     for (const oldest of this.located.keys()) {
       if (this.located.size <= MAX_LOCATED_REFS) break;
@@ -2005,22 +2011,24 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     });
   }
 
-  /** A refused point without a locator can only be checked again visually. */
+  /** A later movement invalidates a screen read whose image is still being saved. */
   private rememberBounds(rect: Rect, target?: LocatedBinding): void {
-    if (this.movingBounds.some(saved => sameRect(saved.rect, rect) && isDeepStrictEqual(saved.target?.locator, target?.locator))) return;
+    this.motionVersion += 1;
+    this.movingBounds = this.movingBounds.filter(saved => !isDeepStrictEqual(saved.rect, rect) || !isDeepStrictEqual(saved.target?.locator, target?.locator));
     this.movingBounds.push(target === undefined ? { rect } : { rect, target });
   }
 
-  /** An ambiguous match cannot supply fresh coordinates. Only a full tree can prove a control is gone. */
-  private refreshBounds(raw: RawSnapshot, projected: ProjectedScreen, read: LocatorExpression | 'visual' | undefined): void {
+  /** Only a delivered whole-screen read can refresh bare points or confirm a saved target is gone. */
+  private refreshAfterRead(operation: EngineCall, raw: RawSnapshot, projected: ProjectedScreen, motion: number): void {
     if (this.movingBounds.length === 0 || projected.keyboardSettling || pointCaptureBlock(raw) !== undefined) return;
-    this.movingBounds = this.movingBounds.filter(({ target }) => {
-      if (target === undefined) return read !== 'visual';
-      if (read === 'visual') return true;
-      if (isDeepStrictEqual(target.locator, read)) return false;
-      if (isTruncated(raw)) return true;
-      // Role and visible-only queries skip controls under the keyboard even when they are still on screen.
-      return this.refind(target, projected.index) !== undefined || resolveExpression(target.locator, projected.index, this.options.platform).length > 0;
+    operation.onScreenRead?.(() => {
+      if (motion !== this.motionVersion || operation.signal.aborted) return;
+      this.movingBounds = this.movingBounds.filter(({ target }) => {
+        if (target === undefined) return false;
+        if (isTruncated(raw)) return true;
+        // Role and visible-only queries skip controls under the keyboard even when they are still on screen.
+        return this.refind(target, projected.index) !== undefined || resolveExpression(target.locator, projected.index, this.options.platform).length > 0;
+      });
     });
   }
 
@@ -2700,7 +2708,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (point !== undefined) {
         if (operation.origin === 'agent') this.movingAgentScreen = true;
         else if (target?.node.rect !== undefined) this.rememberBounds(target.node.rect, target);
-        else if (saved === undefined) this.rememberBounds({ ...point, width: 0, height: 0 });
+        else if (saved !== undefined) this.rememberBounds(saved.rect, saved.target);
+        else this.rememberBounds({ ...point, width: 0, height: 0 });
       }
       throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
     }
@@ -2712,8 +2721,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const stale = operation.origin === 'agent' ? this.movingAgentScreen : target?.keyboardSettling || saved !== undefined;
     if (stale) {
       const recovery = operation.origin === 'agent' ? 'Observe the settled screen again.'
-        : target !== undefined || saved?.target !== undefined ? 'Read the same locator again or repeat the locator action.'
-        : 'Take a fresh screen.screenshot() and check the point again.';
+        : target !== undefined || saved?.target !== undefined ? 'Read the same locator again. If the control is gone, check the new screen with screen.tree().'
+        : 'Check the point again with screen.screenshot() or screen.tree().';
       throw notActionable(`The point was read during keyboard motion on an earlier screen. ${recovery}`);
     }
     if (operation.pointTarget !== undefined) {
@@ -3023,6 +3032,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * hold a credential must not leave the engine.
    */
   private async maskedScreenshot(operation: EngineCall, budget: InputBudget): Promise<{ data: Uint8Array; masked: number }> {
+    const motion = this.motionVersion;
     const raw = await this.snapshotOrEmpty(operation, false, budget);
     const projected = this.project(raw);
     const secure = secureBounds(projected);
@@ -3047,7 +3057,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         retryable: false,
       });
     }
-    if (operation.origin === 'test' && !operation.signal.aborted) this.refreshBounds(raw, projected, 'visual');
+    if (operation.origin === 'test') this.refreshAfterRead(operation, raw, projected, motion);
     return masked;
   }
 
