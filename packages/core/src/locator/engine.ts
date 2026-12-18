@@ -2,7 +2,6 @@
 
 import {
   diagnosticCall,
-  EngineError,
   type TargetSession,
   type LocatorAction,
   type LocatorExpression,
@@ -731,8 +730,8 @@ export class LocatorEngine {
    * match (`SemanticNode.origin`, else its box's top-left corner): the node
    * is scrolled into view when the engine can, then its box is read and the
    * pointer dispatched at the point, with no node behind the gesture. The node has to be visible with a box within
-   * the deadline. A hidden match that needs intervention fails immediately
-   * with the engine's reason. Other missing boxes time out as LOCATOR_NOT_FOUND.
+   * the deadline; one that never is fails as LOCATOR_NOT_FOUND, as `waitFor`
+   * does.
    */
   async performWithin(
     expression: LocatorExpression,
@@ -745,7 +744,7 @@ export class LocatorEngine {
     if (this.session.actions.has('scrollIntoView')) {
       await this.performUntil(expression, { kind: 'scrollIntoView' }, deadline);
     }
-    let target: { origin: ViewportPoint; ref: NodeRef } | undefined;
+    let origin: ViewportPoint | undefined;
     await pollReads({
       deadline,
       signal: this.signal,
@@ -755,11 +754,8 @@ export class LocatorEngine {
         // A box read at the deadline could never be tapped: skip the read so the wait ends as LOCATOR_NOT_FOUND.
         if (deadline.expired()) return false;
         const { node } = await this.tryRead(expression, reads);
-        if (node?.states?.hidden === true && node.hiddenReason !== undefined) {
-          throw translateLocatorError(new EngineError('NOT_ACTIONABLE', node.hiddenReason, { retryable: false }), expression);
-        }
         if (!isNodeVisible(node) || node.rect === undefined) return false;
-        target = { origin: node.origin ?? node.rect, ref: node.ref };
+        origin = node.origin ?? node.rect;
         return true;
       },
       onTimeout: (cause) =>
@@ -768,9 +764,9 @@ export class LocatorEngine {
           ...(cause === undefined ? {} : { cause }),
         }),
     });
-    // pollReads returns only once `evaluate` answered true, which set `target`.
-    const { origin: at, ref } = target!;
-    await this.dispatchAt({ x: at.x + offset.x, y: at.y + offset.y }, action, deadline, ref);
+    // pollReads returns only once `evaluate` answered true, which set `origin`.
+    const at = origin!;
+    await this.dispatchAt({ x: at.x + offset.x, y: at.y + offset.y }, action, deadline);
   }
 
   /** The failure of an action that was not sent: its phase was cancelled, or its deadline passed first. */
@@ -780,7 +776,7 @@ export class LocatorEngine {
   }
 
   /** One pointer dispatch within a deadline, its engine error translated to the public taxonomy. */
-  private async dispatchAt(point: ViewportPoint, action: PointerAction, deadline: Deadline, pointTarget?: NodeRef): Promise<void> {
+  private async dispatchAt(point: ViewportPoint, action: PointerAction, deadline: Deadline): Promise<void> {
     const startedAt = timestamp();
     const startedMs = Date.now();
     const record = (status: StepEvent['status'], code?: string): void =>
@@ -799,8 +795,7 @@ export class LocatorEngine {
       throw failure;
     }
     try {
-      const call = this.operationWithin(deadline);
-      await this.session.performAt(point, action, pointTarget === undefined ? call : { ...call, pointTarget });
+      await this.session.performAt(point, action, this.operationWithin(deadline));
     } catch (cause) {
       const failure = translateLocatorError(cause);
       record(this.signal.aborted ? 'cancelled' : 'failed', failure.code);

@@ -1,17 +1,14 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError, type CaptureSnapshotResult } from 'agent-device';
-import { encodePng } from '../helpers/png.ts';
 import { autoAdvanceTimers, observed, testIdQuery } from '../helpers/engine.ts';
-import { contextOn, harness, keyboardOn, openHandle, operation, testCall } from '../helpers/harness.ts';
+import { harness, keyboardOn, openHandle, operation, testCall } from '../helpers/harness.ts';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 
 const onboarding = JSON.parse(readFileSync(new URL('../fixtures/snapshots/ios/sequential-onboarding.json', import.meta.url), 'utf8')) as CaptureSnapshotResult;
 const keyboard = { kind: 'visible', frame: { x: 0, y: 583, width: 402, height: 233 } };
 const moving = { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'tree-rejected', derivation: 'docked-tree' } };
 const blocked = { code: 'NOT_ACTIONABLE', retryable: false, message: expect.stringContaining('screen.keyboard.dismiss()') };
-const stale = { code: 'NOT_ACTIONABLE', retryable: false, message: expect.stringContaining('read during keyboard motion') };
-
 describe('keyboard tap safety', () => {
   beforeEach(autoAdvanceTimers);
   afterEach(() => { vi.useRealTimers(); });
@@ -22,7 +19,7 @@ describe('keyboard tap safety', () => {
     h.fake.respond('capture.snapshot', () => ({ ...onboarding, keyboard }));
     const [button] = await h.handle.locate!(testIdQuery('continue-button'), testCall());
     expect(button!.states?.hidden).toBe(true);
-    expect(button!.hiddenReason).toContain('screen.keyboard.dismiss()');
+    await expect(h.handle.perform!(button!.ref, { kind: 'focus' }, testCall())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
     await expect(h.handle.perform!(button!.ref, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
     for (const name of ['q', 'Next keyboard', 'Dictate']) {
@@ -63,6 +60,7 @@ describe('keyboard tap safety', () => {
     h.fake.respond('capture.snapshot', () => ({ ...onboarding, nodes, keyboard }));
     const button = await observed(h, 'Submit');
     expect(button.states?.hidden).toBe(true);
+    await expect(h.handle.perform!(button.ref, { kind: 'scrollIntoView' }, testCall())).rejects.toMatchObject(blocked);
     await expect(h.handle.perform!(button.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
   });
@@ -96,12 +94,14 @@ describe('keyboard tap safety', () => {
     expect(h.fake.methods()).not.toContain('interactions.longPress');
   });
 
-  it('refuses a point when iOS reports a visible keyboard without bounds', async () => {
+  it('refuses both a point and a node when iOS reports a visible keyboard without bounds', async () => {
     const h = harness();
     await openHandle(h);
     const strip = { index: 11, parentIndex: 0, identifier: 'SystemInputAssistantView', rect: { x: 0, y: 460, width: 390, height: 44 } };
     const nodes = [...SETTINGS_NODES, strip];
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes, keyboard: { kind: 'visibility-only', visible: true } }));
+    const about = await observed(h, 'About');
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
     await expect(h.handle.performAt!({ x: 45, y: 650 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
   });
@@ -161,188 +161,20 @@ describe('keyboard tap safety', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
   });
 
-  it('does not send a positioned tap if the target moved during a sparse capture retry', async () => {
-    const h = harness();
-    await openHandle(h);
-    const [about] = await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    const nodes = SETTINGS_NODES.map(node => node.identifier === 'ABOUT' ? { ...node, rect: { ...node.rect, y: 300 } } : node);
-    let reads = 0;
-    h.fake.respond('capture.snapshot', () => ++reads === 1
-      ? { nodes: [SETTINGS_NODES[0]], snapshotQuality: { state: 'sparse' } }
-      : { ...SETTINGS_SNAPSHOT, nodes });
-    const call = { ...testCall(), pointTarget: about!.ref };
-    await expect(h.handle.performAt!({ x: 10, y: 125 }, { kind: 'tap' }, call)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-    expect(h.fake.methods()).not.toContain('interactions.press');
-  });
-
-  it.each(['locate', 'dispatch'])('refuses a fixed point when the keyboard moves at %s', async phase => {
-    const h = harness();
-    await openHandle(h);
-    if (phase === 'locate') h.fake.respond('capture.snapshot', () => moving);
-    const [about] = await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    // The original point is still unsafe after the 500 ms capture reuse window.
-    if (phase === 'locate') vi.advanceTimersByTime(1_000);
-    const nodes = SETTINGS_NODES.map(node => node.label === 'About'
-      ? { ...node, rect: { x: 0, y: 300, width: 390, height: 44 } } : node);
-    let reads = 0;
-    h.fake.respond('capture.snapshot', () => phase === 'dispatch' && ++reads === 1 ? moving : {
-      ...SETTINGS_SNAPSHOT, nodes, keyboard: { kind: 'absent' },
-    });
-    const at = { x: 10, y: about!.rect!.y + 5 };
-    await expect(h.handle.performAt!(at, { kind: 'tap' }, testCall())).rejects.toMatchObject(phase === 'dispatch' ? blocked : stale);
-    await expect(h.handle.performAt!(at, { kind: 'tap' }, testCall())).rejects.toMatchObject(stale);
-    expect(h.fake.methods()).not.toContain('interactions.press');
-    const moved = await observed(h, 'About');
-    await h.handle.performAt!({ x: 10, y: moved.rect!.y + 5 }, { kind: 'tap' }, testCall());
-    expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 10, y: 305 });
-  });
-
-  it.each(['a viewport read', 'an unrelated locator', 'a second moving locator', 'an unrelated tap', 'an ambiguous match', 'a cut tree missing the target'])('keeps the original moving bounds after %s', async step => {
+  it('withholds a moving box and checks each explicit point against its own screen', async () => {
     const h = harness();
     await openHandle(h);
     h.fake.respond('capture.snapshot', () => moving);
-    await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    if (step === 'a second moving locator') await h.handle.locate!(testIdQuery('BackButton'), testCall());
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
-    if (step === 'an ambiguous match') {
-      const nodes = SETTINGS_NODES.map(node => node.identifier === 'BackButton' ? { ...node, identifier: 'ABOUT' } : node);
-      h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes }));
-      expect(await h.handle.locate!(testIdQuery('ABOUT'), testCall())).toHaveLength(2);
-      h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
-    }
-    if (step === 'a cut tree missing the target') {
-      const cut = { ...SETTINGS_SNAPSHOT, truncated: true, keyboard: { kind: 'absent' } };
-      h.fake.respond('capture.snapshot', () => ({ ...cut, nodes: SETTINGS_NODES.slice(0, 4) }));
-      await h.handle.locate!(testIdQuery('BackButton'), testCall());
-      h.fake.respond('capture.snapshot', () => cut);
-    }
-    if (step === 'a viewport read') await h.handle.observe!({}, testCall());
-    if (step === 'an unrelated locator') await h.handle.locate!(testIdQuery('BackButton'), testCall());
-    if (step === 'an unrelated tap') await h.handle.performAt!({ x: 50, y: 40 }, { kind: 'tap' }, testCall());
-    const at = { x: 195, y: 125 };
-    const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
-    await expect(tap()).rejects.toMatchObject(stale);
-    expect(h.fake.lastArgs('interactions.press')).not.toEqual(at);
-    await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    await tap();
-    expect(h.fake.lastArgs('interactions.press')).toEqual(at);
-  });
-
-  it('keeps the old point blocked when the keyboard hides a role match and a different button takes its place', async () => {
-    const h = harness();
-    await openHandle(h);
-    const submit = { index: 1, parentIndex: 0, ref: 'e2', type: 'Button', label: 'Submit', rect: { x: 0, y: 500, width: 390, height: 44 } };
-    h.fake.respond('capture.snapshot', () => ({ ...moving, nodes: [SETTINGS_NODES[0], submit] }));
-    const button = { kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, name: { kind: 'string', value: 'Submit', exact: true } } } as const;
-    const [target] = await h.handle.locate!(button, testCall());
-    const nodes = [SETTINGS_NODES[0], { ...submit, rect: { ...submit.rect, y: 600 } },
-      { ...submit, index: 2, ref: 'e3', label: 'Delete', identifier: 'delete' }];
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes, keyboard }));
-    await h.handle.locate!(testIdQuery('delete'), testCall());
-    await expect(h.handle.performAt!({ x: 20, y: target!.rect!.y + 10 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(stale);
-    expect(h.fake.methods()).not.toContain('interactions.press');
-  });
-
-  it.each(['home', 'a fresh tree'])('expires a missing target after %s, never after an unrelated lookup', async step => {
-    const h = harness({ snapshot: 'interactive' });
-    await openHandle(h);
-    h.fake.respond('capture.snapshot', () => moving);
-    await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    const nodes = SETTINGS_NODES.map(node => node.identifier === 'ABOUT' ? { ...node, label: 'Delete', identifier: 'delete' } : node);
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes }));
-    await h.handle.locate!(testIdQuery('delete'), testCall());
-    const at = { x: 195, y: 125 };
-    const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
-    await expect(tap()).rejects.toMatchObject(stale);
-    expect(h.fake.methods()).not.toContain('interactions.press');
-    if (step === 'home') await contextOn(h.handle).home();
-    else await h.handle.observe!({}, { ...testCall(), onScreenRead: done => done() });
-    await tap();
-    expect(h.fake.lastArgs('interactions.press')).toEqual(at);
-  });
-
-  it('refreshes only bare points with a settled screenshot, never with an overlapping locator', async () => {
-    const h = harness();
-    await openHandle(h);
-    h.fake.respond('capture.screenshot', args => {
-      const { path } = args as { path: string };
-      writeFileSync(path, encodePng({ width: 390, height: 844, channels: 4, pixels: new Uint8Array(390 * 844 * 4) }));
-      return { path };
-    });
-    h.fake.respond('capture.snapshot', () => moving);
-    await h.handle.locate!(testIdQuery('BackButton'), testCall());
+    const box = async () => (await h.handle.locate!(testIdQuery('ABOUT'), testCall()))[0]!.rect;
+    expect(await box()).toBeUndefined();
     const at = { x: 195, y: 125 };
     const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
     await expect(tap()).rejects.toMatchObject(blocked);
-    await expect(h.handle.performAt!({ x: 195.5, y: 125 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
-    await h.handle.artifacts!.screenshot({}, testCall());
-    h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
-    await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    await expect(tap()).rejects.toMatchObject({ ...stale, message: expect.stringContaining('screen.screenshot') });
     expect(h.fake.methods()).not.toContain('interactions.press');
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true, keyboard }));
-    let delivered: (() => void) | undefined;
-    await h.handle.artifacts!.screenshot({}, { ...testCall(), onScreenRead: done => { delivered = done; } });
-    await expect(tap()).rejects.toMatchObject(stale);
-    await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    delivered!();
-    await expect(h.handle.performAt!({ x: 195, y: 50 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(stale);
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
     await tap();
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
-  });
-
-  it('lets a fresh tree recover a bare point when an unmaskable secure field prevents screenshots', async () => {
-    const h = harness();
-    await openHandle(h);
-    const at = { x: 195, y: 125 };
-    const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
-    h.fake.respond('capture.snapshot', () => moving);
-    await expect(tap()).rejects.toMatchObject(blocked);
-    const nodes = [SETTINGS_NODES[0], { index: 1, parentIndex: 0, type: 'SecureTextField', label: 'PIN' }];
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes }));
-    await expect(h.handle.artifacts!.screenshot({}, testCall())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
-    let delivered: (() => void) | undefined;
-    await h.handle.observe!({}, { ...testCall(), onScreenRead: done => { delivered = done; } });
-    h.fake.respond('capture.snapshot', () => moving);
-    await expect(tap()).rejects.toMatchObject(blocked);
-    delivered!();
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes }));
-    await h.handle.observe!({}, testCall());
-    await expect(tap()).rejects.toMatchObject(stale);
-    await h.handle.observe!({}, { ...testCall(), onScreenRead: done => done() });
-    await tap();
-    expect(h.fake.methods()).not.toContain('capture.screenshot');
-    expect(h.fake.lastArgs('interactions.press')).toEqual(at);
-  });
-
-  it('keeps an agent point blocked until it observes the settled screen', async () => {
-    const h = harness();
-    await openHandle(h);
-    h.fake.respond('capture.snapshot', () => moving);
-    await observed(h, 'About');
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
-    const tap = () => h.handle.performAt!({ x: 10, y: 125 }, { kind: 'tap' }, operation());
-    await expect(tap()).rejects.toMatchObject(stale);
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true }));
-    await observed(h, 'About');
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true, keyboard: { kind: 'absent' } }));
-    expect(await keyboardOn(h.handle).isShown()).toBe(false);
-    await expect(tap()).rejects.toMatchObject(stale);
-    expect(h.fake.methods()).not.toContain('interactions.press');
-    await observed(h, 'About');
-    await tap();
-    expect(h.fake.lastArgs('interactions.press')).toMatchObject({ x: 10, y: 125 });
-  });
-
-  it.each(['observation', 'locator'])('lets an independent point through after an unrelated moving %s', async source => {
-    const h = harness();
-    await openHandle(h);
-    h.fake.respond('capture.snapshot', () => moving);
-    if (source === 'locator') await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    else await observed(h, 'About');
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
-    await h.handle.performAt!({ x: 50, y: 40 }, { kind: 'tap' }, testCall());
-    expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 50, y: 40 });
+    expect(await box()).toBeDefined();
   });
 
   it.each(['agent', 'test'])('leaves resolution to Core when only a lookalike remains after the keyboard settles for a %s tap', async origin => {
