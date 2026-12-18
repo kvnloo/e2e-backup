@@ -65,10 +65,6 @@ export interface EngineCall {
    * restart, a storage read) ignores it.
    */
   readonly screenId?: string;
-  /** For performAt on a positioned locator action, the node whose origin supplied the point. */
-  readonly pointTarget?: NodeRef;
-  /** Register a callback for successful delivery of an explicit screen.tree() or uncropped screen.screenshot(). */
-  readonly onScreenRead?: (callback: () => void) => void;
 }
 
 export type TextPattern =
@@ -241,8 +237,6 @@ export interface SemanticNode {
       >
     >
   >;
-  /** Why waiting cannot reveal a hidden locator match. Omit for transient states so positioned taps keep waiting. */
-  readonly hiddenReason?: string;
   /** Level of a heading node (`1` through `6` for a heading tag), or the one a list item, row, or tree item states; absent elsewhere. */
   readonly level?: number;
   /** Platform attributes, what `getAttribute` reads. */

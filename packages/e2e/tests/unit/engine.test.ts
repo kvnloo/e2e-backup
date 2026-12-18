@@ -384,18 +384,13 @@ describe('createHandleSession', () => {
           locate: async () => [node('n1', 'Save')],
           actions: { kinds: ['tap'] },
           perform: async (ref) => void performed.push(ref.revision),
-          pointerActions: { kinds: ['tap'] },
-          performAt: async (_point, _action, call) => void performed.push(call.pointTarget!.revision),
         }));
     const [first] = await session.locateNodes(ROWS, OP);
-    const [second] = await session.locateNodes(ROWS, OP);
+    await session.locateNodes(ROWS, OP);
     await expect(session.perform(first!.ref, { kind: 'tap' }, OP)).rejects.toMatchObject({ code: 'NODE_STALE' });
-    const tap = (pointTarget: SemanticNode['ref']) => session.performAt({ x: 5, y: 5 }, { kind: 'tap' }, { ...OP, pointTarget });
-    await expect(tap(first!.ref)).rejects.toMatchObject({ code: 'NODE_STALE' });
-    await tap(second!.ref);
     const observed = await session.observe(OP);
     await session.perform({ id: 'n1', revision: observed.revision }, { kind: 'tap' }, OP);
-    expect(performed).toEqual([second!.ref.revision, observed.revision]);
+    expect(performed).toEqual([observed.revision]);
   });
 
   it('returns each match once and keeps the original tree for observations', async () => {

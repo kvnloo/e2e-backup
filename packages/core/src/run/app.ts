@@ -4,7 +4,6 @@ import { asEngineError, classifyError, ConfigurationError, E2EError, errorMessag
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { stepTimeout } from '../internal/time.ts';
 import { containsSensitiveUrl, hasResidualSensitiveUrl, navigationLabel, printableUrl, redactUrlsInText } from '../internal/urls.ts';
-import { withScreenRead } from '../engine/timing.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
 import type { ActionOptions, App, ScreenScreenshotOptions, RecordedVideo, RecordingOptions } from '../types.ts';
@@ -195,11 +194,11 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
     }),
     screenshot: async (labelOrOptions, options) => {
       const call = parseAppScreenshotCall(labelOrOptions, options);
-      return withScreenRead(onScreenRead => steps.run('app', 'screen.screenshot', describeAppScreenshot(call), async () => {
-        const relative = await captureAppScreenshot(engine, environment.artifacts.dir, call, onScreenRead);
+      return steps.run('app', 'screen.screenshot', describeAppScreenshot(call), async () => {
+        const relative = await captureAppScreenshot(engine, environment.artifacts.dir, call);
         environment.steps.attachArtifact(environment.artifacts.register('screenshot', relative));
         return path.join(environment.artifacts.dir, relative);
-      }));
+      });
     },
     startRecording: (options) => {
       const name = options?.name;

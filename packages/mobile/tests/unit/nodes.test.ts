@@ -688,6 +688,8 @@ describe('nodes under the soft keyboard', () => {
     expect(keyboardBand([strip], fact, viewport)).toEqual({ x: 0, y: 460, width: 390, height: 384 });
     const floating = { x: 80, y: 560, width: 220, height: 150 };
     expect(keyboardBand([strip], { kind: 'visible', frame: floating }, viewport)).toEqual(floating);
+    const rejected = { kind: 'tree-rejected', derivation: 'docked-tree' } as const;
+    expect(keyboardBand([strip, { type: 'Keyboard', rect: floating }], rejected, viewport)).toEqual(floating);
   });
 
   it('bounds a rejected tree by the keyboard elements still drawn on screen', () => {

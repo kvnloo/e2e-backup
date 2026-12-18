@@ -1,6 +1,5 @@
 import {
   diagnosticCall,
-  EngineError,
   type TargetSession,
   type LocatorAction,
   type LocatorExpression,
@@ -544,7 +543,7 @@ export class LocatorEngine {
     if (this.session.actions.has('scrollIntoView')) {
       await this.performUntil(expression, { kind: 'scrollIntoView' }, deadline);
     }
-    let target: { origin: ViewportPoint; ref: NodeRef } | undefined;
+    let origin: ViewportPoint | undefined;
     await pollReads({
       deadline,
       signal: this.signal,
@@ -553,11 +552,8 @@ export class LocatorEngine {
       evaluate: async (reads) => {
         if (deadline.expired()) return false;
         const { node } = await this.tryRead(expression, reads);
-        if (node?.states?.hidden === true && node.hiddenReason !== undefined) {
-          throw translateLocatorError(new EngineError('NOT_ACTIONABLE', node.hiddenReason, { retryable: false }), expression);
-        }
         if (!isNodeVisible(node) || node.rect === undefined) return false;
-        target = { origin: node.origin ?? node.rect, ref: node.ref };
+        origin = node.origin ?? node.rect;
         return true;
       },
       onTimeout: (cause) =>
@@ -566,8 +562,8 @@ export class LocatorEngine {
           ...(cause === undefined ? {} : { cause }),
         }),
     });
-    const { origin: at, ref } = target!;
-    await this.dispatchAt({ x: at.x + offset.x, y: at.y + offset.y }, action, deadline, ref);
+    const at = origin!;
+    await this.dispatchAt({ x: at.x + offset.x, y: at.y + offset.y }, action, deadline);
   }
 
   private lateAction(kind: string, target: string): Error & { readonly code: string } {
@@ -575,7 +571,7 @@ export class LocatorEngine {
     return isE2EError(this.signal.reason) ? this.signal.reason : cancelledError();
   }
 
-  private async dispatchAt(point: ViewportPoint, action: PointerAction, deadline: Deadline, pointTarget?: NodeRef): Promise<void> {
+  private async dispatchAt(point: ViewportPoint, action: PointerAction, deadline: Deadline): Promise<void> {
     const startedAt = timestamp();
     const startedMs = Date.now();
     const record = (status: StepEvent['status'], code?: string): void =>
@@ -594,8 +590,7 @@ export class LocatorEngine {
       throw failure;
     }
     try {
-      const call = this.operationWithin(deadline);
-      await this.session.performAt(point, action, pointTarget === undefined ? call : { ...call, pointTarget });
+      await this.session.performAt(point, action, this.operationWithin(deadline));
     } catch (cause) {
       const failure = translateLocatorError(cause);
       record(this.signal.aborted ? 'cancelled' : 'failed', failure.code);

@@ -2,7 +2,6 @@ import nodePath from 'node:path';
 import { describeValue } from '../config/validate.ts';
 import { isKeyModifier, KEY_MODIFIERS, SCROLL_EDGES, SCROLL_STEP, type KeyModifier, type ScrollEdge } from '../engine/contract.ts';
 import type { LocatorAction, LocatorExpression, Observation, SemanticNode } from '../engine/surface.ts';
-import { withScreenRead } from '../engine/timing.ts';
 import { locatorBrand } from '../internal/brands.ts';
 import { isSecret } from '../secrets.ts';
 import { asEngineError, MAX_STALE_RELOCATIONS, TestError, withHint } from '../internal/errors.ts';
@@ -297,11 +296,10 @@ class ScreenInput {
 
   private async readTree(api: string, options: ActionOptions | undefined): Promise<string> {
     rejectUnknownOptions(api, options, ['timeout']);
-    return withScreenRead(onScreenRead => this.context.steps.run('screen', api, 'whole screen', async () => {
+    return await this.context.steps.run('screen', api, 'whole screen', async () => {
       const { engine } = this.context;
-      const call = engine.operationWithin(engine.deadline(options?.timeout));
-      return this.context.renderTree(await engine.session.observe(api === 'screen.tree' ? { ...call, onScreenRead } : call));
-    }));
+      return this.context.renderTree(await engine.session.observe(engine.operationWithin(engine.deadline(options?.timeout))));
+    });
   }
 }
 

@@ -153,34 +153,41 @@ export function keyboardBand(
 ): Rect | undefined {
   if (fact?.kind === 'absent' || ((fact?.kind === 'visibility-only' || fact?.kind === 'tree-rejected') && fact.visible === false)) return undefined;
   const screen = viewport ?? screenOf(nodes);
-  const drawn = drawnKeyboardRects(nodes);
-  const boards = screen === undefined ? drawn : onScreenRects(drawn, screen);
-  if (fact?.kind === 'visible' || fact?.kind === 'derived') {
-    const frame = withDock(fact.frame, screen);
-    let left = frame.x;
-    let right = frame.x + frame.width;
-    let top = frame.y;
-    for (const rect of boards) {
-      if (rect.y > frame.y || rect.y + rect.height < frame.y || rect.x >= frame.x + frame.width || rect.x + rect.width <= frame.x) continue;
-      top = Math.min(top, rect.y);
-      left = Math.min(left, rect.x);
-      right = Math.max(right, rect.x + rect.width);
-    }
-    return { x: left, y: top, width: right - left, height: frame.height + frame.y - top };
+  const visible = (include: (node: RawNode) => boolean): Rect[] => {
+    const rects = drawnKeyboardRects(nodes, include);
+    return screen === undefined ? rects : onScreenRects(rects, screen);
+  };
+  const measured = fact?.kind === 'visible' || fact?.kind === 'derived';
+  const body = measured ? fact.frame : enclosingRect(visible(isKeyboardBody));
+  const boards = visible(isKeyboardElement);
+  if (body === undefined) return enclosingRect(boards);
+  const keysOnly = fact === undefined && nodes.some((node) => kindOf(node) === 'key') && !nodes.some((node) => kindOf(node) === 'keyboard');
+  const frame = withDock(body, screen, keysOnly);
+  let left = frame.x;
+  let right = frame.x + frame.width;
+  let top = frame.y;
+  for (const rect of boards) {
+    if (rect.y > frame.y || rect.y + rect.height < frame.y || rect.x >= frame.x + frame.width || rect.x + rect.width <= frame.x) continue;
+    top = Math.min(top, rect.y);
+    left = Math.min(left, rect.x);
+    right = Math.max(right, rect.x + rect.width);
   }
-  if (boards.length === 0) return undefined;
+  return { x: left, y: top, width: right - left, height: frame.height + frame.y - top };
+}
+
+function enclosingRect(rects: readonly Rect[]): Rect | undefined {
+  if (rects.length === 0) return undefined;
   let left = Infinity;
   let right = -Infinity;
   let top = Infinity;
   let bottom = -Infinity;
-  for (const rect of boards) {
+  for (const rect of rects) {
     left = Math.min(left, rect.x);
     right = Math.max(right, rect.x + rect.width);
     top = Math.min(top, rect.y);
     bottom = Math.max(bottom, rect.y + rect.height);
   }
-  const keysOnly = fact === undefined && nodes.some((node) => kindOf(node) === 'key') && !nodes.some((node) => kindOf(node) === 'keyboard');
-  return withDock({ x: left, y: top, width: right - left, height: bottom - top }, screen, keysOnly);
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 export const SCREEN_KINDS: ReadonlySet<string> = new Set(['application', 'app', 'window']);

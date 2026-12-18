@@ -272,9 +272,7 @@ mobile({ platform: 'android', snapshot: 'interactive' }); // default: 'full'
 
 What an observation captures. `'full'` includes static text, so judgments
 can read values. `'interactive'` keeps only actionable nodes and is cheaper
-on screens with long lists. On iOS, `screen.tree()` requests the full tree
-when it needs to check whether a target moved during keyboard motion
-and is now missing.
+on screens with long lists.
 
 #### `coordinates`
 
@@ -1779,19 +1777,10 @@ a sparse snapshot or an invalid viewport within the action timeout.
   short, the engine needs a measured keyboard frame or confirmation
   that the keyboard is absent. On a device without a visibility probe, a
   complete tree with no keyboard elements allows the tap.
-- If the keyboard moves while you read the target or check the point,
-  the tap fails with `ACTION_FAILED`. Let the screen settle. Repeat the
-  locator action or call `boundingBox()` on the same locator and use the
-  new coordinates. An ambiguous match or a different locator won't refresh
-  the bounds. A positioned tap also fails if the target moves before input.
-- If a coordinate tap detected motion, check the settled screen with
-  `await screen.screenshot()` before retrying. A failed or cropped screenshot
-  won't clear the error. If a secure field prevents screenshots, use
-  `await screen.tree()` to confirm the screen and verify the point yourself.
-  The tree doesn't show coordinates.
-- A whole-screen read also releases old bounds for a control that no longer
-  appears in a complete tree. While it remains on screen, refresh the same
-  locator before reusing coordinates inside its old bounds.
+- While the keyboard moves, `boundingBox()` returns `null` and a coordinate
+  tap fails with `ACTION_FAILED`. Read the box again once the screen settles.
+  Each `screen.tapAt()` targets the exact point you give it, even if a
+  different control has moved there since your last call.
 - `ENGINE_FAILURE` means the runner couldn't capture a usable screen.
   Check the target again before retrying.
 
