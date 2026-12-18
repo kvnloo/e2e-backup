@@ -160,7 +160,12 @@ function isKeyboardBody(node: RawNode): boolean {
 
 /** XCTest lists the dock and the placeholder around the keys as separate siblings. */
 function isKeyboardSurface(node: RawNode): boolean {
-  return isKeyboardBody(node) || node.role === 'UIKeyboardDockItemButton';
+  return isKeyboardBody(node) || isDockButton(node);
+}
+
+/** A dock button can sit outside the frame reported for the keys. */
+export function isDockButton(node: RawNode): boolean {
+  return node.role === 'UIKeyboardDockItemButton';
 }
 
 /** The suggestion strip can also appear by itself with a hardware keyboard. */
@@ -248,6 +253,13 @@ export function keyboardBand(
     right = Math.max(right, rect.x + rect.width);
   }
   return { x: left, y: top, width: right - left, height: frame.height + frame.y - top };
+}
+
+/** Keep the space between a floating keyboard and separate controls available to the app. */
+export function keyboardRegions(nodes: readonly RawNode[], band: Rect | undefined): readonly Rect[] {
+  if (band === undefined) return [];
+  const accessories = drawnKeyboardRects(nodes, node => isDockButton(node) || node.identifier === 'SystemInputAssistantView');
+  return [band, ...accessories];
 }
 
 /** Smallest rectangle containing the drawn keys. */
@@ -712,9 +724,10 @@ function isSystemBar(node: RawNode, screen: ViewportSize | undefined, displayOnl
  * its centre: the keyboard sits above every app window, so a touch there
  * lands on a key, and the user sees the keyboard, not the node.
  */
-function underKeyboard(rect: Rect | undefined, keyboard: Rect | undefined): boolean {
-  if (rect === undefined || keyboard === undefined) return false;
-  return contains(keyboard, { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+function underKeyboard(rect: Rect | undefined, regions: readonly Rect[]): boolean {
+  if (rect === undefined || regions.length === 0) return false;
+  const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  return regions.some(region => contains(region, centre));
 }
 
 /** A `SemanticNode` built one property at a time, so an absent one is left out rather than spread in. */
@@ -761,6 +774,7 @@ export function projectSnapshot(
     else siblings.push(position);
   });
 
+  const regions = keyboardRegions(raw, options.keyboard);
   const keyboard = options.keyboard === undefined ? new Set<number>() : keyboardSide(raw, parents, roots, children, options.keyboard);
   const index: ProjectedNode[] = [];
   const build = (position: number, parent: ProjectedNode | undefined, parentOnKeyboard: boolean): SemanticNode => {
@@ -795,7 +809,7 @@ export function projectSnapshot(
       ref: stripRef(source.ref),
       kind,
       raw: source,
-      keyboardCovered: !onKeyboard && underKeyboard(source.rect, options.keyboard),
+      keyboardCovered: !onKeyboard && underKeyboard(source.rect, regions),
       parent,
       get node(): SemanticNode {
         return projected.node as SemanticNode;
