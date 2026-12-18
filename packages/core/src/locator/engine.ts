@@ -544,7 +544,7 @@ export class LocatorEngine {
     if (this.session.actions.has('scrollIntoView')) {
       await this.performUntil(expression, { kind: 'scrollIntoView' }, deadline);
     }
-    let origin: ViewportPoint | undefined;
+    let target: { origin: ViewportPoint; ref: NodeRef } | undefined;
     await pollReads({
       deadline,
       signal: this.signal,
@@ -557,7 +557,7 @@ export class LocatorEngine {
           throw translateLocatorError(new EngineError('NOT_ACTIONABLE', node.hiddenReason, { retryable: false }), expression);
         }
         if (!isNodeVisible(node) || node.rect === undefined) return false;
-        origin = node.origin ?? node.rect;
+        target = { origin: node.origin ?? node.rect, ref: node.ref };
         return true;
       },
       onTimeout: (cause) =>
@@ -566,8 +566,8 @@ export class LocatorEngine {
           ...(cause === undefined ? {} : { cause }),
         }),
     });
-    const at = origin!;
-    await this.dispatchAt({ x: at.x + offset.x, y: at.y + offset.y }, action, deadline);
+    const { origin: at, ref } = target!;
+    await this.dispatchAt({ x: at.x + offset.x, y: at.y + offset.y }, action, deadline, ref);
   }
 
   private lateAction(kind: string, target: string): Error & { readonly code: string } {
@@ -575,7 +575,7 @@ export class LocatorEngine {
     return isE2EError(this.signal.reason) ? this.signal.reason : cancelledError();
   }
 
-  private async dispatchAt(point: ViewportPoint, action: PointerAction, deadline: Deadline): Promise<void> {
+  private async dispatchAt(point: ViewportPoint, action: PointerAction, deadline: Deadline, pointTarget?: NodeRef): Promise<void> {
     const startedAt = timestamp();
     const startedMs = Date.now();
     const record = (status: StepEvent['status'], code?: string): void =>
@@ -594,7 +594,8 @@ export class LocatorEngine {
       throw failure;
     }
     try {
-      await this.session.performAt(point, action, this.operationWithin(deadline));
+      const call = this.operationWithin(deadline);
+      await this.session.performAt(point, action, pointTarget === undefined ? call : { ...call, pointTarget });
     } catch (cause) {
       const failure = translateLocatorError(cause);
       record(this.signal.aborted ? 'cancelled' : 'failed', failure.code);

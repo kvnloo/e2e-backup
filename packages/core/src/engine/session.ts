@@ -736,6 +736,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     },
     async performAt(point, action, operation) {
       if (!declared.pointerActions.has(action.kind)) unsupported(`the "${action.kind}" action at a point`);
+      if (operation.pointTarget !== undefined) rejectSupersededLocate(operation.pointTarget, operation);
       await performAtRaw(operation, point, action);
     },
     windows: {

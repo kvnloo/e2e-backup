@@ -1768,24 +1768,25 @@ so does the focused field.
   keyboard. To tap a keyboard key, locate the key itself.
 
 On iOS, `screen.tapAt()`, `screen.doubleTapAt()`, and `locator.tap({ position })`
-need a fresh accessibility snapshot to check the keyboard, even for exact
-coordinates. The engine takes one snapshot before sending the tap. Waiting
-for another could leave a different control under the point.
+check a fresh accessibility snapshot before sending input. The engine retries
+a sparse snapshot or an invalid viewport within the action timeout.
 
-- The tap fails with `ACTION_FAILED` if the keyboard covers the point or
-  the snapshot is sparse, lacks keyboard visibility information, or shows a
-  keyboard without bounds. If the accessibility tree is cut short, a
-  visible keyboard needs a measured frame. A few keys alone can't show
-  which points are clear.
-- If the keyboard was moving when you read the target or checked the point,
-  the tap also fails with `ACTION_FAILED`. This applies to both pixels and
-  percentages. Reading a different control won't clear the error. Let the
-  screen settle, then call `boundingBox()` on the same locator and use the
-  new coordinates, or repeat the locator action.
-- `ENGINE_FAILURE` means the iOS runner couldn't produce a usable snapshot,
-  for example because the viewport was invalid. No tap is sent. Check the
-  target again before retrying. If the error persists, coordinate taps stay
-  unavailable until the runner can capture the screen.
+- The tap fails with `ACTION_FAILED` if the keyboard covers the point, the
+  snapshot stays sparse, or a visible keyboard has no bounds. A dock button
+  or suggestion strip alone can't locate the keys. If the tree is cut
+  short, the engine needs a measured keyboard frame or confirmation
+  that the keyboard is absent. On a device without a visibility probe, a
+  complete tree with no keyboard elements allows the tap.
+- If the keyboard moves while you read the target or check the point,
+  the tap fails with `ACTION_FAILED`. Let the screen settle. Repeat the
+  locator action or call `boundingBox()` on the same locator and use the
+  new coordinates. An ambiguous match or a different locator won't refresh
+  the bounds. A positioned tap also fails if the target moves before input.
+- If a coordinate tap itself detected motion, call `await screen.screenshot()`
+  once the screen settles and check the point again. This works for controls
+  without a locator, with either pixels or percentages.
+- `ENGINE_FAILURE` means the runner couldn't capture a usable screen.
+  Check the target again before retrying.
 
 ## Scrolling
 

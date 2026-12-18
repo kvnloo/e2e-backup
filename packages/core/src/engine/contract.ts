@@ -65,6 +65,8 @@ export interface EngineCall {
    * restart, a storage read) ignores it.
    */
   readonly screenId?: string;
+  /** For performAt on a positioned locator action, the node whose origin supplied the point. */
+  readonly pointTarget?: NodeRef;
 }
 
 export type TextPattern =
@@ -237,7 +239,7 @@ export interface SemanticNode {
       >
     >
   >;
-  /** Why a hidden locator match cannot receive a pointer action until the caller intervenes. */
+  /** Why waiting cannot reveal a hidden locator match. Omit for transient states so positioned taps keep waiting. */
   readonly hiddenReason?: string;
   /** Level of a heading node (`1` through `6` for a heading tag), or the one a list item, row, or tree item states; absent elsewhere. */
   readonly level?: number;

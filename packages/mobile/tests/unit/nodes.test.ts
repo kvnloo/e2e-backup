@@ -682,10 +682,10 @@ describe('nodes under the soft keyboard', () => {
 
   it('includes the suggestion strip above a derived frame without filling a gap above an undocked keyboard', () => {
     const strip = { identifier: 'SystemInputAssistantView', rect: { x: 0, y: 460, width: 390, height: 44 } };
-    const frame = { x: 0, y: 504, width: 390, height: 340 };
+    const frame = { x: 4, y: 504, width: 382, height: 340 };
     const fact = { kind: 'derived', derivation: 'docked-tree', frame } as const;
     const viewport = { width: 390, height: 844 };
-    expect(keyboardBand([strip], fact, viewport)).toEqual({ ...frame, y: 460, height: 384 });
+    expect(keyboardBand([strip], fact, viewport)).toEqual({ x: 0, y: 460, width: 390, height: 384 });
     const floating = { x: 80, y: 560, width: 220, height: 150 };
     expect(keyboardBand([strip], { kind: 'visible', frame: floating }, viewport)).toEqual(floating);
   });
