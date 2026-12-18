@@ -932,8 +932,8 @@ await screen.keyboard.dismiss();
 
 | Throws | When |
 | --- | --- |
-| `ENGINE_FAILURE` | The keyboard is still moving or the screen capture is incomplete after the downward drag. Poll [`keyboard.isShown()`](#keyboard-isshown) to check again. |
-| `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard is visible but its bounds are unknown, it stays up after the drags, or the device can't report its state after the downward drag. |
+| `ENGINE_FAILURE` | The keyboard is still moving or the screen capture is incomplete before or after a drag. Poll [`keyboard.isShown()`](#keyboard-isshown) to check again. |
+| `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard stays up after the drags, or iOS can't confirm the keyboard state or locate it on screen. |
 
 <a id="iskeyboardshown" />
 #### `keyboard.isShown`
@@ -1773,15 +1773,18 @@ keys, suggestion bar, and dock stay visible, and so does the focused field.
 On iOS, `screen.tapAt()`, `screen.doubleTapAt()`, and `locator.tap({ position })`
 check a fresh accessibility snapshot before sending input. The engine retries
 a sparse snapshot or an invalid viewport within the action timeout. If the
-tree is cut short or a visible keyboard has no bounds, the engine checks
-once more before refusing the tap.
+tree is cut short or iOS cannot locate the keyboard on screen, the engine
+checks once more before refusing the tap.
 
 - The tap fails with `ACTION_FAILED` if the keyboard covers the point, the
-  snapshot stays sparse, or a visible keyboard has no bounds. A dock button
-  or suggestion strip alone can't locate the keys. If the tree is cut
+  snapshot stays sparse, or the engine cannot place the keyboard on screen.
+  A dock button or suggestion strip alone can't locate the keys. If the tree is cut
   short, the engine needs a measured keyboard frame or confirmation
   that the keyboard is absent. On a device without a visibility probe, a
   complete tree with no keyboard elements allows the tap.
+- If iOS cannot place the app window on screen, keyboard bounds may be
+  relative to the window. The engine refuses to compare those bounds with a
+  screen point. A screenshot point still works when the keyboard is absent.
 - While the keyboard moves, `boundingBox()` returns `null` and a coordinate
   tap fails with `ACTION_FAILED`. Read the box again once the screen settles.
   Each `screen.tapAt()` targets the exact point you give it, even if a

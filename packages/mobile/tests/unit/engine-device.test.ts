@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { launch, secrets } from '@e2e-dev/core';
 import { AppError } from 'agent-device';
+import { ORIGIN_WARNING } from '../../src/errors.ts';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
 import { cleanup, keyboardOn, harness, openHandle, operation, recordedExtensions, stepFactory, testCall, UNREAD_SCREEN, type Harness, IOS_TARGET, OWNER } from '../helpers/harness.ts';
 import { autoAdvanceTimers, observed, remoteTool, sleep } from '../helpers/engine.ts';
@@ -410,7 +411,7 @@ describe('context device members', () => {
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       captures(h, [{ ...SETTINGS_SNAPSHOT, viewport: { width: 390, height: 844 }, nodes: [...FORM_NODES, PAD, STRIP, STRIP_WORDS] }]);
       await expect(keys.isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-      await keys.dismiss();
+      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
     });
 
@@ -427,7 +428,7 @@ describe('context device members', () => {
         h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(snapshots[Math.min(taken++, snapshots.length - 1)]), ms)));
       };
       slow([KEYBOARD_UP, moving], 800);
-      await keys.dismiss();
+      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
       slow([moving], 1_000);
       await expect(keys.isShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
@@ -478,6 +479,9 @@ describe('context device members', () => {
           message: expect.stringContaining('the top of the keyboard is unknown'),
         });
       }
+
+      captures(h, [{ ...KEYBOARD_UP, warnings: [ORIGIN_WARNING] }]);
+      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('window') });
 
       for (const type of ['button', 'cell']) {
         const covered = {
@@ -656,7 +660,7 @@ describe('context device members', () => {
             { ref: '@e20', index: 10, parentIndex: 0, depth: 1, type, rect: { x: 0, y: 583, width: 390, height: 261 } },
           ],
         };
-        captures(h, [withKeys, SETTINGS_SNAPSHOT]);
+        captures(h, [withKeys, KEYBOARD_GONE]);
         await keys.dismiss();
         expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
       }

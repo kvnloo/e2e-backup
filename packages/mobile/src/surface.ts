@@ -2288,17 +2288,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (typeof shown !== 'boolean' && shown.settling) {
         throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
       }
-      const blocked = pointCaptureBlock(raw, shown);
-      if (blocked === undefined) break;
+      const keyboard = point && keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
+      const blocked = keyboard && raw.warnings?.includes(ORIGIN_WARNING)
+        ? `Cannot place the keyboard on screen. The ${ORIGIN_UNKNOWN_BOUNDS} Wait for a new capture and check the point again.`
+        : pointCaptureBlock(raw, shown);
+      if (blocked === undefined) {
+        if (!point || !keyboard) return;
+        if (keyboard.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
+        if (keyboard.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
+        return;
+      }
       if (!point || attempt > 0 || raw.snapshotQuality?.state === 'sparse' || input.remainingMs() <= Date.now() - started) throw notActionable(blocked);
       reading = await this.keyboardReading(operation.signal, input, mode);
       if (shown === true && reading.shown !== true) throw notActionable('Keyboard visibility changed. Read the tap point again.');
     }
-    if (point === undefined) return;
-    const { raw } = reading;
-    const keyboard = keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
-    if (keyboard?.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
-    if (keyboard?.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall, input: InputBudget): Promise<void> {
@@ -2374,12 +2377,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.markAction(before);
   }
 
+  private async dismissalCapture(signal: AbortSignal, input: InputBudget): Promise<RawSnapshot | undefined> {
+    const { raw, shown } = await this.keyboardReading(signal, input);
+    if (this.options.platform === 'ios') {
+      if (typeof shown !== 'boolean') throw new EngineError(shown.code, shown.message, { retryable: false });
+      if (shown && raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot drag to dismiss the keyboard. The ${ORIGIN_UNKNOWN_BOUNDS}`);
+    }
+    return shown === true ? raw : undefined;
+  }
+
   private async dismissKeyboardByGesture(signal: AbortSignal, input: InputBudget): Promise<void> {
-    let reading = await this.keyboardReading(signal, input);
-    if (await this.dismissKeyboardTip(reading.raw, signal, input)) reading = await this.keyboardReading(signal, input);
-    if (reading.shown !== true) return;
+    let raw = await this.dismissalCapture(signal, input);
+    if (raw && await this.dismissKeyboardTip(raw, signal, input)) raw = await this.dismissalCapture(signal, input);
     for (const gesture of ['horizontal', 'vertical', 'interactive'] as const) {
-      const { raw } = reading;
+      if (!raw) return;
       const projected = projectSnapshot(raw.nodes ?? [], { mintId: () => 'keyboard', viewport: raw.viewport });
       const viewport = await this.viewportFor(this.learnScreen(projected.viewport, raw.viewport !== undefined).screen, signal, input);
       const top = keyboardTop(raw, viewport);
@@ -2411,8 +2422,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         ? { x: point.x - viewport.width * KEYBOARD_DRAG_RATIO, y: point.y }
         : { x: point.x, y: point.y - viewport.height * KEYBOARD_DRAG_RATIO };
       await this.command('keyboard.dismiss', (client) => input.swipe(() => client.interactions.swipe({ from: point, to })), signal);
-      reading = await this.keyboardReading(signal, input);
-      if (reading.shown !== true) return;
+      raw = await this.dismissalCapture(signal, input);
     }
     throw new EngineError(
       'UNSUPPORTED_CAPABILITY',
