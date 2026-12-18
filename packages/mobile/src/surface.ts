@@ -177,6 +177,19 @@ function isTruncated(raw: RawSnapshot): boolean {
   return raw.truncated === true || raw.snapshotQuality?.state === 'sparse';
 }
 
+function pointCaptureBlock(raw: RawSnapshot, shown = keyboardShownIn(raw, isTruncated(raw))): string | undefined {
+  if (raw.snapshotQuality?.state === 'sparse') {
+    return 'The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.';
+  }
+  if (raw.truncated && shown !== false && raw.keyboard?.kind !== 'visible') {
+    return 'iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.';
+  }
+  if (shown === true && raw.keyboard?.kind !== 'visible' && raw.keyboard?.kind !== 'derived' && !keyboardOnScreen(raw.nodes ?? [], raw.viewport, 'body')) {
+    return 'The soft keyboard is up but its bounds are unknown. Call screen.keyboard.dismiss() before tapping a point';
+  }
+  return undefined;
+}
+
 const KEYBOARD_COVER = 'The soft keyboard covers the tap point. Dismiss it with screen.keyboard.dismiss() or scroll the target above it';
 
 function tapBlock(entry: ProjectedNode): string | undefined {
@@ -1649,7 +1662,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
     const keyboardVisible = measuredKeyboard(raw);
     if (operation.origin === 'agent') {
-      if (projected.keyboardSettling || !isTruncated(raw)) this.movingAgentScreen = projected.keyboardSettling;
+      if (projected.keyboardSettling) this.movingAgentScreen = true;
+      else if (this.movingAgentScreen && pointCaptureBlock(raw) === undefined) this.movingAgentScreen = false;
     } else if (capture?.pixels !== undefined) {
       this.refreshBounds(raw, projected, 'visual');
     }
@@ -1694,11 +1708,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private refreshBounds(raw: RawSnapshot, projected: ProjectedScreen, read: LocatorExpression | 'visual' | undefined): void {
-    if (this.movingBounds.length === 0 || projected.keyboardSettling || isTruncated(raw)) return;
+    if (this.movingBounds.length === 0 || projected.keyboardSettling || pointCaptureBlock(raw) !== undefined) return;
     this.movingBounds = this.movingBounds.filter(({ target }) => {
       if (target === undefined) return read !== 'visual';
       if (read === 'visual') return true;
       if (isDeepStrictEqual(target.locator, read)) return false;
+      if (isTruncated(raw)) return true;
       return this.refind(target, projected.index) !== undefined || resolveExpression(target.locator, projected.index, this.options.platform).length > 0;
     });
   }
@@ -2300,17 +2315,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
     }
     if (point === undefined) return;
-    if (raw.snapshotQuality?.state === 'sparse') {
-      throw notActionable('The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.');
-    }
-    if (raw.truncated && shown !== false && raw.keyboard?.kind !== 'visible') {
-      throw notActionable('iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.');
-    }
+    const blocked = pointCaptureBlock(raw, shown);
+    if (blocked !== undefined) throw notActionable(blocked);
     const band = keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
     if (band !== undefined && contains(band, point)) throw notActionable(KEYBOARD_COVER);
-    if (shown === true && raw.keyboard?.kind !== 'visible' && raw.keyboard?.kind !== 'derived' && !keyboardOnScreen(raw.nodes ?? [], raw.viewport, 'body')) {
-      throw notActionable('The soft keyboard is up but its bounds are unknown. Call screen.keyboard.dismiss() before tapping a point');
-    }
     const stale = operation.origin === 'agent' ? this.movingAgentScreen : target?.keyboardSettling || saved !== undefined;
     if (stale) {
       const recovery = operation.origin === 'agent' ? 'Observe the settled screen again.'

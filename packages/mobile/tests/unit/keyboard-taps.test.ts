@@ -197,7 +197,7 @@ describe('keyboard tap safety', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 10, y: 305 });
   });
 
-  it.each(['a viewport read', 'an unrelated locator', 'a second moving locator', 'an unrelated tap', 'an ambiguous match'])('keeps the original moving bounds after %s', async step => {
+  it.each(['a viewport read', 'an unrelated locator', 'a second moving locator', 'an unrelated tap', 'an ambiguous match', 'a cut tree missing the target'])('keeps the original moving bounds after %s', async step => {
     const h = harness();
     await openHandle(h);
     h.fake.respond('capture.snapshot', () => moving);
@@ -209,6 +209,12 @@ describe('keyboard tap safety', () => {
       h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes }));
       expect(await h.handle.locate!(testIdQuery('ABOUT'), testCall())).toHaveLength(2);
       h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
+    }
+    if (step === 'a cut tree missing the target') {
+      const cut = { ...SETTINGS_SNAPSHOT, truncated: true, keyboard: { kind: 'absent' } };
+      h.fake.respond('capture.snapshot', () => ({ ...cut, nodes: SETTINGS_NODES.slice(0, 4) }));
+      await h.handle.locate!(testIdQuery('BackButton'), testCall());
+      h.fake.respond('capture.snapshot', () => cut);
     }
     if (step === 'a viewport read') await h.handle.observe!({}, testCall());
     if (step === 'an unrelated locator') await h.handle.locate!(testIdQuery('BackButton'), testCall());
@@ -269,6 +275,7 @@ describe('keyboard tap safety', () => {
     await h.handle.locate!(testIdQuery('ABOUT'), testCall());
     await expect(tap()).rejects.toMatchObject({ ...stale, message: expect.stringContaining('screen.screenshot') });
     expect(h.fake.methods()).not.toContain('interactions.press');
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true, keyboard }));
     await h.handle.artifacts!.screenshot({}, testCall());
     await expect(h.handle.performAt!({ x: 195, y: 50 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(stale);
     await tap();
@@ -283,6 +290,9 @@ describe('keyboard tap safety', () => {
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
     const tap = () => h.handle.performAt!({ x: 10, y: 125 }, { kind: 'tap' }, operation());
     await expect(tap()).rejects.toMatchObject(stale);
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true }));
+    await observed(h, 'About');
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true, keyboard: { kind: 'absent' } }));
     expect(await keyboardOn(h.handle).isShown()).toBe(false);
     await expect(tap()).rejects.toMatchObject(stale);
     expect(h.fake.methods()).not.toContain('interactions.press');
