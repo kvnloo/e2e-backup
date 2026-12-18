@@ -46,7 +46,6 @@ import {
   isDockButton,
   isWithin,
   keyboardElementsTop,
-  keyboardBand,
   keyboardOnScreen,
   keyboardRegions,
   mayTakeText,
@@ -1580,7 +1579,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       },
       viewport: raw.viewport,
       refsGeneration: raw.refsGeneration,
-      keyboard: keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport),
+      keyboard: keyboardRegions(raw.nodes ?? [], raw.keyboard, raw.viewport),
     });
     const { screen, reported } = this.learnScreen(projection.viewport, raw.viewport !== undefined);
     const shown = keyboardShownIn(raw, isTruncated(raw));
@@ -2283,8 +2282,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (point === undefined) return;
     const blocked = pointCaptureBlock(raw, shown);
     if (blocked !== undefined) throw notActionable(blocked);
-    const band = keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
-    if (keyboardRegions(raw.nodes ?? [], band).some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
+    const keyboard = keyboardRegions(raw.nodes ?? [], raw.keyboard, raw.viewport);
+    if (keyboard?.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
+    if (keyboard?.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall, input: InputBudget): Promise<void> {

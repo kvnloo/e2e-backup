@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { keyboardBand, projectSnapshot, screenTitle, viewportOf, withEmptyState, type RawNode } from '../../src/nodes.ts';
+import { keyboardRegions, projectSnapshot, screenTitle, viewportOf, withEmptyState, type RawNode } from '../../src/nodes.ts';
 import { SETTINGS_NODES } from '../helpers/fake-client.ts';
 
 function project(nodes: readonly RawNode[]) {
@@ -620,7 +620,7 @@ describe('nodes under the soft keyboard', () => {
   ];
   const hiddenNames = (keyboard: { x: number; y: number; width: number; height: number } | undefined) => {
     let counter = 0;
-    return projectSnapshot(FORM, { mintId: () => `n${(counter += 1)}`, keyboard })
+    return projectSnapshot(FORM, { mintId: () => `n${(counter += 1)}`, keyboard: keyboard && { body: keyboard, accessories: [] } })
       .index.filter((entry) => entry.node.states?.hidden === true)
       .map((entry) => entry.node.name);
   };
@@ -641,7 +641,7 @@ describe('nodes under the soft keyboard', () => {
         { ref: '@e3', index: 3, parentIndex: 0, depth: 1, type: 'Keyboard', rect: { x: 0, y: 590, width: 402, height: 226 } },
         { ref: '@e4', index: 4, parentIndex: 0, depth: 1, type: 'Button', label: 'Next keyboard', rect: { x: 8, y: 805, width: 68, height: 68 } },
       ],
-      { mintId: () => `n${(counter += 1)}`, keyboard: { x: 0, y: 590, width: 402, height: 284 } },
+      { mintId: () => `n${(counter += 1)}`, keyboard: { body: { x: 0, y: 590, width: 402, height: 284 }, accessories: [] } },
     );
     expect(appFirst.index.filter((entry) => entry.node.states?.hidden === true).map((entry) => entry.node.name)).toEqual(['Passwords']);
 
@@ -653,7 +653,7 @@ describe('nodes under the soft keyboard', () => {
         { ref: '@e3', index: 3, parentIndex: 0, depth: 1, type: 'Other', label: 'Form', rect: { x: 0, y: 116, width: 402, height: 758 } },
         { ref: '@e4', index: 4, parentIndex: 3, depth: 2, type: 'Button', label: 'Continue', rect: { x: 24, y: 650, width: 354, height: 40 } },
       ],
-      { mintId: () => `n${(counter += 1)}`, keyboard: { x: 0, y: 500, width: 402, height: 374 } },
+      { mintId: () => `n${(counter += 1)}`, keyboard: { body: { x: 0, y: 500, width: 402, height: 374 }, accessories: [] } },
     );
     expect(keyboardFirst.index.filter((entry) => entry.node.states?.hidden === true).map((entry) => entry.node.name)).toEqual(['Continue']);
   });
@@ -664,7 +664,7 @@ describe('nodes under the soft keyboard', () => {
       { ref: '@e1', index: 1, parentIndex: 0, depth: 1, type: 'Key', label: 'q', rect: { x: 4, y: 590, width: 39, height: 54 } },
       { ref: '@e2', index: 2, parentIndex: 0, depth: 1, type: 'Key', label: 'p', rect: { x: 360, y: 590, width: 39, height: 54 } },
     ];
-    expect(keyboardBand(keys, undefined, undefined)).toEqual({ x: 4, y: 590, width: 395, height: 284 });
+    expect(keyboardRegions(keys, undefined, undefined)?.body).toEqual({ x: 4, y: 590, width: 395, height: 284 });
   });
 
   it('extends measured and derived key rows across the dock but leaves floating and undocked keyboards alone', () => {
@@ -673,23 +673,23 @@ describe('nodes under the soft keyboard', () => {
     const floating = { ...keys, x: 500, width: 320 };
     const undocked = { ...keys, y: 600 };
     for (const kind of ['visible', 'derived'] as const) {
-      const band = (frame: typeof keys) => keyboardBand([], { kind, derivation: 'docked-tree', frame }, viewport);
+      const band = (frame: typeof keys) => keyboardRegions([], { kind, derivation: 'docked-tree', frame }, viewport)?.body;
       expect(band(keys)).toEqual({ ...keys, height: 374 });
       expect(band(floating)).toEqual(floating);
       expect(band(undocked)).toEqual(undocked);
     }
   });
 
-  it('includes the suggestion strip above a derived frame without filling a gap above an undocked keyboard', () => {
+  it('keeps suggestion strips separate from both docked and floating keyboards', () => {
     const strip = { identifier: 'SystemInputAssistantView', rect: { x: 0, y: 460, width: 390, height: 44 } };
     const frame = { x: 4, y: 504, width: 382, height: 340 };
     const fact = { kind: 'derived', derivation: 'docked-tree', frame } as const;
     const viewport = { width: 390, height: 844 };
-    expect(keyboardBand([strip], fact, viewport)).toEqual({ x: 0, y: 460, width: 390, height: 384 });
+    expect(keyboardRegions([strip], fact, viewport)).toEqual({ body: frame, accessories: [strip.rect] });
     const floating = { x: 80, y: 560, width: 220, height: 150 };
-    expect(keyboardBand([strip], { kind: 'visible', frame: floating }, viewport)).toEqual(floating);
+    expect(keyboardRegions([strip], { kind: 'visible', frame: floating }, viewport)).toEqual({ body: floating, accessories: [strip.rect] });
     const rejected = { kind: 'tree-rejected', derivation: 'docked-tree' } as const;
-    expect(keyboardBand([strip, { type: 'Keyboard', rect: floating }], rejected, viewport)).toEqual(floating);
+    expect(keyboardRegions([strip, { type: 'Keyboard', rect: floating }], rejected, viewport)).toEqual({ body: floating, accessories: [strip.rect] });
   });
 
   it('bounds a rejected tree by the keyboard elements still drawn on screen', () => {
@@ -697,11 +697,10 @@ describe('nodes under the soft keyboard', () => {
     const fact = { kind: 'tree-rejected', derivation: 'docked-tree' } as const;
     const frame = { x: 72, y: 340, width: 250, height: 244 };
     const nodes = [{ type: 'Keyboard', rect: frame }, { type: 'Key', rect: { ...frame, y: 900 } }];
-    expect(keyboardBand(nodes, fact, viewport)).toEqual(frame);
-    expect(keyboardBand(nodes.slice(1), fact, viewport)).toBeUndefined();
-    expect(keyboardBand(nodes, { ...fact, visible: false }, viewport)).toBeUndefined();
-    for (const role of ['_UIRemoteKeyboardPlaceholderView', 'UIKeyboardDockItemButton']) {
-      expect(keyboardBand([{ type: 'Other', role, rect: frame }], fact, viewport)).toEqual(frame);
-    }
+    expect(keyboardRegions(nodes, fact, viewport)?.body).toEqual(frame);
+    expect(keyboardRegions(nodes.slice(1), fact, viewport)).toBeUndefined();
+    expect(keyboardRegions(nodes, { ...fact, visible: false }, viewport)).toBeUndefined();
+    expect(keyboardRegions([{ type: 'Other', role: '_UIRemoteKeyboardPlaceholderView', rect: frame }], fact, viewport)?.body).toEqual(frame);
+    expect(keyboardRegions([{ type: 'Button', role: 'UIKeyboardDockItemButton', rect: frame }], fact, viewport)?.accessories).toEqual([frame]);
   });
 });

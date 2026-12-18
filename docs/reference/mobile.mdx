@@ -1758,9 +1758,9 @@ so does the focused field.
 
 - A container whose centre is under the keyboard stays visible while one of
   its children shows above it.
-- If a detached dock button or suggestion strip covers only part of a
-  control, the control stays visible. Use `locator.tap({ position })` to
-  tap an exposed part.
+- If a dock button or suggestion strip covers the centre of a control
+  but leaves part of it exposed, use `locator.tap({ position })` to tap
+  the exposed part.
 - A node under another view, such as a footer the keyboard lifts, is not
   hidden. A tap on it fails with `ACTION_FAILED` when agent-device finds the
   cover, and the message names the cover. Dismiss the cover or scroll the
