@@ -928,12 +928,14 @@ await screen.keyboard.dismiss();
   can still be hit.
 - If the keyboard stays up, tap the app's Done or close control, or press
   Enter on the field if you want to submit it.
-- It does nothing when no keyboard is shown.
+- It does nothing when no keyboard is shown. Without a visibility probe,
+  iOS dismissal stops when a complete accessibility tree shows no keys.
+  [`keyboard.isShown()`](#keyboard-isshown) can still throw `UNSUPPORTED_CAPABILITY`.
 
 | Throws | When |
 | --- | --- |
 | `ENGINE_FAILURE` | The keyboard is still moving or the screen capture is incomplete before or after a drag. Poll [`keyboard.isShown()`](#keyboard-isshown) to check again. |
-| `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard stays up after the drags, or iOS can't confirm the keyboard state or locate it on screen. |
+| `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard stays up after the drags, or iOS can't locate the visible keyboard on screen. |
 
 <a id="iskeyboardshown" />
 #### `keyboard.isShown`

@@ -411,7 +411,7 @@ describe('context device members', () => {
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       captures(h, [{ ...SETTINGS_SNAPSHOT, viewport: { width: 390, height: 844 }, nodes: [...FORM_NODES, PAD, STRIP, STRIP_WORDS] }]);
       await expect(keys.isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      await keys.dismiss();
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
     });
 
@@ -532,7 +532,8 @@ describe('context device members', () => {
         ...screen,
         nodes: [...screen.nodes, { index: 4, parentIndex: 3, type: 'Button', rect: { x: 20, y: 400, width: 350, height: 44 } }],
       };
-      captures(h, [screen, screen, moved, KEYBOARD_GONE]);
+      const afterPan = { ...SETTINGS_SNAPSHOT, nodes: FORM_NODES, keyboard: { kind: 'unmeasurable', reason: 'keyboard-not-observed' } };
+      captures(h, [screen, screen, moved, afterPan]);
       await keyboardOn(h.handle).dismiss();
       expect(h.fake.lastArgs('interactions.pan')).toEqual({ x: 195, y: 383, dx: 0, dy: 330.5, durationMs: 300 });
     });
@@ -660,7 +661,7 @@ describe('context device members', () => {
             { ref: '@e20', index: 10, parentIndex: 0, depth: 1, type, rect: { x: 0, y: 583, width: 390, height: 261 } },
           ],
         };
-        captures(h, [withKeys, KEYBOARD_GONE]);
+        captures(h, [withKeys, SETTINGS_SNAPSHOT]);
         await keys.dismiss();
         expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
       }
