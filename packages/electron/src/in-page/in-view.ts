@@ -3,15 +3,21 @@
  * clipping ancestors, run in the engine's isolated world with the node as its
  * first argument. Measured synchronously from layout boxes rather than with an
  * `IntersectionObserver`, which answers at the page's next frame: a window the
- * app keeps hidden draws none. `devtools.ts` sends `viewportIntersection` as
- * source text (`toString()`), so it stays one self-contained function: no
- * imports beyond types, nothing referenced outside its body.
+ * app keeps hidden draws none. `devtools.ts` sends `inView` as source text
+ * (`toString()`), so it stays one self-contained function: no imports beyond
+ * types, nothing referenced outside its body.
  */
 
+/** A box in viewport CSS pixels. */
+type Rect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+
 /**
- * How much of `node`'s element box is inside the window, past every ancestor
- * that clips it as the page renders them. `chromiumMajor` is the major version
- * of the Chromium the page runs in, read from the user agent when not given.
+ * `node`'s element box, and the part of it inside the window, past every
+ * ancestor that clips it as the page renders them; null when none of it is.
+ * With `contentsBox`, an element that lays out no box of its own (`display:
+ * contents`) is measured by the box around what it holds. `chromiumMajor` is
+ * the major version of the Chromium the page runs in, read from the user
+ * agent when not given.
  *
  * An ancestor clips the box only when it contains it: any ancestor for a box
  * in the flow, a positioned one for an absolute box, and for a fixed box only
@@ -40,17 +46,28 @@
  * angle that clips only one of its axes clips nothing, as Chromium's
  * `IntersectionObserver` does.
  */
-export function viewportIntersection(node: Node, chromiumMajor?: number): { readonly intersects: boolean; readonly ratio: number } {
+export function inView(node: Node, chromiumMajor?: number, contentsBox = false): { readonly box: Rect; readonly shown: Rect | null } {
   const owner = node instanceof Element ? node : node.parentElement;
   if (owner?.isConnected !== true) throw new Error('Node is detached: it is no longer in the document');
 
-  const box = owner.getBoundingClientRect();
-  if (box.width <= 0 || box.height <= 0) return { intersects: false, ratio: 0 };
+  const contents = contentsBox && getComputedStyle(owner).display === 'contents';
+  const drawnRect = (): DOMRect => {
+    if (!contents) return owner.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(owner);
+    return range.getBoundingClientRect();
+  };
+  const drawnBox = drawnRect();
+
+  // A plain object, which crosses the protocol by value as a `DOMRect` does not.
+  const box = { x: drawnBox.x, y: drawnBox.y, width: drawnBox.width, height: drawnBox.height };
+  if (box.width <= 0 || box.height <= 0) return { box, shown: null };
   // Skips content hidden by `content-visibility: hidden` (where containment applies) and closed `<details>`, while keeping
   // `visibility: hidden` and `opacity: 0` elements. Called via the prototype so `<form><input name="checkVisibility">` cannot shadow it.
-  if (!Element.prototype.checkVisibility.call(owner)) return { intersects: false, ratio: 0 };
+  // An element with no box of its own always reads as hidden there, so it is not asked.
+  if (!contents && !Element.prototype.checkVisibility.call(owner)) return { box, shown: null };
 
-  let { left, top, right, bottom } = box;
+  let { left, top, right, bottom } = drawnBox;
   // Chromium reports box edges as 32-bit floats, so two meeting edges reached through different boxes (such as a scaled
   // bordered wrapper and a child at `left: 100%`) can differ by a few float steps and leave a sub-layout-unit sliver.
   const same = (one: number, other: number): boolean => Math.abs(one - other) <= 4 * 2 ** -24 * Math.max(1, Math.abs(one), Math.abs(other));
@@ -224,7 +241,7 @@ export function viewportIntersection(node: Node, chromiumMajor?: number): { read
       if (!['hidden', 'scroll', 'clip'].includes(style.overflowX)) continue;
 
       const viewport = svgViewport(parent);
-      if (viewport === undefined) return { intersects: false, ratio: 0 };
+      if (viewport === undefined) return { box, shown: null };
       clip(viewport, true, true);
       continue;
     }
@@ -302,7 +319,5 @@ export function viewportIntersection(node: Node, chromiumMajor?: number): { read
   }
   clip({ left: 0, top: 0, right: innerWidth, bottom: innerHeight }, true, true);
   const [wide, tall] = [right > left && !(clippedX && same(left, right)), bottom > top && !(clippedY && same(top, bottom))];
-  const area = wide && tall ? (right - left) * (bottom - top) : 0;
-  const ratio = Math.min(1, area / (box.width * box.height));
-  return { intersects: area > 0, ratio };
+  return { box, shown: wide && tall ? { x: left, y: top, width: right - left, height: bottom - top } : null };
 }

@@ -58,8 +58,8 @@ import { closedScreen, ROOT_ID, Windows, type AppWindow } from './windows.ts';
 /** Input that waits for a move or wheel event to reach the page on a frame. A click sends its press and release alongside the move. */
 const FRAME_INPUT = new Set(['mouse.move', 'mouse.wheel', 'hover', 'longPress', 'dragTo', 'swipe', 'swipeTo']);
 
-/** Touch input that waits for the window's next frame after lifting (`touchGesture`). */
-const TOUCH_FRAME_INPUT = new Set(['tap', 'doubleTap', 'multiTap']);
+/** Touch input that waits for frames (`checkStable` or `nextFrame` after lifting). */
+const TOUCH_FRAME_INPUT = new Set(['tap', 'doubleTap', 'multiTap', 'check', 'uncheck', 'setInputFiles', 'setInputFilePayloads']);
 
 /** How long a read waits for a crashed window to load again. */
 const CRASH_RELOAD_WAIT_MS = 2_000;
@@ -422,9 +422,10 @@ export class ElectronSurface {
       await withBudget(operation, label, (budget) => page.exclusive(async () => {
         // Checked again once its turn has come: the window may have refused to emulate a touchscreen meanwhile.
         if (page.touchEmulationError !== undefined) throw page.touchEmulationError;
-        // Hidden X11 windows can go a second between frames. Wake only this window for the gesture.
+        // Hidden X11 and Windows windows can go a second between frames. Wake only this window for the gesture.
         const needsFrames = FRAME_INPUT.has(label) || (this.options.touchscreen && TOUCH_FRAME_INPUT.has(label));
-        if (process.platform === 'linux' && needsFrames && !(await this.app.windowVisible(page))) {
+        const hiddenThrottled = process.platform === 'linux' || (process.platform === 'win32' && this.options.touchscreen);
+        if (hiddenThrottled && needsFrames && !(await this.app.windowVisible(page))) {
           budget.check();
           release = page.keepDrawing();
         }

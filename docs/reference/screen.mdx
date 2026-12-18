@@ -730,9 +730,10 @@ a wheel event without moving the pointer, following the device rules above
 
 Pass `{ from, to, duration? }` to swipe between two viewport points, for
 example to reveal row actions or dismiss a sheet. It runs as a touch swipe on a
-device and a pointer drag elsewhere. With [touchscreen emulation](/reference/web#touchscreen) on, it
-sends a touch swipe in a browser, and a path too short to pan fails with
-`ACTION_FAILED`.
+device and a pointer drag elsewhere. With touchscreen emulation on
+([web](/reference/web#touchscreen), [Electron](/reference/electron#touchscreen)),
+it sends a touch swipe pacing over `duration` (300 ms by default), and a path
+too short to pan fails with `ACTION_FAILED`.
 
 - `from` and `to` take numbers or percentages in the same unit as
   [`tapAt`](#screen-tapat).

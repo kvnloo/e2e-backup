@@ -185,23 +185,42 @@ releases read `0`. A script running at startup in an already-open window can
 read `0` before the engine attaches. Once attached, existing windows read `1`,
 and windows opened afterward read `1` from their first script.
 
-- `tap()`, `doubleTap()`, `tap({ count })`, `tap({ position })`,
-  `screen.tapAt()`, `screen.doubleTapAt()`, and agent taps send touch input.
-- `click()`, `dblclick()`, `hover()`, `secondaryTap()`,
-  [`screen.mouse`](#mouse), and the other pointer actions stay mouse input, so
-  one test can use both.
+- `tap()`, `doubleTap()`, `tap({ count })`, `tap({ position })`, `check()`,
+  `uncheck()`, `longPress()`, `dragTo()`, `swipe()`, `screen.tapAt()`,
+  `screen.doubleTapAt()`, `screen.swipe()`, file-chooser button taps in
+  `setInputFiles()`, and agent taps, long presses, drags, and swipes send
+  touch input.
+- `click()`, `dblclick()`, `hover()`, `secondaryTap()`, and
+  [`screen.mouse`](#mouse) stay mouse input, so one test can use both.
 - Pages match `(pointer: coarse)` and `(hover: none)`. A menu shown only under
   `@media (hover: hover)` stays hidden, even though `hover()` still moves the
   mouse.
 - Touch events include any modifier keys held with `screen.keyboard.down()`,
   plus a tap's own `modifiers`. Keys you hold with `screen.keyboard.down()`
   stay down after the tap.
-- A touch tap that closes its own window succeeds as long as the app stays
-  open.
+- A touch tap, long press, drag, or swipe that closes its own window succeeds
+  as long as the app stays open; see
+  [Windows and the active window](#windows-and-the-active-window).
+- Touch actions on an element wait for it to stop moving, like an animated
+  drawer or carousel settling, and check that it's uncovered. Taps, checks,
+  long presses, and a drag's source also require the element to be enabled.
+  Mouse input and coordinate actions, including `tap({ position })` and
+  `screen` touch actions, don't wait for movement to stop.
+- For a touch `swipe()` or `screen.swipe({ direction })`, each drag covers at
+  most `0.65` of the target element, the scroll container under the screen's
+  center, or the window if none is there, so larger `distance` values split
+  into equal drags. Each drag takes `duration`, content can coast past
+  `distance`, and a shorter `duration` scrolls further. If the remaining
+  timeout can't fit every drag, the swipe fails before touching the screen.
+  For `screen.swipe({ from, to })`, the drag paces over `duration` (300 ms by
+  default).
+- A touch `dragTo()` sends touch events and doesn't start HTML drag and drop
+  on `draggable="true"` elements.
 
 | Throws | When |
 | --- | --- |
-| `ACTION_FAILED` | A touch tap hits its `timeout` before finishing, or the app quits or disconnects mid-tap. |
+| `ACTION_FAILED` | An element never stops moving, is covered, or is disabled; a touch swipe is too short or has no room on screen; or a touch `dragTo()` target is off screen or covered once the source is in view, since `dragTo()` doesn't scroll to the target. |
+| `ACTION_FAILED` | A touch gesture hits its `timeout` before finishing, or the app quits or disconnects mid-gesture. |
 
 #### The app under test
 

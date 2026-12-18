@@ -8,7 +8,7 @@ import { EngineError } from '@e2e-dev/core/engine';
 import { decodeJsonTransfer, encodeJsonTransfer, READER_INIT_SCRIPTS, readSemanticsFunction, REGISTRY_KEY, type JsonTransfer, type RawObservedNode, type SemanticMode } from '@e2e-dev/dom';
 import type { Connection, Session } from './cdp/connection.ts';
 import { closedWindow, stale } from './errors.ts';
-import { viewportIntersection } from './in-page/in-view.ts';
+import { inView } from './in-page/in-view.ts';
 import { activeUnder, nodeOp, queryAll, type NodeOps } from './in-page/node-ops.ts';
 import { thrown, WORLD_NAME, type PageTarget } from './page.ts';
 import { DomSnapshot } from './snapshot.ts';
@@ -16,7 +16,7 @@ import { DomSnapshot } from './snapshot.ts';
 // The function itself is the receiver. Its arguments cross the protocol as data.
 const CALL = 'function (...args) { return this(...args); }';
 const NODE_OP = nodeOp.toString();
-const VIEWPORT_INTERSECTION = viewportIntersection.toString();
+const IN_VIEW = inView.toString();
 const ACTIVE_UNDER = activeUnder.toString();
 
 /** What one read of a document asks of the reader. */
@@ -228,8 +228,20 @@ export class DevTools {
   }
 
   /** Measures how much of a node's box is visible inside the window and its clipping ancestors, in the Chromium of `chromiumMajor`. */
-  viewportIntersection(page: PageTarget, backendNodeId: number, chromiumMajor: number | undefined): Promise<ReturnType<typeof viewportIntersection>> {
-    return this.callScript(page, backendNodeId, VIEWPORT_INTERSECTION, [chromiumMajor]);
+  async viewportIntersection(page: PageTarget, backendNodeId: number, chromiumMajor: number | undefined): Promise<{ readonly intersects: boolean; readonly ratio: number }> {
+    const { box, shown } = await this.callScript<ReturnType<typeof inView>>(page, backendNodeId, IN_VIEW, [chromiumMajor]);
+    if (shown === null) return { intersects: false, ratio: 0 };
+    return { intersects: true, ratio: Math.min(1, (shown.width * shown.height) / (box.width * box.height)) };
+  }
+
+  /**
+   * The part of a node's box, or for one with no box of its own (`display:
+   * contents`) of the box around what it holds, that its clipping ancestors
+   * and the window leave in view; null when none of it is.
+   */
+  async visibleBox(page: PageTarget, backendNodeId: number): Promise<ReturnType<typeof inView>['shown']> {
+    const { shown } = await this.callScript<ReturnType<typeof inView>>(page, backendNodeId, IN_VIEW, [undefined, true]);
+    return shown;
   }
 
   /**

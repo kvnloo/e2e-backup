@@ -423,6 +423,11 @@ export class Touchscreen {
     return this.send('touchStart', [{ x, y }]);
   }
 
+  /** Moves the finger that is down to a point. */
+  async move(x: number, y: number): Promise<void> {
+    await this.send('touchMove', [{ x, y }]);
+  }
+
   /** Lifts the finger. */
   async end(): Promise<void> {
     await this.send('touchEnd', []);

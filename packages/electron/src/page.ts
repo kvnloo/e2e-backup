@@ -75,7 +75,8 @@ export class PageTarget implements InputTarget {
   private address: string;
   private closed = false;
   private staysOpen: (() => Promise<boolean>) | undefined;
-  /** Why touchscreen emulation failed on the window's own session; kept until emulating it again succeeds. */
+  private rendererCrashed = false;
+  /** Why touchscreen emulation failed on the window's own session. */
   private windowTouchFailure: EngineError | undefined;
   /** Why touchscreen emulation failed on a frame of another site; kept until the page has another document. */
   private frameTouchFailure: EngineError | undefined;
@@ -134,6 +135,10 @@ export class PageTarget implements InputTarget {
   /** Whether the window closed while its app stays open: the browser destroyed the page's own target, and the app is not quitting. */
   async closedAlone(): Promise<boolean> {
     return this.staysOpen !== undefined && (await this.staysOpen());
+  }
+
+  isCrashed(): boolean {
+    return this.rendererCrashed;
   }
 
   /** Failure recorded if touchscreen emulation could not be enabled or restored on this live page. */
@@ -257,6 +262,7 @@ export class PageTarget implements InputTarget {
     this.isolated = undefined;
     this.scripts.clear();
     this.frameTouchFailure = undefined;
+    this.rendererCrashed = false;
     this.documents += 1;
     this.loaded = false;
     this.emit('document');
@@ -270,6 +276,7 @@ export class PageTarget implements InputTarget {
   crashed(): void {
     this.documentChanged();
     this.bindings.clear();
+    this.rendererCrashed = true;
     this.gestures = Promise.resolve();
     this.keyboard.reset();
     this.mouse.reset();

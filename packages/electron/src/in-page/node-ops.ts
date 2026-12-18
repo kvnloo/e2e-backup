@@ -23,13 +23,20 @@ export interface NodeOps {
   checkEnabled(enabled: boolean): Readiness;
   /** Whether a click at the viewport point lands on the element, a node inside it, or a label for it. */
   hitTest(x: number, y: number): Readiness;
+  /**
+   * Whether the box a pointer reaches the element through is the same in
+   * two animation frames in a row, as Playwright's `stable` check reads it:
+   * not while it slides or resizes. That box is the element's, or for a
+   * checkbox or radio with no box, the label of its own that draws it.
+   */
+  checkStable(): Promise<Readiness>;
   scrollIntoView(): void;
   /**
    * For a checkbox or radio with no box that a label of its own draws: the
-   * viewport point at that label's centre, scrolled into view, which a click
-   * reaches the control through. Null for any other node.
+   * viewport point at that label's centre, scrolled into view when `scroll`
+   * asks, which a click reaches the control through. Null for any other node.
    */
-  labelPoint(): { readonly x: number; readonly y: number } | null;
+  labelPoint(scroll: boolean): { readonly x: number; readonly y: number } | null;
   /** Focuses the element: `held` when it holds focus after, `moved` when the app sent focus elsewhere, `none` when it cannot take focus and focus stayed where it was, `closed` when the app closed the window as it took focus. */
   focus(): 'held' | 'moved' | 'none' | 'closed';
   blur(): void;
@@ -114,6 +121,25 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const live = (): Element => {
     if (owner?.isConnected !== true) throw new Error('Node is detached: it is no longer in the document');
     return owner;
+  };
+  /** The box an element is drawn in: its own, or for one that lays out no box of its own (`display: contents`), the box around what it holds. */
+  const drawnBox = (element: Element): DOMRect => {
+    if (getComputedStyle(element).display !== 'contents') return element.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return range.getBoundingClientRect();
+  };
+  /** The visible label of its own that draws a checkbox or radio with no box; null for any other element. */
+  const drawingLabel = (element: Element): HTMLLabelElement | null => {
+    if (!(element instanceof HTMLInputElement) || (element.type !== 'checkbox' && element.type !== 'radio')) return null;
+    const own = element.getBoundingClientRect();
+    if (own.width > 0 && own.height > 0) return null;
+    for (const label of element.labels ?? []) {
+      if (!label.checkVisibility({ visibilityProperty: true })) continue;
+      const box = label.getBoundingClientRect();
+      if (box.width > 0 && box.height > 0) return label;
+    }
+    return null;
   };
   /**
    * The element a field action works on: the node, or, for a node inside a
@@ -260,18 +286,25 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (label !== null && label.control === element && !label.contains(hit.closest(INTERACTIVE))) return { ok: true };
       return { ok: false, reason: `another element (${hit.tagName.toLowerCase()}${hit.id === '' ? '' : `#${hit.id}`}) would receive the click` };
     },
-    labelPoint() {
-      const element = live();
-      if (!(element instanceof HTMLInputElement) || (element.type !== 'checkbox' && element.type !== 'radio')) return null;
-      const own = element.getBoundingClientRect();
-      if (own.width > 0 && own.height > 0) return null;
-      for (const label of element.labels ?? []) {
-        if (!label.checkVisibility({ visibilityProperty: true })) continue;
-        label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-        const box = label.getBoundingClientRect();
-        if (box.width > 0 && box.height > 0) return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
-      }
-      return null;
+    async checkStable() {
+      const target = live();
+      const element = drawingLabel(target) ?? target;
+      const box = (): string => {
+        const { x, y, width, height } = drawnBox(element);
+        return `${x} ${y} ${width} ${height}`;
+      };
+      // A hidden document renders no frames: its animations still advance, so a frame's time stands in for one.
+      const frame = (): Promise<string> =>
+        new Promise((resolve) => (document.visibilityState === 'hidden' ? setTimeout(() => resolve(box()), 16) : requestAnimationFrame(() => resolve(box()))));
+      const before = await frame();
+      return (await frame()) === before ? { ok: true } : { ok: false, reason: 'it is not stable (it is still moving)' };
+    },
+    labelPoint(scroll) {
+      const label = drawingLabel(live());
+      if (label === null) return null;
+      if (scroll) label.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const box = label.getBoundingClientRect();
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
     },
     scrollIntoView() {
       live().scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
@@ -558,6 +591,139 @@ export function nextFrame(): Promise<void> {
 /** The window's inner size in CSS pixels. Sent as source text: self-contained. */
 export function viewportSize(): { readonly width: number; readonly height: number } {
   return { width: innerWidth, height: innerHeight };
+}
+
+/**
+ * Where a touch swipe in `direction` goes, as the web engine's `scrollExtent`
+ * measures a swipe: the client size along the swipe axis of the container a
+ * swipe at `anchor` scrolls, the part of that container's box the window
+ * shows, and the point the finger goes down at. The container is the nearest
+ * overflowing ancestor of the element hit at `anchor` that scrolls on that
+ * axis, past containers within 1 px of their end in `direction` unless
+ * `overscroll-behavior` stops the chain. Pierces open shadow roots to find
+ * the hit element, and walks across slots and shadow hosts on the way up. A
+ * closed root's host is as deep as it gets: the isolated world this runs in
+ * cannot see the reader's record of closed roots. With no container, the
+ * extent is the window's size, with no box.
+ *
+ * The finger goes down at `anchor` when `start` is null. Otherwise it goes
+ * down at the point `start` names, or, given the share of the extent one drag
+ * scrolls and the slop Chromium takes before it pans, at the start of a path
+ * that long centred on the part of the container in view, a pixel inside it.
+ * A start over another container than `anchor`, or over a `touch-action`
+ * that stops a pan in `direction` where `anchor` has none, moves back toward
+ * `anchor`, to the furthest whole pixel that is over the same container.
+ * Sent as source text: self-contained.
+ */
+export function scrollTarget(
+  direction: 'up' | 'down' | 'left' | 'right',
+  anchor: { readonly x: number; readonly y: number },
+  start: { readonly x: number; readonly y: number } | { readonly share: number; readonly slop: number } | null,
+): { extent: number; start: { x: number; y: number } } {
+  const vertical = direction === 'up' || direction === 'down';
+  const axis = vertical ? 'overflowY' : 'overflowX';
+  // The root element scrolls the viewport, and `body` does too unless the root
+  // sets non-`visible` overflow on either axis (CSS Overflow 3, section 3.3)
+  // or either element has containment, which makes `body` scroll on its own.
+  const contained = (style: CSSStyleDeclaration): boolean => style.contain !== 'none' || style.containerType.split(' ').some((type) => type !== 'normal' && type !== 'scroll-state');
+  const rootStyle = getComputedStyle(document.documentElement);
+  const bodyScrollsViewport = document.body !== null && rootStyle.overflowX === 'visible' && rootStyle.overflowY === 'visible' && !contained(rootStyle) && !contained(getComputedStyle(document.body));
+  const parentOf = (element: Element): Element | null => {
+    if (element.assignedSlot !== null) return element.assignedSlot;
+    if (element.parentElement !== null) return element.parentElement;
+    const parent = element.getRootNode();
+    return parent instanceof ShadowRoot ? parent.host : null;
+  };
+  const hitAt = (x: number, y: number): Element | null => {
+    let node = document.elementFromPoint(x, y);
+    while (node?.shadowRoot != null) {
+      const inner = node.shadowRoot.elementFromPoint(x, y);
+      if (inner === null || inner === node) break;
+      node = inner;
+    }
+    return node;
+  };
+  // A pan direction names the way the content moves, as `direction` does: `pan-down` lets a swipe reveal content below.
+  const blocksPan = (touchAction: string): boolean => {
+    if (touchAction === '') return false;
+    const tokens = touchAction.split(/\s+/);
+    if (tokens.includes('none')) return true;
+    if (tokens.includes('auto') || tokens.includes('manipulation')) return false;
+    return !tokens.includes(vertical ? 'pan-y' : 'pan-x') && !tokens.includes(`pan-${direction}`);
+  };
+  // The container a swipe at a point scrolls, and whether a `touch-action` on the way up to it stops the pan.
+  const targetAt = (x: number, y: number): { readonly container: Element | null; readonly blocked: boolean } => {
+    let node = hitAt(x, y);
+    let blocked = false;
+    while (node !== null && node !== document.documentElement) {
+      const style = getComputedStyle(node);
+      if (blocksPan(style.touchAction)) blocked = true;
+      const clientExtent = vertical ? node.clientHeight : node.clientWidth;
+      const scrollSize = vertical ? node.scrollHeight : node.scrollWidth;
+      const scrolls = !(node === document.body && bodyScrollsViewport) && /auto|scroll|overlay/.test(style[axis]);
+      if (scrollSize > clientExtent && scrolls && clientExtent > 0) {
+        // A right-to-left container's `scrollLeft` runs from 0 at its right edge to negative values, so its end is to the left.
+        const offset = Math.abs(vertical ? node.scrollTop : node.scrollLeft);
+        const towardEnd = (direction === 'down' || direction === 'right') !== (!vertical && style.direction === 'rtl');
+        const room = towardEnd ? scrollSize - clientExtent - offset : offset;
+        if (room > 1 || style[vertical ? 'overscrollBehaviorY' : 'overscrollBehaviorX'] !== 'auto') return { container: node, blocked };
+      }
+      node = parentOf(node);
+    }
+    if (blocksPan(rootStyle.touchAction)) blocked = true;
+    return { container: null, blocked };
+  };
+
+  const expected = targetAt(anchor.x, anchor.y);
+  let extent = vertical ? innerHeight : innerWidth;
+  let box: { x: number; y: number; width: number; height: number } | undefined;
+  if (expected.container !== null) {
+    const rect = expected.container.getBoundingClientRect();
+    const x = Math.max(0, rect.left);
+    const y = Math.max(0, rect.top);
+    extent = vertical ? expected.container.clientHeight : expected.container.clientWidth;
+    box = { x, y, width: Math.min(innerWidth, rect.right) - x, height: Math.min(innerHeight, rect.bottom) - y };
+  }
+  if (start === null) return { extent, start: { x: anchor.x, y: anchor.y } };
+
+  let candidate: { readonly x: number; readonly y: number };
+  if ('share' in start) {
+    // The content scrolls down as the finger moves up.
+    const travel = Math.max(1, Math.round(extent * start.share)) + start.slop;
+    const sign = direction === 'down' || direction === 'right' ? -1 : 1;
+    const [dx, dy] = vertical ? [0, sign] : [sign, 0];
+    const area = box ?? { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    const inside = (value: number, from: number, size: number): number => Math.min(from + size - 1, Math.max(from + 1, value));
+    candidate = {
+      x: Math.round(inside(area.x + area.width / 2 - (dx * travel) / 2, area.x, area.width)),
+      y: Math.round(inside(area.y + area.height / 2 - (dy * travel) / 2, area.y, area.height)),
+    };
+  } else {
+    candidate = start;
+  }
+  // A widget that handles every touch itself (`touch-action: none` under `anchor`) takes the swipe as it is.
+  const matches = (x: number, y: number): boolean => {
+    const found = targetAt(x, y);
+    return found.container === expected.container && (!found.blocked || expected.blocked);
+  };
+  let best = { x: candidate.x, y: candidate.y };
+  if (!matches(candidate.x, candidate.y)) {
+    best = { x: anchor.x, y: anchor.y };
+    let low = 0;
+    let high = 1;
+    for (let step = 0; step < 8; step += 1) {
+      const mid = (low + high) / 2;
+      const x = Math.round(anchor.x + (candidate.x - anchor.x) * mid);
+      const y = Math.round(anchor.y + (candidate.y - anchor.y) * mid);
+      if (matches(x, y)) {
+        best = { x, y };
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+  }
+  return { extent, start: best };
 }
 
 /** How many device pixels one CSS pixel covers. */

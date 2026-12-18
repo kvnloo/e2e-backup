@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import type { EngineCall, PointerAction } from '@e2e-dev/core/engine';
-import { performAtPoint, performOnNode, type ActionContext } from '../../src/actions.ts';
+import type { EngineCall, PointerAction, ViewportPoint } from '@e2e-dev/core/engine';
+import { performAtPoint, performOnNode, swipeWindow, type ActionContext } from '../../src/actions.ts';
+import type { Box } from '../../src/actionability.ts';
 import { withBudget } from '../../src/budget.ts';
 import { Connection, type Session } from '../../src/cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, Touchscreen } from '../../src/cdp/input.ts';
 import { followOtherRenderers, touchEmulationError, type DevTools } from '../../src/devtools.ts';
+import { nextFrame, scrollTarget, viewportSize } from '../../src/in-page/node-ops.ts';
 import { PageTarget } from '../../src/page.ts';
 import type { AppWindow, Windows } from '../../src/windows.ts';
 import { testSurface } from './helpers/surface.ts';
+
+const VIEWPORT = { width: 400, height: 300 };
 
 type Sent = {
   readonly method: string;
@@ -18,24 +22,40 @@ type Sent = {
 };
 
 type WindowOptions = {
+  /** Fails the send of this touch event type, as a renderer that rejects it. */
+  readonly failAt?: string;
   /** Fails the send of a touch or key event this picks, as a renderer that rejects it. */
   readonly failWhen?: (event: Sent) => boolean;
   /** Closes the window as the send of this touch event type reaches it, as a button that closes its window on touchstart. */
   readonly closeAt?: string;
   /** Drops the connection once the send of this touch event type was answered: the window closes with no target destroyed. */
   readonly dropAfter?: string;
+  /** Takes the window to another document once the send of this touch event type was answered. */
+  readonly navigateAfter?: string;
+  /** Crashes the renderer once the send of this touch event type was answered. */
+  readonly crashAfter?: string;
   /** Answers the send of this touch event type only after 500ms, as a renderer busy with a long task. */
   readonly slowAt?: string;
   /** Never answers the first send of this touch event type, as a renderer stuck in a long task. */
   readonly hangAt?: string;
+  /** Holds `nextFrame` indefinitely, as a blocking alert dialog or stalled hidden window does. */
+  readonly stallFrame?: boolean;
+  /** The content box of every node, read again on each call. */
+  readonly box?: () => Box;
 };
 
-/** A window that records the input it is sent. */
-function windowOf(options: WindowOptions = {}): { readonly window: AppWindow; readonly sent: Sent[]; close(): void } {
+/** A 400x300 window that records the input it is sent. */
+function windowOf(options: WindowOptions = {}): { readonly window: AppWindow; readonly sent: Sent[]; close(): void; crash(): void; navigate(): void } {
   const sent: Sent[] = [];
   let closed = false;
   let destroyed = false;
+  let crashed = false;
+  let generation = 0;
   let hung = false;
+  const listeners = new Map<string, Set<() => void>>();
+  const emit = (event: string): void => {
+    for (const handler of listeners.get(event) ?? []) handler();
+  };
   const session = {
     send: async (method: string, params: Record<string, unknown> = {}) => {
       if (closed) throw new Error('Target closed');
@@ -43,21 +63,29 @@ function windowOf(options: WindowOptions = {}): { readonly window: AppWindow; re
       if (method === 'Runtime.evaluate') return { result: { value: true } };
       sent.push({ method, ...params });
       const type = params['type'] ?? 'none';
-      if (options.failWhen?.({ method, ...params }) === true) throw new Error('Input.dispatchKeyEvent: Internal error');
+      if (type === options.failAt || options.failWhen?.({ method, ...params }) === true) throw new Error(`${method}: Internal error`);
       if (type === options.closeAt) {
         closed = true;
         destroyed = true;
         throw new Error('Target closed');
       }
       if (type === options.dropAfter) closed = true;
+      if (type === options.navigateAfter) generation += 1;
+      if (type === options.crashAfter) {
+        crashed = true;
+        generation += 1;
+      }
       if (type === options.slowAt) await new Promise((resolve) => setTimeout(resolve, 500));
       if (type === options.hangAt && !hung) {
         hung = true;
         await new Promise(() => undefined);
       }
-      // A 20x20 node at the window's top left, in a 400x300 window.
-      if (method === 'DOM.getContentQuads') return { quads: [[0, 0, 20, 0, 20, 20, 0, 20]] };
-      if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: 400, clientHeight: 300 } };
+      if (method === 'Page.getLayoutMetrics') return { cssVisualViewport: { clientWidth: VIEWPORT.width, clientHeight: VIEWPORT.height } };
+      if (method === 'Accessibility.getPartialAXTree') return { nodes: [] };
+      if (method === 'DOM.getContentQuads') {
+        const { x, y, width, height } = options.box?.() ?? { x: 0, y: 0, width: 20, height: 20 };
+        return { quads: [[x, y, x + width, y, x + width, y + height, x, y + height]] };
+      }
       return {};
     },
     isDetached: () => closed,
@@ -73,13 +101,47 @@ function windowOf(options: WindowOptions = {}): { readonly window: AppWindow; re
     isClosed: () => closed,
     documentNavigations: 0,
     closedAlone: () => Promise.resolve(destroyed),
-    evaluate: () => (closed ? Promise.reject(new Error('Target closed')) : Promise.resolve(undefined)),
+    isCrashed: () => crashed,
+    on: (event: string, handler: () => void) => {
+      let set = listeners.get(event);
+      if (set === undefined) {
+        set = new Set();
+        listeners.set(event, set);
+      }
+      set.add(handler);
+      return () => void set.delete(handler);
+    },
+    get generation() {
+      return generation;
+    },
+    evaluate: (fn: unknown, direction?: string, anchor?: ViewportPoint, start?: ViewportPoint | object | null) => {
+      if (closed) return Promise.reject(new Error('Target closed'));
+      if (fn === nextFrame && options.stallFrame) return new Promise<void>(() => undefined);
+      if (fn === viewportSize) return Promise.resolve(VIEWPORT);
+      // No container scrolls in the window, so a swipe of the window measures the window, and starts at the point it
+      // names, or else at its anchor.
+      if (fn === scrollTarget) {
+        return Promise.resolve({ extent: direction === 'left' || direction === 'right' ? VIEWPORT.width : VIEWPORT.height, start: start !== null && start !== undefined && 'x' in start ? start : anchor });
+      }
+      return Promise.resolve(undefined);
+    },
   };
   return {
     window: { page } as unknown as AppWindow,
     sent,
     close: () => {
       closed = true;
+      emit('close');
+    },
+    crash: () => {
+      crashed = true;
+      generation += 1;
+      emit('document');
+      emit('crash');
+    },
+    navigate: () => {
+      generation += 1;
+      emit('document');
     },
   };
 }
@@ -92,10 +154,38 @@ function context(touchscreen: boolean, devtools?: DevTools): ActionContext {
   return { touchscreen, devtools } as ActionContext;
 }
 
-/** The page side of a node that is enabled and uncovered. */
-const READY_NODE = {
-  callOn: (_page: unknown, _backendNodeId: number, name: string) => Promise.resolve(name === 'checkEnabled' || name === 'hitTest' ? { ok: true } : undefined),
-} as unknown as DevTools;
+/**
+ * The page side of a node, whose hit test answers `hit` at each point it is
+ * asked about, whose part in view is `shown`, and which runs `onCentre` when
+ * the node is scrolled to the window's centre.
+ */
+function nodeOps(hit: (x: number, y: number) => { readonly ok: boolean; readonly reason?: string }, shown: () => Box | null, onCentre = () => undefined): DevTools {
+  const callOn = (_page: unknown, _backendNodeId: number, name: string, ...args: number[]) => {
+    if (name === 'checkEnabled' || name === 'checkStable') return Promise.resolve({ ok: true });
+    if (name === 'hitTest') return Promise.resolve(hit(args[0] ?? 0, args[1] ?? 0));
+    if (name === 'scrollIntoView') onCentre();
+    return Promise.resolve(undefined);
+  };
+  return { callOn, visibleBox: () => Promise.resolve(shown()) } as unknown as DevTools;
+}
+
+/** Swipes a node the way the engine does: within one operation's budget. */
+function swipeOn(window: AppWindow, devtools: DevTools, operation = call()): Promise<void> {
+  return withBudget(operation, 'swipe', (budget) => performOnNode(context(true, devtools), window, 7, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, budget));
+}
+
+/** When each event `sent` records from now on was sent, read by the event: NaN for one never sent. */
+function timed(sent: Sent[]): (event: Sent | undefined) => number {
+  const times = new Map<Sent, number>();
+  const push = sent.push.bind(sent);
+  sent.push = (...events: Sent[]) => {
+    for (const event of events) times.set(event, performance.now());
+    return push(...events);
+  };
+  return (event) => (event === undefined ? Number.NaN : (times.get(event) ?? Number.NaN));
+}
+
+const touchesOf = (sent: readonly Sent[]): Sent[] => sent.filter((event) => event.method === 'Input.dispatchTouchEvent');
 
 /** Runs one pointer action at a point the way the engine does: within one operation's budget. */
 function at(window: AppWindow, action: PointerAction, touchscreen = true, operation = call()): Promise<void> {
@@ -214,9 +304,11 @@ describe('a touchscreen', () => {
   });
 
   it('releases the modifier a timed-out tap pressed before the next tap, and keeps the keys the test holds', async () => {
-    const { window, sent } = windowOf({ hangAt: 'touchStart' });
+    const box = { x: 0, y: 0, width: 20, height: 20 };
+    const { window, sent } = windowOf({ hangAt: 'touchStart', box: () => box });
     await window.page.keyboard.down('Control');
-    const tapWithShift = withBudget(call(200), 'tap', (budget) => performOnNode(context(true, READY_NODE), window, 7, { kind: 'tap', modifiers: ['Shift'] }, budget));
+    const node = nodeOps(() => ({ ok: true }), () => box);
+    const tapWithShift = withBudget(call(200), 'tap', (budget) => performOnNode(context(true, node), window, 7, { kind: 'tap', modifiers: ['Shift'] }, budget));
     await expect(tapWithShift).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     await at(window, { kind: 'tap' });
     // Control is 2 in the modifier mask, and Shift 8.
@@ -310,6 +402,227 @@ describe('a touchscreen', () => {
     expect(kinds(sent)).toEqual(['MouseEvent mouseMoved', 'MouseEvent mousePressed', 'MouseEvent mouseReleased', 'MouseEvent mouseMoved', 'MouseEvent mousePressed', 'MouseEvent mouseReleased', 'MouseEvent mousePressed', 'MouseEvent mouseReleased']);
   });
 
+  it('holds a long press with the finger and lifts it at the end', async () => {
+    const { window, sent } = windowOf();
+    await at(window, { kind: 'longPress', durationMs: 50 });
+    expect(kinds(sent)).toEqual(['TouchEvent touchStart', 'TouchEvent touchEnd']);
+  });
+
+  it('cancels a long press the step timeout cuts short, so the app reads no tap', async () => {
+    const { window, sent } = windowOf();
+    await expect(at(window, { kind: 'longPress', durationMs: 5_000 }, true, call(300))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(kinds(sent)).toEqual(['TouchEvent touchStart', 'TouchEvent touchCancel']);
+  });
+
+  it('cancels a long press that wakes up past the step timeout, so the app reads no tap', async () => {
+    const { window, sent } = windowOf();
+    // Blocks the event loop past the timeout while the finger is down, so the hold ends after the deadline.
+    setTimeout(() => {
+      const until = performance.now() + 400;
+      while (performance.now() < until);
+    }, 20);
+    await expect(at(window, { kind: 'longPress', durationMs: 100 }, true, call(300))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(kinds(sent)).toEqual(['TouchEvent touchStart', 'TouchEvent touchCancel']);
+  });
+
+  it('cancels a long press the test stops waiting for', async () => {
+    const { window, sent } = windowOf();
+    const cancel = new AbortController();
+    const pressing = at(window, { kind: 'longPress', durationMs: 5_000 }, true, call(5_000, cancel.signal));
+    setTimeout(() => cancel.abort(), 50);
+    await expect(pressing).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    await expect.poll(() => kinds(sent)).toEqual(['TouchEvent touchStart', 'TouchEvent touchCancel']);
+  });
+
+  it('drags the finger to the target and lifts it there', async () => {
+    const { window, sent } = windowOf();
+    await at(window, { kind: 'dragTo', target: { x: 200, y: 150 } });
+    expect(kinds(sent).at(0)).toBe('TouchEvent touchStart');
+    expect(kinds(sent).at(-1)).toBe('TouchEvent touchEnd');
+    expect(sent.at(-2)?.touchPoints).toEqual([{ x: 200, y: 150 }]);
+    expect(sent.some((event) => event.method === 'Input.dispatchMouseEvent')).toBe(false);
+  });
+
+  it('holds a drag on its source before the finger moves', async () => {
+    const { window, sent } = windowOf();
+    const time = timed(sent);
+    await at(window, { kind: 'dragTo', target: { x: 200, y: 150 } });
+    const [start, move] = touchesOf(sent);
+    expect(move?.type).toBe('touchMove');
+    expect(time(move) - time(start)).toBeGreaterThanOrEqual(45);
+  });
+
+  it('cancels a drag the window failed under, and reports that the drag may have landed', async () => {
+    const { window, sent } = windowOf({ failAt: 'touchMove' });
+    await expect(at(window, { kind: 'dragTo', target: { x: 200, y: 150 } })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED', retryable: false });
+    expect(kinds(sent).at(0)).toBe('TouchEvent touchStart');
+    expect(kinds(sent).at(-1)).toBe('TouchEvent touchCancel');
+    expect(kinds(sent)).not.toContain('TouchEvent touchEnd');
+  });
+
+  it('swipes the content down by moving the finger up, and lifts it at the end of the path', async () => {
+    const { window, sent } = windowOf();
+    await at(window, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 });
+    const touches = sent.filter((event) => event.method === 'Input.dispatchTouchEvent');
+    const [start] = touches;
+    const last = touches.at(-2);
+    expect(start?.touchPoints?.[0]).toEqual({ x: 100, y: 150 });
+    // The finger travels half the window's height and the slop, upward, as far as the window lets it.
+    expect(last?.touchPoints?.[0]).toEqual({ x: 100, y: 1 });
+    expect(touches.at(-1)?.type).toBe('touchEnd');
+  });
+
+  it('lifts a swipe while the finger still moves, so the page coasts on', async () => {
+    const { window, sent } = windowOf();
+    const time = timed(sent);
+    await at(window, { kind: 'swipe', direction: 'right', distance: 0.5, durationMs: 400 });
+    const touches = touchesOf(sent);
+    expect(touches.at(-1)?.type).toBe('touchEnd');
+    expect(touches.at(-2)?.touchPoints?.[0]).toEqual({ x: 1, y: 150 });
+    expect(touches.at(-3)?.touchPoints).not.toEqual(touches.at(-2)?.touchPoints);
+    // Lifting right after the last move without resting TOUCH_REST_MS (60 ms) lets Chromium coast.
+    expect(time(touches.at(-1)) - time(touches.at(-2))).toBeLessThan(50);
+  });
+
+  it('refuses a swipe with no room on screen before the finger goes down', async () => {
+    const { window, sent } = windowOf();
+    await expect(
+      withBudget(call(), 'swipe', (budget) => performAtPoint(context(true), window, { x: 395, y: 150 }, { kind: 'swipe', direction: 'left', distance: 0.5, durationMs: 400 }, budget)),
+    ).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+    expect(touchesOf(sent)).toEqual([]);
+  });
+
+  it('cancels a drag whose last move fails, and never lifts the finger', async () => {
+    const { window, sent } = windowOf({ failWhen: (event) => event.type === 'touchMove' && event.touchPoints?.[0]?.x === 200 });
+    await expect(at(window, { kind: 'dragTo', target: { x: 200, y: 150 } })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(kinds(sent).at(-1)).toBe('TouchEvent touchCancel');
+    expect(kinds(sent)).not.toContain('TouchEvent touchEnd');
+  });
+
+  it('swipes between two points with a finger, paced over its whole duration', async () => {
+    const { window, sent } = windowOf();
+    const time = timed(sent);
+    await at(window, { kind: 'swipeTo', target: { x: 100, y: 50 }, durationMs: 64 });
+    const touches = touchesOf(sent);
+    expect(touches.map((event) => event.type)).toEqual(['touchStart', 'touchMove', 'touchMove', 'touchMove', 'touchMove', 'touchEnd']);
+    expect(touches[0]?.touchPoints).toEqual([{ x: 100, y: 150 }]);
+    expect(touches.at(-2)?.touchPoints).toEqual([{ x: 100, y: 50 }]);
+    expect(time(touches.at(-2)) - time(touches[0])).toBeGreaterThanOrEqual(50);
+  });
+
+  it('refuses a touch swipe between two points too close for a pan before the finger goes down', async () => {
+    const { window, sent } = windowOf();
+    await expect(at(window, { kind: 'swipeTo', target: { x: 100, y: 136 } })).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('too short') });
+    expect(touchesOf(sent)).toEqual([]);
+  });
+
+  it('waits out an overlay over where a node swipe starts, and swipes from where the node is once it clears', async () => {
+    let box: Box = { x: 0, y: 0, width: 400, height: 200 };
+    let covered = true;
+    const tested: { x: number; y: number }[] = [];
+    const devtools = nodeOps(
+      (x, y) => {
+        tested.push({ x, y });
+        if (!covered) return { ok: true };
+        // The overlay goes, and the layout moves the node down meanwhile.
+        covered = false;
+        box = { x: 0, y: 100, width: 400, height: 200 };
+        return { ok: false, reason: 'another element (div#toast) would receive the click' };
+      },
+      () => box,
+    );
+    const { window, sent } = windowOf({ box: () => box });
+    await swipeOn(window, devtools);
+    // A finger half the box's height and the slop, centred on the box as it is now.
+    expect(tested).toEqual([
+      { x: 200, y: 158 },
+      { x: 200, y: 258 },
+    ]);
+    const touches = touchesOf(sent);
+    expect(touches[0]?.touchPoints).toEqual([{ x: 200, y: 258 }]);
+    expect(touches.at(-2)?.touchPoints).toEqual([{ x: 200, y: 143 }]);
+  });
+
+  it('scrolls a node whose start a fixed footer covers to the window centre, and swipes from where it lands', async () => {
+    let box: Box = { x: 0, y: 100, width: 400, height: 200 };
+    const devtools = nodeOps(
+      (_x, y) => (y > 220 ? { ok: false, reason: 'another element (footer) would receive the click' } : { ok: true }),
+      () => box,
+      () => {
+        box = { x: 0, y: 50, width: 400, height: 200 };
+      },
+    );
+    const { window, sent } = windowOf({ box: () => box });
+    await swipeOn(window, devtools);
+    const touches = touchesOf(sent);
+    expect(touches[0]?.touchPoints).toEqual([{ x: 200, y: 208 }]);
+    expect(touches.at(-2)?.touchPoints).toEqual([{ x: 200, y: 93 }]);
+  });
+
+  it('starts a node swipe on the part of the node its clipping ancestors leave in view, and travels as far as a wheel swipe of the whole node', async () => {
+    const devtools = nodeOps(
+      () => ({ ok: true }),
+      () => ({ x: 0, y: 100, width: 400, height: 100 }),
+    );
+    const { window, sent } = windowOf({ box: () => ({ x: 0, y: 100, width: 400, height: 600 }) });
+    await swipeOn(window, devtools);
+    const touches = touchesOf(sent);
+    // Half of 600 and the slop is more than the part in view: the finger starts a pixel inside its far edge, and the window stops it.
+    expect(touches[0]?.touchPoints).toEqual([{ x: 200, y: 199 }]);
+    expect(touches.at(-2)?.touchPoints).toEqual([{ x: 200, y: 1 }]);
+  });
+
+  it('fails a node swipe whose start stays covered, and never puts the finger down', async () => {
+    const devtools = nodeOps(
+      () => ({ ok: false, reason: 'another element (div#toast) would receive the click' }),
+      () => ({ x: 0, y: 0, width: 400, height: 200 }),
+    );
+    const { window, sent } = windowOf({ box: () => ({ x: 0, y: 0, width: 400, height: 200 }) });
+    await expect(swipeOn(window, devtools, call(300))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('div#toast') });
+    expect(touchesOf(sent)).toEqual([]);
+  });
+
+  it('swipes the window from the start the page picks, half the window and the slop', async () => {
+    const { window, sent } = windowOf();
+    await withBudget(call(), 'swipe', (budget) => swipeWindow(context(true), window, { kind: 'swipe', direction: 'right', distance: 0.5, durationMs: 400 }, budget));
+    const touches = touchesOf(sent);
+    // The page picks the window's centre here; the finger moves left 200px and the 15px slop.
+    expect(touches[0]?.touchPoints?.[0]).toEqual({ x: 200, y: 150 });
+    expect(touches.at(-2)?.touchPoints?.[0]).toEqual({ x: 1, y: 150 });
+  });
+
+  it.each([
+    [0.65, 1],
+    [0.6501, 2],
+  ])('splits a touch swipe of %s of the window into %s drags of at most 0.65 of it', async (distance, drags) => {
+    const { window, sent } = windowOf();
+    await at(window, { kind: 'swipe', direction: 'down', distance, durationMs: 100 });
+    expect(touchesOf(sent).filter((event) => event.type === 'touchStart')).toHaveLength(drags);
+  });
+
+  it('reports a split swipe whose renderer crashes between drags as possibly committed instead of navigated', async () => {
+    const { window, sent } = windowOf({ crashAfter: 'touchEnd' });
+    await expect(at(window, { kind: 'swipe', direction: 'down', distance: 1, durationMs: 100 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(touchesOf(sent).filter((event) => event.type === 'touchStart')).toHaveLength(1);
+  });
+
+  it('stops a split swipe without a second drag when navigation commits during route revalidation', async () => {
+    const { window, sent } = windowOf();
+    let generation = 0;
+    let reads = 0;
+    Object.defineProperty(window.page, 'generation', { get: () => generation });
+    const origEvaluate = window.page.evaluate.bind(window.page);
+    window.page.evaluate = ((fn: unknown, ...args: unknown[]) => {
+      if (fn === scrollTarget) {
+        reads += 1;
+        if (reads === 2) generation += 1;
+      }
+      return (origEvaluate as (...values: unknown[]) => Promise<unknown>)(fn, ...args);
+    }) as typeof window.page.evaluate;
+    await expect(withBudget(call(), 'swipe', (budget) => swipeWindow(context(true), window, { kind: 'swipe', direction: 'down', distance: 1, durationMs: 100 }, budget))).resolves.toBeUndefined();
+    expect(touchesOf(sent).filter((event) => event.type === 'touchStart')).toHaveLength(1);
+  });
+
   it('reports a tap whose connection to the app dropped as the finger went down as one that may have landed', async () => {
     let dropped = (): void => undefined;
     const connection = new Connection({
@@ -335,17 +648,38 @@ describe('a touchscreen', () => {
   it.each([
     ['tap', { kind: 'tap' }, 'touchStart'],
     ['doubleTap', { kind: 'doubleTap' }, 'touchEnd'],
+    ['longPress', { kind: 'longPress', durationMs: 50 }, 'touchStart'],
+    ['dragTo', { kind: 'dragTo', target: { x: 200, y: 150 } }, 'touchMove'],
+    ['swipe', { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, 'touchMove'],
+    ['swipe of two drags', { kind: 'swipe', direction: 'down', distance: 1, durationMs: 400 }, 'touchEnd'],
   ] satisfies [string, PointerAction, string][])('succeeds at a %s whose window closes once the finger went down', async (_name, action, closeAt) => {
     const { window, sent } = windowOf({ closeAt });
     await expect(at(window, action)).resolves.toBeUndefined();
-    expect(kinds(sent)[0]).toBe('TouchEvent touchStart');
+    expect(kinds(touchesOf(sent))[0]).toBe('TouchEvent touchStart');
   });
 
   it('releases every modifier a tap pressed, and fails the tap when one does not come up', async () => {
     const { window, sent } = windowOf({ failWhen: (event) => event.type === 'keyUp' && event.key === 'Alt' });
-    const tap = withBudget(call(), 'tap', (budget) => performOnNode(context(true, READY_NODE), window, 7, { kind: 'tap', modifiers: ['Control', 'Alt', 'Shift'] }, budget));
+    const tap = withBudget(call(), 'tap', (budget) => performOnNode(context(true, nodeOps(() => ({ ok: true }), () => null)), window, 7, { kind: 'tap', modifiers: ['Control', 'Alt', 'Shift'] }, budget));
     await expect(tap).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
     expect(keysAndTouches(sent)).toEqual(['rawKeyDown Control 2', 'rawKeyDown Alt 3', 'rawKeyDown Shift 11', 'touchStart 11', 'touchEnd 11', 'keyUp Shift 3', 'keyUp Alt 2', 'keyUp Control 0']);
+  });
+
+  it('reports a swipe whose connection to the app dropped once the finger lifted as one that may have landed', async () => {
+    const { window } = windowOf({ dropAfter: 'touchEnd' });
+    await expect(withBudget(call(), 'swipe', (budget) => swipeWindow(context(true), window, { kind: 'swipe', direction: 'up', distance: 0.5, durationMs: 400 }, budget))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+  });
+
+  it('reports a swipe of two drags whose app quit between its drags as one that may have landed, and sends no second drag', async () => {
+    const { window, sent } = windowOf({ dropAfter: 'touchEnd' });
+    await expect(at(window, { kind: 'swipe', direction: 'down', distance: 1, durationMs: 400 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(kinds(touchesOf(sent)).filter((kind) => kind === 'TouchEvent touchStart')).toHaveLength(1);
+  });
+
+  it('stops a swipe of two drags whose first drag took its window to another document, as done', async () => {
+    const { window, sent } = windowOf({ navigateAfter: 'touchEnd' });
+    await expect(at(window, { kind: 'swipe', direction: 'down', distance: 1, durationMs: 400 })).resolves.toBeUndefined();
+    expect(kinds(touchesOf(sent)).filter((kind) => kind === 'TouchEvent touchStart')).toHaveLength(1);
   });
 
   it('fails a tap whose window closed before the finger went down, and sends nothing', async () => {
@@ -355,6 +689,93 @@ describe('a touchscreen', () => {
     expect(sent).toEqual([]);
   });
 
+  it('stops a paced swipe at the first move the window fails, and cancels the finger', async () => {
+    const { window, sent } = windowOf({ failAt: 'touchMove' });
+    await expect(at(window, { kind: 'swipeTo', target: { x: 100, y: 50 }, durationMs: 300 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(kinds(touchesOf(sent))).toEqual(['TouchEvent touchStart', 'TouchEvent touchMove', 'TouchEvent touchCancel']);
+  });
+
+  it('refuses a drag whose source an overlay covers while the source comes to rest after its target was waited on', async () => {
+    const box = { x: 10, y: 10, width: 100, height: 40 };
+    const { window, sent } = windowOf({ box: () => box });
+    let rests = 0;
+    const callOn = (_page: unknown, backendNodeId: number, name: string) => {
+      if (name === 'checkStable' && backendNodeId === 7) rests += 1;
+      if (name === 'checkEnabled' || name === 'checkStable') return Promise.resolve({ ok: true });
+      // The overlay is drawn in the frames the source's second wait to rest reads: the one after the target's.
+      if (name === 'hitTest') return Promise.resolve(backendNodeId === 7 && rests > 1 ? { ok: false, reason: 'it is covered by an overlay' } : { ok: true });
+      return Promise.resolve(undefined);
+    };
+    const devtools = { callOn, visibleBox: () => Promise.resolve(box), backendNodeOf: () => Promise.resolve(8) } as unknown as DevTools;
+    const dragContext = { touchscreen: true, devtools, windows: { bind: () => ({ node: {} }) } } as unknown as ActionContext;
+    // The overlay stays: the drag waits for the source again until the step's timeout.
+    const drag = withBudget(call(500), 'dragTo', (budget) => performOnNode(dragContext, window, 7, { kind: 'dragTo', target: { id: 'drop', revision: '1' } }, budget));
+    await expect(drag).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('covered by an overlay') });
+    expect(touchesOf(sent)).toEqual([]);
+  });
+
+  it('sends a paced swipe on its pace without waiting for each move to be answered', async () => {
+    const { window, sent } = windowOf({ slowAt: 'touchMove' });
+    const started = performance.now();
+    await at(window, { kind: 'swipeTo', target: { x: 100, y: 50 }, durationMs: 300 });
+    // Nineteen moves answered half a second late each would take ten seconds one after another.
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(kinds(sent).at(-1)).toBe('TouchEvent touchEnd');
+  });
+
+  it('bounds the final frame wait of a touch swipe when the page never paints a frame', async () => {
+    const { window, sent } = windowOf({ stallFrame: true });
+    await expect(at(window, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 100 }, true, call(400))).resolves.toBeUndefined();
+    expect(kinds(touchesOf(sent)).at(-1)).toBe('TouchEvent touchEnd');
+  });
+
+  it('paces touch swipeTo over its 300ms default when durationMs is omitted', async () => {
+    const { window, sent } = windowOf();
+    const time = timed(sent);
+    await at(window, { kind: 'swipeTo', target: { x: 100, y: 50 } });
+    const touches = touchesOf(sent);
+    expect(touches.at(-1)?.type).toBe('touchEnd');
+    expect(touches.at(-2)?.touchPoints).toEqual([{ x: 100, y: 50 }]);
+    expect(time(touches.at(-2)) - time(touches[0])).toBeGreaterThanOrEqual(250);
+  });
+
+  it('stops a split swipe as done when route revalidation rejects during an in-flight navigation', async () => {
+    const { window, sent, navigate } = windowOf();
+    let reads = 0;
+    const origEvaluate = window.page.evaluate.bind(window.page);
+    window.page.evaluate = ((fn: unknown, ...args: unknown[]) => {
+      if (fn === scrollTarget) {
+        reads += 1;
+        if (reads === 2) {
+          setTimeout(() => navigate(), 20);
+          return Promise.reject(new Error('Execution context was destroyed'));
+        }
+      }
+      return (origEvaluate as (...values: unknown[]) => Promise<unknown>)(fn, ...args);
+    }) as typeof window.page.evaluate;
+    await expect(withBudget(call(), 'swipe', (budget) => swipeWindow(context(true), window, { kind: 'swipe', direction: 'down', distance: 1, durationMs: 100 }, budget))).resolves.toBeUndefined();
+    expect(touchesOf(sent).filter((event) => event.type === 'touchStart')).toHaveLength(1);
+  });
+
+  it('fails immediately when the renderer crashes during a swipe post-lift frame wait', async () => {
+    const { window, crash } = windowOf({ stallFrame: true });
+    const started = performance.now();
+    setTimeout(() => crash(), 150);
+    await expect(at(window, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 100 }, true, call(4_000))).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+
+  it('stops sending queued moves of a touch drag once cancelled by abort', async () => {
+    const { window, sent } = windowOf();
+    const cancel = new AbortController();
+    const dragging = at(window, { kind: 'swipeTo', target: { x: 100, y: 50 }, durationMs: 1_000 }, true, call(5_000, cancel.signal));
+    setTimeout(() => cancel.abort(), 50);
+    await expect(dragging).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
+    const afterCancel = kinds(touchesOf(sent));
+    const cancelIndex = afterCancel.indexOf('TouchEvent touchCancel');
+    expect(cancelIndex).toBeGreaterThanOrEqual(1);
+    expect(afterCancel.slice(cancelIndex + 1)).toEqual([]);
+  });
 });
 
 describe('a touchscreen in a frame of another site', () => {
