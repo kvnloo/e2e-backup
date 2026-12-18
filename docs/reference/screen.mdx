@@ -646,7 +646,8 @@ await screen.tapAt({ x: '50%', y: '50%' });
   the layout. For a point inside a node, `tap({ position })` reads the node's
   box for you.
 
-With [touchscreen emulation](/reference/web#touchscreen) on in the web engine, this sends a touch tap.
+With touchscreen emulation on in the [web](/reference/web#touchscreen) or
+[Electron](/reference/electron#touchscreen) engine, this sends a touch tap.
 
 | Throws | When |
 | --- | --- |
@@ -672,7 +673,7 @@ await screen.doubleTapAt({ x: 120, y: 240 }, { timeout: 1_000 });
 
 - Takes a `ScreenPoint` of numbers or percentages, in the same unit as
   [`tapAt`](#screen-tapat).
-- The page or device decides what receives the gesture. In a browser, this sends two touch taps with [touchscreen emulation](/reference/web#touchscreen) on and a primary-button double-click otherwise.
+- The page or device decides what receives the gesture. In a browser or Electron, this sends two touch taps with touchscreen emulation on ([web](/reference/web#touchscreen), [Electron](/reference/electron#touchscreen)) and a primary-button double-click otherwise.
 - On a device, this sends two presses at the point, as `doubleTap()` does on a node. See [Known device limitations](/mobile#known-device-limitations) for their timing on iOS.
 - Defaults to `config.actionTimeout`.
 
@@ -1115,10 +1116,11 @@ await row.click({ modifiers: ['Shift'] });
 await screen.getByText('Shipping address').tap({ count: 3 });
 ```
 
-With touchscreen emulation on in Chromium via
-[`web({ touchscreen: true })`](/reference/web#touchscreen), `tap` sends touch
-input and `click` sends a mouse click. Otherwise both send a mouse click in a
-browser and a tap on a device. The options are `TapOptions`:
+With touchscreen emulation on via
+[`web({ touchscreen: true })`](/reference/web#touchscreen) or
+[`electron({ touchscreen: true })`](/reference/electron#touchscreen), `tap`
+sends touch input and `click` sends a mouse click. Otherwise both send a mouse
+click in a browser and a tap on a device. The options are `TapOptions`:
 
 - `count`: how many taps in a row, a positive safe integer, default 1. In a
   browser the clicks arrive as one multi-click, so a triple click selects a
@@ -1158,10 +1160,11 @@ dblclick(options?: ClickOptions): Promise<void>;
 await screen.getByRole('cell', 'Q3 budget').doubleTap();
 ```
 
-With [touchscreen emulation](/reference/web#touchscreen) on, `doubleTap` sends two touch taps and
-`dblclick` sends a mouse double-click. Otherwise both send a mouse double-click
-in a browser and two taps on a device. Takes `timeout` and `modifiers`, with
-the same rules and errors as [`tap`](#tap).
+With touchscreen emulation on ([web](/reference/web#touchscreen),
+[Electron](/reference/electron#touchscreen)), `doubleTap` sends two touch taps
+and `dblclick` sends a mouse double-click. Otherwise both send a mouse
+double-click in a browser and two taps on a device. Takes `timeout` and
+`modifiers`, with the same rules and errors as [`tap`](#tap).
 
 #### `secondaryTap`
 

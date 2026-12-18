@@ -5,7 +5,8 @@
  */
 
 import { ConfigurationError, TestError, type EngineScreenshotOptions, type EngineSnapshot, type ObservationPixels } from '@e2e-dev/core/engine';
-import type { DevTools } from './devtools.ts';
+import { emulateTouch, touchEmulationError, type DevTools } from './devtools.ts';
+import { closedWindow } from './errors.ts';
 import { placeMasks, removeMasks, type MaskState } from '@e2e-dev/dom';
 import { pixelRatio, viewportSize } from './in-page/node-ops.ts';
 import { inDocument, type WindowRead } from './locate.ts';
@@ -139,8 +140,18 @@ async function capturePage(window: AppWindow, scale: 'css' | 'device', region: E
   // The clip is read in the page's zoomed pixels, and `devicePixelRatio` counts the zoom too.
   const zoom = scrolled.zoom ?? 1;
   const clip = { x: kept.x * zoom, y: kept.y * zoom, width: kept.width * zoom, height: kept.height * zoom, scale: scale === 'css' ? 1 / ratio : 1 };
-  const { data } = await page.captured(() => page.session.send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true }));
-  return { image: Buffer.from(data, 'base64'), logicalWidth: kept.width, scroll: { x: scrolled.pageX, y: scrolled.pageY } };
+  try {
+    const { data } = await page.captured(() => page.session.send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true }));
+    return { image: Buffer.from(data, 'base64'), logicalWidth: kept.width, scroll: { x: scrolled.pageX, y: scrolled.pageY } };
+  } finally {
+    // Chromium can reset touch emulation on `captureBeyondViewport: true`, so re-apply it after full-page screenshots.
+    // The screenshot stands either way: a window that refuses fails its next step instead.
+    if (page.emulatesTouch && !page.isClosed()) {
+      await emulateTouch(page.session).catch((cause: unknown) => {
+        if (!closedWindow(cause) && !page.isClosed()) page.failTouchEmulation('window', touchEmulationError('window', cause));
+      });
+    }
+  }
 }
 
 /** The most pixels on a side one `Page.captureScreenshot` paints; Chromium's limit for a single compositor frame. */

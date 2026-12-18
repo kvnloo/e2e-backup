@@ -145,7 +145,7 @@ export function electronHandle(surface: ElectronSurface): EngineSessionHandle<El
       url: (call) => readWindow(surface, call, (window) => window.page.url()),
       title: (call) => readWindow(surface, call, (window) => surface.currentTitle(window, call)),
       focus: async ({ id }, call) => surface.activateWindow(surface.screenWindow(id), call),
-      close: async ({ id }, call) => surface.closeWindow(surface.screenWindow(id), call),
+      close: async ({ id }, call) => surface.closeWindow(surface.screenWindow(id, { allowFailedTouch: true }), call),
     },
     artifacts: {
       // Chromium paints the whole page past the viewport, and the masks with it.

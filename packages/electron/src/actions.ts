@@ -2,7 +2,9 @@
  * Actions: one function per kind, each waiting for its node as the kind
  * needs, then sending trusted input through the operation's budget. A node
  * action finds the point to act at and makes the gesture a point action
- * makes there.
+ * makes there. Under `electron({ touchscreen: true })` the taps are a
+ * finger's, while a tap the test asked to click (`pointer: 'mouse'`) and a
+ * secondary tap stay the mouse's.
  */
 
 import { statSync, type Stats } from 'node:fs';
@@ -26,7 +28,7 @@ import { hasKey, type MouseButton } from './cdp/input.ts';
 import type { DevTools } from './devtools.ts';
 import { closedWindow, GONE, invalidState, lostFocus, notActionable, tornDown, unsupported } from './errors.ts';
 import { nextFrame, viewportSize } from './in-page/node-ops.ts';
-import type { PageTarget } from './page.ts';
+import { MAX_TIMER_MS, type PageTarget } from './page.ts';
 import type { AppWindow, Windows } from './windows.ts';
 
 /** How long a long press holds by default. */
@@ -56,6 +58,8 @@ export interface ActionContext {
   readonly projectRoot: string;
   /** The window the operation names (`EngineCall.screenId`), which a ref the action carries is bound in. */
   readonly screen: string | undefined;
+  /** Whether taps are a finger's: `electron({ touchscreen: true })`. */
+  readonly touchscreen: boolean;
 }
 
 /** One action on one node: the node it waits on, and the budget its input goes through. */
@@ -68,6 +72,9 @@ interface Step extends WaitTarget {
 type CheckedWatch = { readonly reported: () => boolean; readonly stop: () => void };
 
 type ActionOf<K extends LocatorAction['kind']> = Extract<LocatorAction, { readonly kind: K }>;
+
+/** Puts one finger down at a point and lifts it. */
+type Touch = (at: ViewportPoint) => Promise<void>;
 
 interface Size {
   readonly width: number;
@@ -120,11 +127,12 @@ export function performOnNode(context: ActionContext, window: AppWindow, backend
 /** A pointer action at a viewport point of the shown window. */
 export async function performAtPoint(context: ActionContext, window: AppWindow, point: ViewportPoint, action: PointerAction, budget: Budget): Promise<void> {
   const at = whole(point);
+  const touch = context.touchscreen;
   switch (action.kind) {
     case 'tap':
-      return click(budget, window, at, {});
+      return touch && action.pointer !== 'mouse' ? touchTap(budget, window, () => Promise.resolve(at), 1, []) : click(budget, window, at, {});
     case 'doubleTap':
-      return click(budget, window, at, { clickCount: 2 });
+      return touch ? touchTap(budget, window, () => Promise.resolve(at), 2, []) : click(budget, window, at, { clickCount: 2 });
     case 'secondaryTap':
       return click(budget, window, at, { button: 'right' });
     case 'hover':
@@ -151,7 +159,7 @@ export async function typeText(context: ActionContext, window: AppWindow, text: 
   const { keyboard } = window.page;
   if (!(await context.devtools.focusedTakesText(window.page))) throw notActionable('nothing that takes text has keyboard focus; tap the field first');
   if (replace) {
-    await withModifiers(budget, window, ['ControlOrMeta'], () => keyboard.press('A'));
+    await withModifiers(budget, window, ['ControlOrMeta'], () => budget.send(() => keyboard.press('A')));
     await budget.send(() => keyboard.press('Delete'));
   }
   await typeKeys(window, text, 0, budget);
@@ -170,19 +178,20 @@ export async function typeKeys(window: AppWindow, text: string, delayMs: number,
 /** Presses a key in the shown window, wherever focus is. */
 export async function pressKey(window: AppWindow, key: string, budget: Budget): Promise<void> {
   const chord = keyChord(key);
-  await closingOwnWindow(budget, window, () => withModifiers(budget, window, chord.modifiers, () => window.page.keyboard.press(chord.key)));
+  await closingOwnWindow(budget, window, () => withModifiers(budget, window, chord.modifiers, () => budget.send(() => window.page.keyboard.press(chord.key))));
 }
 
 // --- node actions ---
 
 async function tap(step: Step, action: ActionOf<'tap' | 'doubleTap' | 'secondaryTap' | 'multiTap'>): Promise<void> {
-  const point = await actionablePoint(step, true);
   const taps = action.kind === 'multiTap' ? action.count : 1;
-  await click(step.budget, step.window, point, {
-    clickCount: action.kind === 'doubleTap' ? 2 : taps,
-    button: action.kind === 'secondaryTap' ? 'right' : 'left',
-    modifiers: action.modifiers ?? [],
-  });
+  const count = action.kind === 'doubleTap' ? 2 : taps;
+  const modifiers = action.modifiers ?? [];
+  if (step.context.touchscreen && action.kind !== 'secondaryTap' && action.pointer !== 'mouse') {
+    await touchTap(step.budget, step.window, () => actionablePoint(step, true), count, modifiers);
+    return;
+  }
+  await click(step.budget, step.window, await actionablePoint(step, true), { clickCount: count, button: action.kind === 'secondaryTap' ? 'right' : 'left', modifiers });
 }
 
 async function focus(step: Step): Promise<void> {
@@ -419,7 +428,7 @@ async function press(step: Step, action: ActionOf<'press'>): Promise<void> {
   // The key goes to what holds focus after the node is focused, as on the web: a node that cannot take focus (a plain div) leaves it where it was.
   // A focus handler can close the window, which takes effect a moment later: the key would reach a window on its way out.
   if ((await step.budget.send(() => step.devtools.callOn(step.window.page, step.backendNodeId, 'focus'))) === 'closed') throw new EngineError('ACTION_MAY_HAVE_COMMITTED', 'focusing the element closed its window before the key was sent', { retryable: false });
-  await closingOwnWindow(step.budget, step.window, () => withModifiers(step.budget, step.window, chord.modifiers, () => step.window.page.keyboard.press(chord.key)));
+  await closingOwnWindow(step.budget, step.window, () => withModifiers(step.budget, step.window, chord.modifiers, () => step.budget.send(() => step.window.page.keyboard.press(chord.key))));
 }
 
 async function selectOption(step: Step, action: ActionOf<'selectOption'>): Promise<void> {
@@ -558,7 +567,7 @@ async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
 
 async function click(budget: Budget, window: AppWindow, at: ViewportPoint, options: { readonly clickCount?: number; readonly button?: MouseButton; readonly modifiers?: readonly string[] }): Promise<void> {
   const { clickCount = 1, button = 'left', modifiers = [] } = options;
-  await closingOwnWindow(budget, window, () => withModifiers(budget, window, modifiers, () => window.page.mouse.click(at.x, at.y, button, clickCount)));
+  await closingOwnWindow(budget, window, () => withModifiers(budget, window, modifiers, () => budget.send(() => window.page.mouse.click(at.x, at.y, button, clickCount))));
 }
 
 /**
@@ -573,6 +582,20 @@ async function click(budget: Budget, window: AppWindow, at: ViewportPoint, optio
 async function closingOwnWindow(budget: Budget, window: AppWindow, input: () => Promise<void>): Promise<void> {
   const { page } = window;
   const navigations = page.documentNavigations;
+  await checkOpen(budget, page);
+  try {
+    await input();
+  } catch (cause) {
+    // A call the caller stopped waiting for, or one the budget refused before its input went out, is not done.
+    if (budget.call.signal.aborted || cause instanceof EngineError) throw cause;
+    const closed = page.isClosed() || closedWindow(cause);
+    if (closed && (await closedAlone(page, budget, navigations))) return;
+    throw cause;
+  }
+}
+
+/** Fails with `INVALID_STATE` before an input starts in a window that closed. */
+async function checkOpen(budget: Budget, page: PageTarget): Promise<void> {
   if (page.isClosed() || page.session.isDetached()) throw invalidState('the window closed before the input was sent');
   // The browser destroys the target of a window that closed a moment after the window's document says it closed, as
   // one the step before closed does: an input sent in between fails as the window closes, and would read as done.
@@ -593,15 +616,6 @@ async function closingOwnWindow(budget: Budget, window: AppWindow, input: () => 
         )
       : undefined;
   if (open === false || page.isClosed() || page.session.isDetached()) throw invalidState('the window closed before the input was sent');
-  try {
-    await input();
-  } catch (cause) {
-    // A call the caller stopped waiting for, or one the budget refused before its input went out, is not done.
-    if (budget.call.signal.aborted || cause instanceof EngineError) throw cause;
-    const closed = page.isClosed() || closedWindow(cause);
-    if (closed && (await closedAlone(page, budget, navigations))) return;
-    throw cause;
-  }
 }
 
 /**
@@ -703,6 +717,152 @@ async function swipe(budget: Budget, window: AppWindow, at: ViewportPoint, box: 
   await sendWheel(budget, window, deltaX, deltaY);
 }
 
+// --- touch taps at a point, for `electron({ touchscreen: true })` ---
+
+/**
+ * Runs one touch gesture with `modifiers` held from before it reads where to
+ * touch until its finger lifts, so a page that changes as a modifier goes
+ * down is read as the touch finds it. The gesture puts its finger down with
+ * `touch`, which counts the finger as down once its touchStart is sent, since
+ * a send that failed may still have reached the window: any failure from then
+ * on, the call's cancellation, and `RELEASE_MARGIN_MS` before its deadline
+ * (or a quarter of the time left when the touch starts if less) cancel the
+ * touch so the app never reads the failed gesture as a tap. A cancellation
+ * also releases the modifiers the gesture pressed, as a touchStart the window
+ * never answers keeps the gesture from ending before the next one starts.
+ * Nothing the finger does after the cancel goes out, the finger lifts once,
+ * and only while no later touch started, so a late reply cannot cancel a
+ * later gesture. A window that closes once a modifier or a finger went down
+ * (a button that closes it on touchstart, or on Shift) closed because of the
+ * gesture, which is done, once the browser confirms that window's target
+ * was destroyed while the app stays open: the app quitting or its
+ * connection dropping cut the touch off wherever it was, which may have
+ * committed. A window that closed before took no input. Then it waits for
+ * the window's next frame until `RELEASE_MARGIN_MS` before the operation's
+ * end.
+ */
+async function touchGesture(budget: Budget, window: AppWindow, modifiers: readonly string[], gesture: (touch: Touch) => Promise<void>): Promise<void> {
+  const { page } = window;
+  if (page.touchEmulationError !== undefined) throw page.touchEmulationError;
+  const navigations = page.documentNavigations;
+  await checkOpen(budget, page);
+  const { signal } = budget.call;
+  const cut = (): EngineError => new EngineError('OPERATION_TIMEOUT', 'the touch was cancelled before it ended: the step timed out', { retryable: false });
+  let releaseModifiers: () => Promise<void> = () => Promise.resolve();
+  let inTouch = false;
+  let gestureStopped = false;
+  const touch: Touch = async (at) => {
+    budget.check();
+    if (gestureStopped) throw cut();
+    if (page.isClosed()) {
+      // A modifier's keydown goes down before the finger, so the window may have taken input before the first touch too.
+      if (budget.sent) throw new EngineError('ACTION_MAY_HAVE_COMMITTED', 'the window closed after the gesture had sent input, before its next touch', { retryable: false });
+      throw invalidState('the window closed before the finger went down');
+    }
+    // A window can refuse to emulate a touchscreen while the gesture waited for its point.
+    if (page.touchEmulationError !== undefined) throw page.touchEmulationError;
+    inTouch = true;
+    // Which touch of the page this one is, once its touchStart is sent.
+    let started: number | undefined;
+    let stopped = false;
+    let lifting: Promise<void> | undefined;
+    // A cancel after a later touch started would end that touch instead.
+    const cancel = (): Promise<void> => (started === page.touchscreen.started ? page.touchscreen.cancel() : Promise.resolve());
+    const lift = (cancelling: boolean): Promise<void> => {
+      if (lifting === undefined && started !== undefined) {
+        // A lift the browser refused can leave the touch active, and the next gesture would start inside it.
+        lifting = cancelling
+          ? cancel()
+          : page.touchscreen.end().catch(async (cause: unknown) => {
+              await cancel().catch(() => undefined);
+              throw cause;
+            });
+      }
+      return lifting ?? Promise.resolve();
+    };
+    const stop = (): void => {
+      stopped = true;
+      gestureStopped = true;
+      void lift(true).catch(() => undefined);
+      void releaseModifiers().catch(() => undefined);
+    };
+    // Fails what the finger does next once the call ended or the touch was cancelled. The budget goes first, so a call its
+    // caller cancelled fails as cancelled, not as timed out.
+    const going = (): void => {
+      budget.check();
+      if (stopped) throw cut();
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    // A call with little time left keeps a share of it for the touch, so a tap that takes a moment is not cancelled at once.
+    const left = budget.deadline.remaining();
+    const delay = Math.max(0, left - Math.min(RELEASE_MARGIN_MS, left / 4));
+    const timer = Number.isFinite(delay) && delay <= MAX_TIMER_MS ? setTimeout(stop, delay) : undefined;
+    timer?.unref();
+    try {
+      await budget.send(() => {
+        const sent = page.touchscreen.start(at.x, at.y);
+        started = page.touchscreen.started;
+        return sent;
+      });
+      going();
+      await lift(false);
+    } catch (cause) {
+      await lift(true).catch(() => undefined);
+      throw cause;
+    } finally {
+      inTouch = false;
+      if (timer !== undefined) clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    }
+  };
+  // Unless a modifier goes down, nothing is sent before the point is read, so a node that goes stale meanwhile is still one to retry.
+  try {
+    await withModifiers(budget, window, modifiers, async (release) => {
+      releaseModifiers = release;
+      const stopBeforeTouch = (): void => {
+        if (!inTouch) {
+          gestureStopped = true;
+          void release().catch(() => undefined);
+        }
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (modifiers.length > 0) {
+        signal.addEventListener('abort', stopBeforeTouch, { once: true });
+        const left = budget.deadline.remaining();
+        const delay = Math.max(0, left - Math.min(RELEASE_MARGIN_MS, left / 4));
+        timer = Number.isFinite(delay) && delay <= MAX_TIMER_MS ? setTimeout(stopBeforeTouch, delay) : undefined;
+        timer?.unref();
+      }
+      try {
+        await gesture(touch);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        if (modifiers.length > 0) signal.removeEventListener('abort', stopBeforeTouch);
+      }
+    });
+  } catch (cause) {
+    // A call the caller stopped waiting for is not done, and neither is one that sent nothing before its window closed.
+    const windowGone = page.isClosed() || closedWindow(cause);
+    if (budget.sent && !budget.call.signal.aborted && windowGone && (await closedAlone(page, budget, navigations))) return;
+    throw cause;
+  }
+
+  // FIXME: Chromium on Linux can answer the lift of a touch no listener can cancel before the page runs its touchend
+  // handlers, so a step that returned then would let the next read see the page as it was before the lift. The page
+  // handles the input it was sent before its next frame runs. The gesture is done either way, so a window that closed,
+  // left its document, or drew no frame in time, such as one a dialog its handler opened holds, ends the wait and not the
+  // step. The wait ends before the operation does, since the operation fails at its end.
+  await answerWithin(page.evaluate(nextFrame), budget.deadline.remaining() - RELEASE_MARGIN_MS);
+}
+
+/** `count` taps of one finger at the point `point` answers once `modifiers` are held. */
+async function touchTap(budget: Budget, window: AppWindow, point: () => Promise<ViewportPoint>, count: number, modifiers: readonly string[]): Promise<void> {
+  await touchGesture(budget, window, modifiers, async (touch) => {
+    const at = await point();
+    for (let sent = 0; sent < count; sent += 1) await touch(at);
+  });
+}
+
 /**
  * A wheel turn where the pointer is, then a frame. Chromium answers the send
  * once the compositor took the event, and the page gets it with its next
@@ -716,16 +876,26 @@ export async function sendWheel(budget: Budget, window: AppWindow, deltaX: numbe
 }
 
 /**
- * Sends `input` with `modifiers` held. Each press passes the budget's check
+ * Runs `input` with `modifiers` held. Each press passes the budget's check
  * on its own: a modifier the app was slow to take is not followed by the key
- * once the caller stopped waiting. Every modifier that went down comes up,
- * last first, whatever happens, and each release is attempted whatever the
- * others do: one that fails fails the action, unless the input failed first.
+ * once the caller stopped waiting. `input` sends through the budget itself,
+ * so a gesture that reads its point first counts as sent only once it sends.
+ * Every modifier that went down comes up, whatever happens, once: at the end,
+ * or earlier when `input` calls the `release` it is given. A release sends
+ * every keyup at once, so a window that answers none of them holds none of
+ * its modifiers for the next gesture, and one keyup that fails fails the
+ * action, unless the input failed first.
  */
-export async function withModifiers(budget: Budget, window: AppWindow, modifiers: readonly string[], input: () => Promise<void>): Promise<void> {
+export async function withModifiers(budget: Budget, window: AppWindow, modifiers: readonly string[], input: (release: () => Promise<void>) => Promise<void>): Promise<void> {
   const { keyboard } = window.page;
   const held: string[] = [];
   const pinned: string[] = [];
+  const releaseAll = async (): Promise<void> => {
+    for (const modifier of pinned) keyboard.unpinModifier(modifier);
+    await Promise.all(held.toReversed().map((modifier) => keyboard.up(modifier, { local: true })));
+  };
+  let released: Promise<void> | undefined;
+  const release = (): Promise<void> => (released ??= releaseAll());
   let failed: { readonly cause: unknown } | undefined;
   try {
     for (const modifier of modifiers) {
@@ -740,16 +910,14 @@ export async function withModifiers(budget: Budget, window: AppWindow, modifiers
         return keyboard.down(modifier, { local: true });
       });
     }
-    await budget.send(input);
+    budget.check();
+    await input(release);
   } catch (cause) {
     failed = { cause };
   }
-  for (const modifier of pinned) keyboard.unpinModifier(modifier);
-  for (const modifier of held.toReversed()) {
-    await keyboard.up(modifier, { local: true }).catch((cause: unknown) => {
-      failed ??= { cause };
-    });
-  }
+  await release().catch((cause: unknown) => {
+    failed ??= { cause };
+  });
   if (failed !== undefined) throw failed.cause;
 }
 

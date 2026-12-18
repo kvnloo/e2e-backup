@@ -58,6 +58,9 @@ import { closedScreen, ROOT_ID, Windows, type AppWindow } from './windows.ts';
 /** Input that waits for a move or wheel event to reach the page on a frame. A click sends its press and release alongside the move. */
 const FRAME_INPUT = new Set(['mouse.move', 'mouse.wheel', 'hover', 'longPress', 'dragTo', 'swipe', 'swipeTo']);
 
+/** Touch input that waits for the window's next frame after lifting (`touchGesture`). */
+const TOUCH_FRAME_INPUT = new Set(['tap', 'doubleTap', 'multiTap']);
+
 /** How long a read waits for a crashed window to load again. */
 const CRASH_RELOAD_WAIT_MS = 2_000;
 
@@ -282,6 +285,7 @@ export class ElectronSurface {
       if (where.kind === 'none') return undefined;
       if (where.kind === 'closed') throw closedScreen(where.screen);
       const { window } = where;
+      if (window.page.touchEmulationError !== undefined) throw window.page.touchEmulationError;
       // The first window closed and another became first while this read ran: not the window the read began on.
       if (named !== undefined && window !== named) throw new TestError('ACTION_FAILED', 'the window closed while it was read');
       if (screen !== undefined) named = window;
@@ -382,6 +386,7 @@ export class ElectronSurface {
       windows: this.windowList,
       projectRoot: this.setup.projectRoot,
       screen: operation.screenId,
+      touchscreen: this.options.touchscreen,
     };
   }
 
@@ -400,6 +405,7 @@ export class ElectronSurface {
     const where = this.windowList.resolve(operation.screenId);
     if (where.kind === 'none') throw invalidState('the app has no open window');
     if (where.kind === 'closed') throw closedScreen(where.screen);
+    if (where.window.page.touchEmulationError !== undefined) throw where.window.page.touchEmulationError;
     return where.window;
   }
 
@@ -414,8 +420,11 @@ export class ElectronSurface {
     let release: (() => void) | undefined;
     try {
       await withBudget(operation, label, (budget) => page.exclusive(async () => {
+        // Checked again once its turn has come: the window may have refused to emulate a touchscreen meanwhile.
+        if (page.touchEmulationError !== undefined) throw page.touchEmulationError;
         // Hidden X11 windows can go a second between frames. Wake only this window for the gesture.
-        if (process.platform === 'linux' && FRAME_INPUT.has(label) && !(await this.app.windowVisible(page))) {
+        const needsFrames = FRAME_INPUT.has(label) || (this.options.touchscreen && TOUCH_FRAME_INPUT.has(label));
+        if (process.platform === 'linux' && needsFrames && !(await this.app.windowVisible(page))) {
           budget.check();
           release = page.keepDrawing();
         }
@@ -542,12 +551,15 @@ export class ElectronSurface {
   /**
    * The open window of a screen's own member (`url`, `evaluate`, `activate`,
    * `close`), by the screen its operation names. A missing window is `ACTION_FAILED`.
+   * A window that refused to emulate a touchscreen fails, unless `allowFailedTouch`
+   * lets a test close it.
    */
-  screenWindow(screen: string | undefined): AppWindow {
+  screenWindow(screen: string | undefined, options: { readonly allowFailedTouch?: boolean } = {}): AppWindow {
     if (!this.app.running) throw this.app.notRunning();
     const where = this.windowList.resolve(screen);
     switch (where.kind) {
       case 'window':
+        if (options.allowFailedTouch !== true && where.window.page.touchEmulationError !== undefined) throw where.window.page.touchEmulationError;
         return where.window;
       case 'closed':
         throw closedScreen(where.screen);
@@ -685,6 +697,7 @@ export class ElectronSurface {
 
   async measureViewportIntersection(ref: NodeRef, operation: EngineCall): Promise<ViewportIntersection> {
     const { window, node } = this.windowList.bind(ref, operation.screenId);
+    if (window.page.touchEmulationError !== undefined) throw window.page.touchEmulationError;
     // The version the launch reported, not the page's user agent, which an app can set: undefined until one reports it.
     const chromiumMajor = Number.parseInt(this.versions?.['chromium'] ?? '', 10);
     return await withBudget(operation, 'measure viewport intersection', async () =>
