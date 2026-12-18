@@ -1984,7 +1984,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const focuses = action.kind === 'press' && typesIntoNode(target) && target.node.states?.focused !== true;
       if (action.kind === 'tap' || action.kind === 'doubleTap' || action.kind === 'multiTap' || action.kind === 'longPress' || action.kind === 'focus' || toggle || focuses) {
         if (target.keyboardSettling) {
-          await this.tapSnapshot(operation, input);
+          await this.tapSnapshot(operation, input, 'settle');
           throw new EngineError('NODE_STALE', `keyboard settled after locating node ${target.id}; re-resolve`, { retryable: true });
         }
         const blocked = action.kind === 'tap' || toggle ? target.controlTapBlock : target.tapBlock;
@@ -2239,10 +2239,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return input.send(() => sendSoftKey(client, sent));
   }
 
-  private async tapSnapshot(operation: EngineCall, input: InputBudget): Promise<RawSnapshot> {
-    const { raw, shown } = await this.keyboardReading(operation.signal, input);
-    if (typeof shown !== 'boolean' && shown.settling) {
-      throw notActionable('The soft keyboard is still moving. Wait for it to settle or call screen.keyboard.dismiss() before tapping.');
+  private async tapSnapshot(operation: EngineCall, input: InputBudget, mode: 'once' | 'settle'): Promise<RawSnapshot> {
+    const latest = this.unchangedCapture;
+    const movingAtRead = mode === 'once' && latest?.projected.keyboardSettling && Date.now() - latest.at <= CAPTURE_REUSE_MS;
+    const { raw, shown } = await this.keyboardReading(operation.signal, input, mode);
+    if (movingAtRead || (typeof shown !== 'boolean' && shown.settling)) {
+      throw notActionable('The soft keyboard was moving. Wait for it to settle or call screen.keyboard.dismiss() before tapping.');
     }
     return raw;
   }
@@ -2255,7 +2257,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const before = this.latestScreen;
     const label = `${action.kind} at point`;
     if (this.options.platform === 'ios' && (action.kind === 'tap' || action.kind === 'doubleTap' || action.kind === 'longPress')) {
-      const raw = await this.tapSnapshot(operation, input);
+      const raw = await this.tapSnapshot(operation, input, 'once');
       const band = keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
       if (band !== undefined && contains(band, point)) throw notActionable(KEYBOARD_COVER);
       if (band === undefined && keyboardShowing(raw)) {
@@ -2295,7 +2297,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     throw new EngineError(shown.code, shown.message, { retryable: false });
   }
 
-  private async keyboardReading(signal: AbortSignal, input: InputBudget): Promise<{ readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown }> {
+  private async keyboardReading(signal: AbortSignal, input: InputBudget, mode: 'once' | 'settle' = 'settle'): Promise<{ readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown }> {
     let reading: { readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown } | undefined;
     let captureMs = 0;
     for (const backoffMs of KEYBOARD_SETTLE_BACKOFF_MS) {
@@ -2308,7 +2310,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       this.unchangedCapture = undefined;
       captureMs = Date.now() - startedAt;
       reading = { raw, shown: keyboardShownIn(raw, isTruncated(raw)) };
-      if (typeof reading.shown === 'boolean' || reading.shown.settling !== true) return reading;
+      if (mode === 'once' || typeof reading.shown === 'boolean' || reading.shown.settling !== true) return reading;
     }
     return reading!;
   }
