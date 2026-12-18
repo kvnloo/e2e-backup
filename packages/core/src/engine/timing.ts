@@ -66,10 +66,19 @@ export function engineCall(operation: EngineCall): { readonly call: EngineCall; 
     signal: AbortSignal.any([operation.signal, timeout.signal]),
     timeoutMs: operation.timeoutMs,
     origin: operation.origin,
+    ...(operation.onScreenRead === undefined ? {} : { onScreenRead: operation.onScreenRead }),
     ...(operation.pointTarget === undefined ? {} : { pointTarget: operation.pointTarget }),
     ...(operation.screenId === undefined ? {} : { screenId: operation.screenId }),
   };
   return { call, done: () => clearTimeout(timer) };
+}
+
+/** Capturing an image or tree can succeed even when saving or reporting it fails. */
+export async function withScreenRead<T>(read: (register: NonNullable<EngineCall['onScreenRead']>) => Promise<T>): Promise<T> {
+  const callbacks: (() => void)[] = [];
+  const result = await read(callback => { callbacks.push(callback); });
+  for (const callback of callbacks) callback();
+  return result;
 }
 
 /** How long before a call's end a wait inside it gives up, at most. */
