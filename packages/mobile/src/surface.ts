@@ -2223,11 +2223,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** Resolves the binding against a fresh device snapshot, including the checks before mutation. */
   private async refreshBinding(entry: NodeBinding, operation: EngineCall, budget: InputBudget, input: boolean): Promise<NodeBinding> {
     const raw = await this.snapshotOrEmpty(operation, false, budget);
-    return this.rebind(entry, raw, input);
-  }
-
-  /** Pin the target to the capture that established its new position and keyboard state. */
-  private rebind(entry: NodeBinding, raw: RawSnapshot, input: boolean): NodeBinding {
     const projected = this.project(raw);
     const found = this.refind(entry, projected.index);
     if (input && (isTruncated(raw) || found === undefined || !sameInputPolicy(entry.node, found.node))) {
@@ -2334,9 +2329,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const client = this.requireClient();
     // A toggle already in the wanted state sends nothing, so it neither waits
     // for a transition nor counts as an action the next control must wait on.
-    if ((action.kind === 'check' || action.kind === 'uncheck') && entry.node.states?.checked === (action.kind === 'check')) {
-      return;
-    }
+    const toggle = action.kind === 'check' || action.kind === 'uncheck';
+    if (toggle && entry.node.states?.checked === (action.kind === 'check')) return;
     const before = this.latestScreen;
     const run = async (): Promise<unknown> => {
       let target = entry;
@@ -2351,10 +2345,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         target = await this.steadied(target, operation, input, filling);
         if (filling && !target.takesText) throw refuseFill(target);
       }
-      const toggle = action.kind === 'check' || action.kind === 'uncheck';
+      if (toggle && target.node.states?.checked === (action.kind === 'check')) return;
       const focuses = action.kind === 'press' && typesIntoNode(target) && target.node.states?.focused !== true;
       if (action.kind === 'tap' || action.kind === 'doubleTap' || action.kind === 'multiTap' || action.kind === 'longPress' || action.kind === 'focus' || toggle || focuses) {
-        if (target.keyboardSettling) target = this.rebind(target, await this.tapSnapshot(operation, input), false);
+        if (target.keyboardSettling) {
+          await this.tapSnapshot(operation, input);
+          // Only Core knows which row the user selected among identical controls.
+          throw new EngineError('NODE_STALE', `keyboard settled after locating node ${target.id}; re-resolve`, { retryable: true });
+        }
         const blocked = action.kind === 'tap' || toggle ? target.controlTapBlock : target.tapBlock;
         if (blocked !== undefined) throw notActionable(blocked);
       }
@@ -2388,7 +2386,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         }
         case 'check':
         case 'uncheck': {
-          const wanted = action.kind === 'check';
           const checked = target.node.states?.checked;
           // A toggle whose state the tree does not expose (a radio or checkbox
           // the app gives no checked state)
@@ -2396,7 +2393,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           if (checked === undefined) {
             throw unsupported(`agent-device cannot read whether node ${target.id} is checked; tap it instead`);
           }
-          if (checked === wanted) return undefined;
           return input.press(client, { ...this.actionTarget(target, true), ...settle });
         }
         case 'press':
@@ -2491,8 +2487,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
       throw staleOr(cause, label, this.where);
     }
-    // Keeping focus or finding the control already in view sends no input.
-    if (input.hasSent || (action.kind !== 'focus' && action.kind !== 'scrollIntoView')) this.markAction(before);
+    // A transition can leave a toggle, focus or scroll with no input to send.
+    if (input.hasSent || (!toggle && action.kind !== 'focus' && action.kind !== 'scrollIntoView')) this.markAction(before);
   }
 
   /**
