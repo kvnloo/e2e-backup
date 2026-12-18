@@ -172,16 +172,12 @@ export function keyboardBand(
   if (body === undefined) return accessories.length === 0 ? undefined : { body, accessories };
   const keysOnly = fact === undefined && nodes.some((node) => kindOf(node) === 'key') && !nodes.some((node) => kindOf(node) === 'keyboard');
   const frame = withDock(body, screen, keysOnly);
-  let left = frame.x;
-  let right = frame.x + frame.width;
-  let top = frame.y;
   for (const rect of boards) {
-    if (rect.y > frame.y || rect.y + rect.height < frame.y || rect.x >= frame.x + frame.width || rect.x + rect.width <= frame.x) continue;
-    top = Math.min(top, rect.y);
-    left = Math.min(left, rect.x);
-    right = Math.max(right, rect.x + rect.width);
+    if (rect.y < frame.y || rect.x < frame.x || rect.x + rect.width > frame.x + frame.width || rect.y + rect.height > frame.y + frame.height) {
+      accessories.push(rect);
+    }
   }
-  return { body: { x: left, y: top, width: right - left, height: frame.height + frame.y - top }, accessories };
+  return { body: frame, accessories };
 }
 
 function enclosingRect(rects: readonly Rect[]): Rect | undefined {

@@ -95,7 +95,7 @@ describe('keyboard tap safety', () => {
     expect(h.fake.methods()).not.toContain('interactions.longPress');
   });
 
-  it.each(['alone', 'above the keys'])('allows an exposed offset when the suggestion strip appears %s', async placement => {
+  it.each(['alone', 'above the keys', 'inside the keyboard placeholder'])('allows an exposed offset when the suggestion strip appears %s', async placement => {
     const h = harness();
     await openHandle(h);
     const nodes = [
@@ -104,10 +104,15 @@ describe('keyboard tap safety', () => {
       { index: 2, parentIndex: 0, identifier: 'SystemInputAssistantView', rect: { x: 0, y: 460, width: 390, height: 44 } },
       { ref: 'e4', index: 3, parentIndex: 0, type: 'Button', label: 'Cancel', rect: { x: 180, y: 476, width: 100, height: 44 } },
     ];
+    const placeholder = { index: 4, parentIndex: 0, type: 'Other', role: '_UIRemoteKeyboardPlaceholderView', rect: { x: 0, y: 460, width: 390, height: 384 } };
     const keys = { kind: 'visible', frame: { x: 0, y: 504, width: 390, height: 340 } };
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes, keyboard: placement === 'alone' ? undefined : keys }));
+    h.fake.respond('capture.snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      nodes: placement === 'inside the keyboard placeholder' ? [...nodes, placeholder] : nodes,
+      keyboard: placement === 'alone' ? undefined : keys,
+    }));
     const cancel = await observed(h, 'Cancel');
-    expect(cancel.states?.hidden === true).toBe(placement === 'above the keys');
+    expect(cancel.states?.hidden === true).toBe(placement !== 'alone');
     const save = await observed(h, 'Save');
     await h.handle.perform!(save.ref, { kind: 'scrollIntoView' }, testCall());
     expect(save.states?.hidden).toBeUndefined();
