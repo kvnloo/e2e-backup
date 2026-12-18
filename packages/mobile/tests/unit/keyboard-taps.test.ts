@@ -243,17 +243,21 @@ describe('keyboard tap safety', () => {
     expect(h.fake.methods()).not.toContain('interactions.press');
   });
 
-  it.each(['home', 'a new screen'])('expires old bounds after %s', async step => {
-    const h = harness();
+  it.each(['home', 'a fresh tree'])('expires a missing target after %s, never after an unrelated lookup', async step => {
+    const h = harness({ snapshot: 'interactive' });
     await openHandle(h);
     h.fake.respond('capture.snapshot', () => moving);
     await h.handle.locate!(testIdQuery('ABOUT'), testCall());
-    const nodes = SETTINGS_NODES.filter(node => node.identifier !== 'ABOUT');
+    const nodes = SETTINGS_NODES.map(node => node.identifier === 'ABOUT' ? { ...node, label: 'Delete', identifier: 'delete' } : node);
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes }));
-    if (step === 'home') await contextOn(h.handle).home();
-    else await h.handle.locate!(testIdQuery('BackButton'), testCall());
+    await h.handle.locate!(testIdQuery('delete'), testCall());
     const at = { x: 195, y: 125 };
-    await h.handle.performAt!(at, { kind: 'tap' }, testCall());
+    const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
+    await expect(tap()).rejects.toMatchObject(stale);
+    expect(h.fake.methods()).not.toContain('interactions.press');
+    if (step === 'home') await contextOn(h.handle).home();
+    else await h.handle.observe!({}, { ...testCall(), onScreenRead: done => done() });
+    await tap();
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
   });
 
@@ -270,15 +274,44 @@ describe('keyboard tap safety', () => {
     const at = { x: 195, y: 125 };
     const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
     await expect(tap()).rejects.toMatchObject(blocked);
+    await expect(h.handle.performAt!({ x: 195.5, y: 125 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
     await h.handle.artifacts!.screenshot({}, testCall());
     h.fake.respond('capture.snapshot', () => SETTINGS_SNAPSHOT);
     await h.handle.locate!(testIdQuery('ABOUT'), testCall());
     await expect(tap()).rejects.toMatchObject({ ...stale, message: expect.stringContaining('screen.screenshot') });
     expect(h.fake.methods()).not.toContain('interactions.press');
     h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, truncated: true, keyboard }));
-    await h.handle.artifacts!.screenshot({}, testCall());
+    let delivered: (() => void) | undefined;
+    await h.handle.artifacts!.screenshot({}, { ...testCall(), onScreenRead: done => { delivered = done; } });
+    await expect(tap()).rejects.toMatchObject(stale);
+    await h.handle.locate!(testIdQuery('ABOUT'), testCall());
+    delivered!();
     await expect(h.handle.performAt!({ x: 195, y: 50 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(stale);
     await tap();
+    expect(h.fake.lastArgs('interactions.press')).toEqual(at);
+  });
+
+  it('lets a fresh tree recover a bare point when an unmaskable secure field prevents screenshots', async () => {
+    const h = harness();
+    await openHandle(h);
+    const at = { x: 195, y: 125 };
+    const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
+    h.fake.respond('capture.snapshot', () => moving);
+    await expect(tap()).rejects.toMatchObject(blocked);
+    const nodes = [SETTINGS_NODES[0], { index: 1, parentIndex: 0, type: 'SecureTextField', label: 'PIN' }];
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes }));
+    await expect(h.handle.artifacts!.screenshot({}, testCall())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    let delivered: (() => void) | undefined;
+    await h.handle.observe!({}, { ...testCall(), onScreenRead: done => { delivered = done; } });
+    h.fake.respond('capture.snapshot', () => moving);
+    await expect(tap()).rejects.toMatchObject(blocked);
+    delivered!();
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes }));
+    await h.handle.observe!({}, testCall());
+    await expect(tap()).rejects.toMatchObject(stale);
+    await h.handle.observe!({}, { ...testCall(), onScreenRead: done => done() });
+    await tap();
+    expect(h.fake.methods()).not.toContain('capture.screenshot');
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
   });
 

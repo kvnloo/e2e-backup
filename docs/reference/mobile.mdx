@@ -272,7 +272,9 @@ mobile({ platform: 'android', snapshot: 'interactive' }); // default: 'full'
 
 What an observation captures. `'full'` includes static text, so judgments
 can read values. `'interactive'` keeps only actionable nodes and is cheaper
-on screens with long lists.
+on screens with long lists. On iOS, `screen.tree()` requests the full tree
+when it needs to check whether a target moved during keyboard motion
+and is now missing.
 
 #### `coordinates`
 
@@ -1782,9 +1784,14 @@ a sparse snapshot or an invalid viewport within the action timeout.
   locator action or call `boundingBox()` on the same locator and use the
   new coordinates. An ambiguous match or a different locator won't refresh
   the bounds. A positioned tap also fails if the target moves before input.
-- If a coordinate tap itself detected motion, call `await screen.screenshot()`
-  once the screen settles and check the point again. This works for controls
-  without a locator, with either pixels or percentages.
+- If a coordinate tap detected motion, check the settled screen with
+  `await screen.screenshot()` before retrying. A failed or cropped screenshot
+  won't clear the error. If a secure field prevents screenshots, use
+  `await screen.tree()` to confirm the screen and verify the point yourself.
+  The tree doesn't show coordinates.
+- A whole-screen read also releases old bounds for a control that no longer
+  appears in a complete tree. While it remains on screen, refresh the same
+  locator before reusing coordinates inside its old bounds.
 - `ENGINE_FAILURE` means the runner couldn't capture a usable screen.
   Check the target again before retrying.
 

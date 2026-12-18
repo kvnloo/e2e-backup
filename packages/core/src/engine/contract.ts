@@ -67,6 +67,8 @@ export interface EngineCall {
   readonly screenId?: string;
   /** For performAt on a positioned locator action, the node whose origin supplied the point. */
   readonly pointTarget?: NodeRef;
+  /** Register a callback for successful delivery of an explicit screen.tree() or uncropped screen.screenshot(). */
+  readonly onScreenRead?: (callback: () => void) => void;
 }
 
 export type TextPattern =

@@ -53,6 +53,32 @@ async function runtime(engine: Engine, overrides: Partial<E2EConfig> = {}) {
 const empty = () => engineOf({ observe: async () => snapshot([]) });
 
 describe('explicit screenshot secrecy', () => {
+  it('confirms only a delivered whole-screen read to the engine', async () => {
+    const delivered: string[] = [];
+    const engine = engineOf({
+      pointerActions: { kinds: ['tap'] },
+      performAt: async () => {},
+      observe: async (_options, call) => {
+        call.onScreenRead?.(() => delivered.push('tree'));
+        return snapshot([]);
+      },
+      artifacts: {
+        screenshot: async (_options, call) => {
+          call.onScreenRead?.(() => delivered.push('image'));
+          return PNG;
+        },
+      },
+    });
+    const { fixtures: { screen }, registerArtifact } = await runtime(engine);
+    registerArtifact.mockImplementationOnce(() => { throw new Error('artifact unavailable'); });
+    await expect(screen.screenshot()).rejects.toThrow('artifact unavailable');
+    await screen.tapAt({ x: '50%', y: 20 });
+    expect(delivered).toEqual([]);
+    await screen.screenshot();
+    await screen.tree();
+    expect(delivered).toEqual(['image', 'tree']);
+  });
+
   it('captures before and after a static or provider secret fill, keeping the secret out of steps', async () => {
     for (const source of ['static', 'provider'] as const) {
       const sentinel = 'synthetic-screenshot-secret-2718';

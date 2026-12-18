@@ -1,5 +1,6 @@
 import { rmSync } from 'node:fs';
 import { describeValue } from '../config/validate.ts';
+import type { EngineCall } from '../engine/contract.ts';
 import { TestError } from '../internal/errors.ts';
 import type { ImageBox } from '../internal/image.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
@@ -39,11 +40,11 @@ export function describeAppScreenshot({ label, region }: AppScreenshotCall): str
   return parts.join(', ');
 }
 
-export async function captureAppScreenshot(engine: LocatorEngine, artifactsDir: string, { label, region }: AppScreenshotCall): Promise<string> {
+export async function captureAppScreenshot(engine: LocatorEngine, artifactsDir: string, { label, region }: AppScreenshotCall, onScreenRead?: EngineCall['onScreenRead']): Promise<string> {
   const { fullPage, clip } = region;
   const screenshot = requireScreenshot(engine.session.artifacts, API);
   if (fullPage) return screenshot(label, engine.operation(), { fullPage: true, ...(clip === undefined ? {} : { clip }) });
-  if (clip === undefined) return screenshot(label, engine.operation());
+  if (clip === undefined) return screenshot(label, { ...engine.operation(), ...(onScreenRead === undefined ? {} : { onScreenRead }) });
   const viewport = await engine.viewport(engine.deadline());
   if (!overlapsViewport(clip, viewport)) throw clipOutsideViewport(API, clip, viewport);
   const relative = await screenshot(label, engine.operation());
