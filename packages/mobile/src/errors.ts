@@ -53,6 +53,8 @@ export const ORIGIN_UNKNOWN_BOUNDS =
 
 const NOT_ACTIONABLE_REASONS: ReadonlyMap<string, string | undefined> = new Map([
   ['target_covered', undefined],
+  ['target_not_hittable', undefined],
+  ['target_receiver_unconfirmed', undefined],
   ['tap_keyboard_occludes_target', undefined],
   [
     'window-origin-unknown',

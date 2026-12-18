@@ -1,5 +1,6 @@
 import {
   diagnosticCall,
+  EngineError,
   type TargetSession,
   type LocatorAction,
   type LocatorExpression,
@@ -552,6 +553,9 @@ export class LocatorEngine {
       evaluate: async (reads) => {
         if (deadline.expired()) return false;
         const { node } = await this.tryRead(expression, reads);
+        if (node?.states?.hidden === true && node.hiddenReason !== undefined) {
+          throw translateLocatorError(new EngineError('NOT_ACTIONABLE', node.hiddenReason, { retryable: false }), expression);
+        }
         if (!isNodeVisible(node) || node.rect === undefined) return false;
         origin = node.origin ?? node.rect;
         return true;

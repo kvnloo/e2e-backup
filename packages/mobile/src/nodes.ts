@@ -10,6 +10,7 @@ export interface ProjectedNode {
   readonly ref: string;
   readonly kind: string;
   readonly raw: RawNode;
+  readonly keyboardCovered: boolean;
   readonly node: SemanticNode;
   readonly parent: ProjectedNode | undefined;
 }
@@ -101,13 +102,17 @@ const CHECKED_VALUES = new Set(['1', 'on', 'true', 'checked', 'selected']);
 const UNCHECKED_VALUES = new Set(['0', 'off', 'false', 'unchecked']);
 const KEYBOARD_KINDS: ReadonlySet<string> = new Set(['keyboard', 'key']);
 
+function isKeyboardSurface(node: RawNode): boolean {
+  return KEYBOARD_KINDS.has(kindOf(node)) || node.role === '_UIRemoteKeyboardPlaceholderView' || node.role === 'UIKeyboardDockItemButton';
+}
+
 function isKeyboardElement(node: RawNode): boolean {
-  return KEYBOARD_KINDS.has(kindOf(node)) || node.identifier === 'SystemInputAssistantView';
+  return isKeyboardSurface(node) || node.identifier === 'SystemInputAssistantView';
 }
 
 export function keyboardOnScreen(nodes: readonly RawNode[], viewport: ViewportSize | undefined): boolean {
   const screen = viewport ?? screenOf(nodes);
-  return screen !== undefined && onScreenRects(drawnKeyboardRects(nodes, (node) => KEYBOARD_KINDS.has(kindOf(node))), screen).length > 0;
+  return screen !== undefined && onScreenRects(drawnKeyboardRects(nodes, isKeyboardSurface), screen).length > 0;
 }
 
 export function keyboardElementsTop(nodes: readonly RawNode[], viewport: ViewportSize): number | undefined {
@@ -127,26 +132,39 @@ function drawnKeyboardRects(nodes: readonly RawNode[], include: (node: RawNode) 
   });
 }
 
+const MAX_DOCK_GAP = 80;
+
+function withDock(frame: Rect, screen: ViewportSize | undefined, keysOnly = false): Rect {
+  if (screen === undefined) return frame;
+  const width = Math.min(screen.width, frame.x + frame.width) - Math.max(0, frame.x);
+  const gap = screen.height - (frame.y + frame.height);
+  if (width < screen.width * 0.95 || gap <= 0 || (!keysOnly && gap > MAX_DOCK_GAP)) return frame;
+  return { ...frame, height: screen.height - frame.y };
+}
+
 export function keyboardBand(
   nodes: readonly RawNode[],
   fact: CaptureSnapshotResult['keyboard'],
   viewport: ViewportSize | undefined,
 ): Rect | undefined {
-  if (fact?.kind === 'visible' || fact?.kind === 'derived') return fact.frame;
-  if (fact?.kind === 'absent' || fact?.kind === 'tree-rejected' || (fact?.kind === 'visibility-only' && !fact.visible)) return undefined;
-  const boards = drawnKeyboardRects(nodes);
+  if (fact?.kind === 'absent' || ((fact?.kind === 'visibility-only' || fact?.kind === 'tree-rejected') && fact.visible === false)) return undefined;
+  const screen = viewport ?? screenOf(nodes);
+  if (fact?.kind === 'visible' || fact?.kind === 'derived') return withDock(fact.frame, screen);
+  const drawn = drawnKeyboardRects(nodes);
+  const boards = screen === undefined ? drawn : onScreenRects(drawn, screen);
   if (boards.length === 0) return undefined;
   let left = Infinity;
   let right = -Infinity;
   let top = Infinity;
-  let bottom = (viewport ?? viewportOf(nodes))?.height ?? 0;
+  let bottom = -Infinity;
   for (const rect of boards) {
     left = Math.min(left, rect.x);
     right = Math.max(right, rect.x + rect.width);
     top = Math.min(top, rect.y);
     bottom = Math.max(bottom, rect.y + rect.height);
   }
-  return { x: left, y: top, width: right - left, height: bottom - top };
+  const keysOnly = fact === undefined && nodes.some((node) => kindOf(node) === 'key') && !nodes.some((node) => kindOf(node) === 'keyboard');
+  return withDock({ x: left, y: top, width: right - left, height: bottom - top }, screen, keysOnly);
 }
 
 export const SCREEN_KINDS: ReadonlySet<string> = new Set(['application', 'app', 'window']);
@@ -437,9 +455,7 @@ function isSystemBar(node: RawNode, screen: ViewportSize | undefined, displayOnl
 
 function underKeyboard(rect: Rect | undefined, keyboard: Rect | undefined): boolean {
   if (rect === undefined || keyboard === undefined) return false;
-  const x = rect.x + rect.width / 2;
-  const y = rect.y + rect.height / 2;
-  return x >= keyboard.x && x <= keyboard.x + keyboard.width && y >= keyboard.y && y <= keyboard.y + keyboard.height;
+  return contains(keyboard, { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 }
 
 type MutableNode = { -readonly [Key in keyof SemanticNode]: SemanticNode[Key] };
@@ -477,7 +493,7 @@ export function projectSnapshot(
     const source = raw[position] as RawNode;
     const id = options.mintId();
     const kind = kindOf(source);
-    const onKeyboard = parentOnKeyboard || keyboard.has(position) || source.keyboardOwned === true || isKeyboardElement(source);
+    const onKeyboard = parentOnKeyboard || keyboard.has(position) || source.keyboardOwned === true || source.role === 'UIRemoteKeyboardWindow' || isKeyboardElement(source);
     const android = isAndroidClass(source.type);
     const spelled = android || kind !== 'other' ? undefined : reactNativeValue(source.value);
     const role = editableRole(spelled?.role ?? describedRole(source, echoedTexts.has(position)) ?? roleOf(kind, android, containerKind(parent)), source.editable);
@@ -500,6 +516,7 @@ export function projectSnapshot(
       ref: stripRef(source.ref),
       kind,
       raw: source,
+      keyboardCovered: !onKeyboard && underKeyboard(source.rect, options.keyboard),
       parent,
       get node(): SemanticNode {
         return projected.node as SemanticNode;
@@ -507,7 +524,7 @@ export function projectSnapshot(
     };
     index.push(entry);
     const childNodes = kids.filter((child) => child !== folded?.child).map((child) => build(child, entry, onKeyboard));
-    const covered = !onKeyboard && source.focused !== true && underKeyboard(source.rect, options.keyboard) && childNodes.every((child) => child.states?.hidden === true);
+    const covered = entry.keyboardCovered && source.focused !== true && childNodes.every((child) => child.states?.hidden === true);
     const echoedText = echoes.get(position);
     const disabled = source.enabled === false || (echoedText !== undefined && (raw[echoedText] as RawNode).enabled === false);
     const states: MutableStates = {};
@@ -559,13 +576,11 @@ function keyboardSide(
     if (kindOf(node) !== 'keyboard') return;
     const parent = parents[position];
     for (const sibling of parent === undefined ? roots : (children.get(parent) ?? [])) {
-      const rect = (raw[sibling] as RawNode).rect;
-      if (sibling > position && rect !== undefined && rect.y >= band.y) side.add(sibling);
-    }
-    for (let ancestor = parent; ancestor !== undefined; ancestor = parents[ancestor]) {
-      if (kindOf(raw[ancestor] as RawNode) === 'window') {
-        side.add(ancestor);
-        break;
+      const candidate = raw[sibling] as RawNode;
+      if (sibling <= position || candidate.keyboardOwned === false || candidate.identifier !== undefined || candidate.role !== undefined) continue;
+      const rect = candidate.rect;
+      if (kindOf(candidate) === 'button' && rect !== undefined && rect.y >= band.y && Math.abs(rect.y + rect.height - (band.y + band.height)) <= 1) {
+        side.add(sibling);
       }
     }
   });
