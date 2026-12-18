@@ -216,7 +216,7 @@ function aboveKeyboard(rect: Rect, raw: RawSnapshot, viewport: ViewportSize | un
 type ProjectedScreen = ProjectedSnapshot & {
   readonly keyboardVisible: boolean;
   readonly keyboardSettling: boolean;
-  readonly keyboardBlock: string | undefined;
+  readonly keyboardUnmeasured: boolean;
   readonly originUnknown: boolean;
   readonly screen: ViewportSize | undefined;
   readonly screenReported: boolean;
@@ -268,22 +268,23 @@ function pointCaptureBlock(raw: RawSnapshot, shown: boolean | KeyboardUnknown): 
     return 'iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.';
   }
   if (shown === true && raw.keyboard?.kind !== 'visible' && raw.keyboard?.kind !== 'derived' && !keyboardOnScreen(raw.nodes ?? [], raw.viewport, 'body')) {
-    return 'The soft keyboard is up but its bounds are unknown. Call screen.keyboard.dismiss() before tapping.';
+    return 'The soft keyboard is up but its bounds are unknown. Wait for a complete capture or call screen.keyboard.dismiss() before tapping.';
   }
   return undefined;
 }
 
-const KEYBOARD_COVER = 'The soft keyboard covers the tap point. Dismiss it with screen.keyboard.dismiss() or scroll the target above it';
+const KEYBOARD_COVER = "The soft keyboard covers the tap point. Use screen.keyboard.dismiss(), the app's Done button, or scroll the target above the keyboard";
+type TapBlock = 'covered' | 'hidden' | 'unmeasured';
 
 /** Check where the press lands even when the node stays visible through a child. */
-function tapBlock(entry: ProjectedNode, snapshot: ProjectedScreen): string | undefined {
-  if (entry.keyboardCovered) return KEYBOARD_COVER;
-  if (entry.node.states?.hidden === true) return 'The target is hidden. Scroll it into view before tapping.';
+function tapBlock(entry: ProjectedNode, snapshot: ProjectedScreen): TapBlock | undefined {
+  if (entry.keyboardCovered) return 'covered';
+  if (entry.node.states?.hidden === true) return 'hidden';
   // A directly selected dock button has its own native ref even when the keyboard body is missing.
   const rect = entry.node.rect;
   const measured = rect !== undefined && rect.width > 0 && rect.height > 0;
   if (isDockButton(entry.raw) && entry.ref !== '' && measured) return undefined;
-  return snapshot.keyboardBlock;
+  return snapshot.keyboardUnmeasured ? 'unmeasured' : undefined;
 }
 
 /** Action data only: located references never retain a projected snapshot through parent links. */
@@ -292,8 +293,8 @@ interface NodeBinding {
   readonly ref: string;
   readonly node: SemanticNode;
   readonly controlRef: string;
-  readonly tapBlock: string | undefined;
-  readonly controlTapBlock: string | undefined;
+  readonly tapBlock: TapBlock | undefined;
+  readonly controlTapBlock: TapBlock | undefined;
   /** The capture `ref` and `controlRef` came from, pinned on every action so agent-device refuses them once a newer capture supersedes it. */
   readonly refsGeneration: number | undefined;
   readonly keyboardVisible: boolean;
@@ -1869,7 +1870,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const projected = {
       ...projection,
       keyboardVisible: shown === true,
-      keyboardBlock: this.options.platform === 'ios' && shown === true ? pointCaptureBlock(raw, shown) : undefined,
+      keyboardUnmeasured: this.options.platform === 'ios' && shown === true && pointCaptureBlock(raw, shown) !== undefined,
       keyboardSettling: this.options.platform === 'ios' && typeof shown !== 'boolean' && shown.settling === true,
       originUnknown: raw.warnings?.includes(ORIGIN_WARNING) === true,
       screen,
@@ -2286,7 +2287,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const capture = this.unchangedCapture;
     const states = field.node.states;
     if (!capture?.raw.focusRead || isTruncated(capture.raw) || !field.ref) return undefined;
-    if (field.node.role !== 'textbox' || states?.disabled || states?.hidden || states?.secure || states?.readonly) return undefined;
+    if (field.node.role !== 'textbox') return undefined;
+    if (states?.disabled || states?.hidden || states?.secure || states?.readonly) return undefined;
     // Each capture mints new ids, even when the driver reuses a ref.
     const { index } = capture.projected;
     if (!index.some(entry => entry.id === field.id)) return undefined;
@@ -2449,40 +2451,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           this.noteGesture(operation);
           return undefined;
         }
-        case 'scrollIntoView': {
-          // A device only lists on-screen nodes, so the target is already at
-          // least partly visible. Drag it toward the middle when clipped at a
-          // container edge, and leave it alone if it has no scroll container
-          // on screen or sits under a keyboard with unknown bounds.
-          if (target.originUnknown) return undefined;
-          const { raw, projected } = await this.fullCapture(operation, input);
-          const found = this.refind(target, projected.index);
-          if (found === undefined) throw new EngineError('NODE_STALE', `node ${target.id} is gone from the screen; re-resolve`, { retryable: true });
-          const container = scrollBoxOf(found.parent);
-          const rect = found.node.rect;
-          if (this.options.platform === 'ios' && container === undefined && found.keyboardCovered && found.node.states?.hidden === true) throw notActionable(KEYBOARD_COVER);
-          if (container === undefined || rect === undefined || projected.originUnknown) return undefined;
-          // Keep drags on screen and above the soft keyboard, matching
-          // `scrollRegion`. Any edge clipped by the screen or keyboard has
-          // hidden content past it.
-          const viewport = this.knownViewport ?? projected.screen;
-          const region = aboveKeyboard(viewport === undefined ? container : clipTo(container, viewport), raw, viewport);
-          if (region === undefined || region.width < 1 || region.height < 1) return undefined;
-          const visible = {
-            ...region,
-            hiddenAbove: container.hiddenAbove || region.y > container.y + 1,
-            hiddenBelow: container.hiddenBelow || region.y + region.height < container.y + container.height - 1,
-          };
-          const androidUnit = this.inDp() ? 'dp' : 'px';
-          const drags = centringDrags(rect, visible, this.options.platform === 'ios' ? 'points' : androidUnit);
-          if (drags.length === 0) return undefined;
-          // Settle even in deterministic tests because a follow-up positioned
-          // tap reads the node's box once and taps a bare coordinate, skipping
-          // the moving-list check that node actions perform.
-          await this.pan(client, drags, SCROLL_STEP.durationMs, this.settleOptions, input, operation.signal);
-          this.noteGesture(operation);
-          return undefined;
-        }
+        case 'scrollIntoView':
+          return this.scrollIntoView(target, operation, input);
         case 'scrollTo':
           return this.scrollToEdge(target, action.edge, operation, input);
         case 'dragTo': {
@@ -2518,6 +2488,37 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     // A transition can leave a toggle, focus or scroll with no input to send.
     if (input.hasSent || (!toggle && action.kind !== 'focus' && action.kind !== 'scrollIntoView')) this.markAction(before);
+  }
+
+  /** Centre a clipped target in its scroll container before Core reads the box for a positioned tap. */
+  private async scrollIntoView(target: NodeBinding, operation: EngineCall, input: InputBudget): Promise<void> {
+    if (target.originUnknown) return;
+    const { raw, projected } = await this.fullCapture(operation, input);
+    const found = this.refind(target, projected.index);
+    if (found === undefined) throw new EngineError('NODE_STALE', `node ${target.id} is gone from the screen; re-resolve`, { retryable: true });
+    const container = scrollBoxOf(found.parent);
+    const rect = found.node.rect;
+    if (this.options.platform === 'ios' && container === undefined && found.keyboardCovered && found.node.states?.hidden === true) throw notActionable(KEYBOARD_COVER);
+    if (container === undefined || rect === undefined || projected.originUnknown) return;
+    // Keep drags on screen and above the soft keyboard, matching
+    // `scrollRegion`. Any edge clipped by the screen or keyboard has
+    // hidden content past it.
+    const viewport = this.knownViewport ?? projected.screen;
+    const region = aboveKeyboard(viewport === undefined ? container : clipTo(container, viewport), raw, viewport);
+    if (region === undefined || region.width < 1 || region.height < 1) return;
+    const visible = {
+      ...region,
+      hiddenAbove: container.hiddenAbove || region.y > container.y + 1,
+      hiddenBelow: container.hiddenBelow || region.y + region.height < container.y + container.height - 1,
+    };
+    const androidUnit = this.inDp() ? 'dp' : 'px';
+    const drags = centringDrags(rect, visible, this.options.platform === 'ios' ? 'points' : androidUnit);
+    if (drags.length === 0) return;
+    // Settle even in deterministic tests because a follow-up positioned
+    // tap reads the node's box once and taps a bare coordinate, skipping
+    // the moving-list check that node actions perform.
+    await this.pan(this.requireClient(), drags, SCROLL_STEP.durationMs, this.settleOptions, input, operation.signal);
+    this.noteGesture(operation);
   }
 
   /**
@@ -2652,25 +2653,37 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /** Check the actual receiver after action validation, including the inner control of a switch. */
   private async tapTarget(target: NodeBinding, operation: EngineCall, input: InputBudget, control = false): Promise<{ ref: string }> {
-    if (target.keyboardSettling) {
+    if (this.options.platform !== 'ios') return this.actionTarget(target, control);
+    const blocked = control ? target.controlTapBlock : target.tapBlock;
+    if (target.keyboardSettling || blocked === 'unmeasured') {
       await this.tapSnapshot(operation, input);
       // Only Core knows which row the user selected among identical controls.
-      throw new EngineError('NODE_STALE', `keyboard settled after locating node ${target.id}; re-resolve`, { retryable: true });
+      throw new EngineError('NODE_STALE', `keyboard refreshed after locating node ${target.id}; re-resolve`, { retryable: true });
     }
-    const blocked = control ? target.controlTapBlock : target.tapBlock;
-    if (this.options.platform === 'ios' && blocked !== undefined) throw notActionable(blocked);
+    if (blocked === 'covered') throw notActionable(KEYBOARD_COVER);
+    if (blocked === 'hidden') throw notActionable('The target is hidden. Scroll it into view before tapping.');
     return this.actionTarget(target, control);
   }
 
   /** Only a node can be resolved again after waiting for the keyboard to settle. */
   private async tapSnapshot(operation: EngineCall, input: InputBudget, point?: ViewportPoint): Promise<void> {
-    const { raw, shown } = await this.keyboardReading(operation.signal, input, point === undefined ? 'settle' : 'point');
-    if (typeof shown !== 'boolean' && shown.settling) {
-      throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
+    const started = Date.now();
+    const mode = point === undefined ? 'settle' : 'point';
+    let reading = await this.keyboardReading(operation.signal, input, mode);
+    for (let attempt = 0; ; attempt++) {
+      const { raw, shown } = reading;
+      if (typeof shown !== 'boolean' && shown.settling) {
+        throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
+      }
+      const blocked = pointCaptureBlock(raw, shown);
+      if (blocked === undefined) break;
+      // Nodes already got a fresh capture here. Sparse trees have their own retry budget.
+      if (!point || attempt > 0 || raw.snapshotQuality?.state === 'sparse' || input.remainingMs() <= Date.now() - started) throw notActionable(blocked);
+      reading = await this.keyboardReading(operation.signal, input, mode);
+      if (shown === true && reading.shown !== true) throw notActionable('Keyboard visibility changed. Read the tap point again.');
     }
     if (point === undefined) return;
-    const blocked = pointCaptureBlock(raw, shown);
-    if (blocked !== undefined) throw notActionable(blocked);
+    const { raw } = reading;
     const keyboard = keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
     if (keyboard?.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
     if (keyboard?.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
@@ -2803,7 +2816,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (top === undefined) {
         throw new EngineError(
           'UNSUPPORTED_CAPABILITY',
-          `keyboard dismissal failed: agent-device reports the keyboard up without a frame or any keyboard element on screen, so a drag could start on the keyboard. ${KEYBOARD_ALTERNATIVES}`,
+          `keyboard dismissal failed: the top of the keyboard is unknown, so a drag could start on a key. ${KEYBOARD_ALTERNATIVES}`,
           { retryable: false },
         );
       }

@@ -125,6 +125,28 @@ describe('keyboard tap safety', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 70, y: 450 });
   });
 
+  it('keeps the exposed part of a tab tappable when the keys cover its centre', async () => {
+    const h = harness();
+    await openHandle(h);
+    const tab = { ref: 'e2', index: 1, parentIndex: 0, type: 'Button', label: 'Actions', rect: { x: 260, y: 761, width: 130, height: 49 } };
+    const capture = { ...SETTINGS_SNAPSHOT, nodes: [SETTINGS_NODES[0], tab], viewport: { width: 390, height: 844 } };
+    const frame = { x: 0, y: 780, width: 390, height: 64 };
+    h.fake.respond('capture.snapshot', () => ({ ...capture, keyboard: { kind: 'visible', frame } }));
+    const actions = await observed(h, 'Actions');
+    expect(actions.states?.hidden).toBeUndefined();
+    await h.handle.perform!(actions.ref, { kind: 'scrollIntoView' }, testCall());
+    await expect(h.handle.perform!(actions.ref, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
+    await expect(h.handle.performAt!({ x: 325, y: 785 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
+    expect(h.fake.methods()).not.toContain('interactions.press');
+    await h.handle.performAt!({ x: 325, y: 773 }, { kind: 'tap' }, testCall());
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 325, y: 773 });
+
+    const raised = { ...frame, y: 500, height: 265 };
+    h.fake.respond('capture.snapshot', () => ({ ...capture, keyboard: { kind: 'visible', frame: raised } }));
+    await h.handle.perform!((await observed(h, 'Actions')).ref, { kind: 'tap' }, testCall());
+    expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e2' });
+  });
+
   it('refuses both a point and a node when iOS reports a visible keyboard without bounds', async () => {
     const h = harness();
     await openHandle(h);
@@ -134,6 +156,11 @@ describe('keyboard tap safety', () => {
     const about = await observed(h, 'About');
     await expect(h.handle.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
     await expect(h.handle.performAt!({ x: 45, y: 650 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
+    expect(h.fake.methods()).not.toContain('interactions.press');
+
+    const fresh = await observed(h, 'About');
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard }));
+    await expect(h.handle.perform!(fresh.ref, { kind: 'tap' }, operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
     expect(h.fake.methods()).not.toContain('interactions.press');
   });
 
@@ -207,24 +234,26 @@ describe('keyboard tap safety', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 40, y: 120 });
   });
 
-  it.each(['sparse', 'invalid viewport'])('retries a transient %s before a point tap and sends nothing on persistent failure', async failure => {
+  it.each(['sparse', 'invalid viewport', 'truncated', 'missing frame'])('retries a transient %s before a point tap and sends nothing on persistent failure', async failure => {
     const h = harness();
     await openHandle(h);
     const at = { x: 10, y: 125 };
     const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
     const failed = () => {
       if (failure === 'invalid viewport') throw new AppError('IOS_SNAPSHOT_ENGINE_FAILED', 'invalid viewport');
+      if (failure === 'truncated') return { ...SETTINGS_SNAPSHOT, truncated: true };
+      if (failure === 'missing frame') return { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'visibility-only', visible: true } };
       return { nodes: [SETTINGS_NODES[0]], snapshotQuality: { state: 'sparse' }, keyboard: { kind: 'absent' } };
     };
     h.fake.respond('capture.snapshot', failed);
     await expect(tap()).rejects.toMatchObject({
-      code: failure === 'sparse' ? 'NOT_ACTIONABLE' : 'ENGINE_FAILURE',
+      code: failure === 'invalid viewport' ? 'ENGINE_FAILURE' : 'NOT_ACTIONABLE',
       retryable: false,
     });
     expect(h.fake.methods()).not.toContain('interactions.press');
     let retry = false;
     h.fake.respond('capture.snapshot', () => {
-      if (retry) return SETTINGS_SNAPSHOT;
+      if (retry) return { ...SETTINGS_SNAPSHOT, keyboard };
       retry = true;
       return failed();
     });
@@ -242,7 +271,13 @@ describe('keyboard tap safety', () => {
     const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
     await expect(tap()).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
-    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
+    let reads = 0;
+    h.fake.respond('capture.snapshot', () => ({
+      ...SETTINGS_SNAPSHOT,
+      keyboard: ++reads === 1 ? { kind: 'visibility-only', visible: true } : { kind: 'absent' },
+    }));
+    await expect(tap()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('visibility changed') });
+    expect(h.fake.methods()).not.toContain('interactions.press');
     await tap();
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
     expect(await box()).toBeDefined();
