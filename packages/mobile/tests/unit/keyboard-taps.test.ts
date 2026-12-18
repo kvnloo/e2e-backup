@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError, type CaptureSnapshotResult } from 'agent-device';
+import { ORIGIN_WARNING } from '../../src/errors.ts';
 import { autoAdvanceTimers, observed, testIdQuery } from '../helpers/engine.ts';
 import { harness, keyboardOn, openHandle, operation, testCall } from '../helpers/harness.ts';
 import { SETTINGS_NODES, SETTINGS_SNAPSHOT } from '../helpers/fake-client.ts';
@@ -259,6 +260,22 @@ describe('keyboard tap safety', () => {
     });
     await tap();
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
+  });
+
+  it('requires screen-aligned keyboard bounds for an independent screen point', async () => {
+    const h = harness();
+    await openHandle(h);
+    const local = { ...SETTINGS_SNAPSHOT, warnings: [ORIGIN_WARNING] };
+    const keys = { index: 10, parentIndex: 0, type: 'Keyboard', rect: { x: 0, y: 420, width: 390, height: 260 } };
+    const unplaced = { ...local, nodes: [...SETTINGS_NODES, keys] };
+    const tap = () => h.handle.performAt!({ x: 45, y: 710 }, { kind: 'tap' }, testCall());
+    h.fake.respond('capture.snapshot', () => unplaced);
+    await expect(tap()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('window') });
+    expect(h.fake.methods()).not.toContain('interactions.press');
+    // A screenshot point still works without a window origin when no keyboard comparison is needed.
+    h.fake.respond('capture.snapshot', () => ({ ...local, keyboard: { kind: 'absent' } }));
+    await tap();
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 45, y: 710 });
   });
 
   it('withholds a moving box and checks each explicit point against its own screen', async () => {
