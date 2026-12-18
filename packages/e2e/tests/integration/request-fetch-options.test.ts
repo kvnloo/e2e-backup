@@ -83,7 +83,7 @@ it('passes referrer, cache, integrity, keepalive, and priority to Fetch', async 
   });
   assert.equal(await response.text(), 'verified');
   await request.get('${server.url}', { referrer, referrerPolicy: 'unsafe-url', cache: 'no-cache' });
-  await assert.rejects(request.get('${server.url}', { integrity: 'md5-ignored\\t${digest('different')}' }), { code: 'ACTION_FAILED' });`);
+  await assert.rejects(request.get('${server.url}', { integrity: 'md5-ignored\\t${digest('different')}' }), { code: 'ACTION_FAILED', kind: 'network' });`);
   expect(server.requests).toHaveLength(3);
   expect(server.requests[0]?.headers).toMatchObject({
     referer: 'https://example.org/', 'cache-control': 'no-cache', pragma: 'no-cache',
@@ -128,32 +128,42 @@ it('refuses invalid options and unavailable streams before sending anything', as
 });
 
 it('cancels stalled uploads and unlocks the source even when cleanup never settles', async () => {
-  const server = createHttpServer();
+  const server = createHttpServer((request, response) => {
+    if (request.url === '/redirect') request.once('data', () => response.writeHead(302, { location: '/next' }).end());
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/upload`;
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     await runRequest(`
   test.setTimeout(5000);
-  for (const mode of ['timeout', 'abort', 'pre-abort', 'invalid']) {
+  for (const mode of ['redirect', 'timeout', 'aborted', 'pre-abort', 'invalid']) {
     const controller = new AbortController();
-    const started = Promise.withResolvers();
+    const stalled = Promise.withResolvers();
     let cancelled = false;
     const body = new ReadableStream({
-      pull() { started.resolve(); return new Promise(() => {}); },
+      start(stream) { stream.enqueue('first'); },
+      pull() { stalled.resolve(); return new Promise(() => {}); },
       cancel() { cancelled = true; return new Promise(() => {}); },
     }, { highWaterMark: 0 });
     if (mode === 'pre-abort') controller.abort();
-    const pending = request.put('${url}', {
-      body, duplex: 'half', signal: controller.signal, timeout: mode === 'invalid' ? -1 : 300,
+    const pending = request.put('${url}/' + mode, {
+      body, duplex: 'half', redirect: 'error', signal: controller.signal,
+      timeout: mode === 'invalid' ? -1 : mode === 'timeout' ? 300 : 2000,
     });
-    if (mode === 'abort') {
-      await started.promise;
+    if (mode === 'aborted') {
+      await stalled.promise;
       controller.abort();
     }
-    await assert.rejects(pending, { code: mode === 'invalid' ? 'INVALID_ARGUMENT' : 'ACTION_FAILED' });
+    const kind = mode === 'pre-abort' ? 'aborted' : mode;
+    await assert.rejects(pending, mode === 'invalid' ? { code: 'INVALID_ARGUMENT' } : { code: 'ACTION_FAILED', kind });
     assert.equal(cancelled, true, mode);
     assert.equal(body.locked, false, mode);
   }
+  const { Readable } = await import('node:stream');
+  const source = new Readable({ read() {} });
+  source.push('first');
+  await assert.rejects(request.put('${url}/redirect', { body: source, duplex: 'half', redirect: 'error' }), { kind: 'redirect' });
+  assert.equal(source.destroyed, true);
   for (const options of [{ timeout: 300 }, { signal: AbortSignal.abort() }]) {
     let returned = false;
     const iterator = {
@@ -178,10 +188,10 @@ it('keeps upload errors available to the caller and out of the report', async ()
   async function* invalid() { yield Number('98765' + '49120'); }
   for (const body of [upload(), { [Symbol.asyncIterator]() { throw reason; } }]) {
     await assert.rejects(request.post('${server.url}', { body, duplex: 'half' }),
-      (error) => error.code === 'ACTION_FAILED' && error.cause === reason);
+      (error) => error.code === 'ACTION_FAILED' && error.kind === 'network' && error.cause === reason);
   }
   await assert.rejects(request.post('${server.url}', { body: invalid(), duplex: 'half' }),
-    (error) => error.code === 'ACTION_FAILED' && error.cause instanceof TypeError);`);
+    (error) => error.code === 'ACTION_FAILED' && error.kind === 'network' && error.cause instanceof TypeError);`);
   const recorded = JSON.stringify(report);
   expect(recorded).toContain('failed during a streamed upload');
   expect(recorded).toContain(`POST ${server.url}/ failed: upload chunks must be strings or Uint8Arrays`);
@@ -228,7 +238,7 @@ it('catches a file open error even before Fetch starts reading the upload', asyn
   await closed;
   const body = createReadStream('private-' + 'missing-upload.csv');
   await assert.rejects(request.put('${server.url}', { body, duplex: 'half' }),
-    (error) => error.code === 'ACTION_FAILED' && error.cause?.code === 'ENOENT');`);
+    (error) => error.code === 'ACTION_FAILED' && error.kind === 'network' && error.cause?.code === 'ENOENT');`);
   const recorded = JSON.stringify(report);
   expect(recorded).toContain('failed during a streamed upload');
   expect(recorded).not.toContain('private-missing-upload.csv');
@@ -246,7 +256,7 @@ it('keeps the connection error when a streamed upload cannot reach the server', 
   await once(body, 'open');
   const closed = once(body, 'close');
   await assert.rejects(request.put('${url}', { body, duplex: 'half' }),
-    (error) => error.code === 'ACTION_FAILED' && error.cause?.cause?.code === 'ECONNREFUSED');
+    (error) => error.code === 'ACTION_FAILED' && error.kind === 'network' && error.cause?.cause?.code === 'ECONNREFUSED');
   await closed;
   assert.equal(body.fd, null);`);
   expect(JSON.stringify(report)).toContain('ECONNREFUSED');

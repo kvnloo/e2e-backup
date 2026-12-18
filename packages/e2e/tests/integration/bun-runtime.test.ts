@@ -13,13 +13,14 @@
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { execFile, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import type { ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Report } from '../../src/run-types.ts';
 import { unsupportedRuntimeMessage } from '../../src/internal/runtime.ts';
 import { startMethodServer, useServers } from '../helpers/recording-server.ts';
 import { createTypeScriptProject, FILES, LOCAL_ENGINE, PACKAGE_ROOT, writeFiles } from '../helpers/typescript-project.ts';
@@ -166,6 +167,41 @@ test('a redirect keeps the text body type and drops only the URL fragment', asyn
     const { code, stdout, stderr } = await runBun([CLI, 'run', '--no-cache', 'tests/request.e2e.ts', '--workers', '1']);
     expect(code, stdout + stderr).toBe(0);
     expect(stdout).toContain('2 passed');
+  });
+
+  it('classifies refused redirects and aborts and keeps the abort reason out of assertion failures', async () => {
+    const server = await serve((_, response) => { response.writeHead(302, { location: '/next' }).end(); });
+    const file = `import assert from 'node:assert/strict';
+import { expect, test } from 'e2e';
+
+test('request failures', async ({ request }) => {
+  const url = '${server.url}';
+  await assert.rejects(request.get(url, { redirect: 'error' }), { kind: 'redirect' });
+  assert.ok(process.env.ABORT_MARKER);
+  const reason = new Error(process.env.ABORT_MARKER);
+  const error = await request.get(url, { signal: AbortSignal.abort(reason) }).catch((caught) => caught);
+  expect(error.kind).toBe('aborted');
+  expect(error.cause).toBe(reason);
+  expect(() => { throw new Error('different'); }).toThrow(error);
+});
+`;
+    createTypeScriptProject(dir, { type: 'module' }, { ...BUN_FILES, 'tests/failures.e2e.ts': file });
+    const marker = crypto.randomUUID();
+    const { code, stdout, stderr } = await runBun([CLI, 'run', '--no-cache', 'tests/failures.e2e.ts'], { ABORT_MARKER: marker });
+    expect(code).toBe(1);
+    const reports = path.join(dir, '.e2e');
+    const report = JSON.parse(readFileSync(path.join(reports, 'report.json'), 'utf8')) as Report;
+    const result = report.run.results.find((entry) => entry.titlePath.at(-1) === 'request failures');
+    expect(result?.attempts.at(-1)?.error, stdout + stderr).toMatchObject({
+      code: 'ASSERTION_FAILED',
+      message: expect.stringContaining('expected the function to throw an error with the message'),
+      source: { file: 'tests/failures.e2e.ts', line: file.split('\n').findIndex((line) => line.includes('.toThrow(error)')) + 1 },
+    });
+    expect((stdout + stderr).includes(marker)).toBe(false);
+    const files = readdirSync(reports, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => path.join(entry.parentPath, entry.name));
+    expect(files.filter((artifact) => readFileSync(artifact).includes(marker))).toEqual([]);
   });
 
   it('hands a test the first chunk of a response while the server still holds the rest', async () => {

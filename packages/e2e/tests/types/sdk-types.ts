@@ -22,6 +22,7 @@ import {
   type ActionName,
   type Agent,
   type APIRequest,
+  type APIRequestError,
   type WebResponse,
   type App,
   type ArtifactStore,
@@ -3220,6 +3221,19 @@ test('request', async ({ request }) => {
   await request.get('/api/orders', { headers: [['accept']] });
   // @ts-expect-error a signal is an AbortSignal, not its controller
   await request.get('/api/orders', { signal: new AbortController() });
+  try {
+    await request.get('/api/export', { signal: AbortSignal.timeout(1_000) });
+  } catch (error) {
+    const failed = error as APIRequestError;
+    void (failed.kind satisfies 'network' | 'redirect' | 'timeout' | 'aborted');
+    void (failed.code satisfies 'ACTION_FAILED');
+    void (failed satisfies Error);
+    void (['network', 'redirect', 'timeout', 'aborted'] satisfies APIRequestError['kind'][]);
+    // @ts-expect-error the request failure kind is read-only
+    failed.kind = 'network';
+    // @ts-expect-error the request failure code is read-only
+    failed.code = 'ACTION_FAILED';
+  }
   // toBeOK takes a response, on every expect form, and not a union that may hold something else.
   const maybe = created as Response | undefined;
   // @ts-expect-error a response or undefined is not a response

@@ -1029,6 +1029,13 @@ export interface APIRequestOptions {
   readonly priority?: 'high' | 'low' | 'auto';
 }
 
+/** A request that failed after validation, including a failed integrity check. */
+export interface APIRequestError extends Error {
+  readonly code: 'ACTION_FAILED';
+  /** When `kind` is `'aborted'`, `cause` holds the original `signal.reason`. e2e omits it when formatting the failure. */
+  readonly kind: 'network' | 'redirect' | 'timeout' | 'aborted';
+}
+
 /** `request.fetch` options: the method beside the rest. */
 export interface APIRequestFetchOptions extends APIRequestOptions {
   /** Defaults to GET. Fetch uppercases DELETE, GET, HEAD, OPTIONS, POST, and PUT and preserves the case of other methods. */

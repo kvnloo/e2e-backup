@@ -236,7 +236,7 @@ test('redirect error on redirect', async ({ request }) => {
     expect(modes.status, JSON.stringify(modes.attempts[0]?.error)).toBe('passed');
     expect(resultByTitle(outcome, 'redirect error on redirect').attempts[0]!.error).toMatchObject({
       code: 'ACTION_FAILED',
-      message: expect.stringContaining('GET /api/redirect failed: fetch failed:'),
+      message: 'GET /api/redirect refused a redirect (HTTP 302)',
     });
   });
 
@@ -682,7 +682,7 @@ test('ok and statusText', async ({ request }) => {
   });
 
   it("ends a call at the caller's signal, and lets the timeout and the budget still bound it", async () => {
-    // Not a configured secret: the reason is the caller's own, and the failure carries it nowhere.
+    // The caller's own reason is available in code but must stay out of every report.
     const REASON = 'caller-reason-5512';
     const file = `import { test, expect } from 'e2e';
 import { log } from './log.ts';
@@ -724,7 +724,13 @@ test('a signal aborted while the body arrives', async ({ request }) => {
   const clone = response.clone();
   const reads = [response.text(), clone.text()];
   controller.abort(new Error('${REASON}'));
-  for (const read of reads) await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+  for (const result of await Promise.allSettled(reads)) {
+    expect(result.status).toBe('rejected');
+    if (result.status === 'rejected') {
+      expect(result.reason.name).toBe('AbortError');
+      expect(result.reason.cause).toBe(controller.signal.reason);
+    }
+  }
 });
 
 test('an uncaught abort on a cloned body', async ({ request }) => {
@@ -738,12 +744,15 @@ test('an uncaught abort on a cloned body', async ({ request }) => {
 test('a signal that never aborts', async ({ request }) => {
   const controller = new AbortController();
   expect(await (await request.get('/api/ok', { signal: controller.signal })).text()).toBe('ok');
-  const settled = await request.get('/api/hang?who=caught', { signal: AbortSignal.timeout(150) }).then(() => 'sent', (error: { code?: string }) => error.code);
-  expect(settled).toBe('ACTION_FAILED');
+  const signal = AbortSignal.timeout(150);
+  const settled = await request.get('/api/hang?who=caught', { signal }).catch(error => error);
+  expect(settled).toMatchObject({ code: 'ACTION_FAILED', kind: 'aborted' });
+  expect(settled.cause).toBe(signal.reason);
   const reasoned = new AbortController();
   reasoned.abort(new Error('${REASON}'));
   const failure = await request.get('/api/never-asked', { signal: reasoned.signal }).then(() => undefined, (error: Error) => error);
-  expect([failure?.message, failure?.cause]).toEqual(['GET /api/never-asked was aborted by its signal', undefined]);
+  expect(failure?.message).toBe('GET /api/never-asked was aborted by its signal');
+  expect(failure?.cause).toBe(reasoned.signal.reason);
 });
 
 test('the timeout with a signal that never aborts', async ({ request }) => {
@@ -784,7 +793,12 @@ test('the timeout and a signal that abort together', async ({ request }) => {
 });
 
 test('a signal that is not one', async ({ request }) => {
-  await request.get('/api/never-asked', { signal: { aborted: false } as never });
+  try {
+    await request.get('/api/never-asked', { signal: { aborted: false } as never });
+  } catch (error) {
+    expect(error).not.toHaveProperty('kind');
+    throw error;
+  }
 });
 `;
     const log = hookLog('request-signal');
