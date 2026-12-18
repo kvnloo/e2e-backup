@@ -517,6 +517,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private latestScreen: ProjectedScreen | undefined;
   private observedSinceAction = false;
   private unchangedCapture: { readonly raw: RawSnapshot; readonly projected: ProjectedScreen; readonly at: number } | undefined;
+  private movingGeometry: { agent: boolean; bounds: Rect[] } | undefined;
   private readonly transitionMs: number;
   private readonly interactiveSnapshots: boolean;
   private readonly hideTouches: boolean;
@@ -825,6 +826,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.generation = new Map();
     this.located.clear();
     this.unchangedCapture = undefined;
+    this.movingGeometry = undefined;
   }
 
   async close(options: Pick<EngineDisposeOptions, 'signal' | 'timeoutMs'>): Promise<void> {
@@ -836,6 +838,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.generation = new Map();
     this.located.clear();
     this.unchangedCapture = undefined;
+    this.movingGeometry = undefined;
     if (dangling?.kind === 'lease') {
       await this.stopLeaseRecording(dangling, signal).catch(() => undefined);
     } else if (dangling !== undefined) {
@@ -1103,6 +1106,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.generation = new Map();
     this.located.clear();
     this.unchangedCapture = undefined;
+    this.movingGeometry = undefined;
     this.appIdentity = undefined;
     this.installedApp = undefined;
     this.knownViewport = undefined;
@@ -1625,6 +1629,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (options?.pixels === true && options.fullPage === true) throw unsupported('a device observation captures the screen; there is no page beyond it to capture');
     const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots, budget);
     const projected = this.project(raw);
+    this.movingGeometry = projected.keyboardSettling && operation.origin === 'agent' ? { agent: true, bounds: [] } : undefined;
     this.generation = new Map(projected.index.map((entry) => [entry.id, this.bind(entry, projected)]));
     const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
     const location = this.locationFor(raw, projected, viewport);
@@ -1649,6 +1654,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const projected = this.project(raw);
     this.traceScreen(raw, projected);
     const matches = resolveExpression(expression, projected.index, this.options.platform);
+    this.movingGeometry = projected.keyboardSettling
+      ? { agent: false, bounds: matches.flatMap(({ node }) => node.rect ?? []) }
+      : undefined;
     for (const entry of matches) this.located.set(entry.id, this.bind(entry, projected));
     for (const oldest of this.located.keys()) {
       if (this.located.size <= MAX_LOCATED_REFS) break;
@@ -1896,6 +1904,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.lastActionAt = Date.now();
     this.observedSinceAction = false;
     this.unchangedCapture = undefined;
+    this.movingGeometry = undefined;
   }
 
   private fieldFocus(field: NodeBinding): 'pending' | 'confirmed' | undefined {
@@ -1986,7 +1995,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const focuses = action.kind === 'press' && typesIntoNode(target) && target.node.states?.focused !== true;
       if (action.kind === 'tap' || action.kind === 'doubleTap' || action.kind === 'multiTap' || action.kind === 'longPress' || action.kind === 'focus' || toggle || focuses) {
         if (target.keyboardSettling) {
-          await this.tapSnapshot(operation, input, 'settle');
+          await this.tapSnapshot(operation, input);
           throw new EngineError('NODE_STALE', `keyboard settled after locating node ${target.id}; re-resolve`, { retryable: true });
         }
         const blocked = action.kind === 'tap' || toggle ? target.controlTapBlock : target.tapBlock;
@@ -2241,14 +2250,24 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     return input.send(() => sendSoftKey(client, sent));
   }
 
-  private async tapSnapshot(operation: EngineCall, input: InputBudget, mode: SnapshotMode): Promise<RawSnapshot> {
-    const movingAtRead = mode === 'once' && this.unchangedCapture?.projected.keyboardSettling;
-    const { raw, shown } = await this.keyboardReading(operation.signal, input, mode);
-    if (mode === 'once' && raw.snapshotQuality?.state === 'sparse') {
+  private async tapSnapshot(operation: EngineCall, input: InputBudget, point?: ViewportPoint): Promise<RawSnapshot> {
+    const moving = this.movingGeometry;
+    const movingAtRead = point !== undefined && moving !== undefined &&
+      ((moving.agent && operation.origin === 'agent') || moving.bounds.some(rect => contains(rect, point)));
+    const { raw, shown } = await this.keyboardReading(operation.signal, input, point === undefined ? 'settle' : 'once');
+    if (point !== undefined && raw.snapshotQuality?.state === 'sparse') {
       throw notActionable('The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.');
     }
     if (movingAtRead || (typeof shown !== 'boolean' && shown.settling)) {
-      throw notActionable('The soft keyboard was moving. Wait for it to settle or call screen.keyboard.dismiss() before tapping.');
+      if (point !== undefined && !movingAtRead) {
+        const geometry = this.movingGeometry ??= { agent: false, bounds: [] };
+        if (operation.origin === 'agent') geometry.agent = true;
+        else geometry.bounds.push({ ...point, width: 0, height: 0 });
+      }
+      throw notActionable('The soft keyboard was moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
+    }
+    if (point !== undefined && typeof shown !== 'boolean') {
+      throw notActionable('iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.');
     }
     return raw;
   }
@@ -2261,7 +2280,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const before = this.latestScreen;
     const label = `${action.kind} at point`;
     if (this.options.platform === 'ios' && (action.kind === 'tap' || action.kind === 'doubleTap' || action.kind === 'longPress')) {
-      const raw = await this.tapSnapshot(operation, input, 'once');
+      const raw = await this.tapSnapshot(operation, input, point);
       const band = keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
       if (band !== undefined && contains(band, point)) throw notActionable(KEYBOARD_COVER);
       if (band === undefined && keyboardShowing(raw)) {
