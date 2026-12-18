@@ -436,7 +436,7 @@ export function grammarTools(
       description: 'Hide the on-screen keyboard when it covers what you need to reach.',
       inputSchema: z.object({}),
       execute: () =>
-        acting({ done: 'Dismissed the keyboard.', attempt: 'dismiss_keyboard' }, () => context.actions.dismissKeyboard(), { expectChange: false, keyboardNote: false }),
+        acting({ done: 'Requested keyboard dismissal. Check that the target is clear.', attempt: 'dismiss_keyboard' }, () => context.actions.dismissKeyboard(), { expectChange: false, keyboardNote: false }),
     });
   }
   if (verbs.has('select')) {

@@ -127,6 +127,7 @@ type RawSnapshot = Partial<Pick<CaptureSnapshotResult, 'nodes' | 'viewport' | 't
   readonly focusRead?: 'transition' | 'settled';
 };
 type SnapshotMode = 'point' | 'settle';
+type KeyboardReading = { readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown };
 
 const KEYBOARD_DRAG_RATIO = 0.03;
 const KEYBOARD_PAN_MS = 300;
@@ -2347,8 +2348,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     throw new EngineError(shown.code, shown.message, { retryable: false });
   }
 
-  private async keyboardReading(signal: AbortSignal, input: InputBudget, mode: SnapshotMode = 'settle'): Promise<{ readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown }> {
-    let reading: { readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown } | undefined;
+  private async keyboardReading(signal: AbortSignal, input: InputBudget, mode: SnapshotMode = 'settle'): Promise<KeyboardReading> {
+    let reading: KeyboardReading | undefined;
     let captureMs = 0;
     for (const backoffMs of KEYBOARD_SETTLE_BACKOFF_MS) {
       if (reading !== undefined) {
@@ -2377,20 +2378,21 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.markAction(before);
   }
 
-  private async dismissalCapture(signal: AbortSignal, input: InputBudget): Promise<RawSnapshot | undefined> {
+  private async dismissalCapture(signal: AbortSignal, input: InputBudget): Promise<KeyboardReading> {
     const { raw, shown } = await this.keyboardReading(signal, input);
     if (this.options.platform === 'ios') {
       if (typeof shown !== 'boolean' && shown.code === 'ENGINE_FAILURE') throw new EngineError(shown.code, shown.message, { retryable: false });
       if (shown === true && raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot drag to dismiss the keyboard. The ${ORIGIN_UNKNOWN_BOUNDS}`);
     }
-    return shown === true ? raw : undefined;
+    return { raw, shown };
   }
 
   private async dismissKeyboardByGesture(signal: AbortSignal, input: InputBudget): Promise<void> {
-    let raw = await this.dismissalCapture(signal, input);
-    if (raw && await this.dismissKeyboardTip(raw, signal, input)) raw = await this.dismissalCapture(signal, input);
+    let reading = await this.dismissalCapture(signal, input);
+    if (reading.shown !== false && await this.dismissKeyboardTip(reading, signal, input)) reading = await this.dismissalCapture(signal, input);
     for (const gesture of ['horizontal', 'vertical', 'interactive'] as const) {
-      if (!raw) return;
+      if (reading.shown !== true) return;
+      const { raw } = reading;
       const projected = projectSnapshot(raw.nodes ?? [], { mintId: () => 'keyboard', viewport: raw.viewport });
       const viewport = await this.viewportFor(this.learnScreen(projected.viewport, raw.viewport !== undefined).screen, signal, input);
       const top = keyboardTop(raw, viewport);
@@ -2415,14 +2417,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         const dy = (top + viewport.height) / 2 - point.y;
         await this.command('keyboard.dismiss', (client) =>
           input.swipe(() => client.interactions.pan({ ...point, dx: 0, dy, durationMs: KEYBOARD_PAN_MS }), KEYBOARD_PAN_MS), signal);
-        if (await this.dismissalCapture(signal, input)) break;
+        if ((await this.dismissalCapture(signal, input)).shown === true) break;
         return;
       }
       const to = gesture === 'horizontal'
         ? { x: point.x - viewport.width * KEYBOARD_DRAG_RATIO, y: point.y }
         : { x: point.x, y: point.y - viewport.height * KEYBOARD_DRAG_RATIO };
       await this.command('keyboard.dismiss', (client) => input.swipe(() => client.interactions.swipe({ from: point, to })), signal);
-      raw = await this.dismissalCapture(signal, input);
+      reading = await this.dismissalCapture(signal, input);
     }
     throw new EngineError(
       'UNSUPPORTED_CAPABILITY',
@@ -2431,13 +2433,18 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     );
   }
 
-  private async dismissKeyboardTip(raw: RawSnapshot, signal: AbortSignal, input: InputBudget): Promise<boolean> {
+  private async dismissKeyboardTip({ raw, shown }: KeyboardReading, signal: AbortSignal, input: InputBudget): Promise<boolean> {
+    if (this.options.platform !== 'ios') return false;
     const nodes = raw.nodes ?? [];
-    const tip = nodes.find((node) => (node.label ?? node.value ?? '').startsWith('Speed up your typing'));
+    const prompt = shown === true ? 'Speed up your typing' : 'Speed up your typing by sliding your finger across the letters to compose a word';
+    const tip = nodes.find((node) => (node.label ?? node.value ?? '').startsWith(prompt));
     if (tip?.rect === undefined) return false;
     const tipTop = tip.rect.y;
-    const button = nodes.find((node) => node.label === 'Continue' && node.rect !== undefined && node.rect.y > tipTop);
+    const buttons = nodes.filter((node) => node.label === 'Continue' && node.rect !== undefined && node.rect.y > tipTop);
+    if (buttons.length > 1) throw unsupported('Cannot identify the typing tip button. More than one Continue control appears below the tip.');
+    const [button] = buttons;
     if (button?.rect === undefined) return false;
+    if (raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot press Continue on the typing tip. The ${ORIGIN_UNKNOWN_BOUNDS}`);
     await this.command('keyboard.dismiss', (client) => input.press(client, centreOf(button.rect!)), signal);
     return true;
   }

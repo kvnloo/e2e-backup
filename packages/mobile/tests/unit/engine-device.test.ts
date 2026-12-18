@@ -680,24 +680,29 @@ describe('context device members', () => {
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(2);
     });
 
-    it('presses Continue on the simulator typing tip before it drags', async () => {
+    it('clears the simulator typing tip and rechecks for keys even without a visibility probe', async () => {
       const h = harness();
       await openHandle(h);
       await observed(h, 'Back');
       const keys = keyboardOn(h.handle);
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const withTip = {
-        ...KEYBOARD_UP,
+        ...SETTINGS_SNAPSHOT,
         nodes: [
           ...SETTINGS_NODES,
           { ref: '@e30', index: 10, parentIndex: 0, depth: 1, type: 'static-text', label: 'Speed up your typing by sliding your finger across the letters to compose a word.', rect: { x: 20, y: 600, width: 350, height: 60 } },
           { ref: '@e31', index: 11, parentIndex: 0, depth: 1, type: 'button', label: 'Continue', rect: { x: 95, y: 700, width: 200, height: 44 } },
         ],
       };
-      captures(h, [withTip, KEYBOARD_GONE]);
+      const appContinue = { index: 12, parentIndex: 0, type: 'button', label: 'Continue', rect: { x: 20, y: 790, width: 350, height: 44 } };
+      captures(h, [{ ...withTip, nodes: [appContinue, ...withTip.nodes] }]);
+      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+      expect(h.fake.methods()).not.toContain('interactions.press');
+
+      captures(h, [withTip, KEYBOARD_UP, KEYBOARD_GONE]);
       await keys.dismiss();
       expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 195, y: 722 });
-      expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(0);
+      expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
     });
 
     it('leaves any other refusal to the caller', async () => {

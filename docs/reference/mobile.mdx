@@ -928,8 +928,11 @@ await screen.keyboard.dismiss();
   can still be hit.
 - If the keyboard stays up, tap the app's Done or close control, or press
   Enter on the field if you want to submit it.
-- It does nothing when no keyboard is shown. Without a visibility probe,
-  iOS dismissal stops when a complete accessibility tree shows no keys.
+- On the iOS simulator, e2e checks for the first-use typing tip before
+  dragging. If several Continue controls appear below the tip, close it
+  manually so e2e doesn't press the app's button.
+- Without a visibility probe, iOS skips the drag when a complete
+  accessibility tree shows no keys.
   [`keyboard.isShown()`](#keyboard-isshown) can still throw `UNSUPPORTED_CAPABILITY`.
 
 | Throws | When |
