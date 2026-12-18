@@ -141,6 +141,16 @@ describe('keyboard tap safety', () => {
     expect(h.fake.methods()).not.toContain('interactions.press');
     await h.handle.performAt!({ x: 350, y: 700 }, { kind: 'tap' }, testCall());
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 350, y: 700 });
+
+    // Core scrolls and reads a visible box before it dispatches the requested offset.
+    const wider = { ...nodes[1], rect: { x: 270, y: 800, width: 120, height: 40 } };
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: [nodes[0], wider, nodes[2]], keyboard: { kind: 'visible', frame } }));
+    const partial = await observed(h, 'Save');
+    await h.handle.perform!(partial.ref, { kind: 'scrollIntoView' }, testCall());
+    expect(partial.states?.hidden).toBeUndefined();
+    await expect(h.handle.perform!(partial.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
+    await h.handle.performAt!({ x: 290, y: 820 }, { kind: 'tap' }, testCall());
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 290, y: 820 });
   });
 
   it.each([true, false])('does not use a lone dock button to clear a point over the missing keys (truncated %s)', async truncated => {
