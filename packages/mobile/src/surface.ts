@@ -2801,12 +2801,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.markAction(before);
   }
 
-  /** A gesture needs screen coordinates, and an inconclusive iOS read cannot confirm dismissal. */
+  /** Without a visibility probe, a complete tree with no keys leaves nothing to drag. */
   private async dismissalCapture(signal: AbortSignal, input: InputBudget): Promise<RawSnapshot | undefined> {
     const { raw, shown } = await this.keyboardReading(signal, input);
     if (this.options.platform === 'ios') {
-      if (typeof shown !== 'boolean') throw new EngineError(shown.code, shown.message, { retryable: false });
-      if (shown && raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot drag to dismiss the keyboard. The ${ORIGIN_UNKNOWN_BOUNDS}`);
+      if (typeof shown !== 'boolean' && shown.code === 'ENGINE_FAILURE') throw new EngineError(shown.code, shown.message, { retryable: false });
+      if (shown === true && raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot drag to dismiss the keyboard. The ${ORIGIN_UNKNOWN_BOUNDS}`);
     }
     return shown === true ? raw : undefined;
   }
@@ -2848,7 +2848,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         const dy = (top + viewport.height) / 2 - point.y;
         await this.command('keyboard.dismiss', (client) =>
           input.swipe(() => client.interactions.pan({ ...point, dx: 0, dy, durationMs: KEYBOARD_PAN_MS }), KEYBOARD_PAN_MS), signal);
-        if (await this.keyboardShown(signal, input)) break;
+        if (await this.dismissalCapture(signal, input)) break;
         return;
       }
       const to = gesture === 'horizontal'
