@@ -2242,8 +2242,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async tapSnapshot(operation: EngineCall, input: InputBudget, mode: SnapshotMode): Promise<RawSnapshot> {
-    const latest = this.unchangedCapture;
-    const movingAtRead = mode === 'once' && latest?.projected.keyboardSettling && Date.now() - latest.at <= CAPTURE_REUSE_MS;
+    const movingAtRead = mode === 'once' && this.unchangedCapture?.projected.keyboardSettling;
     const { raw, shown } = await this.keyboardReading(operation.signal, input, mode);
     if (mode === 'once' && raw.snapshotQuality?.state === 'sparse') {
       throw notActionable('The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.');
