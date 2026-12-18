@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, openAsBlob, readFileSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { formatPinnedRef, type CaptureSnapshotResult } from 'agent-device';
 import type { LaunchArguments } from '@e2e-dev/core';
 import {
@@ -767,8 +768,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * only while the same capture still applies.
    */
   private unchangedCapture: { readonly raw: RawSnapshot; readonly projected: ProjectedScreen; readonly at: number } | undefined;
-  /** A keyboard probe can invalidate the capture cache without updating the caller's coordinates. */
-  private movingGeometry: { agent: boolean; bounds: Rect[] } | undefined;
+  /** A viewport read or an unrelated action cannot refresh coordinates the caller already saved. */
+  private movingBounds: { readonly rect: Rect; readonly locator?: LocatorExpression }[] = [];
+  private movingAgentScreen = false;
   /** Budget a control that came with the last action gets to finish arriving; see DEFAULT_TRANSITION_MS. */
   private readonly transitionMs: number;
   /** Whether snapshots keep interactive nodes only, from the `snapshot` option. */
@@ -1079,7 +1081,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.generation = new Map();
     this.located.clear();
     this.unchangedCapture = undefined;
-    this.movingGeometry = undefined;
+    this.movingBounds = [];
+    this.movingAgentScreen = false;
   }
 
   /**
@@ -1098,7 +1101,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.generation = new Map();
     this.located.clear();
     this.unchangedCapture = undefined;
-    this.movingGeometry = undefined;
+    this.movingBounds = [];
+    this.movingAgentScreen = false;
     if (dangling?.kind === 'lease') {
       await this.stopLeaseRecording(dangling, signal).catch(() => undefined);
     } else if (dangling !== undefined) {
@@ -1446,7 +1450,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.generation = new Map();
     this.located.clear();
     this.unchangedCapture = undefined;
-    this.movingGeometry = undefined;
+    this.movingBounds = [];
+    this.movingAgentScreen = false;
     this.appIdentity = undefined;
     this.installedApp = undefined;
     this.knownViewport = undefined;
@@ -1701,6 +1706,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    */
   private screenReplaced(): void {
     this.markAction(undefined);
+    this.movingBounds = [];
+    this.movingAgentScreen = false;
     this.generation = new Map();
     this.located.clear();
   }
@@ -2122,12 +2129,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     if (options?.pixels === true && options.fullPage === true) throw unsupported('a device observation captures the screen; there is no page beyond it to capture');
     const raw = await this.snapshotOrEmpty(operation, this.interactiveSnapshots, budget);
     const projected = this.project(raw);
-    this.movingGeometry = projected.keyboardSettling && operation.origin === 'agent' ? { agent: true, bounds: [] } : undefined;
     this.generation = new Map(projected.index.map((entry) => [entry.id, this.bind(entry, projected)]));
     const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
     const location = this.locationFor(raw, projected, viewport);
     const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
     const keyboardVisible = measuredKeyboard(raw);
+    if (operation.origin === 'agent') this.movingAgentScreen = projected.keyboardSettling;
     const shown = this.shownViewport(viewport);
     return {
       root: screenRoot(projected.roots, shown),
@@ -2148,9 +2155,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const projected = this.project(raw);
     this.traceScreen(raw, projected);
     const matches = resolveExpression(expression, projected.index, this.options.platform);
-    this.movingGeometry = projected.keyboardSettling
-      ? { agent: false, bounds: matches.flatMap(({ node }) => node.rect ?? []) }
-      : undefined;
+    if (this.options.platform === 'ios' && (projected.keyboardSettling || this.movingBounds.length > 0)) {
+      this.trackMovingBounds(expression, matches, projected.keyboardSettling, raw);
+    }
     for (const entry of matches) this.located.set(entry.id, this.bind(entry, projected));
     for (const oldest of this.located.keys()) {
       if (this.located.size <= MAX_LOCATED_REFS) break;
@@ -2160,6 +2167,23 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       const node = withEmptyState(entry.node);
       return entry.keyboardCovered && node.states?.hidden === true ? { ...node, hiddenReason: KEYBOARD_COVER } : node;
     });
+  }
+
+  /** Only a fresh read of the same locator replaces its saved bounds. A bare point has no locator to compare. */
+  private trackMovingBounds(locator: LocatorExpression, matches: readonly ProjectedNode[], moving: boolean, raw: RawSnapshot): void {
+    const rects = matches.flatMap(({ node }) => node.rect ?? []);
+    if (rects.length === 0) return;
+    if (moving) {
+      for (const rect of rects) {
+        if (!this.movingBounds.some(saved => sameRect(saved.rect, rect) && isDeepStrictEqual(saved.locator, locator))) {
+          this.movingBounds.push({ locator, rect });
+        }
+      }
+    } else if (!isTruncated(raw) && typeof keyboardShownIn(raw, false) === 'boolean') {
+      this.movingBounds = this.movingBounds.filter(saved => saved.locator === undefined
+        ? !rects.some(rect => contains(rect, saved.rect))
+        : !isDeepStrictEqual(saved.locator, locator));
+    }
   }
 
   /**
@@ -2489,7 +2513,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     this.lastActionAt = Date.now();
     this.observedSinceAction = false;
     this.unchangedCapture = undefined;
-    this.movingGeometry = undefined;
   }
 
   /** Only the latest complete capture can establish focus, including with a hardware keyboard. */
@@ -2963,22 +2986,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /** Only a node can be resolved again after waiting for the keyboard to settle. */
   private async tapSnapshot(operation: EngineCall, input: InputBudget, point?: ViewportPoint): Promise<RawSnapshot> {
-    const moving = this.movingGeometry;
-    const movingAtRead = point !== undefined && moving !== undefined &&
-      ((moving.agent && operation.origin === 'agent') || moving.bounds.some(rect => contains(rect, point)));
+    const movingAtRead = point !== undefined && (operation.origin === 'agent'
+      ? this.movingAgentScreen
+      : this.movingBounds.some(({ rect }) => contains(rect, point)));
     const { raw, shown } = await this.keyboardReading(operation.signal, input, point === undefined ? 'settle' : 'once');
     if (point !== undefined && raw.snapshotQuality?.state === 'sparse') {
       throw notActionable('The iOS screen capture was incomplete. Wait for the screen to settle and check the tap point again.');
     }
     if (movingAtRead || (typeof shown !== 'boolean' && shown.settling)) {
       if (point !== undefined && !movingAtRead) {
-        const geometry = this.movingGeometry ??= { agent: false, bounds: [] };
-        if (operation.origin === 'agent') geometry.agent = true;
-        else geometry.bounds.push({ ...point, width: 0, height: 0 });
+        if (operation.origin === 'agent') this.movingAgentScreen = true;
+        else this.movingBounds.push({ rect: { ...point, width: 0, height: 0 } });
       }
       throw notActionable('The soft keyboard was moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
     }
-    if (point !== undefined && typeof shown !== 'boolean') {
+    // A surviving key proves presence, but a cut tree cannot bound the keys it omitted.
+    if (point !== undefined && (typeof shown !== 'boolean' || (shown && raw.truncated && raw.keyboard?.kind !== 'visible'))) {
       throw notActionable('iOS could not determine whether the soft keyboard covers this point. Call screen.keyboard.dismiss() or wait for a complete capture and check the point again.');
     }
     return raw;
