@@ -486,10 +486,14 @@ function isSystemBar(node: RawNode, screen: ViewportSize | undefined, displayOnl
   return y <= 0 || y + height >= screen.height - 1e-6;
 }
 
-function underKeyboard(rect: Rect | undefined, regions: readonly Rect[]): boolean {
-  if (rect === undefined || regions.length === 0) return false;
+function keyboardCoverage(rect: Rect | undefined, band: Rect | undefined, regions: readonly Rect[]): 'centre' | 'node' | undefined {
+  if (rect === undefined || band === undefined) return undefined;
   const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
-  return regions.some(region => contains(region, centre));
+  const cover = regions.find(region => contains(region, centre));
+  if (cover === undefined) return undefined;
+  if (cover === band) return 'node';
+  const end = { x: rect.x + rect.width, y: rect.y + rect.height };
+  return contains(cover, rect) && contains(cover, end) ? 'node' : 'centre';
 }
 
 type MutableNode = { -readonly [Key in keyof SemanticNode]: SemanticNode[Key] };
@@ -545,13 +549,14 @@ export function projectSnapshot(
     const name = nonEmpty(source.contentDescription) ?? label;
     const placeholder = folded?.placeholder ?? nonEmpty(source.placeholder);
     const attributes = nodeAttributes(source, android, { identifier, placeholder });
+    const coverage = onKeyboard ? undefined : keyboardCoverage(source.rect, options.keyboard, regions);
     const projected: { node: SemanticNode | undefined } = { node: undefined };
     const entry: ProjectedNode = {
       id,
       ref: stripRef(source.ref),
       kind,
       raw: source,
-      keyboardCovered: !onKeyboard && underKeyboard(source.rect, regions),
+      keyboardCovered: coverage !== undefined,
       parent,
       get node(): SemanticNode {
         return projected.node as SemanticNode;
@@ -559,7 +564,7 @@ export function projectSnapshot(
     };
     index.push(entry);
     const childNodes = kids.filter((child) => child !== folded?.child).map((child) => build(child, entry, onKeyboard));
-    const covered = entry.keyboardCovered && source.focused !== true && childNodes.every((child) => child.states?.hidden === true);
+    const covered = coverage === 'node' && source.focused !== true && childNodes.every((child) => child.states?.hidden === true);
     const echoedText = echoes.get(position);
     const disabled = source.enabled === false || (echoedText !== undefined && (raw[echoedText] as RawNode).enabled === false);
     const states: MutableStates = {};
