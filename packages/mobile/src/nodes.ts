@@ -124,7 +124,8 @@ export function keyboardOnScreen(nodes: readonly RawNode[], viewport: ViewportSi
 }
 
 export function keyboardElementsTop(nodes: readonly RawNode[], viewport: ViewportSize): number | undefined {
-  const onScreen = onScreenRects(drawnKeyboardRects(nodes), viewport);
+  const rects = drawnKeyboardRects(nodes, node => isKeyboardBody(node) || node.identifier === 'SystemInputAssistantView');
+  const onScreen = onScreenRects(rects, viewport);
   return onScreen.length === 0 ? undefined : Math.min(...onScreen.map((rect) => rect.y));
 }
 
@@ -132,7 +133,7 @@ function onScreenRects(rects: readonly Rect[], screen: ViewportSize): Rect[] {
   return rects.filter((rect) => rect.x < screen.width && rect.x + rect.width > 0 && rect.y < screen.height && rect.y + rect.height > 0);
 }
 
-function drawnKeyboardRects(nodes: readonly RawNode[], include: (node: RawNode) => boolean = isKeyboardElement): Rect[] {
+function drawnKeyboardRects(nodes: readonly RawNode[], include: (node: RawNode) => boolean): Rect[] {
   return nodes.flatMap((node) => {
     const { rect } = node;
     if (rect === undefined || !(rect.width > 0 && rect.height > 0)) return [];
@@ -140,13 +141,18 @@ function drawnKeyboardRects(nodes: readonly RawNode[], include: (node: RawNode) 
   });
 }
 
-const MAX_DOCK_GAP = 80;
+const PHONE_DOCK_HEIGHT = 60;
+const MAX_DOCK_BUTTON_SIZE = 80;
 
-function withDock(frame: Rect, screen: ViewportSize | undefined, keysOnly = false): Rect {
+function withDock(frame: Rect, screen: ViewportSize | undefined, dock: readonly Rect[], keysOnly: boolean): Rect {
   if (screen === undefined) return frame;
   const width = Math.min(screen.width, frame.x + frame.width) - Math.max(0, frame.x);
-  const gap = screen.height - (frame.y + frame.height);
-  if (width < screen.width * 0.95 || gap <= 0 || (!keysOnly && gap > MAX_DOCK_GAP)) return frame;
+  const bottom = frame.y + frame.height;
+  const gap = screen.height - bottom;
+  if (width < screen.width * 0.95 || gap <= 0) return frame;
+  const connected = dock.some(item => item.y <= bottom && item.y + item.height >= screen.height - 1);
+  const compact = Math.min(screen.width, screen.height) < 600;
+  if (!connected && !(compact && (keysOnly || gap <= PHONE_DOCK_HEIGHT))) return frame;
   return { ...frame, height: screen.height - frame.y };
 }
 
@@ -166,12 +172,13 @@ export function keyboardBand(
     const rects = drawnKeyboardRects(nodes, include);
     return screen === undefined ? rects : onScreenRects(rects, screen);
   };
-  const accessories = visible(node => isDockButton(node) || node.identifier === 'SystemInputAssistantView');
+  const dock = visible(isDockButton);
+  const accessories = [...dock, ...visible(node => node.identifier === 'SystemInputAssistantView')];
   const boards = visible(isKeyboardBody);
   const body = fact?.kind === 'visible' || fact?.kind === 'derived' ? fact.frame : enclosingRect(boards);
   if (body === undefined) return accessories.length === 0 ? undefined : { body, accessories };
   const keysOnly = fact === undefined && nodes.some((node) => kindOf(node) === 'key') && !nodes.some((node) => kindOf(node) === 'keyboard');
-  const frame = withDock(body, screen, keysOnly);
+  const frame = withDock(body, screen, dock, keysOnly);
   for (const rect of boards) {
     if (rect.y < frame.y || rect.x < frame.x || rect.x + rect.width > frame.x + frame.width || rect.y + rect.height > frame.y + frame.height) {
       accessories.push(rect);
@@ -485,12 +492,14 @@ function keyboardCoverage(rect: Rect | undefined, keyboard: KeyboardRegions | un
   if (rect === undefined || keyboard === undefined) return undefined;
   const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   const { body, accessories } = keyboard;
-  if (body && contains(body, centre)) return 'node';
   const end = { x: rect.x + rect.width, y: rect.y + rect.height };
   let coveredCentre = false;
-  for (const cover of accessories) {
-    if (!contains(cover, centre)) continue;
+  if (body && contains(body, centre)) {
+    if (contains(body, rect) && contains(body, end)) return 'node';
     coveredCentre = true;
+  }
+  for (const cover of accessories) {
+    if (contains(cover, centre)) coveredCentre = true;
     if (!contains(cover, rect) || end.x > cover.x + cover.width) continue;
     if (end.y <= cover.y + cover.height) return 'node';
     if (body && body.y <= cover.y + cover.height && body.x <= rect.x && contains(body, end)) return 'node';
@@ -566,7 +575,7 @@ export function projectSnapshot(
     };
     index.push(entry);
     const childNodes = kids.filter((child) => child !== folded?.child).map((child) => build(child, entry, onKeyboard));
-    const covered = coverage === 'node' && source.focused !== true && childNodes.every((child) => child.states?.hidden === true);
+    const covered = (coverage === 'node' || (android && coverage === 'centre')) && source.focused !== true && childNodes.every((child) => child.states?.hidden === true);
     const echoedText = echoes.get(position);
     const disabled = source.enabled === false || (echoedText !== undefined && (raw[echoedText] as RawNode).enabled === false);
     const states: MutableStates = {};
@@ -621,7 +630,7 @@ function keyboardSide(
       const candidate = raw[sibling] as RawNode;
       if (sibling <= position || candidate.keyboardOwned === false || candidate.identifier !== undefined || candidate.role !== undefined) continue;
       const rect = candidate.rect;
-      if (kindOf(candidate) !== 'button' || rect === undefined || rect.width > MAX_DOCK_GAP || rect.height > MAX_DOCK_GAP) continue;
+      if (kindOf(candidate) !== 'button' || rect === undefined || rect.width > MAX_DOCK_BUTTON_SIZE || rect.height > MAX_DOCK_BUTTON_SIZE) continue;
       const atCorner = rect.x - band.x <= rect.width || band.x + band.width - (rect.x + rect.width) <= rect.width;
       if (atCorner && rect.y >= band.y && Math.abs(rect.y + rect.height - (band.y + band.height)) <= 1) side.add(sibling);
     }

@@ -673,10 +673,12 @@ describe('nodes under the soft keyboard', () => {
     const floating = { ...keys, x: 500, width: 320 };
     const undocked = { ...keys, y: 600 };
     for (const kind of ['visible', 'derived'] as const) {
-      const band = (frame: typeof keys) => keyboardBand([], { kind, derivation: 'docked-tree', frame }, viewport)?.body;
-      expect(band(keys)).toEqual({ ...keys, height: 374 });
-      expect(band(floating)).toEqual(floating);
-      expect(band(undocked)).toEqual(undocked);
+      const dock = { type: 'Button', role: 'UIKeyboardDockItemButton', rect: { x: 8, y: 1298, width: 68, height: 68 } };
+      const band = (frame: typeof keys, nodes: RawNode[] = []) => keyboardBand(nodes, { kind, derivation: 'docked-tree', frame }, viewport)?.body;
+      expect(band(keys)).toEqual(keys);
+      expect(band(keys, [dock])).toEqual({ ...keys, height: 374 });
+      expect(band(floating, [dock])).toEqual(floating);
+      expect(band(undocked, [dock])).toEqual(undocked);
     }
   });
 

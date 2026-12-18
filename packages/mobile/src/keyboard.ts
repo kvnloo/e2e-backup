@@ -62,7 +62,8 @@ export function keyboardDragStart(
     const { rect, states } = entry.node;
     if (rect === undefined || states?.hidden === true || SCREEN_KINDS.has(entry.kind)) continue;
     const region = dragRegion(entry, platform, rect.width * rect.height > merged);
-    if (region === 'scroll') scrollViews.push(rect);
+    // The suggestion strip contains scroll views of its own, below every safe drag start.
+    if (region === 'scroll' && rect.y < keyboardTop) scrollViews.push(rect);
     if (region === 'row') rows.push(grow(rect, CONTROL_CLEARANCE));
     if (region === 'control') controls.push(grow(rect, CONTROL_CLEARANCE));
   }

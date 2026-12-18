@@ -467,11 +467,17 @@ describe('context device members', () => {
         { ref: '@e2', index: 1, parentIndex: 0, depth: 1, type: 'scroll-view', rect: { x: 0, y: 60, width: 844, height: 330 } },
         { ref: '@e3', index: 2, parentIndex: 1, depth: 2, type: 'text-field', label: 'Notes', rect: { x: 20, y: 80, width: 804, height: 44 } },
       ];
-      captures(h, [{ ...SETTINGS_SNAPSHOT, viewport: { width: 844, height: 390 }, nodes: landscape, keyboard: { kind: 'visibility-only', visible: true } }]);
-      await expect(keys.dismiss()).rejects.toMatchObject({
-        code: 'UNSUPPORTED_CAPABILITY',
-        message: expect.stringContaining('without a frame or any keyboard element on screen'),
-      });
+      const dock = { index: 4, parentIndex: 0, type: 'Button', role: 'UIKeyboardDockItemButton', rect: { x: 320, y: 776, width: 68, height: 68 } };
+      for (const capture of [
+        { viewport: { width: 844, height: 390 }, nodes: landscape, keyboard: { kind: 'visibility-only', visible: true } },
+        { viewport: { width: 390, height: 844 }, nodes: [...FORM_NODES, dock] },
+      ]) {
+        captures(h, [{ ...SETTINGS_SNAPSHOT, ...capture }]);
+        await expect(keys.dismiss()).rejects.toMatchObject({
+          code: 'UNSUPPORTED_CAPABILITY',
+          message: expect.stringContaining('the top of the keyboard is unknown'),
+        });
+      }
 
       for (const type of ['button', 'cell']) {
         const covered = {
@@ -533,7 +539,8 @@ describe('context device members', () => {
       await observed(h, 'Back');
       h.fake.respond('command.keyboard', NO_DISMISS_KEY);
       const bar = { index: 1, parentIndex: 0, type: 'Toolbar', rect: { x: 0, y: 400, width: 390, height: 44 } };
-      captures(h, [{ ...KEYBOARD_UP, nodes: [FORM_NODES[0], bar] }]);
+      const suggestions = { index: 2, parentIndex: 0, type: 'ScrollView', rect: { x: 0, y: 583, width: 390, height: 44 } };
+      captures(h, [{ ...KEYBOARD_UP, nodes: [FORM_NODES[0], bar, suggestions] }]);
       await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
       expect(h.fake.lastArgs('interactions.swipe')).toMatchObject({ from: { x: 195, y: 383 } });
       expect(h.fake.methods()).not.toContain('interactions.pan');
