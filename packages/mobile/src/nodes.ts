@@ -107,7 +107,11 @@ function isKeyboardBody(node: RawNode): boolean {
 }
 
 function isKeyboardSurface(node: RawNode): boolean {
-  return isKeyboardBody(node) || node.role === 'UIKeyboardDockItemButton';
+  return isKeyboardBody(node) || isDockButton(node);
+}
+
+export function isDockButton(node: RawNode): boolean {
+  return node.role === 'UIKeyboardDockItemButton';
 }
 
 function isKeyboardElement(node: RawNode): boolean {
@@ -173,6 +177,12 @@ export function keyboardBand(
     right = Math.max(right, rect.x + rect.width);
   }
   return { x: left, y: top, width: right - left, height: frame.height + frame.y - top };
+}
+
+export function keyboardRegions(nodes: readonly RawNode[], band: Rect | undefined): readonly Rect[] {
+  if (band === undefined) return [];
+  const accessories = drawnKeyboardRects(nodes, node => isDockButton(node) || node.identifier === 'SystemInputAssistantView');
+  return [band, ...accessories];
 }
 
 function enclosingRect(rects: readonly Rect[]): Rect | undefined {
@@ -476,9 +486,10 @@ function isSystemBar(node: RawNode, screen: ViewportSize | undefined, displayOnl
   return y <= 0 || y + height >= screen.height - 1e-6;
 }
 
-function underKeyboard(rect: Rect | undefined, keyboard: Rect | undefined): boolean {
-  if (rect === undefined || keyboard === undefined) return false;
-  return contains(keyboard, { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
+function underKeyboard(rect: Rect | undefined, regions: readonly Rect[]): boolean {
+  if (rect === undefined || regions.length === 0) return false;
+  const centre = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  return regions.some(region => contains(region, centre));
 }
 
 type MutableNode = { -readonly [Key in keyof SemanticNode]: SemanticNode[Key] };
@@ -510,6 +521,7 @@ export function projectSnapshot(
     else siblings.push(position);
   });
 
+  const regions = keyboardRegions(raw, options.keyboard);
   const keyboard = options.keyboard === undefined ? new Set<number>() : keyboardSide(raw, parents, roots, children, options.keyboard);
   const index: ProjectedNode[] = [];
   const build = (position: number, parent: ProjectedNode | undefined, parentOnKeyboard: boolean): SemanticNode => {
@@ -539,7 +551,7 @@ export function projectSnapshot(
       ref: stripRef(source.ref),
       kind,
       raw: source,
-      keyboardCovered: !onKeyboard && underKeyboard(source.rect, options.keyboard),
+      keyboardCovered: !onKeyboard && underKeyboard(source.rect, regions),
       parent,
       get node(): SemanticNode {
         return projected.node as SemanticNode;

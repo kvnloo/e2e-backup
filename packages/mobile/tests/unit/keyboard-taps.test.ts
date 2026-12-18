@@ -9,6 +9,7 @@ const onboarding = JSON.parse(readFileSync(new URL('../fixtures/snapshots/ios/se
 const keyboard = { kind: 'visible', frame: { x: 0, y: 583, width: 402, height: 233 } };
 const moving = { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'tree-rejected', derivation: 'docked-tree' } };
 const blocked = { code: 'NOT_ACTIONABLE', retryable: false, message: expect.stringContaining('screen.keyboard.dismiss()') };
+
 describe('keyboard tap safety', () => {
   beforeEach(autoAdvanceTimers);
   afterEach(() => { vi.useRealTimers(); });
@@ -123,14 +124,44 @@ describe('keyboard tap safety', () => {
     await expect(keyboardOn(h.handle).isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 
+  it('blocks a separate dock button without covering the gap beside a floating keyboard', async () => {
+    const h = harness();
+    await openHandle(h);
+    const nodes = [
+      SETTINGS_NODES[0],
+      { ref: 'e2', index: 1, parentIndex: 0, type: 'Button', label: 'Save', rect: { x: 320, y: 800, width: 60, height: 40 } },
+      { ref: 'e3', index: 2, parentIndex: 0, type: 'Button', role: 'UIKeyboardDockItemButton', label: 'Dictate', rect: { x: 320, y: 780, width: 64, height: 64 } },
+    ];
+    const frame = { x: 20, y: 560, width: 220, height: 180 };
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes, keyboard: { kind: 'visible', frame } }));
+    await expect(h.handle.performAt!({ x: 350, y: 820 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
+    const save = await observed(h, 'Save');
+    expect(save.states?.hidden).toBe(true);
+    await expect(h.handle.perform!(save.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
+    expect(h.fake.methods()).not.toContain('interactions.press');
+    await h.handle.performAt!({ x: 350, y: 700 }, { kind: 'tap' }, testCall());
+    expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 350, y: 700 });
+  });
+
   it.each([true, false])('does not use a lone dock button to clear a point over the missing keys (truncated %s)', async truncated => {
     const h = harness();
     await openHandle(h);
-    const nodes = [SETTINGS_NODES[0], { ref: 'e2', index: 1, parentIndex: 0, type: 'Button', role: 'UIKeyboardDockItemButton', rect: { x: 320, y: 805, width: 64, height: 39 } }];
+    const nodes = [
+      SETTINGS_NODES[0],
+      { ref: 'e2', index: 1, parentIndex: 0, type: 'Button', label: 'Dictate', role: 'UIKeyboardDockItemButton', rect: { x: 320, y: 805, width: 64, height: 39 } },
+      { ref: 'e3', index: 2, parentIndex: 0, type: 'Button', label: 'Save', rect: { x: 20, y: 600, width: 60, height: 40 } },
+    ];
     const capture = { ...SETTINGS_SNAPSHOT, truncated, nodes };
     h.fake.respond('capture.snapshot', () => capture);
+    const save = await observed(h, 'Save');
+    await expect(h.handle.perform!(save.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
     await expect(h.handle.performAt!({ x: 40, y: 620 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
+    if (!truncated) {
+      const dock = await observed(h, 'Dictate');
+      await h.handle.perform!(dock.ref, { kind: 'tap' }, operation());
+      expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e2' });
+    }
     h.fake.respond('capture.snapshot', () => ({ ...capture, keyboard }));
     await h.handle.performAt!({ x: 40, y: 120 }, { kind: 'tap' }, testCall());
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 40, y: 120 });

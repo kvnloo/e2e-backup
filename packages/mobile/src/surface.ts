@@ -43,10 +43,12 @@ import { resolveExpression } from './locate.ts';
 import { stopProviderRecording, type ProviderRecording } from './provider-recording.ts';
 import { launchArgumentList, launchArgumentsForOpen, type ResolvedLaunchArguments } from './launch-arguments.ts';
 import {
+  isDockButton,
   isWithin,
   keyboardElementsTop,
   keyboardBand,
   keyboardOnScreen,
+  keyboardRegions,
   mayTakeText,
   projectSnapshot,
   ROOT_ID,
@@ -192,9 +194,13 @@ function pointCaptureBlock(raw: RawSnapshot, shown: boolean | KeyboardUnknown): 
 
 const KEYBOARD_COVER = 'The soft keyboard covers the tap point. Dismiss it with screen.keyboard.dismiss() or scroll the target above it';
 
-function tapBlock(entry: ProjectedNode): string | undefined {
+function tapBlock(entry: ProjectedNode, snapshot: ProjectedScreen): string | undefined {
   if (entry.keyboardCovered) return KEYBOARD_COVER;
-  return entry.node.states?.hidden === true ? 'The target is hidden. Scroll it into view before tapping.' : undefined;
+  if (entry.node.states?.hidden === true) return 'The target is hidden. Scroll it into view before tapping.';
+  const rect = entry.node.rect;
+  const measured = rect !== undefined && rect.width > 0 && rect.height > 0;
+  if (isDockButton(entry.raw) && entry.ref !== '' && measured) return undefined;
+  return snapshot.keyboardBlock;
 }
 
 interface NodeBinding {
@@ -1771,8 +1777,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       ref: entry.ref,
       node,
       controlRef: control.ref,
-      tapBlock: tapBlock(entry) ?? snapshot.keyboardBlock,
-      controlTapBlock: tapBlock(control) ?? snapshot.keyboardBlock,
+      tapBlock: tapBlock(entry, snapshot),
+      controlTapBlock: tapBlock(control, snapshot),
       keyboardSettling: snapshot.keyboardSettling,
       keyboardVisible: snapshot.keyboardVisible,
       originUnknown: snapshot.originUnknown,
@@ -2278,7 +2284,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const blocked = pointCaptureBlock(raw, shown);
     if (blocked !== undefined) throw notActionable(blocked);
     const band = keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
-    if (band !== undefined && contains(band, point)) throw notActionable(KEYBOARD_COVER);
+    if (keyboardRegions(raw.nodes ?? [], band).some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall, input: InputBudget): Promise<void> {
