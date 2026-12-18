@@ -238,4 +238,17 @@ describe('Chromium CDP selector and role-query parity', () => {
     const [btn] = await handle.locate(rawSelector('#btn'), op);
     await expect(handle.perform(btn!.ref, { kind: 'check' }, op)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
   });
+
+  it('reads XPath, fills, and types on a page that replaced the global Document, as MooTools does', async () => {
+    const tab = await testPage(handle);
+    await setBoth('<input data-testid="name"><ul><li data-testid="a">a</li><li data-testid="b">b</li></ul>', () => {
+      Reflect.set(window, 'Document', function Document() {});
+    });
+    await expectSameAsPlaywright('//li', ['a', 'b']);
+
+    const [input] = await handle.locate(rawSelector('[data-testid="name"]'), op);
+    await handle.perform(input!.ref, { kind: 'fill', value: 'Ada', sensitive: false }, op);
+    await handle.keyboard.type({ text: '!', replace: false }, op);
+    expect(await tab.evaluate(() => document.querySelector('input')!.value)).toBe('Ada!');
+  });
 });
