@@ -118,6 +118,7 @@ describe('opening the app', () => {
     });`);
     await context.app.open();
 
+    await context.waitForScreen({ title: 'Splash' });
     expect(await context.screens()).toHaveLength(2);
     expect(await context.screen.title()).toBe('Loaded');
     expect(await context.screen.isActive()).toBe(true);
