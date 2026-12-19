@@ -669,7 +669,7 @@ export class ActionDispatcher {
 
   private async scroll(direction: ScrollDirection, target: ExecutorTarget | undefined): Promise<void> {
     if (!['up', 'down', 'left', 'right'].includes(direction)) {
-      throw new TestError('INVALID_ARGUMENT', `invalid scroll direction "${String(direction)}"`);
+      throw new TestError('INVALID_ARGUMENT', `invalid scroll direction ${JSON.stringify(direction)}`);
     }
     const viewport = async (): Promise<RecordableAction> => {
       await this.session.swipe({ kind: 'swipe', direction, ...SWIPE }, this.accounting.actionOperation());
@@ -722,7 +722,7 @@ export class ActionDispatcher {
       throw new TestError('INVALID_ARGUMENT', `scroll to a text requires the text to reach, up to ${String(MAX_SCROLL_UNTIL_TEXT_CHARS)} characters`);
     }
     if (!['up', 'down', 'left', 'right'].includes(direction)) {
-      throw new TestError('INVALID_ARGUMENT', `invalid scroll direction "${String(direction)}"`);
+      throw new TestError('INVALID_ARGUMENT', `invalid scroll direction ${JSON.stringify(direction)}`);
     }
     const needle = normalizeReading(text);
     const notFound = (why: string) => new TestError('LOCATOR_NOT_FOUND', `nothing reading ${JSON.stringify(text)} came into view ${why}`);

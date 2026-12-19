@@ -31,7 +31,7 @@ export class ElementList {
       .catch((cause: unknown) => {
         throw navigationStaleOr(cause, 'resolve observed node');
       });
-    const element = handle.asElement() as ElementHandle<Element> | null;
+    const element = handle.asElement();
     if (element === null) {
       void handle.dispose().catch(() => undefined);
       throw new EngineError('NODE_STALE', `observation node ${String(index)} lost its element`, { retryable: true });

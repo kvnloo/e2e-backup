@@ -227,6 +227,6 @@ export function keyContextChanges(recorded: TraceKeyContext | undefined, now: Tr
   return KEY_CONTEXT_FIELDS.flatMap((field) => {
     if (recorded[field] === now[field]) return [];
     const { name, shown } = KEY_CONTEXT_WORDS[field];
-    return [shown ? `${name} (${String(recorded[field])} -> ${String(now[field])})` : name];
+    return [shown ? `${name} (${recorded[field]} -> ${now[field]})` : name];
   });
 }

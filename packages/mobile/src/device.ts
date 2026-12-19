@@ -385,7 +385,7 @@ export function contextMembers(held: RevocableHandle<AgentDeviceSurface>, step: 
       requireHardwareButton(button);
       const input = held.value.inputBudget('context.pressButton', call);
       await held.value.screenCommand('context.pressButton', (client) => input.send((signal) => pressButton(client, button, held.value.selection(), signal)), call.signal);
-    }, (button) => String(button)),
+    }, (button: unknown) => String(button)),
     shake: resource('shake', async (call) => {
       await held.value.screenCommand('context.shake', (client) => client.command.shake(held.value.selection()), call.signal);
     }),

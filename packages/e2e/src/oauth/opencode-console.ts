@@ -124,7 +124,7 @@ function withBreakpoints(prompt: LanguageModelV4CallOptions['prompt'], loop: boo
   if (prompt.some(hasBreakpoint)) return prompt;
   const marked = new Set([prompt.findLastIndex((message) => message.role === 'system'), loop ? prompt.length - 1 : -1]);
   return prompt.map((message, index) =>
-    marked.has(index) ? ({ ...message, providerOptions: { ...message.providerOptions, anthropic: { ...message.providerOptions?.['anthropic'], ...BREAKPOINT } } } as LanguageModelV4Message) : message,
+    marked.has(index) ? { ...message, providerOptions: { ...message.providerOptions, anthropic: { ...message.providerOptions?.['anthropic'], ...BREAKPOINT } } } : message,
   );
 }
 

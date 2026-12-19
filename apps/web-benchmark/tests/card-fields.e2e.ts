@@ -88,10 +88,8 @@ test.describe('card fields', () => {
       'number:other expiry:other cvc:other',
     );
 
-    const serialized = String(
-      await screen.evaluate(() =>
-        JSON.stringify((window as unknown as { cardFieldMessages: unknown[] }).cardFieldMessages),
-      ),
+    const serialized = await screen.evaluate(() =>
+      JSON.stringify((window as unknown as { cardFieldMessages: unknown[] }).cardFieldMessages),
     );
     const captured = JSON.parse(serialized) as Record<string, unknown>[];
     expect(captured.length >= 3).toBe(true);

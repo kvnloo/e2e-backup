@@ -17,7 +17,7 @@ import { packageVersion } from '../../internal/package-version.ts';
 import { AgentError, isAgentError } from '../error.ts';
 import { missingCredentialError, withMissingCredentialNamed } from './missing-credential.ts';
 import { isContextOverflow } from './overflow.ts';
-import { providerHints, type ProviderModelRef } from './provider-hints.ts';
+import { providerHints } from './provider-hints.ts';
 import { withStallGuard } from './stall.ts';
 import { isToolChoiceViolation } from './tool-choice.ts';
 import {
@@ -68,7 +68,7 @@ export function createModelAdapter(model: ResolvedModel | undefined, agentName =
       const ai = await loadAiSdk();
       const { generateText, jsonSchema, Output } = ai;
       requestModel ??= withStallGuard(ai, withMissingCredentialNamed(ai, languageModel));
-      const hints = providerHints(languageModel as ProviderModelRef);
+      const hints = providerHints(languageModel);
       const images = call.images ?? [];
       const inputBound = inputUpperBound(call, call.prompt, images);
       let issue: string | undefined;

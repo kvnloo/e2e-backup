@@ -22,7 +22,7 @@ const REQUIRED_TOPPINGS: readonly string[] = ["Cheese", "Olives"];
  */
 export default function ChoiceControls() {
   const [size, setSize] = useState<string | null>(null);
-  const [toppings, setToppings] = useState<Record<string, boolean>>({});
+  const [toppings, setToppings] = useState<Partial<Record<string, boolean>>>({});
   const [rushDelivery, setRushDelivery] = useState(false);
   const [notes, setNotes] = useState("");
   const [keyboardVisible, setKeyboardVisible] = useState(false);

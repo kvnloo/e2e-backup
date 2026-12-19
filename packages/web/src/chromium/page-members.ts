@@ -61,7 +61,7 @@ function evaluation(surface: ChromiumSurface, step: EngineStepFactory): WebScree
     }), evaluationFailure);
     return decodeEvaluation(report) as JsonValue;
   });
-  return evaluate as WebScreenMembers['evaluate'];
+  return evaluate;
 }
 
 /** A history step on the step's tab, through `acted` so a traced run keeps the screen it led to. */

@@ -1368,8 +1368,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const control = controlOf.call(label) as Element | null;
       if (control === null) continue;
       const labels = byControl.get(control);
-      if (labels === undefined) byControl.set(control, [label as HTMLLabelElement]);
-      else labels.push(label as HTMLLabelElement);
+      if (labels === undefined) byControl.set(control, [label]);
+      else labels.push(label);
     }
     return byControl;
   };
@@ -1932,7 +1932,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       for (const slot of Array.from(shadow.querySelectorAll('slot'))) {
         if (!isHtml(slot)) continue;
         if (manual) {
-          for (const assigned of (slot as HTMLSlotElement).assignedElements()) slots.set(assigned, slot);
+          for (const assigned of slot.assignedElements()) slots.set(assigned, slot);
           continue;
         }
         const name = slot.getAttributeNS(null, 'name') ?? '';

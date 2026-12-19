@@ -87,8 +87,8 @@ export async function decide(
       });
       return {
         value: {
-          answers: result.answers as Record<string, RawAnswer>,
-          providerMetadata: result.providerMetadata as Record<string, Record<string, unknown>> | undefined,
+          answers: result.answers,
+          providerMetadata: result.providerMetadata,
         },
         usage: result.usage,
         modelId: result.response.modelId,

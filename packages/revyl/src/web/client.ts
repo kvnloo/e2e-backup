@@ -188,7 +188,7 @@ function errorDetail(body: string): string {
   try {
     const parsed: unknown = JSON.parse(body);
     if (typeof parsed === 'object' && parsed !== null && 'detail' in parsed) {
-      const detail = (parsed as { detail: unknown }).detail;
+      const detail = parsed.detail;
       return typeof detail === 'string' ? detail : JSON.stringify(detail).slice(0, 300);
     }
   } catch {

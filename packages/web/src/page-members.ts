@@ -70,7 +70,7 @@ function evaluation(surface: PlaywrightSurface, step: EngineStepFactory): WebScr
     }));
     return decodeEvaluation(report) as JsonValue;
   });
-  return evaluate as WebScreenMembers['evaluate'];
+  return evaluate;
 }
 
 /** Validates the load event before starting navigation. */

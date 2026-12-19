@@ -178,7 +178,7 @@ export function redirectProcessOutput(
         stderr.once('drain', forwardDrain);
       }
       return accepted;
-    }) as typeof stream.write;
+    });
   }
   return () => {
     stdout.write = origStdout;

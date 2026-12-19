@@ -851,7 +851,7 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
       const requested = obj({ colorScheme: media.colorScheme, reducedMotion: media.reducedMotion });
       await surface.guard(call, 'emulateMedia', () => surface.emulateMedia(requested));
     }),
-    setNetwork: step({ name: 'context.setNetwork', label: (state) => String(state) }, async (call, state: 'online' | 'offline') => {
+    setNetwork: step({ name: 'context.setNetwork', label: (state: unknown) => String(state) }, async (call, state: 'online' | 'offline') => {
       if (state !== 'online' && state !== 'offline') {
         throw new TestError('INVALID_ARGUMENT', `context.setNetwork takes "online" or "offline", got ${JSON.stringify(state)}`);
       }

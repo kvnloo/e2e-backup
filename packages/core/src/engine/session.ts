@@ -630,9 +630,12 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const route = (event: EngineEvent): void => {
     if (typeof event !== 'object' || event === null) return;
     switch (event.type) {
-      case 'notice':
-        hear({ type: 'notice', message: String(event.message) });
+      case 'notice': {
+        // Engines are third-party code: a notice may carry a message that is not a string.
+        const message: unknown = event.message;
+        hear({ type: 'notice', message: String(message) });
         return;
+      }
       case 'error':
         // Never thrown here: the step that runs, the next one, or the settle fails with it.
         pending.report(event.error);

@@ -138,7 +138,7 @@ function captureOutput(pairInFlight: () => OutputMessage['pair']): () => void {
       needsDrain = true;
       return false;
     };
-    stream.write = write as typeof stream.write;
+    stream.write = write;
   }
   return () => {
     for (const flush of flushes) flush();

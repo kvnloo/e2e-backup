@@ -156,7 +156,7 @@ export function executeProjectTool(
   const { mutates } = defined.annotations;
   // Config resolution admitted only `defineTool` values, whose tool has an execute function.
   const tool = defined.tool as Tool;
-  return tool.execute!(input as never, withToolContext(options, {
+  return tool.execute!(input, withToolContext(options, {
     observe: (observeOptions) => {
       if (mutates) {
         throw new AgentError('POLICY_DENIED', 'only read-only tools may request observations; observe in a separate tool call');

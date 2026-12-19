@@ -617,17 +617,17 @@ function gitlabMobileScript(doc: Document, job: YAMLMap, context: WorkflowContex
   const { manager, projectDir, installDir } = context;
   const script = job.get('script') as YAMLSeq<Scalar<string>>;
   // The template's lines after its Expo build: the device, the app's install, and the run.
-  const lastBuildLine = script.items.findLastIndex((item) => /\bnpx expo |gradlew/u.test(String(item.value)));
+  const lastBuildLine = script.items.findLastIndex((item) => /\bnpx expo |gradlew/u.test(item.value));
   const device = script.items.slice(lastBuildLine + 1);
-  const lines = doc.createNode([
+  const lines = doc.createNode<string[]>([
     ...gitlabCd(installDir),
     frozenInstall(manager, context.yarnBerry === true),
     ...gitlabCd(projectDir, installDir),
     ...build.lines,
-  ]) as YAMLSeq<Scalar<string>>;
+  ]);
   lines.items[lines.items.length - build.lines.length]!.commentBefore = build.comment;
   for (const item of device) {
-    if (String(item.value).startsWith('npx ')) item.value = templateCommand(manager, item.value, targets);
+    if (item.value.startsWith('npx ')) item.value = templateCommand(manager, item.value, targets);
   }
   lines.items.push(...device);
   job.set('script', lines);

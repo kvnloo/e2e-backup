@@ -162,7 +162,7 @@ describe('scrollTo', () => {
     });
     const failure = await screen.getByTestId('feed').scrollTo('bottom').catch((cause: unknown) => cause);
     expect(performs).toBe(1);
-    expect(String((failure as Error).message)).not.toMatch(/did not reach the edge/);
+    expect((failure as Error).message).not.toMatch(/did not reach the edge/);
   });
 
   it('gives a first screen swipe only what the observation left of the timeout', async () => {

@@ -968,7 +968,7 @@ const NON_REFERENCE_TEXT = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'
 function fixturesIn(body: readonly string[]): readonly string[] {
   const source = body.join('\n');
   const { code, errors } = oxcTransform().transformSync('draft.ts', `void (async () => {\n${source}\n});`, { inject: fixtureImports });
-  if (errors.some((error) => String(error.severity) === 'Error')) {
+  if (errors.some((error: { readonly severity: string }) => error.severity === 'Error')) {
     const words = source.replace(NON_REFERENCE_TEXT, ' ').match(/[\w$]+/g) ?? [];
     return [...new Set(['screen', ...words.filter((name) => BUILT_IN_NAMES.includes(name))])];
   }

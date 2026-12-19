@@ -350,7 +350,7 @@ export function redactHeardEvent<T extends HeardEvent>(event: T, redact: (text: 
   const text = (value: unknown): unknown => (typeof value === 'string' ? redact(value) : value);
   switch (event.type) {
     case 'notice':
-      return { ...event, message: redact(String(event.message)) };
+      return { ...event, message: redact(event.message) };
     case 'console':
       return { ...event, text: redact(event.text), ...(event.location === undefined ? {} : { location: { ...event.location, url: redact(event.location.url) } }) };
     case 'pageError':

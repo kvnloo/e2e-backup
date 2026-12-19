@@ -179,14 +179,14 @@ function context(touchscreen: boolean, devtools?: DevTools): ActionContext {
  * asked about, whose part in view is `shown`, and which runs `onCentre` when
  * the node is scrolled to the window's centre.
  */
-function nodeOps(hit: (x: number, y: number) => { readonly ok: boolean; readonly reason?: string }, shown: () => Box | null, onCentre = () => undefined): DevTools {
+function nodeOps(hit: (x: number, y: number) => { readonly ok: boolean; readonly reason?: string }, shown: (backendNodeId: number) => Box | null, onCentre = () => undefined): DevTools {
   const callOn = (_page: unknown, _backendNodeId: number, name: string, ...args: number[]) => {
     if (name === 'checkEnabled' || name === 'checkStable') return Promise.resolve({ ok: true });
     if (name === 'hitTest') return Promise.resolve(hit(args[0] ?? 0, args[1] ?? 0));
     if (name === 'scrollIntoView') onCentre();
     return Promise.resolve(undefined);
   };
-  return { callOn, visibleBox: () => Promise.resolve(shown()) } as unknown as DevTools;
+  return { callOn, visibleBox: (_page: unknown, id: number) => Promise.resolve(shown(id)), backendNodeOf: () => Promise.resolve(8) } as unknown as DevTools;
 }
 
 /** Swipes a node the way the engine does: within one operation's budget. */
@@ -196,7 +196,7 @@ function swipeOn(window: AppWindow, devtools: DevTools, operation = call(), dist
 
 /** Drags node 7 onto node 8 with a finger the way the engine does: within one operation's budget. */
 function dragOn(window: AppWindow, devtools: DevTools, operation = call()): Promise<void> {
-  const dragContext = { touchscreen: true, devtools: { ...devtools, backendNodeOf: () => Promise.resolve(8) }, windows: { bind: () => ({ node: {} }) } } as unknown as ActionContext;
+  const dragContext = { touchscreen: true, devtools, windows: { bind: () => ({ node: {} }) } } as unknown as ActionContext;
   return withBudget(operation, 'dragTo', (budget) => performOnNode(dragContext, window, 7, { kind: 'dragTo', target: { id: 'drop', revision: '1' } }, budget));
 }
 
@@ -492,7 +492,7 @@ describe('a touchscreen', () => {
   it('fails a drag onto a target out of view naming the drop target, before the finger goes down', async () => {
     const source = { x: 10, y: 10, width: 100, height: 40 };
     const { window, sent } = windowOf({ box: (id) => (id === 8 ? { x: 10, y: 500, width: 100, height: 40 } : source) });
-    const devtools = { ...nodeOps(() => ({ ok: true }), () => source), visibleBox: (_page: unknown, id: number) => Promise.resolve(id === 8 ? null : source) } as unknown as DevTools;
+    const devtools = nodeOps(() => ({ ok: true }), (id) => (id === 8 ? null : source));
     await expect(dragOn(window, devtools, call(300))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/^the drop target .*outside the window.*does not scroll to its target/) });
     expect(touchesOf(sent)).toEqual([]);
   });
@@ -506,7 +506,7 @@ describe('a touchscreen', () => {
         if (event.type === 'touchStart') target = { x: 200, y: 200, width: 40, height: 40 };
       },
     });
-    const devtools = { ...nodeOps(() => ({ ok: true }), () => source), visibleBox: (_page: unknown, id: number) => Promise.resolve(id === 8 ? target : source) } as unknown as DevTools;
+    const devtools = nodeOps(() => ({ ok: true }), (id) => (id === 8 ? target : source));
     await dragOn(window, devtools);
     const touches = touchesOf(sent);
     expect(touches[0]?.touchPoints).toEqual([{ x: 60, y: 30 }]);
@@ -804,7 +804,7 @@ describe('a touchscreen', () => {
       if (name === 'hitTest') return Promise.resolve(backendNodeId === 7 && rests > 1 ? { ok: false, reason: 'it is covered by an overlay' } : { ok: true });
       return Promise.resolve(undefined);
     };
-    const devtools = { callOn, visibleBox: () => Promise.resolve(box) } as unknown as DevTools;
+    const devtools = { callOn, visibleBox: () => Promise.resolve(box), backendNodeOf: () => Promise.resolve(8) } as unknown as DevTools;
     // The overlay stays: the drag waits for the source again until the step's timeout.
     await expect(dragOn(window, devtools, call(500))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('covered by an overlay') });
     expect(touchesOf(sent)).toEqual([]);

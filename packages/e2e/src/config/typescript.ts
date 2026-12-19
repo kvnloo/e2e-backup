@@ -445,7 +445,7 @@ export function compileTypeScript(file: string, source: string, kind: CompiledEx
     target: `node${process.versions.node}`,
     sourcemap: true,
   });
-  const errors = result.errors.filter((error) => String(error.severity) === 'Error');
+  const errors = result.errors.filter((error: { readonly severity: string }) => error.severity === 'Error');
   if (errors.length > 0) {
     const bytes = Buffer.from(source, 'utf8');
     throw new SyntaxError(errors.map((error) => describeError(file, bytes, error)).join('\n'));

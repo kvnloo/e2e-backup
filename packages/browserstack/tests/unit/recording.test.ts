@@ -211,7 +211,7 @@ describe('uploadAppFromUrl()', () => {
     vi.stubGlobal('fetch', async () => { throw new TypeError(`fetch failed for ${signed}`); });
     const error = await uploadAppFromUrl(API, { username: 'ada', accessKey: 'bs-key' }, signed, new AbortController().signal).then(() => new Error('resolved'), (cause: unknown) => cause as Error);
     expect(error.message).toBe('BrowserStack app upload from a URL failed: fetch failed for <app URL>');
-    expect(String((error.cause as Error).message)).toBe('fetch failed for <app URL>');
+    expect((error.cause as Error).message).toBe('fetch failed for <app URL>');
     expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain('secret-signature');
   });
 });

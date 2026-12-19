@@ -385,7 +385,7 @@ describe('a key only the environment handed to a run or a host holds', () => {
     const { list } = (await import(built)) as typeof import('../../src/runner.ts');
     try {
       const error = await list({ cwd: project.dir }).then(() => undefined, (rejection: unknown) => rejection);
-      expect(String((error as Error).message)).toContain('config failed with <secret:DEEPSEEK_API_KEY>');
+      expect((error as Error).message).toContain('config failed with <secret:DEEPSEEK_API_KEY>');
       expect(String((error as Error).stack)).not.toContain(key);
     } finally {
       delete process.env['DEEPSEEK_API_KEY'];

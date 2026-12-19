@@ -1732,9 +1732,9 @@ function verdictExitCodes(results: readonly ResultRecord[], serialGroups: readon
 
 /** `FinishedRun.redact`: the config's fixed secret values and the provider keys; a config that never loaded declared no values. */
 function redactStaticSecrets(secrets: ResolvedRunConfig['allSecrets'] | undefined): (text: string) => string {
-  if (secrets === undefined) return (text) => redactProviderKeys(String(text));
+  if (secrets === undefined) return (text: unknown) => redactProviderKeys(String(text));
   const { redactFragments } = staticOutputLedger(secrets);
-  return (text) => redactFragments(String(text));
+  return (text: unknown) => redactFragments(String(text));
 }
 
 /** Every pair of the selection as `collected` lists it, the ones left out included. */

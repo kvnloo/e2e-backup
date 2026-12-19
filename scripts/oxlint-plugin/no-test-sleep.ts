@@ -95,11 +95,11 @@ function isSleepExecutor(executor: Callback, sourceCode: SourceCode): boolean {
 function collectTimerImports(program: ESTree.Program, sourceCode: SourceCode): TimerImports {
   const imports: TimerImports = new Map();
   for (const statement of program.body) {
-    if (statement.type !== 'ImportDeclaration' || !TIMERS_PROMISES.has(String(statement.source.value))) continue;
+    if (statement.type !== 'ImportDeclaration' || !TIMERS_PROMISES.has(statement.source.value)) continue;
     for (const specifier of statement.specifiers) {
       let kind: TimerImport = 'namespace';
       if (specifier.type === 'ImportSpecifier') {
-        const imported = specifier.imported.type === 'Identifier' ? specifier.imported.name : String(specifier.imported.value);
+        const imported = specifier.imported.type === 'Identifier' ? specifier.imported.name : specifier.imported.value;
         if (imported !== 'setTimeout' && imported !== 'scheduler') continue;
         kind = imported;
       }

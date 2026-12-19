@@ -4,7 +4,6 @@ import path from 'node:path';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { resolveConfig, type ResolvedRunConfig } from '../config/resolve-run.ts';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
-import type { TargetApp } from '../types/project.ts';
 import { sessionHints, type SessionGateway } from '../session-tools/surface.ts';
 import { loadEngine, type EngineLookup, type FactoryRef } from './default-engine.ts';
 
@@ -58,7 +57,7 @@ export async function loadEngineConfig(
   refuseEngineWithConfig(options.cwd, options.configPath, gateway);
   const engine = await loadEngine(session, { cwd: options.cwd, enginesDir: options.enginesDir, gateway });
   return resolveConfig(
-    { targets: [{ engine, ...(session.app === undefined ? {} : { app: session.app as TargetApp }) }] },
+    { targets: [{ engine, ...(session.app === undefined ? {} : { app: session.app }) }] },
     { projectRoot: path.resolve(options.cwd), env: options.env },
   );
 }

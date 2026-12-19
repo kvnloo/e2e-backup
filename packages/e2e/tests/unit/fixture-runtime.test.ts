@@ -790,7 +790,7 @@ describe('app steering hooks', () => {
     const refused = await linkless.screen.navigate('/settings').then(() => undefined, (error: unknown) => error);
     expect(refused).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('takes no path') });
     await expect(linkless.screen.back()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
-    expect(String((refused as Error).message)).not.toContain('linkBase');
+    expect((refused as Error).message).not.toContain('linkBase');
     expect(calls).toEqual([]);
 
     const { engine: noRelaunch } = device(false);

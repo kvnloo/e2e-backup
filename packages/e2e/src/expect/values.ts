@@ -408,7 +408,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
       () => `expected ${format(this.actual)} not to match the schema`,
     );
     // One implementation serves the positive, negated, and soft forms, so the output is cast to the caller's type.
-    return (this.negated || result.issues !== undefined ? undefined : result.value) as StandardSchemaV1.InferOutput<Schema>;
+    return this.negated || result.issues !== undefined ? undefined : result.value;
   }
 
   /**

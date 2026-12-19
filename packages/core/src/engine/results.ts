@@ -75,7 +75,7 @@ export function checkExtension(value: unknown, engineName: string): EngineExtens
   if (screen !== undefined && typeof screen !== 'function') invalid('screen must be a function that returns the members of one screen');
   if (keyboard !== undefined && typeof keyboard !== 'function') invalid("keyboard must be a function that returns one screen's keyboard");
   if (agentTools !== undefined && !isPlainObject(agentTools)) invalid('agentTools must be an object of defineTool values by name');
-  return value as EngineExtension;
+  return value;
 }
 
 /**

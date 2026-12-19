@@ -151,7 +151,7 @@ function withoutBreakpoint(message: ModelMessage): ModelMessage {
   const providerOptions = Object.keys(rest).length === 0 ? others : { ...others, anthropic: rest };
   if (Object.keys(providerOptions).length === 0) {
     const { providerOptions: _none, ...bare } = message;
-    return bare as ModelMessage;
+    return bare;
   }
   return { ...message, providerOptions };
 }

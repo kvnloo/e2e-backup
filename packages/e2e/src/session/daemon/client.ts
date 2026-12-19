@@ -374,7 +374,7 @@ export async function sendDaemonRequest<K extends RequestKind>(
         finish({ err: new InfrastructureError('SESSION_DAEMON_FAILED', `unexpected "${reply.type}" reply for "${request.type}" request`) });
         return false;
       }
-      finish({ ok: matched.data as DaemonReplyMap[K] });
+      finish({ ok: matched.data });
       return false;
     });
   });

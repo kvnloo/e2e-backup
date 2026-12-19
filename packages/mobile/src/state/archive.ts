@@ -548,7 +548,8 @@ export async function canonicalizeAndroidTar(rawTar: Buffer): Promise<Buffer> {
     if (entry.type === 'Link') {
       const original = regularFiles.get(normalizeEntryPath(entry.linkpath ?? ''));
       if (!original) throw invalidState('Android tar hard link must point to an earlier regular file');
-      clean = new WriteEntry({ ...original, path: rel }, original.body);
+      clean = new WriteEntry(original, original.body);
+      clean.path = rel;
     } else {
       clean = androidTarEntry(rel, entry, bytes);
       if (entry.type === 'File') regularFiles.set(rel, clean);

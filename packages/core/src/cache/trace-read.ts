@@ -392,7 +392,7 @@ function readDescriptor(document: unknown): TraceTargetDescriptor | undefined {
     if (states === undefined) return undefined;
     descriptor['states'] = states;
   }
-  return descriptor as TraceTargetDescriptor;
+  return descriptor;
 }
 
 /** Known anchor states, each once, in sorted order, as `anchors.ts` writes them; an empty list is never written. */

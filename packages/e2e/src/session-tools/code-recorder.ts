@@ -600,7 +600,7 @@ export class Recorder {
     if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'symbol') return String(value);
     const known = this.sources.get(value);
     if (known !== undefined) return known;
-    if (typeof value === 'function' && !isCallback(value)) return String(Reflect.get(value, 'name'));
+    if (typeof value === 'function' && !isCallback(value)) return String(Reflect.get(value, 'name') as unknown);
     if (typeof value === 'function') {
       this.functions.push(value);
       return Function.prototype.toString.call(value);

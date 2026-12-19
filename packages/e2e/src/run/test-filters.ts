@@ -385,10 +385,10 @@ async function callFilter(filter: TestFilter, input: readonly TestFilterCandidat
     changes: scope.changes,
     configFile: scope.configFile,
     signal,
-    log: (line: string) => {
+    log: (line: unknown) => {
       if (live) scope.notice(`${name}: ${cut(redact(String(line)))}`);
     },
-    redact: (text: string) => redactFragments(String(text)),
+    redact: (text: unknown) => redactFragments(String(text)),
   });
   /** A call that leaves nothing out, its note ending in `detail`, so a long one is what the cut shortens, and scoring what `thrown` kept; why `thrown` dropped any is said before it, cut to `MAX_DROPPED`. */
   const failed = (problem: string, detail: unknown, thrown?: ThrownScores): FilterCall => {

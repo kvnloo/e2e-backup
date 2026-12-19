@@ -9,7 +9,6 @@ import {
   rejectUnknownKeys,
   TestError,
   toTextPattern,
-  type TextMatch,
   type TextPattern,
 } from '@e2e-dev/core/engine';
 import { describe } from './support.ts';
@@ -50,7 +49,7 @@ export function toWaitPattern<Predicate extends (candidate: never) => unknown>(
 /** `toRoutePattern` with the accepted shapes its errors name. */
 function normalize(api: string, pattern: unknown, shapes: string): NormalizedRoutePattern {
   if (typeof pattern === 'string' || types.isRegExp(pattern)) {
-    return { method: undefined, url: toTextPattern(pattern as TextMatch) };
+    return { method: undefined, url: toTextPattern(pattern) };
   }
   if (typeof pattern !== 'object' || pattern === null || Array.isArray(pattern)) {
     throw new TestError('INVALID_ARGUMENT', `${api} pattern must be ${shapes}; got ${describe(pattern)}`);
@@ -84,7 +83,7 @@ function normalize(api: string, pattern: unknown, shapes: string): NormalizedRou
       `${api} pattern url must be a string or RegExp, got ${describe(url)}`,
     );
   }
-  return { method: method.toUpperCase(), url: toTextPattern(url as TextMatch) };
+  return { method: method.toUpperCase(), url: toTextPattern(url) };
 }
 
 /**

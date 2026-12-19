@@ -951,7 +951,7 @@ function fixtureDefinition(name: string, entry: unknown): Pick<FixtureDefinition
   if (auto !== undefined && typeof auto !== 'boolean') {
     throw new CollectionError(`test.extend(): fixture "${name}" auto must be true or false, got ${describeValue(auto)}`);
   }
-  return { fn: entry[0] as FixtureFn<object, unknown>, scope: scope as FixtureScope | undefined, auto };
+  return { fn: entry[0] as FixtureFn<object, unknown>, scope, auto };
 }
 
 /** Explicit modifiers override the test's own skip setting, preserving its reason for a conditional skip. */

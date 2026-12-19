@@ -53,7 +53,7 @@ export async function probeMatches(target: ElementHandle<Element>, locator: Loca
   try {
     const root = documentHandle.asElement();
     if (root === null) return [];
-    return await root.$$(selector) as ElementHandle<Element>[];
+    return await root.$$(selector);
   } finally {
     void documentHandle.dispose().catch(() => undefined);
   }

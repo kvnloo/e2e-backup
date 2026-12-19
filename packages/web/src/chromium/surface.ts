@@ -127,7 +127,7 @@ const PERMISSION_TYPES: Readonly<Record<string, Protocol.Browser.PermissionType>
   'midi-sysex': 'midiSysex',
   'storage-access': 'storageAccess',
   'local-fonts': 'localFonts',
-  'local-network-access': 'localNetworkAccess' as Protocol.Browser.PermissionType,
+  'local-network-access': 'localNetworkAccess',
   'screen-wake-lock': 'wakeLockScreen',
 };
 

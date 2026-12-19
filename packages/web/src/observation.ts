@@ -194,7 +194,7 @@ async function captureInto(
   if (framePath.length === 0 && ids.length > 0) ids[0] = ROOT_NODE_ID;
   const elementsHandle = await scope.read(() => captured.getProperty('elements'), (handle) => scope.own(handle));
   const list = new ElementList(elementsHandle);
-  ids.forEach((id, index) => stage(id as string, { kind: 'listed', list, index }));
+  ids.forEach((id, index) => stage(id, { kind: 'listed', list, index }));
   let nodeCount = nodes.length;
   let truncated = walkTruncated === true;
   const frameChildren = new Map<number, FrameChild>();

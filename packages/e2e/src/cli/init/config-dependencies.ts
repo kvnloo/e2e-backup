@@ -29,7 +29,7 @@ const PACKAGE_NAME = /^(@[^/]+\/[^/]+|[^@./][^/]*)(?:\/|$)/u;
  */
 function readImports(file: string, source: string): { readonly specifiers: string[]; readonly names: ReadonlySet<string> } {
   const { errors, module } = oxcParser().parseSync(file, source);
-  const error = errors.find(({ severity }) => String(severity) === 'Error');
+  const error = errors.find(({ severity }: { readonly severity: string }) => severity === 'Error');
   if (error !== undefined) throw new Error(`syntax error: ${error.message}`);
   return {
     specifiers: [

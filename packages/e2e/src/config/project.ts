@@ -331,7 +331,7 @@ export function resolveOutputDir(
   if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) {
     throw new ConfigurationError('INVALID_CONFIG', `${where} must be a non-empty path relative to the project root, got ${describeValue(value)}`);
   }
-  return path.resolve(projectRoot, (value as string | undefined) ?? DEFAULT_OUTPUT_DIR);
+  return path.resolve(projectRoot, value ?? DEFAULT_OUTPUT_DIR);
 }
 
 /**

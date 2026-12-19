@@ -82,7 +82,7 @@ function driverEnv(env: DeviceRequest['env'], instance: Instance, platform: 'ios
   result[`${prefix}_URL`] = apiUrl;
   result[`${prefix}_TOKEN`] = token;
   if (platform === 'android') {
-    const adbUrl = (instance as AndroidInstance).status.adbWebSocketUrl;
+    const adbUrl = 'adbWebSocketUrl' in instance.status ? instance.status.adbWebSocketUrl : undefined;
     if (!adbUrl) throw new Error(`Limrun instance ${instance.metadata.id} has no ADB endpoint`);
     result.LIM_ANDROID_INSTANCE_ADB_URL = adbUrl;
   }

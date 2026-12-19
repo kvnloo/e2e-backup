@@ -12,6 +12,7 @@ let resolveError: Error | undefined;
 vi.mock('node:module', async (original) => {
   const actual = await original<typeof import('node:module')>();
   return {
+    // oxlint-disable-next-line typescript/no-misused-spread -- @types/node types node:module as `export = class Module`, but this is its ES module namespace
     ...actual,
     createRequire: (from: string | URL) => {
       const real = actual.createRequire(from);

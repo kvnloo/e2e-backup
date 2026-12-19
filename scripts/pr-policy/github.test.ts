@@ -137,7 +137,7 @@ describe('pr-policy GitHub layer', () => {
       ],
     );
     assert.deepEqual(nth(calls, 2).body, { labels: [COMPLIANCE_LABEL] });
-    const posted = String((nth(calls, 1).body as { body: string }).body);
+    const posted = (nth(calls, 1).body as { body: string }).body;
     assert.match(posted, /a problem/);
     assert.ok(posted.includes(COMPLIANCE_MARKER));
   });

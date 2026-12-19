@@ -271,7 +271,7 @@ function downgradingForcedChoice(respond: LoopResponder): LoopResponder {
   return (call) => {
     if (call.toolChoice === 'auto') return respond(call);
     const answer = respond(call);
-    return Array.isArray(answer) ? { toolCalls: answer, warnings: [DOWNGRADE] } : { ...answer, warnings: [DOWNGRADE] };
+    return 'toolCalls' in answer || 'text' in answer ? { ...answer, warnings: [DOWNGRADE] } : { toolCalls: answer, warnings: [DOWNGRADE] };
   };
 }
 

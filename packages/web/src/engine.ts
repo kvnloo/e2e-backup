@@ -318,7 +318,7 @@ function validateScreencast(screencast: unknown): void {
   if (!isPlainObject(screencast)) {
     throw new ConfigurationError('INVALID_CONFIG', 'web({ screencast }) must be a plain object: { size?, quality? }');
   }
-  for (const key of Object.keys(screencast as object)) {
+  for (const key of Object.keys(screencast)) {
     if (key !== 'size' && key !== 'quality') {
       throw new ConfigurationError('INVALID_CONFIG', `web({ screencast }) has unknown key "${key}"; it is { size?, quality? }, and which attempts record is the config's video`);
     }

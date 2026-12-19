@@ -129,7 +129,7 @@ describe('toBeInViewport', () => {
     await expectFixture(locator).not.toBeInViewport();
     const error = await failure(expectFixture(locator).toBeInViewport({ timeout: 50 }));
     expect(error).toMatchObject({ code: 'ASSERTION_FAILED' });
-    expect(String((error as Error).message)).not.toContain('hunter2');
+    expect((error as Error).message).not.toContain('hunter2');
   });
 
   it('fails on an engine answer outside the contract or one that contradicts itself', async () => {

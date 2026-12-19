@@ -27,7 +27,7 @@ export async function deriveJsonSchema(
     // degrades to text mode here; the model call itself reports it properly.
     const { asSchema } = await loadAiSdk();
     const projected = await asSchema(schema as never).jsonSchema;
-    return isUsable(projected) ? shapeOf(projected as JSONSchema7) : undefined;
+    return isUsable(projected) ? shapeOf(projected) : undefined;
   } catch {
     return undefined;
   }
@@ -77,7 +77,7 @@ function shapeOf(schema: JSONSchema7): JSONSchema7 {
       );
     }
   }
-  return shape as JSONSchema7;
+  return shape;
 }
 
 /** Whether a projected `allOf` member says nothing beyond the parent's own type. */

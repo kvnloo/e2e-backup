@@ -229,7 +229,7 @@ export async function startSession(
       configOptions = await startup(setSelectOption(agent, sessionId, modelOption, 'model', launch.model, methods));
       modelId = launch.model;
     } else if (modelOption?.type === 'select' && modelOption.currentValue !== '') {
-      modelId = String(modelOption.currentValue);
+      modelId = modelOption.currentValue;
     }
     if (launch.effort !== undefined) {
       const effortOption = configOptions?.find((option) => option.category === 'thought_level');

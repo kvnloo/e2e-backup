@@ -100,7 +100,7 @@ beforeEach(() => {
   vi.mocked(clack.multiselect)
     .mockReset()
     .mockImplementation(async (prompt) => {
-      const message = String(prompt.message);
+      const message = prompt.message;
       if (message.includes('MCP')) return answers.mcp;
       if (message.includes('Which engines')) return answers.engines;
       return answers.skills;

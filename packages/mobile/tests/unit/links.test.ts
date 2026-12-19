@@ -148,7 +148,7 @@ describe('navigationLink', () => {
         thrown = cause;
       }
       expect(thrown, input).toMatchObject({ code: 'POLICY_DENIED', message: 'navigate refuses a link with credentials' });
-      expect(String((thrown as Error).message), input).not.toContain('pass');
+      expect((thrown as Error).message, input).not.toContain('pass');
     }
   });
 

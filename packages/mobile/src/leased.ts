@@ -55,8 +55,8 @@ export async function prepareLeased(runtime: MobileRuntime, provider: DeviceProv
     });
     if (!isGrantedLease(lease)) throw new Error(REJECTED_LEASE);
     // Held from here on whatever its fields: the provider bills for what it granted, and `release` is owed this same object.
-    held.push(lease as DeviceLease);
-    return lease as DeviceLease;
+    held.push(lease);
+    return lease;
   });
   // Wait for late grants too. A sibling may reject with a failed cleanup instead of the cancellation itself.
   const settled = await Promise.allSettled(requests.map((request, slot) => request.catch((cause: unknown) => {

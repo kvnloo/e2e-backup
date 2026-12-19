@@ -430,7 +430,7 @@ test('needs db', async () => {});
     const context = await host(fake.engine, { app: FAKE_APP, secrets: { CAPTURE: 'capture-secret-123' } });
     const failure: unknown = await context.storage.get().then(() => undefined, (cause: unknown) => cause);
     expect(failure).toMatchObject({ code: 'ENGINE_FAILURE' });
-    expect(String((failure as Error).message)).not.toContain('capture-secret-123');
+    expect((failure as Error).message).not.toContain('capture-secret-123');
     expect((failure as Error).cause).toBeUndefined();
   });
 

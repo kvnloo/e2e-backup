@@ -275,7 +275,7 @@ function checkAgentShape(value: unknown, label: string): AgentConfig | undefined
       );
     }
   }
-  return value as AgentConfig;
+  return value;
 }
 
 /**
