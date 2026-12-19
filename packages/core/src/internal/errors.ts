@@ -455,7 +455,7 @@ export function serializeError(
   const root = extras.projectRoot;
   // The line its failed step reported comes first, so the attempt and the step agree. Else the cause's stack, then the
   // error's own: a cause the runner wrapped, such as the read an assertion's deadline cut off, unwinds through runner
-  // code alone. Node keeps ten frames, so either stack can end before the test line: the step's call stands in.
+  // code alone. If both stacks end before the test line, the step's call stands in.
   const source = root === undefined ? undefined : extras.stepSource ?? sourceLocation(causeStack, root) ?? sourceLocation(error.stack, root) ?? extras.callSite;
   if (source !== undefined) serialized.source = source;
   return serialized;

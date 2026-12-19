@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineCall } from '../../src/engine/index.ts';
+import { TestError } from '../../src/internal/errors.ts';
 import { timeoutOption } from '../../src/internal/options.ts';
-import { Deadline } from '../../src/internal/time.ts';
+import { Deadline, sleep } from '../../src/internal/time.ts';
 import type { LocatorEngine } from '../../src/locator/engine.ts';
 import { AttemptBudget } from '../../src/run/budget.ts';
 import { engineStepFactory, type StepEnvironment } from '../../src/run/engine-steps.ts';
+import { StepRecorder } from '../../src/run/steps.ts';
 
 /** The budget a `kind` step's code is handed, on an engine with `lifecycleTimeout` in a session whose deadline is `deadlineMs`. */
 async function stepBudget(lifecycleTimeout: number | undefined, deadlineMs: number, kind: 'navigation' | 'lifecycle' | 'test' = 'lifecycle', navigationTimeout?: number): Promise<number> {
@@ -61,4 +63,25 @@ describe('a step on the test budget', () => {
     expect(budget).toBeGreaterThan(59_000);
     expect(budget).toBeLessThanOrEqual(60_000);
   });
+});
+
+it('keeps the test frame when a step fails after a timer and more than ten awaits', async () => {
+  const steps = new StepRecorder('attempt');
+  const nested = async (depth: number): Promise<void> => {
+    if (depth > 0) return await nested(depth - 1);
+    await sleep(1);
+    throw new TestError('ASSERTION_FAILED', 'expected two buttons');
+  };
+  const userTest = async () => {
+    await steps.run('assertion', 'expect.toHaveCount', 'button', () => nested(11));
+  };
+  const limit = Error.stackTraceLimit;
+  try {
+    Error.stackTraceLimit = 10;
+    await expect(userTest()).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+    expect(Error.stackTraceLimit).toBe(10);
+    expect(steps.all()[0]?.error?.stack).toContain('userTest');
+  } finally {
+    Error.stackTraceLimit = limit;
+  }
 });

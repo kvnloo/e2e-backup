@@ -10,6 +10,7 @@
  * on all of them.
  */
 
+import { captureFailureStack } from '../internal/error-classes.ts';
 import type { JsonValue } from '../types.ts';
 
 /** A swipe or scroll direction. */
@@ -691,6 +692,7 @@ export class EngineError extends Error {
     options: { retryable: boolean; cause?: unknown },
   ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
+    captureFailureStack(this, new.target);
     this.name = 'EngineError';
     if (options.retryable && !RETRYABLE_ENGINE_ERROR_CODES.has(code)) {
       this.code = 'ENGINE_FAILURE';
