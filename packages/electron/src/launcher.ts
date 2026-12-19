@@ -255,11 +255,12 @@ interface ListedProcess {
 async function listProcesses(name: string, withinMs: number): Promise<ListedProcess[]> {
   const failed = (why: string): Error => new Error(`cannot list the processes still running on ${name}: ${why}`);
   const output = await new Promise<string>((resolve, reject) => {
-    const lister = execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', LIST_LEFTOVERS], { env: { ...process.env, E2E_USER_DATA_NAME: name }, timeout: Math.max(1, withinMs), windowsHide: true }, (error, stdout, stderr) => {
+    const lister = execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', LIST_LEFTOVERS], { env: { ...process.env, E2E_USER_DATA_NAME: name }, timeout: Math.max(1, withinMs), windowsHide: true }, (error, stdout, stderr) => {
       if (error === null) resolve(stdout);
       else reject(failed(error.killed === true ? `PowerShell gave no answer within ${withinMs}ms` : stderr.trim() || error.message));
     });
-    // Windows PowerShell reads its input to the end before it exits, even after its command: the pipe has to end.
+    // Windows PowerShell reads its input to the end before it exits, even after its command: it is told there is none,
+    // and the pipe ends too.
     lister.stdin?.end();
   });
   let parsed: unknown;

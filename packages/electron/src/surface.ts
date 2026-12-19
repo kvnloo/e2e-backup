@@ -88,13 +88,15 @@ function nativeDriver(what: string): DesktopDriver {
 /**
  * Deletes a directory the app wrote in. A file a process of the app still holds fails the delete on Windows: a short
  * retry covers one let go of a moment later, then the processes Chromium started on `userDataDir` are ended and
- * waited for, up to `withinMs`, and the delete is retried while they let go of their files.
+ * waited for, up to `withinMs`, and the delete is retried while they let go of their files. `check`, run after that
+ * wait, throws when the caller was cancelled during it.
  */
-async function removeDirectory(directory: string, userDataDir: string, withinMs: number): Promise<void> {
+async function removeDirectory(directory: string, userDataDir: string, withinMs: number, check?: () => void): Promise<void> {
   try {
     rmSync(directory, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
   } catch {
     await endProcessesOn(userDataDir, withinMs);
+    check?.();
     rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
@@ -258,7 +260,8 @@ export class ElectronSurface {
       budget.check();
       // A disposed handle already deleted it: emptying it again would bring it back.
       this.checkOpen();
-      await removeDirectory(this.userDataDir, this.userDataDir, Math.min(LEFTOVER_MS, budget.deadline.remaining()));
+      await removeDirectory(this.userDataDir, this.userDataDir, Math.min(LEFTOVER_MS, budget.deadline.remaining()), () => budget.check());
+      budget.check();
       // As private as mkdtemp made it: the app's data is no other local user's to list.
       mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 });
     }, operation.signal);

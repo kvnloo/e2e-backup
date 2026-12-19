@@ -202,7 +202,8 @@ export class AppProcess {
           }),
           Math.min(ANSWER_MS, budget.deadline.remaining()),
         ));
-      if (quitting !== true) break;
+      // A quit reported while the probe went unanswered still counts.
+      if (quitting !== true && app.quitting !== true) break;
       // Checked again after a moment, so a veto that comes later is heard.
       if ((await answerWithin(exited, Math.min(QUIT_POLL_MS, budget.deadline.remaining()))) === 'exited') break;
     }

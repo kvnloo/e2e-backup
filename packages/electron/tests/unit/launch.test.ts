@@ -40,6 +40,29 @@ it('does not wait for exit when a blocked main process never reported a quit', a
   }
 });
 
+it('waits for exit when the quit is reported while the probe goes unanswered', async () => {
+  vi.useFakeTimers();
+  try {
+    const app = new AppProcess(resolveOptions({}), new Windows(), new DialogRouter());
+    const busy = new Promise<never>(() => undefined);
+    const exited = new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+    const running = { main: { evaluate: () => busy }, process: { exited }, quitting: false };
+    Object.assign(app, { app: running });
+    const budget = new Budget({ timeoutMs: 5_000, signal: new AbortController().signal, origin: 'test' }, 'app.open');
+    const finished = vi.fn();
+    const wait = budget.run(() => app.waitForPendingExit(budget)).then(finished);
+    await vi.advanceTimersByTimeAsync(100);
+    running.quitting = true;
+    await vi.advanceTimersByTimeAsync(1_899);
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await wait;
+    expect(finished).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('waits for a main process that reported its quit and is then too busy to answer, until it exits', async () => {
   vi.useFakeTimers();
   try {
