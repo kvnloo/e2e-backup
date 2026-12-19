@@ -428,9 +428,14 @@ describe('context device members', () => {
         h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(snapshots[Math.min(taken++, snapshots.length - 1)]), ms)));
       };
       slow([KEYBOARD_UP, moving], 800);
-      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
+      await expect(keys.dismiss()).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringContaining('Read it again'),
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
       slow([moving], 1_000);
+      await expect(keys.dismiss()).rejects.not.toHaveProperty('cause.code', 'ACTION_MAY_HAVE_COMMITTED');
       await expect(keys.isShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
     });
 
