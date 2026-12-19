@@ -482,6 +482,9 @@ export class CdpNetworkManager {
   private readonly responses = new Set<Listener<PageResponse>>();
   private readonly abortListeners = new Set<AbortListener>();
   private readonly aborted = new Map<string, string>();
+  /** How many document requests of each frame a route handler is deciding. */
+  private readonly heldDocuments = new Map<string, number>();
+  private readonly holdListeners = new Set<(frameId: string) => void>();
   private readonly readBody: ReadBody;
   private readonly headers: HeadersMap | undefined;
   private routes: Route[] = [];
@@ -496,6 +499,35 @@ export class CdpNetworkManager {
   onRouteAbort(listener: AbortListener): () => void {
     this.abortListeners.add(listener);
     return () => void this.abortListeners.delete(listener);
+  }
+
+  /** Whether a route handler is deciding a document request of `frameId`: its navigation commits only once the handler does. */
+  holdsDocument(frameId: string): boolean {
+    return this.heldDocuments.has(frameId);
+  }
+
+  /** Runs `listener` with the frame's id each time a handler takes or lets go of its document request; returns the unsubscribe. */
+  onDocumentHold(listener: (frameId: string) => void): () => void {
+    this.holdListeners.add(listener);
+    return () => void this.holdListeners.delete(listener);
+  }
+
+  /** Marks a frame's document request held by a route handler until the returned release, which is idempotent. */
+  private holdDocument(frameId: string): () => void {
+    const notify = (): void => {
+      for (const listener of this.holdListeners) listener(frameId);
+    };
+    this.heldDocuments.set(frameId, (this.heldDocuments.get(frameId) ?? 0) + 1);
+    notify();
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      const count = (this.heldDocuments.get(frameId) ?? 1) - 1;
+      if (count > 0) this.heldDocuments.set(frameId, count);
+      else this.heldDocuments.delete(frameId);
+      notify();
+    };
   }
 
   /** Whether the last request for this URL was aborted by a route. */
@@ -955,6 +987,7 @@ export class CdpNetworkManager {
       await session.send('Fetch.failRequest', { requestId, errorReason: 'Failed' });
     };
     const routes = this.routes.filter((route) => route.matches(request.url) && routeMethodMatches(route.pattern, request.method));
+    const release = routes.length > 0 && event.resourceType === 'Document' ? this.holdDocument(frameId) : () => undefined;
     const next = async (): Promise<void> => {
       const route = routes.shift();
       if (!route) return resume();
@@ -967,6 +1000,8 @@ export class CdpNetworkManager {
         } catch (cause) {
           return Promise.reject(cause);
         }
+        // A fallback hands the request to the next handler, which holds it in turn.
+        if (name !== 'fallback') release();
         decision = decision.catch(async (cause: unknown) => {
           // The page can cancel the request while its route handler is awaiting something else.
           if (cause instanceof ProtocolError && cause.message.endsWith('Invalid InterceptionId.')) return;
@@ -1019,6 +1054,7 @@ export class CdpNetworkManager {
     try {
       await next();
     } finally {
+      release();
       state.activeRoutes -= 1;
       if (state.activeRoutes === 0 && !this.routes.length && this.sessions.get(session) === state) await this.configure(session, state);
     }

@@ -689,11 +689,9 @@ describe('browser route and waitForResponse decisions', () => {
     });
     await browser.shown.navigate('/reload-commit-then-beforeunload');
     const seen: string[] = [];
-    let answer!: () => void;
-    const answered = new Promise<void>((resolve) => { answer = resolve; });
     const off = await browser.onDialog(async (dialog) => {
-      seen.push(dialog.type);
-      await answered;
+      // The page answers no reads while its dialog waits on this handler: the title reads empty rather than wait for itself.
+      seen.push(`${dialog.type}:${await browser.shown.title()}`);
       await dialog.dismiss();
     });
     try {
@@ -703,16 +701,11 @@ describe('browser route and waitForResponse decisions', () => {
       const [input] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } } }, call({ timeoutMs: 5_000 }));
       await surface.perform(input!.ref, { kind: 'fill', value: 'dirty', sensitive: false }, call({ timeoutMs: 5_000 }));
       await page.evaluate(() => { setTimeout(() => { location.href = '/other'; }, 0); });
-      await vi.waitFor(() => expect(seen).toEqual(['beforeunload']));
+      await vi.waitFor(() => expect(seen).toEqual(['beforeunload:']));
       releaseImage();
-      // The page answers no reads while the dialog is open: the title waits for it to close instead of reading empty.
-      const title = browser.shown.title();
-      expect(await Promise.race([title, new Promise((resolve) => setTimeout(() => resolve('pending'), 200))])).toBe('pending');
-      answer();
       await reloading;
-      expect(await title).toBe('Reload Committed');
+      expect(await browser.shown.title()).toBe('Reload Committed');
     } finally {
-      answer();
       releaseImage();
       await off();
     }

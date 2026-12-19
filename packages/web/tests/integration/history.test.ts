@@ -306,28 +306,73 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
       });
     });
 
-    it.skipIf(name !== 'chromium')('on Chromium, back that another navigation supersedes fails instead of passing on that navigation\'s page', async () => {
+    /** Holds the document request for `url` until the returned release; `requested` resolves once the browser asks for it. */
+    async function holdDocument(browser: Driver, url: string): Promise<{ requested: Promise<void>; release: () => void }> {
+      let arrived!: () => void;
+      const requested = new Promise<void>((resolve) => { arrived = resolve; });
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => { release = resolve; });
+      await browser.route(url, async (route) => {
+        arrived();
+        await released;
+        await route.continue().catch(() => undefined);
+      });
+      return { requested, release };
+    }
+
+    const REPLACED = { code: 'ACTION_FAILED', message: expect.stringContaining('another navigation replaced the move back') };
+
+    it.skipIf(name !== 'chromium')('on Chromium, back that another navigation or a later back replaces fails instead of passing on that page', async () => {
       await attempt(async (browser) => {
         await browser.shown.navigate('/');
         await browser.shown.navigate('/form');
-        let arrived!: () => void;
-        const requested = new Promise<void>((resolve) => { arrived = resolve; });
-        let release!: () => void;
-        const released = new Promise<void>((resolve) => { release = resolve; });
-        await browser.route(`${app.url}/`, async (route) => {
-          arrived();
-          await released;
-          await route.continue().catch(() => undefined);
-        });
+        await browser.shown.navigate('/login');
+        const form = await holdDocument(browser, `${app.url}/form`);
+        try {
+          const first = browser.shown.back();
+          first.catch(() => undefined);
+          await form.requested;
+          // The second move counts from the entry the first is loading, so it goes to `/` and replaces it.
+          await browser.shown.back();
+          await expect(first).rejects.toMatchObject(REPLACED);
+          expect(await browser.shown.url()).toBe(`${app.url}/`);
+        } finally {
+          form.release();
+        }
+        await browser.unrouteAll();
+        await browser.shown.navigate('/form');
+        const home = await holdDocument(browser, `${app.url}/`);
         try {
           const back = browser.shown.back();
           back.catch(() => undefined);
-          await requested;
+          await home.requested;
           await browser.shown.navigate('/login');
-          await expect(back).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('net::ERR_ABORTED') });
+          await expect(back).rejects.toMatchObject(REPLACED);
           expect(await browser.shown.url()).toBe(`${app.url}/login`);
         } finally {
-          release();
+          home.release();
+        }
+      });
+    });
+
+    it.skipIf(name !== 'chromium')('on Chromium, back to another document waits past a fragment the page moves to meanwhile', async () => {
+      await attempt(async (browser) => {
+        await browser.shown.navigate('/');
+        await browser.shown.navigate('/form');
+        // The browser asks the page about leaving before it requests the entry's document, so the fragment moves while that request waits.
+        await inPage(browser, "addEventListener('beforeunload', () => setTimeout(() => { location.href = '/form#section'; }, 0))");
+        const home = await holdDocument(browser, `${app.url}/`);
+        try {
+          const back = browser.shown.back();
+          back.catch(() => undefined);
+          await home.requested;
+          await expect.poll(() => browser.shown.url()).toBe(`${app.url}/form#section`);
+          expect(await Promise.race([back.then(() => 'landed'), setTimeout(200, 'pending')])).toBe('pending');
+          home.release();
+          await back;
+          expect(await browser.shown.url()).toBe(`${app.url}/`);
+        } finally {
+          home.release();
         }
       });
     });

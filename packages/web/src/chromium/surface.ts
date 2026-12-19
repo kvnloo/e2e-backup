@@ -792,6 +792,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       ...(settings.timezoneId === undefined ? {} : { timezoneId: settings.timezoneId }),
       ...(settings.touchscreen ? { touchscreen: true } : {}),
       onDialog: (dialog) => void this.dialogs.dispatch(dialog),
+      routes: binding.network,
       onSession: (session, info) => this.sessionStarted(binding, targetId, session, info, options.popupUrl),
     });
     binding.pages.set(targetId, page);
@@ -1045,6 +1046,8 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
           budget.signal.throwIfAborted();
           const sessionId = found.get(tab.page.targetId);
           if (sessionId === undefined) {
+            // The original can close after it was verified: recovery fails rather than show another tab in its place.
+            if (tab.page.targetId === attached.targetId) throw recoveryFailed('the original page no longer exists');
             this.tabs.drop(tab);
             continue;
           }
