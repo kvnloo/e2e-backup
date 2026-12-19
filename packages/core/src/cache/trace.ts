@@ -126,6 +126,8 @@ export interface TraceTargetDescriptor {
   readonly inputPurpose?: string;
   /** A veto on a control found by ID, never a fallback locator. */
   readonly actionLabel?: string;
+  /** Only a hand-authored pattern may vary the trailing counter. */
+  readonly actionLabelPattern?: string;
   /** Require the app's exact message in a system dialog whose title varies across OS releases. */
   readonly alertText?: string;
   /** Key of the container the target sat in (a row's first cell); relocation requires the same. */
@@ -516,6 +518,7 @@ export const DESCRIPTOR_FIELDS = [
   'within',
   'withinTestId',
   'actionLabel',
+  'actionLabelPattern',
   'alertText',
 ] as const;
 
@@ -524,7 +527,7 @@ export const DESCRIPTOR_FIELDS = [
  * a test supplied can reappear. `role`, `selector`, and `inputPurpose` are
  * vocabulary, never screen text.
  */
-const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId', 'actionLabel', 'alertText'] as const;
+const DESCRIPTOR_TEXT_FIELDS = ['name', 'text', 'testId', 'placeholder', 'within', 'withinTestId', 'actionLabel', 'actionLabelPattern', 'alertText'] as const;
 
 /** A string rewrite; `undefined` means the text cannot be rewritten and the whole trace is unusable. */
 export type TraceTextMap = (text: string) => string | undefined;
