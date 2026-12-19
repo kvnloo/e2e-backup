@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EngineCall } from '../../src/engine/index.ts';
+import { EngineError, type EngineCall } from '../../src/engine/index.ts';
 import { TestError } from '../../src/internal/errors.ts';
 import { timeoutOption } from '../../src/internal/options.ts';
 import { Deadline, sleep } from '../../src/internal/time.ts';
@@ -67,20 +67,22 @@ describe('a step on the test budget', () => {
 
 it('keeps the test frame when a step fails after a timer and more than ten awaits', async () => {
   const steps = new StepRecorder('attempt');
-  const nested = async (depth: number): Promise<void> => {
-    if (depth > 0) return await nested(depth - 1);
+  const nested = async (depth: number, createError: () => Error): Promise<void> => {
+    if (depth > 0) return await nested(depth - 1, createError);
     await sleep(1);
-    throw new TestError('ASSERTION_FAILED', 'expected two buttons');
+    throw createError();
   };
-  const userTest = async () => {
-    await steps.run('assertion', 'expect.toHaveCount', 'button', () => nested(11));
+  const userTest = async (createError: () => Error) => {
+    await steps.run('assertion', 'expect.toHaveCount', 'button', () => nested(11, createError));
   };
   const limit = Error.stackTraceLimit;
   try {
     Error.stackTraceLimit = 10;
-    await expect(userTest()).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
+    await expect(userTest(() => new TestError('ASSERTION_FAILED', 'expected two buttons'))).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
     expect(Error.stackTraceLimit).toBe(10);
     expect(steps.all()[0]?.error?.stack).toContain('userTest');
+    await expect(userTest(() => new EngineError('ENGINE_FAILURE', 'read failed', { retryable: false }))).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    expect(steps.all()[1]?.error?.stack).toContain('userTest');
   } finally {
     Error.stackTraceLimit = limit;
   }

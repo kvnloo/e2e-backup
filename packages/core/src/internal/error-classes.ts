@@ -35,10 +35,13 @@ export interface E2EErrorOptions {
   details?: ErrorDetails;
 }
 
+const DEFAULT_STACK_TRACE_LIMIT = 10;
+const FAILURE_STACK_FRAMES = 20;
+
 /** Keep the test frame past the runner's awaits and Node's timer frames, respecting a custom stack limit. */
 export function captureFailureStack(error: Error, constructor: new (...args: never[]) => Error): void {
   const limit = Error.stackTraceLimit;
-  if (limit !== 10 || !Reflect.set(Error, 'stackTraceLimit', 20)) return;
+  if (limit !== DEFAULT_STACK_TRACE_LIMIT || !Reflect.set(Error, 'stackTraceLimit', FAILURE_STACK_FRAMES)) return;
   try {
     Error.captureStackTrace(error, constructor);
   } finally {

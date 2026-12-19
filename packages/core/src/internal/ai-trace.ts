@@ -62,7 +62,7 @@ export function withAiTraceStep<T>(
   return runTracedStep(active, work);
 }
 
-/** Promise.finally adds turns that let a cancelled poll report its step as unawaited. */
+/** Settle one microtask after the body so a cancelled poll doesn't report the step as unawaited. */
 async function runTracedStep<T>(active: ActiveScope, work: () => Promise<T>): Promise<T> {
   try {
     return await scopeStorage.run(active, work);
