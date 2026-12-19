@@ -16,7 +16,10 @@ vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return {
     ...actual,
-    execFile: (_file: string, _args: string[], _options: object, done: (error: Error | null, stdout: string) => void) => done(null, JSON.stringify(listing.rows)),
+    execFile: (_file: string, _args: string[], _options: object, done: (error: Error | null, stdout: string, stderr: string) => void) => {
+      done(null, JSON.stringify(listing.rows), '');
+      return {};
+    },
   };
 });
 

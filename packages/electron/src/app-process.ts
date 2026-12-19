@@ -358,7 +358,7 @@ export class AppProcess {
     const connected = process.inspector.then((address) => MainProcess.connect(address, INSPECTOR_CONNECT_MS, log)).catch(() => undefined);
     const main = Promise.race([connected, none]);
     // Node keeps a finished process alive for its inspector's client: let go, or the app never exits.
-    process.onWaitingForInspector(() => void connected.then((client) => client?.close()));
+    process.onWaitingForInspector(() => void connected.then((client) => client?.release(ANSWER_MS)));
     void process.exited.then(() => connected.then((client) => client?.close()));
     const app: RunningApp = { process, main, withoutMain, pages: new Map(), held: new HeldInput(), quitting: false };
     const watched = this.watch(app, setup.events);

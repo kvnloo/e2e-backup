@@ -225,8 +225,8 @@ export class ElectronProcess {
  * deleted. On Windows the helpers an app starts (GPU, network service, crash handler) can outlive it and hold files
  * in the directory, and taskkill cannot reach them through an app that exited. Only a process that Chromium started on
  * the directory is ended: one passed it as `--user-data-dir`, as the app and every helper are, or a crash database in
- * it as `--database`. Another program that merely names a path in it is left alone. Elsewhere this does nothing: the
- * app's kill takes its whole process group.
+ * it as `--database`. Another program that merely names a path in it is left alone. Fails, saying why, when the
+ * processes cannot be listed. Elsewhere this does nothing: the app's kill takes its whole process group.
  */
 export async function endProcessesOn(userDataDir: string, withinMs: number): Promise<void> {
   if (process.platform !== 'win32') return;
@@ -251,18 +251,25 @@ interface ListedProcess {
   readonly CommandLine: string;
 }
 
-/** The processes whose command line holds `name`, or none when they cannot be listed in time. */
+/** The processes whose command line holds `name`; fails, saying why, when they cannot be listed within `withinMs`. */
 async function listProcesses(name: string, withinMs: number): Promise<ListedProcess[]> {
-  const output = await new Promise<string>((resolve) => {
-    execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', LIST_LEFTOVERS], { env: { ...process.env, E2E_USER_DATA_NAME: name }, timeout: Math.max(1, withinMs), windowsHide: true }, (error, stdout) => resolve(error === null ? stdout : ''));
+  const failed = (why: string): Error => new Error(`cannot list the processes still running on ${name}: ${why}`);
+  const output = await new Promise<string>((resolve, reject) => {
+    const lister = execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', LIST_LEFTOVERS], { env: { ...process.env, E2E_USER_DATA_NAME: name }, timeout: Math.max(1, withinMs), windowsHide: true }, (error, stdout, stderr) => {
+      if (error === null) resolve(stdout);
+      else reject(failed(error.killed === true ? `PowerShell gave no answer within ${withinMs}ms` : stderr.trim() || error.message));
+    });
+    // Windows PowerShell reads its input to the end before it exits, even after its command: the pipe has to end.
+    lister.stdin?.end();
   });
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(output);
-    const rows: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
-    return rows.filter((row): row is ListedProcess => typeof row === 'object' && row !== null && typeof (row as ListedProcess).ProcessId === 'number' && typeof (row as ListedProcess).CommandLine === 'string');
+    parsed = JSON.parse(output);
   } catch {
-    return [];
+    throw failed(`PowerShell printed no JSON: ${JSON.stringify(output.slice(0, 200))}`);
   }
+  const rows: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+  return rows.filter((row): row is ListedProcess => typeof row === 'object' && row !== null && typeof (row as ListedProcess).ProcessId === 'number' && typeof (row as ListedProcess).CommandLine === 'string');
 }
 
 /** Whether Chromium started a process with `args` on one of `directories`: its user data in one, or its crash database. */

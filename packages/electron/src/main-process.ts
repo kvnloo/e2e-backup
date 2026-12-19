@@ -5,6 +5,7 @@
  */
 
 import type { LogLocation } from '@e2e-dev/core/engine';
+import { answerWithin } from './budget.ts';
 import { Connection, webSocketTransport } from './cdp/connection.ts';
 import { consoleText, locationOf } from './console-text.ts';
 import { callForPlainData, checkJsonArgument, describeException, functionSource } from './evaluate.ts';
@@ -74,5 +75,15 @@ export class MainProcess {
   /** Disconnects. Node waits for its inspector's clients before it exits, so a quitting app is let go of here. */
   close(): void {
     this.connection.close();
+  }
+
+  /**
+   * Disconnects once every answer the main process already sent has arrived, or after `withinMs`. Node says on stderr
+   * that it waits for the client, and stderr can arrive before the inspector's last answers: an `app.evaluate` whose
+   * function returned as the app quit would lose its result. Node answers in order, so one more answer comes after them.
+   */
+  async release(withinMs: number): Promise<void> {
+    await answerWithin(this.connection.root.send('Runtime.getIsolateId'), withinMs);
+    this.close();
   }
 }
