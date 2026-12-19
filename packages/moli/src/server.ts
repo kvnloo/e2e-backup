@@ -99,7 +99,9 @@ async function startMoli(options: MoliServeOptions, port: number, deadline: numb
 }
 
 /** Keeps a bounded prefix of stderr for startup errors. */
-function collectMoliStderr(stream: Readable): () => Promise<string> {
+function collectMoliStderr(stream: Readable | null | undefined): () => Promise<string> {
+  // Node can report a spawn error before it creates the stderr pipe.
+  if (!stream) return () => Promise.resolve('');
   const chunks: Buffer[] = [];
   let size = 0;
   stream.on('data', (chunk: Buffer) => {
