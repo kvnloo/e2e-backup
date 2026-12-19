@@ -12,7 +12,7 @@ const OPENER = `<title>Opener</title><button onclick="window.open('popup.html')"
 
 // Quit keeps its window busy after it asks the app to quit, so the input is still on its way when the app closes the
 // window.
-const POPUP = `<title>Popup</title>
+const POPUP = `
 <style>body { margin: 0 } button { display: block; border: 0; width: 200px; height: 60px }</style>
 <button onclick="window.close()">CloseOnClick</button>
 <button onmousedown="window.close()">CloseOnMouseDown</button>
@@ -47,6 +47,7 @@ function quit() {
   const end = Date.now() + 1000;
   while (Date.now() < end);
 }
+document.title = 'Popup';
 </script>`;
 
 const MAIN = `const { app, BrowserWindow } = require('electron');
@@ -84,7 +85,9 @@ describe('a window closed by its own input on Electron', () => {
     await using session = await launch(host);
     await session.app.open();
     for (const [name, input] of inputs) {
-      const popup = await session.waitForScreen(() => session.screen.getByRole('button', 'Open').click());
+      await session.screen.getByRole('button', 'Open').click();
+      // Raw keys and taps at a point have no locator to wait for. The popup sets its title after installing its handlers.
+      const popup = await session.waitForScreen({ title: 'Popup' });
       await input(popup);
       await expect.poll(async () => (await session.screens()).length, { message: name }).toBe(1);
     }
@@ -100,11 +103,7 @@ describe('a window closed by its own input on Electron', () => {
       ["press('Shift+Enter')", (popup) => popup.getByRole('button', 'CloseOnClick').press('Shift+Enter')],
       ["keyboard.press('Escape')", (popup) => popup.keyboard.press('Escape')],
       ["keyboard.press('Shift+Enter')", (popup) => popup.keyboard.press('Shift+Enter')],
-      ['tapAt() on mousedown', async (popup) => {
-        // waitForScreen can return before the popup commits its page, and a tap at a point waits for nothing.
-        await expect.poll(() => popup.getByRole('button', 'CloseOnMouseDown').count()).toBe(1);
-        await popup.tapAt({ x: 100, y: 90 });
-      }],
+      ['tapAt() on mousedown', (popup) => popup.tapAt({ x: 100, y: 90 })],
     ]);
   });
 

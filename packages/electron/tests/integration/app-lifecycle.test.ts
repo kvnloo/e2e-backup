@@ -110,8 +110,10 @@ describe('opening the app', () => {
     await using context = await launchApp(`app.whenReady().then(() => {
       const server = ${UNFINISHED_SERVER};
       server.listen(0, '127.0.0.1', () => {
-        new BrowserWindow({ show: false }).loadURL('http://127.0.0.1:' + server.address().port + '/').catch(() => undefined);
-        setTimeout(() => { ${LOADED}; }, 500);
+        const splash = new BrowserWindow({ show: false });
+        // The splash must have a document, but its response never finishes.
+        splash.webContents.once('did-navigate', () => { ${LOADED}; });
+        splash.loadURL('http://127.0.0.1:' + server.address().port + '/').catch(() => undefined);
       });
     });`);
     await context.app.open();
