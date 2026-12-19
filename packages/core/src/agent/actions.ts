@@ -386,7 +386,7 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
   };
 }
 
-/** Keep the label in the event summary without making it a replay constraint. */
+/** A reused ID can point at a different operation even when the role is unchanged. */
 function recordingTarget(
   target: TraceTargetDescriptor | undefined,
   scope: Placement['idScope'],
@@ -394,7 +394,9 @@ function recordingTarget(
 ): TraceTargetDescriptor | undefined {
   if (scope === undefined || scope === 'ambiguous' || !target || target.testId?.includes('<secret:')) return target;
   const { role, testId, inputPurpose, within } = target;
+  const buttonLabel = role === 'button' ? target.name ?? target.text : undefined;
   return {
+    ...(buttonLabel === undefined ? {} : { buttonLabel }),
     ...(role === undefined ? {} : { role }),
     ...(testId === undefined ? {} : { testId }),
     ...(inputPurpose === undefined ? {} : { inputPurpose }),
