@@ -50,6 +50,7 @@ import { outsideApp } from './file-bound.ts';
 import { menuItems, pressMenuPath } from './menu.ts';
 import { nativeCombo } from './native-keys.ts';
 import { locateIn, readWindow, snapshotOf, type ReadContext, type WindowRead } from './locate.ts';
+import { endProcessesOn } from './launcher.ts';
 import { checkLaunchOptions, type ElectronAppDeclaration, type ResolvedElectronOptions } from './options.ts';
 import { retryWhileCommitting } from './page.ts';
 import { Recorder } from './video.ts';
@@ -74,11 +75,27 @@ const TITLE_FLOOR_MS = 100;
 
 const NO_EXTRA: LaunchExtra = { args: [], env: {} };
 
+/** How long the processes an app left on its user-data directory get to end before the directory is deleted anyway. */
+const LEFTOVER_MS = 5_000;
+
 /** The desktop engine's native driver, with the permission it needs to read and drive another app. */
 function nativeDriver(what: string): DesktopDriver {
   const driver = desktopDriver(what);
   requireAccessibility(driver, what);
   return driver;
+}
+
+/**
+ * Deletes a directory the app wrote in. A file a process of the app still holds fails the delete on Windows: those
+ * processes are ended and waited for, and the delete is retried while they let go of their files.
+ */
+async function removeDirectory(directory: string): Promise<void> {
+  try {
+    rmSync(directory, { recursive: true, force: true });
+  } catch {
+    await endProcessesOn(directory, LEFTOVER_MS);
+    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 }
 
 function crashed(): Error {
@@ -181,8 +198,7 @@ export class ElectronSurface {
     for (const directory of [this.userDataDir, this.scratchDir]) {
       if (directory === undefined) continue;
       try {
-        // Retried: Chromium's helper processes can still be closing their files in it.
-        rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await removeDirectory(directory);
       } catch (error) {
         failure ??= { error };
       }
@@ -241,7 +257,7 @@ export class ElectronSurface {
       budget.check();
       // A disposed handle already deleted it: emptying it again would bring it back.
       this.checkOpen();
-      rmSync(this.userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(this.userDataDir);
       // As private as mkdtemp made it: the app's data is no other local user's to list.
       mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 });
     }, operation.signal);

@@ -1,24 +1,40 @@
-import { describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keyChord } from '../../src/actions.ts';
 import { Budget } from '../../src/budget.ts';
 import { DialogRouter } from '../../src/dialogs.ts';
 import { resolveOptions } from '../../src/options.ts';
 import { Windows } from '../../src/windows.ts';
 import { AppProcess, launchEnv } from '../../src/app-process.ts';
-import { processArguments } from '../../src/launcher.ts';
+import { endProcessesOn, processArguments } from '../../src/launcher.ts';
 
-it('does not wait for exit when a blocked main process never confirmed a quit', async () => {
+// What Windows lists as running, as PowerShell's Win32_Process query prints it.
+const listing = vi.hoisted(() => ({ rows: [] as { ProcessId: number; CommandLine: string }[] }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...actual,
+    execFile: (_file: string, _args: string[], _options: object, done: (error: Error | null, stdout: string) => void) => done(null, JSON.stringify(listing.rows)),
+  };
+});
+
+it('waits for a main process too busy quitting to answer, until it exits', async () => {
   vi.useFakeTimers();
   try {
     const app = new AppProcess(resolveOptions({}), new Windows(), new DialogRouter());
-    const blocked = new Promise<never>(() => undefined);
-    const evaluate = vi.fn(() => blocked);
-    Object.assign(app, { app: { main: { evaluate }, process: { exited: blocked } } });
-    const budget = new Budget({ timeoutMs: 3_000, signal: new AbortController().signal, origin: 'test' }, 'app.open');
-    const wait = expect(budget.run(() => app.waitForPendingExit(budget))).resolves.toBeUndefined();
-    await vi.advanceTimersByTimeAsync(3_000);
+    const busy = new Promise<never>(() => undefined);
+    const exited = new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+    Object.assign(app, { app: { main: { evaluate: () => busy }, process: { exited } } });
+    const budget = new Budget({ timeoutMs: 5_000, signal: new AbortController().signal, origin: 'test' }, 'app.open');
+    const finished = vi.fn();
+    const wait = budget.run(() => app.waitForPendingExit(budget)).then(finished);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(finished).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     await wait;
-    expect(evaluate).toHaveBeenCalledOnce();
+    expect(finished).toHaveBeenCalledOnce();
   } finally {
     vi.useRealTimers();
   }
@@ -95,6 +111,52 @@ describe('launchEnv', () => {
 
   it('leaves out empty variable names and variable names holding =', () => {
     expect(launchEnv({ PATH: '/bin', 'LC_ALL=NODE_OPTIONS': '1' }, [{ '': '1', 'NODE_OPTIONS=--inspect': '1', 'A=B': '2', KEPT: 'yes' }])).toEqual({ PATH: '/bin', KEPT: 'yes' });
+  });
+});
+
+describe('endProcessesOn', () => {
+  const platform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    vi.restoreAllMocks();
+  });
+
+  it('on Windows, ends only the processes naming the user-data directory, and waits until they exited', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const parent = mkdtempSync(path.join(tmpdir(), 'e2e-electron-leftovers-'));
+    const directory = path.join(parent, 'e2e-electron-AbC123');
+    mkdirSync(directory);
+    // The engine names the directory as the temp directory gives it; Chromium hands its helpers the resolved path.
+    const resolved = realpathSync.native(directory);
+    listing.rows = [
+      { ProcessId: 101, CommandLine: `"electron.exe" --type=gpu-process --user-data-dir="${resolved}" --gpu-preferences=AAAA` },
+      { ProcessId: 102, CommandLine: `"electron.exe" --type=crashpad-handler "--database=${directory}${path.sep}Crashpad" --annotation=plat=Win64` },
+      { ProcessId: 103, CommandLine: `"electron.exe" --type=renderer --user-data-dir=${directory.toUpperCase()} --lang=en-US` },
+      // Another worker's app, and a directory whose name only starts the same.
+      { ProcessId: 201, CommandLine: `"electron.exe" --type=gpu-process --user-data-dir="${path.join(parent, 'e2e-electron-XyZ789')}"` },
+      { ProcessId: 202, CommandLine: `"other.exe" --user-data-dir="${directory}-backup"` },
+    ];
+    const ended = new Set<number>();
+    const killed: number[] = [];
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 0) {
+        if (ended.has(pid)) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+        return true;
+      }
+      killed.push(pid);
+      // Windows lets go of a killed process's files a moment after the kill.
+      setTimeout(() => ended.add(pid), 150);
+      return true;
+    });
+    try {
+      const started = Date.now();
+      await endProcessesOn(directory, 5_000);
+      expect(killed.toSorted()).toEqual([101, 102, 103]);
+      expect([...ended].toSorted()).toEqual([101, 102, 103]);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 });
 

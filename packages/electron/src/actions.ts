@@ -30,7 +30,7 @@ import type { DevTools } from './devtools.ts';
 import { closedWindow, GONE, invalidState, lostFocus, notActionable, tornDown, unsupported } from './errors.ts';
 import { nextFrame, scrollTarget, viewportSize } from './in-page/node-ops.ts';
 import { MAX_TIMER_MS, type PageTarget } from './page.ts';
-import type { AppWindow, Windows } from './windows.ts';
+import { closedScreen, screenId, type AppWindow, type Windows } from './windows.ts';
 
 /** How long a long press holds by default. */
 const LONG_PRESS_MS = 800;
@@ -45,9 +45,6 @@ const SWIPE_TO_MS = 300;
 
 /** The time between two moves of a paced drag: one frame at 60 Hz. */
 const FRAME_MS = 16;
-
-/** How long an input whose window closed under it waits for the browser to confirm that window's target was destroyed. */
-const CLOSE_CONFIRM_MS = 1_000;
 
 /** How long a pre-input open check waits on the renderer before assuming a busy window is still open and sending the input. */
 const OPEN_CHECK_MS = 50;
@@ -781,7 +778,7 @@ async function click(budget: Budget, window: AppWindow, at: ViewportPoint, optio
 async function closingOwnWindow(budget: Budget, window: AppWindow, input: () => Promise<void>): Promise<void> {
   const { page } = window;
   const navigations = page.documentNavigations;
-  await checkOpen(budget, page);
+  await checkOpen(budget, window);
   try {
     await input();
   } catch (cause) {
@@ -793,13 +790,31 @@ async function closingOwnWindow(budget: Budget, window: AppWindow, input: () => 
   }
 }
 
-/** Fails with `INVALID_STATE` before an input starts in a window that closed. */
-async function checkOpen(budget: Budget, page: PageTarget): Promise<void> {
-  if (page.isClosed() || page.session.isDetached()) throw invalidState('the window closed before the input was sent');
-  // The browser destroys the target of a window that closed a moment after the window's document says it closed, as
-  // one the step before closed does: an input sent in between fails as the window closes, and would read as done.
-  // A busy renderer cannot answer a script probe before the action's input goes out, so bound the probe tightly and
-  // treat no answer in time as open so the input still sends within its budget.
+/**
+ * Fails before an input starts in a window that closed. A window that closed
+ * while its app stays open fails as a call that names it once the engine
+ * heard it closed does: with the closed screen's `ACTION_FAILED`. One that
+ * closed as the app quit, or lost its connection, fails with `INVALID_STATE`.
+ */
+async function checkOpen(budget: Budget, window: AppWindow): Promise<void> {
+  const { page } = window;
+  const navigations = page.documentNavigations;
+  if (await windowOpen(budget, page)) return;
+  if (await closedAlone(page, budget, navigations)) throw closedScreen(budget.call.screenId ?? screenId(window));
+  throw invalidState('the window closed before the input was sent');
+}
+
+/**
+ * Whether the window is still open as an input is about to start. The browser
+ * destroys the target of a window that closed a moment after the window's
+ * document says it closed, as one the step before closed does: an input sent
+ * in between fails as the window closes, and would read as done. A busy
+ * renderer cannot answer a script probe before the action's input goes out,
+ * so the probe is bounded tightly and no answer in time is taken as open, so
+ * the input still sends within its budget.
+ */
+async function windowOpen(budget: Budget, page: PageTarget): Promise<boolean> {
+  if (page.isClosed() || page.session.isDetached()) return false;
   const probeMs = Math.min(OPEN_CHECK_MS, Math.floor(budget.deadline.remaining() / 4));
   const open =
     probeMs > 0
@@ -814,17 +829,18 @@ async function checkOpen(budget: Budget, page: PageTarget): Promise<void> {
           probeMs,
         )
       : undefined;
-  if (open === false || page.isClosed() || page.session.isDetached()) throw invalidState('the window closed before the input was sent');
+  return open !== false && !page.isClosed() && !page.session.isDetached();
 }
 
 /**
  * Whether the window closed while its app stays open: the browser destroyed
  * the window's own target, which it reports a moment after a send to the
- * closing window fails, waited for up to `CLOSE_CONFIRM_MS`, and the app's
- * main process says it is not quitting. Never past the operation's end. A
- * window whose main frame went to another document since it had
- * `navigations` of them navigated rather than closed, and one the caller
- * stopped waiting for is not taken as closed.
+ * closing window fails, and the app's main process says it is not quitting.
+ * Both are waited for within the operation's budget, never a fixed time: a
+ * loaded machine can take longer to report either. A window whose main frame
+ * went to another document since it had `navigations` of them navigated
+ * rather than closed, one that answers it is open stays open (a frame of it
+ * went away), and one the caller stopped waiting for is not taken as closed.
  */
 async function closedAlone(page: PageTarget, budget: Budget, navigations: number): Promise<boolean> {
   const { signal } = budget.call;
@@ -838,8 +854,12 @@ async function closedAlone(page: PageTarget, budget: Budget, navigations: number
           stops.push(page.on('close', done), page.on('navigate', done));
           signal.addEventListener('abort', done, { once: true });
           stops.push(() => signal.removeEventListener('abort', done));
+          // A closing window fails this or answers false, and only its target's end decides.
+          page.session.send('Runtime.evaluate', { expression: '!window.closed', returnByValue: true }).then(({ result }) => {
+            if (result.value === true) done();
+          }, () => undefined);
         }),
-        Math.min(CLOSE_CONFIRM_MS, budget.deadline.remaining()),
+        budget.deadline.remaining(),
       );
     }
   } finally {
@@ -955,15 +975,9 @@ async function touchGesture(
   if (page.touchEmulationError !== undefined) throw page.touchEmulationError;
   const navigations = page.documentNavigations;
   if (generation === undefined) {
-    await checkOpen(budget, page);
+    await checkOpen(budget, window);
   } else {
-    const open = await checkOpen(budget, page).then(
-      () => true,
-      (cause: unknown) => {
-        if (cause instanceof EngineError && cause.code === 'INVALID_STATE') return false;
-        throw cause;
-      },
-    );
+    const open = await windowOpen(budget, page);
     // The open check waits on the renderer, which can take the window to another document meanwhile: a touch then would
     // land on the new one.
     if (!open || page.isClosed() || page.isCrashed() || page.generation !== generation) return false;

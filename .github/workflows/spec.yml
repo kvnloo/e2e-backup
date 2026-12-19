@@ -523,12 +523,18 @@ jobs:
       - name: Build
         run: pnpm --filter @e2e-dev/core --filter @e2e-dev/dom --filter @e2e-dev/otel --filter e2e --filter @e2e-dev/electron run build
       # The engine's own launches and page-side code on real Electron windows.
+      # Every app the workers start, and each of its helpers, is an X client:
+      # room for more than Xvfb's default 256. Xvfb's own output goes to a log
+      # a failed run prints, since an app that finds no display says only that.
       - name: Electron integration tests
         if: ${{ matrix.suite == 'integration' }}
-        run: xvfb-run --auto-servernum pnpm --filter @e2e-dev/electron run test:integration
+        run: xvfb-run --auto-servernum -e /tmp/xvfb.log -s "-screen 0 1280x1024x24 -maxclients 2048" pnpm --filter @e2e-dev/electron run test:integration
       - name: Electron testbed
         if: ${{ matrix.suite == 'testbed' }}
-        run: xvfb-run --auto-servernum pnpm --filter @e2e-dev/electron-testbed test
+        run: xvfb-run --auto-servernum -e /tmp/xvfb.log -s "-screen 0 1280x1024x24 -maxclients 2048" pnpm --filter @e2e-dev/electron-testbed test
+      - name: Print the virtual display's log
+        if: ${{ failure() }}
+        run: cat /tmp/xvfb.log || true
 
   # The same engine on Windows: its own process tree, paths, and environment.
   # A Windows job spends most of a minute before its first test, and the

@@ -160,11 +160,8 @@ describe('a window closed by its own input on Electron', () => {
     await session.app.open();
     const popup = await session.waitForScreen(() => session.screen.getByRole('button', 'Open').click());
     await popup.getByRole('button', 'CloseOnClick').click();
-    // Before the engine hears the window closed, the press finds it closing; after, it finds the screen gone.
-    await expect(popup.keyboard.press('a')).rejects.toBeOneOf([
-      expect.objectContaining({ code: 'APP_NOT_OPEN', message: expect.stringMatching(/the window closed before the input was sent/) }),
-      expect.objectContaining({ code: 'ACTION_FAILED', message: expect.stringMatching(/the screen has closed/) }),
-    ]);
+    // Whether or not the engine heard the window close yet, the app is still open: only the screen is gone.
+    await expect(popup.keyboard.press('a')).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringMatching(/has closed/) });
   });
 
   it('fails a key press whose element closes its window as it takes focus, before the key is sent', async () => {

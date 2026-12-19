@@ -145,7 +145,7 @@ function windowOf(options: WindowOptions = {}): { readonly window: AppWindow; re
     },
   };
   return {
-    window: { page } as unknown as AppWindow,
+    window: { page, serial: 1 } as unknown as AppWindow,
     sent,
     /** Closes the window; `alone` when the browser destroyed its target while the app stays open. */
     close: (alone = false) => {
@@ -780,11 +780,30 @@ describe('a touchscreen', () => {
     expect(touchesOf(sent).filter((event) => event.type === 'touchStart')).toHaveLength(1);
   });
 
-  it('fails a tap whose window closed before the finger went down, and sends nothing', async () => {
+  it.each([
+    ['while its app stays open', true, { code: 'ACTION_FAILED', message: expect.stringMatching(/has closed/) }],
+    ['as its app quit', false, { code: 'INVALID_STATE' }],
+  ])('fails a tap whose window closed %s before the finger went down, and sends nothing', async (_name, alone, failure) => {
     const { window, sent, close } = windowOf();
-    close();
-    await expect(at(window, { kind: 'doubleTap' })).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    close(alone);
+    await expect(at(window, { kind: 'doubleTap' })).rejects.toMatchObject(failure);
     expect(sent).toEqual([]);
+  });
+
+  it('succeeds at a click whose window closed under it when the browser reports the close only after a second', async () => {
+    let gone = false;
+    const closing = windowOf({
+      onOpenCheck: () => {
+        if (gone) throw new Error('Target closed');
+      },
+      onSend: (event) => {
+        if (event.type !== 'mousePressed') return;
+        gone = true;
+        setTimeout(() => closing.close(true), 1_200);
+        throw new Error('Target closed');
+      },
+    });
+    await expect(at(closing.window, { kind: 'tap' }, false)).resolves.toBeUndefined();
   });
 
   it('stops a paced swipe at the first move the window fails, and cancels the finger', async () => {

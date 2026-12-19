@@ -4,8 +4,11 @@
  * what it wrote to stderr, and the kill that takes its whole process tree.
  */
 
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { Deadline, sleep } from '@e2e-dev/core/engine';
 import { Connection, pipeTransport } from './cdp/connection.ts';
 
 /** How many of the app's last stderr lines a failed launch can quote. */
@@ -16,6 +19,19 @@ const TASKKILL_MS = 5_000;
 
 /** How long a process that exited gets to hand over the rest of its stderr. */
 const STDERR_DRAIN_MS = 500;
+
+/** How often a leftover process that was killed is checked for having exited. */
+const LEFTOVER_POLL_MS = 50;
+
+/**
+ * Lists the processes whose command line holds `E2E_USER_DATA_NAME`, any case, as JSON. The name comes in the
+ * environment, never in the script's text.
+ */
+const LIST_LEFTOVERS = [
+  '$name = $env:E2E_USER_DATA_NAME',
+  '$found = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object ProcessId, CommandLine)',
+  'ConvertTo-Json -Compress -InputObject $found',
+].join('; ');
 
 const INSPECTOR_LISTENING = /^Debugger listening on (ws:\/\/\S+)/;
 /** What the Node inspector prints about itself, which is not the app's output. */
@@ -119,7 +135,9 @@ export class ElectronProcess {
       const done = (exit: ProcessExit): void => {
         if (this.exit !== undefined) return;
         // A helper the app started can outlive it, holding the pipes open: the whole group goes, and the pipes with it.
-        this.killGroup();
+        // Windows has no group, and taskkill cannot walk the tree of a process that exited: what is left of the app
+        // there is ended before its files are deleted (`endProcessesOn`).
+        if (process.platform !== 'win32') this.killGroup();
         this.exit = exit;
         running.delete(this);
         this.browser.close();
@@ -197,5 +215,86 @@ export class ElectronProcess {
       // The group is gone already, or was never the process's own: the process itself is still killed.
       if (this.exit === undefined) this.child.kill('SIGKILL');
     }
+  }
+}
+
+/**
+ * Ends the processes still running on `userDataDir` and waits, up to `withinMs`, until they exited, so its files can be
+ * deleted. On Windows the helpers an app starts (GPU, network service, crash handler) can outlive it and hold files
+ * in the directory, and taskkill cannot reach them through an app that exited. Only a process whose command line
+ * names the directory itself, or a path in it, is ended: Chromium hands the app's user-data directory to every
+ * helper, and the directory is the handle's own. Elsewhere this does nothing: the app's kill takes its whole
+ * process group.
+ */
+export async function endProcessesOn(userDataDir: string, withinMs: number): Promise<void> {
+  if (process.platform !== 'win32') return;
+  const deadline = new Deadline(withinMs);
+  // Chromium names the directory by its long path, the engine by the one the temp directory has, which can be 8.3.
+  const directories = new Set([userDataDir, realPath(userDataDir)].map(comparable));
+  const listed = await listProcesses(path.win32.basename(userDataDir), deadline.remaining());
+  const left = listed.filter(({ ProcessId, CommandLine }) => ProcessId !== process.pid && names(CommandLine, directories)).map(({ ProcessId }) => ProcessId);
+  for (const pid of left) {
+    try {
+      process.kill(pid);
+    } catch {
+      // It exited after the listing.
+    }
+  }
+  while (left.some(isRunning) && !deadline.expired()) await sleep(Math.min(LEFTOVER_POLL_MS, deadline.remaining()));
+}
+
+/** A Windows process as `LIST_LEFTOVERS` lists it. */
+interface ListedProcess {
+  readonly ProcessId: number;
+  readonly CommandLine: string;
+}
+
+/** The processes whose command line holds `name`, or none when they cannot be listed in time. */
+async function listProcesses(name: string, withinMs: number): Promise<ListedProcess[]> {
+  const output = await new Promise<string>((resolve) => {
+    execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', LIST_LEFTOVERS], { env: { ...process.env, E2E_USER_DATA_NAME: name }, timeout: Math.max(1, withinMs), windowsHide: true }, (error, stdout) => resolve(error === null ? stdout : ''));
+  });
+  try {
+    const parsed: unknown = JSON.parse(output);
+    const rows: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+    return rows.filter((row): row is ListedProcess => typeof row === 'object' && row !== null && typeof (row as ListedProcess).ProcessId === 'number' && typeof (row as ListedProcess).CommandLine === 'string');
+  } catch {
+    return [];
+  }
+}
+
+/** Whether `commandLine` names one of `directories`, or a path inside one, rather than a longer name that starts the same. */
+function names(commandLine: string, directories: ReadonlySet<string>): boolean {
+  const line = comparable(commandLine);
+  for (const directory of directories) {
+    for (let at = line.indexOf(directory); at !== -1; at = line.indexOf(directory, at + 1)) {
+      const next = line[at + directory.length];
+      if (next === undefined || next === '\\' || next === '"' || next === ' ') return true;
+    }
+  }
+  return false;
+}
+
+/** A Windows path, or a command line, as one compares it: any case, backslashes only, no trailing one. */
+function comparable(text: string): string {
+  return text.toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '');
+}
+
+/** `directory` with every link and short (8.3) name resolved, or as it is when it cannot be. */
+function realPath(directory: string): string {
+  try {
+    return realpathSync.native(directory);
+  } catch {
+    return directory;
+  }
+}
+
+/** Whether a process is still running: one that exists but is not ours to signal still is. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
 }

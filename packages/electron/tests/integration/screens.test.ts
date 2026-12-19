@@ -18,15 +18,16 @@ app.whenReady().then(async () => {
 });`;
 
 describe('screens', () => {
-  // FIXME: app.open() right after the app quits can race the old process's exit: it can return on the dying process,
-  // or time out, and the reads after it fail (ENG-1876).
   it('opens the app again right after it quits on its own, and fails screen reads once the app is closed', async () => {
     await using context = await launchApp(THREE_WINDOWS);
     await context.app.open();
     const pid = await context.app.evaluate(() => process.pid);
 
-    // The quit waits for evaluate to answer: a process that exits first takes the answer with it.
-    await context.app.evaluate(({ app }) => void setImmediate(() => app.quit()));
+    // Answers once the quit began, not before: an open() before it rightly finds the app running.
+    await context.app.evaluate(({ app }) => new Promise<void>((resolve) => {
+      app.once('before-quit', () => resolve());
+      setImmediate(() => app.quit());
+    }));
     await context.app.open();
 
     expect(await context.app.evaluate(() => process.pid)).not.toBe(pid);
