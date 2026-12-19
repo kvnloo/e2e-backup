@@ -3133,7 +3133,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       try {
         await this.command('keyboard.dismiss', run, signal);
       } catch (error) {
-        sent = previous || daemonRequestSent(error) === true;
+        sent = previous || daemonRequestSent(error) === true || (error instanceof EngineError && error.code === 'ACTION_MAY_HAVE_COMMITTED');
         throw error;
       }
     };
@@ -3145,6 +3145,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         await this.dismissKeyboardByGesture(signal, input, dispatch);
       }
     } catch (error) {
+      if (sent) this.markAction(before);
       if (!sent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED' || error.code === 'CANCELLED') throw error;
       // Keep the caller's error while warning replay that the gesture may have moved the screen.
       const cause = new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Check the screen before repeating the dismissal gesture.', { retryable: false, cause: error });
