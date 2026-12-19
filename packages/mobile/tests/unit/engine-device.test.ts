@@ -443,10 +443,15 @@ describe('context device members', () => {
       };
       // After the drag the keyboard slides out: a rejected frame and no key, while each capture takes 800 ms of the 5 s budget.
       slow([KEYBOARD_UP, moving], 800);
-      await expect(keys.dismiss()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
+      await expect(keys.dismiss()).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE',
+        message: expect.stringContaining('Read it again'),
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
-      // A read that never settles fails as still moving, not as a timeout.
+      // The same failure before any drag must not warn the agent about a possible input.
       slow([moving], 1_000);
+      await expect(keys.dismiss()).rejects.not.toHaveProperty('cause.code', 'ACTION_MAY_HAVE_COMMITTED');
       await expect(keys.isShown()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('Read it again') });
     });
 

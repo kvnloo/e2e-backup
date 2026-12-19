@@ -3134,10 +3134,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   /** A complete tree without a visibility probe can still expose the simulator's typing tip. */
-  private async dismissalCapture(signal: AbortSignal, input: InputBudget): Promise<KeyboardReading> {
+  private async dismissalCapture(signal: AbortSignal, input: InputBudget, phase: 'initial' | 'after-gesture'): Promise<KeyboardReading> {
     const { raw, shown } = await this.keyboardReading(signal, input);
     if (this.options.platform === 'ios') {
-      if (typeof shown !== 'boolean' && shown.code === 'ENGINE_FAILURE') throw new EngineError(shown.code, shown.message, { retryable: false });
+      if (typeof shown !== 'boolean' && shown.code === 'ENGINE_FAILURE') {
+        // Replay checks the cause chain before handing an action back to the agent.
+        const cause = phase === 'after-gesture'
+          ? new EngineError('ACTION_MAY_HAVE_COMMITTED', 'The dismissal gesture may have moved the screen. Check the target before trying again.', { retryable: false })
+          : undefined;
+        throw new EngineError(shown.code, shown.message, { retryable: false, cause });
+      }
       if (shown === true && raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot drag to dismiss the keyboard. The ${ORIGIN_UNKNOWN_BOUNDS}`);
     }
     return { raw, shown };
@@ -3151,8 +3157,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * keyboard and the available space after each gesture.
    */
   private async dismissKeyboardByGesture(signal: AbortSignal, input: InputBudget): Promise<void> {
-    let reading = await this.dismissalCapture(signal, input);
-    if (reading.shown !== false && await this.dismissKeyboardTip(reading, signal, input)) reading = await this.dismissalCapture(signal, input);
+    let reading = await this.dismissalCapture(signal, input, 'initial');
+    if (reading.shown !== false && await this.dismissKeyboardTip(reading, signal, input)) reading = await this.dismissalCapture(signal, input, 'after-gesture');
     for (const gesture of ['horizontal', 'vertical', 'interactive'] as const) {
       if (reading.shown !== true) return;
       const { raw } = reading;
@@ -3181,14 +3187,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         const dy = (top + viewport.height) / 2 - point.y;
         await this.command('keyboard.dismiss', (client) =>
           input.swipe(() => client.interactions.pan({ ...point, dx: 0, dy, durationMs: KEYBOARD_PAN_MS }), KEYBOARD_PAN_MS), signal);
-        if ((await this.dismissalCapture(signal, input)).shown === true) break;
+        if ((await this.dismissalCapture(signal, input, 'after-gesture')).shown === true) break;
         return;
       }
       const to = gesture === 'horizontal'
         ? { x: point.x - viewport.width * KEYBOARD_DRAG_RATIO, y: point.y }
         : { x: point.x, y: point.y - viewport.height * KEYBOARD_DRAG_RATIO };
       await this.command('keyboard.dismiss', (client) => input.swipe(() => client.interactions.swipe({ from: point, to })), signal);
-      reading = await this.dismissalCapture(signal, input);
+      reading = await this.dismissalCapture(signal, input, 'after-gesture');
     }
     throw new EngineError(
       'UNSUPPORTED_CAPABILITY',
