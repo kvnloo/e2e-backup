@@ -114,6 +114,11 @@ export function hasCause(
   return false;
 }
 
+/** True when any error in the cause chain reports an unknown commit state. */
+export function isUncertainCommit(cause: unknown): boolean {
+  return hasCause(cause, ({ code }) => code === 'ACTION_MAY_HAVE_COMMITTED');
+}
+
 // A test and the runner can load different copies of this module.
 const CALLER_CAUSE = Symbol.for('e2e.caller-cause.v1');
 
