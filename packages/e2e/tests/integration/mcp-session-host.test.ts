@@ -859,18 +859,21 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const coded = host(() => fake);
     const id = sessionId(await coded.open({}));
     const signal = new AbortController().signal;
-    for (const timeout of [undefined, 1234]) {
-      const code = "await app.open(); await screen.navigate('/next'); return context.screen === screen;";
-      const { result } = await coded.call(id, 'run_code', { code, timeout }, { signal });
-      expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('Returned: true') })]);
-      const calls = fake.operations.filter(({ method }) => method.startsWith('navigate('));
-      const [appOpenTimeout, screenNavTimeout] = calls.slice(-2).map((call) => call.timeoutMs);
-      expect(appOpenTimeout).toBeGreaterThanOrEqual(119_000);
-      expect(appOpenTimeout).toBeLessThanOrEqual(120_000);
-      expect(screenNavTimeout).toBe(timeout ?? 5_000);
+    // Both calls pass the remaining budget to the engine. Keep the deadline from ticking between reads.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (const timeout of [undefined, 1234]) {
+        const code = "await app.open(); await screen.navigate('/next'); return context.screen === screen;";
+        const { result } = await coded.call(id, 'run_code', { code, timeout }, { signal });
+        expect(result.content).toEqual([expect.objectContaining({ text: expect.stringContaining('Returned: true') })]);
+        const calls = fake.operations.filter(({ method }) => method.startsWith('navigate('));
+        expect(calls.slice(-2).map((call) => call.timeoutMs)).toEqual([120_000, timeout ?? 5_000]);
+      }
+      expect(extensions).toBe(1);
+    } finally {
+      vi.useRealTimers();
+      await coded.close('done');
     }
-    expect(extensions).toBe(1);
-    await coded.close('done');
   });
 
   it("exposes engine members to run_code only through context and lists none of core's own", async () => {

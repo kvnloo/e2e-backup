@@ -712,8 +712,14 @@ describe('app steering hooks', () => {
       await expect(fixtures.app.open(invalid as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     }
     expect(openApp).not.toHaveBeenCalled();
-    await fixtures.app.open({ timeout: 123, restart: true });
-    expect(openApp).toHaveBeenCalledWith({ restart: true }, expect.objectContaining({ timeoutMs: 123 }));
+    // The engine receives the time left on the deadline, which can tick down before the call.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await fixtures.app.open({ timeout: 123, restart: true });
+      expect(openApp).toHaveBeenCalledWith({ restart: true }, expect.objectContaining({ timeoutMs: 123 }));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('rejects a string path passed to app.open() without echoing credentials, suggesting navigate only when available', async () => {

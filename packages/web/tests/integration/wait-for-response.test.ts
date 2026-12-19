@@ -228,12 +228,17 @@ describe('context.waitForResponse and waitForRequest', () => {
   it('rejects reading a body that never finishes once its own read step\'s budget runs out', async () => {
     const response = await observe('/api/endless', { timeout: 2_000 });
     expect(response.status).toBe(200);
-    // The read after the wait is a step on the action budget, a little short of it so the read names what it waited for.
+    // Freeze the deadline calculation so the 50ms margin is exact. The body timer still runs.
     operationBudgetMs = 500;
-    await expect(response.text()).rejects.toMatchObject({
-      code: 'ACTION_FAILED',
-      message: 'waitForResponse: response body did not finish within 450ms',
-    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await expect(response.text()).rejects.toMatchObject({
+        code: 'ACTION_FAILED',
+        message: 'waitForResponse: response body did not finish within 450ms',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   /** Opens the page, then runs `requests` in it without waiting on them, as an app's own fetches. */
