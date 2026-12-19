@@ -17,6 +17,7 @@
  * matter whose brain runs the step.
  */
 
+import type { ReplayCheck } from '../cache/checks.ts';
 import type { ScreenPixels, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
 import type { VisionDegradation, StepTurn } from '../run/steps.ts';
 import type {
@@ -491,6 +492,18 @@ export interface StepExecutorContext {
    */
   readonly replayedPrefix?: ReplayedPrefix;
   /**
+   * When recording, turn the model's observations into durable checks.
+   * A string explains a rejected proposal so the agent can correct it.
+   */
+  readonly recordChecks?: (proposal: unknown) => readonly ReplayCheck[] | string;
+  /**
+   * True when a cached replay already ran this step's actions and its checks
+   * did not confirm the outcome: the executor judges, without acting, whether
+   * the step's outcome holds on the current screen. The harness refuses
+   * every mutating action of such a step.
+   */
+  readonly verifyOnly?: boolean;
+  /**
    * Aborts when the test is cancelled, when the step deadline expires, or on
    * any other hard stop. An executor must stop promptly on abort; the harness
    * settles the step at the hard stop either way, so a late verdict from an
@@ -549,7 +562,7 @@ export interface StepExecutorContext {
 }
 
 /** The part of an executor context required by grammar and project tools. */
-export type ActionContext = Pick<StepExecutorContext, 'target' | 'actions' | 'observe' | 'attachScreenshot'> & {
+export type ActionContext = Pick<StepExecutorContext, 'target' | 'actions' | 'observe' | 'attachScreenshot' | 'verifyOnly'> & {
   readonly budgets: Pick<ExecutorBudgets, 'runTool'>;
   readonly step: Pick<ExecutorStep, 'kind' | 'vision' | 'secrets'>;
 };
@@ -566,6 +579,13 @@ export interface StepVerdict {
   readonly status: StepVerdictStatus;
   readonly summary: string;
   readonly errorCode?: AgentErrorCode;
+  /**
+   * Passed `act` verdicts on a step with `recordChecks` only: up to six checks
+   * of the screen the step ended on, which a cached replay of the step must
+   * pass. The harness validates them and caches no replay when they are
+   * missing or invalid; the verdict itself stands either way.
+   */
+  readonly verify?: readonly ReplayCheck[];
 }
 
 /**

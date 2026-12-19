@@ -101,7 +101,7 @@ describe('filled secrets', () => {
                 // A secure field never shows its value, so the fill alone leaves nothing a replay
                 // could check; the counter is the step's visible effect, which makes it recordable.
                 await context.actions.tap({ id: find((node) => node.role === 'button' && node.name === 'Increment')!.id });
-                return { status: 'passed', summary: 'filled' };
+                return { status: 'passed', summary: 'filled', verify: [{ role: 'status', name: 'Counter', check: 'exact', expected: '1' }] };
               },
             },
           },
@@ -148,9 +148,9 @@ describe('filled secrets', () => {
     expect(store.puts.find((stored) => stored.path === download.path)).toMatchObject({ redaction: 'complete' });
   });
 
-  it('records the executor fill in the cache by the secret name alone, with no value', () => {
-    expect(readEntries(project)).toHaveLength(1);
-    const [entry] = entriesFor(project, 'fills through the executor');
+  it('records the executor fill in the cache by the secret name alone, with no value', async () => {
+    expect(await readEntries(project)).toHaveLength(1);
+    const [entry] = await entriesFor(project, 'fills through the executor');
     expect(entry!.payload.actions).toEqual([
       {
         name: 'typeSecret',

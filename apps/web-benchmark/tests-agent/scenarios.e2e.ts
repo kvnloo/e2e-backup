@@ -120,6 +120,7 @@ const SCENARIOS: readonly Scenario[] = [
   },
   {
     slug: 'otp-auto-advance',
+    live: true,
     goal: 'enter the 6-digit code the page shows into the segmented code inputs and verify it',
     success: 'Code verified',
   },

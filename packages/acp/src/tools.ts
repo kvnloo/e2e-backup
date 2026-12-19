@@ -47,7 +47,7 @@ export interface ActiveStep {
 export function activeStep(ctx: StepExecutorContext, extra: ExtraTools): ActiveStep {
   const active: ActiveStep = {
     ctx,
-    conclusion: createVerdictTool(ctx.step.kind),
+    conclusion: createVerdictTool(ctx.step.kind, { checks: ctx.recordChecks ?? false }),
     halted: undefined,
     denied: undefined,
     calls: [],
@@ -159,13 +159,16 @@ export function stepTools(slot: StepSlot, first: StepExecutorContext, extra: Ext
         if (!readOnly && active.ctx.step.kind === 'assert') {
           throw new Error('this step is an assertion: read the screen and conclude, do not change it');
         }
+        if (!readOnly && active.ctx.verifyOnly === true) {
+          throw new Error('this step only verifies what already ran: read the screen and conclude, do not change it');
+        }
         // A session lists the tools of earlier steps of its attempt too: one this step does not offer runs none of its code, its schema's included.
         if (active.tools[name] === undefined) throw new Error(unavailable(name));
         return answer(active, await validated(tool.inputSchema, args));
       }),
   });
   const widest = widestStep(first);
-  const assertionContext = Object.create(first, { step: { value: { ...first.step, kind: 'assert' } } }) as StepExecutorContext;
+  const assertionContext = Object.create(first, { step: { value: { ...first.step, kind: 'assert' } }, verifyOnly: { value: false } }) as StepExecutorContext;
   const readOnlyTools = createGrammarTools(assertionContext);
   const actions = createGrammarTools(widest) as SdkTools;
   const tools = Object.entries(actions).map(([name, tool]) =>
@@ -183,7 +186,8 @@ export function stepTools(slot: StepSlot, first: StepExecutorContext, extra: Ext
     if (unlisted !== undefined) throw new ConfigurationError('INVALID_CONFIG', `the ${name} tool cannot be listed to an ACP agent: ${unlisted}`);
     tools.push(serve(name, tool, !defined.annotations.mutates, async (active, input) => projectResult(active, name, input, await run(active.tools, name, input))));
   }
-  const conclusion = createVerdictTool().tool as SdkTool;
+  // Listed with verify, which any later step of the session may record; a step that records nothing ignores it.
+  const conclusion = createVerdictTool('act', { checks: true }).tool as SdkTool;
   tools.push({
     name: 'complete_step',
     get description() {
@@ -209,11 +213,13 @@ const TYPE_SECRET =
 /**
  * The first step as the one with the most tools any step of the attempt can
  * get: an action, with a secret, since `type_secret` is built only for a step
- * that declares one. A call of a tool the active step lacks says why.
+ * that declares one, and neither verifying only nor recording nothing. A
+ * call of a tool the active step lacks says why.
  */
 function widestStep(first: StepExecutorContext): StepExecutorContext {
   return Object.create(first, {
     step: { value: { ...first.step, kind: 'act', secrets: [{ name: 'secret', purpose: 'password' }] } },
+    verifyOnly: { value: false },
   }) as StepExecutorContext;
 }
 

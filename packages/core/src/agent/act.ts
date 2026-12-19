@@ -45,7 +45,7 @@ import { appLocation } from '../cache/route.ts';
 import type { StepAccounting } from './step-accounting.ts';
 import { createStepExecution, type StepExecutionBindings } from './step-execution.ts';
 import { failedStepOutcome, StepTraceSession, type StepCacheHost, type StepOutcome } from './step-cache.ts';
-import type { ParamTemplate } from '../cache/template.ts';
+import { templateParams, type ParamTemplate } from '../cache/template.ts';
 
 /** Default exploration ceilings, capped by the configured agent limits. */
 const EXPLORATION_MAX_ACTIONS = 10;
@@ -231,6 +231,7 @@ class ActDispatch {
   /** Timeline index of the step being dispatched. */
   private readonly stepIndex: number;
   private explanation: string | undefined;
+  private verify: StepVerdict['verify'];
   private transcript: string | undefined;
   private turns: StepTurn[] | undefined;
   private sdkModel: ModelInstance | undefined;
@@ -279,11 +280,15 @@ class ActDispatch {
     // Only act steps are cacheable: assertions explore live on every run. An
     // executor that declared `cache: 'off'` sees every step itself.
     const cache = spec.kind === 'act' && agent.executor.cache !== 'off' ? runtime.cache : undefined;
+    if (spec.kind === 'act' && agent.executor.cache === 'off') {
+      runtime.cache?.claimKey('act', spec.instruction, templateParams(spec.params, spec.templates), { name: agent.name, context: agent.agentContext });
+    }
     this.stepCache =
       cache === undefined
         ? undefined
         : new StepTraceSession(this.cacheHost(), {
             cache,
+            assertionTimeout: runtime.config.assertionTimeout,
             instruction: spec.instruction,
             params: spec.params,
             templates: spec.templates,
@@ -338,6 +343,10 @@ class ActDispatch {
       ledger: ledger.text,
       agentContext: this.agent.agentContext,
       ...this.bindings,
+      ...(this.stepCache?.recording ? { recordChecks: this.stepCache.recordChecks.bind(this.stepCache) } : {}),
+      get verifyOnly() {
+        return dispatch.stepCache?.verifyOnly ?? false;
+      },
       attachTranscript: (text) => {
         // Debug detail only: transcripts are model prose and can be large.
         if (this.runtime.debug?.enabled === true && typeof text === 'string' && text !== '') {
@@ -394,7 +403,7 @@ class ActDispatch {
     // A read the verdict did not wait for still ran before it: the recording ends at its gap.
     this.cutToolCalls();
     const model = this.agent.config.model;
-    await this.stepCache?.conclude(outcome, this.explanation, model === undefined ? undefined : { provider: model.provider, model: model.id });
+    await this.stepCache?.conclude(outcome, this.explanation, model === undefined ? undefined : { provider: model.provider, model: model.id }, this.verify);
   }
 
   /**
@@ -453,7 +462,10 @@ class ActDispatch {
       throw this.invented(settled.errorCode);
     }
     this.explanation = settled.summary;
-    if (settled.status === 'passed') return;
+    if (settled.status === 'passed') {
+      this.verify = settled.verify;
+      return;
+    }
     const code =
       isAgentErrorCode(settled.errorCode)
         ? settled.errorCode
@@ -540,6 +552,7 @@ class ActDispatch {
     const feed = this.feed;
     return {
       get traceEligible() { return feed.traceEligible; },
+      latest: () => feed.latest && screenOf(feed.latest, this.runtime.app.base?.origin),
       observe: async (mode) => screenOf(await this.feed.probe(mode), this.runtime.app.base?.origin),
       actions: this.bindings.actions,
       callTool: (call: ReplayToolCall) => this.replayTool(call),

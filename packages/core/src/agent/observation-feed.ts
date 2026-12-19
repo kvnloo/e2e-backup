@@ -505,6 +505,8 @@ export class ObservationFeed {
       signal: this.runtime.engine.signal,
     });
     checkObservedLocation(raw.location, this.runtime.app.base);
+    // An engine cut can hide a second match or an alert. Prompt clipping keeps the full tree.
+    if (raw.kind === 'semantic' && raw.truncated) this.semanticHistory = false;
     if (raw.kind === 'pixels') {
       this.semanticHistory = false;
       this.newest = undefined;

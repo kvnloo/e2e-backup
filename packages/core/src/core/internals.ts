@@ -4,7 +4,7 @@ import type { AttemptSettlement, SurvivedFailure } from '../cache/context.ts';
 import type { StepProgressFact, StepRecord, StepRecorder } from '../run/steps.ts';
 
 /**
- * Watches a session's steps for the agent steps that failed. A test ends at
+ * Watches a session's steps for failed agent steps and assertions. A test ends at
  * its failure; a program may catch one and go on. So each failure settles
  * only the recordings it found unconfirmed, as a run's failure does: dropped,
  * unless only a missing model explains it. Recordings made after it are
@@ -16,8 +16,9 @@ export class FailureWatch {
 
   /** The `onProgress` hook the session's attempt reports its steps to. */
   readonly onProgress = (progress: StepProgressFact, record: StepRecord): void => {
-    // Only an agent step's failure implicates recordings: a program catches a locator's timeout on purpose, to branch.
-    if (progress.phase !== 'end' || progress.kind !== 'agent' || progress.status === 'passed' || this.steps === undefined) return;
+    // A program may catch a locator timeout on purpose to branch.
+    if (progress.phase !== 'end' || progress.status === 'passed' || this.steps === undefined) return;
+    if (progress.kind !== 'agent' && progress.kind !== 'assertion') return;
     const code = progress.error?.code;
     this.failures.push({
       lastVerifiedStepIndex: this.steps.lastVerifiedStepIndex,
@@ -32,13 +33,11 @@ export class FailureWatch {
   }
 
   /**
-   * How the session's recordings settle when it closes. A close is not a
-   * verdict: a program may end, or be interrupted, between a replay and the
-   * check after it, so what no check confirmed is left as it was, neither
-   * written nor evicted.
+   * A completed step has independently checked its outcome. A later failure
+   * still implicates earlier steps without a passing assertion between them.
    */
   settlement(steps: StepRecorder): AttemptSettlement {
     // A copy: a call the close cancels fails after this is read, and that failure is the close's, not the program's.
-    return { lastVerifiedStepIndex: steps.lastVerifiedStepIndex, implicatesUnconfirmed: false, survived: [...this.failures] };
+    return { passed: true, lastVerifiedStepIndex: steps.lastVerifiedStepIndex, implicatesUnconfirmed: false, survived: [...this.failures] };
   }
 }

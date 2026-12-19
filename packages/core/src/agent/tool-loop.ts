@@ -132,7 +132,9 @@ const SAME_TURN_VERDICT_RULE =
   'The runner takes that verdict only after the calls before it in the turn have run, and refuses it, with their results to read, when one of them failed or the last of them changed nothing. Calls after complete_step in a turn do not run. ' +
   'A step that names an outcome to reach or to see (sign in, find, confirm, check that) is not such a step: read the result and conclude on the next turn.';
 
-/** Added to the verdict tool's description, so the model meets the same-turn verdict where it picks the tool too. */
+const RECORDING_RULE =
+  'Read the result of the last action before calling complete_step, even for an action-only step. Return verify based on that result. A verdict sent alongside an action cannot be recorded.';
+
 const SAME_TURN_VERDICT_HINT =
   ' On a step that only lists actions, send it in the same turn as the final action, after it; the runner checks those actions before it takes the verdict.';
 
@@ -265,8 +267,8 @@ class LoopRun {
   private noticedLowClock = false;
   /** A turn asked again (a refused forced choice, an overflow) resends the request that already carries the notice. */
   private noticedWindDown = false;
-  /** The first forced turn left out the reasoning made under the full tool list; a repair turn keeps its own. */
-  private narrowedTools = false;
+  /** Signed reasoning is only reusable under the same tool list. */
+  private offeredTools: 'full' | 'verify' | 'forced' = 'full';
   /** Every turn that ran, oldest first: the debug transcript is rendered from it, the report keeps the tail. */
   private readonly turns: LoopTurn[] = [];
   /** Loop notes from before the first turn. */
@@ -308,6 +310,7 @@ class LoopRun {
   private readonly ranCalls = new Map<string, Promise<string | undefined>>();
   /** The executor's own tools, before the loop wraps them: the loop guard reads their handlers' marks. */
   private executorTools: ToolSet = {};
+  private readonly recordsChecks: boolean;
 
   constructor(
     private readonly ai: AiSdk,
@@ -315,7 +318,8 @@ class LoopRun {
     private readonly context: StepExecutorContext,
     private readonly model: SdkLanguageModel,
   ) {
-    this.conclusion = createVerdictTool(context.step.kind);
+    this.recordsChecks = context.recordChecks !== undefined && context.step.kind === 'act';
+    this.conclusion = createVerdictTool(context.step.kind, { checks: context.recordChecks ?? false });
     this.toolChoice = prefersAutoToolChoice(model, options.providerOptions ?? context.providerOptions)
       ? 'auto'
       : 'required';
@@ -534,7 +538,7 @@ class LoopRun {
     const execute = tool.execute!.bind(tool);
     return {
       ...tool,
-      description: `${tool.description ?? ''}${SAME_TURN_VERDICT_HINT}`,
+      description: `${tool.description ?? ''}${this.recordsChecks ? '' : SAME_TURN_VERDICT_HINT}`,
       execute: async (input: never, options: ToolExecutionOptions<unknown>) => {
         const earlier = this.callsBefore(options.toolCallId).filter((call) => call.toolName !== 'complete_step');
         if (earlier.length === 0 || this.conclusion.concluded()) return execute(input, options);
@@ -554,7 +558,8 @@ class LoopRun {
           return `Rejected: ${name} ${problem} in this turn, so the verdict sent with it was not taken. ` +
             'Read its result above, then act again or call complete_step.';
         }
-        return execute(input, options);
+        // This verdict predates the results of the calls batched with it.
+        return execute(withoutVerify(input), options);
       },
     } as Tool;
   }
@@ -894,13 +899,16 @@ class LoopRun {
     }
 
     const forced = turnsLeft <= FORCED_CONCLUSION_TURNS || this.guardStop !== undefined || lowClock;
-    if (forced && !this.narrowedTools) {
+    const normalTools = this.context.verifyOnly && this.recordsChecks ? 'verify' : 'full';
+    const offered = forced ? 'forced' : normalTools;
+    if (offered !== this.offeredTools) {
       const withoutReasoning = this.hints.afterEdit(prepared, 0);
       if (withoutReasoning !== prepared) {
-        this.note(`before turn ${String(stepNumber + 1)}: only complete_step is offered, so the earlier reasoning is not sent again`);
+        const change = forced ? 'only complete_step is offered' : 'the tool list changed';
+        this.note(`before turn ${String(stepNumber + 1)}: ${change}, so the earlier reasoning is not sent again`);
         prepared = withoutReasoning;
       }
-      this.narrowedTools = true;
+      this.offeredTools = offered;
     }
     // The cache breakpoint rides on the newest message, whatever the turn
     // added; the history the SDK carries forward keeps it there until the
@@ -918,7 +926,12 @@ class LoopRun {
             toolChoice:
               this.toolChoice === 'required' ? { type: 'tool' as const, toolName: 'complete_step' } : 'auto',
           }
-        : { toolChoice: this.toolChoice }),
+        : {
+            toolChoice: this.toolChoice,
+            ...(offered === 'verify'
+              ? { activeTools: ['complete_step', ...Object.keys(this.executorTools).filter((name) => name === 'observe' || name === 'screenshot')] }
+              : {}),
+          }),
     };
   }
 
@@ -950,7 +963,7 @@ class LoopRun {
     if (project !== undefined && project.trim() !== '') {
       parts.push(`Project context:\n${project}`);
     }
-    parts.push(`${VERDICT_RULES}\n- ${SAME_TURN_VERDICT_RULE}\n- ${TOOL_CALLS_ONLY_RULE}`);
+    parts.push(`${VERDICT_RULES}\n- ${this.recordsChecks ? RECORDING_RULE : SAME_TURN_VERDICT_RULE}\n- ${TOOL_CALLS_ONLY_RULE}`);
     return parts.join('\n\n');
   }
 
@@ -1079,6 +1092,13 @@ async function* relayOutputs(
     // Read only part of the way: the output the model gets is unknown.
     settle('did not finish');
   }
+}
+
+/** A `complete_step` input without its checks. */
+function withoutVerify(input: never): never {
+  if (typeof input !== 'object' || input === null || !('verify' in input)) return input;
+  const { verify: _verify, ...rest } = input as Record<string, unknown>;
+  return rest as never;
 }
 
 /**

@@ -679,7 +679,7 @@ test('blocked setup', () => test.setTimeout(10_000));
       expect(modelCalls).toBeGreaterThan(before);
       // Its agent steps read the test's title, as a run's do.
       expect(loopCalls[before]!.prompt).toContain('Test: increments the counter');
-      expect(entriesFor(project, counter.title)).toHaveLength(1);
+      expect(await entriesFor(project, counter.title)).toHaveLength(1);
 
       // The next session replays what the first recorded, with no model call.
       expect((await sessions.open({ test: 'tests/flows.e2e.ts' })).text).toMatch(/^Test "increments the counter" \(tests\/flows\.e2e\.ts:\d+\) passed/);

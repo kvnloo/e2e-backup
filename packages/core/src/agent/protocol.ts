@@ -21,7 +21,10 @@ type JudgmentVerdict = 'holds' | 'fails' | 'inconclusive';
 
 const JUDGMENT_VERDICTS: readonly JudgmentVerdict[] = ['holds', 'fails', 'inconclusive'];
 
-interface JudgmentResponse {
+const ASSERT_PROPERTIES = ['exact', 'checked', 'unchecked'] as const;
+
+export interface JudgmentResponse {
+  readonly verify?: readonly { readonly node: string; readonly check: (typeof ASSERT_PROPERTIES)[number] }[];
   readonly protocolVersion: 'agent-judgment-2';
   readonly explanation: string;
   readonly verdict: JudgmentVerdict;
@@ -39,7 +42,7 @@ const EXPLANATION_MAX_LENGTH = 8192;
  * decides, and a verdict written first was seen to contradict the reasoning
  * that followed it.
  */
-export const JUDGMENT_SCHEMA: JSONSchema7 = {
+export const LIVE_JUDGMENT_SCHEMA: JSONSchema7 = {
   type: 'object',
   additionalProperties: false,
   required: ['protocolVersion', 'explanation', 'verdict'],
@@ -50,17 +53,44 @@ export const JUDGMENT_SCHEMA: JSONSchema7 = {
   },
 };
 
+export const JUDGMENT_SCHEMA: JSONSchema7 = {
+  ...LIVE_JUDGMENT_SCHEMA,
+  required: [...(LIVE_JUDGMENT_SCHEMA.required ?? []), 'verify'],
+  properties: {
+    ...LIVE_JUDGMENT_SCHEMA.properties,
+    verify: {
+      type: 'array', maxItems: 6,
+      items: {
+        type: 'object', additionalProperties: false, required: ['node', 'check'],
+        properties: {
+          node: { type: 'string', minLength: 1, maxLength: 240 },
+          check: { type: 'string', enum: [...ASSERT_PROPERTIES] },
+        },
+      },
+    },
+  },
+};
+
+function validPicks(value: unknown): value is NonNullable<JudgmentResponse['verify']> {
+  return Array.isArray(value) && value.length <= 6 && value.every((item: unknown) => {
+    const pick = asClosedRecord(item, ['node', 'check']);
+    return pick !== null && asBoundedString(pick['node'], 1, 240) !== null && ASSERT_PROPERTIES.some((name) => name === pick['check']);
+  });
+}
+
 export function validateJudgmentResponse(value: unknown): ProtocolValidation<JudgmentResponse> {
-  const record = asClosedRecord(value, ['protocolVersion', 'verdict', 'explanation']);
+  const record = asClosedRecord(value, ['protocolVersion', 'verdict', 'explanation', 'verify']);
   if (record === null) return fail('response is not an agent-judgment-2 object');
   if (record['protocolVersion'] !== 'agent-judgment-2') return fail('unknown protocolVersion');
+  const verify = record['verify'];
+  if (verify !== undefined && !validPicks(verify)) return fail('verify must list up to six observed nodes and their properties');
   const verdict = record['verdict'];
   if (!isJudgmentVerdict(verdict)) return fail('verdict must be "holds", "fails", or "inconclusive"');
   const explanation = asBoundedString(record['explanation'], 0, EXPLANATION_MAX_LENGTH);
   if (explanation === null) return fail('explanation must be a bounded string');
   return {
     ok: true,
-    value: { protocolVersion: 'agent-judgment-2', verdict, explanation },
+    value: { protocolVersion: 'agent-judgment-2', verdict, explanation, ...(verify === undefined ? {} : { verify }) },
   };
 }
 

@@ -6,6 +6,7 @@ import { displayPath, insideProjectRoot } from '../internal/paths.ts';
 import { REPLAY_POLICY_VERSION } from './relocate.ts';
 import {
   buildTraceCacheKey,
+  callDigest,
   createCallIndexer,
   keyContext,
   projectIdentity,
@@ -43,11 +44,13 @@ export type StagedTrace = {
   readonly keyHash: string;
   /** Shared with the recorder until the step passes. */
   readonly step: Readonly<TraceStep>;
+  /** Redact again at flush, after later steps may have resolved more secrets. */
+  readonly prompt?: () => string;
 } & (
   | { readonly kind: 'write'; readonly trace: ActionTrace }
   | { readonly kind: 'keep'; readonly recordedFor: TraceProvenance }
   /** What the step decided itself when it concluded: it evicted its entry, or had nothing to record. */
-  | { readonly kind: 'decided'; readonly outcome: 'evicted' | 'no-change' }
+  | { readonly kind: 'decided'; readonly outcome: 'evicted' | 'no-change' | 'kept' }
 );
 
 /** One step's claimed key: its hash, and the step it names as an entry records it. */
@@ -76,13 +79,8 @@ export interface AgentCacheContext {
    */
   readonly strict: false | { readonly advice: string; readonly recordAdvice: string; readonly recordings?: StoredRecordings };
   /**
-   * Claims one step's key. Not a pure derivation: each claim advances
-   * the per-attempt occurrence index for its agent and signature, which is
-   * what lets a test repeat the same instruction and cache each occurrence
-   * separately.
-   * Exactly one claim per dispatched step, in execution order — the
-   * `StepTraceSession` constructor is the sole caller and owns that
-   * invariant structurally.
+   * Claim once per act, in dispatch order. Even a live-only act can
+   * change the state the next call depends on.
    */
   claimKey(
     kind: TraceCacheKind,
@@ -90,19 +88,14 @@ export interface AgentCacheContext {
     params: Readonly<Record<string, JsonValue>> | undefined,
     agent: CacheAgentIdentity,
   ): ClaimedKey;
-  /**
-   * Trace writes staged during the attempt. A trace is not trusted the moment
-   * its own step passes — the verification step after it is what proves the
-   * flow reached the right state. The runner settles at attempt end via
-   * `settleStagedTraces`.
-   */
+  /** A clean attempt saves checked steps. A failure limits saves to earlier confirmed steps. */
   readonly staged: StagedTrace[];
 }
 
 /**
  * What became of a step's recording. `saved`: written for the next run.
  * `kept`: the entry it replayed, or one holding the same flow, stays as it
- * is. `unconfirmed`: not saved, because no check passed after the step.
+ * is. `unconfirmed`: withheld because the attempt failed before confirmation.
  * `evicted`: the entry was deleted, since it replayed into a failure or a
  * repair. `no-change`: the step passed but changed nothing a replay could
  * check, so there was nothing to record. `not-written`: confirmed, but the
@@ -112,8 +105,8 @@ export interface AgentCacheContext {
 export type CacheWrite = 'saved' | 'kept' | 'unconfirmed' | 'evicted' | 'no-change' | 'not-written';
 
 /**
- * Whether the store already holds this flow: the same actions, paths, anchors,
- * executor, and provenance. The model's summary, the measured end wait, the
+ * Whether the store already holds this flow: the same actions, paths, checks,
+ * and call identity. The model's summary, the
  * key context it was recorded under (which an older entry lacks), and
  * the rule that flagged a gap's typed value (`derived`, which follows how the
  * agent read the value this time) differ between live runs, so a step that
@@ -128,15 +121,23 @@ async function holdsSameFlow(store: CacheStore, keyHash: string, trace: ActionTr
 
 /** The part of a trace that decides what a replay does, as canonical JSON. */
 function flowOf(trace: ActionTrace): string {
-  const { summary: _summary, endWaitMs: _endWaitMs, keyedBy: _keyedBy, recordedBy: _recordedBy, actions, ...flow } = trace;
+  const { summary: _summary, keyedBy: _keyedBy, recordedBy: _recordedBy, recordedFor, executor: _executor, actions, ...flow } = trace;
   return canonicalJson({
     ...flow,
+    call: trace.assertionDigest ? null : callDigest(recordedFor) ?? null,
     actions: actions.map((action) => {
       if (action.name !== 'tool') return action;
       const { derived: _derived, ...gap } = action;
       return gap;
     }),
   });
+}
+
+/** Keep the instruction local to the YAML file, including when repairing provenance. */
+function writeRecording(store: CacheStore, entry: StagedTrace, trace: ActionTrace) {
+  return store instanceof FileCacheStore
+    ? store.write(entry.keyHash, trace, entry.prompt?.())
+    : store.write(entry.keyHash, trace);
 }
 
 /**
@@ -147,16 +148,21 @@ function flowOf(trace: ActionTrace): string {
  * belongs to, and `cache.strict` matches only entries that say so exactly
  * (`rekeyed.ts`).
  */
-async function completeProvenance(store: CacheStore, keyHash: string, recordedFor: TraceProvenance): Promise<void> {
+async function completeProvenance(store: CacheStore, entry: Extract<StagedTrace, { kind: 'keep' }>): Promise<void> {
+  const { keyHash, recordedFor } = entry;
   const existing = await store.read(keyHash);
   if (existing.status !== 'hit') return;
   const stored = existing.entry.payload.recordedFor;
-  const complete = stored?.callIndex !== undefined && stored.identityDigest === recordedFor.identityDigest;
-  if (!complete) await store.write(keyHash, { ...existing.entry.payload, recordedFor });
+  const complete = stored && 'callDigest' in stored
+    ? stored.callDigest === callDigest(recordedFor)
+    : stored?.callIndex !== undefined && stored.identityDigest === recordedFor.identityDigest;
+  if (!complete) await writeRecording(store, entry, { ...existing.entry.payload, recordedFor });
 }
 
 /** How an attempt ended, as the settlement of its staged entries reads it. */
 export interface AttemptSettlement {
+  /** A clean completion confirms checks that core already verified against the recording. */
+  readonly passed?: boolean;
   /** The latest boundary a passing check reached. Only steps completed before it qualify. */
   readonly lastVerifiedStepIndex: number;
   /**
@@ -200,27 +206,9 @@ function recordingFailure(step: Readonly<TraceStep>, failures: readonly Survived
 }
 
 /**
- * Settles the attempt's staged trace writes, and says what became of each
- * step's recording, by step index, for the report to show beside the step's
- * cache mode: what a step decided itself when it concluded, and what the
- * settlement made of the rest. A staged trace is confirmed only
- * when a verification step — a deterministic assertion or an agent judgment
- * (`run/steps.ts`, `StepRunOptions.verifies`) — starts after the action finishes
- * and passes. An act's own verdict is the recording executor's opinion of
- * its work. A later act passing says only that the executor coped with
- * whatever state it found. A passing attempt confirms nothing by itself,
- * so a flow no assertion ever checked is never replayed blind. A failing
- * attempt confirms exactly what had been verified before the failure
- * landed. An unconfirmed trace is
- * not merely withheld: its entry is evicted, so a cached flow implicated in
- * a failure — or one that was never checked — re-records on the next pass
- * instead of replaying a poisoned state forever, unless the settlement says
- * the failure implicates nothing unconfirmed. An interrupted attempt passes
- * no settlement: interruption implicates nothing, so it writes nothing and
- * evicts nothing. An entry a step replayed whole is staged too,
- * so the same rule evicts it when nothing confirmed it; when something did,
- * it is left exactly as it was found, but for what `completeProvenance`
- * writes in.
+ * Save verified recordings after a successful attempt. On failure, retain
+ * only the steps covered by a passing assertion before that failure.
+ * Interruptions and provider outages still withhold unconfirmed writes.
  */
 export async function settleStagedTraces(
   context: AgentCacheContext,
@@ -239,7 +227,7 @@ export async function settleStagedTraces(
     }
     if (settlement === undefined || context.mode !== 'read-write') continue;
     const failure = settlement.survived && recordingFailure(entry.step, settlement.survived);
-    const confirmed = failure === undefined && firstCheck <= settlement.lastVerifiedStepIndex;
+    const confirmed = failure === undefined && (settlement.passed === true || firstCheck <= settlement.lastVerifiedStepIndex);
     try {
       if (!confirmed) {
         // A kept entry existed for certain, so deleting it is an eviction; a
@@ -251,14 +239,14 @@ export async function settleStagedTraces(
       }
       if (entry.kind === 'keep') {
         tell('kept');
-        await completeProvenance(context.store, entry.keyHash, entry.recordedFor);
+        await completeProvenance(context.store, entry);
         continue;
       }
       if (await holdsSameFlow(context.store, entry.keyHash, entry.trace)) {
         tell('kept');
         continue;
       }
-      const written = await context.store.write(entry.keyHash, entry.trace);
+      const written = await writeRecording(context.store, entry, entry.trace);
       tell(written === undefined ? 'not-written' : 'saved');
     } catch {
       // The cache is disposable; a failed flush is a slower next run only.
@@ -305,6 +293,7 @@ export function createAgentCacheContext(options: {
   const project = projectIdentity(options.projectId);
   // One occurrence count per agent: the agent is part of the key, so another
   // agent's call of the same instruction must not renumber this one's.
+  let previousKey: string | undefined;
   const indexers = new Map<string, ReturnType<typeof createCallIndexer>>();
   const nextCallIndex = (agent: CacheAgentIdentity, signature: TraceCallSignature): number => {
     // Folded like the key folds it (`buildTraceCacheKey`): no context is the empty one.
@@ -338,8 +327,12 @@ export function createAgentCacheContext(options: {
         policyVersion: REPLAY_POLICY_VERSION,
         actor: options.actor,
       });
+      // Each act depends on the instructions that produced its starting state.
+      const keyHash = traceCacheKeyHash(previousKey === undefined ? key : { ...key, previousKey });
+      // A read-only assertion cannot change the next action's starting state.
+      if (kind === 'act') previousKey = keyHash;
       return {
-        keyHash: traceCacheKeyHash(key),
+        keyHash,
         context: keyContext(key),
         step: {
           testId: options.testId,

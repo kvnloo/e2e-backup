@@ -43,7 +43,7 @@
  * So is a name inside a greeting ("Jane" under "Welcome back, Jane"); when
  * that name was in fact read off the screen, the replay types last run's
  * value and self-finalizes, backstopped only when the value resurfaces in the
- * end anchors.
+ * replay checks.
  */
 
 import type { DerivedReason } from '../cache/trace.ts';
@@ -139,7 +139,8 @@ function shownReason(needle: string, shown: Iterable<string>): 'whole-node' | 'm
 }
 
 /** Whether the instruction or a param spells the value out: the step's literal input, which replays verbatim. */
-function isLiteral(needle: string, instruction: string, params: Readonly<Record<string, JsonValue>> | undefined): boolean {
+export function isLiteral(value: string, instruction: string, params: Readonly<Record<string, JsonValue>> | undefined): boolean {
+  const needle = normalize(value);
   return normalize(instruction).includes(needle) || paramStrings(params).some((text) => normalize(text).includes(needle));
 }
 

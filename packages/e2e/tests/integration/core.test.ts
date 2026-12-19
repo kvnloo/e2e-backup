@@ -8,6 +8,7 @@ import { createProjectTools, defineTool, getToolContext } from '@e2e-dev/core/ag
 import { unique } from '@e2e-dev/core/lib/params';
 import type { AgentParams, AgentTool, ModelInstance } from '@e2e-dev/core/lib/types';
 import { jsonSchema } from 'ai';
+import { expect as expectScreen } from 'e2e';
 import { z } from 'zod';
 import { launch, prepare, secrets, type Context, type Engine, type SessionEvent, type WindowContext } from '@e2e-dev/core';
 import { defineEngine, type EngineExtension } from '@e2e-dev/core/engine';
@@ -15,6 +16,7 @@ import { localArtifacts } from '@e2e-dev/core/lib/run/artifacts';
 import { launchSession, type SessionOutputOptions } from '@e2e-dev/core/lib/run/automation-session';
 import { startHost } from '@e2e-dev/core/lib/run/standalone';
 import { resolveProjectConfig } from '../../src/config/project.ts';
+import { readEntries } from '../helpers/trace-cache.ts';
 import { createFakeEngine, FAKE_APP, FAKE_STORAGE, type FakeEngineHandle } from '../helpers/fake-engine.ts';
 
 /** A context a fake engine's `launch()` opens, its screens navigating. */
@@ -519,6 +521,8 @@ test('needs db', async () => {});
     describe('project tools on a cached run', () => {
       aroundEach(withAcceleratedClock);
 
+      const paidCheck = [{ role: 'status', name: 'Paid', check: 'visible' }] as const;
+      const savedCheck = [{ role: 'status', name: 'Status', check: 'exact', expected: 'Saved' }] as const;
       type Tools = Record<string, ReturnType<typeof defineTool>>;
       /** One model turn of the checkout: add to cart, a tool call, or check the coupon and pay (two actions). */
       type Turn = 'add' | 'pay' | { readonly toolName: string; readonly input: Record<string, unknown> };
@@ -531,7 +535,7 @@ test('needs db', async () => {});
        * Runs `instruction` `rounds` times on one cache, each round in a new
        * session of one host on `engine`, with `tools(round)` as the agent's
        * tools and `model` answering. `before(round)` runs first, and `done`
-       * waits for the step's effect, which confirms its recording. Returns
+       * waits for the step's effect. Returns
        * each round's result and the cache files as they stood after it.
        */
       const rounds = async (options: {
@@ -570,7 +574,7 @@ test('needs db', async () => {});
           results.push(await session.agent.act(options.instruction, params === undefined ? undefined : { params }));
           await options.done(session);
           await session.dispose();
-          if (options.cache !== false) stored.push(readdirSync(cacheDir).filter((file) => file.endsWith('.json')).map((file) => readFileSync(path.join(cacheDir, file), 'utf8')).join('\n'));
+          if (options.cache !== false) stored.push(readdirSync(cacheDir).filter((file) => file.endsWith('.replay.yaml')).map((file) => readFileSync(path.join(cacheDir, file), 'utf8')).join('\n'));
         }
         return { results, stored };
       };
@@ -601,7 +605,7 @@ test('needs db', async () => {});
           const replayed = Number(/Replay stopped \([^)]*\) after (\d+) of/u.exec(call.prompt)?.[1] ?? 0);
           const turn = turnAt(replayed + call.toolResults.length);
           const screen = [call.prompt, ...call.toolResults].join('\n');
-          if (turn === undefined) return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid' } }];
+          if (turn === undefined) return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid', verify: paidCheck } }];
           if (turn === 'add') return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Add to cart"/) } }];
           if (turn === 'pay') {
             return [
@@ -828,7 +832,7 @@ test('needs db', async () => {});
           const screen = [call.prompt, ...call.toolResults].join('\n');
           if (call.toolResults.length === 0) return [{ toolName: 'lookup_customer', input: { email: 'ada@test' } }];
           if (call.toolResults.length === 1) return [{ toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved', verify: savedCheck } }];
         });
         const scene = (): ScriptedNode[] => {
           const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
@@ -877,7 +881,7 @@ test('needs db', async () => {});
           },
         }, { mutates: false });
         const cacheDir = path.join(dir, 'cache');
-        const entries = () => readdirSync(cacheDir).filter((file) => file.endsWith('.json'));
+        const entries = () => readdirSync(cacheDir).filter((file) => file.endsWith('.replay.yaml'));
         const { stored } = await checkout(['add', { toolName: 'read_code', input: {} }, 'pay'], () => ({ read_code: readCode }), { rounds: 1 });
         expect(entries()).toHaveLength(1);
 
@@ -1011,7 +1015,7 @@ test('needs db', async () => {});
             const options = { toolCallId: 'custom-1', messages: [] } as never;
             // Passes on the first check to answer, as an executor that races two of them does.
             await Promise.race([offered['slow_check']?.execute?.({} as never, options), offered['fast_check']?.execute?.({} as never, options)]);
-            return { status: 'passed', summary: 'paid and checked' };
+            return { status: 'passed', summary: 'paid and checked', verify: paidCheck };
           },
         };
         const cacheDir = path.join(dir, 'cache');
@@ -1054,7 +1058,7 @@ test('needs db', async () => {});
               { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Pay now"/) } },
             ];
           }
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid' } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid', verify: paidCheck } }];
         });
         const { results } = await rounds({
           engine: createFakeEngine({ scene: shop }).engine,
@@ -1097,7 +1101,7 @@ test('needs db', async () => {});
               { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Pay now"/) } },
             ];
           }
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid' } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'paid', verify: paidCheck } }];
         });
         const { results } = await rounds({
           engine: createFakeEngine({ scene: shop }).engine,
@@ -1137,7 +1141,7 @@ test('needs db', async () => {});
           const account = /acct-\d+/u.exec(call.toolResults.join('\n'))?.[0];
           if (account === undefined) return [{ toolName: 'lookup_account', input: { role: 'admin' } }];
           if (call.toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: account } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved', verify: savedCheck } }];
         });
         const { results } = await rounds({ engine: createFakeEngine({ scene: formScene(values) }).engine, model, tools: () => ({ lookup_account: lookupAccount }), instruction: 'save the admin test account', done: saved });
         expect(results[1]).toMatchObject({ modelCalls: 0, cache: { mode: 'self-finalized', replayedActions: 3, totalActions: 3 } });
@@ -1152,7 +1156,7 @@ test('needs db', async () => {});
           const screen = [call.prompt, ...call.toolResults].join('\n');
           const handedOff = call.prompt.includes('Cached replay already performed');
           if (handedOff && call.toolResults.length === 0) return [{ toolName: 'notify', input: {} }];
-          if (handedOff) return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+          if (handedOff) return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved', verify: savedCheck } }];
           if (call.toolResults.length === 0) return [{ toolName: 'read_code', input: {} }];
           if (call.toolResults.length === 1) {
             return [
@@ -1162,7 +1166,7 @@ test('needs db', async () => {});
             ];
           }
           if (call.toolResults.length === 4) return [{ toolName: 'notify', input: {} }];
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved', verify: savedCheck } }];
         });
         const { results, stored } = await rounds({
           engine: createFakeEngine({ scene: formScene(values) }).engine,
@@ -1194,7 +1198,10 @@ test('needs db', async () => {});
               ? [{ toolName: 'select', input: { target: nodeIdFor(screen, /combobox "Plan"/), value: 'Pro' } }]
               : [{ toolName: 'scroll_to', input: { text: 'Order 12' } }];
           }
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done' } }];
+          const verify = verb === 'select'
+            ? [{ role: 'status', name: 'Status', check: 'exact', expected: 'Chosen' }]
+            : [{ role: 'button', name: 'Order 12', check: 'visible' }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'done', verify } }];
         });
         const scene = (): ScriptedNode[] => {
           const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
@@ -1220,7 +1227,7 @@ test('needs db', async () => {});
           const link = /\/verify\?token=tok-\d+/u.exec([...call.toolResults, ...(handedOff ? [call.prompt] : [])].join('\n'))?.[0];
           if (link === undefined) return [{ toolName: 'read_link', input: { address: 'ada@test' } }];
           if (call.toolResults.length === (handedOff ? 0 : 1)) return [{ toolName: 'navigate', input: { url: link } }];
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'verified' } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'verified', verify: [{ role: 'status', name: 'Status', check: 'exact', expected: 'Signed in' }] } }];
         });
         const engine = createFakeEngine({
           scene: () => {
@@ -1264,7 +1271,7 @@ test('needs db', async () => {});
           const code = /code-\d+/u.exec(call.toolResults.join('\n'))?.[0];
           if (code === undefined) return [{ toolName: 'read_code', input: { sentAfter: `batch-${String(run)}` } }];
           if (call.toolResults.length === 1) return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Account"/), value: code } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Save"/) } }];
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved' } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'saved', verify: savedCheck } }];
         });
         const { stored } = await rounds({
           engine: createFakeEngine({ scene: formScene(values) }).engine,
@@ -1299,7 +1306,7 @@ test('needs db', async () => {});
           if (turn === 2) {
             return [{ toolName: 'type', input: { target: nodeIdFor(screen, /textbox "Code"/), value: read } }, { toolName: 'tap', input: { target: nodeIdFor(screen, /button "Verify"/) } }];
           }
-          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'signed in' } }];
+          return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'signed in', verify: [{ role: 'status', name: 'Status', check: 'exact', expected: 'Verified' }] } }];
         });
         const scene = (): ScriptedNode[] => {
           const status: ScriptedNode = { id: 'status', role: 'status', name: 'Status', text: 'Waiting' };
@@ -1352,13 +1359,12 @@ test('needs db', async () => {});
         const { agent } = session;
         const result = await agent.act('checkout with the coupon');
         expect(await session.screen.getByRole('checkbox').isChecked()).toBe(true);
-        // A check after the step confirms its recording.
         await session.screen.getByRole('status', 'Paid').waitFor();
         expect(result.cache?.mode).toBe(round === 1 ? 'missed' : 'self-finalized');
         await session.dispose();
         expect(brain.calls).toBe(1);
       }
-      expect(readdirSync(cacheDir, { recursive: true }).filter((file) => String(file).endsWith('.json'))).toHaveLength(1);
+      expect(readdirSync(cacheDir, { recursive: true }).filter((file) => String(file).endsWith('.replay.yaml'))).toHaveLength(1);
     });
 
     it('replays a recording another host made, since a host\'s token is not part of the key', async () => {
@@ -1373,8 +1379,8 @@ test('needs db', async () => {});
         expect(result.cache?.mode).toBe(round === 1 ? 'missed' : 'self-finalized');
       }
       expect(brain.calls).toBe(1);
-      const entry = readdirSync(cacheDir, { recursive: true }).find((file) => String(file).endsWith('.json'));
-      expect(readFileSync(path.join(cacheDir, String(entry)), 'utf8')).toMatch(/"targetId":\s*"fake"/);
+      const [recording] = await readEntries(cacheDir);
+      expect(recording?.entry.payload.recordedFor?.targetId).toBe('fake');
     });
 
     it('replays a local checkout on a preview host only in the same app environment', async () => {
@@ -1403,6 +1409,16 @@ test('needs db', async () => {});
       });
     });
 
+    it('withholds a new recording when a standalone assertion fails before close', async () => {
+      const cacheDir = path.join(dir, 'cache');
+      await using session = await host(createFakeEngine({ scene: shop }).engine, { name: 'checkout', app: FAKE_APP, agents: { default: { executor: scripted() } }, cache: { dir: cacheDir, mode: 'read-write' } });
+      await session.screen.navigate('/');
+      await session.agent.act('checkout with the coupon');
+      await expect(expectScreen(session.screen.getByRole('status')).toHaveText('Refunded', { timeout: 100 })).rejects.toThrow();
+      await session.dispose();
+      expect(await readEntries(cacheDir)).toHaveLength(0);
+    });
+
     it('keeps a confirmed recording when the context closes after a failure the program caught', async () => {
       const brain = scripted();
       const cacheDir = path.join(dir, 'cache');
@@ -1413,7 +1429,7 @@ test('needs db', async () => {});
       await session.screen.getByRole('button', 'Pay now').waitFor();
       await expect(session.screen.getByRole('button', 'Missing').waitFor({ timeout: 100 })).rejects.toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
       await session.dispose();
-      expect(readdirSync(cacheDir, { recursive: true }).filter((file) => String(file).endsWith('.json'))).toHaveLength(1);
+      expect(readdirSync(cacheDir, { recursive: true }).filter((file) => String(file).endsWith('.replay.yaml'))).toHaveLength(1);
     });
 
     it('drops only what a caught agent failure found unconfirmed, and evicts nothing when a session closes before its check', async () => {
@@ -1425,7 +1441,7 @@ test('needs db', async () => {});
           : brain.runStep(context),
       };
       const cacheDir = path.join(dir, 'cache');
-      const recordings = () => readdirSync(cacheDir, { recursive: true }).filter((file) => String(file).endsWith('.json'));
+      const recordings = () => readdirSync(cacheDir, { recursive: true }).filter((file) => String(file).endsWith('.replay.yaml'));
       await using runtime = prepare(createFakeEngine({ scene: shop }).engine, { cwd: dir, app: FAKE_APP, agents: { default: { executor: flaky } }, cache: { dir: cacheDir, mode: 'read-write' as const } });
       const round = async (steps: (agent: Context['agent'], session: Context) => Promise<void>, name = 'checkout') => {
         const session = await launch(runtime, { name });
@@ -1442,8 +1458,9 @@ test('needs db', async () => {});
         await session.screen.getByRole('button', 'Pay now').waitFor();
       });
       expect(recordings()).toHaveLength(1);
-      // A session that closes between a replay and its check leaves the recording alone.
+      // Repeat the same prefix so checkout has the same key, then close before its check.
       await round(async (agent) => {
+        await fails(agent);
         expect((await agent.act('checkout with the coupon')).cache?.mode).toBe('self-finalized');
       });
       expect(recordings()).toHaveLength(1);
