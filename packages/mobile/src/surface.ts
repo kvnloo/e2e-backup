@@ -1917,7 +1917,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (signal.aborted) throw new EngineError('CANCELLED', 'snapshot cancelled', { retryable: false });
       const startedAt = Date.now();
       try {
-        last = await this.capture(signal, interactiveOnly, budget);
+        last = await this.capture(signal, interactiveOnly, budget, mode);
       } catch (cause) {
         if (backoffMs > 0 && !signal.aborted && cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
           if (this.handle !== handle) throw invalidState('the handle has closed');
@@ -1936,11 +1936,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (this.options.platform !== 'ios' || interactiveOnly) return last;
         return { ...last, focusRead: startedAt - this.lastActionAt < this.transitionMs ? 'transition' : 'settled' };
       }
-      // A retry must not hide motion seen after the caller fixed the point.
-      if (mode === 'point') {
-        const shown = keyboardShownIn(last, true);
-        if (typeof shown !== 'boolean' && shown.settling) return last;
-      }
+      // Core may already have calculated the point from a control that moves during recovery.
+      if (mode === 'point') return last;
     }
     return last;
   }
@@ -1948,11 +1945,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /**
    * Retry once when the iOS runner acquired the tree but
    * failed its own presentation check on it (a viewport it could not read, a
-   * malformed graph). The check is per capture and a capture is a read, so
-   * the retry is safe; a second failure is the runner's and propagates. Each
-   * capture runs under `budget`, so one the budget abandoned is not retried.
+   * malformed graph). A fixed point may go stale during the retry, so
+   * point taps fail on the first error. A capture the budget abandoned
+   * is never retried.
    */
-  private async capture(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget): Promise<RawSnapshot> {
+  private async capture(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget, mode: SnapshotMode): Promise<RawSnapshot> {
     const take = (): Promise<RawSnapshot> =>
       budget.read((requestSignal) =>
         this.timed('snapshot', this.command('snapshot', async (client) => {
@@ -1964,7 +1961,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     try {
       return await take();
     } catch (cause) {
-      if (signal.aborted || !isSnapshotPresentationFailure(cause)) throw cause;
+      if (mode === 'point' || signal.aborted || !isSnapshotPresentationFailure(cause)) throw cause;
       return take();
     }
   }
@@ -2996,30 +2993,21 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   /** Only a node can be resolved again after waiting for the keyboard to settle. */
   private async tapSnapshot(operation: EngineCall, input: InputBudget, point?: ViewportPoint): Promise<void> {
-    const started = Date.now();
     const mode = point === undefined ? 'settle' : 'point';
-    let reading = await this.keyboardReading(operation.signal, input, mode);
-    for (let attempt = 0; ; attempt++) {
-      const { raw, shown } = reading;
-      if (typeof shown !== 'boolean' && shown.settling) {
-        throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
-      }
-      // Even a measured keyboard frame uses the node coordinate space.
-      const keyboard = point && keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
-      const blocked = keyboard && raw.warnings?.includes(ORIGIN_WARNING)
-        ? `Cannot place the keyboard on screen. The ${ORIGIN_UNKNOWN_BOUNDS} Wait for a new capture and check the point again.`
-        : pointCaptureBlock(raw, shown);
-      if (blocked === undefined) {
-        if (!point || !keyboard) return;
-        if (keyboard.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
-        if (keyboard.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
-        return;
-      }
-      // Nodes already got a fresh capture here. Sparse trees have their own retry budget.
-      if (!point || attempt > 0 || raw.snapshotQuality?.state === 'sparse' || input.remainingMs() <= Date.now() - started) throw notActionable(blocked);
-      reading = await this.keyboardReading(operation.signal, input, mode);
-      if (shown === true && reading.shown !== true) throw notActionable('Keyboard visibility changed. Read the tap point again.');
+    const { raw, shown } = await this.keyboardReading(operation.signal, input, mode);
+    if (typeof shown !== 'boolean' && shown.settling) {
+      throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
     }
+    // Even a measured keyboard frame uses the node coordinate space.
+    const keyboard = point && keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
+    if (keyboard && raw.warnings?.includes(ORIGIN_WARNING)) {
+      throw notActionable(`Cannot place the keyboard on screen. The ${ORIGIN_UNKNOWN_BOUNDS} Wait for a new capture and check the point again.`);
+    }
+    const blocked = pointCaptureBlock(raw, shown);
+    if (blocked !== undefined) throw notActionable(blocked);
+    if (!point || !keyboard) return;
+    if (keyboard.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
+    if (keyboard.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
   }
 
   /**
@@ -3129,10 +3117,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const dispatch: DismissalInput = async (run) => {
       // A lost reply can hide a successful input. A refusal cannot undo an earlier gesture.
       const previous = sent;
-      sent = true;
       try {
-        await this.command('keyboard.dismiss', run, signal);
+        await this.command('keyboard.dismiss', (client) => {
+          sent = true;
+          return run(client);
+        }, signal);
       } catch (error) {
+        // An abort can abandon the reply after dispatch or prevent dispatch altogether.
+        if (error instanceof EngineError && (error.code === 'CANCELLED' || (signal.aborted && error.code === 'OPERATION_TIMEOUT'))) throw error;
         sent = previous || daemonRequestSent(error) === true || (error instanceof EngineError && error.code === 'ACTION_MAY_HAVE_COMMITTED');
         throw error;
       }
@@ -3146,7 +3138,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
     } catch (error) {
       if (sent) this.markAction(before);
-      if (!sent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED' || error.code === 'CANCELLED') throw error;
+      if (!sent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED') throw error;
       // Keep the caller's error while warning replay that the gesture may have moved the screen.
       const cause = new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Check the screen before repeating the dismissal gesture.', { retryable: false, cause: error });
       throw new EngineError(error.code, error.message, { retryable: false, cause });

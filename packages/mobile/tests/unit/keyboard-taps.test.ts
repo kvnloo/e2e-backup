@@ -239,7 +239,7 @@ describe('keyboard tap safety', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 40, y: 120 });
   });
 
-  it.each(['sparse', 'invalid viewport', 'truncated', 'missing frame'])('retries a transient %s before a point tap and sends nothing on persistent failure', async failure => {
+  it.each(['sparse', 'invalid viewport', 'truncated', 'missing frame'])('requires a fresh point tap after a transient capture failure (%s)', async failure => {
     const h = harness();
     await openHandle(h);
     const at = { x: 10, y: 125 };
@@ -250,18 +250,17 @@ describe('keyboard tap safety', () => {
       if (failure === 'missing frame') return { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'visibility-only', visible: true } };
       return { nodes: [SETTINGS_NODES[0]], snapshotQuality: { state: 'sparse' }, keyboard: { kind: 'absent' } };
     };
-    h.fake.respond('capture.snapshot', failed);
-    await expect(tap()).rejects.toMatchObject({
-      code: failure === 'invalid viewport' ? 'ENGINE_FAILURE' : 'NOT_ACTIONABLE',
-      retryable: false,
-    });
-    expect(h.fake.methods()).not.toContain('interactions.press');
     let retry = false;
     h.fake.respond('capture.snapshot', () => {
       if (retry) return { ...SETTINGS_SNAPSHOT, keyboard };
       retry = true;
       return failed();
     });
+    await expect(tap()).rejects.toMatchObject({
+      code: failure === 'invalid viewport' ? 'ENGINE_FAILURE' : 'NOT_ACTIONABLE',
+      retryable: false,
+    });
+    expect(h.fake.methods()).not.toContain('interactions.press');
     await tap();
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
   });
@@ -292,13 +291,7 @@ describe('keyboard tap safety', () => {
     const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
     await expect(tap()).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
-    let reads = 0;
-    h.fake.respond('capture.snapshot', () => ({
-      ...SETTINGS_SNAPSHOT,
-      keyboard: ++reads === 1 ? { kind: 'visibility-only', visible: true } : { kind: 'absent' },
-    }));
-    await expect(tap()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('visibility changed') });
-    expect(h.fake.methods()).not.toContain('interactions.press');
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, keyboard: { kind: 'absent' } }));
     await tap();
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
     expect(await box()).toBeDefined();
