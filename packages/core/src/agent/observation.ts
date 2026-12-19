@@ -617,7 +617,7 @@ export function changeShape(observation: AgentObservation): string | undefined {
 export const SETTLE_POLL_MS = 75;
 
 /** What a settle loop needs from its step: the remaining clock and cancellation. */
-interface SettleClock {
+export interface SettleClock {
   remainingMs(): number;
   readonly signal: AbortSignal;
 }
