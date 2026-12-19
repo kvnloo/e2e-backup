@@ -154,7 +154,7 @@ export function pickServices(services: Pick<RunServices, 'wire' | 'call'>, names
   }
 
   // A null prototype keeps a service named `__proto__` as a plain key.
-  const values: Record<string, unknown> = Object.create(null);
+  const values = Object.create(null) as Record<string, unknown>;
 
   for (const name of names) {
     if (Object.hasOwn(data, name)) {
@@ -177,7 +177,7 @@ export function pickServices(services: Pick<RunServices, 'wire' | 'call'>, names
  */
 export function mergeServices(parts: readonly RunServices[]): RunServices {
   // A null prototype keeps a service named `__proto__` as a plain key.
-  const values: Record<string, unknown> = Object.create(null);
+  const values = Object.create(null) as Record<string, unknown>;
 
   for (const part of parts) {
     const data = decode(part.wire.data);
@@ -244,7 +244,7 @@ export async function startServices(
   const hold = (): (() => void) => (registry === undefined ? () => undefined : holdSecretRegistry(registry));
   const started: StartedService[] = [];
   // A null prototype keeps a service named `__proto__` as a plain key.
-  const values: Record<string, unknown> = Object.create(null);
+  const values = Object.create(null) as Record<string, unknown>;
   const functions: { readonly path: ValuePath; readonly call: ServiceFunction }[] = [];
 
   const wire = (): ServiceWire => ({ data: encode(values), functions: functions.map(({ path }) => path) });
@@ -330,7 +330,7 @@ export async function startServices(
       const available = needs.length === 0 ? NO_SERVICES : pickServices(needed ?? { wire: wire(), call }, needs);
       // A null prototype makes a service left out of `needs`, named like a
       // member of `Object.prototype` such as `constructor`, read as `undefined`.
-      const received: Record<string, unknown> = Object.assign(Object.create(null), copyServiceValues(available.wire, available.call));
+      const received = Object.assign(Object.create(null) as Record<string, unknown>, copyServiceValues(available.wire, available.call));
       const value = await startService(name, service, received, signal, started);
 
       if (value === ABORTED) {
@@ -624,7 +624,7 @@ function copyValue(value: unknown, path: ValuePath, check: CopyCheck, inside?: '
 
     if (isPlainObject(value)) {
       // Use a null prototype so a `__proto__` key stays a plain property. This copy is only used for serialization.
-      const copy: Record<string, unknown> = Object.create(null);
+      const copy = Object.create(null) as Record<string, unknown>;
 
       check.copies.set(value, copy);
 
@@ -743,7 +743,7 @@ function describe(value: unknown): string {
     return `a ${typeof value}`;
   }
 
-  const name: unknown = Object.getPrototypeOf(value)?.constructor?.name;
+  const name: unknown = Reflect.getPrototypeOf(value)?.constructor?.name;
 
   return typeof name === 'string' && name !== '' ? `an instance of ${name}` : 'an object with a prototype';
 }
@@ -815,7 +815,10 @@ export function copyServiceValues(wire: ServiceWire, caller: ServiceCaller): Rea
   // Patch in place so objects referenced by multiple paths stay shared.
   for (const [index, path] of wire.functions.entries()) {
     // Read own properties only, so a `__proto__` key never reaches a prototype.
-    const parent = path.slice(0, -1).reduce<unknown>((value, key) => (Object.hasOwn(Object(value), key) ? Reflect.get(Object(value), key) : undefined), values);
+    const parent = path.slice(0, -1).reduce<unknown>((value, key) => {
+      const holder = Object(value) as object;
+      return Object.hasOwn(holder, key) ? Reflect.get(holder, key) : undefined;
+    }, values);
 
     Reflect.set(Object(parent), String(path.at(-1)), serviceFunction(index, `services.${pathLabel(path)}()`, caller));
   }

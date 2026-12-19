@@ -5,7 +5,7 @@
 
 import path from 'node:path';
 import { ConfigurationError, rejectUnknownKeys, type EngineAppDeclaration, type EngineValidateOptions, type EngineValidateResult } from '@e2e-dev/core/engine';
-import { appleUserDefaults, checkLaunchArguments, type ResolvedLaunchArguments } from './launch-arguments.ts';
+import { appleUserDefaults, checkLaunchArguments, isArgumentList, type ResolvedLaunchArguments } from './launch-arguments.ts';
 import type { DesktopPlatform } from './options.ts';
 
 /** What the engine reads of a target's `app`. */
@@ -92,7 +92,7 @@ function nonEmpty(value: unknown, label: string): string | undefined {
 export function launchArgumentList(app: Pick<DesktopApp, 'launchArguments'>, platform: DesktopPlatform): readonly string[] {
   const { launchArguments } = app;
   if (launchArguments === undefined) return [];
-  if (Array.isArray(launchArguments)) return launchArguments;
+  if (isArgumentList(launchArguments)) return launchArguments;
   if (platform !== 'macos') throw new ConfigurationError('INVALID_CONFIG', 'app.launchArguments is an object, which only a macOS app reads; a Windows desktop() target takes a list of command-line arguments');
   return appleUserDefaults(launchArguments);
 }

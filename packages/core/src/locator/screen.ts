@@ -12,7 +12,7 @@ import { isCheckable, isValueControl } from '../internal/roles.ts';
 import { isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { realmSlot } from '../internal/realm-slot.ts';
 import { SCROLL_INTO_VIEW_LIMIT_MS, scrollIntoViewGaveUp, SWIPE, swipeAction, validateSwipeDuration } from '../internal/swipe.ts';
-import { obj } from '../internal/objects.ts';
+import { isReadonlyArray, obj } from '../internal/objects.ts';
 import { isTextMatch, normalizeText } from '../internal/text.ts';
 import type {
   ActionOptions,
@@ -677,7 +677,7 @@ class LocatorImpl extends QueriesImpl implements Locator {
   }
 
   setInputFiles(files: string | readonly string[] | FilePayload | readonly FilePayload[], options?: ActionOptions): Promise<void> {
-    const list: readonly unknown[] = Array.isArray(files) ? [...files] : [files];
+    const list: readonly unknown[] = isReadonlyArray(files) ? [...files] : [files];
     if (list.some((entry) => typeof entry === 'string') && list.some(isPlainObject)) {
       throw new TestError('INVALID_ARGUMENT', 'File paths cannot be mixed with buffers');
     }

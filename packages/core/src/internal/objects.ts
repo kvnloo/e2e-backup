@@ -12,6 +12,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+// `Array.isArray` narrows a readonly array to `any[]`; this keeps its element type.
+export function isReadonlyArray<T>(value: T): value is Extract<T, readonly unknown[]> {
+  return Array.isArray(value);
+}
+
 /** Name an invalid input's type without including its potentially sensitive contents. */
 export function describeType(value: unknown): string {
   if (value === null) return 'null';

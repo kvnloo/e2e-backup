@@ -117,7 +117,7 @@ function forInspect(value: unknown, seen: Map<object, unknown>): unknown {
   if (isError(value)) return inspectsAs(() => format(value));
   const known = seen.get(value);
   if (known !== undefined) return known;
-  const prototype: object | null = Object.getPrototypeOf(value);
+  const prototype = Reflect.getPrototypeOf(value);
   // A subclass or a map of another realm too, under its own prototype, so it reads by its class.
   if (types.isMap(value)) {
     const copy = Object.setPrototypeOf(new Map<unknown, unknown>(), prototype) as Map<unknown, unknown>;

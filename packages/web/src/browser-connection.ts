@@ -214,7 +214,7 @@ function registerSelectorEngines(): Promise<void> {
       Promise.all(
         SELECTOR_ENGINES.map(({ name, source }) =>
           // oxlint-disable-next-line typescript/no-implied-eval -- the source is a built-in selector factory Playwright serializes into the page
-          selectors.register(name, new Function(`return ${source};`)() as () => unknown),
+          selectors.register(name, (new Function(`return ${source};`) as () => () => unknown)()),
         ),
       ),
     )

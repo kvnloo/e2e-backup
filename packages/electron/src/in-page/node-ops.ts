@@ -422,7 +422,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const report: unknown = Reflect.get(globalThis, binding);
       if (typeof report !== 'function') throw new Error(`this world has no ${binding} binding to report through`);
       const registry = Symbol.for(watches);
-      const stops: Map<string, () => void> = Reflect.get(globalThis, registry) ?? new Map();
+      const stops = (globalThis as Record<symbol, Map<string, () => void> | undefined>)[registry] ?? new Map<string, () => void>();
       Reflect.set(globalThis, registry, stops);
       // A change in the document bubbles on to its window, the last stop. One in a shadow root stops at that root: the
       // event is not composed.
@@ -445,7 +445,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // own change reports.
       const changed = (event: Event): void => {
         if (!landedOpen || !event.isTrusted || event.target !== target || target.checked !== want) return;
-        report(id);
+        Reflect.apply(report, undefined, [id]);
         stop();
       };
       // The DOM copies a target's listener list at the start of each phase on it, so a bubble listener added as the

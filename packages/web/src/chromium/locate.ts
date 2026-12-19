@@ -936,7 +936,7 @@ export async function locate(page: CdpPage, requested: LocatorExpression, option
           }
         }
       }
-      const answer = registryIds.length === 0
+      const answer: unknown = registryIds.length === 0
         ? {}
         : (await page.callFunction(inside, CANDIDATE_SCOPED_QUERY, [{ value: registryIds }, { value: [...candidateSelectors] }])).value;
       const table = (typeof answer === 'object' && answer !== null ? answer : {}) as Record<string, Record<string, unknown>>;
@@ -1048,7 +1048,7 @@ export async function locate(page: CdpPage, requested: LocatorExpression, option
           const set = new Set<string>();
           if (Array.isArray(raw)) {
             for (const item of raw) {
-              const normalized = inside === main && item === rootRegistryId ? ROOT_NODE_ID : item;
+              const normalized: unknown = inside === main && item === rootRegistryId ? ROOT_NODE_ID : item;
               if (typeof normalized === 'string') set.add(normalized);
             }
           }

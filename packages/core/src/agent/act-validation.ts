@@ -6,6 +6,7 @@
 
 import { ConfigurationError, TestError } from '../internal/errors.ts';
 import { validateJsonValue } from '../internal/json-value.ts';
+import { isReadonlyArray } from '../internal/objects.ts';
 import { paramPointer, type ParamTemplate } from '../cache/template.ts';
 import { isSecret, requireSecret, type SecretStore } from '../secrets.ts';
 import { isUnique } from '../params.ts';
@@ -168,7 +169,7 @@ function redactJson(
 ): JsonValue {
   pointers.set(at.from, at.to);
   if (typeof value === 'string') return redact(value);
-  if (Array.isArray(value)) {
+  if (isReadonlyArray(value)) {
     return value.map((entry, index) =>
       redactJson(entry, redact, { from: paramPointer(at.from, index), to: paramPointer(at.to, index) }, pointers, api),
     );

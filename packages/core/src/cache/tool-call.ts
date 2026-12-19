@@ -2,6 +2,7 @@
 
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonValue } from '../types.ts';
+import { isReadonlyArray } from '../internal/objects.ts';
 import { MAX_TRACE_INPUT_CHARS } from './trace.ts';
 
 /** Max serialized JSON size admitted for a recorded `callTool` input. */
@@ -41,7 +42,7 @@ export function* jsonWords(value: JsonValue, { keys }: { readonly keys: boolean 
     const next = pending.pop();
     if (typeof next === 'string' || typeof next === 'number') {
       yield next;
-    } else if (Array.isArray(next)) {
+    } else if (isReadonlyArray(next)) {
       for (const item of next) pending.push(item);
     } else if (next !== null && typeof next === 'object') {
       for (const [key, item] of Object.entries(next)) {

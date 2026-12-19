@@ -180,7 +180,7 @@ function splitFile(pairs: readonly TestTargetPair[], fullyParallel: boolean, par
     else if (ordered !== undefined) {gather(scopes, agentKey(ordered, pair.agent), pair);}
     else if (suiteHooks) {
       let tests = hooked.get(pair.agent);
-      if (tests === undefined) hooked.set(pair.agent, (tests = new Map()));
+      if (tests === undefined) hooked.set(pair.agent, (tests = new Map<string, TestTargetPair[]>()));
       gather(tests, pair.test.id, pair);
     } else {gather(alone, agentKey(pair.test.id, pair.agent), pair);}
   }

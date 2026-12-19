@@ -201,7 +201,7 @@ function rawHttpRequest(
 function translateUpstreamError(cause: unknown, signal: AbortSignal): never {
   if (isE2EError(cause)) throw cause;
   if (signal.aborted) {
-    const reason = signal.reason;
+    const reason: unknown = signal.reason;
     if (reason instanceof Error && reason.name === 'TimeoutError') {
       throw new EngineError('OPERATION_TIMEOUT', 'route.fetch timed out', { retryable: false, cause });
     }

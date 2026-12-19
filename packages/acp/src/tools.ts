@@ -371,13 +371,15 @@ const SCHEMA_NAME_MAPS: ReadonlySet<string> = new Set(['$defs', 'definitions', '
 function maskSchema(node: unknown, redact: (text: string) => string): unknown {
   if (Array.isArray(node)) return node.map((item) => maskSchema(item, redact));
   // Only plain data is copied: anything else, such as an instance with its own `toJSON`, goes on as it is.
-  if (typeof node !== 'object' || node === null || ![Object.prototype, null].includes(Object.getPrototypeOf(node))) return node;
+  if (typeof node !== 'object' || node === null) return node;
+  const prototype: unknown = Object.getPrototypeOf(node);
+  if (prototype !== Object.prototype && prototype !== null) return node;
   return Object.fromEntries(
-    Object.entries(node).map(([key, value]) => {
+    Object.entries(node).map(([key, value]: [string, unknown]) => {
       if (key === 'description' || key === 'title' || key === '$comment') return [key, typeof value === 'string' ? redact(value) : value];
       if (SCHEMA_APPLICATORS.has(key)) return [key, maskSchema(value, redact)];
       if (SCHEMA_NAME_MAPS.has(key) && typeof value === 'object' && value !== null && !Array.isArray(value)) {
-        return [key, Object.fromEntries(Object.entries(value).map(([name, schema]) => [name, maskSchema(schema, redact)]))];
+        return [key, Object.fromEntries(Object.entries(value).map(([name, schema]: [string, unknown]) => [name, maskSchema(schema, redact)]))];
       }
       return [key, value];
     }),

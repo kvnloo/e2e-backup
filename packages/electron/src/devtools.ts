@@ -200,7 +200,7 @@ export class DevTools {
         awaitPromise: true,
       });
       if (exceptionDetails !== undefined) throw new Error(thrown(exceptionDetails));
-      return result.value;
+      return result.value as T;
     });
   }
 

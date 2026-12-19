@@ -58,7 +58,7 @@ export function guardKeyboard<T extends object>(keyboard: T, owner = 'screen'): 
     get(_target, name) {
       const method: unknown = Reflect.get(keyboard, name);
       if (typeof method !== 'function' || Object.hasOwn(Object.prototype, name)) return method;
-      return async (...args: unknown[]) => {
+      return async (...args: unknown[]): Promise<unknown> => {
         if (args.some(isSecret)) throw new ConfigurationError('POLICY_DENIED', `${owner}.keyboard.${String(name)} cannot take a secret: fill it into a field with locator.fill`);
         return Reflect.apply(method, keyboard, args);
       };

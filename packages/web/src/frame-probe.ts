@@ -1,10 +1,14 @@
 import { TestError, type LocatorExpression } from '@e2e-dev/core/engine';
 
+function isFramePath(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.length >= 2 && value.every((part) => typeof part === 'string' && part !== '');
+}
+
 /** A probe returns all matches if they include the observed target, otherwise none. */
 export function frameProbe(expression: LocatorExpression) {
   if (expression.kind !== 'custom' || expression.type !== 'observedTarget') return undefined;
   const { value, source } = expression;
-  const validPath = Array.isArray(value) && value.length >= 2 && value.every((part) => typeof part === 'string' && part !== '');
+  const validPath = isFramePath(value);
   if (!validPath || expression.scope !== undefined || source === undefined || !probeQuery(source)) {
     throw new TestError('INVALID_LOCATOR', 'an observed target needs a node id, a frame path and a semantic query');
   }

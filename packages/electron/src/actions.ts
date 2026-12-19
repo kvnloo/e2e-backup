@@ -291,7 +291,7 @@ async function readChecked(step: Step): Promise<boolean | null> {
   const own = await devtools.callOn(window.page, backendNodeId, 'readChecked');
   if (own !== null) return own;
   const { nodes } = await window.page.session.send('Accessibility.getPartialAXTree', { backendNodeId, fetchRelatives: false });
-  const checked = nodes[0]?.properties?.find((property) => property.name === 'checked')?.value.value;
+  const checked: unknown = nodes[0]?.properties?.find((property) => property.name === 'checked')?.value.value;
   // A mixed checkbox is not checked: check() clicks it.
   return checked === undefined ? null : checked === true || checked === 'true';
 }

@@ -541,6 +541,7 @@ function normalizeTests(tests: unknown, projectRoot: string): readonly string[] 
   if (list.length === 0) {
     throw new ConfigurationError('INVALID_CONFIG', 'tests must not be empty');
   }
+  const globs: string[] = [];
   for (const glob of list) {
     if (typeof glob !== 'string' || glob === '') {
       throw new ConfigurationError(
@@ -548,15 +549,16 @@ function normalizeTests(tests: unknown, projectRoot: string): readonly string[] 
         `tests must be a glob or a list of globs relative to the project root, got ${describeValue(glob)} in the list`,
       );
     }
+    globs.push(glob);
   }
-  if (compileGlobList(list).include.length === 0) {
+  if (compileGlobList(globs).include.length === 0) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      `tests has only "!" exclusions, which select nothing; add a glob that selects files, such as ["tests/**/*.e2e.ts", ${list.map((glob) => JSON.stringify(glob)).join(', ')}]`,
+      `tests has only "!" exclusions, which select nothing; add a glob that selects files, such as ["tests/**/*.e2e.ts", ${globs.map((glob) => JSON.stringify(glob)).join(', ')}]`,
     );
   }
-  for (const entry of list as readonly string[]) rejectDirectoryEntry(entry, projectRoot);
-  return [...new Set(list)];
+  for (const entry of globs) rejectDirectoryEntry(entry, projectRoot);
+  return [...new Set(globs)];
 }
 
 /**

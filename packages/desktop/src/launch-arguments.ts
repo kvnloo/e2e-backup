@@ -9,6 +9,11 @@ import { ConfigurationError } from '@e2e-dev/core/engine';
 /** Launch arguments after the shape check: a list of strings, or the object form with its `undefined` entries gone. */
 export type ResolvedLaunchArguments = readonly string[] | Readonly<Record<string, LaunchArgumentValue>>;
 
+// `Array.isArray` narrows a readonly list to `any[]`.
+export function isArgumentList(launchArguments: ResolvedLaunchArguments): launchArguments is readonly string[] {
+  return Array.isArray(launchArguments);
+}
+
 /** What an old-style plist string may hold unquoted. `NSUserDefaults` reads a bare value that starts with `-` as the next argument's name. */
 const PLIST_UNQUOTED = /^[A-Za-z0-9_$/:.][A-Za-z0-9_$/:.-]*$/;
 
@@ -76,7 +81,7 @@ export function checkLaunchArguments(label: string, declared: unknown): Resolved
  * as `(draft)` or `-1`.
  */
 export function appleUserDefaults(launchArguments: ResolvedLaunchArguments): readonly string[] {
-  if (Array.isArray(launchArguments)) return launchArguments;
+  if (isArgumentList(launchArguments)) return launchArguments;
   return Object.entries(launchArguments).flatMap(([name, value]) => [`-${name}`, appleUserDefault(value)]);
 }
 
@@ -98,7 +103,7 @@ function isLaunchArgumentScalar(value: unknown): value is string | number | bool
 
 function holdsNul(value: LaunchArgumentValue): boolean {
   if (typeof value === 'string') return value.includes('\u0000');
-  return Array.isArray(value) && value.some((item) => item.includes('\u0000'));
+  return typeof value === 'object' && value.some((item) => item.includes('\u0000'));
 }
 
 function describe(value: unknown): string {

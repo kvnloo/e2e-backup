@@ -43,7 +43,7 @@ function missingRunner(): Test {
   };
   // oxlint-disable-next-line e2e/no-chained-type-assertions -- the proxy answers every call and member of `test`, so it has its shape by construction
   const missing = new Proxy(fail, {
-    get: (target, key) => {
+    get: (target, key): unknown => {
       if (key === 'extend') return () => missing;
       return typeof key === 'string' && !Reflect.has(target, key) ? fail : Reflect.get(target, key);
     },

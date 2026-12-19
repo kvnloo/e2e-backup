@@ -172,7 +172,7 @@ async function findComment(params: PostParams, issue: string, author: Author): P
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const comments = await request(params, 'GET', `${issue}/comments?per_page=${PER_PAGE}&page=${page}`);
     if (!Array.isArray(comments)) throw new Error('GitHub answered the comment list with a body that is not a list');
-    const found = comments.find(
+    const found: unknown = comments.find(
       (comment: unknown) =>
         isRecord(comment) &&
         isRecord(comment['user']) &&

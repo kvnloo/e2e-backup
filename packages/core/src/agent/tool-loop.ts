@@ -535,7 +535,7 @@ class LoopRun {
     return {
       ...tool,
       description: (tool.description ?? '') + SAME_TURN_VERDICT_HINT,
-      execute: async (input: never, options: ToolExecutionOptions<unknown>) => {
+      execute: async (input: never, options: ToolExecutionOptions<unknown>): Promise<unknown> => {
         const earlier = this.callsBefore(options.toolCallId).filter((call) => call.toolName !== 'complete_step');
         if (earlier.length === 0 || this.conclusion.concluded()) return execute(input, options);
         const problems = await Promise.all(earlier.map(async (call) => {

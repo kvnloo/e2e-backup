@@ -47,7 +47,8 @@ export function validateCookies(cookies: unknown): asserts cookies is readonly C
   if (!Array.isArray(cookies)) {
     throw new TestError('INVALID_ARGUMENT', `context.setCookies takes an array of cookies, got ${describe(cookies)}`);
   }
-  for (const [index, cookie] of cookies.entries()) {
+  const list: readonly unknown[] = cookies;
+  for (const [index, cookie] of list.entries()) {
     const label = `context.setCookies cookies[${index}]`;
     if (typeof cookie !== 'object' || cookie === null || Array.isArray(cookie)) {
       throw new TestError('INVALID_ARGUMENT', `${label} must be an object, got ${describe(cookie)}`);

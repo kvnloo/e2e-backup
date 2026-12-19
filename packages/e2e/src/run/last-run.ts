@@ -325,7 +325,7 @@ function isRunPart(value: unknown): value is { results: ReportResult[]; errors: 
     Array.isArray(part.errors) &&
     part.errors.every(isError) &&
     Array.isArray(part.serialGroups) &&
-    part.serialGroups.every((group) => typeof group === 'object' && group !== null && hasAttempts(group))
+    part.serialGroups.every((group: unknown) => typeof group === 'object' && group !== null && hasAttempts(group))
   );
 }
 

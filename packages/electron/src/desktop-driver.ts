@@ -95,7 +95,7 @@ export function desktopDriver(what: string): DesktopDriver {
     if (specifier === undefined) continue;
     let addon: object;
     try {
-      addon = ownRequire(specifier);
+      addon = ownRequire(specifier) as object;
     } catch (cause) {
       failures.push(`${specifier}: ${(cause as Error).message.split('\n')[0] ?? ''}`);
       continue;

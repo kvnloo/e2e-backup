@@ -196,13 +196,13 @@ function normalizeEncodedForPlaywright(root: unknown): unknown {
     if (Array.isArray(node.o)) {
       return {
         ...node,
-        o: node.o.map((entry) => (isRecord(entry) ? { ...entry, v: rewrite(entry.v) } : entry)),
+        o: node.o.map((entry: unknown) => (isRecord(entry) ? { ...entry, v: rewrite(entry.v) } : entry)),
       };
     }
     if (Array.isArray(node.m)) {
       return {
         ...node,
-        m: node.m.map((entry) => (isRecord(entry) ? { ...entry, k: rewrite(entry.k), v: rewrite(entry.v) } : entry)),
+        m: node.m.map((entry: unknown) => (isRecord(entry) ? { ...entry, k: rewrite(entry.k), v: rewrite(entry.v) } : entry)),
       };
     }
     if (node.blob !== undefined) {

@@ -572,6 +572,8 @@ export class Recorder {
     const handler = function (this: unknown, ...args: unknown[]): unknown {
       return inCall(() => insideFunction.run(true, () => Reflect.apply(code as (...values: unknown[]) => unknown, this, args)));
     };
+    const name: unknown = Reflect.get(code, 'name');
+    const length: unknown = Reflect.get(code, 'length');
     // An engine sends a page script as its text, and a handler may be told apart by its arity.
     Object.defineProperties(handler, {
       toString: {
@@ -580,8 +582,8 @@ export class Recorder {
           return Function.prototype.toString.call(code);
         },
       },
-      name: { value: Reflect.get(code, 'name') },
-      length: { value: Reflect.get(code, 'length') },
+      name: { value: name },
+      length: { value: length },
     });
     this.handlers.set(code, handler);
     return handler;

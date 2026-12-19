@@ -23,7 +23,7 @@ export interface MaskState {
  */
 export function placeMasks(selector: string): MaskState {
   // The cleanup of masks still in place, kept on the global of the realm the masks run in between the two calls. In the page's own realm, where closed shadow roots are recorded, the page can reach it too.
-  const earlier: unknown = Reflect.get(globalThis, 'e2eRemoveMasks');
+  const earlier = (globalThis as { e2eRemoveMasks?: () => boolean }).e2eRemoveMasks;
   if (typeof earlier === 'function') earlier();
   const elements: Element[] = [];
   const closed = (globalThis as Record<symbol, WeakMap<Element, ShadowRoot> | undefined>)[Symbol.for('e2e.closedShadowRoots')];
@@ -39,7 +39,7 @@ export function placeMasks(selector: string): MaskState {
     '* { caret-color: transparent !important; } :is(*, #e2e#e2e#e2e) { caret-color: transparent !important; }',
     '[data-e2e-mask]::backdrop { display: none !important; } [data-e2e-mask]:is(*, #e2e#e2e#e2e)::backdrop { display: none !important; }',
   ].join(' '));
-  const rawShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
+  const rawShadowRoot: ((this: Element) => ShadowRoot | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
   const rawRect = Element.prototype.getBoundingClientRect;
   const shadowOf = (el: Element): ShadowRoot | null => (rawShadowRoot !== undefined ? rawShadowRoot.call(el) : el.shadowRoot) ?? closed?.get(el) ?? null;
   const adopted: (Document | ShadowRoot)[] = [];
@@ -163,11 +163,11 @@ export function placeMasks(selector: string): MaskState {
 
 /** Takes the masks away, and says what `selector` matches now: an element that appeared or moved since was not under one. */
 export function removeMasks(selector: string): MaskState {
-  const remove: unknown = Reflect.get(globalThis, 'e2eRemoveMasks');
+  const remove = (globalThis as { e2eRemoveMasks?: () => boolean }).e2eRemoveMasks;
   const placed = typeof remove === 'function' && remove() === true;
   const boxes: string[] = [];
   const closed = (globalThis as Record<symbol, WeakMap<Element, ShadowRoot> | undefined>)[Symbol.for('e2e.closedShadowRoots')];
-  const rawShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
+  const rawShadowRoot: ((this: Element) => ShadowRoot | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
   const rawRect = Element.prototype.getBoundingClientRect;
   const shadowOf = (el: Element): ShadowRoot | null => (rawShadowRoot !== undefined ? rawShadowRoot.call(el) : el.shadowRoot) ?? closed?.get(el) ?? null;
   const visit = (root: Document | ShadowRoot): void => {

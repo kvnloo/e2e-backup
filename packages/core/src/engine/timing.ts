@@ -10,7 +10,7 @@ import { EngineError, isTimeoutReason, type EngineCall } from './contract.ts';
  * `ACTION_MAY_HAVE_COMMITTED`, and `CANCELLED` otherwise.
  */
 export function callAborted(signal: AbortSignal, label: string): EngineError {
-  const { reason } = signal;
+  const reason: unknown = signal.reason;
   if (reason instanceof EngineError && reason.code === 'OPERATION_TIMEOUT') return reason;
   if (isTimeoutReason(reason) || isNativeTimeout(reason)) return new EngineError('OPERATION_TIMEOUT', `${label} timed out`, { retryable: false, cause: reason });
   return new EngineError('CANCELLED', `${label} cancelled`, { retryable: false });

@@ -11,7 +11,7 @@ export function nonSecretParams(params: Readonly<Record<string, JsonValue>> | un
 }
 /** Removes secret-marker leaves at any depth. Undefined means the value itself was one. */
 function withoutSecret(value: JsonValue): JsonValue | undefined {
-  if (Array.isArray(value)) return value.map((item) => withoutSecret(item) ?? null);
+  if (isJsonArray(value)) return value.map((item) => withoutSecret(item) ?? null);
   if (typeof value === 'object' && value !== null) {
     const record = value as Record<string, JsonValue>;
     if (record['kind'] === 'secret') return undefined;
@@ -24,6 +24,10 @@ function withoutSecret(value: JsonValue): JsonValue | undefined {
     return kept;
   }
   return value;
+}
+// `Array.isArray` narrows a readonly array to `any[]`.
+function isJsonArray(value: JsonValue): value is readonly JsonValue[] {
+  return Array.isArray(value);
 }
 /** Assigns an own property even for `__proto__`, which a plain assignment would not create. */
 function setKey(record: Record<string, JsonValue>, key: string, value: JsonValue): void {

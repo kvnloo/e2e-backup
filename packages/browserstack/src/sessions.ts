@@ -158,7 +158,8 @@ function basicAuth({ username, accessKey }: BrowserStackCredentials): string {
 async function getRows(url: URL, auth: string, signal: AbortSignal, what: string): Promise<unknown[]> {
   const body = await request(url, auth, signal, what, { timeoutMs: REQUEST_TIMEOUT_MS });
   if (!Array.isArray(body)) throw new Error(`${what} failed: no list in the response`);
-  return body;
+  const rows: unknown[] = body;
+  return rows;
 }
 
 /** How `request` sends one call: how long it may take, the form it posts, if any, and a URL its errors must not show. */

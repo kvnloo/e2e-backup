@@ -57,28 +57,28 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const rawGetClientRects = Element.prototype.getClientRects;
   const rawClosest = Element.prototype.closest;
   const elementGetter = (name: string): PropertyDescriptor['get'] => Object.getOwnPropertyDescriptor(Element.prototype, name)?.get;
-  const rawShadowRoot = elementGetter('shadowRoot');
-  const rawAssignedSlot = elementGetter('assignedSlot');
-  const rawFirstElementChild = elementGetter('firstElementChild');
-  const rawNextElementSibling = elementGetter('nextElementSibling');
-  const rawAttributes = elementGetter('attributes');
-  const rawCurrentCSSZoom = elementGetter('currentCSSZoom');
+  const rawShadowRoot: ((this: Element) => ShadowRoot | null) | undefined = elementGetter('shadowRoot');
+  const rawAssignedSlot: ((this: Element) => HTMLSlotElement | null) | undefined = elementGetter('assignedSlot');
+  const rawFirstElementChild: ((this: Element) => Element | null) | undefined = elementGetter('firstElementChild');
+  const rawNextElementSibling: ((this: Element) => Element | null) | undefined = elementGetter('nextElementSibling');
+  const rawAttributes: ((this: Element) => NamedNodeMap) | undefined = elementGetter('attributes');
+  const rawCurrentCSSZoom: ((this: Element) => unknown) | undefined = elementGetter('currentCSSZoom');
   // Native getters bypass HTMLFormElement named-property shadowing (`<form><input name="tagName|matches">`).
-  const rawTagName = elementGetter('tagName');
-  const rawLocalName = elementGetter('localName');
-  const rawNamespaceURI = elementGetter('namespaceURI');
+  const rawTagName: ((this: Element) => string) | undefined = elementGetter('tagName');
+  const rawLocalName: ((this: Element) => string) | undefined = elementGetter('localName');
+  const rawNamespaceURI: ((this: Element) => string | null) | undefined = elementGetter('namespaceURI');
   // Walk to Node.prototype through Element.prototype so pages that delete `window.Node` still resolve the native getter.
   const nodeProto: unknown = Object.getPrototypeOf(Element.prototype);
   const nodeProtoObject = nodeProto !== null && typeof nodeProto === 'object' ? nodeProto : undefined;
   const nodeGetter = (name: string): PropertyDescriptor['get'] =>
     nodeProtoObject === undefined ? undefined : Object.getOwnPropertyDescriptor(nodeProtoObject, name)?.get;
-  const rawNodeName = nodeGetter('nodeName');
-  const rawParentElement = nodeGetter('parentElement');
-  const rawFirstChild = nodeGetter('firstChild');
-  const rawNextSibling = nodeGetter('nextSibling');
-  const rawChildNodes = nodeGetter('childNodes');
-  const rawTextContent = nodeGetter('textContent');
-  const rawOwnerDocument = nodeGetter('ownerDocument');
+  const rawNodeName: ((this: Node) => string) | undefined = nodeGetter('nodeName');
+  const rawParentElement: ((this: Node) => HTMLElement | null) | undefined = nodeGetter('parentElement');
+  const rawFirstChild: ((this: Node) => ChildNode | null) | undefined = nodeGetter('firstChild');
+  const rawNextSibling: ((this: Node) => ChildNode | null) | undefined = nodeGetter('nextSibling');
+  const rawChildNodes: ((this: Node) => NodeListOf<ChildNode>) | undefined = nodeGetter('childNodes');
+  const rawTextContent: ((this: Node) => string | null) | undefined = nodeGetter('textContent');
+  const rawOwnerDocument: ((this: Node) => Document | null) | undefined = nodeGetter('ownerDocument');
   const rawGetRootNode = nodeProtoObject === undefined
     ? undefined
     : (Object.getOwnPropertyDescriptor(nodeProtoObject, 'getRootNode')?.value as ((this: Node) => Node) | undefined);
@@ -112,7 +112,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 1;
   };
   const elClosest = (el: Element, selector: string): Element | null => rawClosest.call(el, selector);
-  const textContentOf = (node: Node): string => (rawTextContent !== undefined ? (rawTextContent.call(node) as string | null) : node.textContent) ?? '';
+  const textContentOf = (node: Node): string => (rawTextContent !== undefined ? rawTextContent.call(node) : node.textContent) ?? '';
   // Only a Document has no owner document, and the parameter type rules one out.
   const ownerDocOf = (node: Element | Text): Document => ((rawOwnerDocument !== undefined ? rawOwnerDocument.call(node) : node.ownerDocument) as Document);
   const openShadowOf = (el: Element): ShadowRoot | null => (rawShadowRoot !== undefined ? rawShadowRoot.call(el) : el.shadowRoot);
@@ -2586,7 +2586,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
     const inputPurpose = purposeOf(autocomplete, secure);
 
-    const attributes: Record<string, string> = Object.create(null);
+    const attributes = Object.create(null) as Record<string, string>;
     for (const attribute of Array.from(attributesOf(el))) {
       if (
         projection.attributes === null ||

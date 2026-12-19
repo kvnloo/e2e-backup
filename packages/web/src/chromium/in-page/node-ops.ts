@@ -164,7 +164,7 @@ export interface NodeOps {
 /** Runs one of `NodeOps` on `node`. */
 export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Parameters<NodeOps[K]>): ReturnType<NodeOps[K]> {
   const nodeProto: unknown = Object.getPrototypeOf(Element.prototype);
-  const rawNodeType = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'nodeType')?.get : undefined;
+  const rawNodeType: ((this: Node) => number) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'nodeType')?.get : undefined;
   /**
    * Whether `target` is a document, by the native node type getter: the page may have replaced its `Document` global
    * (MooTools does), and a custom element may define its own `nodeType`.
@@ -252,16 +252,16 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const rawGetClientRects = Element.prototype.getClientRects;
   const rawCheckVisibility = typeof Element.prototype.checkVisibility === 'function' ? Element.prototype.checkVisibility : undefined;
   const rawGetAnimations = typeof Element.prototype.getAnimations === 'function' ? Element.prototype.getAnimations : undefined;
-  const rawTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName')?.get;
-  const rawId = Object.getOwnPropertyDescriptor(Element.prototype, 'id')?.get;
-  const rawShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
-  const rawAssignedSlot = Object.getOwnPropertyDescriptor(Element.prototype, 'assignedSlot')?.get;
-  const rawFirstElementChild = Object.getOwnPropertyDescriptor(Element.prototype, 'firstElementChild')?.get;
+  const rawTagName: ((this: Element) => string) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName')?.get;
+  const rawId: ((this: Element) => string) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'id')?.get;
+  const rawShadowRoot: ((this: Element) => ShadowRoot | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
+  const rawAssignedSlot: ((this: Element) => HTMLSlotElement | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'assignedSlot')?.get;
+  const rawFirstElementChild: ((this: Element) => Element | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'firstElementChild')?.get;
   const rawExecCommand = typeof Document.prototype.execCommand === 'function' ? Document.prototype.execCommand : undefined;
-  const rawParentElement = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'parentElement')?.get : undefined;
-  const rawChildNodes = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'childNodes')?.get : undefined;
-  const rawOwnerDocument = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'ownerDocument')?.get : undefined;
-  const rawTextContent = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'textContent')?.get : undefined;
+  const rawParentElement: ((this: Node) => HTMLElement | null) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'parentElement')?.get : undefined;
+  const rawChildNodes: ((this: Node) => NodeListOf<ChildNode>) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'childNodes')?.get : undefined;
+  const rawOwnerDocument: ((this: Node) => Document | null) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'ownerDocument')?.get : undefined;
+  const rawTextContent: ((this: Node) => string | null) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'textContent')?.get : undefined;
   const rawGetRootNode = nodeProto !== null && typeof nodeProto === 'object'
     ? (Object.getOwnPropertyDescriptor(nodeProto, 'getRootNode')?.value as ((this: Node) => Node) | undefined)
     : undefined;
@@ -687,7 +687,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   };
   const fire = (target: Element): void => {
     // The page may have replaced its global `Event`: the document still makes native events, whose prototype names the real constructor.
-    const NativeEvent: typeof Event = typeof Event === 'function' ? Event : Object.getPrototypeOf(ownerDocOf(target).createEvent('Event')).constructor;
+    const NativeEvent: typeof Event = typeof Event === 'function' ? Event : (Object.getPrototypeOf(ownerDocOf(target).createEvent('Event')) as { readonly constructor: typeof Event }).constructor;
     target.dispatchEvent(new NativeEvent('input', { bubbles: true, composed: true }));
     target.dispatchEvent(new NativeEvent('change', { bubbles: true }));
   };
@@ -1258,7 +1258,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const frame = (): Promise<boolean> => {
         if (document.visibilityState === 'hidden') return Promise.resolve(false);
         return new Promise<boolean>((resolve) => {
-          const clock: { builtins: Pick<Window, 'setTimeout' | 'clearTimeout' | 'requestAnimationFrame' | 'cancelAnimationFrame'> } | undefined = Reflect.get(window, '__pwClock');
+          const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
           const native = clock?.builtins ?? window;
           const timer = native.setTimeout(() => {
             native.cancelAnimationFrame(request);
@@ -1383,7 +1383,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           done = true;
           resolve(read());
         };
-        const clock: { builtins: Pick<Window, 'setTimeout' | 'requestAnimationFrame'> } | undefined = Reflect.get(view, '__pwClock');
+        const clock = Reflect.get(view, '__pwClock') as ClockHost['__pwClock'];
         const timers = clock?.builtins ?? view;
         timers.requestAnimationFrame(() => timers.setTimeout(finish, 0));
         timers.setTimeout(finish, 100);
@@ -1444,7 +1444,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       // offscreen cross-origin frame may never draw: neither shows the element.
       const element = live();
       const shown = ownerDocOf(element).visibilityState === 'hidden' ? null : await new Promise<Rect | null>((resolve) => {
-        const clock: { builtins: Pick<Window, 'setTimeout' | 'clearTimeout'> } | undefined = Reflect.get(window, '__pwClock');
+        const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
         const native = clock?.builtins ?? window;
         const observer = new IntersectionObserver(([entry]) => {
           native.clearTimeout(timer);
@@ -1490,7 +1490,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
             return;
           }
           const view = (owner?.ownerDocument ?? document).defaultView ?? window;
-          const clock: { builtins: Pick<Window, 'setTimeout'> } | undefined = Reflect.get(view, '__pwClock');
+          const clock = Reflect.get(view, '__pwClock') as ClockHost['__pwClock'];
           (clock?.builtins ?? view).setTimeout(resolve, 0);
         });
       const initial = live();
@@ -1545,10 +1545,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
 
 /** Follows focus into both open and recorded closed shadow roots. */
 export function activeUnder(root: Node = document): Element | null {
-  const closed: WeakMap<Element, ShadowRoot> | undefined = Reflect.get(globalThis, Symbol.for('e2e.closedShadowRoots'));
-  const rawShadow = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
+  const closed = (globalThis as Record<symbol, WeakMap<Element, ShadowRoot> | undefined>)[Symbol.for('e2e.closedShadowRoots')];
+  const rawShadow: ((this: Element) => ShadowRoot | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
   const nodeProto: unknown = Object.getPrototypeOf(Element.prototype);
-  const rawNodeType = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'nodeType')?.get : undefined;
+  const rawNodeType: ((this: Node) => number) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'nodeType')?.get : undefined;
   // By the native node type getter: the page may have replaced its `Document` global (MooTools does).
   const isDocument = (rawNodeType !== undefined ? (rawNodeType.call(root) as number) : root.nodeType) === 9;
   let active = isDocument || root instanceof ShadowRoot ? (root as Document | ShadowRoot).activeElement : null;
@@ -1616,7 +1616,7 @@ export function mayAffectGeometry(animation: Animation): boolean {
 /** Resolves after the next frame renders, or at once in a hidden window, which renders none. Sent as source text: self-contained. */
 export function nextFrame(): Promise<void> {
   if (document.visibilityState === 'hidden') return Promise.resolve();
-  const clock: ClockHost['__pwClock'] = Reflect.get(window, '__pwClock');
+  const clock = Reflect.get(window, '__pwClock') as ClockHost['__pwClock'];
   const native = clock?.builtins ?? window;
   return new Promise((resolve) => {
     native.requestAnimationFrame(() => native.setTimeout(resolve, 0));
@@ -1651,7 +1651,7 @@ export function reportChecked(input: Node, binding: string, id: string, ms: numb
   };
   const changed = (event: Event): void => {
     if (!event.isTrusted || event.target !== input) return;
-    report(`${id}:${input.checked ? '1' : '0'}`);
+    Reflect.apply(report, undefined, [`${id}:${input.checked ? '1' : '0'}`]);
     cleanup();
   };
   last.addEventListener('change', changed);
@@ -1678,13 +1678,13 @@ type QueryRoot = Document | Element | ShadowRoot;
  */
 export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], selector: string, xpath: (root: QueryRoot, expression: string) => Element[]): Element[] {
   // Read tag/node names and run matches() through native prototypes so `<form><input name="tagName|matches">` never shadows them.
-  const rawTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName')?.get;
-  const rawFirstElementChild = Object.getOwnPropertyDescriptor(Element.prototype, 'firstElementChild')?.get;
-  const rawLocalName = Object.getOwnPropertyDescriptor(Element.prototype, 'localName')?.get;
-  const rawNamespaceURI = Object.getOwnPropertyDescriptor(Element.prototype, 'namespaceURI')?.get;
-  const rawNextElementSibling = Object.getOwnPropertyDescriptor(Element.prototype, 'nextElementSibling')?.get;
-  const rawPreviousElementSibling = Object.getOwnPropertyDescriptor(Element.prototype, 'previousElementSibling')?.get;
-  const rawShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
+  const rawTagName: ((this: Element) => string) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName')?.get;
+  const rawFirstElementChild: ((this: Element) => Element | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'firstElementChild')?.get;
+  const rawLocalName: ((this: Element) => string) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'localName')?.get;
+  const rawNamespaceURI: ((this: Element) => string | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'namespaceURI')?.get;
+  const rawNextElementSibling: ((this: Element) => Element | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'nextElementSibling')?.get;
+  const rawPreviousElementSibling: ((this: Element) => Element | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'previousElementSibling')?.get;
+  const rawShadowRoot: ((this: Element) => ShadowRoot | null) | undefined = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
   const rawGetAttribute = Element.prototype.getAttribute;
   const rawHasAttribute = Element.prototype.hasAttribute;
   const rawGetBoundingClientRect = Element.prototype.getBoundingClientRect;
@@ -1694,15 +1694,15 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
   const nodeProto: unknown = Object.getPrototypeOf(Element.prototype);
   /** The native Node.prototype descriptor for `key`, if the prototype is still reachable. */
   const nodeDescriptor = (key: string): PropertyDescriptor | undefined => (nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, key) : undefined);
-  const rawNodeType = nodeDescriptor('nodeType')?.get;
-  const rawNodeName = nodeDescriptor('nodeName')?.get;
-  const rawParentNode = nodeDescriptor('parentNode')?.get;
-  const rawParentElement = nodeDescriptor('parentElement')?.get;
-  const rawFirstChild = nodeDescriptor('firstChild')?.get;
-  const rawNextSibling = nodeDescriptor('nextSibling')?.get;
-  const rawChildNodes = nodeDescriptor('childNodes')?.get;
-  const rawOwnerDocument = nodeDescriptor('ownerDocument')?.get;
-  const rawTextContent = nodeDescriptor('textContent')?.get;
+  const rawNodeType: ((this: Node) => number) | undefined = nodeDescriptor('nodeType')?.get;
+  const rawNodeName: ((this: Node) => string) | undefined = nodeDescriptor('nodeName')?.get;
+  const rawParentNode: ((this: Node) => ParentNode | null) | undefined = nodeDescriptor('parentNode')?.get;
+  const rawParentElement: ((this: Node) => HTMLElement | null) | undefined = nodeDescriptor('parentElement')?.get;
+  const rawFirstChild: ((this: Node) => ChildNode | null) | undefined = nodeDescriptor('firstChild')?.get;
+  const rawNextSibling: ((this: Node) => ChildNode | null) | undefined = nodeDescriptor('nextSibling')?.get;
+  const rawChildNodes: ((this: Node) => NodeListOf<ChildNode>) | undefined = nodeDescriptor('childNodes')?.get;
+  const rawOwnerDocument: ((this: Node) => Document | null) | undefined = nodeDescriptor('ownerDocument')?.get;
+  const rawTextContent: ((this: Node) => string | null) | undefined = nodeDescriptor('textContent')?.get;
   const rawGetRootNode = nodeDescriptor('getRootNode')?.value as ((this: Node) => Node) | undefined;
   const rawMatches = Element.prototype.matches;
   const nodeTypeOf = (node: Node): number => (rawNodeType !== undefined ? (rawNodeType.call(node) as number) : node.nodeType);
@@ -3585,8 +3585,8 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
 /** Evaluates an XPath expression from `root` without piercing shadow roots, matching Playwright's XPath engine. */
 export function queryXPath(root: QueryRoot, expression: string): Element[] {
   const nodeProto: unknown = Object.getPrototypeOf(Element.prototype);
-  const rawOwnerDocument = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'ownerDocument')?.get : undefined;
-  const rawNodeType = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'nodeType')?.get : undefined;
+  const rawOwnerDocument: ((this: Node) => Document | null) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'ownerDocument')?.get : undefined;
+  const rawNodeType: ((this: Node) => number) | undefined = nodeProto !== null && typeof nodeProto === 'object' ? Object.getOwnPropertyDescriptor(nodeProto, 'nodeType')?.get : undefined;
   const found = new Set<Element>();
   const evaluate = (start: Document | Element, path: string): void => {
     const ownerOf = (el: Element): Document => (rawOwnerDocument !== undefined ? rawOwnerDocument.call(el) : el.ownerDocument) as Document;

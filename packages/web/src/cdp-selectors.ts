@@ -27,7 +27,7 @@ export async function registerCdpSelectors(context: BrowserContext, budget: Conn
     throw new EngineError('OPERATION_TIMEOUT', 'CDP selector registration timed out', { retryable: false });
   }
   const channel: unknown = Reflect.get(context, '_channel');
-  const register = channel !== null && typeof channel === 'object' ? Reflect.get(channel, 'registerSelectorEngine') : undefined;
+  const register: unknown = channel !== null && typeof channel === 'object' ? Reflect.get(channel, 'registerSelectorEngine') : undefined;
   if (typeof register !== 'function') {
     throw new EngineError('UNSUPPORTED_CAPABILITY', 'this Playwright version cannot register selector engines in the CDP context; locators and secure-field masks need them', { retryable: false });
   }

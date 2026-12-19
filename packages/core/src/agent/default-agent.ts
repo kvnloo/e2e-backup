@@ -280,7 +280,7 @@ function guardedTools(helpers: ToolLoopHelpers, tools: ToolSet): ToolSet {
   const guarded: Record<string, ToolSet[string]> = {};
   for (const [name, tool] of Object.entries(tools)) {
     const run = tool.execute!.bind(tool);
-    const execute = (input: never, options: ToolExecutionOptions<unknown>) => helpers.guard(async () => run(input, options), `Tool "${name}"`);
+    const execute = (input: never, options: ToolExecutionOptions<unknown>) => helpers.guard(async (): Promise<unknown> => run(input, options), `Tool "${name}"`);
     // The guard runs the tool it wraps, so a tool that records itself still does.
     const records = (tool as { readonly [RECORDED_BY_HARNESS]?: unknown })[RECORDED_BY_HARNESS] === tool.execute;
     guarded[name] = { ...tool, execute, ...(records ? { [RECORDED_BY_HARNESS]: execute } : {}) } as ToolSet[string];

@@ -809,7 +809,7 @@ export class StepRecorder {
     try {
       const work = this.inside({ group: step }, async () => body());
       // A body waiting on something that is no step would never end it.
-      return await (cut === undefined ? work : withAbort(work, cut.signal, () => cut.signal.reason));
+      return await (cut === undefined ? work : withAbort(work, cut.signal, () => cut.signal.reason as Error));
     } catch (thrown) {
       // The body may have set a provider key since the step started, and quote it in what it threw.
       registerProviderKeys(process.env);

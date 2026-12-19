@@ -602,7 +602,7 @@ export async function readDocument(page: CdpPage, frameId: string, settings: Rea
     { value: request.narrow ?? [] },
   ];
   if (!enterFrames) {
-    const { value } = await page.callFunction(frameId, PAGE_READ, args);
+    const value: unknown = (await page.callFunction(frameId, PAGE_READ, args)).value;
     if (value == null) throw stale('the page answered the read with no data');
     return { ...decodeJsonTransfer(value as JsonTransfer<Omit<DocumentRead, 'frameIds'>>), frameIds: [] };
   }

@@ -185,7 +185,7 @@ function asClosedRecord(
   allowed: readonly string[],
 ): Record<string, unknown> | null {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const prototype = Object.getPrototypeOf(value);
+  const prototype: unknown = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) return null;
   for (const key of Object.keys(value)) {
     if (!allowed.includes(key)) return null;

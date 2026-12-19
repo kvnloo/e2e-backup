@@ -4,6 +4,7 @@ import type { Tool, ToolExecutionOptions } from 'ai';
 import type { StepExecutorContext } from './executor.ts';
 import type { AgentTool, JsonValue } from '../types.ts';
 import { TestError } from '../internal/errors.ts';
+import { isReadonlyArray } from '../internal/objects.ts';
 import { AgentError } from './error.ts';
 import { isStandardSchema } from '../internal/standard-schema.ts';
 
@@ -45,7 +46,7 @@ export function defineTool(tool: Tool, annotations: ToolAnnotations): DefinedToo
   }
   if (
     annotations.platforms !== undefined &&
-    (!Array.isArray(annotations.platforms) ||
+    (!isReadonlyArray(annotations.platforms) ||
       annotations.platforms.length === 0 ||
       annotations.platforms.some((platform) => typeof platform !== 'string' || platform === ''))
   ) {

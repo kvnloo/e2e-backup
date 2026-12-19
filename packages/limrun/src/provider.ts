@@ -104,7 +104,7 @@ export function limrun(options: LimrunOptions = {}): DeviceProvider {
       stopDriver(resource.stateDir, resource.env, signal).then(() => rm(resource.dir, { recursive: true, force: true })),
       deleteInstance(resource.api, resource.platform, id, signal),
     ]);
-    const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason] : []);
+    const errors = results.flatMap((result): unknown[] => result.status === 'rejected' ? [result.reason] : []);
     if (errors.length) throw new AggregateError(errors, `Could not fully release Limrun instance ${id}: ${errors.map((error: unknown) => error instanceof Error ? error.message : String(error)).join('; ')}`);
     held.delete(id);
   }

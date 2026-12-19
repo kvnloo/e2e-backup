@@ -212,7 +212,7 @@ export async function openStandaloneSession(options: SessionOptions): Promise<St
       }
     };
     const recording = new Proxy(values, {
-      get: (object, key, receiver) => {
+      get: (object, key, receiver): unknown => {
         recordRead(key);
 
         return Reflect.get(object, key, receiver);

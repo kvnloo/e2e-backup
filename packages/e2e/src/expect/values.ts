@@ -86,7 +86,7 @@ class ValueExpectationImpl<T> implements ValueExpectation<T>, NegatedValueExpect
 
     checkOptions(label, options);
     const context = currentAttempt() ?? runningSuiteHook();
-    await retry((): unknown => block(), (result) => {
+    await retry((): unknown => Reflect.apply(block, undefined, []), (result) => {
       if ('error' in result) {
         if (negated) return { value: undefined };
         return { last: errorMessage(result.error), cause: result.error };
@@ -490,7 +490,7 @@ function lookup(value: unknown, keys: readonly (string | number)[]): { present: 
   let privateCause = false;
   for (const key of keys) {
     if (current === null || current === undefined) return { present: false, value: undefined, privateCause };
-    const holder: object = Object(current);
+    const holder = Object(current) as object;
     if (!(key in holder)) return { present: false, value: undefined, privateCause };
     if (key === 'cause' && hasCallerCause(holder)) privateCause = true;
     current = (holder as Record<string | number, unknown>)[key];
