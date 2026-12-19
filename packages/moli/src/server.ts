@@ -28,11 +28,25 @@ const HOST = '127.0.0.1';
 const POLL_MS = 50;
 const PROBE_TIMEOUT_MS = 500;
 const STDERR_CAP = 64 * 1024;
+const STDERR_DRAIN_MS = 500;
+const startingPorts = new Set<number>();
 
 /** Starts a loopback CDP server, ending the process on a failed or cancelled startup. */
 export async function serveMoli(options: MoliServeOptions): Promise<MoliServer> {
-  throwIfCancelled(options.signal);
-  const port = await availableMoliPort();
+  let port: number | undefined;
+  do {
+    throwIfCancelled(options.signal);
+    port = await reserveMoliPort();
+  } while (port === undefined);
+  try {
+    return await startMoli(options, port);
+  } finally {
+    startingPorts.delete(port);
+  }
+}
+
+/** Keeps the port reserved among concurrent starts until CDP answers or cleanup finishes. */
+async function startMoli(options: MoliServeOptions, port: number): Promise<MoliServer> {
   throwIfCancelled(options.signal);
   const args = [
     'serve', '--host', HOST, '--port', String(port),
@@ -46,11 +60,12 @@ export async function serveMoli(options: MoliServeOptions): Promise<MoliServer> 
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   const stderr = collectMoliStderr(child);
+  let earlyExit: Error | undefined;
   const exited = new Promise<never>((_, reject) => {
     child.once('error', (cause) => reject(new Error(`could not start ${options.binary}: ${cause.message}`)));
     child.once('exit', (code, signal) => {
-      const details = stderr().trim();
-      reject(new Error(`${options.binary} exited with ${signal ?? `code ${code}`} before its CDP server answered${details === '' ? '' : `:\n${details}`}`));
+      earlyExit = new Error(`${options.binary} exited with ${signal ?? `code ${code}`} before its CDP server answered`);
+      reject(earlyExit);
     });
   });
   const cdpEndpoint = `http://${HOST}:${port}`;
@@ -65,6 +80,10 @@ export async function serveMoli(options: MoliServeOptions): Promise<MoliServer> 
     return { cdpEndpoint, version, stop };
   } catch (cause) {
     await stop(1_000);
+    if (earlyExit !== undefined && cause === earlyExit) {
+      const details = (await stderr()).trim();
+      if (details !== '') throw new Error(`${earlyExit.message}:\n${details}`, { cause });
+    }
     throw cause;
   } finally {
     polling.abort();
@@ -72,7 +91,7 @@ export async function serveMoli(options: MoliServeOptions): Promise<MoliServer> 
 }
 
 /** Keeps a bounded prefix of stderr for startup errors. */
-function collectMoliStderr(child: ChildProcess): () => string {
+function collectMoliStderr(child: ChildProcess): () => Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -81,7 +100,20 @@ function collectMoliStderr(child: ChildProcess): () => string {
     chunks.push(kept);
     size += kept.length;
   });
-  return () => Buffer.concat(chunks).toString('utf8');
+  return async () => {
+    // The exit event can precede the last bytes. A helper can also hold the pipe open.
+    const stream = child.stderr;
+    if (stream !== null && !stream.readableEnded && !stream.destroyed) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => stream.destroy(), STDERR_DRAIN_MS).unref();
+        stream.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  };
 }
 
 /** Polls the actual CDP discovery route, rather than treating an open TCP port as ready. */
@@ -154,15 +186,25 @@ function signalMoliProcess(child: ChildProcess, signal: NodeJS.Signals): void {
   }
 }
 
-/** Reserves an available loopback port long enough to learn its number. */
-function availableMoliPort(): Promise<number> {
+/** Returns undefined if a sibling is starting Moli on the port the OS chose. */
+function reserveMoliPort(): Promise<number | undefined> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
     probe.once('error', reject);
     probe.listen(0, HOST, () => {
       const address = probe.address();
       const port = typeof address === 'object' && address !== null ? address.port : undefined;
-      probe.close(() => (port === undefined ? reject(new Error('no free port for Moli')) : resolve(port)));
+      if (port === undefined) {
+        probe.close(() => reject(new Error('no free port for Moli')));
+        return;
+      }
+      // Claim the port before closing the probe. Its close callback can run after a sibling has already started.
+      if (startingPorts.has(port)) {
+        probe.close(() => resolve(undefined));
+        return;
+      }
+      startingPorts.add(port);
+      probe.close(() => resolve(port));
     });
   });
 }
