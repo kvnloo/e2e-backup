@@ -315,6 +315,14 @@ describe('context device members', () => {
         'The Apple runner cannot dismiss this keyboard automatically',
       );
     };
+    const unreadReply = () => {
+      throw new AppError('COMMAND_FAILED', 'Failed to read daemon response', { reason: 'daemon_response_read_failure' });
+    };
+    const uncertainDismissal = {
+      code: 'ENGINE_FAILURE',
+      message: expect.stringContaining('Failed to read daemon response'),
+      cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+    };
     const KEYBOARD_FRAME = { x: 0, y: 583, width: 390, height: 261 };
     const FORM_NODES = [
       { ref: '@e1', index: 0, depth: 0, type: 'application', label: 'Order', rect: { x: 0, y: 0, width: 390, height: 844 } },
@@ -607,6 +615,16 @@ describe('context device members', () => {
       await keyboardOn(h.handle).dismiss();
       expect(h.fake.methods()).not.toContain('interactions.swipe');
       expect(h.fake.lastArgs('interactions.pan')).toEqual({ x: 195, y: 412.25, dx: 0, dy: 301.25, durationMs: 300 });
+
+      captures(h, [form]);
+      h.fake.respond('interactions.pan', unreadReply);
+      await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject(uncertainDismissal);
+      h.fake.respond('interactions.pan', () => {
+        throw new AppError('COMMAND_FAILED', 'daemon unavailable', { daemonRequestSent: false });
+      });
+      await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE', cause: { code: 'COMMAND_FAILED' },
+      });
     });
 
     it('starts only inside a scroll view when the screen has one', async () => {
@@ -734,6 +752,10 @@ describe('context device members', () => {
       await keys.dismiss();
       expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 195, y: 722 });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(1);
+
+      captures(h, [withTip]);
+      h.fake.respond('interactions.press', unreadReply);
+      await expect(keys.dismiss()).rejects.toMatchObject(uncertainDismissal);
     });
 
     it('leaves any other refusal to the caller', async () => {
