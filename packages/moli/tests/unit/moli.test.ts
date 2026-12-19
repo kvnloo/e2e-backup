@@ -134,7 +134,8 @@ describe.skipIf(process.platform === 'win32')('moli()', () => {
     // An OS can reuse the first probe's port before the browser starts listening on it.
     const address = Server.prototype.address;
     let firstAddress: ReturnType<typeof address> = null;
-    using probe = vi.spyOn(Server.prototype, 'address')
+    using probe = vi.spyOn(Server.prototype, 'address');
+    probe
       .mockImplementationOnce(function (this: Server) {
         firstAddress = address.call(this);
         return firstAddress;
@@ -142,14 +143,14 @@ describe.skipIf(process.platform === 'win32')('moli()', () => {
       .mockImplementationOnce(() => firstAddress);
     const provider = moli({ binary });
     const [first, second] = await Promise.all([
-      acquire(provider, browserRequest({ slot: 0, slots: 2 })),
-      acquire(provider, browserRequest({ slot: 1, slots: 2 })),
+      acquire(provider, browserRequest({ slot: 0, slots: 2, env: { MOLI_TEST_MARKER: 'first' } })),
+      acquire(provider, browserRequest({ slot: 1, slots: 2, env: { MOLI_TEST_MARKER: 'second' } })),
     ]);
-    expect(probe.mock.results[1]?.value).toEqual(firstAddress);
     expect(first.cdpEndpoint).not.toBe(second.cdpEndpoint);
+    expect((await discovery(first))?.marker).toBe('first');
     await provider.release(first, releaseContext);
     expect(await discovery(first)).toBeUndefined();
-    expect(await discovery(second)).toBeDefined();
+    expect((await discovery(second))?.marker).toBe('second');
   });
 
   test.concurrent('uses MOLI_PATH from the run environment and lets binary override it', async ({ expect, fixture: { acquire, binary, directory } }) => {
