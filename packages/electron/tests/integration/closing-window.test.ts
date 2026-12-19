@@ -161,7 +161,7 @@ describe('a window closed by its own input on Electron', () => {
   it('fails a key press on a window that the input before it closed', async () => {
     await using session = await launch(host);
     await session.app.open();
-    const popup = await openPopup(session);
+    const popup = await session.waitForScreen(() => session.screen.getByRole('button', 'Open').click());
     await popup.getByRole('button', 'CloseOnClick').click();
     // Before the engine hears the window closed, the press finds it closing; after, it finds the screen gone.
     await expect(popup.keyboard.press('a')).rejects.toBeOneOf([
