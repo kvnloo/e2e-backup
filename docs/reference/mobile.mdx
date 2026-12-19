@@ -1772,6 +1772,8 @@ keys, suggestion bar, and dock stay visible, and so does the focused field.
   target clear of it.
 - On iOS, a tap on an app control fails with `ACTION_FAILED` if the tap
   point falls on the keyboard, including the Globe and Dictate buttons.
+  `fill()` and `clear()` also check the centre of the field because iOS can
+  tap there to focus it.
   Scroll the target above the keyboard or call `await screen.keyboard.dismiss()`.
   If the app ignores dismissal gestures, use its Done or close control.
   To tap a keyboard key, locate the key itself.

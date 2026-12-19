@@ -59,7 +59,7 @@ import {
   type ProjectedNode,
   type ProjectedSnapshot,
 } from './nodes.ts';
-import { deletesFromNode, describeField, keyboardDragStart, keyboardShownIn, sendSoftKey, softKey, typesIntoNode, type KeyboardUnknown, type SoftKey } from './keyboard.ts';
+import { deletesFromNode, describeField, keyboardDragStart, keyboardShownIn, reportedKeyboard, sendSoftKey, softKey, typesIntoNode, type KeyboardUnknown, type SoftKey } from './keyboard.ts';
 import type { AgentDeviceClient, ClientFactory, DevicePermission, LaunchPermissions, MobileOptions, MobilePlatform, PermissionState } from './options.ts';
 import { assertPermission, assertPermissions } from './permissions.ts';
 import { maskPng, type PointScale } from './png.ts';
@@ -163,12 +163,6 @@ type ProjectedScreen = ProjectedSnapshot & {
   readonly screenReported: boolean;
   readonly density: number | undefined;
 };
-
-function measuredKeyboard(raw: RawSnapshot): boolean | undefined {
-  if (raw.keyboard?.kind === 'visible') return true;
-  if (raw.keyboard?.kind === 'absent') return false;
-  return undefined;
-}
 
 const PROVIDER_TEXT_BACKENDS: ReadonlySet<string> = new Set(['browserstack', 'testmu', 'revyl']);
 
@@ -1653,7 +1647,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const viewport = await this.viewportFor(projected.screen, operation.signal, budget);
     const location = this.locationFor(raw, projected, viewport);
     const capture = options?.pixels === true ? await this.capturePixels(operation, projected, viewport, { normalizeStatusBar: options.comparable === true }, budget) : undefined;
-    const keyboardVisible = measuredKeyboard(raw);
+    const keyboardVisible = reportedKeyboard(raw.keyboard);
     const shown = this.shownViewport(viewport);
     return {
       root: screenRoot(projected.roots, shown),
@@ -2036,7 +2030,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           const provider = this.device?.client?.leaseProvider;
           const paced = this.options.platform === 'ios' && (provider === undefined || !PROVIDER_TEXT_BACKENDS.has(provider))
             && action.kind === 'fill' && !action.sensitive && !target.node.states?.secure && /^\d{2,}$/.test(text);
-          const options = obj({ ...this.actionTarget(target), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
+          const options = obj({ ...await this.tapTarget(target, operation, input), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
           return input.send(() => client.interactions.fill(options), paced ? (text.length - 1) * IOS_DIGIT_DELAY_MS : 0);
         }
         case 'check':

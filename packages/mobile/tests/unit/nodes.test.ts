@@ -664,7 +664,7 @@ describe('nodes under the soft keyboard', () => {
       { ref: '@e1', index: 1, parentIndex: 0, depth: 1, type: 'Key', label: 'q', rect: { x: 4, y: 590, width: 39, height: 54 } },
       { ref: '@e2', index: 2, parentIndex: 0, depth: 1, type: 'Key', label: 'p', rect: { x: 360, y: 590, width: 39, height: 54 } },
     ];
-    expect(keyboardBand(keys, undefined, undefined)?.body).toEqual({ x: 4, y: 590, width: 395, height: 284 });
+    expect(keyboardBand(keys, undefined, undefined)?.body).toEqual({ x: 0, y: 590, width: 402, height: 284 });
   });
 
   it('extends measured and derived key rows across the dock but leaves floating and undocked keyboards alone', () => {
@@ -687,7 +687,7 @@ describe('nodes under the soft keyboard', () => {
     const frame = { x: 4, y: 504, width: 382, height: 340 };
     const fact = { kind: 'derived', derivation: 'docked-tree', frame } as const;
     const viewport = { width: 390, height: 844 };
-    expect(keyboardBand([strip], fact, viewport)).toEqual({ body: frame, accessories: [strip.rect] });
+    expect(keyboardBand([strip], fact, viewport)).toEqual({ body: { ...frame, x: 0, width: 390 }, accessories: [strip.rect] });
     const floating = { x: 80, y: 560, width: 220, height: 150 };
     expect(keyboardBand([strip], { kind: 'visible', frame: floating }, viewport)).toEqual({ body: floating, accessories: [strip.rect] });
     const rejected = { kind: 'tree-rejected', derivation: 'docked-tree' } as const;
