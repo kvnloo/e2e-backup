@@ -227,7 +227,7 @@ export async function settleStagedTraces(
     }
     if (settlement === undefined || context.mode !== 'read-write') continue;
     const failure = settlement.survived && recordingFailure(entry.step, settlement.survived);
-    const confirmed = failure === undefined && (settlement.passed === true || firstCheck <= settlement.lastVerifiedStepIndex);
+    const confirmed = failure === undefined && Number.isFinite(firstCheck) && (settlement.passed === true || firstCheck <= settlement.lastVerifiedStepIndex);
     try {
       if (!confirmed) {
         // A kept entry existed for certain, so deleting it is an eviction; a
