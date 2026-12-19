@@ -2,6 +2,8 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
+import type { Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** Settings supplied when the provider acquires a worker's browser. */
@@ -33,20 +35,27 @@ const startingPorts = new Set<number>();
 
 /** Starts a loopback CDP server, ending the process on a failed or cancelled startup. */
 export async function serveMoli(options: MoliServeOptions): Promise<MoliServer> {
-  let port: number | undefined;
-  do {
+  const deadline = Date.now() + options.startupTimeoutMs;
+  for (;;) {
     throwIfCancelled(options.signal);
-    port = await reserveMoliPort();
-  } while (port === undefined);
-  try {
-    return await startMoli(options, port);
-  } finally {
-    startingPorts.delete(port);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(`no free port for Moli within ${options.startupTimeoutMs}ms`);
+    const port = await reserveMoliPort();
+    if (port === undefined) {
+      // Give the sibling time to bind before asking the OS for another port.
+      await sleep(Math.min(POLL_MS, remaining));
+      continue;
+    }
+    try {
+      return await startMoli(options, port, deadline);
+    } finally {
+      startingPorts.delete(port);
+    }
   }
 }
 
-/** Keeps the port reserved among concurrent starts until CDP answers or cleanup finishes. */
-async function startMoli(options: MoliServeOptions, port: number): Promise<MoliServer> {
+/** Starts the browser on the reserved port using the rest of the startup budget. */
+async function startMoli(options: MoliServeOptions, port: number, deadline: number): Promise<MoliServer> {
   throwIfCancelled(options.signal);
   const args = [
     'serve', '--host', HOST, '--port', String(port),
@@ -59,7 +68,7 @@ async function startMoli(options: MoliServeOptions, port: number): Promise<MoliS
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'ignore', 'pipe'],
   });
-  const stderr = collectMoliStderr(child);
+  const stderr = collectMoliStderr(child.stderr);
   let earlyExit: Error | undefined;
   const exited = new Promise<never>((_, reject) => {
     child.once('error', (cause) => reject(new Error(`could not start ${options.binary}: ${cause.message}`)));
@@ -73,28 +82,27 @@ async function startMoli(options: MoliServeOptions, port: number): Promise<MoliS
   const stop = (graceMs: number): Promise<void> => stopMoliProcess(child, graceMs);
   try {
     const version = await Promise.race([
-      waitForMoliVersion(`${cdpEndpoint}/json/version`, options.startupTimeoutMs, AbortSignal.any([options.signal, polling.signal])),
+      waitForMoliVersion(`${cdpEndpoint}/json/version`, deadline, options.startupTimeoutMs, AbortSignal.any([options.signal, polling.signal])),
       exited,
     ]);
     throwIfCancelled(options.signal);
     return { cdpEndpoint, version, stop };
   } catch (cause) {
+    polling.abort();
     await stop(1_000);
     if (earlyExit !== undefined && cause === earlyExit) {
       const details = (await stderr()).trim();
-      if (details !== '') throw new Error(`${earlyExit.message}:\n${details}`, { cause });
+      if (details !== '') earlyExit.message += `:\n${details}`;
     }
     throw cause;
-  } finally {
-    polling.abort();
   }
 }
 
 /** Keeps a bounded prefix of stderr for startup errors. */
-function collectMoliStderr(child: ChildProcess): () => Promise<string> {
+function collectMoliStderr(stream: Readable): () => Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
-  child.stderr?.on('data', (chunk: Buffer) => {
+  stream.on('data', (chunk: Buffer) => {
     if (size >= STDERR_CAP) return;
     const kept = chunk.subarray(0, STDERR_CAP - size);
     chunks.push(kept);
@@ -102,23 +110,17 @@ function collectMoliStderr(child: ChildProcess): () => Promise<string> {
   });
   return async () => {
     // The exit event can precede the last bytes. A helper can also hold the pipe open.
-    const stream = child.stderr;
-    if (stream !== null && !stream.readableEnded && !stream.destroyed) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => stream.destroy(), STDERR_DRAIN_MS).unref();
-        stream.once('close', () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      });
+    try {
+      await finished(stream, { writable: false, cleanup: true, signal: AbortSignal.timeout(STDERR_DRAIN_MS) });
+    } catch {
+      stream.destroy();
     }
     return Buffer.concat(chunks).toString('utf8');
   };
 }
 
 /** Polls the actual CDP discovery route, rather than treating an open TCP port as ready. */
-async function waitForMoliVersion(url: string, timeoutMs: number, signal: AbortSignal): Promise<string> {
-  const deadline = Date.now() + timeoutMs;
+async function waitForMoliVersion(url: string, deadline: number, timeoutMs: number, signal: AbortSignal): Promise<string> {
   for (;;) {
     throwIfCancelled(signal);
     const remaining = deadline - Date.now();

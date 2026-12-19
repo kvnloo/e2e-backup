@@ -1,11 +1,13 @@
 /** Exercises process ownership and CDP discovery through a fake Moli executable. */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, type ChildProcess } from 'node:child_process';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { BrowserLease, BrowserProvider, BrowserReleaseContext, BrowserRequest } from '@e2e-dev/web';
-import { describe, it } from 'vitest';
+import { describe, it, vi } from 'vitest';
 import { moli } from '../../src/index.ts';
 
 const FAKE_SERVER = `
@@ -14,7 +16,7 @@ const { writeFileSync } = require('node:fs');
 const flag = (name) => { const index = args.indexOf(name); return index === -1 ? undefined : args[index + 1]; };
 const mark = (name) => { const file = flag(name); if (file) writeFileSync(file, ''); };
 if (args[0] !== 'serve') { process.stderr.write('usage: moli serve'); process.exit(2); }
-if (args.includes('--crash')) { process.stderr.write('moli could not initialize'); process.exit(1); }
+if (args.includes('--crash')) { require('node:fs').writeSync(2, 'moli could not initialize'); process.exit(1); }
 if (args.includes('--ignore-term')) process.on('SIGTERM', () => {});
 else process.on('SIGTERM', () => process.exit(0));
 mark('--started');
@@ -128,12 +130,22 @@ describe.skipIf(process.platform === 'win32')('moli()', () => {
     expect((await discovery(lease))?.args.slice(5)).toEqual(['--log-level', 'warn']);
   });
 
-  test.concurrent('starts a separate server for each worker slot', async ({ expect, fixture: { acquire, binary } }) => {
+  test('starts a separate server for each worker slot when a port is offered twice', async ({ expect, fixture: { acquire, binary } }) => {
+    // An OS can reuse the first probe's port before the browser starts listening on it.
+    const address = Server.prototype.address;
+    let firstAddress: ReturnType<typeof address> = null;
+    using probe = vi.spyOn(Server.prototype, 'address')
+      .mockImplementationOnce(function (this: Server) {
+        firstAddress = address.call(this);
+        return firstAddress;
+      })
+      .mockImplementationOnce(() => firstAddress);
     const provider = moli({ binary });
     const [first, second] = await Promise.all([
       acquire(provider, browserRequest({ slot: 0, slots: 2 })),
       acquire(provider, browserRequest({ slot: 1, slots: 2 })),
     ]);
+    expect(probe.mock.results[1]?.value).toEqual(firstAddress);
     expect(first.cdpEndpoint).not.toBe(second.cdpEndpoint);
     await provider.release(first, releaseContext);
     expect(await discovery(first)).toBeUndefined();
@@ -187,9 +199,26 @@ describe.skipIf(process.platform === 'win32')('moli()', () => {
     }
   });
 
-  test.concurrent('reports the stderr of a process that exits before discovery is ready', async ({ expect, fixture: { acquire, binary, runningServers } }) => {
-    await expect(acquire(moli({ binary, args: ['--crash'] }))).rejects.toThrow(/exited with code 1 before its CDP server answered:\nmoli could not initialize/);
-    expect(runningServers()).toBe(0);
+  test('reports stderr that arrives after the browser exits', async ({ expect, fixture: { acquire, binary, runningServers } }) => {
+    // Hold the pipe until exit. The last bytes can arrive in this order on a busy runner.
+    let held = false;
+    const holdStderr = (message: unknown): void => {
+      const { process: child } = message as { process: ChildProcess };
+      child.once('spawn', () => {
+        if (child.spawnfile !== binary || child.stderr === null) return;
+        held = true;
+        child.stderr.pause();
+        child.once('exit', () => setImmediate(() => child.stderr?.resume()));
+      });
+    };
+    subscribe('child_process', holdStderr);
+    try {
+      await expect(acquire(moli({ binary, args: ['--crash'] }))).rejects.toThrow(/exited with code 1 before its CDP server answered:\nmoli could not initialize/);
+      expect(held).toBe(true);
+      expect(runningServers()).toBe(0);
+    } finally {
+      unsubscribe('child_process', holdStderr);
+    }
   });
 
   test.concurrent('reports a missing executable without leaking the startup poll', async ({ expect, fixture: { acquire, directory } }) => {
