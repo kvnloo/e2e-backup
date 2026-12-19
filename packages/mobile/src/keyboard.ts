@@ -147,11 +147,19 @@ export type KeyboardUnknown = {
 
 const CANNOT_TELL = 'cannot tell whether the keyboard is shown:';
 
+/** The provider's keyboard reading, independent of the nodes in the observation. */
+export function reportedKeyboard(fact: KeyboardCapture['keyboard']): boolean | undefined {
+  if (fact?.kind === 'visibility-only' || fact?.kind === 'tree-rejected') return fact.visible;
+  if (fact?.kind === 'visible' || fact?.kind === 'derived') return true;
+  if (fact?.kind === 'absent') return false;
+  return undefined;
+}
+
 /**
  * Whether a capture shows the soft keyboard: the one rule behind
  * `context.isKeyboardShown()`, the dismissing drag, and the keyboard state
  * an action's target is bound with. An observation's `keyboardVisible`
- * reports only what agent-device measured, not this answer.
+ * uses only the provider reading from {@link reportedKeyboard}.
  * A visibility agent-device reported answers (a probe, or a rejected docked
  * frame that still says), then a measured or derived frame (`true`) or a
  * proven `absent` (`false`). A rejected docked frame that does not say
@@ -165,26 +173,23 @@ const CANNOT_TELL = 'cannot tell whether the keyboard is shown:';
 export function keyboardShownIn(capture: KeyboardCapture, truncated: boolean): boolean | KeyboardUnknown {
   const fact = capture.keyboard;
   const nodes = capture.nodes ?? [];
-  if (fact?.kind === 'visibility-only') return fact.visible;
-  if (fact?.kind === 'visible' || fact?.kind === 'derived') return true;
-  if (fact?.kind === 'absent') return false;
+  const reported = reportedKeyboard(fact);
+  if (reported !== undefined) return reported;
+  if (keyboardOnScreen(nodes, capture.viewport)) return true;
   if (fact?.kind === 'tree-rejected') {
-    if (fact.visible !== undefined) return fact.visible;
-    if (keyboardOnScreen(nodes, capture.viewport)) return true;
     return {
       code: 'ENGINE_FAILURE',
       message: `${CANNOT_TELL} agent-device found keyboard elements but rejected where they sit, and none is drawn on screen, as while the keyboard slides in or out. Read it again once it settles.`,
       settling: true,
     };
   }
-  if (keyboardOnScreen(nodes, capture.viewport)) return true;
   if (truncated) {
     return {
       code: 'ENGINE_FAILURE',
       message: `${CANNOT_TELL} agent-device measured nothing, and the accessibility tree it returned was incomplete (sparse or cut), so missing keys cannot be read as no keyboard. Read it again once the screen has rendered.`,
     };
   }
-  const reading = fact === undefined ? 'it reported no keyboard reading' : `its keyboard reading was unmeasurable (${fact.reason})`;
+  const reading = fact?.kind === 'unmeasurable' ? `its keyboard reading was unmeasurable (${fact.reason})` : 'it reported no keyboard reading';
   return {
     code: 'UNSUPPORTED_CAPABILITY',
     message: `${CANNOT_TELL} the tree shows no keyboard drawn on screen, and agent-device did not prove the keyboard absent: ${reading}`,

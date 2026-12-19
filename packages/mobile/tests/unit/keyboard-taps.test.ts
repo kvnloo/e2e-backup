@@ -51,17 +51,31 @@ describe('keyboard tap safety', () => {
     expect(h.fake.lastArgs('interactions.press')).toEqual({ x: 40, y: 520 });
   });
 
-  it('guards an app button listed after the keyboard in the same window', async () => {
+  it('refuses fill and clear when their focus tap would hit the keyboard', async () => {
     const h = harness();
     await openHandle(h);
+    const field = { index: 1, parentIndex: 0, ref: 'e2', type: 'TextField', label: 'Notes', rect: { x: 24, y: 560, width: 340, height: 60 } };
+    h.fake.respond('capture.snapshot', () => ({ ...onboarding, nodes: [SETTINGS_NODES[0], field], keyboard }));
+    const notes = await observed(h, 'Notes');
+    expect(notes.states?.hidden).toBeUndefined();
+    await expect(h.handle.perform!(notes.ref, { kind: 'fill', value: 'draft', sensitive: false }, testCall())).rejects.toMatchObject(blocked);
+    await expect(h.handle.perform!(notes.ref, { kind: 'clear' }, testCall())).rejects.toMatchObject(blocked);
+    expect(h.fake.methods()).not.toContain('interactions.fill');
+  });
+
+  it('guards a full-width button listed after inset keyboard keys in the same window', async () => {
+    const h = harness();
+    await openHandle(h);
+    const frame = { x: 4, y: 583, width: 394, height: 291 };
     const nodes = [
       { index: 0, type: 'Window', rect: { x: 0, y: 0, width: 402, height: 874 } },
-      { index: 1, parentIndex: 0, type: 'Keyboard', rect: keyboard.frame },
-      { index: 2, parentIndex: 0, ref: 'e3', type: 'Button', label: 'Submit', rect: { x: 20, y: 830, width: 362, height: 44 } },
+      { index: 1, parentIndex: 0, type: 'Keyboard', rect: frame },
+      { index: 2, parentIndex: 0, ref: 'e3', type: 'Button', label: 'Submit', rect: { x: 0, y: 830, width: 402, height: 44 } },
     ];
-    h.fake.respond('capture.snapshot', () => ({ ...onboarding, nodes, keyboard }));
+    h.fake.respond('capture.snapshot', () => ({ ...onboarding, nodes, keyboard: { ...keyboard, frame } }));
     const button = await observed(h, 'Submit');
     expect(button.states?.hidden).toBe(true);
+    await expect(h.handle.performAt!({ x: 1, y: 850 }, { kind: 'tap' }, testCall())).rejects.toMatchObject(blocked);
     await expect(h.handle.perform!(button.ref, { kind: 'scrollIntoView' }, testCall())).rejects.toMatchObject(blocked);
     await expect(h.handle.perform!(button.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
@@ -107,7 +121,7 @@ describe('keyboard tap safety', () => {
     ];
     const placeholder = { index: 4, parentIndex: 0, type: 'Other', role: '_UIRemoteKeyboardPlaceholderView', rect: { x: 0, y: 460, width: 390, height: 384 } };
     // Only the placeholder reaches the right edge of Cancel below the strip when the keys are inset.
-    const inset = placement === 'inside the keyboard placeholder' ? 4 : 0;
+    const inset = placement === 'inside the keyboard placeholder' ? 14 : 0;
     const keys = { kind: 'visible', frame: { x: inset, y: 504, width: 390 - 2 * inset, height: 340 } };
     h.fake.respond('capture.snapshot', () => ({
       ...SETTINGS_SNAPSHOT,

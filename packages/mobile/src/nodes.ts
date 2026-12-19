@@ -217,17 +217,18 @@ function drawnKeyboardRects(nodes: readonly RawNode[], include: (node: RawNode) 
 const PHONE_DOCK_HEIGHT = 60;
 const MAX_DOCK_BUTTON_SIZE = 80;
 
-/** Extend the keys only over a connected dock or a missing iPhone dock. */
+/** Docked keys can stop short of both the screen edges and the iPhone dock. */
 function withDock(frame: Rect, screen: ViewportSize | undefined, dock: readonly Rect[], keysOnly: boolean): Rect {
   if (screen === undefined) return frame;
   const width = Math.min(screen.width, frame.x + frame.width) - Math.max(0, frame.x);
   const bottom = frame.y + frame.height;
   const gap = screen.height - bottom;
-  if (width < screen.width * 0.95 || gap <= 0) return frame;
+  if (width < screen.width * 0.95) return frame;
   const connected = dock.some(item => item.y <= bottom && item.y + item.height >= screen.height - 1);
   const compact = Math.min(screen.width, screen.height) < 600;
-  if (!connected && !(compact && (keysOnly || gap <= PHONE_DOCK_HEIGHT))) return frame;
-  return { ...frame, height: screen.height - frame.y };
+  const missingDock = compact && (keysOnly || gap <= PHONE_DOCK_HEIGHT);
+  if (gap > 0 && !connected && !missingDock) return frame;
+  return { x: 0, y: frame.y, width: screen.width, height: Math.max(frame.height, screen.height - frame.y) };
 }
 
 interface KeyboardRegions {
