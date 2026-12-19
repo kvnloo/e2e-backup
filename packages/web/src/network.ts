@@ -2,15 +2,39 @@
  * Network observation on one Playwright `BrowserContext` (Firefox and
  * WebKit): translates Playwright's `request`, `response`, `requestfinished`,
  * and `requestfailed` events into the shared network trace
- * (`network-trace.ts`), which decides what is reported.
+ * (`network-trace.ts`) and the shared request trackers
+ * (`request-tracker.ts`), which decide what is reported and recorded.
  *
  * Rides Playwright's own subscriptions directly (no extra CDP `Network.enable` session).
  */
 
-import type { BrowserContext, Request, Response } from 'playwright-core';
+import type { BrowserContext, Page, Request, Response } from 'playwright-core';
 import type { EngineEvent } from '@e2e-dev/core/engine';
+import type { WebRequest } from './browser.ts';
 import type { BrowserName } from './browser-connection.ts';
-import { BODY_READ_TIMEOUT_MS, createNetworkTrace, raceTimeout, type BodyRead, type RequestTiming } from './network-trace.ts';
+import {
+  BODY_READ_TIMEOUT_MS,
+  createNetworkTrace,
+  declaredContentLength,
+  isTextLikeMediaType,
+  mediaTypeOf,
+  raceTimeout,
+  type BodyRead,
+  type RequestTiming,
+} from './network-trace.ts';
+import type { BodyCapture, RequestTrackerHub, TrackedResponseSource } from './request-tracker.ts';
+import { message as causeMessage } from './support.ts';
+
+/** The `WebRequest` over a Playwright request: one reading for routes, `waitForRequest`, and `trackRequests`. */
+export function webRequest(request: Request): WebRequest {
+  const postData = request.postData();
+  return {
+    url: request.url(),
+    method: request.method(),
+    headers: request.headers(),
+    ...(postData === null ? {} : { postData }),
+  };
+}
 
 /**
  * Computes request start timestamp (preferring runner clock `observedStartMs` for step attribution) and
@@ -121,4 +145,154 @@ export function installNetworkTrace(
   });
 
   return { flush: (signal) => trace.flush(signal) };
+}
+
+/**
+ * A transfer's failure as each body read waits for it. A waiter is dropped
+ * once its read settles, so the bytes a read raced to get never stay
+ * reachable through a failure that never comes.
+ */
+class TransferFailure {
+  private failure: string | undefined;
+  private readonly waiters = new Set<(failure: string) => void>();
+
+  /** Records the failure and wakes every read waiting on it. */
+  fail(failure: string): void {
+    this.failure = failure;
+    for (const wake of this.waiters) wake(failure);
+    this.waiters.clear();
+  }
+
+  /** Runs `read` with a promise of the failure, which settles at once if the transfer already failed. */
+  async during<T>(read: (failed: Promise<string>) => Promise<T>): Promise<T> {
+    if (this.failure !== undefined) return read(Promise.resolve(this.failure));
+    let wake!: (failure: string) => void;
+    const failed = new Promise<string>((resolve) => { wake = resolve; });
+    this.waiters.add(wake);
+    try {
+      return await read(failed);
+    } finally {
+      this.waiters.delete(wake);
+    }
+  }
+}
+
+/** Awaits `response.finished()` or an early failure within `deadlineMs`: `null` once finished, the failure text, or `undefined` for unknown. */
+function waitTransfer(response: Response, failed: Promise<string>, deadlineMs: number): Promise<string | null | undefined> {
+  return raceTimeout(
+    Promise.race<string | null | undefined>([
+      response.finished().then(
+        (error) => (error instanceof Error ? response.request().failure()?.errorText : null),
+        // `finished()` rejects when a tab closes before the transfer ends; only a failure Playwright recorded is one.
+        () => response.request().failure()?.errorText,
+      ),
+      failed,
+    ]),
+    deadlineMs,
+  );
+}
+
+/** A Playwright response as the trackers read it; `failure` reports the transfer failing. */
+function trackedResponse(response: Response, failure: TransferFailure, startMs: number | undefined): TrackedResponseSource {
+  const request = response.request();
+  const headers = response.headers();
+  // Not shared between the eager capture and a later read: bytes the tracker's budget refused must not stay reachable.
+  const read = (): Promise<Buffer> =>
+    response.body().catch((cause: unknown) => {
+      throw new Error(request.failure()?.errorText ?? causeMessage(cause));
+    });
+  const capture = (maxBytes: number, deadlineMs: number): Promise<BodyCapture> => failure.during(async (failed) => {
+    // A chunked binary body (an inline download or media) is measured before it is pulled over Playwright's IPC.
+    if (declaredContentLength(headers['content-length']) === undefined && !isTextLikeMediaType(mediaTypeOf(headers['content-type']))) {
+      const transfer = await waitTransfer(response, failed, deadlineMs);
+      if (typeof transfer === 'string') return { failure: transfer };
+      if (transfer !== null) return {};
+      const sizes = await raceTimeout(request.sizes(), deadlineMs);
+      if (sizes === undefined || sizes.responseBodySize < 0 || sizes.responseBodySize > maxBytes) return {};
+    }
+    const outcome = await raceTimeout(
+      Promise.race([
+        read().then((bytes): BodyCapture => ({ bytes }), (cause: unknown): BodyCapture => ({ failure: causeMessage(cause) })),
+        failed.then((text): BodyCapture => ({ failure: text })),
+      ]),
+      deadlineMs,
+    );
+    if (outcome?.bytes === undefined) return outcome?.failure === undefined ? {} : { failure: outcome.failure };
+    return outcome.bytes.byteLength > maxBytes ? {} : outcome;
+  });
+  return {
+    url: response.url(),
+    status: response.status(),
+    statusText: response.statusText(),
+    headers,
+    durationMs: timingOf(request, startMs, false).durationMs,
+    capture,
+    read,
+  };
+}
+
+/** The tab a request came from, when Playwright knows one: a service worker's request has none. */
+function pageOf(request: Request): Page | undefined {
+  try {
+    return request.frame().page();
+  } catch {
+    return undefined;
+  }
+}
+
+/** The failure text of a tracked request whose tab or context closed before its response arrived. */
+const CLOSED_BEFORE_RESPONSE = 'the tab closed before the response arrived';
+
+/**
+ * Feeds `context`'s page requests to the request trackers while any is
+ * active. A service worker's own requests and those of a tab `leftOut`
+ * (another client's) stay out, as on Chromium.
+ */
+export function feedTrackedRequests(context: BrowserContext, hub: RequestTrackerHub, leftOut: (page: Page) => boolean): void {
+  /** Runner-clock start per request, as `installNetworkTrace` keeps it, so a failure before headers has a duration. */
+  const requestStartMs = new WeakMap<Request, number>();
+  const failures = new WeakMap<Request, TransferFailure>();
+  /** Tracked requests still waiting for headers, with their tab: Playwright reports nothing for them when it closes. */
+  const awaitingHeaders = new Map<Request, Page | undefined>();
+  const watchedPages = new WeakSet<Page>();
+
+  const fail = (request: Request, errorText: string): void => {
+    awaitingHeaders.delete(request);
+    hub.failed(request, errorText, timingOf(request, requestStartMs.get(request), true).durationMs);
+  };
+  /** Fails what `page` (every tab when `undefined`) still had waiting for headers. */
+  const abandon = (page: Page | undefined): void => {
+    for (const [request, owner] of Array.from(awaitingHeaders)) {
+      if (page === undefined || owner === page) fail(request, CLOSED_BEFORE_RESPONSE);
+    }
+  };
+
+  context.on('request', (request) => {
+    if (!hub.active || request.serviceWorker() !== null) return;
+    const page = pageOf(request);
+    if (page !== undefined && leftOut(page)) return;
+    const startMs = Date.now();
+    requestStartMs.set(request, startMs);
+    awaitingHeaders.set(request, page);
+    if (page !== undefined && !watchedPages.has(page)) {
+      watchedPages.add(page);
+      page.once('close', () => abandon(page));
+    }
+    hub.request(request, { request: webRequest(request), resourceType: request.resourceType(), startedAt: timingOf(request, startMs, false).startedAt });
+  });
+  context.on('response', (response) => {
+    const request = response.request();
+    awaitingHeaders.delete(request);
+    if (!hub.active) return;
+    const failure = new TransferFailure();
+    failures.set(request, failure);
+    hub.response(request, trackedResponse(response, failure, requestStartMs.get(request)));
+  });
+  context.on('requestfailed', (request) => {
+    const errorText = request.failure()?.errorText ?? 'failed';
+    failures.get(request)?.fail(errorText);
+    failures.delete(request);
+    fail(request, errorText);
+  });
+  context.on('close', () => abandon(undefined));
 }

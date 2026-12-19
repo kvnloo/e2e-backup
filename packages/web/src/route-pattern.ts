@@ -7,6 +7,7 @@
 import { types } from 'node:util';
 import {
   rejectUnknownKeys,
+  rejectUnknownOptions,
   TestError,
   toTextPattern,
   type TextMatch,
@@ -122,4 +123,53 @@ export function routePatternsEqual(a: NormalizedRoutePattern, b: NormalizedRoute
   if (a.url.kind === 'string' && b.url.kind === 'string') return a.url.value === b.url.value;
   if (a.url.kind === 'regexp' && b.url.kind === 'regexp') return a.url.source === b.url.source && a.url.flags === b.url.flags;
   return false;
+}
+
+/** Reads `context.route`'s options: the `times` limit, a positive safe integer, or `undefined` for a route without one. */
+export function routeTimes(options: unknown): number | undefined {
+  rejectUnknownOptions('context.route', options as object | undefined, ['times']);
+  const times = (options as { readonly times?: unknown } | undefined)?.times;
+  if (times === undefined) return undefined;
+  if (typeof times !== 'number' || !Number.isSafeInteger(times) || times < 1) {
+    throw new TestError('INVALID_ARGUMENT', 'context.route option times must be a positive safe integer');
+  }
+  return times;
+}
+
+/**
+ * The `{ times }` limit of one route. `admit` decides synchronously, so
+ * concurrent requests never take more than `times` handler runs; a request
+ * past the limit goes on to the routes registered before it, or the network.
+ * The route detaches only once every admitted handler settled: removing it
+ * earlier lets the browser continue a request its handler still owns.
+ */
+export class RouteLimit {
+  private remaining: number;
+  private running = 0;
+  private detached = false;
+
+  constructor(times: number, private readonly detach: () => void) {
+    this.remaining = times;
+  }
+
+  /** Whether every admission is taken, so the route should no longer be registered anywhere. */
+  get spent(): boolean {
+    return this.remaining === 0;
+  }
+
+  /** Takes one admission for a matching request; false once `times` requests were admitted. */
+  admit(): boolean {
+    if (this.remaining === 0) return false;
+    this.remaining -= 1;
+    this.running += 1;
+    return true;
+  }
+
+  /** One admitted handler settled; detaches the route when it was the last. */
+  settle(): void {
+    this.running -= 1;
+    if (this.remaining > 0 || this.running > 0 || this.detached) return;
+    this.detached = true;
+    this.detach();
+  }
 }

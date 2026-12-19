@@ -16,7 +16,7 @@ import type { EngineEvent } from '@e2e-dev/core/engine';
 // `navigator.sendBeacon()` is `ping` in Chromium and `beacon` in Firefox and WebKit.
 const TRACED_RESOURCE_TYPES: ReadonlySet<string> = new Set(['fetch', 'xhr', 'document', 'eventsource', 'ping', 'beacon']);
 /** HTTP statuses that never carry a response body. */
-const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
+export const NO_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 /** Max milliseconds to wait for an async response body read before emitting metadata alone. */
 export const BODY_READ_TIMEOUT_MS = 250;
 /** Max milliseconds `flush()` waits to drain already in-flight reads before giving up. */
@@ -36,7 +36,7 @@ function isCancelled(errorText: string): boolean {
 }
 
 /** Whether `url` uses `http:` or `https:` (response bodies are never read from `file:` or other local schemes). */
-function isHttpUrl(url: string): boolean {
+export function isHttpUrl(url: string): boolean {
   const protocol = URL.parse(url)?.protocol;
   return protocol === 'http:' || protocol === 'https:';
 }
@@ -47,7 +47,7 @@ function isMissingFavicon(status: number, url: string): boolean {
 }
 
 /** Extracts the lowercased media type without parameters (e.g. `application/json`). */
-function mediaTypeOf(contentType: string | undefined): string | undefined {
+export function mediaTypeOf(contentType: string | undefined): string | undefined {
   if (contentType === undefined) return undefined;
   const media = contentType.split(';', 1)[0]?.trim().toLowerCase();
   return media === undefined || media === '' ? undefined : media;
@@ -68,7 +68,7 @@ function decodeBody(bytes: Uint8Array, charset: string | undefined): string {
   }
 }
 
-function isTextLikeMediaType(mediaType: string | undefined): boolean {
+export function isTextLikeMediaType(mediaType: string | undefined): boolean {
   return (
     mediaType === 'application/json' ||
     mediaType?.endsWith('+json') === true ||
@@ -80,7 +80,7 @@ function isTextLikeMediaType(mediaType: string | undefined): boolean {
 }
 
 /** Parses a non-negative integer `Content-Length` header value, if present. */
-function declaredContentLength(header: string | undefined): number | undefined {
+export function declaredContentLength(header: string | undefined): number | undefined {
   if (header === undefined) return undefined;
   const trimmed = header.trim();
   if (!/^\d+$/.test(trimmed)) return undefined;

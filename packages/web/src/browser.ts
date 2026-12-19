@@ -48,14 +48,26 @@ import { lowercaseNames } from './protected-app.ts';
 import { parseContinue, parseFulfill, requireNoArguments } from './route-options.ts';
 import {
   patternLabel,
+  RouteLimit,
   routeMethodMatches,
   routePatternsEqual,
+  routeTimes,
   toRoutePattern,
   toWaitPattern,
   type NormalizedRoutePattern,
 } from './route-pattern.ts';
 import { urlPattern } from '@e2e-dev/dom';
 import type { BrowserName } from './browser-connection.ts';
+import { webRequest } from './network.ts';
+import {
+  compileTrackPattern,
+  createRequestTracker,
+  parseTrackRequestsOptions,
+  trackPatternLabel,
+  type RequestTracker,
+  type TrackRequestsOptions,
+  type TrackRequestsPattern,
+} from './request-tracker.ts';
 import type { PlaywrightSurface } from './surface.ts';
 
 /**
@@ -125,6 +137,12 @@ export interface WebRoute {
   abort(): Promise<void>;
 }
 
+/** Options for `context.route`. */
+export interface RouteOptions {
+  /** How many matching requests the route handles; later ones go to the routes registered before it, or the network. */
+  readonly times?: number;
+}
+
 /** A URL pattern narrowed to one HTTP method. */
 export interface RouteMatcher {
   /** The HTTP method to match, case-insensitive: `'POST'` and `'post'` are the same. */
@@ -166,17 +184,6 @@ async function readResponseBody(
     );
     return () => Promise.reject(error);
   }
-}
-
-/** The `WebRequest` over a Playwright request: one reading for route handlers and `waitForRequest`, so the two cannot drift. */
-function webRequest(request: Request): WebRequest {
-  const postData = request.postData();
-  return {
-    url: request.url(),
-    method: request.method(),
-    headers: request.headers(),
-    ...(postData === null ? {} : { postData }),
-  };
 }
 
 /**
@@ -286,11 +293,18 @@ export interface BrowserMembers {
   addInitScript(script: string | { path: string } | (() => unknown)): Promise<void>;
   /** Adds an init script function called with one JSON argument. */
   addInitScript<Arg extends JsonValue>(script: (arg: Arg) => unknown, arg: Arg): Promise<void>;
-  /** Adds an attempt-scoped network route, optionally narrowed to one HTTP method. */
+  /** Adds an attempt-scoped network route, optionally narrowed to one HTTP method and limited to `times` requests. */
   route(
     pattern: string | RegExp | RouteMatcher,
     handler: (route: WebRoute) => void | Promise<void>,
+    options?: RouteOptions,
   ): Promise<void>;
+  /**
+   * Records the page requests that match `pattern` (every request when
+   * omitted) from every tab, without intercepting them, so a test can wait
+   * for one after an action, read the history, and count calls.
+   */
+  trackRequests(pattern?: TrackRequestsPattern, options?: TrackRequestsOptions): Promise<RequestTracker>;
   /**
    * Removes the routes registered with the same pattern: the same string or
    * `RegExp` source and flags, and the same method for a `{ method, url }`
@@ -519,13 +533,12 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
     });
   };
 
-  /** Unregisters the stored routes `match` selects, newest first. */
+  /** Unregisters the stored routes `match` selects, newest first; a `{ times }` route can detach itself meanwhile. */
   const removeRoutes = async (match: (stored: StoredRoute) => boolean): Promise<void> => {
-    for (let i = routes.length - 1; i >= 0; i -= 1) {
-      const stored = routes[i]!;
-      if (!match(stored)) continue;
+    for (const stored of routes.filter(match).toReversed()) {
       await surface.unroute(stored.predicate, stored.pwHandler);
-      routes.splice(i, 1);
+      const index = routes.indexOf(stored);
+      if (index !== -1) routes.splice(index, 1);
     }
   };
 
@@ -606,8 +619,14 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
   };
 
 
-  const route = (pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>, call: EngineCall): Promise<void> => {
+  const route = (
+    pattern: string | RegExp | RouteMatcher,
+    handler: (route: WebRoute) => void | Promise<void>,
+    options: RouteOptions | undefined,
+    call: EngineCall,
+  ): Promise<void> => {
     const wirePattern = toRoutePattern('context.route', pattern);
+    const times = routeTimes(options);
     const { matches } = urlPattern(wirePattern.url, baseHref);
     const predicate = (url: URL) => matches(url.href);
     /** `route.fetch`, bounded by the action timeout of the step that registered the route, as no step awaits a handler. */
@@ -705,18 +724,26 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
       // A route narrowed to another method steps aside for the routes
       // registered before it, exactly as if its URL predicate had not
       // matched: the request still reaches an older route, or the network.
-      if (!routeMethodMatches(wirePattern, pwRoute.request().method())) {
+      // A route past its `times` limit steps aside the same way.
+      if (!routeMethodMatches(wirePattern, pwRoute.request().method()) || limit?.admit() === false) {
         // Nothing awaits a route handler; a fallback that fails because the
         // page closed under the request is dropped, as the configured
         // headers route drops its own.
         return pwRoute.fallback().catch(() => undefined);
       }
-      const work = handleRoute(pwRoute);
+      const work = limit === undefined ? handleRoute(pwRoute) : handleRoute(pwRoute).finally(() => limit.settle());
       handlers.track('route', work);
       return work;
     };
+    const stored: StoredRoute = { pattern: wirePattern, pwHandler, predicate };
+    // Detached outside any step: a handler error it reported stays latched for the next one.
+    const limit = times === undefined ? undefined : new RouteLimit(times, () => {
+      const index = routes.indexOf(stored);
+      if (index !== -1) routes.splice(index, 1);
+      void surface.detachRoute(predicate, pwHandler);
+    });
     return surface.guard(call, 'route', async () => {
-      routes.push({ pattern: wirePattern, pwHandler, predicate });
+      routes.push(stored);
       await surface.route(predicate, pwHandler);
     });
   };
@@ -731,7 +758,22 @@ export function createBrowser(surface: PlaywrightSurface, step: EngineStepFactor
       const source = await testInitScriptSource(script, rest.length === 0 ? undefined : { arg: rest[0] }, (file) => surface.projectPath(file));
       await surface.guard(call, 'addInitScript', () => surface.addInitScript(source));
     }) as BrowserMembers['addInitScript'],
-    route: step<[pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>], void>({ name: 'context.route', label: (pattern) => patternLabel(pattern) }, (call, pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>) => route(pattern, handler, call)),
+    route: step<[pattern: string | RegExp | RouteMatcher, handler: (route: WebRoute) => void | Promise<void>, options?: RouteOptions], void>(
+      { name: 'context.route', label: (pattern) => patternLabel(pattern) },
+      (call, pattern, handler, options) => route(pattern, handler, options, call),
+    ),
+    trackRequests: step<[pattern?: TrackRequestsPattern, options?: TrackRequestsOptions], RequestTracker>(
+      { name: 'context.trackRequests', label: (pattern) => trackPatternLabel(pattern) },
+      (call, pattern, options) => {
+        const parsed = parseTrackRequestsOptions(options);
+        const compiled = compileTrackPattern(pattern, baseHref);
+        return surface.guard(call, 'trackRequests', async () => {
+          // Refuses a closed handle before a tracker attaches to it.
+          surface.requireContext();
+          return createRequestTracker(surface.requestTrackers, step, compiled, parsed);
+        });
+      },
+    ),
     unroute: step({ name: 'context.unroute', label: (pattern) => patternLabel(pattern) }, (call, pattern: string | RegExp | RouteMatcher) => {
       const wirePattern = toRoutePattern('context.unroute', pattern);
       return surface.guard(call, 'unroute', () => removeRoutes((stored) => routePatternsEqual(stored.pattern, wirePattern)));

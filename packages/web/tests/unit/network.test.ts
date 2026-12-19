@@ -2,18 +2,23 @@
  * Deterministic unit tests for the shared network trace: `installNetworkTrace`
  * over a fake Playwright `BrowserContext` covers single-terminal-outcome
  * publication across late transfer resets, tab-close body-read rejections,
- * and bounded `flush()`; `CdpNetworkTrace` over fake CDP sessions covers what
+ * and bounded `flush()`; `feedTrackedRequests` covers that a refused body
+ * capture is not retained; `CdpNetworkTrace` over fake CDP sessions covers what
  * the CDP adapter adds: requests that change sessions, protocol body reads
  * that reject, left-out tabs, and sessions that detach mid-transfer.
  */
 
 import { EventEmitter } from 'node:events';
 import type { BrowserContext, Request, Response } from 'playwright-core';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '@e2e-dev/core/engine';
 import type { Session } from '../../src/chromium/cdp/connection.ts';
 import { CdpNetworkTrace } from '../../src/chromium/network-trace.ts';
-import { installNetworkTrace } from '../../src/network.ts';
+import { feedTrackedRequests, installNetworkTrace } from '../../src/network.ts';
+import { RequestTrackerHub, type TrackedResponseSource } from '../../src/request-tracker.ts';
+import { BackgroundHandlers } from '../../src/support.ts';
 
 interface FakeRequestOptions {
   readonly method?: string;
@@ -484,6 +489,36 @@ describe('installNetworkTrace', () => {
 
     // Clean up remaining pending promises.
     for (const resolve of resolvers.slice(1)) resolve(Buffer.alloc(0));
+  });
+});
+
+describe('feedTrackedRequests', () => {
+  it('lets a body capture refused for its size be collected while the transfer never fails', async () => {
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const emitter = new EventEmitter();
+    const hub = new RequestTrackerHub(new BackgroundHandlers());
+    const sources: TrackedResponseSource[] = [];
+    hub.register({ onRequest: () => undefined, onResponse: (_key, source) => sources.push(source), onRequestFailed: () => undefined, onDispose: () => undefined });
+    feedTrackedRequests(emitter as unknown as BrowserContext, hub, () => false);
+
+    let body: WeakRef<Buffer> | undefined;
+    const req = fakeRequest({ url: 'https://app.test/api/large' });
+    emitter.emit('response', fakeResponse(req, {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'content-length': '4096' },
+      body: async () => {
+        const bytes = Buffer.alloc(4096, 0x78);
+        body = new WeakRef(bytes);
+        return bytes;
+      },
+    }));
+
+    // The source stays reachable, as a tracked entry keeps it; the bytes it refused must not.
+    await expect(sources[0]!.capture(1024, Date.now() + 1_000)).resolves.toEqual({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    gc();
+    expect(body?.deref()).toBeUndefined();
   });
 });
 

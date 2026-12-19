@@ -36,11 +36,19 @@ export type {
   RouteContinueOverrides,
   RouteFulfillResponse,
   RouteMatcher,
+  RouteOptions,
   WebRequest,
   WebResponse,
   WebMetadata,
   WebRoute,
 } from './browser.ts';
+export type {
+  RequestTracker,
+  TrackedRequest,
+  TrackedRequestWaitOptions,
+  TrackRequestsOptions,
+  TrackRequestsPattern,
+} from './request-tracker.ts';
 export type { WebMcp, WebMcpTool } from './webmcp.ts';
 
 export type { FrameScreen, WebApp, WebContext, WebContextMembers, WebExtension, WebKeyboard, WebMouse, WebScreen, WebScreenMembers, WebTypeOptions } from './fixtures.ts';

@@ -1039,7 +1039,7 @@ A web target's `context` holds the operations shared by its tabs. Use
   of the browser.
 - `screen` stays on the first tab, and every other tab is a [screen of its own](#tabs).
 - What belongs to the browser covers every tab: `cookies`, `setCookies`,
-  `clearCookies`, `route`, `unroute`, `unrouteAll`, `onDialog`,
+  `clearCookies`, `route`, `unroute`, `unrouteAll`, `trackRequests`, `onDialog`,
   `addInitScript`, and [`clock`](#clock).
 - `setViewport` sizes the active tab and every tab opened after it.
 - [`emulateMedia`](#media-emulation) changes media on all open and future tabs.
@@ -1072,6 +1072,7 @@ No other member takes an override.
 | [`unrouteAll`](#unrouteall) | `Promise<void>` |
 | [`waitForResponse`](#waitforresponse) | `Promise<PageResponse>` |
 | [`waitForRequest`](#waitforrequest) | `Promise<WebRequest>` |
+| [`trackRequests`](#trackrequests) | `Promise<RequestTracker>` |
 | [`cookies`](#cookies) | `Promise<Cookie[]>` |
 | [`setCookies`](#setcookies) | `Promise<void>` |
 | [`clearCookies`](#clearcookies) | `Promise<void>` |
@@ -1137,7 +1138,10 @@ It does not follow redirects.
   reads one, so a string with no wildcard is an exact URL.
 - `{ method, url }` narrows the pattern to one HTTP method too. `method` is
   case-insensitive.
-- `unroute`, `waitForResponse`, and `waitForRequest` take the same patterns.
+- `unroute`, `waitForResponse`, `waitForRequest`, and `trackRequests` take the same patterns.
+- Pass `{ times: n }` as the third argument to answer only the first `n`
+  matching requests. Later ones go to the routes registered before it, or
+  the network, and the route removes itself once its handlers finish.
 - A route whose method does not match steps aside for the routes registered
   before it, then the network, as if its URL had not matched.
 - A method pattern matches that method exactly: a `GET` route does not answer
@@ -1174,7 +1178,7 @@ It does not follow redirects.
 
 | Throws | When |
 | --- | --- |
-| `INVALID_ARGUMENT` | A pattern that is not a string, `RegExp`, or `{ method, url }`; a glob that nests a `{` or leaves a `{` or `}` unmatched; a `{ method, url }` pattern with a missing or extra key, a method that is not an HTTP method, or a `url` that is not a string or `RegExp`. Separately, an option a decision does not take (Playwright's `abort(errorCode)`, a misspelled key such as `bodyy`) aborts the request and fails the next step. |
+| `INVALID_ARGUMENT` | A pattern that is not a string, `RegExp`, or `{ method, url }`; a glob that nests a `{` or leaves a `{` or `}` unmatched; a `{ method, url }` pattern with a missing or extra key, a method that is not an HTTP method, or a `url` that is not a string or `RegExp`; an option other than `times`, or a `times` that is not a positive integer. Separately, an option a decision does not take (Playwright's `abort(errorCode)`, a misspelled key such as `bodyy`) aborts the request and fails the next step. |
 | `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
 | `ACTION_FAILED` | The handler decided twice or not at all. |
 | `POLICY_DENIED` | A `continue` URL with a forbidden scheme. |
@@ -1197,6 +1201,10 @@ export interface RouteContinueOverrides {
   method?: string;
   headers?: Record<string, string | undefined>;
   postData?: string;
+}
+
+export interface RouteOptions {
+  readonly times?: number;
 }
 
 export interface RouteMatcher {
@@ -1367,6 +1375,96 @@ expect(search.method).toBe('GET');
 | `INVALID_ARGUMENT` | Any pattern shape or option [`waitForResponse`](#waitforresponse) refuses, including any option other than `timeout`. |
 | `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
 | `ACTION_FAILED` | No request matches before the timeout. |
+
+#### `trackRequests`
+
+Records the page requests from every tab that match a [`route`](#route)
+pattern, without intercepting them. Start it before the action, then wait for
+the request afterwards, read the history, or count calls.
+
+```ts
+const orders = await context.trackRequests({ method: 'POST', url: '**/api/orders' });
+await screen.getByRole('button', 'Place order').tap();
+
+const created = await orders.waitFor();
+expect(created.response?.ok).toBe(true);
+expect(JSON.parse(created.postData ?? '{}')).toEqual({ sku: 'A-1', qty: 2 });
+expect(await created.response!.json()).toMatchObject({ status: 'created' });
+await expect.poll(() => orders.count).toBe(1);
+
+const analytics = await context.trackRequests('**/api/analytics');
+await screen.getByRole('button', 'Opt out').tap();
+await expect(screen.getByText('Preferences saved')).toBeVisible();
+expect(analytics.count).toBe(0);
+```
+
+- Takes the same patterns as [`waitForRequest`](#waitforrequest), or none to
+  record every page request. A predicate here must be synchronous; use an
+  async predicate on `tracker.waitFor()` to read a body while matching.
+- Records page, frame, and worker requests, cancelled requests, and static
+  assets, but not a service worker's own fetches. A request whose tab closes
+  before its response arrives is recorded as failed.
+- Works before the first `screen.navigate`, covers every tab, and keeps
+  recording through `app.close()`, `app.open({ restart: true })`,
+  `context.storage.clear()`, and session restore.
+- `tracker.waitFor(predicate?, options?)` returns the next request it hasn't
+  returned yet, including one that finished before the call. By default it
+  waits until the response arrives or the request fails; pass
+  `{ stage: 'request' }` to return as soon as the page sends it. With an async
+  predicate, candidates are checked concurrently and the first match wins.
+- Response bodies up to 512 KiB each, and 16 MiB per tracker, are kept as
+  they arrive, so `response.body()`, `text()`, and `json()` still work after
+  the page navigates. Streams, `attachment` downloads, and redirects are not
+  kept. Pass `{ captureBodies: false }` to read bodies only on demand, while
+  the page still has them.
+- `requests()` keeps the first 2,000 matching requests, and `count` keeps
+  counting past them, so `last()` stays on the 2,000th. `clear()` empties the history and resets `count`, the `waitFor`
+  position, and the body budget. `stop()`, or leaving an `await using`
+  block, stops recording new requests and keeps the recorded ones readable.
+- A failed `waitFor` lists what the tracker saw by method, path, and status,
+  never headers, query values, or bodies.
+
+| Throws | When |
+| --- | --- |
+| `INVALID_ARGUMENT` | An invalid pattern or option; an async `trackRequests` predicate (fails the next step); a `waitFor` `stage` other than `'request'` or `'settled'`. |
+| `APP_URL_REQUIRED` | A relative pattern on a target with no `app.url`. |
+| `ACTION_FAILED` | `tracker.waitFor()` timed out, the tracker stopped or the context closed with no matching request left, or more than 2,000 requests matched without a match left in `requests()`; a body could not be read. A `trackRequests` predicate that throws fails the next step. |
+
+```ts
+export interface TrackRequestsOptions {
+  readonly captureBodies?: boolean;
+}
+
+export interface TrackedRequestWaitOptions {
+  readonly timeout?: number;
+  readonly stage?: 'request' | 'settled';
+}
+
+export interface TrackedRequest extends WebRequest {
+  readonly resourceType: string;
+  readonly startedAt: string;
+  readonly durationMs?: number;
+  readonly state: 'pending' | 'responded' | 'failed';
+  readonly response?: WebResponse;
+  readonly error?: string;
+}
+
+export interface RequestTracker {
+  requests(): readonly TrackedRequest[];
+  readonly count: number;
+  first(): TrackedRequest | undefined;
+  last(): TrackedRequest | undefined;
+  at(index: number): TrackedRequest | undefined;
+  waitFor(options?: TrackedRequestWaitOptions): Promise<TrackedRequest>;
+  waitFor(
+    predicate: (entry: TrackedRequest) => boolean | Promise<boolean>,
+    options?: TrackedRequestWaitOptions,
+  ): Promise<TrackedRequest>;
+  clear(): void;
+  stop(): Promise<void>;
+  [Symbol.asyncDispose](): Promise<void>;
+}
+```
 
 #### `cookies`
 
