@@ -198,6 +198,12 @@ keypad", and the decision model finds it on the screenshot, then on two
 zoomed crops. A point tap costs four decide calls and one text call, or one
 of each to repeat a tap on the same page.
 
+If the keyboard blocks a tap by id and dismissal or scrolling cannot
+uncover the control, Decision can target a clearly visible part of it.
+While the keyboard is visible, Decision locates each point on the current
+screenshot. It discards saved points because controls can move when the
+keyboard opens or closes.
+
 When the engine can type into whatever has focus, vision also offers
 `type_at` for a drawn field. The text model names the field and the value
 from the goal, the decision model finds the field on the screenshot, and

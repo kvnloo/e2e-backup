@@ -209,6 +209,26 @@ describe('vision details', () => {
     expect(fixture.actions.tapAt).toHaveBeenNthCalledWith(1, { x: 38, y: 38 });
     expect(fixture.actions.tapAt).toHaveBeenNthCalledWith(2, { x: 38, y: 38 });
   });
+  it('locates the exposed part again when a control moves above the keyboard and after dismissal', async () => {
+    let look = 0;
+    const { model } = scriptedDecision((id) => {
+      if (id === 'operation') return { choice: look <= 3 ? 'tap_at' : 'blocked' };
+      return { choice: id === 'y' && look !== 2 ? '4' : '1' };
+    }, { supported: ['choice', 'score'] });
+    const text = scriptedOutputs(Array.from({ length: 3 }, () => ({ target: 'the visible part of Save' })));
+    const fixture = context({ tree: BUTTONS, model: text.model });
+    const pixels = whitePixels();
+    const moved = rgbaOf(pixels.data);
+    for (let i = 0; i < moved.data.length; i += 4) moved.data[i] = 0;
+    const shifted = { ...pixels, data: pngOf(moved.width, moved.height, moved.data) };
+    fixture.observe.mockImplementation(async () => ({
+      revision: String(++look), text: 'Save', truncated: false, viewport: { width: 800, height: 600 }, tree: BUTTONS,
+      keyboardVisible: look <= 2, pixels: look === 2 ? shifted : pixels,
+    }));
+    await decisionExecutor({ model, textModel: text.model, vision: true }).runStep(fixture.ctx);
+    const taps = fixture.actions.tapAt.mock.calls.map(([point]) => point.y);
+    expect(taps).toEqual([376, 38, 376]);
+  });
   it('counts a pixel change as a page change under vision, so a drawn control is progress', async () => {
     const { model } = scriptedDecision((id, keys, call) => {
       if (id === 'operation') return { choice: call < 9 ? 'tap_at' : 'blocked' };
