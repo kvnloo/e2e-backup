@@ -1589,7 +1589,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const projected = {
       ...projection,
       keyboardVisible: shown === true,
-      keyboardUnmeasured: this.options.platform === 'ios' && shown === true && pointCaptureBlock(raw, shown) !== undefined,
+      keyboardUnmeasured: this.options.platform === 'ios' && shown !== false && pointCaptureBlock(raw, shown) !== undefined,
       keyboardSettling: this.options.platform === 'ios' && typeof shown !== 'boolean' && shown.settling === true,
       originUnknown: raw.warnings?.includes(ORIGIN_WARNING) === true,
       screen,

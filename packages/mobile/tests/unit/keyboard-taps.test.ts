@@ -165,7 +165,7 @@ describe('keyboard tap safety', () => {
     expect(h.fake.methods()).not.toContain('interactions.press');
   });
 
-  it('allows hosted iOS points without a visibility probe but still respects drawn keys and incomplete trees', async () => {
+  it('allows hosted iOS taps without a visibility probe but still respects drawn keys and incomplete trees', async () => {
     const h = harness();
     await openHandle(h);
     const hosted = { ...SETTINGS_SNAPSHOT, keyboard: { kind: 'unmeasurable', reason: 'keyboard-frame-query-timeout' } };
@@ -173,10 +173,14 @@ describe('keyboard tap safety', () => {
     const tap = () => h.handle.performAt!(at, { kind: 'tap' }, testCall());
     h.fake.respond('capture.snapshot', () => ({ ...hosted, truncated: true }));
     await expect(tap()).rejects.toMatchObject(blocked);
+    const about = await observed(h, 'About');
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, operation())).rejects.toMatchObject(blocked);
     h.fake.respond('capture.snapshot', () => ({ ...onboarding, keyboard: hosted.keyboard }));
     await expect(tap()).rejects.toMatchObject(blocked);
     expect(h.fake.methods()).not.toContain('interactions.press');
     h.fake.respond('capture.snapshot', () => hosted);
+    await h.handle.perform!((await observed(h, 'About')).ref, { kind: 'tap' }, operation());
+    expect(h.fake.lastArgs('interactions.press')).toMatchObject({ ref: '@e4' });
     await tap();
     expect(h.fake.lastArgs('interactions.press')).toEqual(at);
     await expect(keyboardOn(h.handle).isShown()).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });

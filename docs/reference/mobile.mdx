@@ -1775,6 +1775,9 @@ keys, suggestion bar, and dock stay visible, and so does the focused field.
   Scroll the target above the keyboard or call `await screen.keyboard.dismiss()`.
   If the app ignores dismissal gestures, use its Done or close control.
   To tap a keyboard key, locate the key itself.
+- If an incomplete iOS tree leaves keyboard coverage unknown, the engine
+  checks again before tapping an app control. The tap fails with
+  `ACTION_FAILED` if the new capture still cannot rule out coverage.
 
 On iOS, `screen.tapAt()`, `screen.doubleTapAt()`, and `locator.tap({ position })`
 check a fresh accessibility snapshot before sending input. The engine retries
