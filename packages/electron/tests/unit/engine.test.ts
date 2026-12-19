@@ -2,12 +2,19 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { EngineAppDeclaration, EngineSessionHandle, EngineValidateOptions, EngineRuntime, Screen } from '@e2e-dev/core/engine';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { electron } from '../../src/engine.ts';
 import type { ElectronApp, ElectronExtension } from '../../src/fixtures.ts';
+import * as launcher from '../../src/launcher.ts';
 import { checkCwd, checkLaunchArguments, checkLaunchOptions, ownedArgument, resolveOptions } from '../../src/options.ts';
 import { ElectronSurface } from '../../src/surface.ts';
 import { testSteps } from './helpers/steps.ts';
+import { call, testSurface } from './helpers/surface.ts';
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, rmSync: vi.fn(fs.rmSync) };
+});
 
 describe('electron()', () => {
   const signal = new AbortController().signal;
@@ -132,6 +139,30 @@ describe('electron()', () => {
     // The runtime closes what it opened and the test did not.
     await runtime.dispose({ signal });
     expect(existsSync(two)).toBe(false);
+  });
+
+  it('retries a locked storage directory after a failed process listing only while the call is live', async () => {
+    const surface = testSurface();
+    const file = path.join(surface.dataDirectory(), 'Local State');
+    writeFileSync(file, '');
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const list = vi.spyOn(launcher, 'endProcessesOn');
+    onTestFinished(() => clock.mockRestore());
+    onTestFinished(() => list.mockRestore());
+    const locked = (): never => { throw Object.assign(new Error('locked'), { code: 'EPERM' }); };
+    vi.mocked(rmSync).mockImplementationOnce(locked);
+    list.mockImplementationOnce(async () => {
+      clock.mockReturnValue(start + 1_000);
+      throw new Error('PowerShell timed out');
+    });
+    await expect(surface.reset(call(1_000))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(existsSync(file)).toBe(true);
+
+    vi.mocked(rmSync).mockImplementationOnce(locked);
+    list.mockRejectedValueOnce(new Error('PowerShell unavailable'));
+    await surface.reset(call());
+    expect(existsSync(file)).toBe(false);
   });
 
   // Root deletes the read-only directory anyway, and Windows ignores its mode.

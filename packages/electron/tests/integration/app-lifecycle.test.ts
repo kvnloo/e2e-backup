@@ -11,6 +11,7 @@ import { describe, it } from 'vitest';
 import { expect } from 'e2e';
 import { endProcessesOn } from '../../src/launcher.ts';
 import { dataUrl, launchApp } from './app.ts';
+import { electronBinary } from './electron-binary.ts';
 
 const LOADED = `new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl('<title>Loaded</title><h1>Loaded</h1>'))})`;
 
@@ -296,14 +297,21 @@ describe('closing the app', () => {
     await context.app.open();
     const directory = context.app.userDataDir;
     const pid = await context.app.evaluate(() => process.pid);
-    // A program that opened a file in the directory, and one started on a sibling whose name only starts the same.
-    const others = [path.join(directory, 'Local State'), `--user-data-dir=${directory} backup`].map((argument) => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1_000)', '--', argument], { stdio: 'ignore' }));
+    const executable = electronBinary();
+    // The same binary with unrelated arguments, and an unrelated binary with the exact switch.
+    const others = ([
+      [executable, path.join(directory, 'Local State')],
+      [executable, `--user-data-dir=${directory} backup`],
+      [process.execPath, `--user-data-dir=${directory}`],
+    ] as const).map(([binary, argument]) => spawn(binary, ['-e', 'setInterval(() => {}, 1_000)', '--', argument], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore',
+    }));
     try {
       await expect.poll(() => others.every(({ pid: other }) => other !== undefined && running(other))).toBe(true);
-      await endProcessesOn(directory, 10_000);
+      await endProcessesOn(directory, executable, 15_000);
 
       expect(running(pid)).toBe(false);
-      expect(others.map(({ pid: other }) => other !== undefined && running(other))).toEqual([true, true]);
+      expect(others.map(({ pid: other }) => other !== undefined && running(other))).toEqual([true, true, true]);
     } finally {
       for (const other of others) other.kill();
     }

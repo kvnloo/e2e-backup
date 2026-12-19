@@ -27,18 +27,21 @@ const LEFTOVER_POLL_MS = 50;
 const LISTER_OUTPUT_CHARS = 500;
 
 /**
- * Lists the processes whose command line holds `E2E_USER_DATA_NAME`, any case, as JSON. The name comes in the
- * environment, never in the script's text. The output is UTF-8 with no byte-order mark, so a path outside the console's
- * code page reads as it is. WMI is queried through .NET for the two fields only: Get-CimInstance first loads its module
- * and fetches every field of every process, which can take longer than the whole budget on a loaded Windows runner.
+ * Electron starts its Windows helpers with the same executable. Filter in WMI so PowerShell never has to read
+ * every process's command line. Keep other apps' command lines out of the JSON, including on a listing timeout.
  */
-const LIST_LEFTOVERS = [
-  '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false',
-  '$name = $env:E2E_USER_DATA_NAME',
-  "$query = [wmisearcher]'SELECT ProcessId, CommandLine FROM Win32_Process WHERE CommandLine IS NOT NULL'",
-  '$found = @($query.Get() | Where-Object { $_.CommandLine.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object ProcessId, CommandLine)',
-  'ConvertTo-Json -Compress -InputObject $found',
-].join('; ');
+const LIST_LEFTOVERS = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$query = [wmisearcher]"SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = '$env:E2E_EXE_NAME'"
+$query.Options.Rewindable = $false
+$found = @(foreach ($item in $query.Get()) {
+  if ($item.CommandLine -and $item.CommandLine.IndexOf($env:E2E_USER_DATA_NAME, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+    @{ ProcessId = $item.ProcessId; CommandLine = $item.CommandLine }
+  }
+})
+ConvertTo-Json -Compress -InputObject $found
+`;
 
 const INSPECTOR_LISTENING = /^Debugger listening on (ws:\/\/\S+)/;
 /** What the Node inspector prints about itself, which is not the app's output. */
@@ -233,12 +236,12 @@ export class ElectronProcess {
  * it as `--database`. Another program that merely names a path in it is left alone. Fails, saying why, when the
  * processes cannot be listed. Elsewhere this does nothing: the app's kill takes its whole process group.
  */
-export async function endProcessesOn(userDataDir: string, withinMs: number): Promise<void> {
+export async function endProcessesOn(userDataDir: string, executable: string, withinMs: number): Promise<void> {
   if (process.platform !== 'win32') return;
   const deadline = new Deadline(withinMs);
   // Chromium names the directory by its long path, the engine by the one the temp directory has, which can be 8.3.
   const directories = new Set([userDataDir, realPath(userDataDir)].map(comparable));
-  const listed = await listProcesses(path.win32.basename(userDataDir), deadline.remaining());
+  const listed = await listProcesses(path.win32.basename(userDataDir), path.win32.basename(executable), deadline.remaining());
   const left = listed.filter(({ ProcessId, CommandLine }) => ProcessId !== process.pid && startedOn(commandLineArguments(CommandLine), directories)).map(({ ProcessId }) => ProcessId);
   for (const pid of left) {
     try {
@@ -256,13 +259,16 @@ interface ListedProcess {
   readonly CommandLine: string;
 }
 
-/** The processes whose command line holds `name`; fails, saying why, when they cannot be listed within `withinMs`. */
-async function listProcesses(name: string, withinMs: number): Promise<ListedProcess[]> {
+/** Instances of the app binary whose command line contains the directory name. */
+async function listProcesses(name: string, executable: string, withinMs: number): Promise<ListedProcess[]> {
   const failed = (why: string): Error => new Error(`cannot list the processes still running on ${name}: ${why}`);
   const output = await new Promise<string>((resolve, reject) => {
-    // Windows PowerShell reads its input to the end before it exits, even after its command, and ending a pipe does
-    // not always reach it: its stdin is the null device from the start.
-    const lister = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', LIST_LEFTOVERS], { env: { ...process.env, E2E_USER_DATA_NAME: name }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    // Pass both names as data. A basename has no backslashes, but an apostrophe needs escaping in a WQL string.
+    const env = { ...process.env, E2E_USER_DATA_NAME: name, E2E_EXE_NAME: executable.replaceAll("'", "\\'") };
+    const command = Buffer.from(LIST_LEFTOVERS, 'utf16le').toString('base64');
+    const lister = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-OutputFormat', 'Text', '-EncodedCommand', command], {
+      env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     lister.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));

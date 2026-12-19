@@ -185,8 +185,8 @@ describe('endProcessesOn', () => {
       { ProcessId: 103, CommandLine: `"electron.exe" --type=renderer --user-data-dir=${directory.toUpperCase()} --lang=en-US` },
       // Another worker's app, a sibling directory whose name only starts the same, and a program that opened a file in it.
       { ProcessId: 201, CommandLine: `"electron.exe" --type=gpu-process --user-data-dir="${path.join(parent, 'e2e-electron-XyZ789')}"` },
-      { ProcessId: 202, CommandLine: `"other.exe" "--user-data-dir=${directory} backup"` },
-      { ProcessId: 203, CommandLine: `"notepad.exe" "${path.join(directory, 'Local State')}"` },
+      { ProcessId: 202, CommandLine: `"electron.exe" "--user-data-dir=${directory} backup"` },
+      { ProcessId: 203, CommandLine: `"electron.exe" "${path.join(directory, 'Local State')}"` },
     ];
     const ended = new Set<number>();
     const killed: number[] = [];
@@ -201,11 +201,13 @@ describe('endProcessesOn', () => {
       return true;
     });
     try {
-      await endProcessesOn(directory, 5_000);
+      await endProcessesOn(directory, String.raw`C:\Program Files\O'Brien\O'Brien.exe`, 5_000);
       expect(killed.toSorted()).toEqual([101, 102, 103]);
       expect([...ended].toSorted()).toEqual([101, 102, 103]);
-      // Windows PowerShell waits for a piped stdin to end: it must get none.
-      expect(listing.options).toEqual([expect.objectContaining({ stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })]);
+      expect(listing.options).toMatchObject([{
+        env: { E2E_EXE_NAME: "O\\'Brien.exe", E2E_USER_DATA_NAME: 'e2e-electron-AbC123' },
+        stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+      }]);
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }

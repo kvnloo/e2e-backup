@@ -85,22 +85,6 @@ function nativeDriver(what: string): DesktopDriver {
   return driver;
 }
 
-/**
- * Deletes a directory the app wrote in. A file a process of the app still holds fails the delete on Windows: a short
- * retry covers one let go of a moment later, then the processes Chromium started on `userDataDir` are ended and
- * waited for, up to `withinMs`, and the delete is retried while they let go of their files. `check`, run after that
- * wait, throws when the caller was cancelled during it.
- */
-async function removeDirectory(directory: string, userDataDir: string, withinMs: number, check?: () => void): Promise<void> {
-  try {
-    rmSync(directory, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
-  } catch {
-    await endProcessesOn(userDataDir, withinMs);
-    check?.();
-    rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }
-}
-
 function crashed(): Error {
   return invalidState('the window\'s renderer crashed: reload it from the main process with app.evaluate, or restart the app');
 }
@@ -201,13 +185,32 @@ export class ElectronSurface {
     for (const directory of [this.userDataDir, this.scratchDir]) {
       if (directory === undefined) continue;
       try {
-        await removeDirectory(directory, this.userDataDir, LEFTOVER_MS);
+        await this.removeDirectory(directory);
       } catch (error) {
         failure ??= { error };
       }
     }
     this.setup.released?.();
     if (failure !== undefined) throw failure.error;
+  }
+
+  /** On Windows a Chromium helper can hold a file open after the app exits. It may release it even if listing the helpers fails. */
+  private async removeDirectory(directory: string, budget?: Budget): Promise<void> {
+    try {
+      rmSync(directory, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
+      return;
+    } catch {
+      budget?.check();
+    }
+    const withinMs = budget === undefined ? LEFTOVER_MS : Math.min(LEFTOVER_MS, budget.deadline.remaining());
+    const listError = await endProcessesOn(this.userDataDir, this.setup.executable, withinMs).catch((error: unknown) => error);
+    budget?.check();
+    try {
+      rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch (error) {
+      if (error instanceof Error && listError !== undefined) error.cause = listError;
+      throw error;
+    }
   }
 
   /** Waits for the dialog handlers running now, within the call's budget: what they fail with goes out as `error` events. Never throws. */
@@ -260,7 +263,7 @@ export class ElectronSurface {
       budget.check();
       // A disposed handle already deleted it: emptying it again would bring it back.
       this.checkOpen();
-      await removeDirectory(this.userDataDir, this.userDataDir, Math.min(LEFTOVER_MS, budget.deadline.remaining()), () => budget.check());
+      await this.removeDirectory(this.userDataDir, budget);
       budget.check();
       // As private as mkdtemp made it: the app's data is no other local user's to list.
       mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 });
