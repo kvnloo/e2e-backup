@@ -500,6 +500,10 @@ jobs:
     if: ${{ needs.changes.outputs.electron == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Xvfb can refuse connections while it resets between app launches.
+    # --server-args replaces the default screen, so keep its size and depth.
+    env:
+      XVFB_ARGS: '-screen 0 1280x1024x24 -noreset'
     strategy:
       fail-fast: false
       matrix:
@@ -525,10 +529,10 @@ jobs:
       # The engine's own launches and page-side code on real Electron windows.
       - name: Electron integration tests
         if: ${{ matrix.suite == 'integration' }}
-        run: xvfb-run --auto-servernum pnpm --filter @e2e-dev/electron run test:integration
+        run: xvfb-run --auto-servernum --server-args="$XVFB_ARGS" pnpm --filter @e2e-dev/electron run test:integration
       - name: Electron testbed
         if: ${{ matrix.suite == 'testbed' }}
-        run: xvfb-run --auto-servernum pnpm --filter @e2e-dev/electron-testbed test
+        run: xvfb-run --auto-servernum --server-args="$XVFB_ARGS" pnpm --filter @e2e-dev/electron-testbed test
 
   # The same engine on Windows: its own process tree, paths, and environment.
   # A Windows job spends most of a minute before its first test, and the
