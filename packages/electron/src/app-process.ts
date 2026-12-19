@@ -86,7 +86,7 @@ export interface LaunchExtra {
 /** How long the main process gets to answer a question whose answer is optional. */
 const ANSWER_MS = 500;
 
-/** How long an app that is quitting gets to exit before its main process is asked again whether it still is. */
+/** How long an app that is quitting gets to exit before the engine checks again whether it still is. */
 const QUIT_POLL_MS = 100;
 
 /** How long a killed app gets to exit, and let go of its files, before its data is deleted. */
@@ -138,6 +138,8 @@ interface RunningApp {
   /** Only the launch waiting for its first parsed document listens. */
   wakeLaunch?: () => void;
   readonly held: HeldInput;
+  /** Whether the app's quit began and no veto turned it back, as its main process reports the moment either happens (`watchQuit`). */
+  quitting: boolean;
 }
 
 /** Where one launched app's events go: the handle that launched it, for as long as that app is the running one. */
@@ -177,9 +179,10 @@ export class AppProcess {
 
   /**
    * Waits, within the budget, for an app whose quit began (in app.evaluate, or on its own) to exit, so `app.open()`
-   * starts another one rather than return on one that is going away. Only the main process saying it is not quitting,
-   * as it does once a veto turned its quit back, ends the wait before the exit: one too busy quitting to answer in
-   * time is still quitting.
+   * starts another one rather than return on one that is going away. The main process reports a quit the moment it
+   * begins: one blocked after that is still quitting and is waited for, until a veto it reports turns the quit back.
+   * One that reported no quit is asked, briefly: a main process blocked before any quit gives no answer, and the app is
+   * taken as open.
    */
   async waitForPendingExit(budget: Budget): Promise<void> {
     const app = this.app;
@@ -189,15 +192,19 @@ export class AppProcess {
     const exited = app.process.exited.then(() => 'exited' as const);
     while (this.app === app) {
       budget.check();
-      const probe = main.evaluate(() => Reflect.get(globalThis, Symbol.for('e2e.quitting')) === true, undefined).catch(async (cause: unknown) => {
-        // A disconnected inspector can no longer answer: the process is exiting, which only its exit confirms.
-        if (!closedWindow(cause)) throw cause;
-        return await exited;
-      });
-      const quitting = await answerWithin(Promise.race([probe, exited]), budget.deadline.remaining());
-      if (quitting === false || quitting === 'exited') break;
-      // Quitting, or no answer: asked again after a moment, so a veto that comes later is heard.
-      await answerWithin(exited, Math.min(QUIT_POLL_MS, budget.deadline.remaining()));
+      const quitting =
+        app.quitting ||
+        (await answerWithin(
+          main.evaluate(() => Reflect.get(globalThis, Symbol.for('e2e.quitting')) === true, undefined).catch((cause: unknown) => {
+            // A disconnected inspector can no longer answer: the process is exiting, which only its exit confirms.
+            if (!closedWindow(cause)) throw cause;
+            return true;
+          }),
+          Math.min(ANSWER_MS, budget.deadline.remaining()),
+        ));
+      if (quitting !== true) break;
+      // Checked again after a moment, so a veto that comes later is heard.
+      if ((await answerWithin(exited, Math.min(QUIT_POLL_MS, budget.deadline.remaining()))) === 'exited') break;
     }
     budget.check();
   }
@@ -313,7 +320,7 @@ export class AppProcess {
       await answerWithin(app.process.browser.root.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads }), Math.min(left(), DOWNLOADS_SETUP_MS));
     } else {
       await placeDownloads(main, downloads, Math.min(left(), DOWNLOADS_SETUP_MS));
-      await watchQuit(main, Math.min(left(), ANSWER_MS));
+      await watchQuit(app, main, Math.min(left(), ANSWER_MS));
       await keepWindowsDrawing(main, Math.min(left(), ANSWER_MS));
     }
     const versions = await answerWithin(readVersions(app, main), left());
@@ -353,7 +360,7 @@ export class AppProcess {
     // Node keeps a finished process alive for its inspector's client: let go, or the app never exits.
     process.onWaitingForInspector(() => void connected.then((client) => client?.close()));
     void process.exited.then(() => connected.then((client) => client?.close()));
-    const app: RunningApp = { process, main, withoutMain, pages: new Map(), held: new HeldInput() };
+    const app: RunningApp = { process, main, withoutMain, pages: new Map(), held: new HeldInput(), quitting: false };
     const watched = this.watch(app, setup.events);
     return { app, launched: watched.launched };
   }
@@ -888,31 +895,52 @@ async function placeDownloads(main: MainProcess, directory: string, withinMs: nu
   );
 }
 
-/** Track a quit until exit, or until the app or one of its windows vetoes it. */
-async function watchQuit(main: MainProcess, withinMs: number): Promise<void> {
-  await answerWithin(main.evaluate(({ app, BrowserWindow }) => {
-    const quitting = Symbol.for('e2e.quitting');
-    const state = globalThis as { [quitting]?: boolean };
-    state[quitting] = false;
-    const veto = (event: { readonly defaultPrevented: boolean }): void => {
-      // Later listeners can prevent the same event.
-      queueMicrotask(() => { if (event.defaultPrevented) state[quitting] = false; });
-    };
-    app.on('before-quit', (event) => {
-      state[quitting] = true;
-      veto(event);
-    });
-    app.on('will-quit', veto);
-    const watch = (window: Electron.BrowserWindow): void => {
-      window.on('close', veto);
-      window.webContents.on('will-prevent-unload', (event) => {
-        // For beforeunload, preventing the event lets the window close.
-        queueMicrotask(() => { if (!event.defaultPrevented) state[quitting] = false; });
-      });
-    };
-    for (const window of BrowserWindow.getAllWindows()) watch(window);
-    app.on('browser-window-created', (_event, window) => watch(window));
-  }, undefined), withinMs);
+/** The binding the main process reports a quit beginning, or a veto turning it back, on. */
+const QUITTING_BINDING = '__e2eQuitting';
+
+/**
+ * Track a quit until exit, or until the app or one of its windows vetoes it. Each change is pushed to `app.quitting`
+ * as it happens, so a main process that blocks right after its quit began still reads as quitting.
+ */
+async function watchQuit(app: RunningApp, main: MainProcess, withinMs: number): Promise<void> {
+  await answerWithin(
+    (async () => {
+      // Without the binding the quit is still watched, and asked about instead.
+      await main.bind(QUITTING_BINDING, (payload) => {
+        app.quitting = payload === 'true';
+      }).catch(() => undefined);
+      await main.evaluate(({ app: electronApp, BrowserWindow }, binding) => {
+        const quitting = Symbol.for('e2e.quitting');
+        const state = globalThis as { [quitting]?: boolean };
+        const report = Reflect.get(globalThis, binding) as ((payload: string) => void) | undefined;
+        const set = (value: boolean): void => {
+          if (state[quitting] === value) return;
+          state[quitting] = value;
+          report?.(String(value));
+        };
+        state[quitting] = false;
+        const veto = (event: { readonly defaultPrevented: boolean }): void => {
+          // Later listeners can prevent the same event.
+          queueMicrotask(() => { if (event.defaultPrevented) set(false); });
+        };
+        electronApp.on('before-quit', (event) => {
+          set(true);
+          veto(event);
+        });
+        electronApp.on('will-quit', veto);
+        const watch = (window: Electron.BrowserWindow): void => {
+          window.on('close', veto);
+          window.webContents.on('will-prevent-unload', (event) => {
+            // For beforeunload, preventing the event lets the window close.
+            queueMicrotask(() => { if (!event.defaultPrevented) set(false); });
+          });
+        };
+        for (const window of BrowserWindow.getAllWindows()) watch(window);
+        electronApp.on('browser-window-created', (_event, window) => watch(window));
+      }, QUITTING_BINDING);
+    })(),
+    withinMs,
+  );
 }
 
 /**
@@ -924,6 +952,7 @@ async function watchQuit(main: MainProcess, withinMs: number): Promise<void> {
  * process can take longer than any fixed wait to give it.
  */
 async function staysOpen(app: RunningApp): Promise<boolean> {
+  if (app.quitting) return false;
   const main = await app.main;
   if (main === undefined) return false;
   return await main.evaluate(() => Reflect.get(globalThis, Symbol.for('e2e.quitting')) === false, undefined).catch(() => false);

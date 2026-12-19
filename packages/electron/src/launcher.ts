@@ -25,9 +25,11 @@ const LEFTOVER_POLL_MS = 50;
 
 /**
  * Lists the processes whose command line holds `E2E_USER_DATA_NAME`, any case, as JSON. The name comes in the
- * environment, never in the script's text.
+ * environment, never in the script's text. The output is UTF-8 with no byte-order mark, so a path outside the console's
+ * code page reads as it is.
  */
 const LIST_LEFTOVERS = [
+  '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false',
   '$name = $env:E2E_USER_DATA_NAME',
   '$found = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object ProcessId, CommandLine)',
   'ConvertTo-Json -Compress -InputObject $found',
@@ -221,10 +223,10 @@ export class ElectronProcess {
 /**
  * Ends the processes still running on `userDataDir` and waits, up to `withinMs`, until they exited, so its files can be
  * deleted. On Windows the helpers an app starts (GPU, network service, crash handler) can outlive it and hold files
- * in the directory, and taskkill cannot reach them through an app that exited. Only a process whose command line
- * names the directory itself, or a path in it, is ended: Chromium hands the app's user-data directory to every
- * helper, and the directory is the handle's own. Elsewhere this does nothing: the app's kill takes its whole
- * process group.
+ * in the directory, and taskkill cannot reach them through an app that exited. Only a process that Chromium started on
+ * the directory is ended: one passed it as `--user-data-dir`, as the app and every helper are, or a crash database in
+ * it as `--database`. Another program that merely names a path in it is left alone. Elsewhere this does nothing: the
+ * app's kill takes its whole process group.
  */
 export async function endProcessesOn(userDataDir: string, withinMs: number): Promise<void> {
   if (process.platform !== 'win32') return;
@@ -232,7 +234,7 @@ export async function endProcessesOn(userDataDir: string, withinMs: number): Pro
   // Chromium names the directory by its long path, the engine by the one the temp directory has, which can be 8.3.
   const directories = new Set([userDataDir, realPath(userDataDir)].map(comparable));
   const listed = await listProcesses(path.win32.basename(userDataDir), deadline.remaining());
-  const left = listed.filter(({ ProcessId, CommandLine }) => ProcessId !== process.pid && names(CommandLine, directories)).map(({ ProcessId }) => ProcessId);
+  const left = listed.filter(({ ProcessId, CommandLine }) => ProcessId !== process.pid && startedOn(commandLineArguments(CommandLine), directories)).map(({ ProcessId }) => ProcessId);
   for (const pid of left) {
     try {
       process.kill(pid);
@@ -263,19 +265,60 @@ async function listProcesses(name: string, withinMs: number): Promise<ListedProc
   }
 }
 
-/** Whether `commandLine` names one of `directories`, or a path inside one, rather than a longer name that starts the same. */
-function names(commandLine: string, directories: ReadonlySet<string>): boolean {
-  const line = comparable(commandLine);
-  for (const directory of directories) {
-    for (let at = line.indexOf(directory); at !== -1; at = line.indexOf(directory, at + 1)) {
-      const next = line[at + directory.length];
-      if (next === undefined || next === '\\' || next === '"' || next === ' ') return true;
-    }
-  }
-  return false;
+/** Whether Chromium started a process with `args` on one of `directories`: its user data in one, or its crash database. */
+function startedOn(args: readonly string[], directories: ReadonlySet<string>): boolean {
+  return args.some((argument) => {
+    const equals = argument.indexOf('=');
+    if (equals === -1) return false;
+    const flag = argument.slice(0, equals);
+    const value = comparable(argument.slice(equals + 1));
+    if (flag === '--user-data-dir') return directories.has(value);
+    if (flag === '--database') return [...directories].some((directory) => value.startsWith(`${directory}\\`));
+    return false;
+  });
 }
 
-/** A Windows path, or a command line, as one compares it: any case, backslashes only, no trailing one. */
+/**
+ * A Windows command line split into its arguments as a program's C runtime splits it: whitespace outside quotes
+ * separates them, quotes group and are dropped, and backslashes are literal except before a quote.
+ */
+function commandLineArguments(line: string): string[] {
+  const args: string[] = [];
+  let current = '';
+  let started = false;
+  let quoted = false;
+  for (let at = 0; at < line.length; at++) {
+    const char = line[at];
+    if (char === '\\') {
+      let count = 0;
+      while (line[at + count] === '\\') count++;
+      if (line[at + count] === '"') {
+        current += '\\'.repeat(Math.floor(count / 2));
+        at += count;
+        if (count % 2 === 1) current += '"';
+        else quoted = !quoted;
+      } else {
+        current += '\\'.repeat(count);
+        at += count - 1;
+      }
+      started = true;
+    } else if (char === '"') {
+      quoted = !quoted;
+      started = true;
+    } else if ((char === ' ' || char === '\t') && !quoted) {
+      if (started) args.push(current);
+      current = '';
+      started = false;
+    } else {
+      current += char;
+      started = true;
+    }
+  }
+  if (started) args.push(current);
+  return args;
+}
+
+/** A Windows path as one compares it: any case, backslashes only, no trailing one. */
 function comparable(text: string): string {
   return text.toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '');
 }

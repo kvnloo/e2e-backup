@@ -992,6 +992,7 @@ async function touchGesture(
     if (page.isClosed()) {
       // A modifier's keydown goes down before the finger, so the window may have taken input before the first touch too.
       if (budget.sent) throw new EngineError('ACTION_MAY_HAVE_COMMITTED', 'the window closed after the gesture had sent input, before its next touch', { retryable: false });
+      if (await closedAlone(page, budget, navigations)) throw closedScreen(budget.call.screenId ?? screenId(window));
       throw invalidState('the window closed before the finger went down');
     }
     // A window can refuse to emulate a touchscreen while the gesture waited for its point.

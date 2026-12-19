@@ -86,14 +86,15 @@ function nativeDriver(what: string): DesktopDriver {
 }
 
 /**
- * Deletes a directory the app wrote in. A file a process of the app still holds fails the delete on Windows: those
- * processes are ended and waited for, and the delete is retried while they let go of their files.
+ * Deletes a directory the app wrote in. A file a process of the app still holds fails the delete on Windows: a short
+ * retry covers one let go of a moment later, then the processes Chromium started on `userDataDir` are ended and
+ * waited for, up to `withinMs`, and the delete is retried while they let go of their files.
  */
-async function removeDirectory(directory: string): Promise<void> {
+async function removeDirectory(directory: string, userDataDir: string, withinMs: number): Promise<void> {
   try {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true, maxRetries: 2, retryDelay: 50 });
   } catch {
-    await endProcessesOn(directory, LEFTOVER_MS);
+    await endProcessesOn(userDataDir, withinMs);
     rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
@@ -198,7 +199,7 @@ export class ElectronSurface {
     for (const directory of [this.userDataDir, this.scratchDir]) {
       if (directory === undefined) continue;
       try {
-        await removeDirectory(directory);
+        await removeDirectory(directory, this.userDataDir, LEFTOVER_MS);
       } catch (error) {
         failure ??= { error };
       }
@@ -257,7 +258,7 @@ export class ElectronSurface {
       budget.check();
       // A disposed handle already deleted it: emptying it again would bring it back.
       this.checkOpen();
-      await removeDirectory(this.userDataDir);
+      await removeDirectory(this.userDataDir, this.userDataDir, Math.min(LEFTOVER_MS, budget.deadline.remaining()));
       // As private as mkdtemp made it: the app's data is no other local user's to list.
       mkdirSync(this.userDataDir, { recursive: true, mode: 0o700 });
     }, operation.signal);

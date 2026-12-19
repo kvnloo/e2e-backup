@@ -4,11 +4,12 @@
  * how a failed open says why, and what a quit leaves.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'vitest';
 import { expect } from 'e2e';
+import { endProcessesOn } from '../../src/launcher.ts';
 import { dataUrl, launchApp } from './app.ts';
 
 const LOADED = `new BrowserWindow({ show: false }).loadURL(${JSON.stringify(dataUrl('<title>Loaded</title><h1>Loaded</h1>'))})`;
@@ -26,6 +27,16 @@ function processesOf(userDataDir: string): string[] {
   }
 
   return execFileSync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8' }).split('\n').filter((line) => line.includes(userDataDir));
+}
+
+/** Whether the process `pid` is still running. */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** What a promise rejected with, as text. */
@@ -257,5 +268,44 @@ describe('closing the app', () => {
 
     expect(await context.screen.title()).toBe('Loaded');
     expect(await context.app.evaluate(() => process.pid)).toBe(pid);
+  });
+
+  it('opens the app again when its main process is too busy quitting to answer', async () => {
+    await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; });`);
+    await context.app.open();
+    const pid = await context.app.evaluate(() => process.pid);
+
+    await context.app.evaluate(({ app: main }) => new Promise<void>((resolve) => {
+      main.once('before-quit', () => {
+        resolve();
+        // As an app saving its state synchronously as it quits: the main process answers nothing for two seconds.
+        setImmediate(() => {
+          const end = Date.now() + 2_000;
+          while (Date.now() < end);
+        });
+      });
+      setImmediate(() => main.quit());
+    }));
+    await context.app.open();
+
+    expect(await context.app.evaluate(() => process.pid)).not.toBe(pid);
+  });
+
+  it.runIf(process.platform === 'win32')('ends the processes Chromium started on the user-data directory, and no other process that names it', async () => {
+    await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; });`);
+    await context.app.open();
+    const directory = context.app.userDataDir;
+    const pid = await context.app.evaluate(() => process.pid);
+    // A program that opened a file in the directory, and one started on a sibling whose name only starts the same.
+    const others = [path.join(directory, 'Local State'), `--user-data-dir=${directory} backup`].map((argument) => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1_000)', '--', argument], { stdio: 'ignore' }));
+    try {
+      await expect.poll(() => others.every(({ pid: other }) => other !== undefined && running(other))).toBe(true);
+      await endProcessesOn(directory, 10_000);
+
+      expect(running(pid)).toBe(false);
+      expect(others.map(({ pid: other }) => other !== undefined && running(other))).toEqual([true, true]);
+    } finally {
+      for (const other of others) other.kill();
+    }
   });
 });

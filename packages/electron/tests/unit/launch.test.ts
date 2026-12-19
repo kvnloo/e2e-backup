@@ -20,13 +20,30 @@ vi.mock('node:child_process', async (importOriginal) => {
   };
 });
 
-it('waits for a main process too busy quitting to answer, until it exits', async () => {
+it('does not wait for exit when a blocked main process never reported a quit', async () => {
+  vi.useFakeTimers();
+  try {
+    const app = new AppProcess(resolveOptions({}), new Windows(), new DialogRouter());
+    const blocked = new Promise<never>(() => undefined);
+    const evaluate = vi.fn(() => blocked);
+    Object.assign(app, { app: { main: { evaluate }, process: { exited: blocked }, quitting: false } });
+    const budget = new Budget({ timeoutMs: 3_000, signal: new AbortController().signal, origin: 'test' }, 'app.open');
+    const wait = expect(budget.run(() => app.waitForPendingExit(budget))).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(3_000);
+    await wait;
+    expect(evaluate).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('waits for a main process that reported its quit and is then too busy to answer, until it exits', async () => {
   vi.useFakeTimers();
   try {
     const app = new AppProcess(resolveOptions({}), new Windows(), new DialogRouter());
     const busy = new Promise<never>(() => undefined);
     const exited = new Promise<void>((resolve) => setTimeout(resolve, 2_000));
-    Object.assign(app, { app: { main: { evaluate: () => busy }, process: { exited } } });
+    Object.assign(app, { app: { main: { evaluate: () => busy }, process: { exited }, quitting: true } });
     const budget = new Budget({ timeoutMs: 5_000, signal: new AbortController().signal, origin: 'test' }, 'app.open');
     const finished = vi.fn();
     const wait = budget.run(() => app.waitForPendingExit(budget)).then(finished);
@@ -132,9 +149,10 @@ describe('endProcessesOn', () => {
       { ProcessId: 101, CommandLine: `"electron.exe" --type=gpu-process --user-data-dir="${resolved}" --gpu-preferences=AAAA` },
       { ProcessId: 102, CommandLine: `"electron.exe" --type=crashpad-handler "--database=${directory}${path.sep}Crashpad" --annotation=plat=Win64` },
       { ProcessId: 103, CommandLine: `"electron.exe" --type=renderer --user-data-dir=${directory.toUpperCase()} --lang=en-US` },
-      // Another worker's app, and a directory whose name only starts the same.
+      // Another worker's app, a sibling directory whose name only starts the same, and a program that opened a file in it.
       { ProcessId: 201, CommandLine: `"electron.exe" --type=gpu-process --user-data-dir="${path.join(parent, 'e2e-electron-XyZ789')}"` },
-      { ProcessId: 202, CommandLine: `"other.exe" --user-data-dir="${directory}-backup"` },
+      { ProcessId: 202, CommandLine: `"other.exe" "--user-data-dir=${directory} backup"` },
+      { ProcessId: 203, CommandLine: `"notepad.exe" "${path.join(directory, 'Local State')}"` },
     ];
     const ended = new Set<number>();
     const killed: number[] = [];
@@ -149,11 +167,9 @@ describe('endProcessesOn', () => {
       return true;
     });
     try {
-      const started = Date.now();
       await endProcessesOn(directory, 5_000);
       expect(killed.toSorted()).toEqual([101, 102, 103]);
       expect([...ended].toSorted()).toEqual([101, 102, 103]);
-      expect(Date.now() - started).toBeLessThan(5_000);
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }

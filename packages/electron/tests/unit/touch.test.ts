@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { EngineCall, PointerAction, ViewportPoint } from '@e2e-dev/core/engine';
 import { performAtPoint, performOnNode, swipeWindow, type ActionContext } from '../../src/actions.ts';
 import type { Box } from '../../src/actionability.ts';
@@ -790,22 +790,6 @@ describe('a touchscreen', () => {
     expect(sent).toEqual([]);
   });
 
-  it('succeeds at a click whose window closed under it when the browser reports the close only after a second', async () => {
-    let gone = false;
-    const closing = windowOf({
-      onOpenCheck: () => {
-        if (gone) throw new Error('Target closed');
-      },
-      onSend: (event) => {
-        if (event.type !== 'mousePressed') return;
-        gone = true;
-        setTimeout(() => closing.close(true), 1_200);
-        throw new Error('Target closed');
-      },
-    });
-    await expect(at(closing.window, { kind: 'tap' }, false)).resolves.toBeUndefined();
-  });
-
   it('stops a paced swipe at the first move the window fails, and cancels the finger', async () => {
     const { window, sent } = windowOf({ failAt: 'touchMove' });
     await expect(at(window, { kind: 'swipeTo', target: { x: 100, y: 50 }, durationMs: 300 })).rejects.toMatchObject({ code: 'ACTION_MAY_HAVE_COMMITTED' });
@@ -907,6 +891,51 @@ describe('a touchscreen', () => {
     const cancelIndex = afterCancel.indexOf('TouchEvent touchCancel');
     expect(cancelIndex).toBeGreaterThanOrEqual(1);
     expect(afterCancel.slice(cancelIndex + 1)).toEqual([]);
+  });
+});
+
+describe('a mouse click', () => {
+  it('succeeds at a click whose window closed under it when the browser reports the close only after a second', async () => {
+    vi.useFakeTimers();
+    try {
+      let gone = false;
+      const closing = windowOf({
+        onOpenCheck: () => {
+          if (gone) throw new Error('Target closed');
+        },
+        onSend: (event) => {
+          if (event.type !== 'mousePressed') return;
+          gone = true;
+          setTimeout(() => closing.close(true), 1_200);
+          throw new Error('Target closed');
+        },
+      });
+      const clicked = expect(at(closing.window, { kind: 'tap' }, false)).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1_200);
+      await clicked;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fails at once, not at the end of its budget, a click whose send fails as a frame of its still open window goes away', async () => {
+    vi.useFakeTimers();
+    try {
+      const { window } = windowOf({
+        onSend: (event) => {
+          if (event.type === 'mousePressed') throw new Error('Target closed');
+        },
+      });
+      let failure: unknown;
+      const clicked = at(window, { kind: 'tap' }, false, call(60_000)).catch((error: unknown) => {
+        failure = error;
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(failure).toBeDefined();
+      await clicked;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

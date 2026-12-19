@@ -59,6 +59,18 @@ export class MainProcess {
     return (await callForPlainData(this.connection.root, { objectId, source, leading: [{ objectId }], arg })) as R;
   }
 
+  /**
+   * Makes `globalThis[name]` a function the main process calls to tell the engine something at once, with no question
+   * asked: `handler` gets each string passed to it, in order, even while the main process is then too busy to answer.
+   */
+  async bind(name: string, handler: (payload: string) => void): Promise<void> {
+    const { root } = this.connection;
+    root.on('Runtime.bindingCalled', (event) => {
+      if (event.name === name) handler(event.payload);
+    });
+    await root.send('Runtime.addBinding', { name });
+  }
+
   /** Disconnects. Node waits for its inspector's clients before it exits, so a quitting app is let go of here. */
   close(): void {
     this.connection.close();
