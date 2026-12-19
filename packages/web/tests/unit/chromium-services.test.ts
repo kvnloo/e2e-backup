@@ -18,6 +18,7 @@ import { isNavigationRaceError } from '../../src/chromium/errors.ts';
 import { Ffmpeg } from '../../src/chromium/ffmpeg.ts';
 import * as launch from '../../src/chromium/launch.ts';
 import { CdpNetworkManager } from '../../src/chromium/network.ts';
+import { CdpNetworkTrace } from '../../src/chromium/network-trace.ts';
 import { attachPersistentChromium } from '../../src/chromium/recovery.ts';
 import { exportStorageState, importStorageState } from '../../src/chromium/storage.ts';
 import { TargetRouter } from '../../src/chromium/targets.ts';
@@ -1785,7 +1786,7 @@ process.stdin.on('end', () => {
     const events: EngineEvent[] = [];
     const off = installCdpAppLog(session, targetId, (event) => events.push(event), tracker, {
       ownNavigation: () => false, testPage: () => targetId,
-    });
+    }, new CdpNetworkTrace({ traced: false }));
     await Promise.all([session.send('Runtime.enable'), session.send('Network.enable')]);
     await navigate(session);
     await evaluate("console.warn('hello'); setTimeout(()=>{throw new Error('boom')},0); Promise.all([fetch('/bad'),fetch('/favicon.ico')]).then(()=>true)");

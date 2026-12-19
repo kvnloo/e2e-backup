@@ -477,6 +477,43 @@ describe.each(schemas)('%s schema', (name) => {
       delete report.run.merge;
       expect(validate(report)).toBe(true);
     });
+
+    it('validates network step events and bounds responseBody and url', () => {
+      const report = readJson('fixtures', 'report-v1.valid.json') as {
+        run: { results: { attempts: { steps: { events: { kind: string; network?: Record<string, unknown> }[] }[] }[] }[] };
+      };
+      const event = report.run.results[0]!.attempts[0]!.steps[0]!.events.find((e) => e.kind === 'network')!;
+      expect(event?.network).toBeDefined();
+      expect(validate(report)).toBe(true);
+      const net = event.network!;
+      const cases: [() => void, () => void][] = [
+        [() => (net['method'] = ''), () => (net['method'] = 'POST')],
+        [() => (net['url'] = 'x'.repeat(1025)), () => (net['url'] = 'https://example.test/api/orders')],
+        [() => (net['status'] = -1), () => (net['status'] = 422)],
+        [() => (net['status'] = 200), () => (net['status'] = 422)],
+        [() => delete net['status'], () => (net['status'] = 422)],
+        [() => (net['responseBytes'] = -1), () => (net['responseBytes'] = 18)],
+        [() => (net['responseBody'] = 'x'.repeat(2049)), () => (net['responseBody'] = 'x'.repeat(2048))],
+        [() => (net['extra'] = true), () => delete net['extra']],
+      ];
+      for (const [breakIt, fixIt] of cases) {
+        breakIt();
+        expect(validate(report), JSON.stringify(net)).toBe(false);
+        fixIt();
+        expect(validate(report)).toBe(true);
+      }
+    });
+
+    it('requires a network payload on a network event and refuses one on any other kind', () => {
+      validate(readJson('fixtures', 'report-v1.invalid.json'));
+      const events = '/run/results/0/attempts/0/steps/1/events';
+      expect((validate.errors ?? []).map((error) => [error.instancePath, error.schemaPath])).toEqual(
+        expect.arrayContaining([
+          [`${events}/1`, '#/then/required'],
+          [`${events}/2`, '#/else/not'],
+        ]),
+      );
+    });
   }
 });
 

@@ -87,7 +87,35 @@
                 "startedAt": "2026-07-24T12:00:00.000Z",
                 "durationMs": 1000,
                 "observationTruncated": "yes",
-                "events": [],
+                "events": [
+                  {
+                    "kind": "network",
+                    "startedAt": "2026-07-24T12:00:00.200Z",
+                    "durationMs": 10,
+                    "status": "passed",
+                    "network": {
+                      "method": "",
+                      "url": "https://example.test/api",
+                      "status": -1
+                    }
+                  },
+                  {
+                    "kind": "network",
+                    "startedAt": "2026-07-24T12:00:00.300Z",
+                    "durationMs": 10,
+                    "status": "failed"
+                  },
+                  {
+                    "kind": "engine",
+                    "startedAt": "2026-07-24T12:00:00.400Z",
+                    "durationMs": 10,
+                    "status": "passed",
+                    "network": {
+                      "method": "GET",
+                      "url": "https://example.test/api"
+                    }
+                  }
+                ],
                 "metrics": {
                   "modelCalls": 1,
                   "actionSteps": 0,

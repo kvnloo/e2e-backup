@@ -45,7 +45,7 @@ import type {
 import { FIRST_SCREEN, type EngineCall } from './contract.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreenSteps } from './results.ts';
-import { acceptLogEvent, appLogEntry, logEventEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell, type LogEvent } from './session-routes.ts';
+import { acceptLogEvent, appLogEntry, logEventEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, normalizeNetworkEvent, redactHeardEvent, tell, type LogEvent } from './session-routes.ts';
 import { engineCall, raceAbort } from './timing.ts';
 import {
   EngineError,
@@ -649,11 +649,27 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         tellRedacted(safe);
         return;
       }
-      case 'network':
+      case 'network': {
+        // A body is evidence only for a traced 4xx/5xx response; any other never reaches the trace or a listener.
+        const { responseBody: _body, ...withoutBody } = event;
+        const keepsBody = traced && typeof event.status === 'number' && event.status >= 400;
+        const safe = redacted(keepsBody ? event : withoutBody);
+        if (traced) {
+          // Normalize the redacted event so secrets spanning path and query are redacted before the query is stripped,
+          // and no unredacted network event waits before a step recorder attaches.
+          const normalized = normalizeNetworkEvent(safe);
+          if (normalized !== undefined) appLog.network(normalized);
+        } else {
+          // Built from the redacted URL, as the label drops the query and would leave the rest of a secret that runs into it,
+          // and redacted again whole.
+          const entry = appLogEntry(safe);
+          if (entry !== undefined) appLog.push(options.redact === undefined ? entry : { ...entry, text: options.redact(entry.text) });
+        }
+        tellRedacted(safe);
+        return;
+      }
       case 'system': {
         const safe = redacted(event);
-        // Built from the redacted URL, as the label drops the query and would leave the rest of a secret that runs into it,
-        // and redacted again whole.
         const entry = appLogEntry(safe);
         if (entry !== undefined) appLog.push(options.redact === undefined ? entry : { ...entry, text: options.redact(entry.text) });
         tellRedacted(safe);

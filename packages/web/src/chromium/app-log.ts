@@ -1,6 +1,7 @@
 import type { EngineEvent } from '@e2e-dev/core/engine';
 import { pageLogSize } from '../app-log.ts';
 import type { Session } from './cdp/connection.ts';
+import type { CdpNetworkTrace } from './network-trace.ts';
 import { consoleText, exceptionEvent, levelOf, locationOf } from './console-text.ts';
 import type { CdpPage } from './page.ts';
 
@@ -107,15 +108,18 @@ interface Navigation {
   readonly popupUrl?: string;
 }
 
-/** Install before enabling Runtime, Network and Page. Frames use the owning page's target id. */
+/**
+ * Install before enabling Runtime, Network and Page. Frames use the owning
+ * page's target id. Requests are reported only when `network` is given.
+ */
 export function installCdpAppLog(
   session: Session,
   targetId: string,
   emit: (event: EngineEvent) => void,
   tracker: CdpPageLogTracker,
   navigation: Navigation,
+  network?: CdpNetworkTrace,
 ): () => void {
-  const requests = new Map<string, { method: string; url: string }>();
   const frames = new Map<string, string>();
   const live = tracker.liveEvents(targetId, session);
   const report = (event: EngineEvent): void => {
@@ -190,27 +194,13 @@ export function installCdpAppLog(
       const anonymous = !details.exception && stackTrace?.callFrames.every((frame) => !frame.url);
       reportFrom(exceptionEvent(anonymous ? details : exceptionDetails));
     }),
-    session.on('Network.requestWillBeSent', ({ requestId, request }) => {
-      requests.set(requestId, { method: request.method, url: request.url });
-    }),
-    session.on('Network.responseReceived', ({ requestId, response: { status, statusText, url } }) => {
-      const request = requests.get(requestId);
-      if (request === undefined || status < 400 || (status === 404 && URL.parse(url)?.pathname === '/favicon.ico')) return;
-      report({ type: 'network', method: request.method, url, status, ...(statusText === '' ? {} : { statusText }) });
-    }),
-    session.on('Network.loadingFailed', ({ requestId, errorText }) => {
-      const request = requests.get(requestId);
-      requests.delete(requestId);
-      if (request === undefined || errorText === 'net::ERR_ABORTED' || errorText.includes('cancelled')) return;
-      report({ type: 'network', ...request, error: errorText || 'failed' });
-    }),
-    session.on('Network.loadingFinished', ({ requestId }) => requests.delete(requestId)),
     session.on('Page.frameNavigated', ({ frame }) => {
       frames.set(frame.id, frame.name ?? '');
       navigated(frame.id, frame.url + (frame.urlFragment ?? ''));
     }),
     session.on('Page.navigatedWithinDocument', ({ frameId, url }) => navigated(frameId, url)),
     session.on('Page.frameDetached', ({ frameId }) => frames.delete(frameId)),
+    ...(network === undefined ? [] : [network.watch(session, report, () => tracker.isLeftOut(targetId))]),
   ];
   return () => { for (const remove of off) remove(); };
 }

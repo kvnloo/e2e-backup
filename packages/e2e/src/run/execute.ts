@@ -52,7 +52,7 @@ import { interruptedInPhase, interruptedSkip, pairKey, unitResult, unstartedResu
 import { carriedSecrets, processSecrets, redactForSession, sessionLedger, staticSecretLedger } from '@e2e-dev/core/lib/run/secrecy';
 import { replayIdentity, targetIdentity, type SessionIdentity } from '@e2e-dev/core/lib/run/sessions';
 import { SessionStaging, type SessionStore } from './sessions.ts';
-import { isOwnStep, StepRecorder, type StepHoldRequest } from '@e2e-dev/core/lib/run/steps';
+import { isOwnStep, StepRecorder, type StepHoldRequest, type StepRecord } from '@e2e-dev/core/lib/run/steps';
 import { reportProgress, type StepProgress } from './records.ts';
 import { holdAttemptSteps, readHeldScreen, type AttemptHolds, type HoldReads, type StepHold } from './step-hold.ts';
 import type { HeldTestTools } from './worker/held-test-tools.ts';
@@ -1266,6 +1266,7 @@ export class TargetExecutor implements SerialHost {
     await artifacts.settle();
     record.durationMs = Date.now() - startedMs;
     record.steps = [...steps.all()];
+    dropDiscardedResponseBodies(record);
     const appLog = steps.appLog();
     if (appLog.length > 0) record.appLog = [...appLog];
 
@@ -1291,5 +1292,21 @@ export class TargetExecutor implements SerialHost {
       }
     }
     return record;
+  }
+}
+
+/**
+ * Drops 4xx/5xx response bodies from an attempt whose trace is discarded:
+ * an expected 401 or 422 in a passing test can carry an email or token
+ * nobody registered as a secret, and the report outlives the trace.
+ */
+function dropDiscardedResponseBodies(record: { readonly steps: readonly StepRecord[] } & Parameters<typeof keepsTrace>[0]): void {
+  if (keepsTrace(record)) return;
+  for (const step of record.steps) {
+    for (const event of step.events) {
+      if (event.network?.responseBody === undefined) continue;
+      const { responseBody: _dropped, ...metadata } = event.network;
+      event.network = metadata;
+    }
   }
 }

@@ -834,9 +834,10 @@ export class ListReporter {
         this.explore?.action(progress.event);
         if (current === undefined) break;
         // The event ends whatever was announced; until the next announcement
-        // the model has the turn.
-        const announced = current.activity !== undefined;
-        current.activity = undefined;
+        // the model has the turn. A network event arrives on the app's time,
+        // not as the step's next move, so it ends nothing.
+        const announced = progress.event.kind !== 'network' && current.activity !== undefined;
+        if (announced) current.activity = undefined;
         const shown = isShownEvent(progress.event);
         if (shown) current.events.push(progress.event);
         if (shown || announced) this.window.redraw();
