@@ -10,6 +10,7 @@
  */
 
 import type { ViewportPoint, ViewportSize } from '../engine/surface.ts';
+import { firstLeafText, ownLabel } from './container-label.ts';
 import { redactNode, type NodeRedaction, type RedactedNode } from './observation.ts';
 import {
   isNodeAction,
@@ -163,7 +164,10 @@ export function containerText(
       const leaf = namedAfterTwinOf(container, nodes.get(came)) ? undefined : firstLeafText(container, row);
       // Native alerts can list Cancel before the title. Scope their buttons by the alert itself.
       const alert = container.role === 'alert' || container.role === 'alertdialog';
-      const key = alert ? ownLabel(container) : leaf ?? ownLabel(container);
+      // A row title can itself open the record. Never use the action being located as that title.
+      const label = ownLabel(container);
+      const rowTitle = row && !leaf && !label ? firstLeafText(container, false, id) : undefined;
+      const key = alert || (container.role === 'group' && label) ? label : leaf ?? label ?? rowTitle;
       const clean = key === undefined ? '' : collapseText(key);
       return clean === '' || squash(withinKey(clean)) === own ? undefined : clean;
     }
@@ -196,24 +200,6 @@ export function parentsOf(nodes: ReadonlyMap<string, RedactedNode>): ReadonlyMap
     for (const child of node.children ?? []) parents.set(child.ref.id, node.ref.id);
   }
   return parents;
-}
-
-/** The first readable leaf under a container, excluding whole button subtrees in rows. */
-function firstLeafText(node: RedactedNode, skipButtons = false): string | undefined {
-  for (const child of node.children ?? []) {
-    if (skipButtons && child.role === 'button') continue;
-    const own = (child.children?.length ?? 0) === 0 ? (child.text ?? child.name ?? '').trim() : '';
-    if (own !== '') return own;
-    const deeper = firstLeafText(child, skipButtons);
-    if (deeper !== undefined) return deeper;
-  }
-  return undefined;
-}
-
-/** A container's own name or text, when it has one. */
-function ownLabel(node: RedactedNode): string | undefined {
-  const label = (node.name ?? node.text ?? '').trim();
-  return label === '' ? undefined : label;
 }
 
 function squash(text: string): string {
@@ -387,7 +373,7 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
 }
 
 /** A reused ID can point at a different operation even when the role is unchanged. */
-function recordingTarget(
+export function recordingTarget(
   target: TraceTargetDescriptor | undefined,
   scope: Placement['idScope'],
   redaction: NodeRedaction,
