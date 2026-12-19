@@ -279,7 +279,7 @@ export class StepTraceSession {
 
   /** Whether the step records its trace, so its tool calls need the checks a recording takes. */
   get recording(): boolean {
-    return this.recorder !== undefined && !this.preservesRecording;
+    return this.recorder !== undefined && this.host.traceEligible && !this.preservesRecording;
   }
 
   private get preservesRecording(): boolean {
