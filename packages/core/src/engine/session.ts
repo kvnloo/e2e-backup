@@ -46,7 +46,7 @@ import { FIRST_SCREEN, type EngineCall } from './contract.ts';
 import { MAX_UNSETTLED, PendingErrors } from './pending-errors.ts';
 import { checkExtension, checkIntersection, checkStorage, handleShapeProblem, withScreenSteps } from './results.ts';
 import { acceptLogEvent, appLogEntry, logEventEntry, createAppLogRoute, createDownloadRoute, createEnvironmentFacts, redactHeardEvent, tell, type LogEvent } from './session-routes.ts';
-import { engineCall, raceAbort } from './timing.ts';
+import { callAborted, engineCall, raceAbort } from './timing.ts';
 import {
   EngineError,
   type GrammarVerb,
@@ -741,6 +741,8 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         ...(observeOptions?.fullPage === true ? { fullPage: true } : {}),
         ...(observeOptions?.scale === undefined ? {} : { scale: observeOptions.scale }),
       });
+      // A replay deadline can release the observation queue before the engine returns.
+      if (operation.signal.aborted) throw callAborted(operation.signal, 'observation');
       const tabs = observedTabs(snapshot.screens);
       const minted = `${OBSERVE_REVISION_PREFIX}${revision + 1}`;
       const metadata = {

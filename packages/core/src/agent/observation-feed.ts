@@ -16,9 +16,10 @@ import { checkObservedLocation } from '../internal/urls.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import type { TraceTargetDescriptor } from '../cache/trace.ts';
-import { describeTarget, recordingTarget, withinKey, type Placement } from './actions.ts';
+import { describeTarget, recordingTarget, type Placement } from './actions.ts';
 import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
+import { ReplayTarget } from './replay.ts';
 import type { ExecutorObservation, ExecutorObserveOptions, ExecutorTarget } from './executor.ts';
 import type { AgentContext } from './invocation.ts';
 import {
@@ -66,6 +67,7 @@ type PastScreen = Pick<SemanticAgentObservation, 'nodes' | 'viewport'>;
 
 /** A target resolved to a node of the observation it was found in. */
 export interface Resolved {
+  readonly replayTarget?: ReplayTarget;
   readonly node: RedactedNode;
   readonly observation: SemanticAgentObservation;
 }
@@ -262,6 +264,10 @@ export class ObservationFeed {
   resolve(target: ExecutorTarget): Resolved {
     const { id, node, observation } = this.lookup(target);
     if (node === undefined) throw nodeGone(id, observation);
+    if (target instanceof ReplayTarget) {
+      if (!target.matches(node.ref.id, observation.nodes)) throw nodeGone(id, observation);
+      return { node, observation, replayTarget: target };
+    }
     return { node, observation };
   }
 
@@ -306,12 +312,13 @@ export class ObservationFeed {
     previous: SemanticAgentObservation,
     placement?: Placement,
     allowGlobalStrict = true,
+    original?: ReplayTarget,
   ): Promise<{ node: RedactedNode; observation: SemanticAgentObservation } | undefined> {
     const base = describeTarget(stale);
     if (base === undefined) return undefined;
     const wasUniqueGlobal =
       relocateDescriptor(base, previous.nodes).kind === 'found' && matchedTierRank(base, previous.nodes) === 0;
-    const rawWithin = placement?.within === undefined ? undefined : withinKey(placement.within);
+    const rawWithin = placement?.within;
     // Reject bare positional row labels ("1", "2") as a container discriminator: they stay put when rows reorder.
     const within = rawWithin !== undefined && !POSITIONAL_CONTAINER_KEY.test(rawWithin) ? rawWithin : undefined;
     const scopedBase: TraceTargetDescriptor = within === undefined ? base : { ...base, within };
@@ -339,6 +346,7 @@ export class ObservationFeed {
       if (!target || (scope?.within !== undefined && !target.within)) return undefined;
       const match = relocateDescriptor(target, observation.nodes);
       if (match.kind !== 'found' || matchedTierRank(target, observation.nodes) !== 0) return undefined;
+      if (original && !original.matches(match.id, observation.nodes)) return undefined;
       const node = observation.nodes.get(match.id);
       return node && { node, observation };
     }

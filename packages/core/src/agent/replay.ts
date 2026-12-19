@@ -323,6 +323,20 @@ function planCall(action: Exclude<RecordedAction, { readonly name: 'callTool' }>
   }
 }
 
+/** Keep the recording's constraints on an internal target without adding them to the executor's wire shape. */
+export class ReplayTarget implements ExecutorTarget {
+  readonly #descriptor: TraceTargetDescriptor;
+
+  constructor(readonly id: string, descriptor: TraceTargetDescriptor) {
+    this.#descriptor = descriptor;
+  }
+
+  matches(id: string, nodes: ObservedNodes): boolean {
+    const match = relocateDescriptor(this.#descriptor, nodes);
+    return match.kind === 'found' && match.id === id;
+  }
+}
+
 export interface ReplayOptions {
   /**
    * The step's settled start capture. The first action's look reads it
@@ -418,7 +432,7 @@ export async function replayTrace(
         case 'targeted': {
           const relocated = await relocate(host, planned.descriptor, look);
           if (relocated.kind === 'failed') return stop(relocated.failure);
-          await planned.invoke({ id: relocated.id });
+          await planned.invoke(new ReplayTarget(relocated.id, planned.descriptor));
           break;
         }
         case 'free':
@@ -447,7 +461,7 @@ export async function replayTrace(
             break;
           }
           const relocated = await relocate(host, planned.list.descriptor, look);
-          if (relocated.kind === 'found') await host.actions.scrollUntil(planned.text, planned.direction, { id: relocated.id });
+          if (relocated.kind === 'found') await host.actions.scrollUntil(planned.text, planned.direction, new ReplayTarget(relocated.id, planned.list.descriptor));
           else if ((planned.list.spans ?? 0) >= MAIN_LIST_SHARE) await host.actions.scrollUntil(planned.text, planned.direction);
           else return stop(relocated.failure);
           break;
@@ -456,7 +470,7 @@ export async function replayTrace(
           const ends = await relocateEnds(host, planned.source, planned.destination, look);
           const [from, to] = ends?.ends ?? [];
           if (from?.kind !== 'found' || to?.kind !== 'found') return stop(endsFailure(ends));
-          await host.actions.drag({ id: from.id }, { id: to.id });
+          await host.actions.drag(new ReplayTarget(from.id, planned.source), new ReplayTarget(to.id, planned.destination));
           break;
         }
         case 'point': {
@@ -952,7 +966,7 @@ async function scrollOnce(
   if (list !== undefined) {
     const relocated = await relocate(host, list.descriptor, look);
     if (relocated.kind === 'found') {
-      await host.actions.scroll(direction, { id: relocated.id });
+      await host.actions.scroll(direction, new ReplayTarget(relocated.id, list.descriptor));
       return { kind: 'list' };
     }
     // A list refused as the twin of the recorded one is not lost: scrolling
