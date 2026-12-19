@@ -228,8 +228,9 @@ export async function startSession(
     if (launch.model !== undefined) {
       configOptions = await startup(setSelectOption(agent, sessionId, modelOption, 'model', launch.model, methods));
       modelId = launch.model;
-    } else if (modelOption?.type === 'select' && modelOption.currentValue !== '') {
-      modelId = modelOption.currentValue;
+    } else if (modelOption?.type === 'select') {
+      const currentValue: unknown = modelOption.currentValue;
+      if (currentValue !== '') modelId = typeof currentValue === 'string' ? currentValue : String(currentValue);
     }
     if (launch.effort !== undefined) {
       const effortOption = configOptions?.find((option) => option.category === 'thought_level');
