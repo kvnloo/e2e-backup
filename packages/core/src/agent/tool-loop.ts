@@ -300,7 +300,7 @@ class LoopRun {
           prompt,
           abortSignal: this.context.signal,
           timeout: Math.max(1, this.context.budgets.remainingMs()),
-          onStepStart: tracker.onStepStart,
+          onStepStart: () => tracker.onStepStart(),
           onStepEnd: (step) => {
             this.lastStep = step;
             this.recordTurn(step);

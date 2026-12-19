@@ -522,7 +522,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     timeoutMs: options.reporterTimeout ?? REPORTER_TIMEOUT_MS,
     force: forceController.signal,
   });
-  const { emit } = host;
+  const emit = host.emit.bind(host);
   processOutput?.showThrough({
     show: (stream, text) => emit({ type: 'output', stream, text }),
     showHanded: (stream, text) => emit({ type: 'output', stream, text }, 'viewers'),
@@ -1077,7 +1077,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
               const attached = await context.attach(attachId, sessionId, gateway, openingSignal);
               return { ...attached, opening: { ...attached.opening, telemetryEnabled: config.telemetry !== false } };
             },
-            show: pauses.show,
+            show: pauses.show.bind(pauses),
           }),
         }),
         interruptGraceMs: config.timeout + config.cleanupTimeout,

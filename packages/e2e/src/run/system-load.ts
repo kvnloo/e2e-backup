@@ -24,15 +24,15 @@ interface ThrottleCounts {
 }
 
 export interface SystemLoadProbe {
-  platform(): NodeJS.Platform;
-  cpus(): number;
-  cpuCoreTimes(): readonly CpuTime[];
-  readText(file: string): string;
-  memoryBytes(): { free: number; total: number };
-  memoryPercent(): number | undefined;
-  cgroupThrottleCounts(): ReadonlyMap<string, ThrottleCounts> | undefined;
-  nowMs(): number;
-  createEventLoopMonitor(): EventLoopMonitor;
+  platform: () => NodeJS.Platform;
+  cpus: () => number;
+  cpuCoreTimes: () => readonly CpuTime[];
+  readText: (file: string) => string;
+  memoryBytes: () => { free: number; total: number };
+  memoryPercent: () => number | undefined;
+  cgroupThrottleCounts: () => ReadonlyMap<string, ThrottleCounts> | undefined;
+  nowMs: () => number;
+  createEventLoopMonitor: () => EventLoopMonitor;
 }
 
 export interface SystemLoadMonitor {

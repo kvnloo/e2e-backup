@@ -64,7 +64,7 @@ function appUnderTest(surface: AgentDeviceSurface): string {
 
 const abort = (options: { abortSignal?: AbortSignal }): AbortSignal | undefined => options.abortSignal;
 
-function pack(engines: readonly Engine[]): { active(): AgentDeviceSurface; annotate(mutates: boolean): ToolAnnotations } {
+function pack(engines: readonly Engine[]): { active: () => AgentDeviceSurface; annotate: (mutates: boolean) => ToolAnnotations } {
   const runtimes = engines.map(requireRuntime);
   const platforms = [...new Set(runtimes.map((runtime) => runtime.options.platform))];
   return {

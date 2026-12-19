@@ -120,8 +120,8 @@ export function handleShapeProblem(handle: EngineSessionHandle): string | undefi
     [handle.artifacts?.startVideo !== undefined, handle.artifacts?.stopVideo !== undefined, 'declare artifacts.startVideo and stopVideo together'],
   ];
   for (const [one, other, rule] of pairs) if (one !== other) return `must ${rule}`;
-  if (handle.perform !== undefined && (!fn(handle.perform) || !kinds(handle.actions))) return 'must give perform with a non-empty actions.kinds';
-  if (handle.performAt !== undefined && (!fn(handle.performAt) || !kinds(handle.pointerActions))) return 'must give performAt with a non-empty pointerActions.kinds';
+  if (handle.perform !== undefined && (typeof handle.perform !== 'function' || !kinds(handle.actions))) return 'must give perform with a non-empty actions.kinds';
+  if (handle.performAt !== undefined && (typeof handle.performAt !== 'function' || !kinds(handle.pointerActions))) return 'must give performAt with a non-empty pointerActions.kinds';
   const unknownAction = unknownKind(handle.actions?.kinds, KNOWN_LOCATOR_ACTION_KINDS);
   if (unknownAction !== undefined) return `declares actions.kinds with an unknown kind ${describeKind(unknownAction.kind)}`;
   const unknownPointer = unknownKind(handle.pointerActions?.kinds, POINTER_ACTION_KINDS);
@@ -139,11 +139,11 @@ export function handleShapeProblem(handle: EngineSessionHandle): string | undefi
   for (const key of ['open', 'url', 'title'] as const) {
     if (handle.screens?.[key] !== undefined && !fn(handle.screens[key])) return `declares screens.${key} as a non-function`;
   }
-  if (handle.screens !== undefined && !fn(handle.observe)) return 'declares screens without observe';
-  if (handle.artifacts?.startVideo !== undefined && (!fn(handle.artifacts.startVideo) || !fn(handle.artifacts.stopVideo))) return 'must give artifacts.startVideo and stopVideo as functions';
+  if (handle.screens !== undefined && typeof handle.observe !== 'function') return 'declares screens without observe';
+  if (handle.artifacts?.startVideo !== undefined && (typeof handle.artifacts.startVideo !== 'function' || typeof handle.artifacts.stopVideo !== 'function')) return 'must give artifacts.startVideo and stopVideo as functions';
   if (handle.measureViewportIntersection !== undefined) {
-    if (!fn(handle.measureViewportIntersection)) return 'declares measureViewportIntersection as a non-function';
-    if (!fn(handle.locate)) return 'declares measureViewportIntersection without locate';
+    if (typeof handle.measureViewportIntersection !== 'function') return 'declares measureViewportIntersection as a non-function';
+    if (typeof handle.locate !== 'function') return 'declares measureViewportIntersection without locate';
   }
   return undefined;
 }

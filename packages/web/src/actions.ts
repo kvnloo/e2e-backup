@@ -216,6 +216,7 @@ function checkControl(node: Element, roles: readonly string[]): Element {
   const role = (element: Element): string =>
     (attr(element, 'role') ?? '').trim().split(/\s+/).map((token) => token.toLowerCase()).find((token) => roles.includes(token)) ?? '';
   const editable = (element: Element): boolean => element instanceof HTMLElement && element.isContentEditable;
+  // oxlint-disable-next-line typescript/unbound-method -- the native getter, called with .call, so a form's named field cannot shadow parentElement
   const parentGetter = Object.getOwnPropertyDescriptor(Node.prototype, 'parentElement')?.get;
   const parentOf = (element: Element): Element | null => (parentGetter === undefined ? element.parentElement : (parentGetter.call(element) as Element | null));
   let control = node;

@@ -40,6 +40,7 @@ type EvaluationReport =
 export function pageValueEncoder(): (root: unknown) => string | undefined {
   const { getPrototypeOf, keys } = ({}).constructor as ObjectConstructor;
   const { isArray } = ([] as unknown[]).constructor as ArrayConstructor;
+  // oxlint-disable-next-line typescript/unbound-method -- captured before any page code runs and called with .call on each string
   const charCodeAt = ''.charCodeAt;
   const hex = '0123456789abcdef';
   const invalid = (reason: string): never => {

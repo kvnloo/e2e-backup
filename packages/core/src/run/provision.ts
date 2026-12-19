@@ -92,11 +92,12 @@ export class EngineResources {
     const deadline = new Deadline(scope.timeoutMs);
     this.idsByEngine.clear();
     await Promise.all(
-      this.reservations.splice(0).map(async ({ target, dispose }) => {
+      this.reservations.splice(0).map(async (reservation) => {
+        const { target } = reservation;
         const label = `releasing what engine ${target.engine.name} prepared for target "${target.name}"`;
         try {
           const timeoutMs = deadline.remaining();
-          await closeWithin(timeoutMs, label, (signal) => dispose({ signal, timeoutMs }), scope.track);
+          await closeWithin(timeoutMs, label, (signal) => reservation.dispose({ signal, timeoutMs }), scope.track);
         } catch (cause) {
           scope.onFailure(translateProvisioningError(cause, ` while ${label}`));
         }

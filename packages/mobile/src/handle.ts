@@ -96,6 +96,7 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
           if (core.dismiss === undefined) throw new Error('Mobile handles require keyboard.dismiss');
           return {
             ...core,
+            // oxlint-disable-next-line typescript/unbound-method -- core's own dismiss, passed through unchanged like the spread passes type and press
             dismiss: core.dismiss,
             isShown: screenStep({ name: 'screen.keyboard.isShown' }, (call) => held.value.keyboardShown(call.signal, held.value.inputBudget('screen.keyboard.isShown', call))),
           };

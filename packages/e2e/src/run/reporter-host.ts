@@ -42,13 +42,13 @@ export function hostReporters(reporters: readonly Reporter[], options: HostOptio
   const handing = (sink: RunEventSink): RunEventSink =>
     processOutput === undefined ? sink : (event) => (event.type === 'output' ? processOutput.passThrough(() => sink(event)) : sink(event));
   const sinks: RunEventSubscriber[] = reporters.flatMap((reporter) => {
-    const { onEvent } = reporter;
+    const onEvent = reporter.onEvent?.bind(reporter);
     if (onEvent === undefined) return [];
     return [
       {
         name: reporter.name,
         ...(reporter.interactive === true ? { viewer: true as const } : {}),
-        onEvent: handing((event) => inContext(reporter, processOutput, () => onEvent.call(reporter, event))),
+        onEvent: handing((event) => inContext(reporter, processOutput, () => onEvent(event))),
         onQuarantine: () => {
           if (showing.delete(reporter) && !showsRun()) plain.show();
         },
@@ -75,7 +75,7 @@ export function hasFinishedRunHook(reporter: Reporter): boolean {
   return reporter.onRunFinished !== undefined || reporter.reportFiles !== undefined || reporter.onSummary !== undefined;
 }
 
-function plainView(showsRun: () => boolean, { processOutput, quiet, redact }: HostOptions): { track(event: RunEvent): void; print(event: RunEvent): void; show(): void } {
+function plainView(showsRun: () => boolean, { processOutput, quiet, redact }: HostOptions): { track: (event: RunEvent) => void; print: (event: RunEvent) => void; show: () => void } {
   let waiting: RunEventOf<'paused'> | undefined;
   const printPause = pauseLinePrinter((line) => writeTerminal('stderr', `${redact(line)}\n`));
   const show = (): void => {
@@ -132,9 +132,9 @@ export async function finishReporters(reporters: readonly Reporter[], finished: 
 
   const fileRows = await Promise.all(
     reporters.map(async (reporter): Promise<ReporterSummary> => {
-      const { reportFiles } = reporter;
+      const reportFiles = reporter.reportFiles?.bind(reporter);
       if (reportFiles === undefined) return [];
-      const files = await bounded(reporter, true, async (signal) => inContext(reporter, processOutput, () => reportFiles.call(reporter, finished, signal)));
+      const files = await bounded(reporter, true, async (signal) => inContext(reporter, processOutput, () => reportFiles(finished, signal)));
       if (files === undefined) return [];
       if (!Array.isArray(files) || !files.every(isReportFile)) {
         say(reporter, 'returned something other than report files; wrote none');
@@ -146,9 +146,9 @@ export async function finishReporters(reporters: readonly Reporter[], finished: 
 
   const finishedRows = await Promise.all(
     reporters.map(async (reporter): Promise<ReporterSummary> => {
-      const { onRunFinished } = reporter;
+      const onRunFinished = reporter.onRunFinished?.bind(reporter);
       if (onRunFinished === undefined) return [];
-      const result: unknown = await bounded(reporter, reporter.interactive !== true, (signal) => Promise.resolve(inContext(reporter, processOutput, () => onRunFinished.call(reporter, finished, signal))));
+      const result: unknown = await bounded(reporter, reporter.interactive !== true, (signal) => Promise.resolve(inContext(reporter, processOutput, () => onRunFinished(finished, signal))));
       if (result === undefined) return [];
       if (!Array.isArray(result)) {
         say(reporter, 'returned something other than summary rows; dropped');

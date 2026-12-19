@@ -18,4 +18,5 @@ export { default } from './engine-entry.ts';
 export const test = runnerTest().extend<MobileFixtures>();
 
 /** `describe` and the hooks, the same functions as `test.describe` and `test.beforeEach`, typed with this engine's fixtures. */
+// oxlint-disable-next-line typescript/unbound-method -- the hooks close over their fixture chain and never read `this`
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;

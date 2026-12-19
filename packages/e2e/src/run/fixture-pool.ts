@@ -21,7 +21,7 @@ export function attemptlessBuiltIns(target: BuiltInTarget, services: Readonly<Re
 
 export interface FixtureTeardown {
   readonly name: string;
-  run(): Promise<void>;
+  readonly run: () => Promise<void>;
 }
 
 function startFixture(
@@ -263,7 +263,7 @@ function fixtureSetup(fixture: string): string {
 
 export interface AttemptCleanup {
   readonly label: string;
-  run(): void | Promise<void>;
+  readonly run: () => void | Promise<void>;
 }
 
 export interface TestAttemptFixtures {

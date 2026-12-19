@@ -87,7 +87,7 @@ interface RunningApp {
 }
 
 interface AppReport {
-  log(page: PageTarget | undefined, event: AppLogEvent): void;
+  readonly log: (page: PageTarget | undefined, event: AppLogEvent) => void;
   navigated(url: string): void;
   current(): boolean;
 }

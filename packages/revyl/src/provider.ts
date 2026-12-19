@@ -69,7 +69,7 @@ export function revyl(options: RevylOptions): DeviceProvider {
         env: credentialsEnv(credentials),
         selectors,
         summary: `${device}, ${options.osVersion ?? request.platform}; Revyl device started`,
-        prepareHome: plugin.prepareHome,
+        prepareHome: (home) => plugin.prepareHome(home),
         installAppPath: true,
       });
     },

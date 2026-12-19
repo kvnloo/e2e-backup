@@ -72,7 +72,7 @@ export async function startHost(options: StandaloneHostOptions): Promise<Standal
       } catch (cause) { failure(cause); }
       if (pending.size === 0) return reservation.release();
       if (!allocation) commit('abandoned');
-      void Promise.allSettled(pending).then(reservation.release);
+      void Promise.allSettled(pending).then(() => reservation.release());
     })();
     return tearingDown;
   };

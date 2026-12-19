@@ -395,7 +395,7 @@ export interface CtrfReporterOptions {
 export function ctrf(options: CtrfReporterOptions = {}): Reporter {
   return builtinFile('ctrf', (run) => ({
     path: options.outputFile ?? path.join(run.outputDir, 'ctrf.json'),
-    content: renderCtrfReport(run.report, { artifactsDir: attachmentBase(run), redact: run.redact }),
+    content: renderCtrfReport(run.report, { artifactsDir: attachmentBase(run), redact: (text) => run.redact(text) }),
     label: 'CTRF',
   }));
 }

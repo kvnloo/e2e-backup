@@ -33,8 +33,8 @@ function shared(): SharedSecrets {
 }
 
 interface Sharing {
-  add(name: string, value: string): void;
-  withdraw(): void;
+  readonly add: (name: string, value: string) => void;
+  readonly withdraw: () => void;
 }
 
 function share(entries: SecretList): Sharing {
@@ -198,7 +198,7 @@ const besideStatic: SecretsBeside = {
     return providerKeys().values.size;
   },
   values: () => [],
-  providerKeys: processSecretsBeside.providerKeys,
+  providerKeys: () => processSecretsBeside.providerKeys(),
 };
 
 export const processSecrets = new SecretLedger([], processSecretsBeside);

@@ -224,7 +224,7 @@ export function webMcpOf(step: EngineStepFactory, host: WebMcpHost): WebMcp {
   return {
     listTools: step({ name: 'screen.webMcp.listTools' }, async (operationCall) => {
       const label = 'screen.webMcp.listTools';
-      const answer = await host.run(operationCall, label, (tab) => tab.list(label), host.translate);
+      const answer = await host.run(operationCall, label, (tab) => tab.list(label), (cause, operationLabel) => host.translate(cause, operationLabel));
       return answer.tools;
     }),
     callTool: step({ name: 'screen.webMcp.callTool', label: (name) => String(name as unknown) }, async (operationCall, name: string, input?: { readonly [key: string]: JsonValue } | null) => {

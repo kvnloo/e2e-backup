@@ -134,11 +134,11 @@ export function createAttemptArtifacts(options: {
         };
         records.push(record);
         const { store } = options;
-        const putLink = store?.putLink;
+        const putLink = store?.putLink?.bind(store);
         if (putLink !== undefined) {
           pending.push(
             (async () => {
-              const ref = await storeRef(storeTimeoutMs, (call) => putLink.call(store, {
+              const ref = await storeRef(storeTimeoutMs, (call) => putLink({
                 kind: 'video',
                 url,
                 mediaType: link.mediaType,

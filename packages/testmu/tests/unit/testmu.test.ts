@@ -72,7 +72,7 @@ describe('testmu()', () => {
     expect(leased()).toEqual({
       env: { LT_USERNAME: 'ada', LT_ACCESS_KEY: 'lt-key' },
       summary: 'Galaxy S22 Ultra 5G, android 14 (virtual); session e2e-run-1-android-2 started',
-      prepareHome: mocks.install,
+      prepareHome: expect.any(Function),
       selectors: {
         device: 'Galaxy S22 Ultra 5G',
         providerOsVersion: '14',
@@ -83,6 +83,8 @@ describe('testmu()', () => {
         providerSessionName: 'e2e-run-1-android-2',
       },
     });
+    await leased().prepareHome?.('/home');
+    expect(mocks.install).toHaveBeenCalledWith('/home');
     await provider.release(lease, context);
     expect(mocks.release).toHaveBeenCalledWith(lease, context);
   });

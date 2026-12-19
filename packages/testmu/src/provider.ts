@@ -136,7 +136,7 @@ export function testmu(options: TestmuOptions): DeviceProvider {
         env: { LT_USERNAME: credentials.username, LT_ACCESS_KEY: credentials.accessKey },
         selectors,
         summary: `${device}, ${request.platform} ${osVersion} (${deviceType}); session ${selectors.providerSessionName} started`,
-        prepareHome: plugin.prepareHome,
+        prepareHome: (home) => plugin.prepareHome(home),
       });
     },
     release: (lease, context) => leases.release(lease, context),

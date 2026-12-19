@@ -111,7 +111,7 @@ async function renderHtml(
   const media = await pageMedia(mode, run, outputFile, signal);
   const resultsDir = toPosix(path.relative(run.projectRoot, run.artifactsRoot)) || '.';
   const traces = Object.fromEntries([...run.traces].map(([id, trace]) => [id, toPosix(trace)]));
-  const sources = await sourceFrames(run.report, run.projectRoot, run.redact);
+  const sources = await sourceFrames(run.report, run.projectRoot, (text) => run.redact(text));
   return embedPayload(template, { report: run.report, media, resultsDir, traces, sources });
 }
 

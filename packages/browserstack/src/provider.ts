@@ -156,7 +156,7 @@ export function browserstack(options: BrowserStackOptions): DeviceProvider {
         env: { BROWSERSTACK_USERNAME: credentials.username, BROWSERSTACK_ACCESS_KEY: credentials.accessKey },
         selectors,
         summary: `${device}, ${request.platform} ${osVersion}; session ${selectors.providerSessionName} reserved`,
-        prepareHome: plugin.prepareHome,
+        prepareHome: (home) => plugin.prepareHome(home),
       });
     },
     release: (lease, context) => leases.release(lease, context),

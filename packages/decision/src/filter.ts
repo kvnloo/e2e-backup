@@ -107,7 +107,7 @@ interface Answers {
   readonly setups: Map<string, number>;
 }
 async function judge(given: readonly TestFilterCandidate[], context: TestFilterContext, options: DecisionFilterOptions): Promise<TestFilterResult> {
-  const { changes, signal, log, redact } = context;
+  const { changes, signal } = context;
   const touched = touchedBy(context);
   const tests = given.filter((test) => !touched(test.file) && !setupFilesOf(test).some(touched));
   const relevance = unaskedRelevance(given, touched);
@@ -116,12 +116,12 @@ async function judge(given: readonly TestFilterCandidate[], context: TestFilterC
   const unasked = tests.length === given.length ? undefined : `${counted(given.length - tests.length, 'test')} ran without asking: the test file, setup file, or stored screenshots changed`;
   if (tests.length === 0) return result({}, relevance, unasked);
   const { modelId } = options.model;
-  log(`asking ${modelId} about ${testsIn(tests)}`);
+  context.log(`asking ${modelId} about ${testsIn(tests)}`);
   const limits = options.providerOptions?.['typesafe']?.['longContext'] === true ? LONG_CONTEXT_LIMITS : LIMITS;
   const raw = await changeDiff(changes, limits.diff, signal);
   if (raw === '') return result({}, relevance, 'git printed no diff of the changed files, so the decision filter left nothing out');
   if (Buffer.byteLength(raw) > limits.diff) return result({}, relevance, `the diff is over ${limits.diff / 1000} kB, so the decision filter left nothing out`);
-  const diff = redact(raw);
+  const diff = context.redact(raw);
   const { batches, tooLarge } = pack(await subjects(tests, context), Buffer.byteLength(diff), limits.state);
   const { answers, spend, failures } = await askAll(batches, diff, options, signal);
   if (spend.calls === 0 && failures.length > 0) throw new Error(firstLine(failures[0]), { cause: failures[0] });
@@ -191,18 +191,18 @@ function touchedBy(context: TestFilterContext): (file: string | undefined) => bo
   };
 }
 async function subjects(tests: readonly TestFilterCandidate[], context: TestFilterContext): Promise<Subject[]> {
-  const { projectRoot, signal, redact } = context;
+  const { projectRoot, signal } = context;
   const setups = [...new Set(tests.flatMap(setupFilesOf))];
   const files = [...new Set([...tests.map((test) => test.file), ...setups])];
   const read = await Promise.all(files.map((file) => readFile(path.join(projectRoot, file), { encoding: 'utf8', signal })));
   const found = new Map<string, Subject>();
   files.forEach((file, i) => {
-    const text = redact(read[i] ?? '');
-    found.set(file, { key: redact(repoPath(context, file)), text, bytes: Buffer.byteLength(text), questions: [] });
+    const text = context.redact(read[i] ?? '');
+    found.set(file, { key: context.redact(repoPath(context, file)), text, bytes: Buffer.byteLength(text), questions: [] });
   });
   for (const test of tests) {
     const { key, questions } = found.get(test.file)!;
-    questions.push({ kind: 'test', test, text: redact(`Can the diff change what the e2e test "${test.titlePath.join(' > ')}" in ${key} checks? ${fileOf(key)}, hooks included.`) });
+    questions.push({ kind: 'test', test, text: context.redact(`Can the diff change what the e2e test "${test.titlePath.join(' > ')}" in ${key} checks? ${fileOf(key)}, hooks included.`) });
   }
   for (const file of setups) {
     const { key, questions } = found.get(file)!;

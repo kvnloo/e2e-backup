@@ -1022,4 +1022,5 @@ export function createTest<
  * carry the core fixtures; a hook that needs a `test.extend()` fixture
  * registers through that `test`, or an engine's re-export of these.
  */
+// oxlint-disable-next-line typescript/unbound-method -- the hooks close over their fixture chain and never read `this`
 export const { describe, beforeEach, afterEach, beforeAll, afterAll } = test;

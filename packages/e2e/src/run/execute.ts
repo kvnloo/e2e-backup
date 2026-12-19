@@ -60,21 +60,21 @@ import { EngineHost, type EngineHostOptions } from '@e2e-dev/core/lib/run/engine
 import { numberedAppLogLines } from '../report/failure-text.ts';
 
 export interface ExecutionEvents {
-  onResult?(result: ResultRecord): void;
-  onSerialGroup?(group: SerialGroupRecord): void;
-  onAttemptStart?(pair: TestTargetPair, attemptIndex: number): void;
-  onAttempt?(pair: TestTargetPair, attempt: AttemptRecord): void;
-  onSerialMember?(groupId: string, attempt: SerialAttemptStart, member: SerialMemberRecord): void;
-  onSerialAttempt?(groupId: string, attempt: SerialAttemptRecord): void;
-  onPairStart?(pair: TestTargetPair): void;
-  onProgress?(pair: TestTargetPair, progress: StepProgress): void;
-  onAttemptDeadline?(
+  onResult?: (result: ResultRecord) => void;
+  onSerialGroup?: (group: SerialGroupRecord) => void;
+  onAttemptStart?: (pair: TestTargetPair, attemptIndex: number) => void;
+  onAttempt?: (pair: TestTargetPair, attempt: AttemptRecord) => void;
+  onSerialMember?: (groupId: string, attempt: SerialAttemptStart, member: SerialMemberRecord) => void;
+  onSerialAttempt?: (groupId: string, attempt: SerialAttemptRecord) => void;
+  onPairStart?: (pair: TestTargetPair) => void;
+  onProgress?: (pair: TestTargetPair, progress: StepProgress) => void;
+  onAttemptDeadline?: (
     pair: TestTargetPair,
     attempt: { readonly index: number; readonly id: string; readonly startedAt: string; readonly timeoutMs: number; readonly remainingMs?: number },
-  ): void;
-  onAttemptEnd?(): void;
-  onRunAbort?(error: RunError): void;
-  onWorkerFixtureError?(error: RunError): void | Promise<void>;
+  ) => void;
+  onAttemptEnd?: () => void;
+  onRunAbort?: (error: RunError) => void;
+  onWorkerFixtureError?: (error: RunError) => void | Promise<void>;
 }
 
 type ExecutorHold = {

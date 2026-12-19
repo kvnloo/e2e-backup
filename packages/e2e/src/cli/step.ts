@@ -178,7 +178,8 @@ export class StepGate {
 
   private showNext(): void {
     this.guardKeys();
-    const show = this.queue[0]?.context.show;
+    const context = this.queue[0]?.context;
+    const show = context?.show.bind(context);
     const draw = show ?? this.show;
     this.show = show;
     draw?.(this.prompt());

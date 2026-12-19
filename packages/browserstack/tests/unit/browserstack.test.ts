@@ -76,7 +76,7 @@ describe('browserstack()', () => {
     expect(leased()).toEqual({
       env: { BROWSERSTACK_USERNAME: 'ada', BROWSERSTACK_ACCESS_KEY: 'bs-key' },
       summary: 'Google Pixel 9, android 16.0; session e2e-run-1-android-2 reserved',
-      prepareHome: mocks.install,
+      prepareHome: expect.any(Function),
       selectors: {
         device: 'Google Pixel 9',
         providerOsVersion: '16.0',
@@ -86,6 +86,8 @@ describe('browserstack()', () => {
         providerSessionName: 'e2e-run-1-android-2',
       },
     });
+    await leased().prepareHome?.('/home');
+    expect(mocks.install).toHaveBeenCalledWith('/home');
     await provider.release(lease, context);
     expect(mocks.release).toHaveBeenCalledWith(lease, context);
   });

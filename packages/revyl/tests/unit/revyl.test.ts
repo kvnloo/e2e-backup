@@ -69,10 +69,12 @@ describe('revyl()', () => {
     expect(leased()).toEqual({
       env: { REVYL_API_KEY: 'revyl-key' },
       summary: 'Pixel 7, android; Revyl device started',
-      prepareHome: mocks.install,
+      prepareHome: expect.any(Function),
       selectors: { device: 'Pixel 7', providerApp: 'https://builds.example.com/app.apk' },
       installAppPath: true,
     });
+    await leased().prepareHome?.('/home');
+    expect(mocks.install).toHaveBeenCalledWith('/home');
     await provider.release(lease, context);
     expect(mocks.release).toHaveBeenCalledWith(lease, context);
   });

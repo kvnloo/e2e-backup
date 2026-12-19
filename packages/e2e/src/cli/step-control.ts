@@ -410,7 +410,7 @@ function commandServer(options: CommandServerOptions) {
 
   return {
     server,
-    endAttachments(sent: Promise<unknown>[]): void {
+    endAttachments: (sent: Promise<unknown>[]): void => {
       runEnded = true;
 
       for (const [client, closeWithReply] of connections) {
@@ -521,12 +521,12 @@ export async function serveSteps(options: RunOptions, version: string, signals: 
   await claim(server, address, ALREADY_GOING);
 
   const beforeStep: BeforeStep = (step, context) => {
-    attach = context.attach;
+    attach = context.attach.bind(context);
     return gate.beforeStep(step, {
       ...context,
       show: (shown) => {
         context.show(shown);
-        unseen = shown === undefined ? undefined : { prompt: shown, readScreen: context.readScreen };
+        unseen = shown === undefined ? undefined : { prompt: shown, readScreen: context.readScreen.bind(context) };
         held = shown !== undefined;
         restartIdle();
         answerSoon();
@@ -706,7 +706,7 @@ export async function servePauses(
     });
   };
   const onPause: BeforeStep = async (step, context) => {
-    attach = context.attach;
+    attach = context.attach.bind(context);
     claimed ??= loadWire()
       .then((wire) => {
         control = serve(wire);
