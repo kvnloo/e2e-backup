@@ -282,7 +282,7 @@ export async function openInitialApp(app: App): Promise<boolean> {
 
 /** Bind the handle's lifecycle and copy the engine's additional app members. */
 export function createApp(lifecycle: AppLifecycle, members: object | undefined): App {
-  const app: App = { open: lifecycle.open, close: lifecycle.close, logs: lifecycle.logs, errors: lifecycle.errors };
+  const app: App = { open: lifecycle.open.bind(lifecycle), close: lifecycle.close.bind(lifecycle), logs: lifecycle.logs, errors: lifecycle.errors };
   if (members !== undefined) addMembers(app, members, 'app');
   lifecycles.set(app, lifecycle);
   return app;

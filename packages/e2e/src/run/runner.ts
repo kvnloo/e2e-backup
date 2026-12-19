@@ -597,7 +597,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     timeoutMs: options.reporterTimeout ?? REPORTER_TIMEOUT_MS,
     force: forceController.signal,
   });
-  const { emit } = host;
+  const emit = host.emit.bind(host);
   // Until the run is over, what user code prints in this process is an
   // `output` event like a test's, with no target.
   processOutput?.showThrough({
@@ -1339,7 +1339,7 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
               const attached = await context.attach(attachId, sessionId, gateway, openingSignal);
               return { ...attached, opening: { ...attached.opening, telemetryEnabled: config.telemetry !== false } };
             },
-            show: pauses.show,
+            show: pauses.show.bind(pauses),
           }),
         }),
         interruptGraceMs: config.timeout + config.cleanupTimeout,

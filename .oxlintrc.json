@@ -58,7 +58,6 @@
     "vitest/valid-title": "off",
     // Burn down one type-aware rule per PR.
     "typescript/no-unsafe-type-assertion": "off",
-    "typescript/unbound-method": "off",
     "typescript/consistent-return": "off",
     "typescript/no-unnecessary-type-assertion": "off",
     "typescript/no-unnecessary-boolean-literal-compare": "off",
@@ -72,6 +71,8 @@
     "typescript/no-implied-eval": "off",
     "typescript/no-unnecessary-type-arguments": "off",
     "typescript/no-unnecessary-type-parameters": "off",
+    // Enabled for package source; mocks and spies in tests reference methods unbound on purpose.
+    "typescript/unbound-method": "off",
     "e2e/no-indirect-ternary": "error",
     "e2e/no-branch-initialization": "error",
     "e2e/require-disable-reason": "error",
@@ -106,6 +107,7 @@
         "typescript/no-unnecessary-type-arguments": "error",
         "typescript/no-unnecessary-type-parameters": "error",
         "typescript/no-meaningless-void-operator": "error",
+        "typescript/unbound-method": "error",
         "eslint/curly": ["error", "multi-line", "consistent"],
         "oxc/no-accumulating-spread": "error",
         "eslint/max-depth": ["error", 5],
@@ -114,6 +116,13 @@
         "e2e/no-widen-then-assert": "error",
         "e2e/no-complex-condition": "error",
         "e2e/no-unchecked-json": "error"
+      }
+    },
+    {
+      // Page scripts capture native prototype members up front and call them with an explicit receiver, so page-defined properties cannot shadow them.
+      "files": ["packages/*/src/**/in-page/**"],
+      "rules": {
+        "typescript/unbound-method": "off"
       }
     },
     {

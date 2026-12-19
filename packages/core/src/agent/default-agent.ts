@@ -161,7 +161,7 @@ function loopTools(
 ): ToolSet {
   return {
     ...guardedTools(helpers, createProjectTools(context, { ...tools, ...context.step.tools })),
-    ...grammarTools(context, { guard: helpers.guard, screen: presenterFor(context), secretsListedByCaller: true }),
+    ...grammarTools(context, { guard: helpers.guard.bind(helpers), screen: presenterFor(context), secretsListedByCaller: true }),
   };
 }
 

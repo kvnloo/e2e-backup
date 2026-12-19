@@ -67,8 +67,8 @@ function shared(): SharedSecrets {
 
 /** One owner's share of values: more are added as it learns them, and all leave when it withdraws. */
 interface Sharing {
-  add(name: string, value: string): void;
-  withdraw(): void;
+  readonly add: (name: string, value: string) => void;
+  readonly withdraw: () => void;
 }
 
 /** Shares `entries` with every ledger in the process, on behalf of one owner. */
@@ -271,7 +271,7 @@ const besideStatic: SecretsBeside = {
     return providerKeys().values.size;
   },
   values: () => [],
-  providerKeys: processSecretsBeside.providerKeys,
+  providerKeys: () => processSecretsBeside.providerKeys(),
 };
 
 /**

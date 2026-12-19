@@ -87,7 +87,7 @@ function appUnderTest(surface: AgentDeviceSurface): string {
 const abort = (options: { abortSignal?: AbortSignal }): AbortSignal | undefined => options.abortSignal;
 
 /** What every tool of a pack shares: the surface with a handle open, and the platforms the pack is offered on. */
-function pack(engines: readonly Engine[]): { active(): AgentDeviceSurface; annotate(mutates: boolean): ToolAnnotations } {
+function pack(engines: readonly Engine[]): { active: () => AgentDeviceSurface; annotate: (mutates: boolean) => ToolAnnotations } {
   const runtimes = engines.map(requireRuntime);
   const platforms = [...new Set(runtimes.map((runtime) => runtime.options.platform))];
   return {

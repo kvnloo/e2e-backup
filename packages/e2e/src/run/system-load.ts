@@ -35,22 +35,22 @@ interface ThrottleCounts {
 
 /** Where the monitor reads the machine from; every member is replaceable for tests. */
 export interface SystemLoadProbe {
-  platform(): NodeJS.Platform;
+  platform: () => NodeJS.Platform;
   /** Logical CPU count. */
-  cpus(): number;
+  cpus: () => number;
   /** CPU time per online core; on Linux, kernel CPU ids come from `/proc/stat`. */
-  cpuCoreTimes(): readonly CpuTime[];
+  cpuCoreTimes: () => readonly CpuTime[];
   /** Reads a text file; throws when it is missing. Backs the Linux cgroup and `/proc` readers. */
-  readText(file: string): string;
+  readText: (file: string) => string;
   /** Free and total machine memory in bytes. */
-  memoryBytes(): { free: number; total: number };
+  memoryBytes: () => { free: number; total: number };
   /** Memory in use as a percentage, or undefined where the OS does not report it accurately. */
-  memoryPercent(): number | undefined;
+  memoryPercent: () => number | undefined;
   /** Cumulative throttle counts for each quota-bearing cgroup ancestor, keyed by directory; undefined without any quota. */
-  cgroupThrottleCounts(): ReadonlyMap<string, ThrottleCounts> | undefined;
+  cgroupThrottleCounts: () => ReadonlyMap<string, ThrottleCounts> | undefined;
   /** Monotonic milliseconds. */
-  nowMs(): number;
-  createEventLoopMonitor(): EventLoopMonitor;
+  nowMs: () => number;
+  createEventLoopMonitor: () => EventLoopMonitor;
 }
 
 /** A running monitor; `stop` ends it and returns the run's load. */

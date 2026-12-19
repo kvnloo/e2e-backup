@@ -157,8 +157,8 @@ export function redirectProcessOutput(
 ): () => void {
   const stdout = process.stdout;
   const stderr = process.stderr;
-  const origStdout = stdout.write;
-  const origStderr = stderr.write;
+  // oxlint-disable-next-line typescript/unbound-method -- kept only to put the streams' own write back, never called here
+  const [origStdout, origStderr] = [stdout.write, stderr.write];
   // One forwarder at a time, however many writes stderr refuses before it drains.
   let drainPending = false;
   const forwardDrain = (): void => {

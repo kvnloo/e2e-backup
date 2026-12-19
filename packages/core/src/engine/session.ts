@@ -107,7 +107,7 @@ export interface HandleSessionOpenOptions {
 export interface HandleSession {
   readonly session: TargetSession;
   /** Opens the handle. Once only; a session whose open failed holds no handle and needs no close. */
-  open(runtime: EngineRuntime, options: HandleSessionOpenOptions): Promise<void>;
+  readonly open: (runtime: EngineRuntime, options: HandleSessionOpenOptions) => Promise<void>;
 }
 
 /** Whether an engine handed over a snapshot of the contract's shape, as far as the trace reads it. */
@@ -397,6 +397,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   };
 
   const onHandle = (current: EngineSessionHandle) => current;
+  /* oxlint-disable typescript/unbound-method -- guard reads each member once and calls it on its owner with Reflect.apply */
   const listScreensRaw = guard('screens', (h) => h.screens, (screens) => screens.list, { bound: true });
   const focusScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.focus);
   const closeScreenRaw = guard('screens', (h) => h.screens, (screens) => screens.close);
@@ -422,6 +423,13 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
   const flushRaw = guard('flushing background handlers', onHandle, (h) => h.flush, { steps: false });
   const infoRaw = guard('handle facts', onHandle, (h) => h.info, { steps: false });
   const resizeRaw = guard('viewport resizing', onHandle, (h) => h.resize);
+  const openAppRaw = guard('opening the app', onHandle, (h) => h.openApp, { bound: true });
+  const closeAppRaw = guard('closing the app', onHandle, (h) => h.closeApp);
+  const backRaw = guard('back navigation', onHandle, (h) => h.back);
+  const resetRaw = guard('app state reset', onHandle, (h) => h.reset);
+  const screenUrlRaw = guard('screen URL', (h) => h.screens, (screens) => screens.url, { bound: true });
+  const dismissRaw = guard('keyboard dismissal', (h) => h.keyboard, (keyboard) => keyboard.dismiss);
+  /* oxlint-enable typescript/unbound-method */
 
   /**
    * Merges what the handle's `info` reports into `environment`, best effort.
@@ -476,10 +484,10 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
     get hasOpen() {
       return handle?.openApp !== undefined;
     },
-    open: guard('opening the app', onHandle, (h) => h.openApp, { bound: true }),
-    close: guard('closing the app', onHandle, (h) => h.closeApp),
+    open: openAppRaw,
+    close: closeAppRaw,
     navigate: (url, operation, extra) => navigateRaw(operation, extra === undefined ? { url } : { url, options: extra }),
-    back: guard('back navigation', onHandle, (h) => h.back),
+    back: backRaw,
     resize: (size, operation) => resizeRaw(operation, size),
     async switchTab(index, operation) {
       const startedMs = Date.now();
@@ -487,7 +495,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       await focusScreenRaw(leftSince(operation, startedMs), { id });
     },
     closeTab,
-    reset: guard('app state reset', onHandle, (h) => h.reset),
+    reset: resetRaw,
   };
 
   let screenshots = 0;
@@ -865,7 +873,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
       get hasUrl() {
         return handle?.screens?.url !== undefined;
       },
-      url: guard('screen URL', (h) => h.screens, (screens) => screens.url, { bound: true }),
+      url: screenUrlRaw,
       async title(operation) {
         if (handle?.screens?.title !== undefined) return screenTitle(operation);
         const listed = await listWindows(operation);
@@ -882,7 +890,7 @@ export function createHandleSession(options: HandleSessionOptions): HandleSessio
         requireKey(key);
         return pressRaw(operation, { key });
       },
-      dismiss: guard('keyboard dismissal', (h) => h.keyboard, (keyboard) => keyboard.dismiss),
+      dismiss: dismissRaw,
     },
     async settle(operation, settlement) {
       let flushed: { readonly failure: unknown } | undefined;

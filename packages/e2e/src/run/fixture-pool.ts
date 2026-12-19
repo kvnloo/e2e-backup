@@ -44,7 +44,7 @@ export function attemptlessBuiltIns(target: BuiltInTarget, services: Readonly<Re
 /** One set-up fixture's teardown: the rest of its function after `use`. */
 export interface FixtureTeardown {
   readonly name: string;
-  run(): Promise<void>;
+  readonly run: () => Promise<void>;
 }
 
 /**
@@ -387,7 +387,7 @@ function fixtureSetup(fixture: string): string {
 /** One step of an attempt's cleanup: a label for its timeout, and what to run within its own cleanup budget. */
 export interface AttemptCleanup {
   readonly label: string;
-  run(): void | Promise<void>;
+  readonly run: () => void | Promise<void>;
 }
 
 /** The fixtures of one test attempt, bound to its built-ins. */

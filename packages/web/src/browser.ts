@@ -201,7 +201,7 @@ function predicateFailures() {
         throw standIn;
       }
     },
-    translate(cause: unknown, label: string): Error {
+    translate: (cause: unknown, label: string): Error => {
       const failure = cause instanceof Error ? causes.get(cause) : undefined;
       if (failure !== undefined) throw failure.cause;
       return translatePwError(cause, label);

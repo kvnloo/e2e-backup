@@ -62,40 +62,40 @@ import { EngineHost, type EngineHostOptions } from '@e2e-dev/core/lib/run/engine
 import { numberedAppLogLines } from '../report/failure-text.ts';
 
 export interface ExecutionEvents {
-  onResult?(result: ResultRecord): void;
-  onSerialGroup?(group: SerialGroupRecord): void;
+  onResult?: (result: ResultRecord) => void;
+  onSerialGroup?: (group: SerialGroupRecord) => void;
   /** An attempt of an ordinary or setup pair begins, its realm and `beforeAll` hooks included. */
-  onAttemptStart?(pair: TestTargetPair, attemptIndex: number): void;
+  onAttemptStart?: (pair: TestTargetPair, attemptIndex: number) => void;
   /** One finished attempt of an ordinary or setup pair, ahead of the pair's result. */
-  onAttempt?(pair: TestTargetPair, attempt: AttemptRecord): void;
+  onAttempt?: (pair: TestTargetPair, attempt: AttemptRecord) => void;
   /** One member that finished in a serial group attempt, ahead of the group. */
-  onSerialMember?(groupId: string, attempt: SerialAttemptStart, member: SerialMemberRecord): void;
+  onSerialMember?: (groupId: string, attempt: SerialAttemptStart, member: SerialMemberRecord) => void;
   /** One finished serial group attempt, ahead of the group. */
-  onSerialAttempt?(groupId: string, attempt: SerialAttemptRecord): void;
+  onSerialAttempt?: (groupId: string, attempt: SerialAttemptRecord) => void;
   /** Fires before a runnable pair starts; a serial unit announces each member as it begins. */
-  onPairStart?(pair: TestTargetPair): void;
+  onPairStart?: (pair: TestTargetPair) => void;
   /** Live step progress of one running attempt, for reporters. */
-  onProgress?(pair: TestTargetPair, progress: StepProgress): void;
+  onProgress?: (pair: TestTargetPair, progress: StepProgress) => void;
   /**
    * An attempt's test timeout (`timeoutMs`, the test's own or what
    * `test.setTimeout` changed it to) started, as its `beforeEach` hooks and
    * body begin; again with `remainingMs` each time its test clock runs again
    * after `e2e run --step` held a step, and each time `test.setTimeout` moves it.
    */
-  onAttemptDeadline?(
+  onAttemptDeadline?: (
     pair: TestTargetPair,
     attempt: { readonly index: number; readonly id: string; readonly startedAt: string; readonly timeoutMs: number; readonly remainingMs?: number },
-  ): void;
+  ) => void;
   /** The attempt `onAttemptDeadline` announced has ended, or one that never got that far has. */
-  onAttemptEnd?(): void;
+  onAttemptEnd?: () => void;
   /**
    * A run-level configuration failure met mid-run, such as an unusable model
    * on the first `agent` acquisition. The run should stop; the error is
    * recorded once for the run, not against the test that met it.
    */
-  onRunAbort?(error: RunError): void;
+  onRunAbort?: (error: RunError) => void;
   /** Report a failed worker fixture before another teardown can stall shutdown. */
-  onWorkerFixtureError?(error: RunError): void | Promise<void>;
+  onWorkerFixtureError?: (error: RunError) => void | Promise<void>;
 }
 
 /** Options for holding an attempt at steps and pauses. */

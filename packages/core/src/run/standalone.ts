@@ -79,7 +79,7 @@ export async function startHost(options: StandaloneHostOptions): Promise<Standal
       if (pending.size === 0) return reservation.release();
       // Without committed IDs, refuse new requests until the late work settles.
       if (!allocation) commit('abandoned');
-      void Promise.allSettled(pending).then(reservation.release);
+      void Promise.allSettled(pending).then(() => reservation.release());
     })();
     return tearingDown;
   };

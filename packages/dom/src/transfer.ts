@@ -45,6 +45,7 @@ export function encodeJsonTransfer<T extends object>(value: T, base64: boolean):
     // allocating and discarding a full UTF-8 buffer on pure-ASCII reads.
     if (!/[^\x20-\x7f]/.test(json)) return json;
     const Encoder = globalThis.TextEncoder;
+    // oxlint-disable-next-line typescript/unbound-method -- read once so the native check below covers the function that gets called
     const encode: unknown = typeof Encoder === 'function' ? Encoder.prototype.encode : undefined;
     const toBase64: unknown = typeof Uint8Array === 'function' ? (Uint8Array.prototype as { toBase64?: unknown }).toBase64 : undefined;
     if (typeof encode !== 'function' || typeof toBase64 !== 'function') return json;

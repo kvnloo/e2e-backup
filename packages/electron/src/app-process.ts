@@ -140,7 +140,7 @@ interface RunningApp {
 /** Where one launched app's events go: the handle that launched it, for as long as that app is the running one. */
 interface AppReport {
   /** Sends what one page logged, naming the window it came from once that is known, or what the main process logged for no page. */
-  log(page: PageTarget | undefined, event: AppLogEvent): void;
+  readonly log: (page: PageTarget | undefined, event: AppLogEvent) => void;
   navigated(url: string): void;
   /** Whether this app is still the running one: a dialog of one that was replaced is no later handle's to answer for. */
   current(): boolean;

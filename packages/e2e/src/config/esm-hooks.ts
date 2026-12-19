@@ -554,7 +554,7 @@ function hookedRequire(filename: string): NodeJS.Require {
     return url.startsWith('file:') ? fileURLToPath(url) : url;
   };
   const hooked = ((request: string): unknown => base(request)) as NodeJS.Require;
-  return Object.assign(hooked, base, { resolve: Object.assign(resolveRequest, { paths: base.resolve.paths }) });
+  return Object.assign(hooked, base, { resolve: Object.assign(resolveRequest, { paths: base.resolve.paths.bind(base.resolve) }) });
 }
 
 /** Marks the process whose module loader is ready, whichever copy of e2e readied it: these hooks registered, or Bun checked. */

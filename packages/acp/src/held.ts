@@ -45,18 +45,19 @@ export function holdSession(spec: HoldSpec): HeldSession {
       return started;
     });
   starting.catch(() => undefined);
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    attempt.signal.removeEventListener('abort', close);
+    session?.close();
+  };
   const held: HeldSession = {
     introduced: false,
     cancel: () => session?.cancel(),
     get closed() {
       return closed;
     },
-    close() {
-      if (closed) return;
-      closed = true;
-      attempt.signal.removeEventListener('abort', held.close);
-      session?.close();
-    },
+    close,
     async started(signal) {
       try {
         return await untilAborted(starting, signal).finally(spec.registerLogin);
@@ -69,6 +70,6 @@ export function holdSession(spec: HoldSpec): HeldSession {
     },
   };
   // Serial members share one memory, each with its own attempt: a session closed with its attempt is not the next one's.
-  attempt.signal.addEventListener('abort', held.close, { once: true });
+  attempt.signal.addEventListener('abort', close, { once: true });
   return held;
 }

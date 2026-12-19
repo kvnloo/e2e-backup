@@ -393,7 +393,7 @@ class LoopRun {
           // The whole loop, retries included, ends with the step's clock; the
           // judgment adapter bounds its calls the same way.
           timeout: Math.max(1, this.context.budgets.remainingMs()),
-          onStepStart: tracker.onStepStart,
+          onStepStart: () => tracker.onStepStart(),
           onStepEnd: (step) => {
             this.lastStep = step;
             this.recordTurn(step);

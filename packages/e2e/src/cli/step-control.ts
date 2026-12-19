@@ -470,7 +470,7 @@ function commandServer(options: CommandServerOptions) {
   return {
     server,
     /** Closes attachments with a final reply so clients get a reason before the run exits. */
-    endAttachments(sent: Promise<unknown>[]): void {
+    endAttachments: (sent: Promise<unknown>[]): void => {
       runEnded = true;
 
       for (const [client, closeWithReply] of connections) {
@@ -613,13 +613,13 @@ export async function serveSteps(options: RunOptions, version: string, signals: 
   await claim(server, address, ALREADY_GOING);
 
   const beforeStep: BeforeStep = (step, context) => {
-    attach = context.attach;
+    attach = context.attach.bind(context);
     return gate.beforeStep(step, {
       ...context,
       show: (shown) => {
         // The reporters learn of the wait; the commands answer it.
         context.show(shown);
-        unseen = shown === undefined ? undefined : { prompt: shown, readScreen: context.readScreen };
+        unseen = shown === undefined ? undefined : { prompt: shown, readScreen: context.readScreen.bind(context) };
         held = shown !== undefined;
         restartIdle();
         answerSoon();
@@ -856,7 +856,7 @@ export async function servePauses(
     });
   };
   const onPause: BeforeStep = async (step, context) => {
-    attach = context.attach;
+    attach = context.attach.bind(context);
     // In a terminal, keys resume the test even if another run owns the socket.
     claimed ??= loadWire()
       .then((wire) => {
