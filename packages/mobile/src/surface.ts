@@ -156,6 +156,7 @@ type RawSnapshot = Partial<Pick<CaptureSnapshotResult, 'nodes' | 'viewport' | 't
   readonly focusRead?: 'transition' | 'settled';
 };
 type SnapshotMode = 'point' | 'settle';
+type DismissalInput = (run: (client: AgentDeviceClient) => Promise<unknown>) => Promise<void>;
 type KeyboardReading = { readonly raw: RawSnapshot; readonly shown: boolean | KeyboardUnknown };
 
 /**
@@ -3124,11 +3125,30 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async dismissKeyboard(signal: AbortSignal, input: InputBudget): Promise<void> {
     this.requireApp();
     const before = this.latestScreen;
+    let sent = false;
+    const dispatch: DismissalInput = async (run) => {
+      // A lost reply can hide a successful input. A refusal cannot undo an earlier gesture.
+      const previous = sent;
+      sent = true;
+      try {
+        await this.command('keyboard.dismiss', run, signal);
+      } catch (error) {
+        sent = previous || daemonRequestSent(error) === true;
+        throw error;
+      }
+    };
     try {
-      await this.command('keyboard.dismiss', (client) => input.send(() => client.command.keyboard({ action: 'dismiss' })), signal);
-    } catch (cause) {
-      if (!(cause instanceof EngineError && cause.code === 'UNSUPPORTED_CAPABILITY')) throw cause;
-      await this.dismissKeyboardByGesture(signal, input);
+      try {
+        await dispatch((client) => input.send(() => client.command.keyboard({ action: 'dismiss' })));
+      } catch (error) {
+        if (sent || !(error instanceof EngineError && error.code === 'UNSUPPORTED_CAPABILITY')) throw error;
+        await this.dismissKeyboardByGesture(signal, input, dispatch);
+      }
+    } catch (error) {
+      if (!sent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED' || error.code === 'CANCELLED') throw error;
+      // Keep the caller's error while warning replay that the gesture may have moved the screen.
+      const cause = new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Check the screen before repeating the dismissal gesture.', { retryable: false, cause: error });
+      throw new EngineError(error.code, error.message, { retryable: false, cause });
     }
     this.markAction(before);
   }
@@ -3150,35 +3170,26 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * the keyboard. Only that gesture can start on a list row. Recheck the
    * keyboard and the available space after each gesture.
    */
-  private async dismissKeyboardByGesture(signal: AbortSignal, input: InputBudget): Promise<void> {
+  private async dismissKeyboardByGesture(signal: AbortSignal, input: InputBudget, dispatch: DismissalInput): Promise<void> {
     let reading = await this.dismissalCapture(signal, input);
-    let sent = reading.shown !== false && await this.dismissKeyboardTip(reading, signal, input);
-    try {
-      if (sent) reading = await this.dismissalCapture(signal, input);
-      for (const gesture of ['horizontal', 'vertical', 'interactive'] as const) {
-        if (reading.shown !== true) return;
-        const drag = await this.dragKeyboard(reading.raw, gesture, signal, input);
-        if (drag === undefined) break;
-        sent = true;
-        if (drag === 'pan') {
-          // The pan can scroll the app. Verify dismissal before replay continues on the new screen.
-          if (await this.keyboardShown(signal, input)) break;
-          return;
-        }
-        reading = await this.dismissalCapture(signal, input);
+    if (reading.shown !== false && await this.dismissKeyboardTip(reading, input, dispatch)) reading = await this.dismissalCapture(signal, input);
+    for (const gesture of ['horizontal', 'vertical', 'interactive'] as const) {
+      if (reading.shown !== true) return;
+      const drag = await this.dragKeyboard(reading.raw, gesture, signal, input, dispatch);
+      if (drag === undefined) break;
+      if (drag === 'pan') {
+        // The pan can scroll the app. Verify dismissal before replay continues on the new screen.
+        if (await this.keyboardShown(signal, input)) break;
+        return;
       }
-      throw unsupported(`keyboard dismissal failed: the keyboard stayed up after dragging. ${KEYBOARD_ALTERNATIVES}`);
-    } catch (error) {
-      if (!sent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED' || error.code === 'CANCELLED') throw error;
-      // Keep the caller's error while warning replay that the gesture may have moved the screen.
-      const cause = new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Check the screen before repeating the dismissal gesture.', { retryable: false, cause: error });
-      throw new EngineError(error.code, error.message, { retryable: false, cause });
+      reading = await this.dismissalCapture(signal, input);
     }
+    throw unsupported(`keyboard dismissal failed: the keyboard stayed up after dragging. ${KEYBOARD_ALTERNATIVES}`);
   }
 
   /** A row permits only the interactive pan, even on the first attempt. */
   private async dragKeyboard(
-    raw: RawSnapshot, gesture: 'horizontal' | 'vertical' | 'interactive', signal: AbortSignal, input: InputBudget,
+    raw: RawSnapshot, gesture: 'horizontal' | 'vertical' | 'interactive', signal: AbortSignal, input: InputBudget, dispatch: DismissalInput,
   ): Promise<'swipe' | 'pan' | undefined> {
     const projected = projectSnapshot(raw.nodes ?? [], { mintId: () => 'keyboard', viewport: raw.viewport });
     const viewport = await this.viewportFor(this.learnScreen(projected.viewport, raw.viewport !== undefined).screen, signal, input);
@@ -3195,14 +3206,14 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (this.options.platform !== 'ios' || !from.inScrollView) return undefined;
       // agent-device clips swipes at the keyboard. A timed pan can follow it halfway down.
       const dy = (top + viewport.height) / 2 - point.y;
-      await this.command('keyboard.dismiss', (client) =>
-        input.swipe(() => client.interactions.pan({ ...point, dx: 0, dy, durationMs: KEYBOARD_PAN_MS }), KEYBOARD_PAN_MS), signal);
+      await dispatch((client) =>
+        input.swipe(() => client.interactions.pan({ ...point, dx: 0, dy, durationMs: KEYBOARD_PAN_MS }), KEYBOARD_PAN_MS));
       return 'pan';
     }
     const to = gesture === 'horizontal'
       ? { x: point.x - viewport.width * KEYBOARD_DRAG_RATIO, y: point.y }
       : { x: point.x, y: point.y - viewport.height * KEYBOARD_DRAG_RATIO };
-    await this.command('keyboard.dismiss', (client) => input.swipe(() => client.interactions.swipe({ from: point, to })), signal);
+    await dispatch((client) => input.swipe(() => client.interactions.swipe({ from: point, to })));
     return 'swipe';
   }
 
@@ -3211,7 +3222,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * first time it appears; its Continue button is the only way past it, and
    * Maestro's `hideKeyboard` presses it too. Answers whether it pressed.
    */
-  private async dismissKeyboardTip({ raw, shown }: KeyboardReading, signal: AbortSignal, input: InputBudget): Promise<boolean> {
+  private async dismissKeyboardTip({ raw, shown }: KeyboardReading, input: InputBudget, dispatch: DismissalInput): Promise<boolean> {
     if (this.options.platform !== 'ios') return false;
     const nodes = raw.nodes ?? [];
     const prompt = shown === true ? 'Speed up your typing' : 'Speed up your typing by sliding your finger across the letters to compose a word';
@@ -3223,7 +3234,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const [button] = buttons;
     if (button?.rect === undefined) return false;
     if (raw.warnings?.includes(ORIGIN_WARNING)) throw unsupported(`Cannot press Continue on the typing tip. The ${ORIGIN_UNKNOWN_BOUNDS}`);
-    await this.command('keyboard.dismiss', (client) => input.press(client, centreOf(button.rect!)), signal);
+    await dispatch((client) => input.press(client, centreOf(button.rect!)));
     return true;
   }
 
