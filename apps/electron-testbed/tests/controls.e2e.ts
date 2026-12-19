@@ -274,14 +274,20 @@ test.describe('controls page', () => {
     expect(await screen.title()).toBe('Controls');
   });
 
-  test('restarts promptly through a beforeunload guard, and the app runs its quit handlers', async ({ app, screen }) => {
-    const userData = await app.evaluate(({ app: main }) => main.getPath('userData'));
+  test('quits promptly through a beforeunload guard, runs its quit handlers, and reopens in a new process', async ({ app, screen }) => {
+    const userData = await app.evaluate(({ app: main }) => {
+      // This marker lives only in the first main process, even if the OS reuses its process ID.
+      Object.assign(globalThis, { guardedLaunch: true });
+      return main.getPath('userData');
+    });
     await screen.getByRole('button', 'Guard unload').tap();
+    // The guard can delay shutdown. Starting the next process has its own timeout.
     const started = Date.now();
     await app.close();
-    await app.open();
     expect(Date.now() - started).toBeLessThan(4000);
     expect(existsSync(path.join(userData, 'quit-handled'))).toBe(true);
+    await app.open();
+    expect(await app.evaluate(() => 'guardedLaunch' in globalThis)).toBe(false);
   });
 });
 
