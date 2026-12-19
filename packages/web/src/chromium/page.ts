@@ -35,6 +35,12 @@ const CONTEXT_WAIT_MS = 10_000;
 /** How long `title()` waits on a page that does not answer before it reports no title. */
 const TITLE_TIMEOUT_MS = 1_000;
 
+/** What a direct title read answers when the page stalled under it: it reads again once the stall ends. */
+const STALLED = Symbol('stalled');
+
+/** How Chromium labels a history move that loads a document, an entry made by a POST included. */
+const HISTORY_DOCUMENT_MOVES = new Set<string>(['historyDifferentDocument', 'restore', 'restoreWithPost']);
+
 /** Chromium rejects top-level Page commands with -32000 during the few ms after renderer commit before the browser marks the new RenderFrameHost active. */
 const COMMITTING_PAGE = /Not attached to an active page/;
 const COMMIT_RETRY_MS = 10;
@@ -594,14 +600,16 @@ export class CdpPage {
   private crashes = 0;
   /** True between a main-frame navigation starting and its commit or stop, when Chromium stalls `Runtime.evaluate`. */
   private mainFrameNavigating = false;
+  /** Whether the dialog open on the main frame is a `beforeunload` one, whose dismissal cancels the navigation that asked for it. */
+  private beforeUnloadOpen = false;
+  /** Whether the browser reports `Page.frameStartedNavigating`, which tells a history move's document from another navigation's. */
+  private navigationStartsReported = false;
   /** Every loader id seen on the main frame, so `navigate()` never settles on an older navigation's document. */
   private readonly seenMainLoaders = new Set<string>();
   /** The latest failed navigation whose `chrome-error://` commit may still be in flight when `reload()` starts. */
   private pendingErrorNavigation: { readonly beforeCommit: number } | undefined;
   private documents = 0;
   private withinDocument = 0;
-  /** Main-frame moves within the document that `pushState()` or `replaceState()` did not make: fragments and history traversals. */
-  private movedWithinDocument = 0;
   /**
    * Requests in flight, by request id alone (an out-of-process iframe's
    * document request starts on its parent's session and ends on its own),
@@ -843,12 +851,16 @@ export class CdpPage {
     return { promise, cancel };
   }
 
-  /** The document's title. Direct reads use `options` and propagate timeouts; background listing omits `options` and falls back to empty after a second. */
+  /**
+   * The document's title. Direct reads pass `options`: they wait within it
+   * for a main-frame navigation to commit and for an open dialog to close,
+   * and propagate timeouts. Background listing omits `options` and falls back
+   * to empty at once while the page is stalled, or after a second.
+   */
   async title(options?: { readonly timeoutMs: number; readonly signal: AbortSignal }): Promise<string> {
-    if (this.evaluationStalled()) return '';
     if (options === undefined) {
       // A tab listing still lists a crashed tab, with no title.
-      if (this.crashedFlag) return '';
+      if (this.evaluationStalled() || this.crashedFlag) return '';
       for (let tries = 0; tries < 3; tries += 1) {
         const stall = this.waitForStall();
         try {
@@ -867,21 +879,25 @@ export class CdpPage {
       return '';
     }
     const deadline = Date.now() + options.timeoutMs;
-    for (let tries = 0; tries < 3; tries += 1) {
+    for (let raceRetries = 0; ;) {
+      if (this.evaluationStalled()) {
+        await this.waitFor(() => (this.evaluationStalled() ? undefined : true), Math.max(1, deadline - Date.now()), 'page title', options.signal);
+      }
       const stall = this.waitForStall();
       try {
         const read = this.evaluateIsolated<string>(this.mainFrameId, 'document.title');
         read.catch(() => undefined);
-        const title = await this.raceWait(Promise.race([read, stall.promise]), Math.max(1, deadline - Date.now()), options.signal, 'page title');
+        const title = await this.raceWait(Promise.race([read, stall.promise.then(() => STALLED)]), Math.max(1, deadline - Date.now()), options.signal, 'page title');
+        if (title === STALLED) continue;
         return typeof title === 'string' ? title : '';
       } catch (cause) {
-        if (this.evaluationStalled()) return '';
-        if (this.closed || !isNavigationRaceError(cause) || Date.now() >= deadline || options.signal.aborted) throw cause;
+        if (this.closed || options.signal.aborted || Date.now() >= deadline) throw cause;
+        if (this.evaluationStalled()) continue;
+        if (!isNavigationRaceError(cause) || ++raceRetries >= 3) throw cause;
       } finally {
         stall.cancel();
       }
     }
-    return '';
   }
 
   // --- worlds and calls ---
@@ -1709,54 +1725,80 @@ export class CdpPage {
     let before = this.live(this.mainFrameId).loaderId;
     let documents = this.documents;
     let reachedEntry = false;
-    await this.abortOnBeforeUnloadDismissed(
-      () => targetUrl,
-      () => reachedEntry || this.documents !== documents || this.frameStates.get(this.mainFrameId)?.loaderId !== before,
-      async (signal) => {
-        const { entryUrl, snapshot } = await this.sendActivePage(
-          async (attemptSignal) => {
-            const { currentIndex, entries } = await this.session.send('Page.getNavigationHistory');
-            const targetIndex = currentIndex + delta;
-            const entry = entries[targetIndex];
-            if (entry === undefined) throw new EngineError('NOT_ACTIONABLE', `the tab has no page to go ${direction} to`, { retryable: false });
-            signal.throwIfAborted();
-            attemptSignal.throwIfAborted();
-            if (Date.now() >= deadline) {
-              throw new EngineError('OPERATION_TIMEOUT', 'navigation timed out', { retryable: false });
+    // What the main frame did first once the history command went out: moved to an entry of its document, or committed one.
+    let landed: 'entry' | { readonly loaderId: string; readonly restored: boolean } | undefined;
+    let historyLoader: string | undefined;
+    let sent = false;
+    const offs = [
+      this.session.on('Page.frameStartedNavigating', ({ frameId, loaderId, navigationType }) => {
+        if (sent && frameId === this.mainFrameId && HISTORY_DOCUMENT_MOVES.has(navigationType)) historyLoader = loaderId;
+      }),
+      this.session.on('Page.frameNavigated', ({ frame, type }) => {
+        if (!sent || frame.id !== this.mainFrameId || landed !== undefined) return;
+        landed = { loaderId: frame.loaderId, restored: type === 'BackForwardCacheRestore' };
+        this.changed();
+      }),
+      // Chromium reports a move to an entry of the same document as a same-document navigation that is not `historyApi`,
+      // so a `pushState()` or `replaceState()` (in `beforeunload`, a `popstate` handler, or a timer) cannot satisfy the wait.
+      this.session.on('Page.navigatedWithinDocument', ({ frameId, navigationType }) => {
+        if (!sent || frameId !== this.mainFrameId || navigationType === 'historyApi' || landed !== undefined) return;
+        landed = 'entry';
+        this.changed();
+      }),
+    ];
+    try {
+      await this.abortOnBeforeUnloadDismissed(
+        () => targetUrl,
+        () => reachedEntry || this.documents !== documents || this.frameStates.get(this.mainFrameId)?.loaderId !== before,
+        async (signal) => {
+          const { entryUrl, snapshot } = await this.sendActivePage(
+            async (attemptSignal) => {
+              sent = false;
+              landed = undefined;
+              historyLoader = undefined;
+              const { currentIndex, entries } = await this.session.send('Page.getNavigationHistory');
+              const targetIndex = currentIndex + delta;
+              const entry = entries[targetIndex];
+              if (entry === undefined) throw new EngineError('NOT_ACTIONABLE', `the tab has no page to go ${direction} to`, { retryable: false });
+              signal.throwIfAborted();
+              attemptSignal.throwIfAborted();
+              if (Date.now() >= deadline) {
+                throw new EngineError('OPERATION_TIMEOUT', 'navigation timed out', { retryable: false });
+              }
+              targetUrl = entry.url;
+              before = this.live(this.mainFrameId).loaderId;
+              documents = this.documents;
+              const snap = { before, documents };
+              sent = true;
+              await this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id });
+              return { entryUrl: entry.url, snapshot: snap };
+            },
+            deadline,
+            signal,
+            'navigation',
+          );
+          targetUrl = entryUrl;
+          const moved = await this.waitFor(() => landed, Math.max(1, deadline - Date.now()), 'navigation', signal);
+          if (moved === 'entry') {
+            reachedEntry = true;
+            if ((options.waitUntil ?? 'load') === 'networkidle') {
+              await this.settle(undefined, 'networkidle', Math.max(1, deadline - Date.now()), signal, 'navigation');
             }
-            targetUrl = entry.url;
-            before = this.live(this.mainFrameId).loaderId;
-            documents = this.documents;
-            const snap = { before, documents, moved: this.movedWithinDocument };
-            await this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id });
-            return { entryUrl: entry.url, snapshot: snap };
-          },
-          deadline,
-          signal,
-          'navigation',
-        );
-        targetUrl = entryUrl;
-        // A move to an entry of the same document commits no document: the move itself is the navigation.
-        // Chromium reports it as a same-document navigation that is not `historyApi`, so a `pushState()` or
-        // `replaceState()` (in `beforeunload`, a `popstate` handler, or a timer) cannot satisfy or stall the wait.
-        await this.waitFor(
-          () => (this.documents !== snapshot.documents || this.movedWithinDocument !== snapshot.moved ? true : undefined),
-          Math.max(1, deadline - Date.now()),
-          'navigation',
-          signal,
-        );
-        if (this.documents === snapshot.documents) {
-          reachedEntry = true;
-          if ((options.waitUntil ?? 'load') === 'networkidle') {
-            await this.settle(undefined, 'networkidle', Math.max(1, deadline - Date.now()), signal, 'navigation');
+            return;
           }
-          return;
-        }
-        await this.settle(snapshot.before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'navigation', undefined, snapshot.documents, crashesBefore);
-      },
-      options.signal,
-      false,
-    );
+          // A navigation that won over the move (one the page or another call started) commits a document the move did not
+          // start. A document restored from the back-forward cache keeps the loader it was first loaded with.
+          if (this.navigationStartsReported && !moved.restored && moved.loaderId !== historyLoader) {
+            throw new NavigationError('net::ERR_ABORTED', targetUrl);
+          }
+          await this.settle(snapshot.before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'navigation', undefined, snapshot.documents, crashesBefore);
+        },
+        options.signal,
+        false,
+      );
+    } finally {
+      for (const off of offs) off();
+    }
     if (this.documents !== documents) this.throwIfErrorPage();
   }
 
@@ -2274,6 +2316,9 @@ export class CdpPage {
           this.changed();
         }
       }),
+      session.on('Page.frameStartedNavigating', ({ frameId }) => {
+        if (frameId === this.mainFrameId) this.navigationStartsReported = true;
+      }),
       session.on('Page.frameNavigated', ({ frame }) => {
         if (frame.id === this.mainFrameId) {
           this.mainFrameNavigating = false;
@@ -2282,13 +2327,12 @@ export class CdpPage {
         this.committed(frame, session, true);
         this.changed();
       }),
-      session.on('Page.navigatedWithinDocument', ({ frameId, url, navigationType }) => {
+      session.on('Page.navigatedWithinDocument', ({ frameId, url }) => {
         const frame = this.frameStates.get(frameId);
         if (frame !== undefined) frame.url = url;
         if (frameId === this.mainFrameId) {
           this.mainFrameNavigating = false;
           this.withinDocument += 1;
-          if (navigationType !== 'historyApi') this.movedWithinDocument += 1;
         }
         this.changed();
       }),
@@ -2366,11 +2410,20 @@ export class CdpPage {
       }),
       session.on('Network.loadingFinished', ({ requestId }) => this.requestEnded(session, requestId)),
       session.on('Network.loadingFailed', ({ requestId, errorText }) => this.requestEnded(session, requestId, errorText)),
-      session.on('Page.javascriptDialogOpening', (event) => this.dialogOpened(session, event)),
-      session.on('Page.javascriptDialogClosed', () => {
+      session.on('Page.javascriptDialogOpening', (event) => {
+        if (event.frameId === this.mainFrameId) this.beforeUnloadOpen = event.type === 'beforeunload';
+        this.dialogOpened(session, event);
+      }),
+      session.on('Page.javascriptDialogClosed', ({ frameId, result }) => {
+        if (frameId === this.mainFrameId) {
+          // The navigation that asked is cancelled, and Chromium need not report the main frame stopping for it.
+          if (this.beforeUnloadOpen && !result) this.mainFrameNavigating = false;
+          this.beforeUnloadOpen = false;
+        }
         // The browser closes a dialog on its own too, as when its document goes: the oldest of the session is the one.
         const record = this.openDialogs.find((dialog) => dialog.session === session && dialog.open);
         if (record !== undefined) this.dialogDone(record);
+        else this.changed();
       }),
       session.on('Page.fileChooserOpened', ({ frameId, mode, backendNodeId }) => {
         // One wait per chooser, the oldest: two waits never share one.

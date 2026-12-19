@@ -611,6 +611,8 @@ describe('browser route and waitForResponse decisions', () => {
     try {
       const [input] = await surface.locate({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'textbox', exact: true } } }, call({ timeoutMs: 5_000 }));
       await surface.perform(input!.ref, { kind: 'fill', value: 'unsaved', sensitive: false }, call({ timeoutMs: 5_000 }));
+      // Chromium shows a beforeunload dialog only to a page that had a user gesture: the fill gives it one.
+      expect(await page.evaluate(() => navigator.userActivation.hasBeenActive)).toBe(true);
       await expect(browser.shown.navigate('/other')).rejects.toMatchObject({
         code: 'ACTION_FAILED',
         message: expect.stringContaining('net::ERR_ABORTED'),
@@ -687,10 +689,12 @@ describe('browser route and waitForResponse decisions', () => {
     });
     await browser.shown.navigate('/reload-commit-then-beforeunload');
     const seen: string[] = [];
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
     const off = await browser.onDialog(async (dialog) => {
-      await dialog.dismiss();
-      // Recorded once dismissed: while the dialog is open the page answers no reads, so its title reads empty.
       seen.push(dialog.type);
+      await answered;
+      await dialog.dismiss();
     });
     try {
       const reloading = browser.shown.reload();
@@ -701,9 +705,14 @@ describe('browser route and waitForResponse decisions', () => {
       await page.evaluate(() => { setTimeout(() => { location.href = '/other'; }, 0); });
       await vi.waitFor(() => expect(seen).toEqual(['beforeunload']));
       releaseImage();
+      // The page answers no reads while the dialog is open: the title waits for it to close instead of reading empty.
+      const title = browser.shown.title();
+      expect(await Promise.race([title, new Promise((resolve) => setTimeout(() => resolve('pending'), 200))])).toBe('pending');
+      answer();
       await reloading;
-      expect(await browser.shown.title()).toBe('Reload Committed');
+      expect(await title).toBe('Reload Committed');
     } finally {
+      answer();
       releaseImage();
       await off();
     }

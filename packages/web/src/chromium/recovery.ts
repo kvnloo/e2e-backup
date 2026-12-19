@@ -4,6 +4,7 @@ import type { Protocol } from 'devtools-protocol';
 import type { CdpTarget } from '../browser-connection.ts';
 import { withConnectionBudget, type ConnectionBudget } from '../operation-budget.ts';
 import type { Connection, Session } from './cdp/connection.ts';
+import { isDisconnectedError } from './errors.ts';
 import { connectChromium, type LaunchedChromium } from './launch.ts';
 
 export type CdpEndpointResolver = (signal: AbortSignal) => string | CdpTarget | Promise<string | CdpTarget>;
@@ -113,10 +114,30 @@ export function attachPersistentChromium(
       const pages = targetInfos.filter((info) => info.type === 'page' && owned.has(info.targetId));
       await Promise.all(pages.map(async (page) => {
         if (page.browserContextId !== browserContextId) throw recoveryFailed('a page belongs to a different context');
-        const { sessionId } = await root.send('Target.attachToTarget', { targetId: page.targetId, flatten: true });
+        // A page that closed under the check is gone as one closed before it: the original fails recovery, another tab is dropped.
+        const gone = (): void => {
+          if (page.targetId === targetId) throw recoveryFailed('the original page no longer exists');
+        };
+        let sessionId: string;
         try {
-          await verifyFrames(connection, connection.session(sessionId));
+          ({ sessionId } = await root.send('Target.attachToTarget', { targetId: page.targetId, flatten: true }));
+        } catch (cause) {
+          if (connection.isClosed() || !isDisconnectedError(cause)) throw cause;
+          return gone();
+        }
+        const session = connection.session(sessionId);
+        let closed = false;
+        const offDetach = session.onDetach(() => {
+          closed = true;
+        });
+        try {
+          await verifyFrames(connection, session);
+        } catch (cause) {
+          // The page's own session detaches when it closes, a closing page still listed included; an iframe's detaching is not the page going.
+          if (!closed || connection.isClosed()) throw cause;
+          gone();
         } finally {
+          offDetach();
           await root.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
         }
       }));

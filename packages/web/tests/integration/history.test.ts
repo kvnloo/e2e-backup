@@ -306,6 +306,32 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
       });
     });
 
+    it.skipIf(name !== 'chromium')('on Chromium, back that another navigation supersedes fails instead of passing on that navigation\'s page', async () => {
+      await attempt(async (browser) => {
+        await browser.shown.navigate('/');
+        await browser.shown.navigate('/form');
+        let arrived!: () => void;
+        const requested = new Promise<void>((resolve) => { arrived = resolve; });
+        let release!: () => void;
+        const released = new Promise<void>((resolve) => { release = resolve; });
+        await browser.route(`${app.url}/`, async (route) => {
+          arrived();
+          await released;
+          await route.continue().catch(() => undefined);
+        });
+        try {
+          const back = browser.shown.back();
+          back.catch(() => undefined);
+          await requested;
+          await browser.shown.navigate('/login');
+          await expect(back).rejects.toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('net::ERR_ABORTED') });
+          expect(await browser.shown.url()).toBe(`${app.url}/login`);
+        } finally {
+          release();
+        }
+      });
+    });
+
     it.skipIf(!installed)('back with a budget too small to finish fails with OPERATION_TIMEOUT', async () => {
       await attempt(async (browser) => {
         await browser.shown.navigate('/');

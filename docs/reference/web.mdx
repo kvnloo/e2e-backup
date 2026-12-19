@@ -878,7 +878,9 @@ await screen.forward({ timeout: 10_000 }); // default: the config's timeout
 ```
 
 When the tab has no page in that direction, `screen.back()`, `forward`, and
-the agent's `back` fail and stay on the current URL.
+the agent's `back` fail and stay on the current URL. In Chromium, they also
+fail with `ACTION_FAILED` when another navigation replaces the move before it
+lands.
 
 In Chromium and WebKit, a new tab keeps `about:blank` in its history, so
 `back` from the first loaded page goes there instead of failing. Firefox
