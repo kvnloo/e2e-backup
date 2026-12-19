@@ -10,7 +10,7 @@ import type { Point, Screenshot } from './overlay.ts';
 import { nonSecretParams } from './params.ts';
 import { describe, gated, invalid, need, pick, verdictOf, type Gates, type Verdict } from './picks.ts';
 import { assertionRequest, completionRequest, operationRequest, targetRequest, type DecisionRequest, type HistoryEntry } from './questions.ts';
-import { askText, DRAWN_FIELD, PATHS, TARGET, TEXT, type Ask, type FieldInput } from './text.ts';
+import { askText, DRAWN_FIELD, PATHS, TARGET, TARGET_WITH_KEYBOARD, TEXT, type Ask, type FieldInput } from './text.ts';
 import type { DecisionExecutorOptions } from './types.ts';
 /** Error codes the runtime owns: rethrown untouched, never absorbed as history. */
 const RUNTIME_CODES = new Set(['STEP_BUDGET_EXHAUSTED', 'STEP_TIMEOUT', 'CANCELLED']);
@@ -222,7 +222,7 @@ class Step {
     // The first look has no earlier screen to compare, so a replayed action's effect stays unknown.
     const previous = this.history.at(-1);
     if (previous !== undefined && !first) this.history[this.history.length - 1] = { ...previous, pageChanged: changed };
-    await this.locator.settle(screenshot);
+    await this.locator.settle(screenshot, space.keyboardVisible);
   }
   /**
    * Turns the chosen operation into an action: a control as is, a point
@@ -288,7 +288,7 @@ class Step {
   /** A point tap: the text model names the drawn control, the locator finds it or recalls where it last landed. */
   private async prepareTapAt(view: Acting): Promise<Next> {
     if (view.screenshot === undefined) throw invalid('The decision model chose tap_at with no screenshot.');
-    const named = await this.askText(TARGET, 'tap_at', view.space.pageText);
+    const named = await this.askText(view.space.keyboardVisible ? TARGET_WITH_KEYBOARD : TARGET, 'tap_at', view.space.pageText);
     if (named === undefined) return { verdict: blocked(this.budgetMessage()) };
     const found = await this.pointFor(view, view.screenshot, named.target, 'control');
     if ('verdict' in found) return found;

@@ -31,12 +31,12 @@ const ZOOM_CELLS = 8;
  * Locates drawn controls on the screenshot and remembers the ones a tap
  * found: three looks per control, the column and row on the plain full
  * screenshot, then again on two ever tighter zoomed crops with a grid drawn
- * on them; a field takes the first look alone. A tap that changed the pixels around it found its control; the
- * same control on the same page is tapped there again with no new looks.
+ * on them. A field takes the first look alone. With the keyboard hidden, a
+ * change around the tap lets the same control reuse the point on this page.
  */
 export class PointLocator {
-  /** Points that landed, by path and the control the text model named. */
-  private readonly landed = new Map<string, Point>();
+  /** Points that landed, by path and target. Disabled while the keyboard can shift controls. */
+  private landed: Map<string, Point> | undefined;
   /** The last point tap, settled against the next observation. */
   private pending: { readonly key: string; readonly point: Point; readonly before: string | undefined } | undefined;
   constructor(
@@ -46,14 +46,22 @@ export class PointLocator {
   ) {}
   /** A point already known for this control on this page. */
   known(path: string, wanted: string, aim: Aim): Point | undefined {
-    return this.landed.get(key(path, wanted, aim));
+    return this.landed?.get(key(path, wanted, aim));
   }
   /** Records a point tap, to be settled by the next observation. */
   async tapped(path: string, wanted: string, aim: Aim, point: Point, screenshot: Screenshot): Promise<void> {
+    if (!this.landed) return;
     this.pending = { key: key(path, wanted, aim), point, before: await regionHash(screenshot, point, ZOOM_BOXES[0]) };
   }
   /** Settles the last point tap against the newest pixels: changed means it landed. */
-  async settle(screenshot: Screenshot | undefined): Promise<void> {
+  async settle(screenshot: Screenshot | undefined, keyboardVisible: boolean): Promise<void> {
+    // A keyboard relayout can change the pixels at the old point without a tap landing.
+    if (keyboardVisible) {
+      this.landed = undefined;
+      this.pending = undefined;
+      return;
+    }
+    this.landed ??= new Map();
     if (this.pending === undefined) return;
     const after = await regionHash(screenshot, this.pending.point, ZOOM_BOXES[0]);
     if (after !== undefined && after !== this.pending.before) this.landed.set(this.pending.key, this.pending.point);
