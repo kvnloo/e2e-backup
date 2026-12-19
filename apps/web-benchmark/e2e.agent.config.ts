@@ -30,9 +30,9 @@ registerProviderKey('E2E_API_KEY', apiKey);
  * Agentic suite against the same app and account as the deterministic one.
  * It gates every PR from this repository's branches alongside that suite
  * (`benchmark.yml`), replaying the recordings committed under `.e2e/cache/`
- * under `--strict-cache`, so an `agent.act` there never calls the model. The
- * tests tagged `live` (`tests-agent/recordings.ts`) cannot replay whole and
- * run in a second pass with the model, which names its comment through
+ * under `--strict-cache` without a model key. Tests with judgments or actions
+ * that cannot replay in full carry the `live` tag (`tests-agent/recordings.ts`).
+ * They run in a second pass with the model, which names its comment through
  * `E2E_WEB_BENCHMARK_COMMENT`. To re-record by hand:
  *
  *   AI_GATEWAY_API_KEY=... pnpm --filter @e2e-dev/web-benchmark test:agent

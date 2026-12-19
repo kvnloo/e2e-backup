@@ -120,10 +120,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # The agentic suite runs from the recordings committed under
-  # apps/web-benchmark/.e2e/cache (AGENTS.md, "Committed recordings") and
-  # needs the key for a step with none: a fork's or Dependabot's pull request
-  # has no key, so it is skipped rather than failed.
+  # Strict replay uses the committed recordings without a model key.
+  # The required live pass needs a key, so forks and Dependabot skip this job.
   web-agent:
     needs: changes
     if: >-
