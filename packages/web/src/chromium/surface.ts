@@ -1054,6 +1054,9 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
           found.delete(tab.page.targetId);
           tab.page = await this.reattach(binding, tab.page.targetId, sessionId, attached.targetId, { childSettleDeadline, childSettleSignal: budget.signal });
         }
+        // pageClosed ignores a close while this.binding is still the old binding, so an original that closed during a later tab's setup stays in this.tabs.
+        const original = this.tabs.open.find((tab) => tab.page.targetId === attached.targetId);
+        if (original?.page.isClosed()) throw recoveryFailed('the original page no longer exists');
         for (const [targetId, sessionId] of found) {
           this.pageLogs.markForeign(targetId);
           releaseTarget(binding.browser.connection, sessionId);
