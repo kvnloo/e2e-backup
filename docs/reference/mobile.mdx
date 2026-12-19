@@ -937,7 +937,7 @@ await screen.keyboard.dismiss();
 
 | Throws | When |
 | --- | --- |
-| `ENGINE_FAILURE` | The keyboard is still moving or the screen capture is incomplete before or after a drag. Poll [`keyboard.isShown()`](#keyboard-isshown) to check again. |
+| `ENGINE_FAILURE` | The keyboard is still moving, or an incomplete capture leaves its visibility unknown. A drag may already have moved the screen. Check the target again before tapping. |
 | `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard stays up after the drags, or iOS can't locate the visible keyboard on screen. |
 
 <a id="iskeyboardshown" />

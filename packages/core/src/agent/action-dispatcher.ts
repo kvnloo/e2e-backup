@@ -180,7 +180,14 @@ export class ActionDispatcher {
 
   private dismissKeyboard(): Promise<void> {
     return this.runAction('dismissKeyboard', async () => {
-      await this.session.keyboard.dismiss(this.accounting.actionOperation());
+      const operation = this.accounting.actionOperation();
+      try {
+        await this.session.keyboard.dismiss(operation);
+      } catch (cause) {
+        // A drag can move the screen before verification fails. Later taps may depend on that change.
+        this.options.trace()?.recordGap('dismiss_keyboard');
+        throw cause;
+      }
       return { name: 'dismissKeyboard' };
     });
   }
