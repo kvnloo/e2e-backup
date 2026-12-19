@@ -1,4 +1,9 @@
+import type * as Dom from '@e2e-dev/dom';
 import type { ClockHost } from '../../clock.ts';
+
+// `nodeOp` runs as source in the page, so it cannot import: page.ts binds these two from @e2e-dev/dom by these names.
+declare const readSemanticsFunction: typeof Dom.readSemanticsFunction;
+declare const SECURE_FIELD_SELECTOR: typeof Dom.SECURE_FIELD_SELECTOR;
 
 /** Whether a node can take an action now. `final` marks a refusal no wait changes, such as the wrong kind of element. */
 export type Readiness = { readonly ok: true } | { readonly ok: false; readonly reason: string; readonly final?: true };
@@ -300,17 +305,22 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     }
     return null;
   };
+  /** The element's states as e2e's assertions read them. No state depends on a test id, so the read names none. */
+  const statesOf = (el: Element): Dom.RawNodeData['states'] =>
+    readSemanticsFunction(el, { testIdAttribute: '', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' } }).states;
   /**
-   * Whether the element is disabled, as Chromium's tree and Playwright read
-   * it: its nearest form control's :disabled (a disabled fieldset disables its
-   * controls, not a link in it), or the nearest aria-disabled attribute above
-   * it saying true (a nearer aria-disabled="false" enables it again).
+   * Whether the element is disabled: its nearest form control's :disabled (a
+   * disabled fieldset disables its controls, not a link in it), or, under an
+   * aria-disabled="true", the disabled state the assertions read on it or on
+   * the control the action presses (`labelled`), as Playwright retargets a click.
    */
   const isDisabled = (target: Element): boolean => {
     const control = elClosest(target, 'button, input, select, textarea, option, optgroup');
     if (control !== null && elMatches(control, ':disabled')) return true;
     const ariaDisabled = above(target, '[aria-disabled]');
-    return ariaDisabled !== null && elGetAttr(ariaDisabled, 'aria-disabled')?.toLowerCase() === 'true';
+    if (ariaDisabled === null || elGetAttr(ariaDisabled, 'aria-disabled')?.toLowerCase() !== 'true') return false;
+    const pressed = labelled(target);
+    return statesOf(target).disabled || (pressed !== target && statesOf(pressed).disabled);
   };
   const closedRoots = (globalThis as Record<symbol, (WeakMap<Element, ShadowRoot> & { readonly count?: number }) | undefined>)[Symbol.for('e2e.closedShadowRoots')];
   const modalOrder = (globalThis as Record<symbol, WeakMap<Element, number> | undefined>)[Symbol.for('e2e.modalDialogOrder')];
@@ -662,8 +672,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
    * control's own node, so a label that comes to name another control in
    * between cannot send the write past the checks.
    */
-  const labelled = (): Element => {
-    let element = live();
+  const labelled = (from: Element): Element => {
+    let element = from;
     const editable = (target: Element): boolean => target instanceof HTMLElement && target.isContentEditable;
     if (!elMatches(element, 'input, textarea, select') && !editable(element)) {
       for (let at: Element | null = element; at !== null; at = parentElOf(at)) {
@@ -978,7 +988,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       return active;
     },
     followLabel() {
-      const control = labelled();
+      const control = labelled(live());
       return control === owner ? null : control;
     },
     checkControlEnabled() {
@@ -1084,8 +1094,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (isDisabled(element)) return { ok: false, reason: 'it is disabled' };
       if (isInert(element)) return { ok: false, reason: 'it is inert (a modal or the app blocks it)' };
       // An editing host says so itself: it has no readOnly of its own. An element inside one is as read-only as its host.
-      const readOnly = (at: Element): boolean => elGetAttr(at, 'aria-readonly')?.toLowerCase() === 'true';
-      if (field?.readOnly === true || (field === undefined && (readOnly(element) || readOnly(editingHost(element))))) return { ok: false, reason: 'it is read-only' };
+      const readOnly = (at: Element): boolean => elGetAttr(at, 'aria-readonly')?.toLowerCase() === 'true' && statesOf(at).readonly === true;
+      const host = editingHost(element);
+      const ariaReadOnly = field === undefined && (readOnly(element) || (host !== element && readOnly(host)));
+      if (field?.readOnly === true || ariaReadOnly) return { ok: false, reason: 'it is read-only' };
       // A value can be set on a field no user reaches; typing into one would fail on its own.
       if (!visible(element)) return { ok: false, reason: 'it is not visible' };
       return { ok: true };

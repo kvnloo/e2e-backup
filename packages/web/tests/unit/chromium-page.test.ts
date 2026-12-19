@@ -136,6 +136,17 @@ const PAGES: Readonly<Record<string, string>> = {
   // The button stops taking a press, or stops being the one the locator named, as the pointer enters it.
   '/disables-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.disabled = true">Save</button><script>globalThis.taps = 0;</script></body>`,
   '/renames-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.textContent = 'Delete'">Save</button><script>globalThis.taps = 0;</script></body>`,
+  // aria-disabled and aria-readonly where a role takes them and where none does.
+  '/aria-states': `<!doctype html><body onclick="globalThis.taps.push(event.target.id)">
+    <div aria-disabled="true">
+      <h3 id="heading">Pro plan</h3><button><span id="save-label">Save</span></button>
+      <label id="remember"><input type="checkbox"> Remember me</label>
+    </div>
+    <h3 id="own" aria-disabled="true">Own</h3>
+    <div role="menu"><div role="menuitem" aria-disabled="true"><span id="archive">Archive</span></div></div>
+    <div id="note" contenteditable="true" aria-readonly="true"></div>
+    <div id="locked" contenteditable="true" role="textbox" aria-readonly="true"></div>
+    <script>globalThis.taps = [];</script></body>`,
   // A drag inside a frame an ancestor scales: a point of the frame's viewport is not the page's point less the frame's origin.
   '/scaled-drag': `<!doctype html><body style="margin:0"><div style="transform:scale(0.5);transform-origin:0 0;margin-left:100px">
     <iframe id="f" srcdoc="<body style='margin:0'><div id='src' draggable='true' ondragstart=&quot;event.dataTransfer.setData('text/plain','x')&quot; style='position:absolute;left:20px;top:20px;width:60px;height:30px;background:#ccc'>Drag</div><div id='dst' ondragover='event.preventDefault()' ondrop=&quot;this.dataset.dropped='yes'&quot; style='position:absolute;left:240px;top:200px;width:80px;height:40px;background:#eee'>Drop</div></body>" style="display:block;width:400px;height:300px;border:0"></iframe>
@@ -623,6 +634,28 @@ describe('CdpPage regressions on real Chromium', () => {
       await expect(performOnNode(own, registry, button!.ref, { kind: 'tap' }, call())).rejects.toMatchObject({ code: 'NODE_STALE' });
       expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.taps')).toBe(0);
       expect(own.mouse.pressed()).toEqual([]);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('refuses an aria-disabled or aria-readonly element only where its role takes the state', async () => {
+    const own = await tab('/aria-states');
+    try {
+      for (const id of ['save-label', 'remember', 'own']) {
+        await expect(performOnNode(own, registry, (await onlyNode(own, `#${id}`)).ref, { kind: 'tap' }, call(300))).rejects.toMatchObject({
+          code: 'NOT_ACTIONABLE',
+          message: expect.stringContaining('it is disabled'),
+        });
+      }
+      await expect(performOnNode(own, registry, (await onlyNode(own, '#locked')).ref, { kind: 'fill', value: 'hello', sensitive: false }, call(300))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('it is read-only'),
+      });
+      await performOnNode(own, registry, (await onlyNode(own, '#heading')).ref, { kind: 'tap' }, call());
+      await performOnNode(own, registry, (await onlyNode(own, '#archive')).ref, { kind: 'tap' }, call());
+      await performOnNode(own, registry, (await onlyNode(own, '#note')).ref, { kind: 'fill', value: 'hello', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `[globalThis.taps, document.querySelector('#note').textContent]`)).toEqual([['heading', 'archive'], 'hello']);
     } finally {
       await own.close();
     }
