@@ -150,7 +150,18 @@ export class InputBudget {
       : new EngineError('OPERATION_TIMEOUT', `${this.label} timed out before it was sent`, { retryable: false, cause });
   }
 
-  /** Whether this operation has dispatched any input. */
+  /** A refused command costs time but cannot make a later timeout uncertain. Keep any earlier input. */
+  async attempt(run: () => Promise<unknown>, refused: (error: unknown) => boolean): Promise<void> {
+    const previous = this.sent;
+    try {
+      await run();
+    } catch (error) {
+      if (refused(error)) this.sent = previous;
+      throw error;
+    }
+  }
+
+  /** Whether this operation has dispatched any input that may have landed. */
   get hasSent(): boolean {
     return this.sent;
   }
