@@ -1768,7 +1768,7 @@ export class CdpPage {
       }),
       this.session.on('Page.frameNavigated', ({ frame, type }) => {
         if (!sent || frame.id !== this.mainFrameId || landed !== undefined) return;
-        landed = { loaderId: frame.loaderId, url: frame.url, restored: type === 'BackForwardCacheRestore' };
+        landed = { loaderId: frame.loaderId, url: frame.url + (frame.urlFragment ?? ''), restored: type === 'BackForwardCacheRestore' };
         this.changed();
       }),
       // Chromium reports a move to an entry of the same document as a same-document navigation that is not `historyApi`,
@@ -2253,7 +2253,7 @@ export class CdpPage {
   }
 
   /** A frame committed a document (or a session reported the one it shows). */
-  private committed(frame: Protocol.Page.Frame, session: Session, navigated: boolean): void {
+  private committed(frame: Protocol.Page.Frame, session: Session, navigated: boolean, restored = false): void {
     const state = this.upsertFrame(frame.id, frame.parentId, session);
     const newDocument = state.loaderId !== frame.loaderId;
     state.url = frame.url + (frame.urlFragment ?? '');
@@ -2263,7 +2263,8 @@ export class CdpPage {
       this.frameChangeCount += 1;
       state.loaderId = frame.loaderId;
       if (navigated) {
-        state.lifecycle = new Set();
+        // A document restored from the back-forward cache loaded before it was cached: Chromium reports no lifecycle for it again.
+        state.lifecycle = restored ? new Set(['DOMContentLoaded', 'load']) : new Set();
         state.isolatedWorldId = undefined;
         state.isolated = undefined;
       }
@@ -2357,12 +2358,12 @@ export class CdpPage {
       session.on('Page.frameStartedNavigating', ({ frameId }) => {
         if (frameId === this.mainFrameId) this.navigationStartsReported = true;
       }),
-      session.on('Page.frameNavigated', ({ frame }) => {
+      session.on('Page.frameNavigated', ({ frame, type }) => {
         if (frame.id === this.mainFrameId) {
           this.mainFrameNavigating = false;
           if (frame.loaderId !== '') this.seenMainLoaders.add(frame.loaderId);
         }
-        this.committed(frame, session, true);
+        this.committed(frame, session, true, type === 'BackForwardCacheRestore');
         this.changed();
       }),
       session.on('Page.navigatedWithinDocument', ({ frameId, url }) => {

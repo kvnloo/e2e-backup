@@ -67,7 +67,7 @@ describe('web engine over CDP', () => {
     expect(chrome.proc.exitCode).toBeNull();
   }, 60_000);
 
-  it('moves through history on the attached remote, and refuses a forward with no page after the current one', async () => {
+  it('moves through history on the attached remote, back to a cached page too, and refuses a forward with no page after the current one', async () => {
     const { worker } = await startWorker(web({ connect: { cdpEndpoint: () => chrome.endpoint } }), { app: appAt(app.url) });
     try {
       const { handle, close } = await openHandle(worker);
@@ -83,6 +83,11 @@ describe('web engine over CDP', () => {
       expect(await browser.shown.url()).toBe(`${app.url}/next`);
       await expect(browser.shown.forward()).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: 'the tab has no page to go forward to' });
       expect(await browser.shown.url()).toBe(`${app.url}/next`);
+      // Unlike a launched browser, the remote keeps the back-forward cache on, so this back restores the page with its fragment.
+      await browser.shown.navigate('/form#section');
+      await browser.shown.navigate('/login');
+      await browser.shown.back();
+      expect(await browser.shown.url()).toBe(`${app.url}/form#section`);
       await close();
     } finally {
       await worker.dispose(cleanup());

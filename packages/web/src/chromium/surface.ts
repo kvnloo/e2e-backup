@@ -1052,7 +1052,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
             continue;
           }
           found.delete(tab.page.targetId);
-          tab.page = await this.setUpPage(binding, tab.page.targetId, sessionId, { childSettleDeadline, childSettleSignal: budget.signal });
+          tab.page = await this.reattach(binding, tab.page.targetId, sessionId, attached.targetId, { childSettleDeadline, childSettleSignal: budget.signal });
         }
         for (const [targetId, sessionId] of found) {
           this.pageLogs.markForeign(targetId);
@@ -1070,6 +1070,34 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     this.binding = binding;
     this.invalidate();
     if (this.shown !== undefined) await this.video.pageOpened(this.shown.page.session);
+  }
+
+  /**
+   * Sets up a tab's page again after a reconnect. The original page closing
+   * while it is set up fails recovery as it does when it closes before.
+   */
+  private async reattach(
+    binding: Binding,
+    targetId: string,
+    sessionId: string,
+    originalId: string | undefined,
+    options: { childSettleDeadline: number; childSettleSignal: AbortSignal },
+  ): Promise<CdpPage> {
+    if (targetId !== originalId) return this.setUpPage(binding, targetId, sessionId, options);
+    const { root } = binding.browser.connection;
+    let gone = false;
+    const offs = [
+      root.on('Target.targetDestroyed', (event) => void (gone ||= event.targetId === targetId)),
+      root.on('Target.detachedFromTarget', (event) => void (gone ||= event.sessionId === sessionId)),
+    ];
+    try {
+      return await this.setUpPage(binding, targetId, sessionId, options);
+    } catch (cause) {
+      if (gone && binding.browser.isConnected()) throw recoveryFailed('the original page no longer exists');
+      throw cause;
+    } finally {
+      for (const off of offs) off();
+    }
   }
 
   // --- tabs ---
