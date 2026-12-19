@@ -8,6 +8,7 @@ import type { TraceReplayMissReason } from '../cache/decide.ts';
 import { MAX_TRACE_DESCRIPTOR_CHARS, type RecordedModel, type DerivedReason } from '../cache/trace.ts';
 import { readRecordedModel } from '../cache/trace-fields.ts';
 import { bound } from '../internal/text.ts';
+import { obj } from '../internal/objects.ts';
 import { markAbandonedRejection, relocateStack } from '../internal/abandoned.ts';
 import { withAiTraceStep } from '../internal/ai-trace.ts';
 import { asEngineError, classifyError, reportedCause, serializeError, TestError, withHint, type E2EError, type SerializedError } from '../internal/errors.ts';
@@ -15,17 +16,16 @@ import { timestamp } from '../internal/ids.ts';
 import { abortError, cancelledError, withAbort } from '../internal/time.ts';
 import { sourceLocation, type SourceLocation } from '../internal/source.ts';
 import type { PhaseTimeout } from './budget.ts';
-import type { AppLogEntry, AppLogSource } from '../engine/surface.ts';
-import { APP_LOG_LIMITS } from '../engine/session-routes.ts';
-import type { AppEvent } from '../engine/surface.ts';
-import { MAX_EVENT_DETAIL_CHARS, type STEP_KINDS, type StepEvent } from './step-event.ts';
+import type { AppEvent, AppLogEntry, AppLogSource, AppNetworkEvent } from '../engine/surface.ts';
+import { APP_LOG_LIMITS, isNetworkErrorOrWarning, NETWORK_LOG_LIMITS, networkUrlLabel } from '../engine/session-routes.ts';
+import { MAX_EVENT_DETAIL_CHARS, type STEP_KINDS, type StepEvent, type StepEventNetwork } from './step-event.ts';
 import { compareScreens, type ScreenText, type StepScreen } from './step-screens.ts';
 import { readSignal } from './operation-scope.ts';
 import { processSecrets, redactError, registerProviderKeys } from './secrecy.ts';
 import { redactedCopy } from './redact-opening.ts';
 import { AppLogStore } from './log-stream.ts';
 
-export { MAX_EVENT_DETAIL_CHARS, type StepEvent };
+export { MAX_EVENT_DETAIL_CHARS, type StepEvent, type StepEventNetwork };
 
 /** The api of a step the test names with `test.step`, the one step of kind `step`. */
 export const TEST_STEP_API = 'test.step';
@@ -434,6 +434,30 @@ export interface AppLogRecord {
   readonly at: string;
   readonly step?: number;
 }
+/** Characters of a network event's URL the report admits, after redaction. */
+export const MAX_NETWORK_URL_CHARS = 1_024;
+/** Characters of a network event's metadata tokens (`method`, `resourceType`, `contentType`). */
+const MAX_NETWORK_META_CHARS = 128;
+
+/** Whether two network events on the same step represent identical repeated calls that fold together. */
+function sameNetworkFold(a: StepEventNetwork, b: StepEventNetwork): boolean {
+  return (
+    a.method === b.method &&
+    a.url === b.url &&
+    a.status === b.status &&
+    a.error === b.error &&
+    a.resourceType === b.resourceType &&
+    a.contentType === b.contentType &&
+    a.responseBytes === b.responseBytes &&
+    a.responseBody === b.responseBody
+  );
+}
+
+/** Returns the final event on `step` if it is a `kind: 'network'` event, so only consecutive requests fold. */
+function lastNetworkEvent(step: StepRecord): StepEvent | undefined {
+  const candidate = step.events.at(-1);
+  return candidate?.kind === 'network' ? candidate : undefined;
+}
 
 /** Characters of a step label an error message quotes before clipping it. */
 const MAX_QUOTED_LABEL_CHARS = 80;
@@ -444,6 +468,49 @@ const MAX_QUOTED_LABEL_CHARS = 80;
  * logs megabytes holds no more than this per line.
  */
 const KEPT_APP_LOG_CHARS = 4_096;
+
+/** A recorded network event's text field, as `StepRecorder` tracks which ones a cut shortened. */
+type NetworkField = 'detail' | 'method' | 'url' | 'error' | 'resourceType' | 'contentType' | 'responseBody';
+
+/**
+ * What a recorded request's one line (its step event's `detail` and its
+ * app log text) is made of, each part redacted when it arrived, kept so the
+ * line is redacted again whole once later secrets are known. `urlCut` is
+ * set when the URL lost its query or fragment, or was cut: it may then end
+ * in the head of a secret, which only `redactCut` masks.
+ */
+interface NetworkLine {
+  readonly method: string;
+  url: string;
+  urlCut: boolean;
+  /** The status, reason, and error after the URL, with its leading space; empty when none. */
+  readonly outcome: string;
+}
+
+/**
+ * Ends text a cut shortened with its ellipsis again, within `maxChars`. A
+ * marker `redactCut` put at the end stays whole: what goes is the text before it.
+ */
+function cutAgain(text: string, maxChars: number): string {
+  if (text.length + 1 <= maxChars) return `${text}…`;
+  const marker = /<secret:[^<>]*>$/.exec(text);
+  if (marker === null) return bound(`${text}…`, maxChars);
+  const room = maxChars - marker[0].length - 1;
+  if (room < 0) return bound(`${text}…`, maxChars);
+  const before = text.slice(0, marker.index);
+  let end = Math.min(before.length, room);
+  if (end > 0 && end < before.length) {
+    const last = before.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  }
+  return `${before.slice(0, end)}${marker[0]}…`;
+}
+
+/** Cuts `text` to `maxChars` with `bound`, and tells whether it did. */
+function cutTo(text: string, maxChars: number): { readonly text: string; readonly cut: boolean } {
+  const kept = bound(text, maxChars);
+  return { text: kept, cut: kept !== text };
+}
 
 function quoted(label: string): string {
   return `"${label.length > MAX_QUOTED_LABEL_CHARS ? `${label.slice(0, MAX_QUOTED_LABEL_CHARS - 3)}...` : label}"`;
@@ -590,10 +657,24 @@ export class StepRecorder {
   readonly appLogs: AppLogStore;
   /** App log entries of each kind `APP_LOG_LIMITS` counts, kept so far. */
   private readonly loggedCounts = { errorsAndWarnings: 0, info: 0 };
+  /** The fields of each recorded network event a cut shortened, whose end can be the head of a secret learned since. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read and written through `this.report`, another StepRecorder
+  private readonly networkCuts = new WeakMap<StepEvent, Set<NetworkField>>();
+  /** The parts of each recorded request's line, by its step event and its app log record; see `NetworkLine`. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read and written through `this.report`, another StepRecorder
+  private readonly networkLines = new WeakMap<StepEvent | AppLogRecord, NetworkLine>();
   /** The last screen a finished step saw, the one the next step's is compared with. */
   private lastScreen: { readonly step: number; readonly screen: ScreenText } | undefined;
   /** Where the app went before the attempt's first step, told under it once it starts. */
   private readonly earlyNavigations: { line: string; at: string }[] = [];
+  /** Network requests seen before the attempt's first step, told under it once it starts. */
+  private readonly earlyNetwork: { network: AppNetworkEvent; at: string }[] = [];
+  /** Folded network events kept so far in this attempt, split by error/warning vs info. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read and written through `this.report`, another StepRecorder
+  private readonly networkCounts = { errors: 0, info: 0 };
+  /** Redacted error response body characters kept so far in this attempt. */
+  // oxlint-disable-next-line no-unused-private-class-members -- read and written through `this.report`, another StepRecorder
+  private networkBodyChars = 0;
   private readonly maxEventsPerStep: number;
   private readonly onProgress: StepRecorderOptions['onProgress'];
   /** The root step sources are read against. */
@@ -1021,8 +1102,9 @@ export class StepRecorder {
     // one keeps its record, the one opened here included: with nothing
     // retained it is still there for `abandonRunning` to fail.
     while (this.retainSteps !== undefined && this.steps.length > this.retainSteps && !this.active.has(this.steps[0]!.id)) this.steps.shift();
-    for (const { line, at } of this.earlyNavigations.splice(0)) this.fileNavigation(record, line, at);
     this.publishStart(record);
+    for (const { line, at } of this.earlyNavigations.splice(0)) this.fileNavigation(record, line, at);
+    for (const { network, at } of this.earlyNetwork.splice(0)) this.fileNetwork(record, network, at);
     return step;
   }
 
@@ -1286,6 +1368,13 @@ export class StepRecorder {
   recordEvent(event: StepEvent): void {
     const current = this.current();
     if (current === undefined) return;
+    if (event.network !== undefined) {
+      const safeUrl = networkUrlLabel(this.redactText(event.network.url)).trim();
+      if (safeUrl === '') return;
+      const normalized = safeUrl === event.network.url ? event : { ...event, network: { ...event.network, url: safeUrl } };
+      this.push(current, normalized);
+      return;
+    }
     this.push(current, event);
   }
 
@@ -1308,7 +1397,41 @@ export class StepRecorder {
       else {this.fileNavigation(target, event.line, at);}
       return;
     }
-    const { entry } = event;
+    if (event.kind === 'network') {
+      // Redact before stripping query/fragment so secrets spanning path and query never leave their path behind.
+      const redactedUrl = this.redactText(event.network.url).trim();
+      const safeUrl = networkUrlLabel(redactedUrl).trim();
+      if (safeUrl === '') return;
+      // A URL the label shortened here or at the session seam can end in the head of a secret registered later.
+      const urlCut = event.network.urlCut === true || safeUrl !== redactedUrl;
+      const network = safeUrl === event.network.url && urlCut === (event.network.urlCut === true) ? event.network : { ...event.network, url: safeUrl, urlCut };
+      // File delayed async network events under the step active when the request started, not when the body read finished.
+      const networkTarget = this.stepForTime(network.startedAt) ?? target;
+      if (isNetworkErrorOrWarning(network)) {
+        const level = network.error !== undefined || (network.status ?? 0) >= 500 ? 'error' : 'warning';
+        const line = this.networkLine(network);
+        this.pushAppLog({ source: 'network', level, text: this.networkLineText(line) }, at, networkTarget, line);
+      }
+      if (networkTarget === undefined) {
+        const earlyCap = NETWORK_LOG_LIMITS.perStep * 2;
+        if (this.earlyNetwork.length < earlyCap) {
+          this.earlyNetwork.push({ network, at });
+        } else if (isNetworkErrorOrWarning(network)) {
+          const oldestInfo = this.earlyNetwork.findIndex(({ network: held }) => !isNetworkErrorOrWarning(held));
+          if (oldestInfo !== -1) {
+            this.earlyNetwork.splice(oldestInfo, 1);
+            this.earlyNetwork.push({ network, at });
+          }
+        }
+      } else {
+        this.fileNetwork(networkTarget, network, at);
+      }
+      return;
+    }
+    this.pushAppLog(event.entry, at, target);
+  }
+
+  private pushAppLog(entry: AppLogEntry, at: string, target: StepRecord | undefined, networkLine?: NetworkLine): void {
     this.appLogs.push(entry, at);
     // The report's app log has no debug level: debug entries are for `app.logs` alone.
     if (entry.level === 'debug') return;
@@ -1324,7 +1447,9 @@ export class StepRecorder {
     // Redacted now, while a session beside this one still shares its secrets, and cut only to `KEPT_APP_LOG_CHARS` until read.
     registerProviderKeys(process.env);
     const text = bound(this.redactText(raw), KEPT_APP_LOG_CHARS);
-    this.logged.push({ source: entry.source, level: entry.level, text, at, ...(target === undefined ? {} : { step: target.index }) });
+    const record: AppLogRecord = { source: entry.source, level: entry.level, text, at, ...(target === undefined ? {} : { step: target.index }) };
+    if (networkLine !== undefined) this.report.networkLines.set(record, networkLine);
+    this.logged.push(record);
   }
 
   /**
@@ -1334,7 +1459,10 @@ export class StepRecorder {
    */
   appLog(): readonly AppLogRecord[] {
     registerProviderKeys(process.env);
-    return this.logged.map((record) => ({ ...record, text: bound(this.redactText(record.text), MAX_EVENT_DETAIL_CHARS) }));
+    return this.logged.map((record) => {
+      const line = this.report.networkLines.get(record);
+      return { ...record, text: line === undefined ? bound(this.redactText(record.text), MAX_EVENT_DETAIL_CHARS) : this.networkLineText(line) };
+    });
   }
 
   /**
@@ -1366,13 +1494,199 @@ export class StepRecorder {
     this.push(target, { kind: 'navigation', startedAt: at, durationMs: 0, status: 'passed', detail: line.replace(/\s+/g, ' ').trim() });
   }
 
+  private redactMethod(raw: string): string {
+    const trimmed = raw.replace(/\s+/g, ' ').trim();
+    const redacted = this.redactText(trimmed);
+    return bound(redacted === trimmed && /^[a-zA-Z]+$/.test(redacted) ? redacted.toUpperCase() : redacted, MAX_NETWORK_META_CHARS);
+  }
+
+  /**
+   * Redacts and bounds a network event whose `url` was already normalized once
+   * with `navigationLabel`. Kept idempotent on already-redacted URLs (e.g. a
+   * `<secret:name>` placeholder in a hostname mirrored from a guest recorder).
+   */
+  private redactNetwork(network: StepEventNetwork & Pick<AppNetworkEvent, 'urlCut'>): { readonly network: StepEventNetwork; readonly cuts: Set<NetworkField> } {
+    const allowBody = network.status !== undefined && network.status >= 400;
+    const cuts = new Set<NetworkField>();
+    if (network.urlCut === true) cuts.add('url');
+    // Redacted before it is cut, so no cut leaves the head of a secret behind.
+    const clean = (field: NetworkField, text: string | undefined, max: number, prepare = (raw: string) => raw.replace(/\s+/g, ' ').trim()): string | undefined => {
+      if (text === undefined) return undefined;
+      const kept = cutTo(this.redactText(prepare(text)).trim(), max);
+      if (kept.cut) cuts.add(field);
+      return kept.text;
+    };
+    const method = this.redactMethod(network.method);
+    if (method.endsWith('…')) cuts.add('method');
+    const body = allowBody ? clean('responseBody', network.responseBody, NETWORK_LOG_LIMITS.errorBodyChars, (raw) => raw) : undefined;
+    return {
+      network: obj({
+        method,
+        url: clean('url', network.url, MAX_NETWORK_URL_CHARS) ?? '',
+        status: network.status,
+        error: clean('error', network.error, MAX_EVENT_DETAIL_CHARS),
+        resourceType: clean('resourceType', network.resourceType, MAX_NETWORK_META_CHARS),
+        contentType: clean('contentType', network.contentType, MAX_NETWORK_META_CHARS),
+        responseBytes: network.responseBytes,
+        responseBody: body === '' ? undefined : body,
+      }),
+      cuts,
+    };
+  }
+
+  /**
+   * Finds the non-group own step active at `startedAt` (preferring one whose
+   * execution interval contains `eventMs`, falling back to the latest started
+   * at or before `eventMs`), so delayed body reads stay with their initiating step.
+   */
+  private stepForTime(startedAt: string | undefined): StepRecord | undefined {
+    if (startedAt === undefined) return undefined;
+    const eventMs = Date.parse(startedAt);
+    if (!Number.isFinite(eventMs)) return undefined;
+    let fallback: StepRecord | undefined;
+    for (let index = this.steps.length - 1; index >= 0; index -= 1) {
+      const candidate = this.steps[index]!;
+      if (candidate.actor !== this.actor || candidate.kind === 'step') continue;
+      const stepMs = Date.parse(candidate.startedAt);
+      if (!Number.isFinite(stepMs) || stepMs > eventMs) continue;
+      if (this.active.has(candidate.id) || eventMs <= stepMs + candidate.durationMs) {
+        return candidate;
+      }
+      fallback ??= candidate;
+    }
+    return fallback;
+  }
+
+  /** The parts of a request's one line, each redacted now; see `NetworkLine`. */
+  private networkLine(network: AppNetworkEvent): NetworkLine {
+    const reason = network.statusText !== undefined && network.statusText !== '' ? ` ${network.statusText}` : '';
+    const statusPart = network.status === undefined ? undefined : `${network.status}${reason}`;
+    const outcome = [statusPart, network.error].filter((part) => part !== undefined && part !== '').join(' ');
+    const url = cutTo(this.redactText(network.url.replace(/\s+/g, ' ').trim()), MAX_NETWORK_URL_CHARS);
+    return {
+      method: this.redactMethod(network.method),
+      url: url.text,
+      urlCut: network.urlCut === true || url.cut,
+      outcome: outcome === '' ? '' : ` ${bound(this.redactText(outcome), KEPT_APP_LOG_CHARS)}`,
+    };
+  }
+
+  /**
+   * A request's one line, redacted again with what the attempt knows now:
+   * the URL on its own first, as a cut URL ends where the head of a secret
+   * can, then the whole line. The step event's `detail` and the app log
+   * show this same text, so renderers deduplicate them.
+   */
+  private networkLineText(line: NetworkLine): string {
+    const url = this.redactKept(line.url, MAX_NETWORK_URL_CHARS, line.urlCut);
+    line.url = url.text;
+    line.urlCut = url.cut;
+    return bound(this.redactText(`${line.method} ${line.url}${line.outcome}`.replace(/\s+/g, ' ').trim()), MAX_EVENT_DETAIL_CHARS);
+  }
+
+  private fileNetwork(target: StepRecord, raw: AppNetworkEvent, at: string): void {
+    const isError = isNetworkErrorOrWarning(raw);
+    const bucket = isError ? 'errors' : 'info';
+    const last = lastNetworkEvent(target);
+
+    let stepNetworkCount = 0;
+    let oldestInfoIndex = -1;
+    for (let index = 0; index < target.events.length; index += 1) {
+      const existing = target.events[index]!;
+      if (existing.kind !== 'network') continue;
+      stepNetworkCount += 1;
+      if (oldestInfoIndex === -1 && existing.network !== undefined && !isNetworkErrorOrWarning(existing.network)) {
+        oldestInfoIndex = index;
+      }
+    }
+    // Skip redaction work when quotas already reject this event and it cannot fold into the final event.
+    const mightFold =
+      last?.network !== undefined &&
+      last.network.status === raw.status &&
+      (last.network.error === undefined) === (raw.error === undefined);
+    if (!mightFold) {
+      if (this.report.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
+      if ((stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || target.events.length >= this.maxEventsPerStep) && (!isError || oldestInfoIndex === -1)) {
+        return;
+      }
+    }
+
+    const { network: redacted, cuts } = this.redactNetwork(raw);
+    // Keep the step event's `detail` byte-for-byte identical to the mirrored `appLog` text so renderers deduplicate cleanly.
+    const line = this.networkLine(raw);
+    const detail = this.networkLineText(line);
+    const durationMs = raw.durationMs ?? 0;
+    const startedAt = raw.startedAt ?? at;
+    const status: StepEvent['status'] = redacted.error !== undefined || (redacted.status ?? 0) >= 500 ? 'failed' : 'passed';
+
+    const foldInto = (existing: StepEvent): void => {
+      existing.count = (existing.count ?? 1) + 1;
+      existing.durationMs = durationMs;
+    };
+
+    // Fold consecutive identical requests (e.g. polling endpoints) before charging quotas.
+    if (last?.network !== undefined && last.detail === detail && sameNetworkFold(last.network, redacted)) {
+      foldInto(last);
+      return;
+    }
+
+    // Check attempt-wide error body char budget without charging yet; drop body if over budget.
+    let storedNetwork = redacted;
+    let bodyCharsCharged = 0;
+    if (redacted.responseBody !== undefined) {
+      if (this.report.networkBodyChars + redacted.responseBody.length <= NETWORK_LOG_LIMITS.errorBodyBudgetChars) {
+        bodyCharsCharged = redacted.responseBody.length;
+      } else {
+        const { responseBody: _dropped, ...withoutBody } = redacted;
+        storedNetwork = withoutBody;
+      }
+    }
+    if (storedNetwork !== redacted && last?.network !== undefined && last.detail === detail && sameNetworkFold(last.network, storedNetwork)) {
+      foldInto(last);
+      return;
+    }
+
+    if (this.report.networkCounts[bucket] >= NETWORK_LOG_LIMITS[bucket]) return;
+
+    // Enforce per-step cap; an error/warning may evict the oldest 2xx/3xx request on the step and refund its count quota.
+    if (stepNetworkCount >= NETWORK_LOG_LIMITS.perStep || target.events.length >= this.maxEventsPerStep) {
+      if (!isError || oldestInfoIndex === -1) return;
+      target.events.splice(oldestInfoIndex, 1);
+      this.report.networkCounts.info = Math.max(0, this.report.networkCounts.info - 1);
+    }
+    if (target.events.length >= this.maxEventsPerStep) return;
+
+    this.report.networkBodyChars += bodyCharsCharged;
+    this.report.networkCounts[bucket] += 1;
+    const event: StepEvent = { kind: 'network', startedAt, durationMs, status, count: 1, detail, network: storedNetwork };
+    this.report.networkLines.set(event, line);
+    if (cuts.size > 0) this.report.networkCuts.set(event, cuts);
+    this.appendEvent(target, event);
+  }
+
   /** Appends an event to a step, its prose redacted, within the per-step cap. */
   private push(step: StepRecord, event: StepEvent): void {
-    if (step.events.length >= this.maxEventsPerStep) return;
     // Redacted before it is cut, so no cut leaves the head of a secret behind.
-    const detail = event.detail === undefined ? undefined : (this.redact?.(event.detail) ?? event.detail);
-    const told = detail === undefined ? event : { ...event, detail: bound(detail, MAX_EVENT_DETAIL_CHARS) };
-    const redacted = told.reasoning === undefined ? told : { ...told, reasoning: this.forReport(told.reasoning) };
+    const detail = event.detail === undefined ? undefined : cutTo(this.redactText(event.detail), MAX_EVENT_DETAIL_CHARS);
+    const network = event.network === undefined ? undefined : this.redactNetwork(event.network);
+    const reasoning = event.reasoning === undefined ? undefined : this.forReport(event.reasoning);
+    const redacted: StepEvent = {
+      ...event,
+      ...(detail === undefined ? {} : { detail: detail.text }),
+      ...(network === undefined ? {} : { network: network.network }),
+      ...(reasoning === undefined ? {} : { reasoning }),
+    };
+    if (network !== undefined) {
+      const cuts = network.cuts;
+      if (detail?.cut === true) cuts.add('detail');
+      if (cuts.size > 0) this.report.networkCuts.set(redacted, cuts);
+    }
+    this.appendEvent(step, redacted);
+  }
+
+  /** Appends an already-redacted event to a step within the per-step cap and notifies listeners. */
+  private appendEvent(step: StepRecord, redacted: StepEvent): void {
+    if (step.events.length >= this.maxEventsPerStep) return;
     step.events.push(redacted);
     this.onProgress?.({ phase: 'event', api: step.api, event: redacted }, step);
   }
@@ -1436,9 +1750,66 @@ export class StepRecorder {
     if (current !== undefined) current.viewport = viewport;
   }
 
-  /** Every step of the attempt, each context's among the others in the order they began. */
+  /**
+   * Every step of the attempt, each context's among the others in the order
+   * they began. Network events are redacted again with what the attempt has
+   * learned since each arrived, as `appLog` is, so a secret registered after
+   * a request never stays in its recorded URL or body.
+   */
   all(): readonly StepRecord[] {
+    this.report.redactNetworkAgain();
     return this.report.steps;
+  }
+
+  /** Re-redacts every recorded network event in place; see `all`. */
+  // oxlint-disable-next-line no-unused-private-class-members -- called through `this.report`, another StepRecorder
+  private redactNetworkAgain(): void {
+    registerProviderKeys(process.env);
+    for (const step of this.steps) {
+      for (const event of step.events) {
+        if (event.kind !== 'network') continue;
+        const cuts = this.networkCuts.get(event) ?? new Set<NetworkField>();
+        const again = (field: NetworkField, text: string | undefined, maxChars: number): string | undefined => {
+          if (text === undefined) return undefined;
+          const kept = this.redactKept(text, maxChars, cuts.has(field));
+          if (kept.cut) cuts.add(field);
+          return kept.text;
+        };
+        const network = event.network;
+        if (network !== undefined) {
+          event.network = obj({
+            ...network,
+            method: again('method', network.method, MAX_NETWORK_META_CHARS) ?? network.method,
+            url: again('url', network.url, MAX_NETWORK_URL_CHARS) ?? network.url,
+            error: again('error', network.error, MAX_EVENT_DETAIL_CHARS),
+            resourceType: again('resourceType', network.resourceType, MAX_NETWORK_META_CHARS),
+            contentType: again('contentType', network.contentType, MAX_NETWORK_META_CHARS),
+            responseBody: again('responseBody', network.responseBody, NETWORK_LOG_LIMITS.errorBodyChars),
+          });
+        }
+        const line = this.networkLines.get(event);
+        const detail = line === undefined ? again('detail', event.detail, MAX_EVENT_DETAIL_CHARS) : this.networkLineText(line);
+        if (detail !== undefined) event.detail = detail;
+        if (cuts.size > 0) this.networkCuts.set(event, cuts);
+      }
+    }
+  }
+
+  /**
+   * Redacts text already redacted and cut to `maxChars` again. A field a
+   * cut shortened (`cut`), or a URL that lost its query, can end in the head
+   * of a value learned since, which `redactCut` masks, as the app log store
+   * does for its cut fields; tracked apart from the text, whose length says
+   * nothing once a marker replaced a value or a cut backed off a surrogate pair.
+   */
+  private redactKept(text: string, maxChars: number, cut: boolean): { readonly text: string; readonly cut: boolean } {
+    if (!cut) return cutTo(this.redactText(text), maxChars);
+    if (!text.endsWith('…')) {
+      // A URL that lost its query: the head of a secret can end it with no cut to show.
+      return { text: bound(this.redactCut?.(text) ?? text, maxChars), cut: true };
+    }
+    const head = text.slice(0, -1);
+    return { text: cutAgain(this.redactCut?.(head) ?? head, maxChars), cut: true };
   }
 
   /** Steps of this recorder's own context whose execution has finished, e.g. as prior-step prompt context. */

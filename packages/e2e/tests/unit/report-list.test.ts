@@ -1335,6 +1335,9 @@ describe('ListReporter', () => {
       expect(shown()).toContain('agent.act "pay"');
       expect(shown()).toContain('tap button "Pay"');
       expect(shown()).toContain('Acting');
+      // A request the app made meanwhile is no move of the step's.
+      step('s0', { phase: 'event', api: 'agent.act', event: { kind: 'network', detail: 'GET /api/cart 200', startedAt: new Date(0).toISOString(), durationMs: 12, status: 'passed', network: { method: 'GET', url: '/api/cart', status: 200 } } });
+      expect(shown()).toContain('Acting');
       expect(shown()).not.toContain('screen.screenshot');
       step('s0', { phase: 'end', kind: 'agent', api: 'agent.act', label: 'pay', status: 'passed', durationMs: 900, modelCalls: 1 });
       expect(shown()).not.toContain('Acting');
