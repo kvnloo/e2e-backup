@@ -10,15 +10,23 @@ import { Windows } from '../../src/windows.ts';
 import { AppProcess, launchEnv } from '../../src/app-process.ts';
 import { endProcessesOn, processArguments } from '../../src/launcher.ts';
 
-// What Windows lists as running, as PowerShell's Win32_Process query prints it.
-const listing = vi.hoisted(() => ({ rows: [] as { ProcessId: number; CommandLine: string }[] }));
+// What Windows lists as running, as PowerShell's Win32_Process query prints it, and how PowerShell was started.
+const listing = vi.hoisted(() => ({ rows: [] as { ProcessId: number; CommandLine: string }[], options: [] as object[] }));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
   return {
     ...actual,
-    execFile: (_file: string, _args: string[], _options: object, done: (error: Error | null, stdout: string, stderr: string) => void) => {
-      done(null, JSON.stringify(listing.rows), '');
-      return {};
+    spawn: (file: string, args: string[], options: object) => {
+      if (file !== 'powershell.exe') return actual.spawn(file, args, options);
+      listing.options.push(options);
+      const lister = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
+      setImmediate(() => {
+        lister.stdout.end(JSON.stringify(listing.rows));
+        lister.emit('close', 0, null);
+      });
+      return lister;
     },
   };
 });
@@ -196,6 +204,8 @@ describe('endProcessesOn', () => {
       await endProcessesOn(directory, 5_000);
       expect(killed.toSorted()).toEqual([101, 102, 103]);
       expect([...ended].toSorted()).toEqual([101, 102, 103]);
+      // Windows PowerShell waits for a piped stdin to end: it must get none.
+      expect(listing.options).toEqual([expect.objectContaining({ stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })]);
     } finally {
       rmSync(parent, { recursive: true, force: true });
     }

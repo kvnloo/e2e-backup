@@ -4,7 +4,7 @@
  * what it wrote to stderr, and the kill that takes its whole process tree.
  */
 
-import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Readable, Writable } from 'node:stream';
@@ -23,15 +23,20 @@ const STDERR_DRAIN_MS = 500;
 /** How often a leftover process that was killed is checked for having exited. */
 const LEFTOVER_POLL_MS = 50;
 
+/** How much of what PowerShell printed a failed listing quotes. */
+const LISTER_OUTPUT_CHARS = 500;
+
 /**
  * Lists the processes whose command line holds `E2E_USER_DATA_NAME`, any case, as JSON. The name comes in the
  * environment, never in the script's text. The output is UTF-8 with no byte-order mark, so a path outside the console's
- * code page reads as it is.
+ * code page reads as it is. WMI is queried through .NET for the two fields only: Get-CimInstance first loads its module
+ * and fetches every field of every process, which can take longer than the whole budget on a loaded Windows runner.
  */
 const LIST_LEFTOVERS = [
   '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false',
   '$name = $env:E2E_USER_DATA_NAME',
-  '$found = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object ProcessId, CommandLine)',
+  "$query = [wmisearcher]'SELECT ProcessId, CommandLine FROM Win32_Process WHERE CommandLine IS NOT NULL'",
+  '$found = @($query.Get() | Where-Object { $_.CommandLine.IndexOf($name, [StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object ProcessId, CommandLine)',
   'ConvertTo-Json -Compress -InputObject $found',
 ].join('; ');
 
@@ -255,13 +260,28 @@ interface ListedProcess {
 async function listProcesses(name: string, withinMs: number): Promise<ListedProcess[]> {
   const failed = (why: string): Error => new Error(`cannot list the processes still running on ${name}: ${why}`);
   const output = await new Promise<string>((resolve, reject) => {
-    const lister = execFile('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', LIST_LEFTOVERS], { env: { ...process.env, E2E_USER_DATA_NAME: name }, timeout: Math.max(1, withinMs), windowsHide: true }, (error, stdout, stderr) => {
-      if (error === null) resolve(stdout);
-      else reject(failed(error.killed === true ? `PowerShell gave no answer within ${withinMs}ms` : stderr.trim() || error.message));
+    // Windows PowerShell reads its input to the end before it exits, even after its command, and ending a pipe does
+    // not always reach it: its stdin is the null device from the start.
+    const lister = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', LIST_LEFTOVERS], { env: { ...process.env, E2E_USER_DATA_NAME: name }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const stdout: Buffer[] = [];
+    const stderr: Buffer[] = [];
+    lister.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));
+    lister.stderr.on('data', (chunk: Buffer) => stderr.push(chunk));
+    const printed = (chunks: Buffer[]): string => Buffer.concat(chunks).toString('utf8').trim().slice(0, LISTER_OUTPUT_CHARS);
+    const timer = setTimeout(() => {
+      lister.kill();
+      const said = printed(stderr) || printed(stdout);
+      reject(failed(`PowerShell gave no answer within ${withinMs}ms${said === '' ? '' : `, having printed ${JSON.stringify(said)}`}`));
+    }, Math.max(1, withinMs));
+    lister.once('error', (error) => {
+      clearTimeout(timer);
+      reject(failed(error.message));
     });
-    // Windows PowerShell reads its input to the end before it exits, even after its command: it is told there is none,
-    // and the pipe ends too.
-    lister.stdin?.end();
+    lister.once('close', (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(Buffer.concat(stdout).toString('utf8'));
+      else reject(failed(printed(stderr) || `PowerShell exited with ${code ?? signal}`));
+    });
   });
   let parsed: unknown;
   try {
