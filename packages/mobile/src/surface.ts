@@ -2359,30 +2359,24 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async dismissKeyboard(signal: AbortSignal, input: InputBudget): Promise<void> {
     this.requireApp();
     const before = this.latestScreen;
-    let sent = false;
-    const dispatch: DismissalInput = async (run) => {
-      const previous = sent;
-      try {
-        await this.command('keyboard.dismiss', (client) => {
-          sent = true;
-          return run(client);
-        }, signal);
-      } catch (error) {
-        if (error instanceof EngineError && (error.code === 'CANCELLED' || (signal.aborted && error.code === 'OPERATION_TIMEOUT'))) throw error;
-        sent = previous || daemonRequestSent(error) === true || (error instanceof EngineError && error.code === 'ACTION_MAY_HAVE_COMMITTED');
-        throw error;
-      }
-    };
+    const dispatch: DismissalInput = (run) => input.attempt(
+      () => this.command('keyboard.dismiss', run, signal),
+      (error) => {
+        if (error instanceof EngineError && (error.code === 'CANCELLED' || error.code === 'ACTION_MAY_HAVE_COMMITTED')) return false;
+        if (signal.aborted && error instanceof EngineError && error.code === 'OPERATION_TIMEOUT') return false;
+        return daemonRequestSent(error) !== true;
+      },
+    );
     try {
       try {
         await dispatch((client) => input.send(() => client.command.keyboard({ action: 'dismiss' })));
       } catch (error) {
-        if (sent || !(error instanceof EngineError && error.code === 'UNSUPPORTED_CAPABILITY')) throw error;
+        if (input.hasSent || !(error instanceof EngineError && error.code === 'UNSUPPORTED_CAPABILITY')) throw error;
         await this.dismissKeyboardByGesture(signal, input, dispatch);
       }
     } catch (error) {
-      if (sent) this.markAction(before);
-      if (!sent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED') throw error;
+      if (input.hasSent) this.markAction(before);
+      if (!input.hasSent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED') throw error;
       const cause = new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Check the screen before repeating the dismissal gesture.', { retryable: false, cause: error });
       throw new EngineError(error.code, error.message, { retryable: false, cause });
     }

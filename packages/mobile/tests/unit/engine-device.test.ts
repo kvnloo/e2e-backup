@@ -639,6 +639,13 @@ describe('context device members', () => {
           { index: 22, parentIndex: 0, type: 'NavigationBar', rect: { x: 0, y: 0, width: 390, height: 844 } },
         ],
       };
+      // The native command was refused and there is no time for the first pan.
+      captures(h, [form]);
+      const refused = h.handle.keyboard!.dismiss!(testCall(new AbortController().signal, 250));
+      await expect(refused).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+      await expect(refused).rejects.not.toHaveProperty('cause.code', 'ACTION_MAY_HAVE_COMMITTED');
+      expect(h.fake.methods()).not.toContain('interactions.pan');
+
       captures(h, [form, KEYBOARD_GONE]);
       await keyboardOn(h.handle).dismiss();
       expect(h.fake.methods()).not.toContain('interactions.swipe');
