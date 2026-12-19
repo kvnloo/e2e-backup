@@ -514,8 +514,9 @@ describe('context device members', () => {
       expect(h.fake.methods()).not.toContain('interactions.pan');
     });
 
-    it('warns replay if the verification capture fails after a swipe', async () => {
-      const h = harness();
+    it('warns replay and delays the next point tap when verification fails after a swipe', async () => {
+      autoAdvanceTimers();
+      const h = harness({ transition: 120 });
       await openHandle(h);
       await observed(h, 'Back');
       const keys = keyboardOn(h.handle);
@@ -535,6 +536,11 @@ describe('context device members', () => {
         code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('window'),
         cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
       });
+
+      captures(h, [KEYBOARD_GONE]);
+      const failedAt = Date.now();
+      await h.handle.performAt!({ x: 10, y: 20 }, { kind: 'tap' }, testCall());
+      expect(Date.now() - failedAt).toBe(120);
     });
 
     it('tries a vertical drag when the horizontal one left the keyboard up', async () => {
