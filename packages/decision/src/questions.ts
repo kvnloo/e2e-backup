@@ -47,12 +47,12 @@ const OPERATIONS: Readonly<Record<Operation | Control, string>> = {
   drag: 'Drag an element and drop it on another.',
   scroll_to: 'Bring an element outside the viewport into view.',
   upload: 'Attach the files the goal names to a file input.',
-  tap_at: 'Tap a point in the screenshot where the element table lists nothing, such as a drawn control.',
+  tap_at: 'Tap an unlisted control in the screenshot. If the keyboard blocked a tap on a listed control and dismissal or scrolling cannot clear it, tap only a clearly exposed part of that control.',
   type_at: 'Type text into a field drawn in the screenshot that the element table does not list.',
   scroll_up: 'Scroll the viewport up.',
   scroll_down: 'Scroll the viewport down.',
   back: 'Go back to the previous page, as the browser back button does.',
-  dismiss_keyboard: 'The on-screen keyboard is up. Controls it covers are missing from the elements; hide it to reach them.',
+  dismiss_keyboard: 'Hide the on-screen keyboard to reach controls it covers, including partially visible elements.',
 };
 const NONE_TARGET = 'No offered target fits the goal.';
 export type Question =

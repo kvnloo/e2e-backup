@@ -240,7 +240,7 @@ const POINT_TOOLS: readonly {
     verb: 'tapAt',
     tool: 'tap_at',
     does:
-      'Tap a point in the latest screenshot, given as pixel coordinates in that image (x from the left edge, y from the top edge). Aim for the center of the target. The bare point is tapped',
+      'Tap a point in the latest screenshot, given as pixel coordinates in that image (x from the left edge, y from the top edge). Aim for the center of the visible part of the target. The bare point is tapped',
     byId: 'tap it by id',
   },
   {
@@ -696,7 +696,10 @@ function createPointTools(
       description:
         does +
         (verbs.has(verb) ? '.' : ', which this engine cannot do: the point must land on a listed control.') +
-        ` Last resort: when the screen lists the target, ${byId}.`,
+        ` Last resort: when the screen lists the target, ${byId}.` +
+        (verb === 'tapAt' && verbs.has(verb)
+          ? ' If the keyboard blocks the tap by id and you cannot dismiss it or scroll the target clear, tap an exposed part only if you can clearly see it in a fresh screenshot.'
+          : ''),
       inputSchema: z.object({ x, y }),
       execute: ({ x: px, y: py }) => atPoint(tool, px, py, async (point) => (await context.actions[verb](point)).summary),
     });
