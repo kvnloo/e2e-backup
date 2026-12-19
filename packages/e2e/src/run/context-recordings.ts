@@ -1,5 +1,6 @@
 /** One replay cache per context. All use the same report's step indexes for verification. */
 
+import type { AttemptStatus } from './records.ts';
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { replayIdentity } from '@e2e-dev/core/lib/run/sessions';
 import type { ResolvedTarget } from '@e2e-dev/core/lib/config/resolve';
@@ -29,12 +30,19 @@ export class ContextRecordings {
     return cache;
   }
 
-  /**
-   * Settles what every context's agent steps recorded, by how the attempt
-   * ended. Returns what became of each recording, by its step's index. Call it once the contexts are closed; `settlement` is
-   * undefined for an interrupted attempt.
-   */
-  async settle(settlement: AttemptSettlement | undefined): Promise<ReadonlyMap<number, CacheWrite>> {
+  /** An interruption leaves the cache alone. Checks during teardown cannot confirm a failed flow. */
+  async settle(attempt: {
+    status: AttemptStatus;
+    failed: boolean;
+    lastVerifiedStepIndex: number;
+    lastVerifiedAtFailure: number;
+    implicatesUnconfirmed: boolean;
+  }): Promise<ReadonlyMap<number, CacheWrite>> {
+    const settlement: AttemptSettlement | undefined = attempt.status === 'interrupted' ? undefined : {
+      passed: attempt.status === 'passed' && !attempt.failed,
+      lastVerifiedStepIndex: attempt.failed ? attempt.lastVerifiedAtFailure : attempt.lastVerifiedStepIndex,
+      implicatesUnconfirmed: !attempt.failed || attempt.implicatesUnconfirmed,
+    };
     const writes = new Map<number, CacheWrite>();
     for (const cache of this.held) {
       for (const [index, write] of await settleStagedTraces(cache, settlement)) writes.set(index, write);
