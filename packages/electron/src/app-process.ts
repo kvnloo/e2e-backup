@@ -924,7 +924,7 @@ async function watchQuit(app: RunningApp, main: MainProcess, withinMs: number): 
           // Later listeners can prevent the same event.
           queueMicrotask(() => { if (event.defaultPrevented) set(false); });
         };
-        electronApp.on('before-quit', (event) => {
+        electronApp.prependListener('before-quit', (event) => {
           set(true);
           veto(event);
         });
