@@ -5,7 +5,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, inject, it, vi } from 'vitest';
 import type { RecordedVideo } from '@e2e-dev/core';
@@ -216,26 +216,41 @@ describe('video', () => {
   });
 
   it('stops a recording within seconds, and keeps its video, while the main process is busy', async () => {
-    const marker = path.join(tempFolder(), 'busy');
+    const output = tempFolder();
+    const marker = path.join(output, 'busy');
     // The main process runs the browser's DevTools handlers: while it is busy, no window answers the end of its screencast.
     await using context = await launchApp(`${TWO_WINDOWS}
 app.on('block', (marker) => {
-  require('node:fs').writeFileSync(marker, '');
+  const fs = require('node:fs');
+  fs.writeFileSync(marker, 'busy');
   const end = Date.now() + 15_000;
   while (Date.now() < end);
+  fs.writeFileSync(marker, 'done');
 });`);
     await context.app.open();
 
+    // A still page can leave ffmpeg waiting for more frames until the recording stops.
+    await context.screen.evaluate(() => {
+      document.documentElement.animate({ backgroundColor: ['red', 'blue'] }, { duration: 500, iterations: Infinity });
+    });
+
+    // Only this recording can create a video here. Wait for ffmpeg to open it before blocking the app.
+    vi.stubEnv(process.platform === 'win32' ? 'TEMP' : 'TMPDIR', output);
     await context.screen.startRecording();
-    await record(500);
+    await expect.poll(() => globSync('**/*.webm', { cwd: output }), { timeout: 10_000 }).toHaveLength(1);
+    vi.unstubAllEnvs();
+
     void context.app.evaluate(({ app }, file) => {
       app.emit('block', file);
     }, marker).catch(() => undefined);
     await expect.poll(() => existsSync(marker)).toBe(true);
     const started = Date.now();
 
-    expect(fileOf(await context.screen.stopRecording())).toMatch(/\.webm$/);
+    const file = fileOf(await context.screen.stopRecording());
     expect(Date.now() - started).toBeLessThan(8000);
+    expect(readFileSync(marker, 'utf8')).toBe('busy');
+    expect(file).toMatch(/\.webm$/);
+    expect(frameColours(file).length).toBeGreaterThan(0);
   });
 
   it('records nothing from a window that shows a file outside the app', async () => {
