@@ -506,6 +506,29 @@ describe('context device members', () => {
       expect(h.fake.methods()).not.toContain('interactions.pan');
     });
 
+    it('warns replay if the verification capture fails after a swipe', async () => {
+      const h = harness();
+      await openHandle(h);
+      await observed(h, 'Back');
+      const keys = keyboardOn(h.handle);
+      h.fake.respond('command.keyboard', NO_DISMISS_KEY);
+      let first = true;
+      h.fake.respond('capture.snapshot', () => {
+        if (!first) throw new AppError('COMMAND_FAILED', 'capture unavailable');
+        first = false;
+        return KEYBOARD_UP;
+      });
+      await expect(keys.dismiss()).rejects.toMatchObject({
+        code: 'ENGINE_FAILURE', message: expect.stringContaining('capture unavailable'),
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
+      captures(h, [KEYBOARD_UP, { ...KEYBOARD_UP, warnings: [ORIGIN_WARNING] }]);
+      await expect(keys.dismiss()).rejects.toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY', message: expect.stringContaining('window'),
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
+    });
+
     it('tries a vertical drag when the horizontal one left the keyboard up', async () => {
       const h = harness();
       await openHandle(h);
@@ -539,7 +562,9 @@ describe('context device members', () => {
       };
       const afterPan = { ...SETTINGS_SNAPSHOT, nodes: FORM_NODES, keyboard: { kind: 'unmeasurable', reason: 'keyboard-not-observed' } };
       captures(h, [screen, screen, moved, afterPan]);
-      await keyboardOn(h.handle).dismiss();
+      await expect(keyboardOn(h.handle).dismiss()).rejects.toMatchObject({
+        code: 'UNSUPPORTED_CAPABILITY', cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
       expect(h.fake.lastArgs('interactions.pan')).toEqual({ x: 195, y: 383, dx: 0, dy: 330.5, durationMs: 300 });
     });
 
@@ -642,6 +667,7 @@ describe('context device members', () => {
       captures(h, [KEYBOARD_UP]);
       await expect(keys.dismiss()).rejects.toMatchObject({
         code: 'UNSUPPORTED_CAPABILITY',
+        cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
         message: expect.stringMatching(/stayed up after dragging.*Done or close control.*Enter/s),
       });
       expect(h.fake.calls.filter((call) => call.method === 'interactions.swipe')).toHaveLength(2);

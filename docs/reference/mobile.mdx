@@ -931,14 +931,15 @@ await screen.keyboard.dismiss();
 - On the iOS simulator, e2e checks for the first-use typing tip before
   dragging. If several Continue controls appear below the tip, close it
   manually so e2e doesn't press the app's button.
-- Without a visibility probe, iOS skips the drag when a complete
-  accessibility tree shows no keys.
-  [`keyboard.isShown()`](#keyboard-isshown) can still throw `UNSUPPORTED_CAPABILITY`.
+- Without a visibility probe, iOS skips further drags when a complete
+  accessibility tree shows no keys. After a downward pan across the keyboard,
+  e2e requires [`keyboard.isShown()`](#keyboard-isshown) to confirm dismissal
+  because the pan can scroll the app.
 
 | Throws | When |
 | --- | --- |
 | `ENGINE_FAILURE` | The keyboard is still moving, or an incomplete capture leaves its visibility unknown. A drag may already have moved the screen. Check the target again before tapping. |
-| `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard stays up after the drags, or iOS can't locate the visible keyboard on screen. |
+| `UNSUPPORTED_CAPABILITY` | There's no safe place to start above the keyboard (inside a scroll view when present), the keyboard stays up, iOS can't locate it, or iOS can't confirm dismissal after a downward pan. |
 
 <a id="iskeyboardshown" />
 #### `keyboard.isShown`

@@ -420,11 +420,14 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       return result.cache?.mode;
     };
 
-    it('stops replay before a tap that depended on an unverified keyboard dismissal', async () => {
+    it.each([
+      { refused: true, expected: 'replays the recovery tap after a refused dismissal' },
+      { refused: false, expected: 'stops before a tap that depended on an unverified dismissal' },
+    ])('$expected', async ({ refused }) => {
       const taps: string[] = [];
       const engine = defineEngine({
         name: 'keyboard-drag', version: '1', platform: 'fixture', start: startWith(() => {
-          let state = 'Covered';
+          let state = refused ? 'Exposed' : 'Covered';
           const status = () => ({ ref: { id: 'status', revision: '' }, role: 'status', name: state });
           return {
             observe: async () => ({ root: status(), location: 'fixture:form', viewport: { width: 390, height: 844 } }),
@@ -435,8 +438,12 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
               type: async () => undefined,
               press: async () => undefined,
               dismiss: async () => {
+                if (refused) throw new EngineError('UNSUPPORTED_CAPABILITY', 'no safe drag point', { retryable: false });
                 state = 'Exposed';
-                throw new EngineError('ENGINE_FAILURE', 'incomplete capture after drag', { retryable: false });
+                throw new EngineError('ENGINE_FAILURE', 'incomplete capture after drag', {
+                  retryable: false,
+                  cause: new EngineError('ACTION_MAY_HAVE_COMMITTED', 'drag sent', { retryable: false }),
+                });
               },
             },
           };
@@ -445,20 +452,22 @@ describe('@e2e-dev/core launch lifecycle', { timeout: 60_000 }, () => {
       const executor: StepExecutor = {
         name: 'keyboard-recovery',
         async runStep(context) {
-          await expect(context.actions.dismissKeyboard()).rejects.toThrow('incomplete capture after drag');
+          await expect(context.actions.dismissKeyboard()).rejects.toThrow(refused ? 'no safe drag point' : 'incomplete capture after drag');
           expect((await context.observe()).text).toContain('Exposed');
           await context.actions.tapAt({ x: 100, y: 720 });
           return { status: 'passed', summary: 'submitted' };
         },
       };
-      for (const reason of ['no-entry', 'gap']) {
+      for (const replay of [false, true]) {
+        const strict = replay && refused;
         await using session = await host(engine, {
-          cache: { mode: 'read-write', dir: path.join(dir, 'cache') },
+          cache: { mode: 'read-write', dir: path.join(dir, 'cache'), strict },
           agents: { default: { executor } },
         });
         const result = await session.agent.act('submit');
         await session.screen.getByRole('status', 'Submitted').waitFor();
-        expect(result.cache?.reason).toBe(reason);
+        if (strict) expect(result.cache?.mode).toBe('self-finalized');
+        else expect(result.cache?.reason).toBe(replay ? 'gap' : 'no-entry');
       }
       expect(taps).toEqual(['Exposed', 'Exposed']);
     });
