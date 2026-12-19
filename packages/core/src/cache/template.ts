@@ -12,7 +12,7 @@
  * params with a placeholder naming the parameter where the value was, the
  * recording carries the same placeholder wherever the value appeared in its
  * text, and at replay the placeholders are filled from the current call, so
- * the same flow replays with this run's values and the end anchors check
+ * the same flow replays with this run's values and the checks verify
  * this run's outcome. Everything not marked is literal, in the key and in
  * the recording alike.
  *
@@ -57,7 +57,7 @@ const PLACEHOLDER = /\{\{param:(.*?)\}\}/gsu;
  * How a value may be spelled in recorded text: as given, percent-encoded,
  * form-encoded with `+` for spaces, as the slug an app derives for a
  * record's path (`/companies/e2e-abc-company`), or on one line, the way the
- * screen and the end anchors show a multi-line value.
+ * screen and the checks use a multi-line value.
  */
 type Encoding = 'uri' | 'form' | 'slug' | 'flat';
 
@@ -272,7 +272,7 @@ export function expandText(text: string, values: ReadonlyMap<string, string>): s
  * share a spelling, so the text cannot say which one it came from.
  *
  * The verdict summary is kept as recorded. It is the model's prose about
- * the recording run, not a replay input or an anchor, and a value spelled
+ * the recording run, not a replay input or a check, and a value spelled
  * inside a word of it (`Daily` in "kept the Daily plan") would come back
  * rewritten as this run's value, which the run never said.
  */

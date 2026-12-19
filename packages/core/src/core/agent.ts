@@ -11,6 +11,7 @@ export type {
   ExecutorPixels, ExecutorQuestion, ExecutorStep, ExecutorTarget, ExecutorVerb, PointDragResult, PointHit,
   PointTapResult, ReplayedPrefix, ReplayHandOffReason, StepExecutor, StepExecutorContext, StepVerdict, StepVerdictStatus,
 } from '../agent/executor.ts';
+export type { ReplayCheck } from '../cache/checks.ts';
 export type { StepCacheInfo } from '../run/steps.ts';
 // The project tools and executor seam an agent is built from, as `e2e/agent` has them.
 export * from '../agent/public.ts';

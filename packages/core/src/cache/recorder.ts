@@ -16,6 +16,7 @@
  * state. A poisoned trace still documents what happened; it never replays.
  */
 
+import { canVerify, resemblesCredential, type ReplayCheck } from './checks.ts';
 import { describeAction, type DescribedAction, type PlacedPoint, type RecordableAction } from '../agent/actions.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
@@ -25,7 +26,6 @@ import {
   DESCRIPTOR_FIELDS,
   MAX_TRACE_ACTIONS,
   MAX_TRACE_DESCRIPTOR_CHARS,
-  MAX_TRACE_END_WAIT_MS,
   MAX_TRACE_INPUT_CHARS,
   MAX_TRACE_SUMMARY_CHARS,
   isNodeAction,
@@ -79,16 +79,14 @@ export class TraceRecorder {
     this.maxActions = Math.min(options.maxActions ?? MAX_TRACE_ACTIONS, MAX_TRACE_ACTIONS);
   }
 
-  private lastActionAt: number | undefined;
+  /** A form value can prove typing, but cannot prove a subsequent submission. */
+  canVerify(checks: readonly ReplayCheck[]): boolean {
+    return this.truncated || this.endsAtGap || canVerify(checks, this.actions.at(-1));
+  }
 
   /** Number of actions recorded so far, gaps included. */
   get recordedCount(): number {
     return this.actions.length;
-  }
-
-  /** When the last action or gap was recorded; undefined before the first. */
-  get lastActionAtMs(): number | undefined {
-    return this.lastActionAt;
   }
 
   /**
@@ -104,10 +102,9 @@ export class TraceRecorder {
   record(action: RecordableAction): void {
     if (!this.endsAtGap) {
       const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut });
-      if (described.regrouped === true) this.truncated = true;
+      if (described.unsafeTarget === true) this.truncated = true;
       this.push(this.toRecorded(action, described));
     }
-    this.lastActionAt = Date.now();
   }
 
   /**
@@ -119,7 +116,6 @@ export class TraceRecorder {
    */
   recordGap(toolName: string, derived?: DerivedReason): void {
     this.push({ name: 'tool', summary: toolSummary(toolName, this.redact), ...(derived === undefined ? {} : { derived }) });
-    this.lastActionAt = Date.now();
   }
 
   /**
@@ -134,7 +130,6 @@ export class TraceRecorder {
       return;
     }
     this.push({ name: 'callTool', summary: toolSummary(toolName, this.redact), tool: completed.tool, input: completed.input, outputDigest });
-    this.lastActionAt = Date.now();
   }
 
   /**
@@ -144,7 +139,6 @@ export class TraceRecorder {
    */
   recordDerivedGap(reason: DerivedReason): void {
     this.push({ name: 'tool', summary: DERIVED_GAP_SUMMARY, derived: reason });
-    this.lastActionAt = Date.now();
   }
 
   /**
@@ -177,29 +171,29 @@ export class TraceRecorder {
     readonly summary: string;
     readonly startPath?: string;
     readonly endPath?: string;
-    /** Already projected and capped by `describeDelta`; recorded as given. */
-    readonly endAnchors?: readonly TraceTargetDescriptor[];
-    /** The other side of the same delta: what was on screen at the start and gone at the end. */
-    readonly goneAnchors?: readonly TraceTargetDescriptor[];
-    /** How long the recorded run took to reach its end state, plus margin. */
-    readonly endWaitMs?: number;
+    readonly verify?: readonly ReplayCheck[];
     /** The key's context as this run derived it; see `ActionTrace.keyedBy`. */
     readonly keyedBy?: TraceKeyContext;
   }): ActionTrace | undefined {
     if (this.actions.length === 0) return undefined;
     const source = conclusion.recordedBy;
     const recordedBy = source === undefined ? undefined : readRecordedModel({ provider: this.redact(source.provider), model: this.redact(source.model) }, MAX_TRACE_DESCRIPTOR_CHARS);
-    // A verdict can quote what a project tool returned, which may differ on
-    // the run that replays it, so a trace that called one stores the generic
-    // summary. A gap needs no check: a trace with one never replays whole.
-    const calledTool = this.actions.some((action) => action.name === 'callTool');
-    const summary = bound(this.redact(calledTool ? '' : conclusion.summary), MAX_TRACE_SUMMARY_CHARS);
+    // A verdict can quote a tool result or a one-time code that the
+    // recorder deliberately omitted at a gap.
+    const calledTool = this.actions.some((action) => action.name === 'callTool' || action.name === 'tool');
+    const omitSummary = calledTool || this.truncated || resemblesCredential(conclusion.summary);
+    const summary = omitSummary ? '' : bound(this.redact(conclusion.summary), MAX_TRACE_SUMMARY_CHARS);
     // Locations are replay preconditions, so they follow the input rule: a
     // path the redactor alters carried a secret (a token in a query string),
     // and one too long to keep whole cannot be compared, so either marks the
     // trace non-replayable rather than storing it bent.
     const startPath = this.anchorPath(conclusion.startPath);
-    const endPath = this.anchorPath(conclusion.endPath);
+    const endPath = this.endsAtGap ? undefined : this.anchorPath(conclusion.endPath);
+    // A prefix never reaches the final screen. Its checks could quote the omitted runtime value.
+    const prefix = this.truncated || this.endsAtGap;
+    const verify = prefix ? [] : conclusion.verify;
+    if (!verify || !this.canVerify(verify)) return undefined;
+    if (verify.some((check) => Object.values(check).some((value) => this.redact(value) !== value || resemblesCredential(value)))) return undefined;
     return {
       actions: [...this.actions],
       executor: {
@@ -211,15 +205,7 @@ export class TraceRecorder {
       summary: summary.trim() === '' ? 'step passed' : summary,
       ...(startPath === undefined ? {} : { startPath }),
       ...(endPath === undefined ? {} : { endPath }),
-      ...(conclusion.endAnchors === undefined || conclusion.endAnchors.length === 0
-        ? {}
-        : { endAnchors: conclusion.endAnchors }),
-      ...(conclusion.goneAnchors === undefined || conclusion.goneAnchors.length === 0
-        ? {}
-        : { goneAnchors: conclusion.goneAnchors }),
-      ...(conclusion.endWaitMs === undefined
-        ? {}
-        : { endWaitMs: Math.min(MAX_TRACE_END_WAIT_MS, Math.max(0, Math.round(conclusion.endWaitMs))) }),
+      verify,
       ...(conclusion.keyedBy === undefined ? {} : { keyedBy: conclusion.keyedBy }),
       ...(this.truncated ? { truncated: true } : {}),
     };

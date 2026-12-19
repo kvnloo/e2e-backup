@@ -13,7 +13,7 @@ export const email: SemanticNode = { ref: { id: 'n2', revision: 'r1' }, role: 't
 
 /** A recording of the given actions. */
 export function trace(actions: RecordedAction[]): ActionTrace {
-  return { actions, executor: { name: 'test' }, summary: 'done' };
+  return { actions, executor: { name: 'test' }, summary: 'done', verify: [{ text: 'Saved', check: 'visible' }] };
 }
 
 /** The viewport the fixtures were recorded on. */

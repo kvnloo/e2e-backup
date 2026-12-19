@@ -15,7 +15,7 @@ import { defineEngine, LOCATOR_ACTION_KINDS, type LocatorAction, type SemanticNo
 import type { ExecutorObservation, StepExecutorContext } from '@e2e-dev/core/lib/agent/executor';
 import type { AgentCacheContext, ClaimedKey } from '@e2e-dev/core/lib/cache/context';
 import { instructionDigest, paramsDigest } from '@e2e-dev/core/lib/cache/identity';
-import { buildTraceEntry, type ActionTrace, type RecordedAction } from '@e2e-dev/core/lib/cache/trace';
+import { buildTraceEntry, TRACE_SCHEMA_VERSION, type ActionTrace, type RecordedAction } from '@e2e-dev/core/lib/cache/trace';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
 import { startWith } from '../helpers/fake-engine.ts';
 import { snapshot } from '../helpers/snapshot.ts';
@@ -43,8 +43,7 @@ interface FakeApp {
 /**
  * An app with one text field and a Save button. `reacts` decides whether the
  * first action renders a "Saved" status `RENDER_DELAY_MS` after it returns; a
- * tap on Save renders a "Done" status so a cached replay can verify its end
- * anchor.
+ * tap on Save renders a "Done" status so a cached replay can verify its outcome.
  */
 function app(field: Field, reacts: (action: LocatorAction) => boolean): FakeApp {
   let renderedAt: number | undefined;
@@ -107,7 +106,7 @@ function cachedTrace(trace: ActionTrace): AgentCacheContext {
   const claim: ClaimedKey = {
     keyHash,
     context: {
-      cacheSchema: 'trace-1',
+      cacheSchema: TRACE_SCHEMA_VERSION,
       policyVersion: 'conservative/6',
       project: 'p'.repeat(64),
       platform: 'custom',
@@ -138,7 +137,7 @@ function cachedTrace(trace: ActionTrace): AgentCacheContext {
   };
 }
 
-/** Replays the actions followed by a tap on Save and verifies the Done anchor. */
+/** Replays the actions followed by a tap on Save and verifies the Done status. */
 async function replayAndSave(engine: FakeApp['engine'], actions: readonly RecordedAction[]): Promise<void> {
   const trace: ActionTrace = {
     startPath: EDITOR_URL,
@@ -146,7 +145,7 @@ async function replayAndSave(engine: FakeApp['engine'], actions: readonly Record
       ...actions,
       { name: 'tap', summary: 'tap button "Save"', target: { role: 'button', name: 'Save' } },
     ],
-    endAnchors: [{ role: 'status', text: 'Done' }],
+    verify: [{ text: 'Done', check: 'visible' }],
     summary: 'done',
     executor: { name: 'test' },
   };
