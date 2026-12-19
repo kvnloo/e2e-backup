@@ -27,19 +27,23 @@ Inventory, and the harder ones listed under "Harder scenarios" below.
   scenario asserts what the page truly shows, planted bug included and named
   in the title. A scenario the deterministic API cannot finish keeps its test
   declared with `{ skip: '<reason>' }`, so the gap stays visible.
-- `e2e.agent.config.ts` + `tests-agent/`: the agentic suite, derived from the
-  deterministic config. It gates every PR too. Each step spends real model
-  calls (cents per run) and needs `AI_GATEWAY_API_KEY`. `scenarios.e2e.ts`
-  drives every task scenario the accessibility tree can carry with one
-  `agent.act` per scenario and checks the success message deterministically;
-  scenarios the grammar cannot finish yet are declared and skipped with the
-  reason. `planted-bugs.e2e.ts` asserts that an `agent.assert` of the correct
-  behavior fails on a bug-book scenario, so a passing judgment there is a
-  missed bug. Its recordings under `.e2e/cache/` are committed: CI replays
-  them read-only and calls the model only for a step with no recording, so
-  the gate runs at deterministic speed. When a scenario or a step changes,
-  re-record locally with the `test:agent` command below and commit the
-  changed entries in the same pull request.
+- The agentic suite in `e2e.agent.config.ts` and `tests-agent/` derives from
+  the deterministic config. CI runs it in two passes. The strict replay pass
+  uses the committed `.e2e/cache/` recordings without a model key and fails
+  on a missing recording. Tag tests with `LIVE` from
+  `tests-agent/recordings.ts` if they use `agent.assert` or an `agent.act`
+  that cannot replay in full. CI runs those tests in the required live pass
+  with `E2E_API_KEY` or `AI_GATEWAY_API_KEY`. Fork and Dependabot pull
+  requests skip the agentic job. When you change a recorded step, run
+  `test:agent` with a key and commit the updated recordings in the same pull
+  request.
+
+  `scenarios.e2e.ts` drives every task scenario the accessibility tree can
+  carry with one `agent.act` per scenario and checks the success message
+  deterministically. Scenarios the grammar cannot finish yet are declared
+  and skipped with the reason. `planted-bugs.e2e.ts` asserts that an
+  `agent.assert` of the correct behavior fails on a bug-book scenario, so
+  a passing judgment there is a missed bug.
 
 ## Commands
 
@@ -143,14 +147,11 @@ announce the mistake. Card Fields and Team Directory score the page as it
 stands, so opening either scenario again starts it fresh; Support Refund's
 record lasts across a reopen in the same browser.
 
-Their agentic tests are declared and skipped with the `UNRECORDED` reason
-(`tests-agent/recordings.ts`): CI replays read-only and would otherwise call
-the model live for their unrecorded steps on every pull request. To enable a
-task scenario, remove its skip, pass it in a keyed `test:agent` run, and
-commit the recordings that run writes. The two bug-book tests are judgments
-(`agent.assert`), which are never recorded: once enabled they call the model
-on every run, as the existing bug-book judgments do, so enabling them is a
-decision to pay for that, made after a keyed run passes them.
+These scenarios stay skipped with `UNRECORDED` from
+`tests-agent/recordings.ts` until they pass a `test:agent` run with a key.
+To enable a task, remove its skip and commit its recordings. The two
+bug-book tests use `agent.assert`, which always calls the model. Enabling
+them adds a model cost to each live run.
 
 In the Profile Settings and Audit Log tests plain locator steps reach the
 view that shows the bug, deterministic checks confirm it is that view, and
