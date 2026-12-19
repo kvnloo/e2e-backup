@@ -1776,17 +1776,16 @@ keys, suggestion bar, and dock stay visible, and so does the focused field.
   If the app ignores dismissal gestures, use its Done or close control.
   To tap a keyboard key, locate the key itself.
 - If an incomplete iOS tree leaves keyboard coverage unknown, the engine
-  checks again before tapping an app control. The tap fails with
+  checks again before a locator tap without `position`. The tap fails with
   `ACTION_FAILED` if the new capture still cannot rule out coverage.
 
 On iOS, `screen.tapAt()`, `screen.doubleTapAt()`, and `locator.tap({ position })`
-check a fresh accessibility snapshot before sending input. The engine retries
-a sparse snapshot or an invalid viewport within the action timeout. If the
-tree is cut short or iOS cannot locate the keyboard on screen, the engine
-checks once more before refusing the tap.
+check one fresh accessibility snapshot before sending input. The control
+can move while iOS recovers from a failed capture. If the check fails, wait
+for the screen to settle, then read the point again or repeat the locator tap.
 
 - The tap fails with `ACTION_FAILED` if the keyboard covers the point, the
-  snapshot stays sparse, or the engine cannot place the keyboard on screen.
+  snapshot is sparse, or the engine cannot place the keyboard on screen.
   A dock button or suggestion strip alone can't locate the keys. If the tree is cut
   short, the engine needs a measured keyboard frame or confirmation
   that the keyboard is absent. On a device without a visibility probe, a

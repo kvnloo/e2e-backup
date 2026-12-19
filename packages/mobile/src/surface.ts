@@ -1493,7 +1493,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (signal.aborted) throw new EngineError('CANCELLED', 'snapshot cancelled', { retryable: false });
       const startedAt = Date.now();
       try {
-        last = await this.capture(signal, interactiveOnly, budget);
+        last = await this.capture(signal, interactiveOnly, budget, mode);
       } catch (cause) {
         if (backoffMs > 0 && !signal.aborted && cause instanceof EngineError && cause.code === 'OPERATION_TIMEOUT') {
           if (this.handle !== handle) throw invalidState('the handle has closed');
@@ -1511,15 +1511,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (this.options.platform !== 'ios' || interactiveOnly) return last;
         return { ...last, focusRead: startedAt - this.lastActionAt < this.transitionMs ? 'transition' : 'settled' };
       }
-      if (mode === 'point') {
-        const shown = keyboardShownIn(last, true);
-        if (typeof shown !== 'boolean' && shown.settling) return last;
-      }
+      if (mode === 'point') return last;
     }
     return last;
   }
 
-  private async capture(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget): Promise<RawSnapshot> {
+  private async capture(signal: AbortSignal, interactiveOnly: boolean, budget: InputBudget, mode: SnapshotMode): Promise<RawSnapshot> {
     const take = (): Promise<RawSnapshot> =>
       budget.read((requestSignal) =>
         this.timed('snapshot', this.command('snapshot', async (client) => {
@@ -1531,7 +1528,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     try {
       return await take();
     } catch (cause) {
-      if (signal.aborted || !isSnapshotPresentationFailure(cause)) throw cause;
+      if (mode === 'point' || signal.aborted || !isSnapshotPresentationFailure(cause)) throw cause;
       return take();
     }
   }
@@ -2282,28 +2279,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   }
 
   private async tapSnapshot(operation: EngineCall, input: InputBudget, point?: ViewportPoint): Promise<void> {
-    const started = Date.now();
     const mode = point === undefined ? 'settle' : 'point';
-    let reading = await this.keyboardReading(operation.signal, input, mode);
-    for (let attempt = 0; ; attempt++) {
-      const { raw, shown } = reading;
-      if (typeof shown !== 'boolean' && shown.settling) {
-        throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
-      }
-      const keyboard = point && keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
-      const blocked = keyboard && raw.warnings?.includes(ORIGIN_WARNING)
-        ? `Cannot place the keyboard on screen. The ${ORIGIN_UNKNOWN_BOUNDS} Wait for a new capture and check the point again.`
-        : pointCaptureBlock(raw, shown);
-      if (blocked === undefined) {
-        if (!point || !keyboard) return;
-        if (keyboard.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
-        if (keyboard.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
-        return;
-      }
-      if (!point || attempt > 0 || raw.snapshotQuality?.state === 'sparse' || input.remainingMs() <= Date.now() - started) throw notActionable(blocked);
-      reading = await this.keyboardReading(operation.signal, input, mode);
-      if (shown === true && reading.shown !== true) throw notActionable('Keyboard visibility changed. Read the tap point again.');
+    const { raw, shown } = await this.keyboardReading(operation.signal, input, mode);
+    if (typeof shown !== 'boolean' && shown.settling) {
+      throw notActionable('The soft keyboard is moving. Wait for it to settle or call screen.keyboard.dismiss(), then read the target again before tapping.');
     }
+    const keyboard = point && keyboardBand(raw.nodes ?? [], raw.keyboard, raw.viewport);
+    if (keyboard && raw.warnings?.includes(ORIGIN_WARNING)) {
+      throw notActionable(`Cannot place the keyboard on screen. The ${ORIGIN_UNKNOWN_BOUNDS} Wait for a new capture and check the point again.`);
+    }
+    const blocked = pointCaptureBlock(raw, shown);
+    if (blocked !== undefined) throw notActionable(blocked);
+    if (!point || !keyboard) return;
+    if (keyboard.body && contains(keyboard.body, point)) throw notActionable(KEYBOARD_COVER);
+    if (keyboard.accessories.some(region => contains(region, point))) throw notActionable(KEYBOARD_COVER);
   }
 
   async performAt(point: ViewportPoint, action: PointerAction, operation: EngineCall, input: InputBudget): Promise<void> {
@@ -2373,10 +2362,13 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let sent = false;
     const dispatch: DismissalInput = async (run) => {
       const previous = sent;
-      sent = true;
       try {
-        await this.command('keyboard.dismiss', run, signal);
+        await this.command('keyboard.dismiss', (client) => {
+          sent = true;
+          return run(client);
+        }, signal);
       } catch (error) {
+        if (error instanceof EngineError && (error.code === 'CANCELLED' || (signal.aborted && error.code === 'OPERATION_TIMEOUT'))) throw error;
         sent = previous || daemonRequestSent(error) === true || (error instanceof EngineError && error.code === 'ACTION_MAY_HAVE_COMMITTED');
         throw error;
       }
@@ -2390,7 +2382,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
     } catch (error) {
       if (sent) this.markAction(before);
-      if (!sent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED' || error.code === 'CANCELLED') throw error;
+      if (!sent || !(error instanceof EngineError) || error.code === 'ACTION_MAY_HAVE_COMMITTED') throw error;
       const cause = new EngineError('ACTION_MAY_HAVE_COMMITTED', 'Check the screen before repeating the dismissal gesture.', { retryable: false, cause: error });
       throw new EngineError(error.code, error.message, { retryable: false, cause });
     }

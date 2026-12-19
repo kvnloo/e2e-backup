@@ -543,6 +543,28 @@ describe('context device members', () => {
       expect(Date.now() - failedAt).toBe(120);
     });
 
+    it('keeps a cancelled swipe uncertain and waits for it before the next blind tap', async () => {
+      autoAdvanceTimers();
+      const h = harness({ transition: 120 });
+      await openHandle(h);
+      await observed(h, 'Back');
+      const dismiss = (signal: AbortSignal) => h.handle.keyboard!.dismiss!(testCall(signal));
+      await expect(dismiss(AbortSignal.abort())).rejects.not.toHaveProperty('cause.code', 'ACTION_MAY_HAVE_COMMITTED');
+      const controller = new AbortController();
+      h.fake.respond('command.keyboard', NO_DISMISS_KEY);
+      captures(h, [KEYBOARD_UP, KEYBOARD_GONE]);
+      h.fake.respond('interactions.swipe', () => {
+        controller.abort();
+        return {};
+      });
+      await expect(dismiss(controller.signal)).rejects.toMatchObject({
+        code: 'CANCELLED', cause: { code: 'ACTION_MAY_HAVE_COMMITTED' },
+      });
+      const cancelledAt = Date.now();
+      await h.handle.performAt!({ x: 10, y: 20 }, { kind: 'tap' }, testCall());
+      expect(Date.now() - cancelledAt).toBe(120);
+    });
+
     it('tries a vertical drag when the horizontal one left the keyboard up', async () => {
       const h = harness();
       await openHandle(h);
