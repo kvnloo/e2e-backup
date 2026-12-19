@@ -215,7 +215,8 @@ describe('opening the app', () => {
 
   it('passes a Chromium switch from app.launchArguments to Chromium', async () => {
     await using context = await launchApp(`app.whenReady().then(() => { ${LOADED}; });`, { app: { appPath: '.', launchArguments: ['--lang=de'] } });
-    await context.app.open();
+    // On Linux, LANGUAGE takes precedence over Chromium's --lang switch.
+    await context.app.open({ env: { LANGUAGE: '' } });
 
     expect(await context.screen.evaluate(() => navigator.language)).toBe('de');
   });
