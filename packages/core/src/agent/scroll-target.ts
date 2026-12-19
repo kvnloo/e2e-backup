@@ -13,6 +13,7 @@
 
 import { MAIN_LIST_SHARE } from '../cache/relocate.ts';
 import { overlapShare, viewportShare, type Box } from '../internal/geometry.ts';
+import { ReplayTarget } from './replay.ts';
 import type { ExecutorTarget } from './executor.ts';
 import { nodeGone, type ObservationFeed, type Resolved } from './observation-feed.ts';
 import type { RedactedNode, SemanticAgentObservation } from './observation.ts';
@@ -30,6 +31,7 @@ const SAME_PLACE_OVERLAP = 0.5;
  * that filled the screen, which the caller scrolls as the viewport.
  */
 export function resolveScrollTarget(feed: ObservationFeed, target: ExecutorTarget): Resolved | undefined {
+  if (target instanceof ReplayTarget) return feed.resolve(target);
   const { id, node, observation } = feed.lookup(target);
   if (node !== undefined) return { node, observation };
   const seen = feed.lastSeen(id);

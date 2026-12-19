@@ -19,7 +19,7 @@ import { sleep } from '../internal/time.ts';
 import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare } from '../internal/geometry.ts';
 import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue, ScrollDirection, Secret } from '../types.ts';
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
-import { actionEvent, containerText, describeAction, describeTarget, withinKey, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
+import { actionEvent, containerKey, describeAction, describeTarget, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
 import { describePosition, hasTwinsWithoutTestId, matchedTierRank, recordingIdScope, relocateDescriptor } from '../cache/relocate.ts';
 import type { CompletedToolCall } from '../cache/recorder.ts';
 import { jsonWords, plainToolOutput, sanitizeToolInput } from '../cache/tool-call.ts';
@@ -1174,7 +1174,7 @@ export class ActionDispatcher {
         const allowGlobalStrict = targetTestId === undefined ? !sawGlobalAmbiguity : !otherNodeTestIds.has(targetTestId);
         const relocated =
           relocations < MAX_STALE_RELOCATIONS
-            ? await this.feed.relocate(node, observation, retryPlacement, allowGlobalStrict)
+            ? await this.feed.relocate(node, observation, retryPlacement, allowGlobalStrict, resolved.replayTarget)
             : undefined;
         if (relocated === undefined) {
           throw new AgentError('LOCATOR_NOT_FOUND', 'the target node left the screen before the action reached it', {
@@ -1195,14 +1195,13 @@ export class ActionDispatcher {
    * ran from is marked: that action may have changed the twins.
    */
   private placementOf({ node, observation }: Resolved): Placement {
-    const whole = containerText(node.ref.id, observation.nodes, observation.parents);
-    const within = whole === undefined ? undefined : withinKey(whole);
+    const within = containerKey(node.ref.id, observation.nodes, observation.parents);
     const idScope = recordingIdScope(node, within, observation.nodes, observation.parents);
     const position = describePosition(node, within, observation.nodes);
     const twinned = hasTwinsWithoutTestId(node, within, observation.nodes);
     const earlier = (position !== undefined || twinned) && observation === this.actedFrom;
     return {
-      ...(whole === undefined ? {} : { within: whole }),
+      ...(within === undefined ? {} : { within }),
       ...(idScope === undefined ? {} : { idScope }),
       ...(position === undefined ? {} : { position }),
       ...(twinned ? { twinsWithoutTestId: true } : {}),
