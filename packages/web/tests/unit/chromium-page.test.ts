@@ -135,6 +135,19 @@ const PAGES: Readonly<Record<string, string>> = {
   </script></body></html>`,
   // The button stops taking a press, or stops being the one the locator named, as the pointer enters it.
   '/disables-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.disabled = true">Save</button><script>globalThis.taps = 0;</script></body>`,
+  // Armed, a live list re-sorts its rows right after the next hit test the page answers: between an action's checks and its press.
+  '/resorts': `<!doctype html><body style="margin:0"><ul id="rows" style="list-style:none;margin:0;padding:0"><li><button style="width:160px;height:40px">Bet Arsenal</button></li><li><button style="width:160px;height:40px">Bet Spurs</button></li></ul><script>
+    globalThis.hits = [];
+    for (const button of document.querySelectorAll('button')) button.addEventListener('click', () => hits.push(button.textContent));
+    const hitTest = Document.prototype.elementFromPoint;
+    document.elementFromPoint = function (x, y) {
+      if (globalThis.armed) {
+        globalThis.armed = false;
+        queueMicrotask(() => rows.append(rows.firstElementChild));
+      }
+      return hitTest.call(this, x, y);
+    };
+  </script></body>`,
   '/renames-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.textContent = 'Delete'">Save</button><script>globalThis.taps = 0;</script></body>`,
   // A drag inside a frame an ancestor scales: a point of the frame's viewport is not the page's point less the frame's origin.
   '/scaled-drag': `<!doctype html><body style="margin:0"><div style="transform:scale(0.5);transform-origin:0 0;margin-left:100px">
@@ -623,6 +636,21 @@ describe('CdpPage regressions on real Chromium', () => {
       await expect(performOnNode(own, registry, button!.ref, { kind: 'tap' }, call())).rejects.toMatchObject({ code: 'NODE_STALE' });
       expect(await own.evaluateMainWorld<number>(own.mainFrame, 'globalThis.taps')).toBe(0);
       expect(own.mouse.pressed()).toEqual([]);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('presses nothing on the row a re-sort moved under a pointer that rests on the point', async () => {
+    const own = await tab('/resorts');
+    const hits = (): Promise<string[]> => own.evaluateMainWorld<string[]>(own.mainFrame, 'globalThis.hits');
+    try {
+      await performOnNode(own, registry, (await onlyNode(own, 'button >> nth=0')).ref, { kind: 'tap' }, call());
+      const [arsenal] = await nodesOn(own, role('button', 'Bet Arsenal'));
+      await own.evaluateMainWorld(own.mainFrame, 'globalThis.armed = true');
+      await expect(performOnNode(own, registry, arsenal!.ref, { kind: 'tap' }, call())).rejects.toMatchObject({ code: 'NODE_STALE' });
+      expect(await own.evaluateMainWorld<boolean>(own.mainFrame, 'globalThis.armed')).toBe(false);
+      expect(await hits()).toEqual(['Bet Arsenal']);
     } finally {
       await own.close();
     }

@@ -1040,24 +1040,23 @@ async function click(page: CdpPage, budget: CallBudget, at: ViewportPoint, optio
 /**
  * Clicks a node at the point its actionability check found. A pointer that
  * rests there already is pressed where it is. Any other is moved there
- * first, ahead of the call's first input, and the node checked again under
- * it: an app that remounts, moves, covers, or disables its target as the
- * pointer enters has another element at the point by then, or one a press
- * does nothing to, and a press sent with the move would land on that.
- * Stale then, with nothing pressed, so the harness locates the node again.
+ * first, ahead of the call's first input. Either way the node is checked
+ * again under it just before the press: an app that remounts, moves, covers,
+ * or disables its target as the pointer enters, or a live list that re-sorts
+ * after the check, has another element at the point by then, or one a press
+ * does nothing to, and the press would land on that. Stale then, with
+ * nothing pressed, so the harness locates the node again.
  */
 async function clickNode(step: Step, target: ActionableTarget, options: ClickOptions): Promise<void> {
   const { page, budget } = step;
   const { point } = target;
   const modifiers = options.modifiers ?? [];
   const run = async (): Promise<void> => {
-    let moved = false;
     if (!page.mouse.isAt(point.x, point.y)) {
       budget.check();
       await page.mouse.move(point.x, point.y, gesture(budget));
-      moved = true;
     }
-    if (moved || modifiers.length > 0) await confirmUnderPointer(step, target);
+    await confirmUnderPointer(step, target);
     await click(page, budget, point, { ...options, modifiers: [] });
   };
   if (modifiers.length === 0) return run();
