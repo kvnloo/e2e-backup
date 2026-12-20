@@ -159,7 +159,7 @@ export class HeldTestTools {
     const { attempt, redact, target } = this.options.runtime;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, attempt.signal]);
-    const screen = sessionScreen(target.platform);
+    const screen = sessionScreen(target.screenKind);
 
     const attachment: Attachment = {
       id: requestId,

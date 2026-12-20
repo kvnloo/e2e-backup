@@ -1,5 +1,5 @@
 import type { ReplayCheck } from '../cache/checks.ts';
-import type { ScreenPixels, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
+import type { ScreenKind, ScreenPixels, SemanticNode, ViewportPoint, ViewportSize } from '../engine/surface.ts';
 import type { VisionDegradation, StepTurn } from '../run/steps.ts';
 import type {
   AgentErrorCode,
@@ -475,6 +475,8 @@ export interface StepExecutorContext {
     readonly platform: string;
     readonly verbs: ReadonlySet<ExecutorVerb>;
     readonly tapModifiers: boolean;
+    /** How the engine names an open screen (`EngineScreens.screenKind`); defaults to `'tab'`. */
+    readonly screenKind?: ScreenKind | undefined;
   };
   /**
    * Present when a cached replay ran part of this step before handing it

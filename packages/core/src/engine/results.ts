@@ -150,6 +150,10 @@ export function handleShapeProblem(handle: EngineSessionHandle): string | undefi
   for (const key of ['open', 'url', 'title'] as const) {
     if (handle.screens?.[key] !== undefined && !fn(handle.screens[key])) return `declares screens.${key} as a non-function`;
   }
+  const screenKind: unknown = handle.screens?.screenKind;
+  if (screenKind !== undefined && screenKind !== 'tab' && screenKind !== 'window') {
+    return `declares screens.screenKind as ${describeKind(screenKind)}, not "tab" or "window"`;
+  }
   if (handle.screens !== undefined && typeof handle.observe !== 'function') return 'declares screens without observe';
   if (handle.artifacts?.startVideo !== undefined && (typeof handle.artifacts.startVideo !== 'function' || typeof handle.artifacts.stopVideo !== 'function')) return 'must give artifacts.startVideo and stopVideo as functions';
   if (handle.measureViewportIntersection !== undefined) {

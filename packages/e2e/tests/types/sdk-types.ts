@@ -89,10 +89,12 @@ import type {
   EngineExtension,
   EngineObserveOptions,
   EngineLaunchOptions,
+  EngineScreens,
   EngineSessionHandle,
   EngineSnapshot,
   EngineStepFactory,
   EngineRuntime,
+  ScreenKind,
 } from '../../src/engine/index.ts';
 import {
   BASE_RULES,
@@ -246,6 +248,12 @@ disposeOptions.timeoutMs satisfies number | undefined;
 // @ts-expect-error there is no attempt lifecycle: open begins a handle and its dispose ends it
 ({ name: 'toy', version: '1.0.0', platform: 'web', appIdentity: () => 'toy', start: toyStart, async endAttempt() {} }) satisfies ToyEngine;
 ({ back: async (call: EngineCall) => { call.timeoutMs; }, dispose: async () => {} }) satisfies EngineSessionHandle;
+'tab' satisfies ScreenKind;
+'window' satisfies ScreenKind;
+// @ts-expect-error screenKind is a closed union of 'tab' and 'window'
+'pane' satisfies ScreenKind;
+declare const engineScreens: EngineScreens;
+engineScreens.screenKind satisfies ScreenKind | undefined;
 // @ts-expect-error CSS inspection is outside the engine contract
 'readStyle' satisfies keyof EngineSessionHandle;
 // @ts-expect-error an operation is the handle's, never the engine's

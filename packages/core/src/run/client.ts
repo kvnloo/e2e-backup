@@ -222,6 +222,7 @@ export function createClient(environment: ClientEnvironment): Client {
       platform: environment.target.platform,
       verbs: environment.session.verbs,
       tapModifiers: environment.session.tapModifiers,
+      screenKind: environment.session.windows.screenKind,
     },
     attempt: environment.attempt,
     priorSteps: environment.priorSteps,

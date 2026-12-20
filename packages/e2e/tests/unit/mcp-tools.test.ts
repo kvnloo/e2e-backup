@@ -57,10 +57,11 @@ describe('firstScreenLine', () => {
     );
   });
 
-  it('uses window wording for desktop session presenters and tab wording for web session presenters', () => {
+  it('uses window wording for window session presenters and tab wording by default', () => {
     const multi = { ...observation, path: 'TextEdit › Untitled', tabs: { count: 2, active: 1 } };
-    expect(firstScreenLine(sessionScreen('macos'), multi)).toContain('window 1 of 2');
-    expect(firstScreenLine(sessionScreen('web'), multi)).toContain('tab 1 of 2');
+    expect(firstScreenLine(sessionScreen('window'), multi)).toContain('window 1 of 2');
+    expect(firstScreenLine(sessionScreen('tab'), multi)).toContain('tab 1 of 2');
+    expect(firstScreenLine(sessionScreen(), multi)).toContain('tab 1 of 2');
   });
 });
 

@@ -28,7 +28,6 @@ import type { StepAccounting } from './step-accounting.ts';
 import { createStepExecution, type StepExecutionBindings } from './step-execution.ts';
 import { failedStepOutcome, StepTraceSession, type StepCacheHost, type StepOutcome } from './step-cache.ts';
 import { templateParams, type ParamTemplate } from '../cache/template.ts';
-import { screenKindForPlatform } from '../internal/screen-kind.ts';
 
 const EXPLORATION_MAX_ACTIONS = 10;
 const EXPLORATION_MAX_MODEL_CALLS = 6;
@@ -235,7 +234,7 @@ class ActDispatch {
             redactCut: runtime.redactCut,
             maxActions: this.accounting.maxActions,
             step,
-            screenKind: screenKindForPlatform(runtime.target.platform),
+            screenKind: runtime.target.screenKind ?? 'tab',
           });
   }
 

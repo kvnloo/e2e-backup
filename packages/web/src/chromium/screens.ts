@@ -17,6 +17,7 @@ async function describe(surface: ChromiumSurface, tab: ChromiumTab): Promise<Eng
 
 export function chromiumScreensOf(surface: ChromiumSurface): Required<EngineScreens> {
   return {
+    screenKind: 'tab',
     url: (call) => readTab(surface, call, 'url'),
     title: (call) => readTab(surface, call, 'title'),
     list: (call) => surface.guard(call, 'screens', async () => {

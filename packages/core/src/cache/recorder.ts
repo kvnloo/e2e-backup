@@ -1,7 +1,7 @@
 import { canVerify, readChecks, resemblesCredential, type ReplayCheck } from './checks.ts';
 import { describeAction, type DescribedAction, type PlacedPoint, type RecordableAction } from '../agent/actions.ts';
 import type { RedactedNode } from '../agent/observation.ts';
-import type { ViewportPoint } from '../engine/surface.ts';
+import type { ScreenKind, ViewportPoint } from '../engine/surface.ts';
 import type { JsonValue } from '../types.ts';
 import { isRelocatableDescriptor } from './relocate.ts';
 import {
@@ -23,7 +23,6 @@ import {
 } from './trace.ts';
 import { readRecordedModel } from './trace-fields.ts';
 import { canonicalDigest, sha256Hex } from '../internal/ids.ts';
-import type { ScreenKind } from '../internal/screen-kind.ts';
 import { bound, boundIsAmbiguous } from '../internal/text.ts';
 
 const DERIVED_GAP_SUMMARY = 'tool type (run-time value)';

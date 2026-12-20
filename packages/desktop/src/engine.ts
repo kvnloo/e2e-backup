@@ -110,6 +110,7 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
       screenshot: async (options, call) => new Blob([await held.value.screenshot(options, call)], { type: 'image/png' }),
     },
     screens: {
+      screenKind: 'window',
       list: async (call) => held.value.screens(call),
       focus: async ({ id }, call) => held.value.activateScreen(id, call),
       close: async ({ id }, call) => held.value.closeScreen(id, call),

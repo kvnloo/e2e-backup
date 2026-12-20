@@ -705,6 +705,9 @@ export interface EngineScreenTarget {
   readonly id: string;
 }
 
+/** How the harness names an open screen in agent prompts, headers, and session errors. */
+export type ScreenKind = 'tab' | 'window';
+
 /**
  * Requires `observe`. The screens of a handle, each addressable: an engine
  * that declares it honors `EngineCall.screenId` on every call that reads or
@@ -712,6 +715,8 @@ export interface EngineScreenTarget {
  * open screen is `ACTION_FAILED`.
  */
 export interface EngineScreens {
+  /** How the harness names an open screen in agent prompts, headers, and session errors; defaults to `'tab'`. */
+  readonly screenKind?: ScreenKind | undefined;
   /** The open screens, in the order they opened. */
   list(call: EngineCall): Promise<EngineScreenList>;
   /** Makes a screen the focused one and brings it to the front. */

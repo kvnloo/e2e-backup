@@ -15,10 +15,9 @@ import { isRuntimeHardStop, BLOCKABLE_CODES, type ActionContext, type PointDragR
 import { cacheTokenFields, readCost } from './model/sdk.ts';
 import { markWaitingTool } from './loop-guards.ts';
 import { OperationQueue } from '../internal/operation-queue.ts';
-import { isNativeDesktopPlatform } from '../internal/screen-kind.ts';
 import { imagePointToViewport, POINT_VERBS } from './point-tap.ts';
 import { SAMPLE_NAMES, SAMPLE_PREFIX } from './sample-files.ts';
-import { ScreenPresenter, screenKindForPlatform, type ScreenOutput, type ScreenUpdateOptions } from './screen-update.ts';
+import { ScreenPresenter, type ScreenOutput, type ScreenUpdateOptions } from './screen-update.ts';
 
 const MODEL_ERROR_CODES = [
   'ACTION_FAILED',
@@ -614,22 +613,23 @@ export function grammarTools(
         ),
     });
   }
-  const screenKind = screenKindForPlatform(context.target.platform);
-  const nativeDesktop = isNativeDesktopPlatform(context.target.platform);
+  const screenKind = context.target.screenKind ?? 'tab';
   if (verbs.has('switchTab')) {
     tools['switch_tab'] = screenTool({
-      description: nativeDesktop
-        ? 'Show another open window. When more than one window is open, the screen header says which window you are on and how many there are, numbered from 1 in the order they opened. Use this when the window you need is not already on screen.'
-        : `Show another open ${screenKind}. When more than one ${screenKind} is open, the screen header says which ${screenKind} you are on and how many there are, numbered from 1 in the order they opened. A ${screenKind} the app opens stays in the background until you switch to it.`,
+      description:
+        screenKind === 'window'
+          ? 'Show another open window. When more than one window is open, the screen header says which window you are on and how many there are, numbered from 1 in the order they opened. Use this when the window you need is not already on screen.'
+          : 'Show another open tab. When more than one tab is open, the screen header says which tab you are on and how many there are, numbered from 1 in the order they opened. A tab the app opens stays in the background until you switch to it.',
       inputSchema: z.object({ tab: z.number().int().min(1).describe(`The ${screenKind} number, from 1 in the order the ${screenKind}s opened.`) }),
       execute: ({ tab }) => acting({ done: `Switched to ${screenKind} ${String(tab)}.`, attempt: `switch_tab ${String(tab)}` }, () => context.actions.switchTab(tab)),
     });
   }
   if (verbs.has('closeTab')) {
     tools['close_tab'] = screenTool({
-      description: nativeDesktop
-        ? 'Close an open window, numbered as switch_tab counts them. Closing the window on screen shows the app\'s focused window. The last open window cannot be closed.'
-        : `Close an open ${screenKind}, numbered as switch_tab counts them. Closing the ${screenKind} on screen shows the ${screenKind} that opened it, else the ${screenKind} shown before it. The last open ${screenKind} cannot be closed.`,
+      description:
+        screenKind === 'window'
+          ? 'Close an open window, numbered as switch_tab counts them. Closing the window on screen shows another open window. The last open window cannot be closed.'
+          : 'Close an open tab, numbered as switch_tab counts them. Closing the tab on screen shows the tab that opened it, else the tab shown before it. The last open tab cannot be closed.',
       inputSchema: z.object({ tab: z.number().int().min(1).describe(`The ${screenKind} number, from 1 in the order the ${screenKind}s opened.`) }),
       execute: ({ tab }) => acting({ done: `Closed ${screenKind} ${String(tab)}.`, attempt: `close_tab ${String(tab)}` }, () => context.actions.closeTab(tab)),
     });
@@ -874,7 +874,7 @@ function createPointTools(
 
 function verbKit(context: ActionContext, options: GrammarToolSetup) {
   const guard = options.guard ?? (<T>(body: () => Promise<T>) => body());
-  const screen: ScreenPresenter = options.screen ?? new ScreenPresenter({ screenKind: screenKindForPlatform(context.target.platform) });
+  const screen: ScreenPresenter = options.screen ?? new ScreenPresenter({ screenKind: context.target.screenKind ?? 'tab' });
   const queue = new OperationQueue();
   const inOrder = <T>(body: () => Promise<T>): Promise<T> => queue.run(body);
   const present = async (lead: string, update: ScreenUpdate = {}): Promise<ScreenOutput> =>

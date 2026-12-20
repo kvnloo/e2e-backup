@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import type { ExecutorObservation } from '@e2e-dev/core/lib/agent/executor';
-import { reportsNoEffect, reportsScreenChange, ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
+import { describe, expect, it, vi } from 'vitest';
+import { describeAction } from '@e2e-dev/core/lib/agent/actions';
+import type { ExecutorObservation, StepExecutor } from '@e2e-dev/core/lib/agent/executor';
+import { grammarTools } from '@e2e-dev/core/lib/agent/primitives';
+import { reportsNoEffect, reportsScreenChange, ScreenPresenter, type ScreenKind } from '@e2e-dev/core/lib/agent/screen-update';
+import { defineEngine, type Engine, type EngineSessionHandle } from '@e2e-dev/core/lib/engine/index';
+import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
+import { fakeExecutorContext } from '../helpers/fake-executor-context.ts';
 
 function screen(revision: string, lines: readonly string[], extra: Partial<ExecutorObservation> = {}): ExecutorObservation {
   return {
@@ -164,9 +169,122 @@ describe('ScreenPresenter', () => {
     const switched = presenter.update(screen('b3', HOME, { path: 'TextEdit › Second', tabs: { count: 2, active: 2 } }), { lead: 'Observed.' });
     expect(switched).toContain('The screen shows window 2 of 2 now. Current screen (revision b3, path TextEdit › Second, window 2 of 2, 6 nodes):');
     expect(reportsScreenChange(switched)).toBe(true);
-    const closed = presenter.update(screen('b4', HOME, { path: 'TextEdit › Untitled' }), { lead: 'Observed.' });
-    expect(closed).toContain('The other window closed; the screen shows the one window still open.');
-    expect(reportsScreenChange(closed)).toBe(true);
+    const twoMore = presenter.update(screen('b4', HOME, { path: 'TextEdit › Second', tabs: { count: 4, active: 2 } }), { lead: 'Observed.' });
+    expect(twoMore).toContain('The app opened 2 new windows (windows 3 to 4 of 4). The screen still shows window 2; use switch_tab to see one.');
+    expect(reportsScreenChange(twoMore)).toBe(true);
+    const closedMany = presenter.update(screen('b5', HOME, { path: 'TextEdit › Untitled' }), { lead: 'Observed.' });
+    expect(closedMany).toContain('The other windows closed; the screen shows the one window still open.');
+    expect(reportsScreenChange(closedMany)).toBe(true);
+    presenter.update(screen('b6', HOME, { path: 'TextEdit › Untitled', tabs: { count: 2, active: 1 } }), { lead: 'Observed.' });
+    const closedOne = presenter.update(screen('b7', HOME, { path: 'TextEdit › Untitled' }), { lead: 'Observed.' });
+    expect(closedOne).toContain('The other window closed; the screen shows the one window still open.');
+    expect(reportsScreenChange(closedOne)).toBe(true);
+
+    const unlisted = screen('b8', HOME, { path: 'TextEdit › Untitled', tabs: { count: 2, active: 1 } });
+    expect(new ScreenPresenter({ screenKind: 'window' }).unlisted(unlisted)).toBe('revision b8, path TextEdit › Untitled, window 1 of 2, 6 nodes');
+    expect(new ScreenPresenter({ screenKind: 'tab' }).unlisted(unlisted)).toBe('revision b8, path TextEdit › Untitled, tab 1 of 2, 6 nodes');
+  });
+
+  it('threads engine-declared screenKind through grammar tools, action summaries, session errors, and ActionDispatcher validation', async () => {
+    const redaction = { redact: (text: string) => text, redactCut: (text: string) => text };
+    expect(describeAction({ name: 'switchTab', tab: 1 }, redaction, 'window').summary).toBe('switch to window 2');
+    expect(describeAction({ name: 'closeTab', tab: 0 }, redaction, 'window').summary).toBe('close window 1');
+    expect(describeAction({ name: 'switchTab', tab: 1 }, redaction, 'tab').summary).toBe('switch to tab 2');
+
+    const switchTab = vi.fn(async () => undefined);
+    const closeTab = vi.fn(async () => undefined);
+    const { context: base } = fakeExecutorContext({ verbs: ['switchTab', 'closeTab'] });
+    const windowContext = {
+      ...base,
+      target: { ...base.target, platform: 'custom-desktop', screenKind: 'window' as const },
+      observe: async () => screen('b1', HOME, { path: 'TextEdit › Untitled', tabs: { count: 2, active: 2 } }),
+      actions: { ...base.actions, switchTab, closeTab },
+    };
+    const windowTools = grammarTools(windowContext);
+    expect(windowTools['switch_tab']?.description).toContain('Show another open window.');
+    expect(windowTools['switch_tab']?.description).not.toContain('stays in the background');
+    expect(windowTools['close_tab']?.description).toContain('Close an open window, numbered as switch_tab counts them.');
+    const switched = await windowTools['switch_tab']!.execute!({ tab: 2 }, { toolCallId: 's1', messages: [], context: undefined });
+    const switchedText = typeof switched === 'string' ? switched : switched.text;
+    expect(switchedText).toContain('Switched to window 2.');
+    expect(switchedText).toContain('window 2 of 2');
+    const closed = await windowTools['close_tab']!.execute!({ tab: 2 }, { toolCallId: 'c1', messages: [], context: undefined });
+    expect(typeof closed === 'string' ? closed : closed.text).toContain('Closed window 2.');
+
+    const defaultTools = grammarTools({ ...windowContext, target: { ...base.target, platform: 'custom-browser' } });
+    expect(defaultTools['switch_tab']?.description).toContain('Show another open tab.');
+    expect(defaultTools['close_tab']?.description).toContain('Close an open tab');
+
+    const makeEngine = (screenKind: ScreenKind | undefined, count: number): Engine => {
+      const screens = Array.from({ length: count }, (_, idx) => ({ id: `s-${String(idx + 1)}`, title: `S${String(idx + 1)}` }));
+      const handle: EngineSessionHandle = {
+        observe: async () => ({ root: { ref: { id: 'root', revision: '' }, role: 'window' }, viewport: { width: 800, height: 600 } }),
+        screens: {
+          ...(screenKind === undefined ? {} : { screenKind }),
+          list: async () => ({ screens, primaryId: screens[0]?.id, activeId: screens[0]?.id }),
+          focus: async () => undefined,
+          close: async () => undefined,
+        },
+        dispose: async () => undefined,
+      };
+      // Arbitrary platform label verifies core reads EngineScreens.screenKind rather than branching on platform names.
+      return defineEngine({
+        name: 'custom-engine',
+        version: '0.0.0',
+        platform: 'custom-platform',
+        start: async () => ({ launch: async () => handle, dispose: async () => undefined }),
+      });
+    };
+
+    const call = { signal: new AbortController().signal, timeoutMs: 5_000, origin: 'agent' as const };
+    const winOne = await attemptFixtures(makeEngine('window', 1));
+    expect(winOne.session.windows.screenKind).toBe('window');
+    await expect(winOne.session.app.switchTab(1, call)).rejects.toThrow('there is no window 2: 1 is open');
+    await expect(winOne.session.app.closeTab(0, call)).rejects.toThrow('the last open window cannot be closed');
+
+    const winTwo = await attemptFixtures(makeEngine('window', 2));
+    await expect(winTwo.session.app.closeTab(2, call)).rejects.toThrow('there is no window 3: 2 are open');
+
+    const defaultOne = await attemptFixtures(makeEngine(undefined, 1));
+    expect(defaultOne.session.windows.screenKind).toBe('tab');
+    await expect(defaultOne.session.app.switchTab(1, call)).rejects.toThrow('there is no tab 2: 1 is open');
+    await expect(defaultOne.session.app.closeTab(0, call)).rejects.toThrow('the last open tab cannot be closed');
+
+    const probeDispatcher = async (screenKind: ScreenKind | undefined) => {
+      let switchError: unknown;
+      let closeError: unknown;
+      let seenKind: ScreenKind | undefined;
+      const executor: StepExecutor = {
+        name: 'probe',
+        async runStep(context) {
+          seenKind = context.target.screenKind;
+          try {
+            await context.actions.switchTab(0);
+          } catch (cause) {
+            switchError = cause;
+          }
+          try {
+            await context.actions.closeTab(0);
+          } catch (cause) {
+            closeError = cause;
+          }
+          return { status: 'passed', summary: 'probed' };
+        },
+      };
+      const attempt = await attemptFixtures(makeEngine(screenKind, 2), { config: { agents: { default: { executor } } } });
+      await attempt.fixtures.agent.act('probe invalid screen numbers');
+      return { seenKind, switchError, closeError };
+    };
+
+    const windowProbe = await probeDispatcher('window');
+    expect(windowProbe.seenKind).toBe('window');
+    expect(windowProbe.switchError).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'switchTab requires a window number from 1' });
+    expect(windowProbe.closeError).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'closeTab requires a window number from 1' });
+
+    const defaultProbe = await probeDispatcher(undefined);
+    expect(defaultProbe.seenKind).toBe('tab');
+    expect(defaultProbe.switchError).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'switchTab requires a tab number from 1' });
+    expect(defaultProbe.closeError).toMatchObject({ code: 'INVALID_ARGUMENT', message: 'closeTab requires a tab number from 1' });
   });
 
   it('reports a changed and an added line, in document order, keyed by stable ids', () => {

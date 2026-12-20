@@ -4,7 +4,7 @@ import type { ExecutorActions, ExecutorNode, ExecutorObservation, ExecutorObserv
 import { GRAMMAR_TOOL_NAMES } from '@e2e-dev/core/lib/agent/action-names';
 import { imagePointToViewport } from '@e2e-dev/core/lib/agent/point-tap';
 import { createGrammarTools, grammarTools } from '@e2e-dev/core/lib/agent/primitives';
-import { ScreenPresenter } from '@e2e-dev/core/lib/agent/screen-update';
+import { ScreenPresenter, type ScreenKind } from '@e2e-dev/core/lib/agent/screen-update';
 import type { LocatorExpression, SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
@@ -69,6 +69,7 @@ async function harness(options: {
   readonly tabs?: () => ExecutorObservation['tabs'];
   readonly verbs?: readonly ExecutorVerb[];
   readonly platform?: string;
+  readonly screenKind?: ScreenKind;
   readonly appBase?: { readonly href: string; readonly origin: string };
   readonly isPrimary?: () => Promise<boolean | undefined>;
 }): Promise<Harness> {
@@ -94,9 +95,18 @@ async function harness(options: {
     ...(asked.tree === true && options.tree !== false ? { tree: listed(root) } : {}),
     ...(asked.pixels === true ? { pixels: { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png' as const, width: 1600, height: 1200, scale: 2, maskedRegionCount: 0 } } : {}),
   });
-  const context: StepExecutorContext = { ...base, target: { ...base.target, platform: options.platform ?? base.target.platform }, actions, observe };
+  const context: StepExecutorContext = {
+    ...base,
+    target: {
+      ...base.target,
+      platform: options.platform ?? base.target.platform,
+      ...(options.screenKind === undefined ? {} : { screenKind: options.screenKind }),
+    },
+    actions,
+    observe,
+  };
   let resolves = 0;
-  const presenter = new ScreenPresenter();
+  const presenter = new ScreenPresenter(options.screenKind === undefined ? {} : { screenKind: options.screenKind });
   const lines = new SessionTestLines({
     query: locateQuery,
     resolve: async (expression: LocatorExpression): Promise<readonly SemanticNode[]> => {
@@ -286,6 +296,7 @@ describe('SessionTestLines', () => {
       matches: { 'getByRole("button", name: "Save")': [save] },
       tabs: () => tabs,
       platform: 'macos',
+      screenKind: 'window',
       actions: { switchTab: ok, closeTab: ok },
     });
     expect(await session.run('tap', { target: 'n2' })).toMatch(/^Tapped #n2\.\nNo test line: it ran on window 2, and a test's screen and app stay on the first window; take that window from context\.screens\(\) and call it on that screen\.\n/);

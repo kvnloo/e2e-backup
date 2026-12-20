@@ -9,7 +9,7 @@ import { holdsSecret } from '../cache/tool-call.ts';
 import { type ActionTrace, type DerivedReason, type RecordedAction, type RecordedModel, type TraceEntry, type TraceTargetDescriptor } from '../cache/trace.ts';
 import { lockNotice, readRecording } from '../cache/store.ts';
 import type { StepCacheInfo } from '../run/steps.ts';
-import type { ScreenKind } from '../internal/screen-kind.ts';
+import type { ScreenKind } from '../engine/surface.ts';
 import type { JsonValue } from '../types.ts';
 import { enclosingRow } from './container-label.ts';
 import { parentsOf, type RecordableAction } from './actions.ts';

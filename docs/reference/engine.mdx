@@ -1626,7 +1626,10 @@ export interface EngineScreenTarget {
   readonly id: string;
 }
 
+export type ScreenKind = 'tab' | 'window';
+
 export interface EngineScreens {
+  readonly screenKind?: ScreenKind | undefined;
   list(call: EngineCall): Promise<EngineScreenList>;
   focus(options: EngineScreenTarget, call: EngineCall): Promise<void>;
   close(options: EngineScreenTarget, call: EngineCall): Promise<void>;
@@ -1638,6 +1641,7 @@ export interface EngineScreens {
 
 | Hook | Does |
 | --- | --- |
+| `screenKind` | Optional screen noun (`'tab'` or `'window'`, default `'tab'`) used in agent tool descriptions, screen headers, and session errors. |
 | `list` | Returns the open screens in the order they opened. Return `{ screens: [] }` before launch. For a named read such as `screen.title()`, check that the app is running. |
 | `focus({ id })` | Makes a screen the focused one, and brings it to the front where the platform has a front. |
 | `close({ id })` | Closes a screen. The engine focuses another when it was the focused one. |
@@ -1665,7 +1669,7 @@ export interface EngineScreens {
 | --- | --- |
 | `ACTION_FAILED` | A call names a screen that is not open. Never read another screen in its place. From the harness: `switch_tab` or `close_tab` with an index that has no open tab, or `close_tab` on the last open tab. |
 | `ENGINE_FAILURE` | From the harness: `list` or `open` returned a screen whose `id` is `first`. |
-| `ENGINE_FAILURE` | From the harness, as the handle opens: `screens` without `observe`. |
+| `ENGINE_FAILURE` | From the harness, as the handle opens: `screens` without `observe`, or a `screens.screenKind` other than `'tab'` or `'window'`. |
 
 ### Errors
 

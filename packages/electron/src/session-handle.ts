@@ -29,6 +29,7 @@ export function electronHandle(surface: ElectronSurface): EngineSessionHandle<El
       press: ({ key, modifiers }, call) => surface.pressKey(modifiers === undefined || modifiers.length === 0 ? key : [...modifiers, key].join('+'), call),
     },
     screens: {
+      screenKind: 'window',
       list: (call) => surface.screens(call),
       url: (call) => readWindow(surface, call, (window) => window.page.url()),
       title: (call) => readWindow(surface, call, (window) => surface.currentTitle(window, call)),

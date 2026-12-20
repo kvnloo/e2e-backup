@@ -13,12 +13,12 @@ import type {
   ViewportPoint,
   ViewportSize,
 } from './contract.ts';
-import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
+import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData, ScreenKind } from './index.ts';
 import type { LogLevel, LogLocation, ScreenScope } from '../types.ts';
 
 export type * from './contract.ts';
 export { EngineError } from './contract.ts';
-export type { EngineObserveOptions, EngineScreen, EngineStorageData } from './index.ts';
+export type { EngineObserveOptions, EngineScreen, EngineStorageData, ScreenKind } from './index.ts';
 
 export interface SessionCall extends EngineCall {
   readonly diagnostic?: boolean;
@@ -162,6 +162,7 @@ export interface SessionApp {
 export interface SessionWindows {
   readonly addressable: boolean;
   readonly opens: boolean;
+  readonly screenKind: ScreenKind;
   list(operation: SessionCall): Promise<EngineScreenList>;
   focus(id: string, operation: EngineCall): Promise<void>;
   close(id: string, operation: EngineCall): Promise<void>;

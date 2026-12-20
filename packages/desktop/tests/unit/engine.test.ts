@@ -228,6 +228,7 @@ describe('desktop(): runtime and handles', () => {
     const { runtime } = await started(undefined, { physicalInput: true });
     const handle = await runtime.launch({ signal });
     expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'screens']);
+    expect(handle.screens?.screenKind).toBe('window');
     await handle.dispose({ signal });
   });
 
