@@ -427,20 +427,20 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const opened = await bare.open({ engine: '@e2e-dev/desktop', app: FAKE_APP });
     const id = sessionId(opened);
     try {
-      expect(opened).not.toContain('npx e2e init');
-      expect(opened).not.toContain('e2e://guide');
-      expect(opened).not.toContain('Every action prints the test line');
-      expect(opened).not.toContain('- locate ');
-      expect(opened).not.toContain('- test_lines');
-      expect(opened).not.toContain('expect(locator):');
-      expect(opened).not.toContain('services: the config');
-      expect(opened).not.toContain('Secrets: fill(');
+      expect(opened.text).not.toContain('npx e2e init');
+      expect(opened.text).not.toContain('e2e://guide');
+      expect(opened.text).not.toContain('Every action prints the test line');
+      expect(opened.text).not.toContain('- locate ');
+      expect(opened.text).not.toContain('- test_lines');
+      expect(opened.text).not.toContain('expect(locator):');
+      expect(opened.text).not.toContain('services: the config');
+      expect(opened.text).not.toContain('Secrets: fill(');
 
-      const observed = await bare.call(id, 'observe', {}, { signal });
+      const { result: observed } = await bare.call(id, 'observe', {}, { signal });
       const observeText = observed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       const saveId = /#(n\d+) button "Save"/.exec(observeText)?.[1] ?? /#(\S+) button "Save"/.exec(observeText)![1]!;
       const locatesBefore = fakes.made[0]!.operations.filter((op) => op.method === 'locate').length;
-      const tapped = await bare.call(id, 'tap', { target: saveId }, { signal });
+      const { result: tapped } = await bare.call(id, 'tap', { target: saveId }, { signal });
       const tapText = tapped.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(tapped.isError).not.toBe(true);
       expect(tapText).toContain(`Tapped #${saveId}.`);
@@ -450,7 +450,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(fakes.made[0]!.operations.filter((op) => op.method === 'locate')).toHaveLength(locatesBefore);
 
       // Lean run_code labels outcomes as Steps rather than Test lines.
-      const script = await bare.call(id, 'run_code', { code: "await screen.getByRole('button', 'Save').tap();" }, { signal });
+      const { result: script } = await bare.call(id, 'run_code', { code: "await screen.getByRole('button', 'Save').tap();" }, { signal });
       const scriptText = script.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(script.isError).not.toBe(true);
       expect(scriptText).toContain('Steps: 1.');
@@ -463,11 +463,11 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const configLean = await bare.open({ testLines: false });
     const configLeanId = sessionId(configLean);
     try {
-      expect(configLean).not.toContain('- locate ');
-      expect(configLean).not.toContain('- test_lines');
-      expect(configLean).not.toContain('Every action prints the test line');
-      expect(configLean).toContain('services: the config');
-      expect(configLean).toContain('Secrets: fill(');
+      expect(configLean.text).not.toContain('- locate ');
+      expect(configLean.text).not.toContain('- test_lines');
+      expect(configLean.text).not.toContain('Every action prints the test line');
+      expect(configLean.text).toContain('services: the config');
+      expect(configLean.text).toContain('Secrets: fill(');
     } finally {
       await bare.close('done', configLeanId);
     }
@@ -476,13 +476,13 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const opted = await bare.open({ engine: '@e2e-dev/desktop', app: FAKE_APP, testLines: true });
     const optedId = sessionId(opted);
     try {
-      expect(opted).toContain('- locate ');
-      expect(opted).toContain('- test_lines');
-      expect(opted).toContain('e2e://guide');
-      const observed = await bare.call(optedId, 'observe', {}, { signal });
+      expect(opted.text).toContain('- locate ');
+      expect(opted.text).toContain('- test_lines');
+      expect(opted.text).toContain('e2e://guide');
+      const { result: observed } = await bare.call(optedId, 'observe', {}, { signal });
       const observeText = observed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       const saveId = /#(\S+) button "Save"/.exec(observeText)![1]!;
-      const tapped = await bare.call(optedId, 'tap', { target: saveId }, { signal });
+      const { result: tapped } = await bare.call(optedId, 'tap', { target: saveId }, { signal });
       const tapText = tapped.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(tapText).toContain('Test line: await screen.getByRole("button", "Save").tap();');
     } finally {
@@ -497,8 +497,8 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const opened = await sessions.open({ engine: '@e2e-dev/desktop', app: FAKE_APP });
     const id = sessionId(opened);
     try {
-      expect(opened).toContain('- activate: Bring the active window');
-      const activated = await sessions.call(id, 'activate', {}, { signal });
+      expect(opened.text).toContain('- activate: Bring the active window');
+      const { result: activated } = await sessions.call(id, 'activate', {}, { signal });
       const text = activated.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(activated.isError).not.toBe(true);
       expect(text).toMatch(/^Activated window "Main"\./);
@@ -512,10 +512,10 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     const authoring = await sessions.open({ engine: '@e2e-dev/desktop', app: FAKE_APP, testLines: true });
     const authoringId = sessionId(authoring);
     try {
-      const activated = await sessions.call(authoringId, 'activate', {}, { signal });
+      const { result: activated } = await sessions.call(authoringId, 'activate', {}, { signal });
       const text = activated.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(text).toContain('No test line: foreground activation has no test equivalent');
-      const draft = await sessions.call(authoringId, 'test_lines', {}, { signal });
+      const { result: draft } = await sessions.call(authoringId, 'test_lines', {}, { signal });
       const draftText = draft.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(draftText).toContain('// activate: no test line: foreground activation has no test equivalent');
     } finally {
@@ -525,7 +525,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     // An engine with no screens capability does not list activate.
     const plain = host(engines().next);
     const plainOpened = await plain.open({ engine: '@e2e-dev/mobile', app: FAKE_APP });
-    expect(plainOpened).not.toContain('- activate:');
+    expect(plainOpened.text).not.toContain('- activate:');
     await plain.close('done');
   });
 
@@ -559,16 +559,16 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     );
     const adHocId = sessionId(await callFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP }));
     try {
-      const obs = await callFail.call(adHocId, 'observe', {}, { signal });
+      const { result: obs } = await callFail.call(adHocId, 'observe', {}, { signal });
       const noteId = /#(\S+) textbox "Note"/.exec(obs.content.map((part) => ('text' in part ? part.text : '')).join('\n'))![1]!;
-      const failed = await callFail.call(adHocId, 'tap', { target: noteId }, { signal });
+      const { result: failed } = await callFail.call(adHocId, 'tap', { target: noteId }, { signal });
       const text = failed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(failed.isError).toBe(true);
       expect(text).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}');
       expect(text).not.toContain('desktop({ physicalInput: true })');
       expect(text).toContain('desktop({ attach: true })');
 
-      const scriptFailed = await callFail.call(
+      const { result: scriptFailed } = await callFail.call(
         adHocId,
         'run_code',
         { code: "console.log('desktop({ attach: true })'); await screen.getByRole('textbox').tap();" },
@@ -580,7 +580,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(scriptText).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}');
 
       // Assertions and user-thrown errors in run_code keep their original values untouched.
-      const assertionFailed = await callFail.call(
+      const { result: assertionFailed } = await callFail.call(
         adHocId,
         'run_code',
         { code: "expect('desktop({ attach: true })').toBe('ok');" },
@@ -591,7 +591,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(assertionText).toContain('desktop({ attach: true })');
       expect(assertionText).not.toContain('"attach": true');
 
-      const userThrow = await callFail.call(
+      const { result: userThrow } = await callFail.call(
         adHocId,
         'run_code',
         { code: "throw new Error('desktop({ attach: true })');" },
@@ -614,16 +614,16 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       }).next,
     );
     const closeId = sessionId(await closeFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP }));
-    const closedText = await closeFail.close('done', closeId);
-    expect(closedText).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}');
-    expect(closedText).not.toContain('desktop({ attach: true })');
+    const closed = await closeFail.close('done', closeId);
+    expect(closed.text).toContain('{"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}');
+    expect(closed.text).not.toContain('desktop({ attach: true })');
 
     // Call-time action failure in a config-file session keeps TypeScript config syntax.
     const configId = sessionId(await callFail.open({}));
     try {
-      const obs = await callFail.call(configId, 'observe', {}, { signal });
+      const { result: obs } = await callFail.call(configId, 'observe', {}, { signal });
       const noteId = /#(\S+) textbox "Note"/.exec(obs.content.map((part) => ('text' in part ? part.text : '')).join('\n'))![1]!;
-      const failed = await callFail.call(configId, 'tap', { target: noteId }, { signal });
+      const { result: failed } = await callFail.call(configId, 'tap', { target: noteId }, { signal });
       const text = failed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
       expect(failed.isError).toBe(true);
       expect(text).toContain('desktop({ physicalInput: true })');
@@ -641,23 +641,23 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     );
     const adHocNav = await navFail.open({ engine: '@e2e-dev/web', app: { url: 'http://127.0.0.1:4173' } });
     try {
-      expect(adHocNav).toContain('Opening http://127.0.0.1:4173/ failed:');
-      expect(adHocNav).toContain('{"engine": {"package": "@e2e-dev/web", "options": {"chromiumSandbox": false}}}');
-      expect(adHocNav).not.toContain('web({ chromiumSandbox: false })');
+      expect(adHocNav.text).toContain('Opening http://127.0.0.1:4173/ failed:');
+      expect(adHocNav.text).toContain('{"engine": {"package": "@e2e-dev/web", "options": {"chromiumSandbox": false}}}');
+      expect(adHocNav.text).not.toContain('web({ chromiumSandbox: false })');
     } finally {
       await navFail.close('done', sessionId(adHocNav));
     }
     const adHocPathNav = await navFail.open({ engine: '@e2e-dev/web', app: { url: 'http://127.0.0.1:4173' }, path: '/demo' });
     try {
-      expect(adHocPathNav).toContain('Opening /demo failed:');
-      expect(adHocPathNav).toContain('{"engine": {"package": "@e2e-dev/web", "options": {"chromiumSandbox": false}}}');
+      expect(adHocPathNav.text).toContain('Opening /demo failed:');
+      expect(adHocPathNav.text).toContain('{"engine": {"package": "@e2e-dev/web", "options": {"chromiumSandbox": false}}}');
     } finally {
       await navFail.close('done', sessionId(adHocPathNav));
     }
     const configNav = await navFail.open({ path: '/demo' });
     try {
-      expect(configNav).toContain('Opening /demo failed:');
-      expect(configNav).toContain('web({ chromiumSandbox: false })');
+      expect(configNav.text).toContain('Opening /demo failed:');
+      expect(configNav.text).toContain('web({ chromiumSandbox: false })');
     } finally {
       await navFail.close('done', sessionId(configNav));
     }
