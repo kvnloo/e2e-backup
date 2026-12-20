@@ -188,6 +188,8 @@ describe('console messages and uncaught errors', () => {
     const date = await screen.evaluate(() => {
       const at = new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
       console.log('plain', { id: 7 }, [1, 'two']);
+      // oxlint-disable-next-line no-sparse-arrays -- the holes are what the logged text must keep
+      console.log('sparse', [, , 'x', , 5, ,]);
       console.log('at', at);
       console.log('pattern', /^\d+$/g);
       console.log('cache', new Map([['user', 1]]), new Set(['a', 'b']));
@@ -205,6 +207,7 @@ describe('console messages and uncaught errors', () => {
       'pending Promise',
       'plain {id: 7} [1, two]',
       'request URL',
+      'sparse [empty x 2, x, empty, 5, empty]',
     ]);
   });
 
