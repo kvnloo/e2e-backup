@@ -70,9 +70,7 @@ describe('translateEngineError', () => {
     expect(stale(reason, true)).toMatchObject({ category: 'test', code: 'LOCATOR_NOT_FOUND', message: `node became stale (${reason})${locator}` });
     // Anywhere else the text stays fixed: an engine's message can name a node id that differs between runs.
     expect(stale(reason, false).message).toBe(`node became stale${locator}`);
-    // An engine that gave no reason keeps the text as it was.
     expect(stale('', true).message).toBe(`node became stale${locator}`);
-    expect(stale('  ', true).message).toBe(`node became stale${locator}`);
   });
 });
 

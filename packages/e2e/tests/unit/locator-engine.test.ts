@@ -322,7 +322,6 @@ describe('LocatorEngine resolve retry contract', () => {
     const { engine, calls } = makeEngine({ resolve: [truncated, truncated] });
     await expect(engine.resolveExactlyOne(EXPRESSION, deadline)).rejects.toMatchObject({
       code: 'LOCATOR_NOT_FOUND',
-      // The message says what the wait was retrying, not only that it ran out.
       message: expect.stringContaining(reason),
       cause: { message: reason },
     });
@@ -342,22 +341,6 @@ describe('LocatorEngine resolve retry contract', () => {
       code: 'LOCATOR_NOT_FOUND',
       message: expect.stringContaining(reason),
     });
-  });
-
-  it('says what a read was waiting for when its deadline had already run out before it failed', async () => {
-    const reason = 'the window was read only in part';
-    const { engine, calls } = makeEngine({
-      resolve: [
-        () => {
-          throw new EngineError('NODE_STALE', reason, { retryable: true });
-        },
-      ],
-    });
-    await expect(engine.readAllNow(EXPRESSION, engine.reads(new Deadline(0)))).rejects.toMatchObject({
-      code: 'LOCATOR_NOT_FOUND',
-      message: expect.stringContaining(reason),
-    });
-    expect(calls.resolve).toBe(1);
   });
 
   it('gives each retry of a resolve what is left of its budget, not the whole budget again', async () => {

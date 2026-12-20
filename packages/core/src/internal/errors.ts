@@ -334,15 +334,6 @@ export function combineExitCodes(codes: readonly number[]): 0 | 1 | 2 | 3 | 4 | 
 }
 
 /**
- * The engine's reason for asking to read again, in brackets after the
- * runner's own text. Empty when the engine gave none.
- */
-function staleReason(message: string): string {
-  const reason = message.trim();
-  return reason === '' ? '' : ` (${reason})`;
-}
-
-/**
  * Canonical EngineError -> runner taxonomy mapping.
  * Applies to every engine surface: lifecycle, app, screen, artifacts,
  * state capture/restore, and observation. Non-EngineError causes become
@@ -360,8 +351,10 @@ export function translateEngineError(cause: unknown, suffix = '', waited = false
   const engineError = asEngineError(cause);
   if (engineError !== undefined) {
     switch (engineError.code) {
-      case 'NODE_STALE':
-        return new TestError('LOCATOR_NOT_FOUND', `node became stale${waited ? staleReason(engineError.message) : ''}${suffix}`, { cause });
+      case 'NODE_STALE': {
+        const reason = waited && engineError.message !== '' ? ` (${engineError.message})` : '';
+        return new TestError('LOCATOR_NOT_FOUND', `node became stale${reason}${suffix}`, { cause });
+      }
       case 'FRAME_NOT_FOUND':
         return new TestError('LOCATOR_NOT_FOUND', `${engineError.message}${suffix}`, { cause });
       case 'FRAME_AMBIGUOUS':
