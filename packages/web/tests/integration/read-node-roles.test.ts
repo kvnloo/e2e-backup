@@ -198,6 +198,23 @@ describe('role mapping', () => {
     expect(await page.getByRole('img', { name: 'Close', exact: true }).getAttribute('data-testid')).toBe('titled');
   });
 
+  it('lists the controls and text an inline svg draws under its image, as Playwright does', async () => {
+    await page.setContent(`
+      <svg width="300" height="40" aria-label="Office map" data-testid="map">
+        <circle cx="20" cy="20" r="14" role="button" aria-label="Berlin" tabindex="0" data-testid="berlin"/>
+        <a href="/offices/rome" aria-label="Rome office" data-testid="rome"><circle cx="60" cy="20" r="14"/></a>
+        <text x="100" y="30" data-testid="label">Paris</text>
+      </svg>
+    `);
+    const { tree } = await capture();
+    const map = flatten(tree).find((node) => node.testId === 'map');
+    expect(map?.children?.map((node) => [node.testId, node.role, node.name ?? node.text])).toEqual([
+      ['berlin', 'button', 'Berlin'],
+      ['rome', 'link', 'Rome office'],
+      ['label', undefined, 'Paris'],
+    ]);
+  });
+
   it('ignores a presentational role a focusable control or a global ARIA attribute contradicts, as getByRole does', async () => {
     await page.setContent(`
       <style>${EMPTY_BOXES}</style>

@@ -143,6 +143,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     'next-route-announcer',
   ];
   const OPAQUE_TAGS = ['svg', 'math', 'canvas', 'video', 'audio'];
+  // What in an inline SVG can carry a role, a name, or text of its own.
+  const SVG_LISTED = 'a, text, title, foreignObject, [role], [tabindex], [aria-label], [aria-labelledby]';
   /**
    * Tags a `contenteditable` never makes an editing host. A drawn or embedded
    * surface and a void element hold no DOM text to edit; a native control (a
@@ -3227,7 +3229,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       }
       return;
     }
-    if (OPAQUE_TAGS.indexOf(tag) !== -1) return;
+    // An inline SVG lists what a role locator finds in it (a pin marked `role="button"`, a link, a chart's labels), as
+    // Chromium's tree and Playwright's snapshot do. One drawn of shapes alone, an icon or a map of thousands of paths,
+    // holds nothing to list, and the query keeps the walk out of it.
+    if (OPAQUE_TAGS.indexOf(tag) !== -1 && (tag !== 'svg' || el.querySelector(SVG_LISTED) === null)) return;
     // The element keeps its box, and nothing under it renders (`isSkippedContent`).
     if (skipsContents(el, style)) return;
     for (const child of childrenOf(el)) walk(child, nextParent);
