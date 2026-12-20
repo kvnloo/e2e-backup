@@ -2493,11 +2493,16 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return 'none';
   };
 
-  /** Hidden elements can still have a layout box, even though innerText skips their text. */
+  /**
+   * Hidden elements can still have a layout box, even though innerText skips their text. One that shows no text reads
+   * its DOM text, as a browser's text query does; one a visible descendant draws text in reads only that text.
+   */
   const projectedText = (el: Element, style: CSSStyleDeclaration | undefined): string => {
     if (projection.lineText) return lineTextOf(el);
     // Size alone says nothing about visibility. Reading textContent from a zero-sized body could include scripts and styles.
-    return style?.visibility === 'visible' ? shadowTextOf(el) : paintableTextOf(el);
+    if (style?.visibility === 'visible') return shadowTextOf(el);
+    const shown = style === undefined || !isHtml(el) ? '' : shadowTextOf(el);
+    return shown.trim() === '' ? paintableTextOf(el) : shown;
   };
 
   /**
