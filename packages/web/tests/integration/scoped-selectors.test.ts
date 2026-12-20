@@ -93,6 +93,8 @@ describe('a selector scoped inside a locator', () => {
   ])('matches Playwright for %s', async (_case, scope, selector, expected) => {
     expect(await playwright(page.locator(scope).locator(selector))).toEqual(expected);
     expect(await located(css(selector, css(scope)))).toEqual(expected);
+    // A position over a selector within a selector is read in the page, from the same matches in the same order.
+    expect(await located({ kind: 'index', source: css(selector, css(scope)), index: 'last' })).toEqual(expected.slice(-1));
   });
 
   it('scopes under semantic, filtered, positioned, and union locators the way Playwright does', async () => {

@@ -495,8 +495,17 @@ function compileWebRoleNameMatcher(pattern: TextPattern): (raw: string) => boole
   return (raw) => re.test(normalizeWebRoleName(raw));
 }
 
-/** Extracts an in-page narrowing plan for a pure main-frame selector wrapped in text filters and/or positional indexes. */
-function selectorNarrowPlan(expression: LocatorExpression): { readonly selector: string; readonly steps: readonly SelectorNarrowStep[] } | undefined {
+function scopeSelectors(scope: LocatorExpression | undefined): readonly string[] | undefined {
+  if (scope === undefined) return [];
+  if (scope.kind !== 'custom') return undefined;
+  const node = webNode(scope);
+  if (node.kind !== 'selector') return undefined;
+  const outer = scopeSelectors(node.scope);
+  return outer === undefined ? undefined : [...outer, node.selector];
+}
+
+/** Extracts an in-page narrowing plan for a pure main-frame selector, within selectors or none, wrapped in text filters and/or positional indexes. */
+function selectorNarrowPlan(expression: LocatorExpression): { readonly selector: string; readonly within: readonly string[]; readonly steps: readonly SelectorNarrowStep[] } | undefined {
   const reversed: SelectorNarrowStep[] = [];
   let current: LocatorExpression = expression;
   for (;;) {
@@ -513,8 +522,9 @@ function selectorNarrowPlan(expression: LocatorExpression): { readonly selector:
     }
     if (current.kind === 'custom') {
       const node = webNode(current);
-      if (node.kind === 'selector' && node.scope === undefined && reversed.length > 0) {
-        return { selector: node.selector, steps: reversed.toReversed() };
+      const within = node.kind === 'selector' ? scopeSelectors(node.scope) : undefined;
+      if (within !== undefined && reversed.length > 0) {
+        return { selector: node.selector, within, steps: reversed.toReversed() };
       }
     }
     return undefined;
@@ -577,11 +587,14 @@ export async function locate(page: CdpPage, requested: LocatorExpression, option
   const labelPatterns = labelPatternsOf(expression);
   const labelPatternEntries = [...labelPatterns.entries()];
   const steps = framed ? frameChainSteps(expression) : undefined;
-  const filter = framed ? undefined : directFilter(expression);
+  // A narrowed chain lists only what the page kept of its one selector, wherever that selector runs from.
+  const narrowFilter: AllCandidateFilter | undefined = narrowPlan === undefined ? undefined : { kind: 'keep' };
+  const filter = framed ? undefined : (narrowFilter ?? directFilter(expression));
   const filtered = filter !== undefined || steps !== undefined;
   const displayValueQueried = filter?.kind !== 'displayValue' && allParts(expression).some((part) => part.kind === 'query' && part.query.kind === 'displayValue');
   const frameSelectors = framed && steps === undefined ? new Set<string>() : undefined;
-  const selectors = steps === undefined ? [...selectorsOf(expression, new Set(), frameSelectors)] : [];
+  const listed = narrowPlan === undefined ? selectorsOf(expression, new Set(), frameSelectors) : new Set([narrowPlan.selector]);
+  const selectors = steps === undefined ? [...listed] : [];
   return readThroughNavigation(page, deadline, signal, async () => {
     const main = page.mainFrame;
     const read = await walkFrames(
@@ -599,7 +612,7 @@ export async function locate(page: CdpPage, requested: LocatorExpression, option
         ...(displayValueQueried ? { valued: true } : {}),
         ...(steps === undefined ? {} : { steps }),
         ...(observedFrames === undefined ? {} : { observedFrames }),
-        ...(narrowPlan === undefined ? {} : { narrow: narrowPlan.steps }),
+        ...(narrowPlan === undefined ? {} : { narrow: narrowPlan.steps, narrowWithin: narrowPlan.within }),
         deadline,
         signal,
       },

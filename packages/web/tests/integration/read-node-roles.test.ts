@@ -736,7 +736,7 @@ describe('HTML-AAM implicit roles in Chromium role queries', () => {
     expect(rawMatched.map((node) => node.testId)).toEqual(['btn']);
   });
 
-  it('filters testId candidates by value in-page past 50000 elements and fails broad queries with at most 50000', async () => {
+  it('filters testId candidates by value and positions a selector within another in-page past 50000 elements, and fails broad queries with at most 50000', async () => {
     const tab = await testPage(handle);
     await tab.setContent('<div id="root"></div>');
     await tab.evaluate(() => {
@@ -753,6 +753,9 @@ describe('HTML-AAM implicit roles in Chromium role queries', () => {
     expect(exact.map((node) => node.testId)).toEqual(['r1234']);
     const regex = await handle.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'regexp', source: '^r1234$', flags: '' } } }, op);
     expect(regex.map((node) => node.testId)).toEqual(['r1234']);
+    const within: LocatorExpression = { kind: 'custom', type: 'selector', value: 'span', scope: { kind: 'custom', type: 'selector', value: '#root' } };
+    const last = await handle.locate({ kind: 'index', source: within, index: 'last' }, op);
+    expect(last.map((node) => node.testId)).toEqual(['r50000']);
     await expect(
       handle.locate({ kind: 'query', query: { kind: 'testId', value: { kind: 'regexp', source: '^r', flags: '' } } }, op),
     ).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('at most 50000 candidates') });
