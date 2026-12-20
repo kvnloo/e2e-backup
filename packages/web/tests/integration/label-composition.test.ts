@@ -132,4 +132,13 @@ describe('an exact label query composed as a has filter', () => {
     const observed = await handle.observe({}, op);
     expect(JSON.stringify(observed.root)).toContain('Fix login');
   });
+
+  it('matches a field by the exact text of its hidden native label', async () => {
+    const page = await testPage(handle);
+    await page.setContent(`
+      <label for="reference" hidden>Reference code</label>
+      <input id="reference" data-testid="reference">
+    `);
+    expect(await testIds(byLabel('Reference code', true))).toEqual(['reference']);
+  });
 });

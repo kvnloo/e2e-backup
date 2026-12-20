@@ -1384,7 +1384,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (ariaLabel !== null && ariaLabel.trim() !== '') labels.push(ariaLabel.trim());
     for (const name of referencedNamesOf(el, nameWalk([], false)) ?? []) labels.push(name);
     for (const label of associatedLabels(el)) {
-      const text = nameTextOf(label, false);
+      // A hidden label still labels its control (`labels` lists it, and Playwright's `getByLabel` finds the control by
+      // it), so it reads whole, as a hidden `aria-labelledby` target does.
+      const text = isReferenceHidden(label)
+        ? childrenNameOf(label, { ...nameWalk([label], false), hiddenAllowed: true }).replace(/\s+/g, ' ').trim()
+        : nameTextOf(label, false);
       if (text !== '') labels.push(text);
     }
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
