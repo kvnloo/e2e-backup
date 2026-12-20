@@ -132,4 +132,14 @@ describe('an exact label query composed as a has filter', () => {
     const observed = await handle.observe({}, op);
     expect(JSON.stringify(observed.root)).toContain('Fix login');
   });
+
+  it('matches a label whose parts a flex layout blockifies as one word, and as the spaced name the tree shows', async () => {
+    const page = await testPage(handle);
+    await page.setContent(`
+      <label for="account" style="display: flex"><span>계정</span><span>번호</span></label>
+      <input id="account" data-testid="account">
+    `);
+    expect(await testIds(byLabel('계정번호', true))).toEqual(['account']);
+    expect(await testIds(byLabel('계정 번호', true))).toEqual(['account']);
+  });
 });

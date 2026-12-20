@@ -793,6 +793,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     readonly visited: Set<Element>;
     readonly accessible: boolean;
     readonly fromContent: boolean;
+    // A space on each side of a block-level child and of a `<br>`, as a name reads them (`childrenNameOf`).
+    readonly spacesBlocks: boolean;
   }
 
   /** Computed style of any element, SVG included, or undefined in a document with no view, memoized for the duration of this read. */
@@ -824,12 +826,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   };
 
   /** A walk from the top, with the elements that may not contribute again already visited. */
-  const nameWalk = (visited: readonly Element[], accessible: boolean, fromContent = false): NameWalk => ({
+  const nameWalk = (visited: readonly Element[], accessible: boolean, fromContent = false, spacesBlocks = true): NameWalk => ({
     inReference: false,
     hiddenAllowed: false,
     visited: new Set(visited),
     accessible,
     fromContent,
+    spacesBlocks,
   });
 
   /**
@@ -993,6 +996,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
           visited: walk.visited,
           accessible: walk.accessible,
           fromContent: false,
+          spacesBlocks: walk.spacesBlocks,
         }),
       );
     }
@@ -1165,6 +1169,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
             visited: walk.visited,
             accessible: true,
             fromContent: false,
+            spacesBlocks: walk.spacesBlocks,
           })
             .replace(/\s+/g, ' ')
             .trim())
@@ -1234,7 +1239,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       const style = styleOf(child);
       const token = contentNameOf(child, style, walk);
       const block = tagOf(child) === 'BR' || (style?.display ?? 'inline') !== 'inline';
-      out += block ? ` ${token} ` : token;
+      out += block && walk.spacesBlocks ? ` ${token} ` : token;
     }
     const owns = getAttr(el, 'aria-owns');
     if (owns !== null && owns.trim() !== '') {
@@ -1246,7 +1251,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         const style = styleOf(owned);
         const token = contentNameOf(owned, style, walk);
         const block = tagOf(owned) === 'BR' || (style?.display ?? 'inline') !== 'inline';
-        out += block ? ` ${token} ` : token;
+        out += block && walk.spacesBlocks ? ` ${token} ` : token;
       }
     }
     return walk.accessible ? out + afterContentOf(el) : out;
@@ -1281,13 +1286,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * `fromContent` when accname names `el` from its content, so each
    * descendant's role decides whether its content counts.
    */
-  const nameTextOf = (el: Element, accessible: boolean, named: Element = el, fromContent = false): string => {
+  const nameTextOf = (el: Element, accessible: boolean, named: Element = el, fromContent = false, spacesBlocks = true): string => {
     const style = styleOf(el);
     // A `display: contents` element with `visibility: hidden` stays exposed when a descendant restores `visibility: visible`.
     const contentsRoot = style?.display === 'contents' && (getAttr(el, 'aria-hidden') ?? '').toLowerCase() !== 'true';
     if (!contentsRoot && isNameHidden(el, style)) return '';
     if (NAME_OPAQUE_TAGS.has(tagOf(el))) return '';
-    return childrenNameOf(el, nameWalk([el, named], accessible, fromContent)).replace(/\s+/g, ' ').trim();
+    return childrenNameOf(el, nameWalk([el, named], accessible, fromContent, spacesBlocks)).replace(/\s+/g, ' ').trim();
   };
 
   // NOSCRIPT: with scripts on, its content is raw markup that renders nothing, though its computed display is inline.
@@ -1386,6 +1391,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     for (const label of associatedLabels(el)) {
       const text = nameTextOf(label, false);
       if (text !== '') labels.push(text);
+      // Parts a layout blockifies (flex or grid items) can spell one word, which the label reads as without the spaces a
+      // name puts between blocks, as Playwright's `getByLabel` reads it. The spaced form stays: the tree names the control by it.
+      const joined = nameTextOf(label, false, label, false, false);
+      if (joined !== '' && joined !== text) labels.push(joined);
     }
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
     return shown.length === 0 ? null : shown;
@@ -1550,6 +1559,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         visited: new Set([el]),
         accessible: true,
         fromContent: false,
+        spacesBlocks: true,
       })
         .replace(/\s+/g, ' ')
         .trim();
