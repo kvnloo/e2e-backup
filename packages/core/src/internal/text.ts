@@ -220,16 +220,18 @@ export function matchesText(actual: string, pattern: TextPattern): boolean {
   return compareText(actual, pattern, DEFAULT_MATCH_COMPARISON);
 }
 
+function selectTextReader(normalize: boolean, normalizeUnicode: boolean): (text: string) => string {
+  if (!normalize) return (text) => text;
+  if (normalizeUnicode) return normalizeForMatch;
+  return normalizeText;
+}
+
 export function compileTextMatcher(
   pattern: TextPattern,
   comparison: TextComparison = DEFAULT_MATCH_COMPARISON,
 ): (actual: string) => boolean {
   const normalizeUnicode = comparison.normalize && comparison.normalizeUnicode !== false;
-  const read = !comparison.normalize
-    ? (text: string): string => text
-    : normalizeUnicode
-      ? normalizeForMatch
-      : normalizeText;
+  const read = selectTextReader(comparison.normalize, normalizeUnicode);
   if (pattern.kind === 'regexp') {
     const { source, flags } = pattern;
     const normalizedSource = normalizeUnicode ? normalizeRegexpSource(source, flags) : source;
