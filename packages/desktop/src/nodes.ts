@@ -801,29 +801,35 @@ export function projectSnapshot(
     const kept: RawNode[] = [];
     const underHidden = new Map<RawNode, 'scrolled' | 'other'>();
     let wrapperCut = false;
-    const collect = (child: RawNode, throughHidden: HiddenAbove, target: RawNode[]): void => {
-      if (transparent(child)) {
-        if (child.states?.includes('focused') === true && child.states?.includes('disabled') === true && focusedDisabled === undefined) {
-          const droppedRole = ROLE_MAP[child.role] ?? (child.role === 'unknown' ? undefined : child.role);
-          focusedDisabled = droppedRole === undefined ? {} : { role: droppedRole };
-        }
-        if (childrenCut(child)) wrapperCut = true;
-        const hiddenWrapper = wrapperVisibility(child, throughHidden);
-        const lifted: RawNode[] = [];
-        for (const grandchild of child.children ?? []) collect(grandchild, hiddenWrapper, lifted);
-        const ordered = forObservation && child.role === 'group' ? orderStaticSummaryChildren(lifted) : lifted;
-        target.push(...ordered);
-      } else {
+    const collect = (child: RawNode, throughHidden: HiddenAbove, target: RawNode[]): number => {
+      if (!transparent(child)) {
         target.push(child);
         if (throughHidden !== false) underHidden.set(child, throughHidden);
+        return 0;
       }
+      if (child.states?.includes('focused') === true && child.states?.includes('disabled') === true && focusedDisabled === undefined) {
+        const droppedRole = ROLE_MAP[child.role] ?? (child.role === 'unknown' ? undefined : child.role);
+        focusedDisabled = droppedRole === undefined ? {} : { role: droppedRole };
+      }
+      if (childrenCut(child)) wrapperCut = true;
+      const hiddenWrapper = wrapperVisibility(child, throughHidden);
+      const lifted: RawNode[] = [];
+      let innerWrappers = 0;
+      for (const grandchild of child.children ?? []) innerWrappers += collect(grandchild, hiddenWrapper, lifted);
+      const ordered =
+        forObservation && child.role === 'group' && innerWrappers < 2 ? orderStaticSummaryChildren(lifted) : lifted;
+      target.push(...ordered);
+      return lifted.length > 0 ? Math.max(1, innerWrappers) : 0;
     };
-    for (const child of node.children ?? []) collect(child, false, kept);
-    const orderedKept = forObservation && SUMMARY_GROUP_ROLES.has(node.role) ? orderStaticSummaryChildren(kept) : kept;
+    let liftedWrappers = 0;
+    for (const child of node.children ?? []) liftedWrappers += collect(child, false, kept);
+    const orderedKept =
+      forObservation && SUMMARY_GROUP_ROLES.has(node.role) && liftedWrappers < 2 ? orderStaticSummaryChildren(kept) : kept;
     const isConcealed = (entry: RawNode): boolean => concealed(entry) || underHidden.has(entry);
     const tableColumns = forObservation && TABLE_ROLES.has(node.role) ? extractColumnHeaders(node.children ?? [], isConcealed) : undefined;
     const rowCells = forObservation && ROW_ROLES.has(node.role) && activeColumns.length > 0 ? mapRowCells(orderedKept, activeColumns) : undefined;
-    const propagatedColumns = forObservation ? (tableColumns ?? (TABLE_WRAPPER_ROLES.has(node.role) ? activeColumns : [])) : [];
+    const inheritedColumns = TABLE_WRAPPER_ROLES.has(node.role) ? activeColumns : [];
+    const propagatedColumns = forObservation ? (tableColumns ?? inheritedColumns) : [];
     const tally = (named: boolean): Map<string, number> => {
       const counts = new Map<string, number>();
       for (const child of orderedKept) counts.set(identityOf(child, named), (counts.get(identityOf(child, named)) ?? 0) + 1);
@@ -985,6 +991,26 @@ function hasHorizontalSpan(bounds: Rect | undefined): bounds is Rect {
   return bounds !== undefined && bounds.width > 0;
 }
 
+/** Collects visible child text without trimming so core's secret ledger can redact exact whitespace-padded secrets before display. */
+function rawContentText(node: RawNode, isConcealed: (entry: RawNode) => boolean): string | undefined {
+  const texts: string[] = [];
+  const collect = (parent: RawNode): void => {
+    for (const child of parent.children ?? []) {
+      if (isConcealed(child)) continue;
+      const shown = TEXT_ROLES.has(child.role) ? shownText(child) : undefined;
+      if (shown === undefined) collect(child);
+      else texts.push(shown);
+    }
+  };
+  collect(node);
+  return label(texts.join(' '));
+}
+
+/** Whether a container may wrap column headers without starting a nested table. */
+function isHeaderContainer(node: RawNode): boolean {
+  return node.role === 'group' || node.role === 'row' || transparent(node);
+}
+
 interface ExtractedColumnHeader extends ColumnHeader {
   /** Fallback text from a single ambiguous statictext child inside an unnamed column, used only if no sibling header button resolves it. */
   readonly fallbackText?: string | undefined;
@@ -1020,7 +1046,7 @@ function headerChildLabel(
         continue;
       }
       if (COLUMN_HEADER_ROLES.has(child.role)) {
-        const controlName = normalizeColumnName(label(child.name) ?? contentText(child, false));
+        const controlName = normalizeColumnName(label(child.name) ?? rawContentText(child, isConcealed));
         if (controlName !== undefined && explicitHeader === undefined) {
           explicitHeader = { name: controlName, bounds: hasHorizontalSpan(child.bounds) ? child.bounds : undefined };
         }
@@ -1028,7 +1054,7 @@ function headerChildLabel(
       }
       if (child.role === 'button') {
         buttonCount += 1;
-        const controlName = normalizeColumnName(label(child.name) ?? contentText(child, false));
+        const controlName = normalizeColumnName(label(child.name) ?? rawContentText(child, isConcealed));
         if (controlName !== undefined && buttonCount === 1) {
           singleButton = { name: controlName, bounds: hasHorizontalSpan(child.bounds) ? child.bounds : undefined };
         }
@@ -1044,7 +1070,7 @@ function headerChildLabel(
         }
         continue;
       }
-      if (child.role === 'group') {
+      if (child.role === 'group' || transparent(child)) {
         visit(child);
       }
     }
@@ -1079,12 +1105,12 @@ function toColumnHeader(node: RawNode, isConcealed: (entry: RawNode) => boolean,
 function containsColumnHeaders(node: RawNode): boolean {
   for (const child of node.children ?? []) {
     if (COLUMN_HEADER_ROLES.has(child.role)) return true;
-    if ((child.role === 'group' || child.role === 'row') && containsColumnHeaders(child)) return true;
+    if (isHeaderContainer(child) && containsColumnHeaders(child)) return true;
   }
   return false;
 }
 
-/** Collects `column`/`columnheader` nodes under a table's visible header group or header row without crossing into nested tables. */
+/** Collects `column`/`columnheader` nodes under a table's visible header group, header row, or transparent wrapper without crossing into nested tables. */
 function collectHeaderNodes(
   node: RawNode,
   out: ExtractedColumnHeader[],
@@ -1094,7 +1120,7 @@ function collectHeaderNodes(
   for (const child of node.children ?? []) {
     if (COLUMN_HEADER_ROLES.has(child.role)) {
       out.push(toColumnHeader(child, isConcealed, dataRowTop));
-    } else if ((child.role === 'group' || child.role === 'row') && !isConcealed(child)) {
+    } else if (isHeaderContainer(child) && !isConcealed(child)) {
       collectHeaderNodes(child, out, isConcealed, dataRowTop);
     }
   }
@@ -1145,7 +1171,7 @@ function dataRowBoundsSummary(children: readonly RawNode[], isConcealed: (entry:
         const spans: { readonly left: number; readonly right: number }[] = [];
         collectCells(child.children ?? [], rowHasBounds, spans);
         if (spans.length > 0 && rowCellSpans.length < 20) rowCellSpans.push(spans);
-      } else if (TABLE_WRAPPER_ROLES.has(child.role)) {
+      } else if (TABLE_WRAPPER_ROLES.has(child.role) || transparent(child)) {
         visit(child.children ?? []);
       }
     }
@@ -1170,7 +1196,7 @@ function collectHeaderButtons(
   const pushButton = (node: RawNode, fromHeaderGroup: boolean): void => {
     if (node.role !== 'button' || isConcealed(node) || !hasHorizontalSpan(node.bounds) || node.bounds.height <= 0) return;
     if (minRowBottom !== undefined && node.bounds.y >= minRowBottom) return;
-    const name = normalizeColumnName(label(node.name) ?? contentText(node, false));
+    const name = normalizeColumnName(label(node.name) ?? rawContentText(node, isConcealed));
     if (name !== undefined) buttons.push({ name, bounds: node.bounds, fromHeaderGroup });
   };
   const visit = (nodes: readonly RawNode[]): void => {
@@ -1186,6 +1212,8 @@ function collectHeaderButtons(
         } else if (transparent(child)) {
           visit(groupChildren);
         }
+      } else if (transparent(child)) {
+        visit(child.children ?? []);
       }
     }
   };
@@ -1303,7 +1331,7 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
   for (const child of children) {
     if (COLUMN_HEADER_ROLES.has(child.role)) {
       headers.push(toColumnHeader(child, isConcealed, rowSummary.minRowTop));
-    } else if ((child.role === 'group' || child.role === 'row') && !isConcealed(child)) {
+    } else if (isHeaderContainer(child) && !isConcealed(child)) {
       collectHeaderNodes(child, headers, isConcealed, rowSummary.minRowTop);
     }
   }
@@ -1386,7 +1414,8 @@ function extractColumnHeaders(children: readonly RawNode[], isConcealed: (entry:
 
 /**
  * Maps a row or outline item's direct cell children to their column header
- * names: by largest horizontal bounds overlap when both carry positive width,
+ * names: by largest horizontal bounds overlap covering at least half the cell's
+ * width when both carry positive width (skipping multi-column spanning cells),
  * then falling back to column index for cells where at least one side lacks
  * bounds whenever cell count equals header count and geometric matches agree
  * with positional indices.
@@ -1414,7 +1443,7 @@ function mapRowCells(children: readonly RawNode[], columns: readonly ColumnHeade
           bestColumnIndex = colIndex;
         }
       }
-      if (bestColumnIndex !== undefined) {
+      if (bestColumnIndex !== undefined && bestOverlap >= candidate.bounds.width * 0.5) {
         matchedColumnIndex.set(index, bestColumnIndex);
         const name = columns[bestColumnIndex]?.name;
         if (name !== undefined) matched.set(candidate, name);

@@ -1333,6 +1333,127 @@ describe('projectSnapshot', () => {
       { forObservation: true },
     );
     expect(all(padded.root).find((node) => node.role === 'cell')?.attributes?.['column']).toBe('  Q7pX9  ');
+
+    // Unnamed header buttons and columnheaders with child statictext also keep raw whitespace untrimmed for secret redaction.
+    const paddedFromChild = projectSnapshot(
+      {
+        snapshot_id: 's-pad-child',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                {
+                  role: 'group',
+                  children: [
+                    {
+                      role: 'button',
+                      bounds: { x: 0, y: 0, width: 100, height: 20 },
+                      children: [{ role: 'statictext', value: '  Q7pX9  ' }],
+                    },
+                    {
+                      role: 'column',
+                      bounds: { x: 100, y: 0, width: 100, height: 20 },
+                      children: [
+                        {
+                          role: 'button',
+                          bounds: { x: 100, y: 0, width: 100, height: 20 },
+                          children: [{ role: 'statictext', value: '  R8mK2  ' }],
+                        },
+                      ],
+                    },
+                    {
+                      role: 'column',
+                      bounds: { x: 200, y: 0, width: 100, height: 20 },
+                      children: [
+                        {
+                          role: 'columnheader',
+                          bounds: { x: 200, y: 0, width: 100, height: 20 },
+                          children: [{ role: 'statictext', value: '  S9nL3  ' }],
+                        },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  role: 'row',
+                  bounds: { x: 0, y: 20, width: 300, height: 20 },
+                  children: [
+                    { role: 'cell', name: 'a', bounds: { x: 0, y: 20, width: 100, height: 20 } },
+                    { role: 'cell', name: 'b', bounds: { x: 100, y: 20, width: 100, height: 20 } },
+                    { role: 'cell', name: 'c', bounds: { x: 200, y: 20, width: 100, height: 20 } },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(all(paddedFromChild.root).filter((node) => node.role === 'cell').map((node) => node.attributes?.['column'])).toEqual([
+      '  Q7pX9  ',
+      '  R8mK2  ',
+      '  S9nL3  ',
+    ]);
+  });
+
+  it('walks transparent wrappers like anonymous layoutitem when extracting column headers and skips multi-column spanning cells', () => {
+    const { root } = projectSnapshot(
+      {
+        snapshot_id: 's-layoutitem-span',
+        tree: {
+          role: 'window',
+          name: 'W',
+          children: [
+            {
+              role: 'table',
+              children: [
+                {
+                  role: 'layoutitem',
+                  children: [
+                    { role: 'columnheader', name: 'Name', bounds: { x: 0, y: 0, width: 100, height: 20 } },
+                    { role: 'columnheader', name: 'Status', bounds: { x: 100, y: 0, width: 120, height: 20 } },
+                    { role: 'columnheader', name: 'Owner', bounds: { x: 220, y: 0, width: 80, height: 20 } },
+                  ],
+                },
+                {
+                  role: 'layoutitem',
+                  children: [
+                    {
+                      role: 'row',
+                      bounds: { x: 0, y: 20, width: 300, height: 20 },
+                      children: [{ role: 'cell', name: 'Active Jobs', bounds: { x: 0, y: 20, width: 300, height: 20 } }],
+                    },
+                    {
+                      role: 'row',
+                      bounds: { x: 0, y: 40, width: 300, height: 20 },
+                      children: [
+                        { role: 'cell', name: 'build', bounds: { x: 0, y: 40, width: 100, height: 20 } },
+                        { role: 'cell', name: 'running', bounds: { x: 100, y: 40, width: 120, height: 20 } },
+                        { role: 'cell', name: 'ci', bounds: { x: 220, y: 40, width: 80, height: 20 } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    const cells = all(root).filter((node) => node.role === 'cell');
+    expect(cells.map((node) => [node.name, node.attributes?.['column']])).toEqual([
+      ['Active Jobs', undefined],
+      ['build', 'Name'],
+      ['running', 'Status'],
+      ['ci', 'Owner'],
+    ]);
   });
 
   it('maps cells by positional index when column headers lack bounds, and refuses to guess when counts differ', () => {
@@ -2482,5 +2603,65 @@ describe('projectSnapshot', () => {
       { forObservation: true },
     );
     expect(inlineIcons.root.children?.[0]?.children?.map((child) => child.text)).toEqual(['Warning', 'CPU:', '12%', 'OK', 'Memory:', '16 GB']);
+
+    // A wrapped multi-row grid of label-over-value tiles (lifted from anonymous wrappers) keeps each tile's label and value paired.
+    const tileWrappers = [
+      {
+        role: 'group',
+        children: [
+          { role: 'statictext', value: 'CPU', bounds: { x: 0, y: 0, width: 80, height: 14 } },
+          { role: 'statictext', value: '12%', bounds: { x: 0, y: 18, width: 80, height: 14 } },
+        ],
+      },
+      {
+        role: 'group',
+        children: [
+          { role: 'statictext', value: 'Memory', bounds: { x: 100, y: 0, width: 80, height: 14 } },
+          { role: 'statictext', value: '8 GB', bounds: { x: 100, y: 18, width: 80, height: 14 } },
+        ],
+      },
+      {
+        role: 'group',
+        children: [
+          { role: 'statictext', value: 'Disk', bounds: { x: 0, y: 50, width: 80, height: 14 } },
+          { role: 'statictext', value: '42%', bounds: { x: 0, y: 68, width: 80, height: 14 } },
+        ],
+      },
+      {
+        role: 'group',
+        children: [
+          { role: 'statictext', value: 'Net', bounds: { x: 100, y: 50, width: 80, height: 14 } },
+          { role: 'statictext', value: '1 MB/s', bounds: { x: 100, y: 68, width: 80, height: 14 } },
+        ],
+      },
+    ];
+    const expectedTileTexts = ['CPU', '12%', 'Memory', '8 GB', 'Disk', '42%', 'Net', '1 MB/s'];
+    const wrappedTiles = projectSnapshot(
+      {
+        snapshot_id: 's9',
+        tree: {
+          role: 'window',
+          name: 'Metrics',
+          children: [{ role: 'group', name: 'Tiles', children: tileWrappers }],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(wrappedTiles.root.children?.[0]?.children?.map((child) => child.text)).toEqual(expectedTileTexts);
+
+    const nestedWrappedTiles = projectSnapshot(
+      {
+        snapshot_id: 's9b',
+        tree: {
+          role: 'window',
+          name: 'Metrics',
+          children: [{ role: 'group', name: 'Tiles', children: [{ role: 'group', children: tileWrappers }] }],
+        },
+      },
+      minter(),
+      { forObservation: true },
+    );
+    expect(nestedWrappedTiles.root.children?.[0]?.children?.map((child) => child.text)).toEqual(expectedTileTexts);
   });
 });

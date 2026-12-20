@@ -433,6 +433,7 @@ describe('disambiguating attributes', () => {
     expect(lines[3]).toBe(' #n4 textbox "% CPU" value="12.3"');
     expect(lines[4]).toBe(' #n5 cell text="val" column="Key <secret:colSecret>"');
     expect(lines[5]).toBe(' #n6 cell text="2026" column="<secret:paddedSecret>"');
+    expect(lines.join('\n')).not.toContain('Q7pX9');
   });
 
   it('normalizes same-origin link targets to paths, keeps double-slash and off-origin URLs whole, and bounds length without splitting surrogate pairs', () => {
