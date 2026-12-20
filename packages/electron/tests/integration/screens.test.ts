@@ -89,9 +89,9 @@ describe('screens', () => {
     await context.agent.act('Read the window');
 
     expect(prompts).toHaveLength(2);
-    expect(prompts[0]).toContain('tab 1 of 3');
+    expect(prompts[0]).toContain('window 1 of 3');
     expect(prompts[0]).toContain('heading "First"');
-    expect(prompts[1]).toContain('tab 3 of 3');
+    expect(prompts[1]).toContain('window 3 of 3');
     expect(prompts[1]).toContain('heading "Third"');
   });
 
