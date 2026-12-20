@@ -514,7 +514,8 @@ export class CdpNetworkManager {
     const announce = (sent: InFlight, paused?: Interception) => {
       if (paused) {
         sent.interception = paused;
-        const postData = sent.request.postData ?? paused.request.postData;
+        // Network reports a redirect with the body the page sent; Fetch with the one a route's continue replaced it with.
+        const postData = sent.redirected ? paused.request.postData ?? sent.request.postData : sent.request.postData ?? paused.request.postData;
         sent.request = {
           ...sent.request,
           headers: { ...sent.request.headers, ...paused.request.headers },
@@ -573,16 +574,19 @@ export class CdpNetworkManager {
       session.on('Network.loadingFinished', ({ requestId }) => finish(requestId)),
       session.on('Network.loadingFailed', ({ requestId, errorText }) => finish(requestId, errorText)),
       session.on('Fetch.requestPaused', (event) => {
-        const paused: Interception = { request: requestView(event.request) };
-        const preflightMethod = paused.request.method === 'OPTIONS' ? paused.request.headers['access-control-request-method'] : undefined;
+        const view = requestView(event.request);
+        const preflightMethod = view.method === 'OPTIONS' ? view.headers['access-control-request-method'] : undefined;
         const isPreflight = preflightMethod !== undefined && preflightMethod !== '';
         const preflightMatched = isPreflight && this.routes.some((route) =>
-          route.matches(paused.request.url) && routeMethodMatches(route.pattern, preflightMethod));
-        let redirected = event.redirectedRequestId !== undefined;
+          route.matches(view.url) && routeMethodMatches(route.pattern, preflightMethod));
+        const sent = event.networkId && !preflightMatched ? ownerOf(event.networkId).requests.get(event.networkId) : undefined;
+        // A cross-origin redirect can start a fresh Fetch job with only the Network id in common.
+        const redirected = event.redirectedRequestId !== undefined || sent?.redirected === true;
+        // A redirect goes on with the headers its first hop was continued with, which Chromium does not keep.
+        const replay = redirected && event.networkId ? ownerOf(event.networkId, 'redirects').redirects.get(event.networkId) : undefined;
+        const replayed = replay && (replay.replace ? replay.headers : { ...view.headers, ...replay.headers });
+        const paused: Interception = { request: replayed === undefined ? view : { ...view, headers: replayed } };
         if (event.networkId && !preflightMatched) {
-          const sent = ownerOf(event.networkId).requests.get(event.networkId);
-          // A cross-origin redirect can start a fresh Fetch job with only the Network id in common.
-          redirected ||= sent?.redirected === true;
           if (sent?.waiting) announce(sent, paused);
           else state.paused.set(event.networkId, paused);
           const earlier = state.fetchIds.get(event.networkId);
@@ -593,8 +597,9 @@ export class CdpNetworkManager {
           if (preflightMatched) return this.preflight(session, event.requestId, paused.request.headers);
           if (isPreflight) return this.continuePreflight(session, event.requestId, paused.request);
           if (!redirected) return this.route(session, state, event, paused);
-          const owner = event.networkId ? ownerOf(event.networkId, 'redirects') : state;
-          return this.continueRedirect(session, owner, event, paused.request);
+          return session.send('Fetch.continueRequest', {
+            requestId: event.requestId, ...(replayed === undefined ? {} : { headers: continueHeaders(view, replayed) }),
+          });
         };
         const work = dispatch().catch(() => {
           // A target can close before an automatic continuation reaches Chromium.
@@ -901,13 +906,6 @@ export class CdpNetworkManager {
       requestId,
       ...(configured === undefined ? {} : { headers: continueHeaders(request, { ...request.headers, ...configured }) }),
     });
-  }
-
-  /** Retain the first hop's overrides without entering a test route twice. */
-  private continueRedirect(session: Session, state: SessionState, { networkId, requestId }: Protocol.Fetch.RequestPausedEvent, request: WebRequest): Promise<void> {
-    const original = networkId === undefined ? undefined : state.redirects.get(networkId);
-    const headers = original?.replace ? original.headers : { ...request.headers, ...original?.headers };
-    return session.send('Fetch.continueRequest', { requestId, ...(original === undefined ? {} : { headers: continueHeaders(request, headers) }) });
   }
 
   /** Takes one snapshot of the handler stack for a paused request. */
