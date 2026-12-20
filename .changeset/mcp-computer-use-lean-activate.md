@@ -4,7 +4,6 @@
 '@e2e-dev/desktop': patch
 '@e2e-dev/web': patch
 '@e2e-dev/electron': patch
-'@e2e-dev/mobile': patch
 ---
 
 Add lean ad-hoc `e2e mcp` sessions, an `activate` session tool, and `open_session` JSON option hints.

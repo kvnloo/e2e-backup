@@ -510,16 +510,20 @@ export class AppProcess {
     budget.check();
     if (main === undefined) throw unsupported(NO_INSPECTOR);
     await budget.send(() =>
-      main.evaluate(({ app: electronApp, BrowserWindow, webContents }, targetId) => {
-        electronApp.focus({ steal: true });
-        const contents = webContents.fromDevToolsTargetId(targetId);
-        const win = contents === undefined || contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents);
-        if (win !== null && !win.isDestroyed()) {
-          if (win.isMinimized()) win.restore();
-          win.show();
-          win.focus();
-        }
-      }, page.targetId),
+      main.evaluate(
+        ({ app: electronApp, BrowserWindow, webContents }, targetId) => {
+          electronApp.focus({ steal: true });
+          const contents = webContents.fromDevToolsTargetId(targetId);
+          const win = contents === undefined || contents.isDestroyed() ? null : BrowserWindow.fromWebContents(contents);
+          if (win !== null && !win.isDestroyed()) {
+            if (win.isMinimized()) win.restore();
+            win.show();
+            win.focus();
+          }
+        },
+        page.targetId,
+        () => budget.check(),
+      ),
     );
   }
 
