@@ -118,12 +118,21 @@ describe('acp', () => {
   });
 
   it('advertises action tools when the attempt begins with an assertion', async () => {
-    const { executor, log } = scripted([[pass], [{ call: 'tap', args: { target: 'n2' } }, pass]]);
+    const { executor, log } = scripted([[pass], [
+      { call: 'type', args: { target: 'n1', param: '/title' } },
+      { call: 'tap', args: { target: 'n2' } },
+      pass,
+    ]]);
     const first = context({ kind: 'assert' });
     cleanups.push(first.end);
     await expect(executor.runStep(first.ctx)).resolves.toMatchObject({ status: 'passed' });
     const second = context({ attempt: { attempt: first.ctx.attempt as never, end: first.end } });
-    await expect(executor.runStep(second.ctx)).resolves.toMatchObject({ status: 'passed' });
+    const step = { ...second.ctx.step, inputParams: ['/title'] };
+    await expect(executor.runStep({ ...second.ctx, step })).resolves.toMatchObject({ status: 'passed' });
+    expect(second.type).toHaveBeenCalledWith({ id: 'n1' }, { param: '/title' });
+    const prompts = log().filter((entry) => 'prompt' in entry).map((entry) => entry['prompt']);
+    expect(prompts[0]).not.toContain('/title');
+    expect(prompts[1]).toContain('/title');
     expect(second.tap).toHaveBeenCalledWith({ id: 'n2' });
     const session = log().find(entry => 'session' in entry)?.['session'] as { tools: string[] };
     expect(session.tools).toContain('tap');

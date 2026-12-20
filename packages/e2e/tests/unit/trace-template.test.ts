@@ -228,6 +228,21 @@ describe('templateTrace and expandTrace', () => {
     expect(expandTrace(plain, inputs('Beta   Team'))?.endAnchors).toEqual(result('Beta Team'));
   });
 
+  it('keeps the form scope fixed and refuses a scope the step never named', () => {
+    const form = trace('Acme');
+    const scoped = {
+      ...form,
+      actions: form.actions.map((action) =>
+        action.name === 'type' ? { ...action, target: { ...action.target, within: 'Billing' } } : action,
+      ),
+    };
+    const billing = (value: string) => ({ ...inputs(value), params: { name: value, form: 'Billing' } });
+    expect(templateTrace(scoped, inputs('Acme'), new Map())).toBeUndefined();
+    const recorded = templateTrace(scoped, billing('Acme'), new Map())!;
+    expect(expandTrace(recorded, billing('Globex'))?.actions).toEqual(scoped.actions);
+    expect(expandTrace(recorded, billing('Billing'))).toBeUndefined();
+  });
+
   it('skips a trace when a fresh input was copied as a literal or used to decide a plan', () => {
     const budget = (value: string) => ({ ...inputs(value), instruction: 'Enter {name} and choose the best plan within budget' });
     const form = trace('20');

@@ -171,7 +171,7 @@ const TYPE_SECRET =
 
 function widestStep(first: StepExecutorContext): StepExecutorContext {
   return Object.create(first, {
-    step: { value: { ...first.step, kind: 'act', secrets: [{ name: 'secret', purpose: 'password' }] } },
+    step: { value: { ...first.step, kind: 'act', inputParams: [], secrets: [{ name: 'secret', purpose: 'password' }] } },
   }) as StepExecutorContext;
 }
 

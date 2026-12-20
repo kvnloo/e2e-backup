@@ -190,7 +190,8 @@ function hasSafeBindings(trace: ActionTrace, { templates, params, instruction }:
   for (const action of trace.actions) {
     if (action.name !== 'type' && action.name !== 'typeSecret' && action.name !== 'select' && action.name !== 'tap') return false;
     const { target } = action;
-    if (target.position !== undefined || target.twinsWithoutTestId || target.within !== undefined) return false;
+    if (target.position !== undefined || target.twinsWithoutTestId) return false;
+    if (target.within !== undefined && (target.within.endsWith('…') || !namedInStep(target.within))) return false;
     if (Object.values(target).some((field) => typeof field === 'string' && marked.some((text) => field.toLowerCase().includes(text)))) return false;
     if (action.name === 'type') {
       if (typeof action.value === 'string') {

@@ -373,10 +373,13 @@ export function grammarTools(
   if (verbs.has('type') || focused) {
     const mode = keyboardTarget(verbs.has('type'), focused);
     const inputs = mode === 'focus' ? undefined : context.step.inputParams;
+    let description: string = TYPE_DESCRIPTIONS[mode];
+    if (inputs !== undefined) {
+      description += ' For a fresh field input, pass target and param (top-level name or JSON Pointer) instead of value. Use value if the input also determines a choice or target.';
+      description += inputs.length === 0 ? ' The step message lists any fresh inputs.' : ` Fresh inputs: ${JSON.stringify(inputs)}.`;
+    }
     tools['type'] = screenTool({
-      description: inputs === undefined
-        ? TYPE_DESCRIPTIONS[mode]
-        : `${TYPE_DESCRIPTIONS[mode]} For a fresh field input, pass target and param (top-level name or JSON Pointer) instead of value. Use value if the input also determines a choice or target. Fresh inputs: ${JSON.stringify(inputs)}.`,
+      description,
       inputSchema: z.object({
         ...(mode === 'focus' ? {} : { target: mode === 'either' ? target.optional() : target }),
         ...(inputs === undefined ? { value: z.string() } : { value: z.string().optional(), param: z.string().min(1).optional() }),

@@ -215,7 +215,7 @@ describe('trace cache: fresh inputs on a reminder form', () => {
       const entries = readEntries(project);
       expect(entries).toHaveLength(1);
       const { file, entry } = entries[0]!;
-      expect(entry.payload.actions[0]).toMatchObject({ value: { param: '/reminders/0/name' } });
+      expect(entry.payload.actions[0]).toMatchObject({ target: { within: 'Reminder' }, value: { param: '/reminders/0/name' } });
       expect(entry.payload.actions[1]).toMatchObject({ value: 'Daily' });
       writeFileSync(path.join(project.dir, FLOWS_FILE), suite.replace("name = 'Daily'", "name = 'Weekly'").replace("unique('r1')", "unique('r2')"));
       const second = await run();

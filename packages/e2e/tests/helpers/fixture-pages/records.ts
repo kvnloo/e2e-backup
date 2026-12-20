@@ -110,9 +110,12 @@ ${items}
 
 export const RECORD_PAGES: Record<string, PageRenderer> = {
   '/reminders': () => `<!doctype html>
-    <label>Name <input id="title"></label>
-    <label>Frequency <select id="frequency"><option>Weekly</option><option>Daily</option></select></label>
-    <button onclick="save()">Save</button>
+    <fieldset>
+      <legend>Reminder</legend>
+      <label>Name <input id="title"></label>
+      <label>Frequency <select id="frequency"><option>Weekly</option><option>Daily</option></select></label>
+      <button onclick="save()">Save</button>
+    </fieldset>
     <output></output>
     <script>
       function save() {
