@@ -157,6 +157,27 @@ describe('the bounding box', () => {
     expect(reader).toEqual(playwright);
     expect(reader === null ? null : { width: reader.width, height: reader.height }).toEqual(size);
   });
+
+  it.each([
+    ['a horizontal line, with its stroke and round caps', '<line id="box" x1="20" x2="240" y1="70" y2="70" stroke="teal" stroke-width="12" stroke-linecap="round"/>', { width: 232, height: 12 }],
+    ['a line with square caps', '<line id="box" x1="20" x2="240" y1="70" y2="70" stroke="teal" stroke-width="12" stroke-linecap="square"/>', { width: 236.97, height: 16.97 }],
+    ['a path with miter joins', '<path id="box" d="M10 10 L60 60 L110 10" fill="none" stroke="red" stroke-width="10"/>', { width: 140, height: 90 }],
+    ['a single-segment path, which has no joins', '<path id="box" d="M20 70 H240" stroke="red" stroke-width="12"/>', { width: 232, height: 12 }],
+    ['a rotated line', '<g transform="rotate(30 60 60)"><line id="box" x1="20" x2="100" y1="60" y2="60" stroke="teal" stroke-width="10"/></g>', { width: 82.94, height: 53.66 }],
+    ['a non-scaling stroke in a scaled page', '<g transform="scale(3)"><line id="box" x1="10" x2="60" y1="20" y2="20" stroke="teal" stroke-width="4" vector-effect="non-scaling-stroke"/></g>', { width: 154, height: 4 }],
+    ['a stroke width in percent', '<line id="box" x1="20" x2="240" y1="70" y2="70" stroke="teal" stroke-width="5%"/>', { width: 232.75, height: 12.75 }],
+    ['a stroked line under display: none', '<g style="display:none"><line id="box" x1="20" x2="240" y1="70" y2="70" stroke="teal" stroke-width="12"/></g>', null],
+  ])('of an SVG shape: %s', async (_case, shape, size) => {
+    await page.setContent(`<body style="margin:8px"><div style="zoom:2"><svg width="300" height="200">${shape}</svg></div></body>`);
+    const { reader, playwright } = await boxOf('#box');
+    if (size === null) {
+      expect(reader).toBeNull();
+      return;
+    }
+    for (const key of ['x', 'y', 'width', 'height'] as const) expect(reader![key], key).toBeCloseTo(playwright![key], 1);
+    expect(reader!.width / 2).toBeCloseTo(size.width, 1);
+    expect(reader!.height / 2).toBeCloseTo(size.height, 1);
+  });
 });
 
 function flatten(node: SemanticNode, out: SemanticNode[] = []): SemanticNode[] {

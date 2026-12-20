@@ -1698,7 +1698,9 @@ dp because Android reports whole physical pixels (for example, 100.19 for a
 100 dp height at density 2.625). Compare Android sizes with a tolerance such as
 `toBeCloseTo(value, 0)`. It is `null` for a node that lays out no box
 (`display: none` on it or an ancestor). A `visibility: hidden` node keeps its
-box.
+box. On the web, the box of a stroked SVG shape includes its stroke, as
+Playwright's does, so a horizontal `<line>` with `stroke-width="12"` is 12
+pixels high.
 
 #### `screenshot`
 

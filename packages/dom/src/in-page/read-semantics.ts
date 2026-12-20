@@ -84,6 +84,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     : (Object.getOwnPropertyDescriptor(nodeProtoObject, 'getRootNode')?.value as ((this: Node) => Node) | undefined);
   const rawMatches = Element.prototype.matches;
   const rawGetScreenCTM = typeof SVGGraphicsElement === 'function' ? SVGGraphicsElement.prototype.getScreenCTM : undefined;
+  const rawGetBBox = typeof SVGGraphicsElement === 'function' ? SVGGraphicsElement.prototype.getBBox : undefined;
   const tagOf = (el: Element): string => (rawTagName !== undefined ? rawTagName.call(el) : el.tagName);
   const localOf = (el: Element): string => (rawLocalName !== undefined ? rawLocalName.call(el) : el.localName);
   const namespaceOf = (el: Element): string | null => (rawNamespaceURI !== undefined ? rawNamespaceURI.call(el) : el.namespaceURI);
@@ -801,6 +802,69 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   /** Bounding client rect of any element, memoized for the duration of this read. */
   const rectOf = memoized((el: Element): DOMRect => rawGetBoundingClientRect.call(el));
+
+  type Box = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+  type Affine = readonly [a: number, b: number, c: number, d: number, e: number, f: number];
+  const NUMBER = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?`;
+  const SINGLE_SEGMENT_PATH = new RegExp(String.raw`^\s*[Mm]\s*${NUMBER}[\s,]*${NUMBER}[\s,]*(?:[Ll]?\s*${NUMBER}[\s,]*${NUMBER}|[HhVv]\s*${NUMBER})\s*$`);
+  const affineOf = (matrix: DOMMatrix): Affine => [matrix.a, matrix.b, matrix.c, matrix.d, matrix.e, matrix.f];
+  const inverseOf = ([a, b, c, d, e, f]: Affine): Affine | null => {
+    const det = a * d - b * c;
+    return det === 0 ? null : [d / det, -b / det, -c / det, a / det, (c * f - d * e) / det, (b * e - a * f) / det];
+  };
+  const productOf = ([a, b, c, d, e, f]: Affine, [a2, b2, c2, d2, e2, f2]: Affine): Affine =>
+    [a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e, b * e2 + d * f2 + f];
+  // The axis-aligned box around `box`, grown by `grow` on each side, then mapped by the matrix.
+  const mappedBox = ([a, b, c, d, e, f]: Affine, box: Box, grow: number): Box => {
+    const xs = [box.x - grow, box.x + box.width + grow];
+    const ys = [box.y - grow, box.y + box.height + grow];
+    const points = xs.flatMap((x) => ys.map((y) => [a * x + c * y + e, b * x + d * y + f] as const));
+    const left = Math.min(...points.map(([x]) => x));
+    const top = Math.min(...points.map(([, y]) => y));
+    return { x: left, y: top, width: Math.max(...points.map(([x]) => x)) - left, height: Math.max(...points.map(([, y]) => y)) - top };
+  };
+
+  // The viewport box of a stroked SVG shape with its stroke, which
+  // `getBoundingClientRect()` leaves out (a horizontal line has no height).
+  // It follows Chromium's box model, which Playwright's `boundingBox()` reads:
+  // the geometry grown by half the stroke width, times √2 for square caps or
+  // the miter limit for a path's miter joins (Chromium skips the joins of a
+  // single segment), in the shape's user space, or the outermost `<svg>`'s
+  // for a non-scaling stroke.
+  const strokeRectOf = (el: Element, style: CSSStyleDeclaration | undefined): Box | undefined => {
+    if (style === undefined || style.stroke === 'none' || rawGetBBox === undefined || rawGetScreenCTM === undefined) return undefined;
+    if (typeof SVGGeometryElement !== 'function' || !(el instanceof SVGGeometryElement) || clientRectsOf(el).length === 0) return undefined;
+    let width = Number.parseFloat(style.strokeWidth);
+    if (style.strokeWidth.endsWith('%')) {
+      // A percentage is of the nearest viewport's normalized diagonal.
+      const viewport = el.ownerSVGElement;
+      const viewBox = viewport?.viewBox.baseVal;
+      const [w, h] = viewBox !== undefined && viewBox !== null && viewBox.width > 0 && viewBox.height > 0
+        ? [viewBox.width, viewBox.height]
+        : [viewport?.width.baseVal.value ?? 0, viewport?.height.baseVal.value ?? 0];
+      width = (width / 100) * Math.sqrt((w * w + h * h) / 2);
+    }
+    if (!(width > 0)) return undefined;
+    const tag = localOf(el);
+    let factor = 1;
+    if (tag !== 'rect' && tag !== 'circle' && tag !== 'ellipse' && style.strokeLinecap === 'square') factor = Math.SQRT2;
+    const joins = tag === 'polygon'
+      || (tag === 'polyline' && (el as SVGPolylineElement).points.numberOfItems > 2)
+      || (tag === 'path' && !SINGLE_SEGMENT_PATH.test(getAttr(el, 'd') ?? ''));
+    if (joins && style.strokeLinejoin === 'miter') factor = Math.max(factor, Number.parseFloat(style.strokeMiterlimit) || 4);
+    const grow = (width / 2) * factor;
+    const screen = rawGetScreenCTM.call(el);
+    if (screen === null) return undefined;
+    const box = rawGetBBox.call(el);
+    if (style.vectorEffect !== 'non-scaling-stroke') return mappedBox(affineOf(screen), box, grow);
+    let root = el.ownerSVGElement;
+    while (root?.ownerSVGElement) root = root.ownerSVGElement;
+    const rootScreen = root === null ? null : rawGetScreenCTM.call(root);
+    const toScreen = rootScreen === null ? null : affineOf(rootScreen);
+    const fromScreen = toScreen === null ? null : inverseOf(toScreen);
+    if (toScreen === null || fromScreen === null) return undefined;
+    return mappedBox(toScreen, mappedBox(productOf(fromScreen, affineOf(screen)), box, 0), grow);
+  };
 
   /** `display` values on which `content-visibility: hidden` skips nothing (checked against `checkVisibility()` in Chromium). */
   const BOXES_THAT_SKIP_NOTHING = new Set(['contents', 'inline', 'inline list-item', 'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'ruby', 'ruby-text']);
@@ -2509,7 +2573,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * inset sums the two borders at that corner, scaled by their matrix terms. With no such map (3D),
    * the zoomed border widths stand in.
    */
-  const originOf = (el: Element, style: CSSStyleDeclaration | undefined, rect: DOMRect): { x: number; y: number } | null => {
+  const originOf = (el: Element, style: CSSStyleDeclaration | undefined, rect: { readonly x: number; readonly y: number }): { x: number; y: number } | null => {
     const zoom = cssZoomOf(el);
     const rawBorderLeft = Number.parseFloat(style?.borderLeftWidth ?? '') || 0;
     const rawBorderTop = Number.parseFloat(style?.borderTopWidth ?? '') || 0;
@@ -2617,7 +2681,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // No layout box at all (`display: none`, an empty `display: contents`) is
     // no rect, as Playwright's `boundingBox()` answers null; a box with no
     // size, or one `visibility: hidden` keeps, is still a rect.
-    const rawRect = rectOf(el);
+    const rawRect = strokeRectOf(el, style) ?? rectOf(el);
     const rect = rawRect.width > 0 || rawRect.height > 0 || clientRectsOf(el).length > 0 ? rawRect : null;
     const role = isDocumentRoot ? 'document' : roleOf(el, tag);
     const level = levelOf(el, tag, role);
