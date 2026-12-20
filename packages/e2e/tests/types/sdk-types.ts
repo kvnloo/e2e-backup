@@ -3831,11 +3831,14 @@ void (async () => {
   }
 })();
 ({ maxFps: 5 }) satisfies import('../../src/index.ts').ScreenFramesOptions;
-void (screen.stream satisfies import('../../src/index.ts').ScreenStream);
+screen.stream satisfies import('../../src/index.ts').ScreenStream;
 // @ts-expect-error a locator has no stream: it drives the whole screen
-void screen.getByRole('button').stream;
+screen.getByRole('button').stream satisfies never;
 ({
-  startFrames: async (framesOptions: import('../../src/engine/index.ts').EngineFramesOptions, call: EngineCall) => void [framesOptions.onFrame({ data: new Uint8Array(1), mediaType: 'image/jpeg', width: 1, height: 1, timestamp: Date.now() } satisfies import('../../src/engine/index.ts').EngineFrame), call],
+  startFrames: async (framesOptions: import('../../src/engine/index.ts').EngineFramesOptions, call: EngineCall) => {
+    framesOptions.onFrame({ data: new Uint8Array(1), mediaType: 'image/jpeg', width: 1, height: 1, timestamp: Date.now() } satisfies import('../../src/engine/index.ts').EngineFrame);
+    call satisfies EngineCall;
+  },
   stopFrames: async () => undefined,
   dispose: async () => undefined,
 }) satisfies EngineSessionHandle;
