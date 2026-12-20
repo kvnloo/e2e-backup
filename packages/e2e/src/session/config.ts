@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { Engine } from '@e2e-dev/core/lib/engine/index';
 import { discoverConfig, loadConfigModule, missingConfigError } from '../config/load.ts';
 import { resolveConfig, type ResolvedRunConfig } from '../config/resolve-run.ts';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
@@ -23,11 +24,28 @@ export function locateProjectConfig(options: ProjectOptions & { readonly gateway
 
 export type EngineSession = FactoryRef;
 
-export function refuseEngineWithConfig(cwd: string, configPath: string | undefined, gateway: SessionGateway = 'mcp'): void {
+export function refuseEngineWithConfig(
+  cwd: string,
+  configPath: string | undefined,
+  gateway: SessionGateway = 'mcp',
+  caller?: 'list_apps',
+): void {
   const found = discoverConfig(cwd, configPath).configPath;
   if (found === undefined) return;
+  if (caller === 'list_apps') {
+    throw new ConfigurationError('INVALID_ARGUMENT', `list_apps: engine loads an engine package only where there is no config file, and ${found} exists`);
+  }
   const hints = sessionHints(gateway);
   throw new ConfigurationError('INVALID_ARGUMENT', `${hints.openName}: ${hints.engineWithConfig(found)}`);
+}
+
+export async function loadDiscoveryEngine(
+  options: ProjectOptions & { readonly gateway?: SessionGateway | undefined } & Pick<EngineLookup, 'enginesDir'>,
+  ref: FactoryRef,
+): Promise<Engine> {
+  const gateway = options.gateway ?? 'mcp';
+  refuseEngineWithConfig(options.cwd, options.configPath, gateway, 'list_apps');
+  return loadEngine(ref, { cwd: options.cwd, enginesDir: options.enginesDir, gateway }, 'list_apps');
 }
 
 export async function loadEngineConfig(

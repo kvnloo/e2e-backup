@@ -623,6 +623,7 @@ test('blocked setup', () => test.setTimeout(10_000));
         configPath,
       }),
       loadEngineConfig: () => Promise.reject(new Error('these sessions open on the config')),
+      loadEngine: () => Promise.reject(new Error('these sessions open on the config')),
       env: {},
       headed: false,
       log: () => undefined,

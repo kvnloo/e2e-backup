@@ -187,7 +187,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(Object.fromEntries(tools.map((tool) => [tool.name, tool.annotations?.openWorldHint]))).toEqual({ open_session: true, list_apps: true, tools: false, call: true, close_session: true });
     expect(tools.find((tool) => tool.name === 'open_session')?.inputSchema).toMatchObject({ properties: { target: {}, config: {}, headed: { type: 'boolean' } } });
     expect(client.getInstructions()).toContain('call {tool, args} runs one of those tools');
-    expect(client.getInstructions()).toContain('list_apps {engine: "@e2e-dev/desktop"}');
+    expect(client.getInstructions()).toContain('on macOS, list_apps {engine: "@e2e-dev/desktop"}');
     expect(client.getInstructions()).toContain('Several sessions can be open at once');
     expect(client.getInstructions()).toContain('Before you write or edit a test, read the e2e skill: the resource e2e://guide, or .agents/skills/e2e/SKILL.md.');
 
@@ -666,10 +666,11 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
   });
 
   it('discovers installed and running apps through list_apps without opening a session', async () => {
-    const unsupported = await invoke('list_apps', { engine: '@e2e-dev/web' });
-    expect(unsupported.isError).toBe(true);
-    expect(unsupported.text).toContain('UNSUPPORTED_CAPABILITY');
-    expect(unsupported.text).toContain('does not support listing apps');
+    // In a project with e2e.config.ts, list_apps {engine} refuses with the same config-file guard as open_session {engine}.
+    const refusedInProject = await invoke('list_apps', { engine: '@e2e-dev/web' });
+    expect(refusedInProject.isError).toBe(true);
+    expect(refusedInProject.text).toContain('INVALID_ARGUMENT');
+    expect(refusedInProject.text).toContain('e2e.config.ts');
 
     const bare = createProject({
       'node_modules/discover-engine/package.json': JSON.stringify({ name: 'discover-engine', version: '0.0.0', type: 'module', exports: './index.js' }),
@@ -691,6 +692,11 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       return { text: result.content.map((part) => part.text ?? '').join('\n'), isError: result.isError === true };
     };
     try {
+      const unsupported = await listApps({ engine: '@e2e-dev/web' });
+      expect(unsupported.isError).toBe(true);
+      expect(unsupported.text).toContain('UNSUPPORTED_CAPABILITY');
+      expect(unsupported.text).toContain('does not support listing apps');
+
       const all = await listApps({ engine: 'discover-engine' });
       expect(all.isError, all.text).toBe(false);
       expect(all.text).toContain('3 apps on discover, 2 running.');

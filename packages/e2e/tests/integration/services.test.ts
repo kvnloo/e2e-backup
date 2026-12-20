@@ -2549,6 +2549,9 @@ test('signs in with the emailed code', async ({ agent, screen }) => {
         loadEngineConfig: async () => {
           throw new Error('no engine sessions here');
         },
+        loadEngine: async () => {
+          throw new Error('no engine sessions here');
+        },
         env: {},
         headed: false,
         log: () => undefined,
@@ -2711,6 +2714,9 @@ test('reads a service', async ({ services }) => {
         locateConfig: () => path.join(project.dir, 'e2e.config.ts'),
         loadConfig: async (configPath) => ({ ...resolveConfig(config, { projectRoot: project.dir, env: {}, configPath }), configPath }),
         loadEngineConfig: async () => {
+          throw new Error('no engine sessions here');
+        },
+        loadEngine: async () => {
           throw new Error('no engine sessions here');
         },
         env: {},
@@ -3425,6 +3431,9 @@ test('runs on ios', { targets: ['ios'] }, async () => {});
           return { ...resolveConfig(config, { projectRoot: project.dir, env: {} }), configPath };
         },
         loadEngineConfig: async () => {
+          throw new Error('no engine sessions here');
+        },
+        loadEngine: async () => {
           throw new Error('no engine sessions here');
         },
         env: {},
@@ -4331,6 +4340,9 @@ for (const name of ${JSON.stringify(targets)}) {
           return { ...resolveConfig(config, { projectRoot: project.dir, env: {}, configPath }), configPath };
         },
         loadEngineConfig: async () => {
+          throw new Error('no engine sessions here');
+        },
+        loadEngine: async () => {
           throw new Error('no engine sessions here');
         },
         env: {},

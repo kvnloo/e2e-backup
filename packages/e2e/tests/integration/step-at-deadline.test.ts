@@ -99,6 +99,7 @@ describe('a step waiting on the engine at its deadline', () => {
         configPath,
       }),
       loadEngineConfig: () => Promise.reject(new Error('this session opens on the config')),
+      loadEngine: () => Promise.reject(new Error('this session opens on the config')),
       env: {},
       headed: false,
       log: () => undefined,

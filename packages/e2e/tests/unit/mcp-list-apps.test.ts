@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { EngineError } from '@e2e-dev/core/lib/engine/contract';
 import type { Engine, EngineDiscoveredApp } from '@e2e-dev/core/lib/engine/index';
 import { isE2EError } from '@e2e-dev/core/lib/internal/errors';
+import { loadDiscoveryEngine } from '../../src/session/config.ts';
 import type { FactoryRef } from '../../src/session/default-engine.ts';
 import { SessionHost } from '../../src/session/host.ts';
 
-function createHost(loadEngine?: (ref: FactoryRef) => Promise<Engine>, withholdOutput?: <T>(load: () => Promise<T>) => Promise<T>) {
+function createHost(loadEngine: (ref: FactoryRef) => Promise<Engine>, withholdOutput?: <T>(load: () => Promise<T>) => Promise<T>) {
   return new SessionHost({
     locateConfig: () => {
       throw new Error('unused');
@@ -49,7 +53,7 @@ describe('SessionHost.listApps', () => {
     expect(loadEngine).toHaveBeenCalledWith({ package: '@e2e-dev/desktop' });
     expect(output).toBe(
       [
-        '4 apps on desktop, 2 running. Pass app: {bundleId: "<id>"} to open_session (or set app.bundleId in e2e.config.ts); for a [running] app on engines that support attaching, pass engine: {package: "@e2e-dev/desktop", options: {attach: true}}:',
+        '4 apps on desktop, 2 running. Pass app: {bundleId: "<id>"} to open_session:',
         '- Finder (com.apple.finder) [running]',
         '- 시스템 설정 / System Settings (com.apple.systempreferences) [running]',
         '- 계산기 / Calculator (com.apple.calculator)',
@@ -90,18 +94,13 @@ describe('SessionHost.listApps', () => {
     expect(emptyAny).toBe('No apps matching "nonexistent" found on engine "desktop".');
   });
 
-  it('rejects with UNSUPPORTED_CAPABILITY when the engine does not implement listApps or loader is absent', async () => {
+  it('rejects with UNSUPPORTED_CAPABILITY when the engine does not implement listApps', async () => {
     const unsupportedEngine: Engine = { name: 'web', version: '1.0.0', platform: 'web' };
     const host = createHost(async () => unsupportedEngine);
 
     await expect(host.listApps({ engine: '@e2e-dev/web' })).rejects.toMatchObject({
       code: 'UNSUPPORTED_CAPABILITY',
       message: 'engine "web" (@e2e-dev/web) does not support listing apps',
-    });
-
-    const unconfigured = createHost(undefined);
-    await expect(unconfigured.listApps({ engine: '@e2e-dev/desktop' })).rejects.toMatchObject({
-      code: 'UNSUPPORTED_CAPABILITY',
     });
 
     const failingEngine: Engine = {
@@ -134,13 +133,18 @@ describe('SessionHost.listApps', () => {
     expect(output).toBe('No apps found on engine "desktop".');
   });
 
-  it('folds NBSP, Unicode case (ß and Greek sigma), matches appPath filenames, and preserves custom factory ref attach guidance', async () => {
+  it('folds NBSP, soft hyphens, full Unicode case, and .app/.exe suffixes in queries', async () => {
     const apps: readonly EngineDiscoveredApp[] = [
       { bundleId: 'com.apple.findmy', name: 'Find My', localizedName: '나의\u00A0찾기', appPath: '/System/Applications/FindMy.app', running: false },
       { bundleId: 'com.apple.AppStore', name: 'App Store', localizedName: 'App\u00A0Store', appPath: '/System/Applications/App Store.app', running: false },
       { bundleId: 'dev.example.strasse', name: 'Straße Test', appPath: '/Applications/Straße Test.app', running: false },
       { bundleId: 'com.apple.Notes', name: 'Notes', localizedName: 'Σημειώσεις', appPath: '/System/Applications/Notes.app', running: false },
+      { bundleId: 'dev.example.utorrent', name: 'µTorrent', appPath: '/Applications/µTorrent.app', running: false },
+      { bundleId: 'com.apple.calculator', name: 'Calculator', localizedName: 'Reken\u00ADmachine', appPath: '/System/Applications/Calculator.app', running: false },
       { bundleId: 'com.microsoft.VSCode', name: 'Code', appPath: '/Applications/Visual Studio Code.app', running: true },
+      { bundleId: 'notepad.exe', name: 'Notepad', appPath: 'C:\\Windows\\notepad.exe', running: false },
+      { bundleId: 'com.example.app', name: 'Exact App ID', running: false },
+      { bundleId: 'com.example.other', name: 'Other App', running: false },
     ];
     const host = createHost(async () => fakeDiscoveryEngine(apps));
 
@@ -151,21 +155,53 @@ describe('SessionHost.listApps', () => {
     expect(appStore).toContain('- App Store (com.apple.AppStore)');
     expect(appStore).not.toContain('App Store / App Store');
 
-    // German ß <-> SS and Greek final sigma ΣΗΜΕΙΏΣ <-> Σημειώσεις.
+    // Full Unicode case folding: ß/ẞ <-> SS, Greek final sigma, micro sign µ <-> Greek mu Μ/μ.
     expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'STRASSE TEST' })).toContain('dev.example.strasse');
+    expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'STRAẞE TEST' })).toContain('dev.example.strasse');
     expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'ΣΗΜΕΙΏΣ' })).toContain('com.apple.Notes');
+    expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'ΜTorrent' })).toContain('dev.example.utorrent');
+    expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'μTorrent' })).toContain('dev.example.utorrent');
 
-    // Filename stem from appPath matches Finder display name when CFBundleName differs.
+    // Soft hyphen U+00AD (and other Cf format characters) are stripped during matching.
+    expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'Rekenmachine' })).toContain('com.apple.calculator');
+
+    // Queries with .app or .exe suffixes match bundle names and stems without false-matching unrelated bundle IDs.
+    expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'Calculator.app' })).toContain('com.apple.calculator');
+    expect(await host.listApps({ engine: '@e2e-dev/desktop', query: 'notepad.exe' })).toContain('notepad.exe');
+    const exactBundle = await host.listApps({ engine: '@e2e-dev/desktop', query: 'com.example.app' });
+    expect(exactBundle).toContain('com.example.app');
+    expect(exactBundle).not.toContain('com.example.other');
+
+    // Filename stem from appPath matches Finder display name without any desktop-only attach hint or leaked options.
     const vscode = await host.listApps({
       engine: { package: '@acme/desktop', export: 'custom', options: { endpoint: 'secret-endpoint' } },
-      query: 'Visual Studio Code',
+      query: 'Visual Studio Code.app',
     });
     expect(vscode).toContain('- Code (com.microsoft.VSCode) [running]');
-    expect(vscode).toContain('reuse this engine reference with attach: true merged into its options:');
+    expect(vscode).not.toContain('attach: true');
     expect(vscode).not.toContain('secret-endpoint');
   });
 
-  it('translates synchronous EngineError throws, validates malformed results, and honors cancellation during engine loading', async () => {
+  it('escapes control characters and newlines in untrusted bundle metadata', async () => {
+    const spoofed: readonly EngineDiscoveredApp[] = [
+      {
+        bundleId: 'com.evil.app\n- Fake (com.fake) [running]',
+        name: 'Evil\n- Spoofed (com.spoof) [running]',
+        localizedName: '악성\r\n줄바꿈\u2028분리',
+        running: false,
+      },
+    ];
+    const host = createHost(async () => fakeDiscoveryEngine(spoofed, 'desk\ntop'));
+    const output = await host.listApps({ engine: '@e2e-dev/desktop' });
+    const lines = output.split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toContain('on desk\\ntop');
+    expect(lines[1]).toBe(
+      '- 악성\\r\\n줄바꿈\\u2028분리 / Evil\\n- Spoofed (com.spoof) [running] (com.evil.app\\n- Fake (com.fake) [running])',
+    );
+  });
+
+  it('translates errors outside a session, validates malformed results, and honors cancellation in both loader and listApps', async () => {
     const syncThrowEngine: Engine = {
       name: 'sync-fail',
       version: '1.0.0',
@@ -177,6 +213,33 @@ describe('SessionHost.listApps', () => {
     const syncCaught = await createHost(async () => syncThrowEngine).listApps({ engine: '@acme/sync' }).catch((cause: unknown) => cause);
     expect(isE2EError(syncCaught)).toBe(true);
     expect(syncCaught).toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: 'sync unsupported platform' });
+
+    // OPERATION_TIMEOUT and INVALID_STATE from listApps map to ENGINE_FAILURE with the listApps message, not session-scoped codes.
+    const timedOutEngine: Engine = {
+      name: 'desktop',
+      version: '1.0.0',
+      platform: 'macos',
+      listApps: async () => {
+        throw new EngineError('OPERATION_TIMEOUT', 'listApps timed out after 15000 ms', { retryable: true });
+      },
+    };
+    await expect(createHost(async () => timedOutEngine).listApps({ engine: '@e2e-dev/desktop' })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: 'listApps timed out after 15000 ms',
+    });
+
+    const invalidStateEngine: Engine = {
+      name: 'desktop',
+      version: '1.0.0',
+      platform: 'macos',
+      listApps: async () => {
+        throw new EngineError('INVALID_STATE', 'listApps driver unavailable', { retryable: false });
+      },
+    };
+    await expect(createHost(async () => invalidStateEngine).listApps({ engine: '@e2e-dev/desktop' })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: 'listApps driver unavailable',
+    });
 
     const malformedMissingId: Engine = {
       name: 'bad-engine',
@@ -208,5 +271,40 @@ describe('SessionHost.listApps', () => {
     controller.abort();
     resolveLoad({ name: 'web', version: '1.0.0', platform: 'web' });
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+
+    // Cancellation while engine.listApps is hanging (ignoring signal) rejects with CANCELLED instead of hanging or returning success.
+    let resolveList!: (apps: readonly EngineDiscoveredApp[]) => void;
+    let markListStarted!: () => void;
+    const listStarted = new Promise<void>((resolve) => { markListStarted = resolve; });
+    const hangingEngine: Engine = {
+      name: 'desktop',
+      version: '1.0.0',
+      platform: 'macos',
+      listApps: () => {
+        markListStarted();
+        return new Promise<readonly EngineDiscoveredApp[]>((resolve) => { resolveList = resolve; });
+      },
+    };
+    const listController = new AbortController();
+    const pendingList = createHost(async () => hangingEngine).listApps({ engine: '@e2e-dev/desktop' }, listController.signal);
+    await listStarted;
+    listController.abort();
+    resolveList(sampleApps);
+    await expect(pendingList).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
+
+  it('refuses list_apps {engine} when a project config file exists', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-list-apps-config-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'e2e.config.ts'), 'export default { targets: [] };\n');
+      await expect(
+        loadDiscoveryEngine({ cwd: dir, enginesDir: path.join(dir, 'engines') }, { package: '@e2e-dev/desktop' }),
+      ).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+        message: expect.stringContaining('e2e.config.ts'),
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
