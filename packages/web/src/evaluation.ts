@@ -37,12 +37,14 @@ export function pageFunctionSource(fn: (...args: never[]) => unknown): string {
 }
 
 // A protocol value is a JSON tree, which repeats an object the argument
-// reaches twice, so the page rebuilds the argument from this form instead:
-// `[0, items]` is an array, `[1, [key, value, ...]]` a plain object, and
-// `[2, n]` the nth array or object already rebuilt. Anything else is itself.
+// reaches twice and writes -0 as 0, so the page rebuilds the argument from
+// this form instead: `[0, items]` is an array, `[1, [key, value, ...]]` a
+// plain object, `[2, n]` the nth array or object already rebuilt, and `[3]`
+// is -0. Anything else is itself.
 export function encodeArgument(arg: JsonValue | undefined): unknown {
   const seen = new Map<object, number>();
   const encode = (value: JsonValue): unknown => {
+    if (Object.is(value, -0)) return [3];
     if (typeof value !== 'object' || value === null) return value;
     const at = seen.get(value);
     if (at !== undefined) return [2, at];
@@ -64,6 +66,7 @@ function pageArgumentDecoder(): (wire: unknown) => unknown {
     const node = wire as readonly [number, unknown];
     const kind = node[0];
     if (kind === 2) return built[node[1] as number];
+    if (kind === 3) return -0;
     const parts = node[1] as readonly unknown[];
     const value: object = kind === 0 ? [] : {};
     built[built.length] = value;
@@ -122,7 +125,8 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
         return value ? 'true' : 'false';
       case 'number':
         if (value !== value || value === Infinity || value === -Infinity) return invalid('contains a non-finite number');
-        return `${value}`;
+        // A template literal writes -0 as 0; JSON text keeps its sign.
+        return value === 0 && 1 / value < 0 ? '-0' : `${value}`;
       case 'object':
         break;
       default:

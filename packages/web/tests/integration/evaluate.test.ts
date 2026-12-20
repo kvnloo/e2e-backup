@@ -86,6 +86,9 @@ describe('screen.evaluate error boundaries', () => {
     const store = { name: 'Mill' };
     await expect(browser.shown.evaluate((list: { stores: object[]; selected: object }) => list.stores.indexOf(list.selected), { stores: [store], selected: store }))
       .resolves.toBe(0);
+    await expect(browser.shown.evaluate((zero: number) => Object.is(zero, -0), -0)).resolves.toBe(true);
+    await expect(browser.shown.evaluate((change: { deltas: number[] }) => [Object.is(change.deltas[0], -0), Math.round(-0.2)], { deltas: [-0] }))
+      .resolves.toEqual([true, -0]);
   });
 
   it('evaluates a string as an expression and calls a function it evaluates to', async () => {
