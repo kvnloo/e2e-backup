@@ -5,6 +5,7 @@ import { EngineError, withTimeout, type VideoSegment, type ViewportSize } from '
 import type { WebScreencastOptions } from '../options.ts';
 import type { Session } from './cdp/connection.ts';
 import type { Ffmpeg } from './ffmpeg.ts';
+import { sessionScreencast } from './screencast.ts';
 
 const FPS = 25;
 const FRAME_GRACE_MS = 1000;
@@ -17,7 +18,6 @@ interface Segment {
   readonly encoder: FrameEncoder;
   readonly absolute: string;
   readonly startedAt: string;
-  readonly off: () => void;
 }
 
 /** A closed or hung page must not prevent the encoder from finalizing its segment. */
@@ -25,7 +25,7 @@ function bounded<T>(answer: Promise<T>): Promise<T> {
   return withTimeout(answer, CDP_TIMEOUT_MS, () => new Error('Chromium did not answer a screencast command'));
 }
 
-/** Records one VP9 segment per active tab, including tabs revisited after a switch. */
+/** Records one VP9 segment per active tab, including tabs revisited after a switch, on the tab's shared screencast. */
 export class VideoRecorder {
   private ffmpeg: string | undefined;
   private current: Segment | undefined;
@@ -71,10 +71,17 @@ export class VideoRecorder {
     });
   }
 
-  /** Captures a still tab, which may never repaint after a switch. */
+  /** Captures a still tab, which may never repaint after a switch; a stream that joins it starts on this still too. */
   private async snap(segment: Segment): Promise<void> {
-    const screen = await bounded(segment.session.send('Page.captureScreenshot', { format: 'jpeg', quality: this.options.quality ?? 90 })).catch(() => undefined);
-    if (screen !== undefined) void segment.encoder.frame(Buffer.from(screen.data, 'base64'));
+    const { session } = segment;
+    const [screen, metrics] = await Promise.all([
+      bounded(session.send('Page.captureScreenshot', { format: 'jpeg', quality: this.options.quality ?? 90 })).catch(() => undefined),
+      bounded(session.send('Page.getLayoutMetrics')).catch(() => undefined),
+    ]);
+    if (screen === undefined) return;
+    const jpeg = Buffer.from(screen.data, 'base64');
+    void segment.encoder.frame(jpeg);
+    if (metrics !== undefined) sessionScreencast(session).seed(jpeg, metrics.cssVisualViewport.clientWidth);
   }
 
   /** Starts the active tab at the requested size or its current viewport. */
@@ -92,18 +99,13 @@ export class VideoRecorder {
     mkdirSync(this.dir, { recursive: true });
     const absolute = path.join(this.dir, this.count === 0 ? 'video.webm' : `video-part${this.count + 1}.webm`);
     const encoder = new FrameEncoder(this.ffmpeg, { width, height }, absolute);
-    const off = session.on('Page.screencastFrame', (frame) => {
-      // Waiting for drain before acknowledging bounds the queue when ffmpeg falls behind.
-      void encoder.frame(Buffer.from(frame.data, 'base64'))
-        .then(() => session.send('Page.screencastFrameAck', { sessionId: frame.sessionId }))
-        .catch(() => undefined);
-    });
-    const segment = { session, encoder, absolute, startedAt: new Date().toISOString(), off };
+    const segment = { session, encoder, absolute, startedAt: new Date().toISOString() };
     try {
-      await bounded(session.send('Page.startScreencast', { format: 'jpeg', quality: this.options.quality ?? 90, maxWidth: width, maxHeight: height }));
+      await sessionScreencast(session).record({
+        params: { format: 'jpeg', quality: this.options.quality ?? 90, maxWidth: width, maxHeight: height },
+        frame: (jpeg) => encoder.frame(jpeg),
+      });
     } catch (cause) {
-      off();
-      void session.send('Page.stopScreencast').catch(() => undefined);
       await encoder.abort();
       throw cause;
     }
@@ -119,8 +121,7 @@ export class VideoRecorder {
     if (segment === undefined) return;
     const { session, encoder, absolute, startedAt } = segment;
     if (!closed && !discard) await this.snap(segment);
-    segment.off();
-    if (!closed) await bounded(session.send('Page.stopScreencast')).catch(() => undefined);
+    await sessionScreencast(session).unrecord(closed);
     if (discard) return encoder.abort();
     try {
       await encoder.close();

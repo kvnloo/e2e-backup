@@ -10,6 +10,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { crc32, deflateSync } from 'node:zlib';
 import type { DesktopDriver, DriverError, Envelope, Launched, PointerTarget, Pressed, RawMenuItem, RawMenuLevelItem, RawWindow, Reopened, RunningCopy } from '../../src/driver.ts';
+import type { StreamFrame } from '../../src/native.ts';
 import type { RawSnapshot } from '../../src/nodes.ts';
 
 /** One scripted answer: an envelope, with what the fake does before it answers. */
@@ -31,7 +32,23 @@ export interface Answer {
 export type Scripted = Answer | ((fake: FakeDriver, args: readonly unknown[]) => Answer);
 
 /** The async methods a scenario scripts. */
-type AsyncMethod = 'launch' | 'runningCopies' | 'reopen' | 'listWindows' | 'snapshot' | 'statusItems' | 'act' | 'typeText' | 'press' | 'releaseClipboard' | 'focusWindow' | 'closeWindow' | 'pointer' | 'screenshot';
+type AsyncMethod =
+  | 'launch'
+  | 'runningCopies'
+  | 'reopen'
+  | 'listWindows'
+  | 'snapshot'
+  | 'statusItems'
+  | 'act'
+  | 'typeText'
+  | 'press'
+  | 'releaseClipboard'
+  | 'focusWindow'
+  | 'closeWindow'
+  | 'pointer'
+  | 'screenshot'
+  | 'startFrameStream'
+  | 'stopFrameStream';
 
 export type Scenario = Partial<Record<AsyncMethod, readonly Scripted[]>>;
 
@@ -247,6 +264,36 @@ export class FakeDriver implements DesktopDriver {
 
   screenshot(options: Parameters<DesktopDriver['screenshot']>[0]): Promise<Envelope<{ readonly scale_factor: number }>> {
     return this.answer('screenshot', [options], ok({ scale_factor: 1 }));
+  }
+
+  /** The frame streams that run, by stream id: a stream starts when its start answers, and ends when its stop does. */
+  readonly frameStreams = new Map<number, { readonly windowId: string; readonly onFrame: (frame: StreamFrame | null) => void }>();
+  /** The id the newest stream the fake started was given. */
+  lastStreamId = 0;
+
+  /** Starts a stream of the window asked for, unless the scenario answers otherwise. */
+  async startFrameStream(options: Parameters<DesktopDriver['startFrameStream']>[0], onFrame: (frame: StreamFrame | null) => void): Promise<Envelope<{ readonly stream_id: number }>> {
+    const answered = await this.answer<{ readonly stream_id: number }>('startFrameStream', [options], (fake) => ok({ stream_id: (fake.lastStreamId += 1) }));
+    if (answered.ok) this.frameStreams.set(answered.data.stream_id, { windowId: options.windowId, onFrame });
+    return answered;
+  }
+
+  async stopFrameStream(streamId: number, timeoutMs: number): Promise<Envelope<unknown>> {
+    const answered = await this.answer<unknown>('stopFrameStream', [streamId, timeoutMs], ok({}));
+    if (answered.ok) this.frameStreams.delete(streamId);
+    return answered;
+  }
+
+  /** The windows whose frames stream now. */
+  streamedWindows(): string[] {
+    return [...this.frameStreams.values()].map((stream) => stream.windowId);
+  }
+
+  /** Pushes one JPEG frame of `width` by `height` to every stream of `windowId`, as the driver does. */
+  pushFrame(windowId: string, { width = 400, height = 300 }: { width?: number; height?: number } = {}): void {
+    for (const stream of this.frameStreams.values()) {
+      if (stream.windowId === windowId) stream.onFrame({ data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width, height, scale: 2, timestamp: Date.now() });
+    }
   }
 
   private async answer<T>(method: AsyncMethod, args: readonly unknown[], fallback: Scripted): Promise<Envelope<T>> {

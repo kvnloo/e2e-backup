@@ -129,6 +129,8 @@ export function electronHandle(surface: ElectronSurface): EngineSessionHandle<El
     // Each window's console calls and uncaught errors, and the main process's console.
     logs: true,
     errors: true,
+    startFrames: (options, call) => surface.startFrames(options, call),
+    stopFrames: (call) => surface.stopFrames(call),
     measureViewportIntersection: (ref, call) => surface.measureViewportIntersection(ref, call),
     info: () => Promise.resolve(surface.info()),
     back: (call) => surface.back(call),

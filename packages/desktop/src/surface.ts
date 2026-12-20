@@ -21,6 +21,7 @@ import {
   type EngineDoctorCheck,
   type EngineDoctorOptions,
   type EngineEvent,
+  type EngineFramesOptions,
   type EngineObserveOptions,
   type EngineNoticeEvent,
   type EngineLaunchOptions,
@@ -46,6 +47,7 @@ import { QUIT, STATUS_ITEMS_UNREAD, windowReadable } from './launch-wait.ts';
 import { ancestors, bounded, holds, pressable, sameNode, sameRects, wholeInReadWithItemsOutOfView } from './node-checks.ts';
 import { ROOT_ID, projectSnapshot, withStatusItems, type NodeBinding, type ProjectOptions, type ProjectedScreen, type RawSnapshot, type Rect } from './nodes.ts';
 import type { DesktopPlatform, ResolvedDesktopOptions } from './options.ts';
+import { FrameStream, type StreamWindow } from './frame-stream.ts';
 import { describeCapture, windowPng } from './png.ts';
 import { AppProcess, NOT_SENT, type LaunchTarget } from './app-process.ts';
 import { OpenWindows, PointWindows, UNKNOWN_SHEET, UNREADABLE, byPreference, closedWindow, lockedScreen, pointIn, sheetChange, sheetKey, type CallWindow, type WindowListing } from './windows.ts';
@@ -69,6 +71,9 @@ const STATUS_ITEMS = 'status-items';
 
 /** Codes a read fails with while the app has no window to read: not launched yet, still opening, or just closed. */
 const NO_WINDOW_CODES = new Set(['APP_NOT_FOUND', 'WINDOW_NOT_FOUND']);
+
+/** The most a handle's close waits for its live frames to stop. */
+const FRAMES_STOP_MS = 5_000;
 
 /** A quit has a deadline even if the caller never aborts disposal. */
 const QUIT_CEILING_MS = 30_000;
@@ -220,6 +225,8 @@ export class DesktopSurface {
   private notice: (line: string) => void = () => undefined;
   /** Names this engine to the driver's clipboard keeper: a Copy or Cut it presses saves the user's clipboard, and `releaseClipboard` puts it back. */
   private clipboardHolder: number | undefined;
+  /** The handle's live frames, from `startFrames` until `stopFrames` or the handle closes. */
+  private frames: FrameStream | undefined;
 
   /** The version of the package the native driver came from, `unknown` before it loaded. */
   get driverVersion(): string {
@@ -318,6 +325,7 @@ export class DesktopSurface {
     this.forget();
     this.closing += 1;
     try {
+      await this.stopFramesQuietly(signal, timeoutMs);
       await this.releaseClipboard(signal, timeoutMs);
       await this.appProcess.quit(signal, timeoutMs);
     } finally {
@@ -328,6 +336,7 @@ export class DesktopSurface {
   async dispose(signal: AbortSignal, timeoutMs = QUIT_CEILING_MS): Promise<void> {
     let quit = false;
     try {
+      await this.stopFramesQuietly(signal, timeoutMs);
       await this.releaseClipboard(signal, timeoutMs);
       await this.appProcess.quit(signal, timeoutMs);
       quit = true;
@@ -421,6 +430,7 @@ export class DesktopSurface {
       if (!restart && this.opened && pid !== undefined && await this.appProcess.running(pid)) return;
       await this.launchFresh(operation);
       this.opened = true;
+      this.frames?.refresh();
     }, operation.signal);
   }
 
@@ -516,6 +526,7 @@ export class DesktopSurface {
     this.chosenWindow = id;
     // A point taken in the window read before is not in this one's coordinates: the next point action measures from the window now in use.
     this.points.forgetActive();
+    this.frames?.refresh();
   }
 
   /**
@@ -593,11 +604,62 @@ export class DesktopSurface {
 
   /** `app.close()`: the app quit, as at the end of every test. A copy the session attached to is the user's, and is never quit. */
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
-    await this.appProcess.quitLaunched(
-      signal,
-      timeoutMs,
-      () => unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
-    );
+    try {
+      await this.appProcess.quitLaunched(
+        signal,
+        timeoutMs,
+        () => unsupported(`${this.appProcess.appName ?? 'the app'} is a copy the user started, which the session attached to; the engine never quits it. Ask the user to quit it`),
+      );
+    } finally {
+      // The window streamed is gone: stop its stream now, not at the next lookup.
+      this.frames?.refresh();
+    }
+  }
+
+  // --- live frames ---
+
+  /** `startFrames`: live frames of the window a call that names no screen reads, following it as it changes. */
+  async startFrames(options: EngineFramesOptions, context: EngineCall): Promise<void> {
+    // Core never runs two captures at once; one left over is stopped rather than leaked.
+    if (this.frames !== undefined) await this.stopFrames(context);
+    const frames = new FrameStream({ driver: () => this.driver, window: (operation) => this.streamWindow(operation) }, options);
+    // Set before the start, so a stop after a start that failed or timed out still stops what started late.
+    this.frames = frames;
+    await frames.start(withDeadline(context));
+  }
+
+  /** `stopFrames`: stops the live frames; nothing to stop is no failure. */
+  async stopFrames(context: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<void> {
+    const frames = this.frames;
+    this.frames = undefined;
+    await frames?.stop(context);
+  }
+
+  /** Stops the live frames as the handle closes; a stop that fails never fails the close. */
+  private async stopFramesQuietly(signal: AbortSignal, timeoutMs: number): Promise<void> {
+    await this.stopFrames({ signal, timeoutMs: Math.min(timeoutMs, FRAMES_STOP_MS) }).catch(() => undefined);
+  }
+
+  /**
+   * The window the frame stream shows: the one a call that names no screen reads, as `activeWindow` picks it, while
+   * the launched app runs. It only lists windows: the window a test chose, the screen list, and every node ref stay
+   * as they are.
+   */
+  private async streamWindow(operation: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<StreamWindow | undefined> {
+    const { pid } = this.appProcess;
+    if (pid === undefined || this.driver === undefined || !(await this.appProcess.running(pid))) return undefined;
+    let listed: readonly RawWindow[];
+    try {
+      listed = await this.read('list windows', operation, (driver) => driver.listWindows(pid));
+    } catch (cause) {
+      // The app opens no window yet, or closed its last: nothing to stream until one opens.
+      if (cause instanceof DriverFailure && NO_WINDOW_CODES.has(cause.code)) return undefined;
+      throw cause;
+    }
+    const own = listed.filter((window) => window.pid === undefined || window.pid === pid);
+    const chosen = this.chosenWindow === undefined ? undefined : own.find((window) => window.id === this.chosenWindow);
+    const window = chosen ?? byPreference(own)[0];
+    return window === undefined ? undefined : { id: window.id, width: window.bounds?.width, height: window.bounds?.height };
   }
 
   /** Every binding of the screen before: after a launch or a quit, none names a control that still exists. */

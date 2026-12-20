@@ -37,6 +37,14 @@ export declare function focusWindow(pid: number, windowIdText: string, inputId?:
 /** Drops the refs of a process that quit. */
 export declare function forgetProcess(pid: number): void
 
+export interface FrameStreamOptions {
+  /** The window to stream, as `listWindows` names it. */
+  windowId: string
+  maxFps?: number
+  maxLongSide?: number
+  timeoutMs: number
+}
+
 /**
  * Whether the app shows in the Dock; `null` when no app runs as `pid`. An app that does not, such as a menu bar app,
  * may run with no window at all.
@@ -217,6 +225,14 @@ export interface SnapshotOptions {
 }
 
 /**
+ * Starts streaming a window's frames to `onFrame`, which gets the newest frame it has not had, or `null` when a frame
+ * it was called for was already taken or the stream stopped. Resolves with the id `stopFrameStream` takes once the
+ * capture runs; a stream that fails to start, or starts after its deadline, is stopped before the call answers. One
+ * still running when the environment closes is stopped then.
+ */
+export declare function startFrameStream(options: FrameStreamOptions, onFrame: (frame: StreamFrame | null) => void): Promise<Envelope<{ readonly stream_id: number }>>
+
+/**
  * The permissions this process holds. The driver's version is the version of the package it ships in, which the
  * loader reads; the crate itself is never versioned.
  */
@@ -244,6 +260,24 @@ export interface StatusItemsOptions {
    */
   offscreenItems: boolean
   timeoutMs: number
+}
+
+/**
+ * Stops a stream `startFrameStream` started: no frame reaches `onFrame` once it answers. A stream that is not running
+ * is left alone.
+ */
+export declare function stopFrameStream(streamId: number, timeoutMs: number): Promise<Envelope<unknown>>
+
+/** One live frame, as `onFrame` gets it. */
+export interface StreamFrame {
+  /** The JPEG. */
+  data: Buffer
+  width: number
+  height: number
+  /** Image pixels per point of the window (per physical pixel on Windows). */
+  scale: number
+  /** Milliseconds since the Unix epoch when the window showed the frame. */
+  timestamp: number
 }
 
 /** Types text as keystrokes into a window of `pid`, without naming a focused control. */

@@ -29,6 +29,7 @@ import {
   type EngineCall,
   type EngineDisposeOptions,
   type EngineEvent,
+  type EngineFramesOptions,
   type EngineObserveOptions,
   type EngineScreenshotOptions,
   type EngineLaunchOptions,
@@ -80,6 +81,7 @@ import { deviceKey, deviceLabel, deviceSelection, pinnedApp, type DeviceSelectio
 import { assertAppId, linkLabel } from './links.ts';
 import { previousLocale, requireLocale } from './locale.ts';
 import { ambientDaemonIsLocal, type DevicePool } from './pool.ts';
+import { FrameStream, type FrameShot, type LocalDevice } from './frame-stream.ts';
 import { bootRequest, untilAborted } from './warm.ts';
 import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
 import { createLeaseStorageBackend, isValidAppId, MobileStateLifecycle, receiptDirectory } from './state/lifecycle.ts';
@@ -780,6 +782,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   /** Whether agent-device reported `knownViewport`, rather than a capture reading it off its nodes. */
   private knownViewportReported = false;
 
+  /** The device when this machine drives it directly, for the native live frame captures; set in `start`. */
+  private localDevice: LocalDevice | undefined;
+  /** The live frame capture, made on the first `startFrames`. */
+  private frames: FrameStream | undefined;
+
   constructor(
     readonly options: MobileOptions<Platform>,
     private readonly createClient: ClientFactory,
@@ -1046,9 +1053,11 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const storageProvider = this.pool.storageProvider;
     const lease = travelledLease(binding);
     this.leaseRecorder = provider === undefined || lease === undefined ? undefined : { provider, lease, runId: resource.runId, targetName: resource.targetName };
+    const localDaemon = binding.daemon === undefined && binding.leaseId === undefined && (binding.client?.stateDir !== undefined || ambientDaemonIsLocal());
     if (binding.attached === true) {
       // The user's session is open on its device already; a boot under it, or a close on a cancelled one, is not ours to make.
       this.bound = { session, deviceId: binding.deviceId ?? '', deviceName: binding.device ?? binding.deviceId ?? '' };
+      this.localDevice = localDaemon ? localDevice(this.options.platform, binding.deviceId, undefined) : undefined;
       return;
     }
     let boot: Promise<unknown> | undefined;
@@ -1104,6 +1113,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     await this.stateLifecycle.drainAndScrub({ signal });
     this.bound = { session, deviceId: booted.id, deviceName: booted.device };
+    this.localDevice = localDaemon ? localDevice(this.options.platform, booted.id, deviceKind) : undefined;
     if (typeof booted.id === 'string' && booted.id !== '') this.driving.devices.push(booted.id);
     this.installedApp = binding.installedApp;
   }
@@ -1175,6 +1185,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    */
   async close(options: Pick<EngineDisposeOptions, 'signal' | 'timeoutMs'>): Promise<void> {
     const { signal } = options;
+    if (this.frames !== undefined) await untilAborted(this.frames.stop(), signal);
     const dangling = this.recording;
     const videoDir = this.handle?.videoDir;
     const recordings = this.handle?.recordings ?? [];
@@ -1253,6 +1264,52 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   info(): Readonly<Record<string, string>> {
     const device = this.bound?.deviceName ?? deviceLabel(this.device);
     return { platform: this.options.platform, ...(device === undefined ? {} : { device }) };
+  }
+
+  // --- live frames ---
+
+  /**
+   * Starts pushing live, unmasked frames of the screen to `options.onFrame`
+   * (see `FrameStream`). The capture reads pixels only: it never projects a
+   * capture, so refs, the latest screen, and the unchanged capture stay as
+   * the last observe left them, and it takes no input budget, so actions run
+   * alongside it.
+   */
+  async startFrames(options: EngineFramesOptions, call: EngineCall): Promise<void> {
+    this.openHandle('startFrames');
+    this.requireClient();
+    this.frames ??= new FrameStream({
+      platform: this.options.platform,
+      pixelUnits: this.options.platform === 'android' && this.options.coordinates === 'px',
+      local: () => this.localDevice,
+      logicalLongSide: () => (this.knownViewport === undefined ? undefined : Math.max(this.knownViewport.width, this.knownViewport.height)),
+      screenshot: (signal) => this.frameShot(signal),
+    });
+    await this.frames.start(options, call.signal);
+  }
+
+  /** Stops the live frames `startFrames` started; resolves at once when none run. An abort of `call` ends the wait, not the stop. */
+  async stopFrames(call: EngineCall): Promise<void> {
+    if (this.frames !== undefined) await raceAbort(this.frames.stop(), call.signal, 'stopping live frames');
+  }
+
+  /** One raw, unmasked agent-device screenshot for a live frame; it never reads or changes the screen state. */
+  private frameShot(signal: AbortSignal): Promise<FrameShot> {
+    return this.command('live frame', async (client) => {
+      const directory = mkdtempSync(path.join(tmpdir(), 'e2e-agent-device-'));
+      const file = path.join(directory, 'frame.png');
+      try {
+        const shot = await client.capture.screenshot({ path: file });
+        const logical = logicalScreenSize(shot);
+        return {
+          data: new Uint8Array(readFileSync(shot.path ?? file)),
+          logicalLongSide: logical === undefined ? undefined : Math.max(logical.width, logical.height),
+          density: shot.coordinates?.unit === 'dp' ? shot.coordinates.pixelDensity : undefined,
+        };
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, signal);
   }
 
   // --- video ---
@@ -1453,6 +1510,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     // Revoke queued app operations before cleanup yields. Already dispatched hooks drain below.
     const handle = this.handle;
     this.handle = undefined;
+    const frames = this.frames;
+    this.frames = undefined;
+    if (frames !== undefined) await untilAborted(frames.stop(), signal);
+    this.localDevice = undefined;
     // The last chance to put back a locale a failed restore left set: the
     // next worker on this device would start in it. Half the budget, so the
     // session still gets time to close. A replacement worker cannot take the
@@ -3483,6 +3544,16 @@ function secureBounds(projected: ProjectedSnapshot): readonly Rect[] | undefined
     bounds.push(entry.node.rect);
   }
   return bounds;
+}
+
+/** An Apple simulator's UDID; a physical iPhone's is shaped differently. */
+const SIMULATOR_UDID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+
+/** The device a live frame capture may reach directly by `id`: any adb serial, an iOS simulator UDID, or a physical iPhone, which no host tool here captures. */
+function localDevice(platform: MobilePlatform, id: string | undefined, kind: string | undefined): LocalDevice | undefined {
+  if (id === undefined || id === '') return undefined;
+  if (platform === 'android') return { id, simulator: false };
+  return { id, simulator: kind !== 'device' && SIMULATOR_UDID.test(id) };
 }
 
 /**

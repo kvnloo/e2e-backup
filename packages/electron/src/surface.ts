@@ -22,6 +22,7 @@ import type {
   EngineCall,
   EngineDisposeOptions,
   EngineEvent,
+  EngineFramesOptions,
   EngineObserveOptions,
   EngineScreenList,
   EngineScreenshotOptions,
@@ -47,11 +48,12 @@ import { closedWindow, invalidState, notActionable } from './errors.ts';
 import { checkJsonArgument, EvaluateError, functionSource } from './evaluate.ts';
 import { ensureFfmpeg } from './ffmpeg.ts';
 import { outsideApp } from './file-bound.ts';
+import { FrameStream } from './frame-stream.ts';
 import { menuItems, pressMenuPath } from './menu.ts';
 import { nativeCombo } from './native-keys.ts';
 import { locateIn, readWindow, snapshotOf, type ReadContext, type WindowRead } from './locate.ts';
 import { checkLaunchOptions, type ElectronAppDeclaration, type ResolvedElectronOptions } from './options.ts';
-import { retryWhileCommitting } from './page.ts';
+import { retryWhileCommitting, type PageTarget } from './page.ts';
 import { Recorder } from './video.ts';
 import { closedScreen, ROOT_ID, Windows, type AppWindow } from './windows.ts';
 
@@ -117,6 +119,7 @@ export class ElectronSurface {
   /** Downloads copied into the scratch directory, which names each copy. */
   private downloads = 0;
   private recorder: Recorder | undefined;
+  private frameStream: FrameStream | undefined;
   /** Recordings started on this handle, for their file names. */
   private recordings = 0;
   /** The versions the last launch reported, for `info`. */
@@ -134,7 +137,10 @@ export class ElectronSurface {
   ) {
     this.dialogs = new DialogRouter((error) => this.emit({ type: 'error', error }));
     this.app = new AppProcess(options, this.windowList, this.dialogs);
-    this.windowList.onShown = (window) => this.recorder?.follow(window?.page);
+    this.windowList.onShown = (window) => {
+      this.recorder?.follow(window?.page);
+      void this.frameStream?.follow(window?.page).catch(() => undefined);
+    };
     this.events = {
       log: (event) => this.emit(event),
       navigated: (url) => this.emit({ type: 'navigation', line: url }),
@@ -172,7 +178,7 @@ export class ElectronSurface {
     try {
       const uncollected = this.recorder;
       this.recorder = undefined;
-      await uncollected?.abandon().catch(() => undefined);
+      await Promise.all([uncollected?.abandon().catch(() => undefined), answerWithin(this.releaseFrames(), DISCARD_CLOSE_MS)]);
       await this.app.lifecycle.run(() => this.app.quit({ timeoutMs: DISCARD_CLOSE_MS }, DISCARD_CLOSE_MS));
     } catch (error) {
       failure = { error };
@@ -265,6 +271,7 @@ export class ElectronSurface {
     this.checkOpen();
     const { executable, projectRoot, app, env } = this.setup;
     await this.app.launch({ executable, projectRoot, app, env, userDataDir: this.userDataDir, events: this.events, extra }, operation, budget);
+    void this.frameStream?.seed().catch(() => undefined);
     await this.recorder?.snap();
   }
 
@@ -405,6 +412,11 @@ export class ElectronSurface {
     return outsideApp(window.page.url(), this.app.appDirectory);
   }
 
+  /** Which pages may provide pixels to a video or live stream. */
+  private allowsFrames(page: PageTarget): boolean {
+    return outsideApp(page.url(), this.app.appDirectory) === undefined;
+  }
+
   /**
    * The window an operation's input goes to: the one it names, else the shown
    * one. `INVALID_STATE` while the app is not running or has no open window,
@@ -427,7 +439,7 @@ export class ElectronSurface {
    */
   private async act(operation: EngineCall, label: string, window: AppWindow, input: (budget: Budget) => Promise<void>): Promise<void> {
     const { page } = window;
-    let release: (() => void) | undefined;
+    let drawing: AbortController | undefined;
     try {
       await withBudget(operation, label, (budget) => page.exclusive(async () => {
         // Checked again once its turn has come: the window may have refused to emulate a touchscreen meanwhile.
@@ -437,13 +449,15 @@ export class ElectronSurface {
         const hiddenThrottled = process.platform === 'linux' || (process.platform === 'win32' && this.options.touchscreen);
         if (hiddenThrottled && needsFrames && !(await this.app.windowVisible(page))) {
           budget.check();
-          release = page.keepDrawing();
+          drawing = new AbortController();
+          await page.keepDrawing(drawing.signal);
+          budget.check();
         }
         await input(budget);
       }, budget.deadline));
     } finally {
       // A renderer that never answers must not keep drawing after the call times out.
-      release?.();
+      drawing?.abort();
     }
     if (operation.origin === 'agent') await this.settle(operation);
     await this.traceScreen(operation.screenId);
@@ -832,6 +846,36 @@ export class ElectronSurface {
     return new Blob([png], { type: 'image/png' });
   }
 
+  /** Starts live frames of the shown window and follows it through switches and relaunches. */
+  async startFrames(options: EngineFramesOptions, operation: EngineCall): Promise<void> {
+    this.checkOpen();
+    if (this.frameStream !== undefined) throw invalidState('a live frame stream is already running');
+    const stream = new FrameStream(options, (page) => this.allowsFrames(page));
+    try {
+      await withBudget(operation, 'start live frames', () => {
+        this.frameStream = stream;
+        return stream.follow(this.windowList.current()?.page);
+      });
+    } catch (cause) {
+      if (this.frameStream === stream) void this.releaseFrames().catch(() => undefined);
+      throw cause;
+    }
+  }
+
+  /** Stops publishing live frames even if the CDP session takes longer to stop. */
+  async stopFrames(operation: EngineCall): Promise<void> {
+    const stopped = this.releaseFrames();
+    void stopped.catch(() => undefined);
+    await withBudget(operation, 'stop live frames', () => stopped);
+  }
+
+  /** Releases the stream while the handle is open or disposing. */
+  private releaseFrames(): Promise<void> {
+    const stream = this.frameStream;
+    this.frameStream = undefined;
+    return stream?.stop() ?? Promise.resolve();
+  }
+
   // --- video ---
 
   /** Starts a recording: of the shown window now, and of each one shown after it, through a relaunch too. */
@@ -840,7 +884,7 @@ export class ElectronSurface {
     const ffmpeg = await withBudget(operation, 'video start', () => ensureFfmpeg(this.setup.env, operation.signal));
     this.recordings += 1;
     // Never pixels of a local file outside the app's directory, as no screenshot is.
-    const recorder = new Recorder(ffmpeg, this.scratch(), path.join('video', `video-${this.recordings}.webm`), (page) => outsideApp(page.url(), this.app.appDirectory) === undefined);
+    const recorder = new Recorder(ffmpeg, this.scratch(), path.join('video', `video-${this.recordings}.webm`), (page) => this.allowsFrames(page));
     this.recorder = recorder;
     recorder.follow(this.windowList.current()?.page);
   }

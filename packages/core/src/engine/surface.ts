@@ -22,7 +22,7 @@ import type {
   ViewportPoint,
   ViewportSize,
 } from './contract.ts';
-import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
+import type { EngineExtension, EngineFrame, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { LogLevel, LogLocation, ScreenScope } from '../types.ts';
 
 export type * from './contract.ts';
@@ -317,6 +317,37 @@ export interface ScreenRoute {
   route(sink: ((observation: Observation) => void) | undefined): void;
 }
 
+/** One reader of a session's live frames (`FrameStreamRoute.attach`). */
+export interface FrameSubscriber {
+  /** The frame rate this reader asks for; the capture runs at the highest its readers ask, unbounded when one asks none. */
+  readonly maxFps?: number | undefined;
+  /** The longer image side this reader asks for; the capture runs at the largest its readers ask, unbounded when one asks none. */
+  readonly maxLongSide?: number | undefined;
+  /** Takes one frame the engine pushed, checked. Runs inside the engine's push, so it must return at once. */
+  frame(frame: EngineFrame): void;
+  /** Drops any cached frame held for this reader when the active screen closes or resets. */
+  clear?(): void;
+  /** Detaches the reader: the capture failed to start (`failure`), or the session closed (no argument). Called at most once. */
+  end(ended?: { readonly failure: unknown }): void;
+}
+
+/**
+ * Where a session's live frames go. The handle runs one capture at a time
+ * (`startFrames`), started when the first reader attaches, reconciled when
+ * readers' bounds change, and stopped in the background once the last
+ * one detaches; every reader gets each frame.
+ */
+export interface FrameStreamRoute {
+  /** Whether the open handle declares live frames (`startFrames` and `stopFrames`). */
+  readonly supported: boolean;
+  /**
+   * Attaches `subscriber`, which gets the newest frame of a running capture
+   * at once, as a still screen may push no other. Returns its detach, which
+   * returns at once.
+   */
+  attach(subscriber: FrameSubscriber): () => void;
+}
+
 /** What the engine said the handle runs on (`EngineSessionHandle.info`), bounded. */
 export interface EnvironmentFacts {
   /** Merges facts in, checked: a non-string value is dropped. */
@@ -380,6 +411,8 @@ export interface TargetSession {
   readonly environment: EnvironmentFacts;
   /** Where the files the app downloads go; see `DownloadRoute`. */
   readonly downloads: DownloadRoute;
+  /** Where the handle's live frames go; see `FrameStreamRoute`. */
+  readonly frameStream: FrameStreamRoute;
   /** Reads the handle's persisted storage for a session envelope. */
   readonly captureState?: ((operation: EngineCall) => Promise<EngineStorageData>) | undefined;
   /** Replaces the handle's persisted storage with what `captureState` read. */

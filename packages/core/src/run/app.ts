@@ -12,9 +12,10 @@ import { stepTimeout } from '../internal/time.ts';
 import { containsSensitiveUrl, hasResidualSensitiveUrl, navigationLabel, printableUrl, redactUrlsInText } from '../internal/urls.ts';
 import type { LocatorEngine } from '../locator/engine.ts';
 import type { ResolvedTarget } from '../config/resolve.ts';
-import type { ActionOptions, App, ScreenScreenshotOptions, RecordedVideo, RecordingOptions } from '../types.ts';
+import type { ActionOptions, App, ScreenScreenshotOptions, ScreenStream, RecordedVideo, RecordingOptions } from '../types.ts';
 import { captureAppScreenshot, describeAppScreenshot, parseAppScreenshotCall } from './app-screenshot.ts';
 import type { ClientEnvironment } from './client.ts';
+import { screenStream } from './frame-stream.ts';
 import { sessionRecordings } from './recordings.ts';
 import { adoptSecrets, sessionLedger } from './secrecy.ts';
 import { rememberStorage, restorableStorage } from './storage-blob.ts';
@@ -31,6 +32,8 @@ export interface AppLifecycle extends App {
   screenshot(labelOrOptions?: string | ScreenScreenshotOptions, options?: ScreenScreenshotOptions): Promise<string>;
   startRecording(options?: RecordingOptions): Promise<void>;
   stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
+  /** Live frames of the active screen, closed when the attempt ends. */
+  readonly stream: ScreenStream;
   /** Reads the persisted storage as one opaque blob. */
   readStorage(): Promise<Blob>;
   /** Closes the app when it runs and replaces the persisted storage with a blob `readStorage` read; the app stays closed. */
@@ -143,6 +146,7 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
   };
 
   const { logs, errors } = steps.appLogs.streams({ owner: 'app', steps, session: environment.session });
+  const stream = screenStream(environment.session, target.name, steps.appLogs.attemptEnded);
 
   return {
     async openInitial() {
@@ -269,6 +273,7 @@ export function appLifecycle(environment: LifecycleEnvironment, engine: LocatorE
       }),
     logs,
     errors,
+    stream,
   };
 }
 

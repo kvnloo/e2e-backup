@@ -49,7 +49,7 @@ const ANDROID_CLEAR_BODY =
  * `ANDROID_HOME`, standard OS SDK location, then `PATH`), avoiding adb server
  * restarts from mismatched SDK versions.
  */
-function resolveAdbBinary(env: Readonly<Record<string, string | undefined>>, hostPlatform: NodeJS.Platform): string {
+export function resolveAdbBinary(env: Readonly<Record<string, string | undefined>>, hostPlatform: NodeJS.Platform): string {
   const name = hostPlatform === 'win32' ? 'adb.exe' : 'adb';
   const candidates: string[] = [];
   for (const key of ['ANDROID_SDK_ROOT', 'ANDROID_HOME'] as const) {

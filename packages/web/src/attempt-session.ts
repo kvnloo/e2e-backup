@@ -1,6 +1,6 @@
 /** Owns one attempt's live binding, its tabs, recovery, references, and recordings. */
 import type { Browser, BrowserContext, BrowserContextOptions, Page } from 'playwright-core';
-import { callAborted, EngineError, FIRST_SCREEN, raceAbort, TestError, withinCleanupBudget, type EngineCall, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
+import { callAborted, EngineError, FIRST_SCREEN, raceAbort, TestError, withinCleanupBudget, type EngineCall, type EngineFramesOptions, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
 import { PageLogTracker, setContextOffline } from './app-log.ts';
 import { attachPersistent, recoveryFailed, targetIdentity, type CdpEndpointResolver, type SessionBinding, type TargetIdentity } from './cdp-recovery.ts';
 import { withConnectionBudget, withOperationDeadline, type ConnectionBudget, type OperationBound } from './operation-budget.ts';
@@ -13,7 +13,8 @@ import { restoreStorage } from './storage-state.ts';
 import { closedScreen, TabSet, type TabOrigin } from './tab-set.ts';
 import { NO_PAGE_OPEN, TabTarget, type OpenPage } from './tab-target.ts';
 import type { WebScreencastOptions } from './options.ts';
-import { VideoRecorder, type AttemptVideo } from './video.ts';
+import { VideoRecorder } from './video.ts';
+import { withLiveFrames, type FramedVideo } from './screencast.ts';
 
 /** The most one step of `close` waits when its cleanup signal never aborts. */
 const CLOSE_FALLBACK_MS = 60_000;
@@ -84,7 +85,7 @@ export class AttemptSession {
   /** The node ids of every tab, so no two tabs give one id. */
   private readonly ids = new RefIds();
   private readonly lifetime = new AbortController();
-  private readonly video: AttemptVideo;
+  private readonly video: FramedVideo;
   private state: SessionState = { kind: 'empty' };
   private generation = {};
   /** Until the attempt's first page opens: a persistent browser's own first tab can serve as that page. */
@@ -119,9 +120,9 @@ export class AttemptSession {
 
   constructor(private readonly options: SessionOptions) {
     this.media = options.media;
-    this.video = options.record === undefined
+    this.video = withLiveFrames(options.record === undefined
       ? new VideoRecorder(options.videoDir, options.screencast)
-      : new ProviderVideo(options.record, options.videoDir);
+      : new ProviderVideo(options.record, options.videoDir));
   }
 
   /** Captures an immutable connection generation for publication after asynchronous reads. */
@@ -916,6 +917,7 @@ export class AttemptSession {
     const state = this.state;
     this.state = { kind: 'closed' };
     this.lifetime.abort();
+    this.video.closeFrames();
     this.generation = {};
     this.tabs.dropAll();
     if (state.kind === 'pending') await withinCleanupBudget(state.work, budget);
@@ -933,6 +935,16 @@ export class AttemptSession {
   /** Arm without opening a tab. The first page attaches its recorder before navigation. */
   startVideo(signal: AbortSignal): Promise<void> {
     return this.video.arm(this.current().page, signal);
+  }
+
+  /** Streams live frames of the shown page, which follow it as tabs change. */
+  startFrames(options: EngineFramesOptions, signal: AbortSignal): Promise<void> {
+    return this.video.startFrames(options, signal);
+  }
+
+  /** Stops live frames; works while the session closes. */
+  stopFrames(): Promise<void> {
+    return this.video.stopFrames();
   }
 
   /** Collects this attempt's video independently of a failed connection. */

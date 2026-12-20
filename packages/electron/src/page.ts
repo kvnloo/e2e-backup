@@ -8,15 +8,13 @@ import { EngineError, sleep, type Deadline } from '@e2e-dev/core/engine';
 import { ProtocolError, type Session } from './cdp/connection.ts';
 import { HeldInput, Keyboard, Mouse, Touchscreen, type InputTarget } from './cdp/input.ts';
 import { callForPlainData } from './evaluate.ts';
+import { Screencast } from './screencast.ts';
 
 /** How long past its operation's end a gesture may still hold the page's input, to release what it pressed. */
 const RELEASE_MS = 1_000;
 
 /** Node's longest timer delay; a longer one fires at once. An operation's budget reaches it for `timeout: 0`. */
 export const MAX_TIMER_MS = 2 ** 31 - 1;
-
-/** The largest stride CDP accepts. Only the act of capturing matters, not the encoded frames. */
-const SKIP_FRAMES = 2 ** 31 - 1;
 
 /** The isolated world the engine's own page-side reads run in, apart from the app's globals. */
 export const WORLD_NAME = '__e2e_electron__';
@@ -72,6 +70,7 @@ export class PageTarget implements InputTarget {
   readonly mouse: Mouse;
   readonly touchscreen: Touchscreen;
   readonly held: HeldInput;
+  readonly screencast = new Screencast(this);
   private address: string;
   private closed = false;
   private staysOpen: (() => Promise<boolean>) | undefined;
@@ -309,40 +308,14 @@ export class PageTarget implements InputTarget {
     return run;
   }
 
-  private recording = false;
-  private captures = 0;
-
-  /** Video owns the session's one screencast while it records, even if a gesture or screenshot is in progress. */
-  setRecording(active: boolean): void {
-    this.recording = active;
-    if (this.captures > 0) this.drawForCapture(!active);
-  }
-
-  /**
-   * A screencast makes Chromium draw a hidden window at its normal frame rate.
-   * Skip the frames on the wire. Commands on this session go out in order,
-   * so the next input need not wait for a reply.
-   */
-  private drawForCapture(active: boolean): void {
-    const command = active
-      ? this.session.send('Page.startScreencast', { format: 'jpeg', quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: SKIP_FRAMES })
-      : this.session.send('Page.stopScreencast');
-    void command.catch(() => undefined);
-  }
-
   /** Keeps frames flowing until the last screenshot or gesture releases the window. */
-  keepDrawing(): () => void {
-    this.captures += 1;
-    if (!this.recording && this.captures === 1) this.drawForCapture(true);
-    return () => {
-      this.captures -= 1;
-      if (!this.recording && this.captures === 0) this.drawForCapture(false);
-    };
+  keepDrawing(signal?: AbortSignal): Promise<() => void> {
+    return this.screencast.keepDrawing(signal);
   }
 
   /** A hidden window may never answer a screenshot request unless something captures it. */
   async captured<T>(capture: () => Promise<T>): Promise<T> {
-    const release = this.keepDrawing();
+    const release = await this.keepDrawing();
     try {
       return await capture();
     } finally {

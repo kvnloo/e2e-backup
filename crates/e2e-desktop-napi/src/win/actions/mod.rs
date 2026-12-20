@@ -347,7 +347,9 @@ fn pressed<P: 'static>(
     let (sender, receiver) = mpsc::channel();
     let (element_for_thread, theirs, run, deadline) = (element.clone(), Arc::clone(&state), guard.run.id(), guard.deadline);
     std::thread::spawn(move || {
-        super::prepare_thread();
+        let _apartment = super::own_thread();
+        // Moved in after the apartment is joined, so each is released before the thread leaves it.
+        let (element_for_thread, read, write, sender) = (element_for_thread, read, write, sender);
         let pattern = match read(&element_for_thread) {
             Ok(pattern) => pattern,
             Err(error) => {

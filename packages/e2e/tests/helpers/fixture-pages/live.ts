@@ -34,6 +34,27 @@ export const LIVE_PAGES: Record<string, PageRenderer> = {
     history.replaceState({}, '', '/moved');
   }, 50);
 </script>`,
+  // A canvas that repaints every animation frame until the button pauses it,
+  // so a live stream of the screen sees new pixels in every frame it reads.
+  '/animated': constant(`<!doctype html>
+<title>Animated</title>
+<canvas width="320" height="160"></canvas>
+<button>Pause</button>
+<output role="status" aria-label="State">running</output>
+<script>
+  const context = document.querySelector('canvas').getContext('2d');
+  let paused = false;
+  const draw = (time) => {
+    context.fillStyle = 'hsl(' + Math.floor(time / 4) % 360 + ' 80% 50%)';
+    context.fillRect(0, 0, 320, 160);
+    if (!paused) requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+  document.querySelector('button').addEventListener('click', () => {
+    paused = true;
+    document.querySelector('output').textContent = 'paused';
+  });
+</script>`),
   // A clock that never holds still: every observation of it differs from the
   // one before, the way a progress counter or a live timestamp does.
   '/ticking': constant(`<!doctype html>

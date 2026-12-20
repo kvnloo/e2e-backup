@@ -19,6 +19,9 @@ pub enum Kind {
     Forward,
     /// A window drawn into a bitmap for a capture: keyed by the window.
     Capture,
+    /// A window drawn into a bitmap for a frame of a live stream: keyed by the window. Held apart from `Capture`, so a
+    /// stream never makes a screenshot of a window that responds find its key taken.
+    Stream,
 }
 
 /// The calls still running, by kind and key.
@@ -56,7 +59,7 @@ pub fn bounded<T: Send + 'static>(kind: Kind, key: isize, wait: Duration, call: 
         // The key is given back before the answer is sent, so a caller that has the answer finds it free.
         let answer = {
             let _release = release;
-            super::prepare_thread();
+            let _apartment = super::own_thread();
             call()
         };
         let _ = sender.send(answer);

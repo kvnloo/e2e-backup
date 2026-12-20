@@ -16,6 +16,7 @@ mod ax;
 #[cfg(target_os = "macos")]
 mod clipboard;
 mod failure;
+mod frames;
 #[cfg(target_os = "macos")]
 mod input;
 #[cfg(target_os = "macos")]
@@ -27,6 +28,8 @@ mod menu;
 mod refs;
 mod roles;
 mod runs;
+#[cfg(target_os = "macos")]
+mod screencast;
 #[cfg(target_os = "macos")]
 mod snapshot;
 #[cfg(target_os = "macos")]
@@ -49,6 +52,7 @@ use win::{actions, input, launch, process, snapshot, system, window_list};
 
 use actions::Sheet;
 use failure::{Failure, Outcome, codes, envelope};
+pub use frames::{FrameStreamOptions, StreamFrame, start_frame_stream, stop_frame_stream};
 use napi::bindgen_prelude::spawn_blocking;
 use napi_derive::napi;
 use serde_json::Value;

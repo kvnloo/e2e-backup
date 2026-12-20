@@ -14,12 +14,13 @@ pub mod input;
 pub mod launch;
 pub mod process;
 mod roles;
+pub mod screencast;
 pub mod snapshot;
 pub mod system;
 pub mod uia;
 pub mod window_list;
 
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 
 /// Readies the calling thread for the driver's work: it joins COM's multithreaded apartment, which UI Automation is
@@ -31,6 +32,32 @@ pub fn prepare_thread() {
         // still answers there.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+}
+
+/// A thread's membership in COM's multithreaded apartment, which `own_thread` joined: left when dropped, so drop it
+/// after every COM object the thread made.
+pub struct Apartment {
+    joined: bool,
+}
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        if self.joined {
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// Readies a thread the driver started for one call, as `prepare_thread` does, and leaves the apartment again when the
+/// answer is dropped. A blocking thread the runtime reuses calls `prepare_thread` instead, and stays.
+#[must_use = "the thread leaves the apartment when this is dropped"]
+pub fn own_thread() -> Apartment {
+    unsafe {
+        // S_OK and S_FALSE each count one join, which `CoUninitialize` balances; a thread in another apartment joined none.
+        let joined = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        Apartment { joined }
     }
 }
 

@@ -131,7 +131,7 @@ const CAPABILITY_GROUPS = ['actions', 'pointerActions', 'keyboard', 'screens', '
 /**
  * What is wrong with the members an opened handle declares, or undefined:
  * a member that comes with another (`perform` with `actions`, `performAt`
- * with `pointerActions`, video's start with its stop, viewport geometry with
+ * with `pointerActions`, video's and live frames' start with its stop, viewport geometry with
  * `locate`), a group missing a required method, and an action kind the
  * contract does not know. Read once at open, so a half-declared capability fails
  * there and not at its first use.
@@ -152,6 +152,7 @@ export function handleShapeProblem(handle: EngineSessionHandle): string | undefi
     [handle.perform !== undefined, handle.actions !== undefined, 'declare perform and actions together'],
     [handle.performAt !== undefined, handle.pointerActions !== undefined, 'declare performAt and pointerActions together'],
     [handle.artifacts?.startVideo !== undefined, handle.artifacts?.stopVideo !== undefined, 'declare artifacts.startVideo and stopVideo together'],
+    [handle.startFrames !== undefined, handle.stopFrames !== undefined, 'declare startFrames and stopFrames together'],
   ];
   for (const [one, other, rule] of pairs) if (one !== other) return `must ${rule}`;
   if (handle.perform !== undefined && (!fn(handle.perform) || !kinds(handle.actions))) return 'must give perform with a non-empty actions.kinds';
@@ -175,6 +176,7 @@ export function handleShapeProblem(handle: EngineSessionHandle): string | undefi
   }
   if (handle.screens !== undefined && !fn(handle.observe)) return 'declares screens without observe';
   if (handle.artifacts?.startVideo !== undefined && (!fn(handle.artifacts.startVideo) || !fn(handle.artifacts.stopVideo))) return 'must give artifacts.startVideo and stopVideo as functions';
+  if (handle.startFrames !== undefined && (!fn(handle.startFrames) || !fn(handle.stopFrames))) return 'must give startFrames and stopFrames as functions';
   if (handle.measureViewportIntersection !== undefined) {
     if (!fn(handle.measureViewportIntersection)) return 'declares measureViewportIntersection as a non-function';
     if (!fn(handle.locate)) return 'declares measureViewportIntersection without locate';
