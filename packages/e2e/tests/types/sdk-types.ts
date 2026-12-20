@@ -436,13 +436,6 @@ void screen.getByLabel('City').pressSequentially('War', { delay: 50 });
 void agent.act('use the key', { params: { apiKey: secrets.get('key') } });
 unique('E2E Company') satisfies Unique;
 void agent.act('create {name}', { params: { name: unique(`E2E ${Date.now()}`), owner: { email: unique('a@b.test') } } });
-void agent.act('create {name}', { params: { name: () => 'Acme', owner: [{ email: () => 'a@b.test' }] } });
-// @ts-expect-error Factory results must be synchronous.
-void agent.act('create {name}', { params: { name: async () => 'Acme' } });
-// @ts-expect-error Factory results must be strings.
-void agent.act('enter {price}', { params: { price: () => 10 } });
-// @ts-expect-error Factories are only available to act.
-void agent.assert('find {name}', { params: { name: () => 'Acme' } });
 // @ts-expect-error unique() marks a string.
 unique(7);
 ({ targets, agents: { default: { model }, ux: { context: 'Review the UX.' } } }) satisfies E2EConfig;

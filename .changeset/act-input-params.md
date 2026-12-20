@@ -3,12 +3,6 @@
 '@e2e-dev/core': patch
 ---
 
-Add synchronous string factories to `agent.act` params and replay fresh inputs by field reference so matching text cannot redirect a click or change a selection.
-
-```ts
-await agent.act('Save a reminder named {name} that repeats Daily', {
-  params: { name: () => crypto.randomUUID() },
-});
-```
+Fix `agent.act` replay so a `unique()` value that matches a label or row ID cannot change the selected option or redirect a click.
 
 Re-record older `unique()` steps before using `--strict-cache`. See [fresh inputs](https://e2e.com/docs/reference/agent#unique).

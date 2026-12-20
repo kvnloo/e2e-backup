@@ -8,7 +8,7 @@ import type { RunOutcome } from '../helpers/run-project.ts';
 import { startWith } from '../helpers/fake-engine.ts';
 import { withAcceleratedClock } from '../helpers/accelerated-clock.ts';
 
-const SUITE = `import { test, credentials, expect } from 'e2e';
+const SUITE = `import { test, credentials, expect, unique } from 'e2e';
 
 test('taps a canvas pin the tree does not list', async ({ agent, screen }) => {
   await screen.navigate('/canvas');
@@ -96,7 +96,7 @@ test('types into a focused drawn field with type and press without a target', as
 
 test('types into a listed widget the engine cannot fill', async ({ agent, screen }) => {
   await screen.navigate('/canvas');
-  await agent.act('type {message} into the pad', { params: { message: () => 'yo' } });
+  await agent.act('type {message} into the pad', { params: { message: unique('yo') } });
   await expect(screen.getByRole('status')).toHaveText('pad: yo');
   await agent.act('type hi into the pad');
   await expect(screen.getByRole('status')).toHaveText('pad: yohi');

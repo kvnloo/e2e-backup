@@ -82,7 +82,7 @@ const { summary, cache } = await agent.act('Sign in', {
 
 | Option | Type | Default |
 | --- | --- | --- |
-| `params` | `AgentParams` or nested values including `() => string` | none |
+| `params` | `AgentParams` | none |
 | `timeout` | `number` | `config.timeout`, 120000 |
 | `maxSteps` | `number` | `agents.<name>.maxSteps`, 25 |
 | `maxModelCalls` | `number` | `agents.<name>.maxModelCalls`, 25 |
@@ -95,8 +95,8 @@ The same options apply to [launched contexts](/core#replay-recorded-steps).
 Pass `name` to `launch` to separate recordings by flow.
 
 `params` values come from your code, never from the model. They are
-JSON-safe after resolving [fresh inputs](#unique), at most 64 KiB and 32
-levels deep. The model sees a `Secret` as
+JSON-safe, at most 64 KiB and 32 levels deep. Wrap a value that
+differs on every run in [`unique()`](#unique). The model sees a `Secret` as
 its name and purpose only. A `Secret` is filled only into an enabled editable
 input, and a password only into a password field. `locator.fill` runs no such
 check.
@@ -216,9 +216,9 @@ judgment, passing or failing.
 `vision` controls what the model is shown before it. No evidence is captured
 with `screenshot: false`.
 
-`params` follow the [`agent.act`](#agent-act) rules except that factories
-are unavailable. Invalid params throw `INVALID_ARGUMENT`. A `Secret` param
-reaches the judge as its name, never its value. To check that a secret's value is on screen, use a locator assertion.
+`params` follow the [`agent.act`](#agent-act) rules, and invalid ones throw
+`INVALID_ARGUMENT`. A `Secret` param reaches the judge as its name, never its
+value. To check that a secret's value is on screen, use a locator assertion.
 
 | Throws | When |
 | --- | --- |
@@ -543,10 +543,9 @@ fails with `MODEL_OUTPUT_INVALID`, and its `explanation` is the rejection.
 
 ## unique
 
-Marks a fresh public string for a field. In `agent.act`, you can also pass
-a zero-argument function that returns the string synchronously. e2e calls
-it once per param per invocation, including replay. The model sees the
-result. The recording stores the field's param path and never runs code.
+Marks a string that changes between runs. The agent sees the value, and
+the recording stores a reference to the param for the field it fills.
+On replay, e2e fills that field with the current value.
 
 Use plain params for targets and decisions, such as which record to delete
 or how much to spend. Changing a plain param changes the cache key. A
@@ -554,7 +553,7 @@ recording cannot tell how a different input would affect every decision.
 
 ```ts
 await agent.act('create a company named {name}', {
-  params: { name: () => `Acme ${Date.now()}` },
+  params: { name: unique(`Acme ${Date.now()}`) },
 });
 ```
 

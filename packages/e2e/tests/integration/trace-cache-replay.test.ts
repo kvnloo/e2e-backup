@@ -170,11 +170,9 @@ describe('trace cache: fresh inputs on a reminder form', () => {
     title: 'save a reminder',
     open: () => '/reminders',
     body: `  const name = 'Daily';
-  let calls = 0;
   await agent.act('Save a reminder named {name} that repeats Daily', {
-    params: { reminders: [{ name: () => { calls += 1; return name; } }] },
+    params: { reminders: [{ name: unique(name) }] },
   });
-  if (calls !== 1) throw new Error('factory ran ' + calls + ' times');
   await expect(screen.getByRole('status')).toHaveAttribute('data-name', name);
   await expect(screen.getByRole('status')).toHaveAttribute('data-frequency', 'Daily');`,
     script: {
