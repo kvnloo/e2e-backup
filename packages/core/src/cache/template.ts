@@ -1,4 +1,4 @@
-import { CONTAINER_ROLES } from '../agent/actions.ts';
+import { CONTAINER_ROLES, withinKey } from '../agent/actions.ts';
 import { hasWord } from '../agent/derived.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { isReadonlyArray } from '../internal/objects.ts';
@@ -224,7 +224,7 @@ function filledParam(trace: ActionTrace, anchor: TraceTargetDescriptor): string 
 
 function mapResult(
   trace: ActionTrace,
-  map: (text: string, kind: 'path' | 'anchor') => string | undefined,
+  map: (text: string, kind: 'path' | 'anchor' | 'within') => string | undefined,
   mapFill: (text: string, pointer: string) => string | undefined,
 ): ActionTrace | undefined {
   const endPath = trace.endPath === undefined ? undefined : map(trace.endPath, 'path');
@@ -233,7 +233,7 @@ function mapResult(
   const endAnchors = each(trace.endAnchors ?? [], (anchor) => {
     const result = { ...anchor };
     if (anchor.within !== undefined) {
-      const within = map(anchor.within, 'anchor');
+      const within = map(anchor.within, 'within');
       if (within === undefined) return undefined;
       result.within = within;
     }
@@ -286,7 +286,9 @@ export function expandTrace(trace: ActionTrace, inputs: StepInputs): ActionTrace
   const values = new Map(inputs.templates.map(({ pointer, value }) => [pointer, value]));
   const result = mapResult(trace, (text, kind) => {
     const expanded = expandText(text, values);
-    return kind === 'anchor' && expanded !== undefined ? collapseText(expanded) : expanded;
+    if (expanded === undefined || kind === 'path') return expanded;
+    const label = collapseText(expanded);
+    return kind === 'within' ? withinKey(label) : label;
   }, (text, pointer) => {
     if (text !== placeholder(pointer)) return text;
     const value = values.get(pointer);
