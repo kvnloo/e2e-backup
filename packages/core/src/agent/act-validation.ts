@@ -3,8 +3,8 @@ import { validateJsonValue } from '../internal/json-value.ts';
 import { isReadonlyArray } from '../internal/objects.ts';
 import { paramPointer, type ParamTemplate } from '../cache/template.ts';
 import { isSecret, requireSecret, type SecretStore } from '../secrets.ts';
-import { isUnique } from '../params.ts';
-import type { ActOptions, AgentParams, JsonValue, Secret } from '../types.ts';
+import { isUnique, unique } from '../params.ts';
+import type { ActOptions, JsonValue, Secret } from '../types.ts';
 import { AgentError, isAgentErrorCode } from './error.ts';
 import { BLOCKABLE_CODES, type StepVerdict } from './executor.ts';
 
@@ -72,7 +72,7 @@ export function validateActOptions(options: ActOptions | undefined): void {
   }
 }
 
-export function validateParams(params: AgentParams | undefined, api: string, store?: SecretStore): {
+export function validateParams(params: ActOptions['params'], api: string, store?: SecretStore): {
   projected: Readonly<Record<string, JsonValue>> | undefined;
   secrets: ReadonlyMap<string, Secret>;
   templates: readonly ParamTemplate[];
@@ -171,6 +171,15 @@ function minJsonBytes(value: unknown): number {
 }
 
 function projectParams(value: unknown, pointer: string, found: FoundParams, ancestors: Set<unknown>, api: string, keyBytes = 0): unknown {
+  if (api === 'agent.act' && typeof value === 'function') {
+    if (value.length !== 0) throw new TestError('INVALID_ARGUMENT', 'agent.act param factories take no arguments');
+    const result: unknown = value();
+    if (typeof result !== 'string') {
+      if (result instanceof Promise) void result.catch(() => undefined);
+      throw new TestError('INVALID_ARGUMENT', 'agent.act param factories must return a string synchronously');
+    }
+    return projectParams(unique(result), pointer, found, ancestors, api, keyBytes);
+  }
   const bytes = minJsonBytes(value);
   if (bytes > 0) {
     found.minBytes += bytes + keyBytes;

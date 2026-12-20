@@ -159,6 +159,11 @@ export default {
 | `ctx.attachTurns(turns)` | Keeps a clipped record of the model turns (`{ index, calls, outcome }`) on the step. The report shows the last ones under a failed step |
 | `ctx.attachScreenshot(pixels, label)` | Keeps observed pixels as a `screenshot` artifact of the step and resolves with its report id |
 
+For a [fresh input](/reference/agent#unique), pass its name or a JSON
+Pointer from `ctx.step.inputParams` to `ctx.actions.type({ id }, { param: '/owner/name' })`.
+Copying the resolved string from `ctx.step.params` loses the reference and
+prevents replay.
+
 `tapAt(point)` and `hoverAt(point)` call the engine's coordinate action, or
 act on the listed control at the point when the engine has none.
 `dragAt(from, to)` drags between the points through the engine's `dragTo`

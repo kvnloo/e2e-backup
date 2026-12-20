@@ -1,6 +1,6 @@
 import { isRelocatableDescriptor, MAIN_LIST_SHARE, matchedTierRank, relocateDescriptor, relocationGroupCounter, type RelocationFailure, type RelocationResult } from '../cache/relocate.ts';
 import type { CompletedToolCall } from '../cache/recorder.ts';
-import { toolOutputDigest, type ParamTemplate } from '../cache/template.ts';
+import { canonicalDigest } from '../internal/ids.ts';
 import {
   isNodeAction,
   isTapActionName,
@@ -219,7 +219,6 @@ function planCall(action: Exclude<RecordedAction, { readonly name: 'callTool' }>
 export interface ReplayOptions {
   readonly initial?: SemanticScreen;
   readonly looksBeforeFree?: () => boolean;
-  readonly templates?: readonly ParamTemplate[];
 }
 
 export async function replayTrace(
@@ -266,8 +265,7 @@ export async function replayTrace(
           ? { ...stop('gap', undefined, result.why), toolStop: { tool: action.tool, kind: 'uncacheable' } }
           : stop('action-failed', undefined, result.why);
       }
-      const outputDigest = toolOutputDigest(result.output, options.templates ?? []);
-      if (outputDigest === undefined) return { ...stop('gap', undefined, 'tool output cannot be cached'), toolStop: { tool: action.tool, kind: 'uncacheable' } };
+      const outputDigest = canonicalDigest(result.output);
       host.commitReplayedTool({ tool: action.tool, input: action.input, output: result.output });
       toolOutputs.set(position, result.output);
       if (outputDigest !== action.outputDigest) return { ...stop('gap', action.summary, 'tool output changed'), toolStop: { tool: action.tool, kind: 'changed' } };

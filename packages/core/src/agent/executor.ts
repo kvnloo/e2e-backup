@@ -29,6 +29,8 @@ export interface ExecutorStep {
    * reaches the executor; it fills fields only through `actions.typeSecret`.
    */
   readonly params: Readonly<Record<string, JsonValue>> | undefined;
+  /** JSON Pointers to fresh public strings for `actions.type(target, { param })`. */
+  readonly inputParams?: readonly string[];
   /** Secrets declared in the params, fillable via `actions.typeSecret`. */
   readonly secrets: readonly { readonly name: string; readonly purpose: Secret['purpose'] }[];
   /**
@@ -186,7 +188,8 @@ export interface ExecutorActions {
   secondaryTap(target: ExecutorTarget, options?: Pick<ClickOptions, 'modifiers'>): Promise<void>;
   /** Moves the pointer over one node without pressing (`hover` in `target.verbs`). */
   hover(target: ExecutorTarget): Promise<void>;
-  type(target: ExecutorTarget, value: string): Promise<void>;
+  /** Fill a literal or a fresh input by top-level name or JSON Pointer. */
+  type(target: ExecutorTarget, value: string | { readonly param: string }): Promise<void>;
   /**
    * Fills one secret declared in the step's params into an input. The
    * harness authorizes the fill (configured secret, an enabled editable
@@ -533,7 +536,7 @@ export interface StepExecutorContext {
 /** The part of an executor context required by grammar and project tools. */
 export type ActionContext = Pick<StepExecutorContext, 'target' | 'actions' | 'observe' | 'attachScreenshot'> & {
   readonly budgets: Pick<ExecutorBudgets, 'runTool'>;
-  readonly step: Pick<ExecutorStep, 'kind' | 'vision' | 'secrets'>;
+  readonly step: Pick<ExecutorStep, 'kind' | 'vision' | 'secrets' | 'inputParams'>;
 };
 
 export type StepVerdictStatus = 'passed' | 'failed' | 'blocked';

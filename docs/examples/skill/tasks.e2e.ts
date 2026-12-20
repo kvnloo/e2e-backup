@@ -32,7 +32,7 @@ describe('Tasks', () => {
     });
     await screen.getByText(second).waitFor();
 
-    await agent.act('Delete the task named {title}', { params: { title: unique(second) } });
+    await agent.act('Delete the task named {title}', { params: { title: second } });
 
     await expect(screen.getByText(second)).toBeHidden();
     await expect(screen.getByText(first)).toBeVisible();

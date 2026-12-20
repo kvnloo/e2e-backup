@@ -18,7 +18,7 @@ import type { ActionDetails, ActionEvent, ScrollDirection } from '../types.ts';
 
 export type RecordableAction =
   | ({ readonly name: NodeActionName; readonly node: RedactedNode; readonly modifiers?: readonly KeyModifier[] } & Placement)
-  | ({ readonly name: 'type'; readonly node: RedactedNode; readonly value: string } & Placement)
+  | ({ readonly name: 'type'; readonly node: RedactedNode; readonly value: string; readonly param?: string } & Placement)
   | ({ readonly name: 'typeSecret'; readonly node: RedactedNode; readonly secret: string } & Placement)
   | ({ readonly name: 'press'; readonly node: RedactedNode; readonly key: string } & Placement)
   | ({ readonly name: 'select'; readonly node: RedactedNode; readonly value: string } & Placement)
@@ -215,7 +215,7 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
     }
     switch (action.name) {
       case 'type':
-        return `type ${safe(action.value)} into ${where}`;
+        return action.param === undefined ? `type ${safe(action.value)} into ${where}` : `type param ${safe(action.param)} into ${where}`;
       case 'typeSecret':
         return `fill secret ${quote(action.secret)} into ${where}`;
       case 'press':

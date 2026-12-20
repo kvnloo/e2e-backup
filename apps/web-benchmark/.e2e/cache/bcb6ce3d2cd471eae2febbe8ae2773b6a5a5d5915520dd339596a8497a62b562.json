@@ -1,18 +1,20 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-10-04T08:28:57.166Z",
+  "createdAt": "2026-12-20T19:10:52.519Z",
   "payload": {
     "actions": [
       {
         "name": "type",
-        "summary": "type \"{{param:/label}}\" into textbox \"Label (e.g. Cabin)\"",
+        "summary": "type param \"/label\" into textbox \"Label (e.g. Cabin)\"",
         "target": {
           "role": "textbox",
           "name": "Label (e.g. Cabin)",
           "testId": "label-input",
           "placeholder": "Label (e.g. Cabin)"
         },
-        "value": "{{param:/label}}"
+        "value": {
+          "param": "/label"
+        }
       },
       {
         "name": "type",
@@ -42,12 +44,16 @@
     "recordedFor": {
       "testId": "tests-agent/unique-cache.e2e.ts::act%20adds%20an%20address%20with%20a%20run-unique%20label",
       "targetId": "web",
-      "instructionDigest": "7e6f99066c5bc180c1e5188150277917670b918eb0a9646ac967ef798648b455",
+      "instructionDigest": "11b01dc434012d6af5d08cacb58e81edfd7afa2fd09129ae47fab02a2e5db711",
       "paramsDigest": "49ed432ec36207f5728e4da6da98006ed0d126739d72fdcdb919e032bfd6a511",
       "callIndex": 0,
       "agent": "default"
     },
-    "summary": "Added address labelled “Cabin mutk7a4i” with line “7 Pine Way, Bend”; the new address appears in the list and an “Address saved” confirmation is shown.",
+    "recordedBy": {
+      "provider": "fake-loop",
+      "model": "scripted-loop"
+    },
+    "summary": "Added the labelled address.",
     "startPath": "/e/saved-addresses",
     "endPath": "/e/saved-addresses",
     "endAnchors": [
@@ -67,6 +73,15 @@
         "text": "7 Pine Way, Bend"
       }
     ],
-    "endWaitMs": 12289
+    "endWaitMs": 10164,
+    "keyedBy": {
+      "cacheSchema": "trace-1",
+      "policyVersion": "conservative/6",
+      "project": "6c340b4558007fd12144b6a4e0daf3abb724b92faa2d08705fa564444b68533c",
+      "platform": "web",
+      "engineName": "web",
+      "appIdentity": "dc587874e98340c0ead3b9555bef25c85bca9337c6c8e28ae9e991c982ef1202",
+      "agentContextDigest": "02e45116d4a18a6603260cbbc8fa198d311b6a1a01362cc9dd6aa341d16bb3cf"
+    }
   }
 }

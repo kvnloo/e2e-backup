@@ -102,6 +102,9 @@ export type AgentParam =
   | Unique
   | readonly AgentParam[]
   | { readonly [key: string]: AgentParam };
+
+type ActParam = AgentParam | (() => string) | readonly ActParam[] | { readonly [key: string]: ActParam };
+
 /** Values an `act` instruction refers to. */
 export type AgentParams = Readonly<Record<string, AgentParam>>;
 
@@ -157,7 +160,7 @@ export interface AssertOptions extends VisionOption, AgentOption {
   maxModelCalls?: number;
   /**
    * Values the assertion refers to as `{name}`, with the same rules as `act`
-   * params. A `Secret` reaches the judge by name only, never its value.
+   * params except factories. A `Secret` reaches the judge by name only, never its value.
    */
   params?: AgentParams;
   /** Deadline in milliseconds; defaults to the agent's `judgmentTimeout`, 30000. */
@@ -170,7 +173,7 @@ export interface AssertOptions extends VisionOption, AgentOption {
 export interface WaitForOptions extends VisionOption, AgentOption {
   /**
    * Values the condition refers to as `{name}`, with the same rules as `act`
-   * params. A `Secret` reaches the judge by name only, never its value.
+   * params except factories. A `Secret` reaches the judge by name only, never its value.
    */
   params?: AgentParams;
   /** Deadline in milliseconds; defaults to the agent's `judgmentTimeout`, 30000. */
@@ -198,10 +201,10 @@ export interface ActOptions extends AgentOption {
   /**
    * JSON-safe values the instruction refers to, at most 64 KiB and 32 levels
    * deep. A `Secret` reaches the model by name only; the runner fills it. A
-   * value wrapped in `unique()` is different on every run, and the replay
-   * cache records a slot for it instead of the value.
+   * zero-argument string factory runs once per call, including replay.
+   * Like `unique()`, it marks a public input for a field, never a choice.
    */
-  params?: AgentParams;
+  params?: Readonly<Record<string, ActParam>>;
   /** Step deadline in milliseconds; defaults to `config.timeout`. */
   timeout?: number;
   /** Action budget; defaults to `agents.<name>.maxSteps` and can only lower it. */

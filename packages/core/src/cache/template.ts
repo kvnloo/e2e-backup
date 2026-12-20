@@ -1,8 +1,9 @@
-import { canonicalDigest } from '../internal/ids.ts';
+import { hasWord } from '../agent/derived.ts';
+import type { RedactedNode } from '../agent/observation.ts';
 import { isReadonlyArray } from '../internal/objects.ts';
 import { normalizeText } from '../internal/text.ts';
 import type { JsonValue } from '../types.ts';
-import { mapJsonText, mapTraceText, type ActionTrace } from './trace.ts';
+import { each, type ActionTrace, type TraceTargetDescriptor } from './trace.ts';
 
 export interface ParamTemplate {
   readonly pointer: string;
@@ -169,24 +170,111 @@ export function expandText(text: string, values: ReadonlyMap<string, string>): s
   return missing ? undefined : expanded;
 }
 
-export function templateTrace(trace: ActionTrace, templates: readonly ParamTemplate[]): ActionTrace | undefined {
-  if (!spellingsDistinct(templates)) return undefined;
-  let literalPlaceholder = false;
-  const templated = mapTraceText(trace, (text) => {
-    if (text.includes(PLACEHOLDER_PREFIX)) literalPlaceholder = true;
-    return templateText(text, templates);
+interface StepInputs {
+  readonly templates: readonly ParamTemplate[];
+  readonly instruction: string;
+  readonly params: Readonly<Record<string, JsonValue>> | undefined;
+}
+
+function hasSafeBindings(trace: ActionTrace, { templates, params, instruction }: StepInputs): boolean {
+  if (templates.length === 0) return !trace.actions.some((action) => action.name === 'type' && typeof action.value !== 'string');
+  if (templates.length > trace.actions.length || templatesCollide(params, templates)) return false;
+
+  const inputs = new Set(templates.map(({ pointer }) => pointer));
+  const used = new Set<string>();
+  const literals = new Set(literalLeaves(params, templates).map(({ value }) => value));
+  const prose = instruction.replaceAll(/\{[^{}]*\}/gu, ' ').toLowerCase();
+  const namedInStep = (text: string) => text !== '' && (literals.has(text) || hasWord(prose, text.toLowerCase()));
+  const marked = spellings(templates).map(({ text }) => text.toLowerCase());
+  for (const action of trace.actions) {
+    if (action.name !== 'type' && action.name !== 'typeSecret' && action.name !== 'select' && action.name !== 'tap') return false;
+    const { target } = action;
+    if (target.position !== undefined || target.twinsWithoutTestId || target.within !== undefined) return false;
+    if (Object.values(target).some((field) => typeof field === 'string' && marked.some((text) => field.toLowerCase().includes(text)))) return false;
+    if (action.name === 'type') {
+      if (typeof action.value === 'string') {
+        if (!literals.has(action.value)) return false;
+      } else {
+        if (!inputs.has(action.value.param)) return false;
+        used.add(action.value.param);
+      }
+    }
+    if (action.name === 'select' && !namedInStep(action.value)) return false;
+    if (action.name === 'tap' && (action !== trace.actions.at(-1) || target.role !== 'button' || !namedInStep(target.name ?? ''))) return false;
+  }
+  return inputs.size === used.size;
+}
+
+const OUTPUT_ROLES = new Set(['heading', 'status', 'listitem', 'text', 'paragraph']);
+
+function filledParam(trace: ActionTrace, anchor: TraceTargetDescriptor): string | undefined {
+  const fill = trace.actions.findLast((action) =>
+    action.name === 'type' &&
+    action.target.role === anchor.role &&
+    action.target.name === anchor.name &&
+    action.target.testId === anchor.testId &&
+    action.target.placeholder === anchor.placeholder,
+  );
+  return fill?.name === 'type' && typeof fill.value !== 'string' ? fill.value.param : undefined;
+}
+
+function mapResult(
+  trace: ActionTrace,
+  map: (text: string) => string | undefined,
+  mapFill: (text: string, pointer: string) => string | undefined,
+): ActionTrace | undefined {
+  const endPath = trace.endPath === undefined ? undefined : map(trace.endPath);
+  if (trace.endPath !== undefined && endPath === undefined) return undefined;
+  const endAnchors = each(trace.endAnchors ?? [], (anchor) => {
+    if (anchor.value !== undefined) {
+      const pointer = filledParam(trace, anchor);
+      if (pointer === undefined) return anchor;
+      const value = mapFill(anchor.value, pointer);
+      return value === undefined ? undefined : { ...anchor, value };
+    }
+    if (anchor.role !== undefined && !OUTPUT_ROLES.has(anchor.role)) return anchor;
+    const result = { ...anchor };
+    for (const field of ['name', 'text'] as const) {
+      const text = anchor[field];
+      if (text === undefined) continue;
+      const mapped = map(text);
+      if (mapped === undefined) return undefined;
+      result[field] = mapped;
+    }
+    return result;
   });
-  return literalPlaceholder || templated === undefined ? undefined : { ...templated, summary: trace.summary };
+  if (endAnchors === undefined) return undefined;
+  return {
+    ...trace,
+    ...(endPath === undefined ? {} : { endPath }),
+    ...(trace.endAnchors === undefined ? {} : { endAnchors }),
+  };
 }
 
-export function toolOutputDigest(output: JsonValue, templates: readonly ParamTemplate[]): string | undefined {
-  if (!spellingsDistinct(templates)) return undefined;
-  const slots = new Map(spellings(templates).map((spelling) => [spelling.text, spelling.placeholder]));
-  const templated = mapJsonText(output, (text) => (text.includes(PLACEHOLDER_PREFIX) ? undefined : (slots.get(text) ?? text)));
-  return templated === undefined ? undefined : canonicalDigest(templated);
+export function templateTrace(trace: ActionTrace, inputs: StepInputs, start: ReadonlyMap<string, RedactedNode>): ActionTrace | undefined {
+  if (JSON.stringify(trace).includes(PLACEHOLDER_PREFIX) || !hasSafeBindings(trace, inputs)) return undefined;
+  const { templates, instruction } = inputs;
+  if (templates.length === 0) return trace;
+  const echoes = templates.filter((template) => {
+    const forms = spellings([template]).map(({ text }) => text.toLowerCase());
+    const matches = (text: string | undefined) => text !== undefined && forms.some((form) => text.toLowerCase().includes(form));
+    if (matches(instruction) || matches(trace.startPath)) return false;
+    for (const node of start.values()) {
+      if ([node.name, node.text, node.value, node.testId, node.attributes?.['placeholder']].some(matches)) return false;
+    }
+    return true;
+  });
+  return mapResult(trace, (text) => templateText(text, echoes), (text, pointer) =>
+    templates.some((input) => input.pointer === pointer && input.value === text) ? placeholder(pointer) : text,
+  );
 }
 
-export function expandTrace(trace: ActionTrace, templates: readonly ParamTemplate[]): ActionTrace | undefined {
-  const values = new Map(templates.map((template) => [template.pointer, template.value]));
-  return mapTraceText(trace, (text) => expandText(text, values));
+export function expandTrace(trace: ActionTrace, inputs: StepInputs): ActionTrace | undefined {
+  if (!hasSafeBindings(trace, inputs)) return undefined;
+  if (inputs.templates.length === 0) return JSON.stringify(trace).includes(PLACEHOLDER_PREFIX) ? undefined : trace;
+  const values = new Map(inputs.templates.map(({ pointer, value }) => [pointer, value]));
+  const result = mapResult(trace, (text) => expandText(text, values), (text, pointer) =>
+    text === placeholder(pointer) ? values.get(pointer) : text,
+  );
+  return result === undefined || JSON.stringify(result).includes(PLACEHOLDER_PREFIX) ? undefined : result;
 }

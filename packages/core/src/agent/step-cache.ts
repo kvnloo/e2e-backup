@@ -4,8 +4,8 @@ import { decideTraceReplay, opensWithNavigate, type TraceReplayMissReason } from
 import { sameRoute } from '../cache/route.ts';
 import { keyContextChanges, type CacheAgentIdentity } from '../cache/identity.ts';
 import { recordedProvenance, TraceRecorder, type CompletedToolCall } from '../cache/recorder.ts';
-import { expandTrace, templateParams, templatesCollide, templateText, templateTrace, type ParamTemplate } from '../cache/template.ts';
-import { holdsSecret, jsonWords } from '../cache/tool-call.ts';
+import { expandTrace, templateParams, templateTrace, type ParamTemplate } from '../cache/template.ts';
+import { holdsSecret } from '../cache/tool-call.ts';
 import { targetLabel, type ActionTrace, type DerivedReason, type RecordedModel, type TraceEntry, type TraceTargetDescriptor } from '../cache/trace.ts';
 import { readTraceEntry } from '../cache/trace-read.ts';
 import { sleep } from '../internal/time.ts';
@@ -135,7 +135,6 @@ export class StepTraceSession {
       this.recorder = new TraceRecorder({
         ...this.redaction,
         maxActions: options.maxActions,
-        templates: options.templates,
       });
     }
   }
@@ -161,8 +160,7 @@ export class StepTraceSession {
 
   recordToolCall(toolName: string, completed?: CompletedToolCall, derived?: DerivedReason): void {
     if (toolName === this.toolStop?.tool) this.calledStopTool = true;
-    const spellsUnique = completed !== undefined && [...jsonWords(completed.input, { keys: false })].some((word) => typeof word === 'number' && templateText(String(word), this.options.templates) !== String(word));
-    this.recorder?.recordToolCall(toolName, spellsUnique ? undefined : completed, derived);
+    this.recorder?.recordToolCall(toolName, completed, derived);
   }
 
   get recording(): boolean {
@@ -289,7 +287,7 @@ export class StepTraceSession {
     if (read.status === 'invalid') return { status: 'miss', reason: 'invalid-entry' };
     const entry = readTraceEntry(read.entry);
     if (entry === undefined) return { status: 'miss', reason: 'invalid-entry' };
-    const payload = expandTrace(entry.payload, this.options.templates);
+    const payload = expandTrace(entry.payload, this.options);
     if (payload === undefined) return { status: 'miss', reason: 'invalid-entry' };
     return { status: 'hit', entry: { ...entry, payload } };
   }
@@ -344,7 +342,6 @@ export class StepTraceSession {
       outcome = await replayTrace(watched, trace, {
         ...(start?.kind === 'semantic' ? { initial: start } : {}),
         looksBeforeFree: () => !onEndRoute(screens.at(-1)),
-        templates: this.options.templates,
       });
     } finally {
       this.replayingTrace = false;
@@ -472,12 +469,11 @@ export class StepTraceSession {
     });
     if (trace === undefined) return 'skipped';
     if (trace.startPath === undefined && !opensWithNavigate(trace)) return 'skipped';
-    if (templatesCollide(this.options.params, this.options.templates)) {
-      if (this.info !== undefined) this.info = { ...this.info, notRecorded: 'param-collision' };
+    const templated = templateTrace(trace, this.options, startNodes);
+    if (templated === undefined) {
+      if (this.info !== undefined && this.options.templates.length > 0) this.info = { ...this.info, notRecorded: 'param-collision' };
       return 'skipped';
     }
-    const templated = templateTrace(trace, this.options.templates);
-    if (templated === undefined) return 'skipped';
     this.cache.staged.push({ kind: 'write', keyHash: this.keyHash, trace: templated, step: this.options.step });
     return 'staged';
   }

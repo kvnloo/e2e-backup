@@ -25,11 +25,6 @@ export interface Flow extends FlowSource {
   readonly actions: readonly number[];
 }
 
-function paramsOf(call: LoopCall): Record<string, string> {
-  const json = /^Step parameters:\n(.*)$/mu.exec(call.prompt)?.[1];
-  return json === undefined ? {} : (JSON.parse(json) as Record<string, string>);
-}
-
 function instructionOf(call: LoopCall): string {
   return /^Execute this test step: (.*)$/mu.exec(call.prompt)?.[1] ?? '';
 }
@@ -58,6 +53,7 @@ export function handedOffNotice(calls: readonly LoopCall[]): string {
 
 const tap = (target: string): LoopToolCall => ({ toolName: 'tap', input: { target } });
 const type = (target: string, value: string): LoopToolCall => ({ toolName: 'type', input: { target, value } });
+const typeParam = (target: string, param: string): LoopToolCall => ({ toolName: 'type', input: { target, param } });
 
 const incrementTwice: ScriptedFlow = {
   act: (call) => {
@@ -85,14 +81,14 @@ export const FLOWS: readonly Flow[] = [
     title: 'creates a company',
     open: () => '/companies/new',
     body: `  const name = 'E2E ' + String(Date.now()) + ' Company';
-  await agent.act('create a company named {name}', { params: { name: unique(name) } });
+  await agent.act('create and save a company named {name}', { params: { name: unique(name) } });
   await expect(screen.getByRole('heading', { name })).toBeVisible();`,
     script: {
-      'create a company named {name}': {
+      'create and save a company named {name}': {
         act: (call) => {
           const submit = tap(nodeIdFor(call.prompt, /button "(Create|Save)"/u));
           if (call.prompt.includes('Replay stopped')) return [submit];
-          return [type(nodeIdFor(call.prompt, /textbox "Company name"/u), paramsOf(call)['name']!), submit];
+          return [typeParam(nodeIdFor(call.prompt, /textbox "Company name"/u), 'name'), submit];
         },
         done: /"Company state" text="created"/u,
       },
@@ -107,7 +103,7 @@ export const FLOWS: readonly Flow[] = [
   await expect(screen.getByRole('heading', { name: 'Results for ' + q })).toBeVisible();`,
     script: {
       'search for {q}': {
-        act: (call) => [type(nodeIdFor(call.prompt, /textbox "Query"/u), paramsOf(call)['q']!), tap(nodeIdFor(call.prompt, /button "Search"/u))],
+        act: (call) => [typeParam(nodeIdFor(call.prompt, /textbox "Query"/u), 'q'), tap(nodeIdFor(call.prompt, /button "Search"/u))],
         done: /"Search state" text="done"/u,
       },
     },

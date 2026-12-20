@@ -15,7 +15,6 @@ import type { SettleMode } from '@e2e-dev/core/lib/agent/settle-policy';
 import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { redacted, redactedNodes } from '../helpers/redacted.ts';
-import type { JsonValue } from '@e2e-dev/core/lib/types';
 import { canonicalDigest } from '@e2e-dev/core/lib/internal/ids';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 
@@ -336,45 +335,18 @@ describe('StepTraceSession', () => {
     expect(stagedTrace(removed).endAnchors).toBeUndefined();
   });
 
-  it('keys on the params with each unique() value as a placeholder, stages the recording with the slot, and fills it from the next call', async () => {
-    const keyed: JsonValue[] = [];
-    const recording: AgentCacheContext = {
-      ...fakeContext(noEntry.store.read),
-      claimKey: (_kind, _instruction, params) => {
-        keyed.push(params ?? null);
-        return claimedKey('a'.repeat(64));
-      },
-    };
-    const first = makeSession(recording, makeHost(['/companies', '/companies/E2E-abc']), {
-      params: { name: 'E2E-abc', plan: 'pro' },
-      templates: [{ pointer: '/name', value: 'E2E-abc' }],
-    });
-    await first.begin();
-    first.record({ name: 'navigate', url: '/companies/new?name=E2E-abc' });
-    await first.conclude('passed', 'created E2E-abc on the pro plan');
-    expect(keyed).toEqual([{ name: '{{param:/name}}', plan: 'pro' }]);
-    const staged = stagedTrace(recording);
-    expect(staged.actions[0]).toMatchObject({ url: '/companies/new?name={{param:/name}}' });
-    expect(staged.summary).toBe('created E2E-abc on the pro plan');
-
-    const replayed: AgentCacheContext = {
-      ...entryContext(staged),
-      claimKey: (_kind, _instruction, params) => {
-        keyed.push(params ?? null);
-        return claimedKey('a'.repeat(64));
-      },
-    };
-    const second = makeSession(replayed, makeHost(['/companies', '/companies/E2E-xyz']), {
-      params: { name: 'E2E-xyz', plan: 'pro' },
-      templates: [{ pointer: '/name', value: 'E2E-xyz' }],
-    });
-    const verdict = await second.begin();
-    expect(verdict?.summary).toContain('recorded verdict: created E2E-abc on the pro plan');
-    expect(keyed[1]).toEqual(keyed[0]);
-
-    const unmarked = makeSession(entryContext(staged), makeHost(['/companies']), { params: { name: 'E2E-xyz', plan: 'pro' } });
-    expect(await unmarked.begin()).toBeUndefined();
-    expect(unmarked.cacheInfo).toMatchObject({ mode: 'missed' });
+  it('misses before any action on an old recording with an implicit or unused dynamic input', async () => {
+    const navigate = vi.fn();
+    const host = { ...makeHost(['/companies']), actions: { navigate } as unknown as ExecutorActions };
+    for (const url of ['/companies/{{param:/name}}', '/companies/old']) {
+      const session = makeSession(entryContext({
+        startPath: '/companies',
+        actions: [{ name: 'navigate', url, summary: 'open company' }],
+      }), host, { params: { name: 'new' }, templates: [{ pointer: '/name', value: 'new' }] });
+      expect(await session.begin()).toBeUndefined();
+      expect(session.cacheInfo).toMatchObject({ mode: 'missed', reason: 'invalid-entry' });
+    }
+    expect(navigate).not.toHaveBeenCalled();
   });
 
   it('records nothing when a unique() value is spelled by another param, and says so in the step detail', async () => {
@@ -384,21 +356,10 @@ describe('StepTraceSession', () => {
       templates: [{ pointer: '/title', value: 'Daily' }],
     });
     await session.begin();
-    session.record({ name: 'navigate', url: '/reminders/new?title=Daily&frequency=Daily' });
+    session.record({ name: 'type', node: redacted({ ref: { id: '1', revision: 'r' }, role: 'textbox', name: 'Title' }), value: 'Daily', param: '/title' });
     await session.conclude('passed', 'created the Daily reminder');
     expect(context.staged).toEqual([]);
     expect(session.cacheInfo).toMatchObject({ mode: 'missed', notRecorded: 'param-collision' });
-
-    const clean = fakeContext(noEntry.store.read);
-    const other = makeSession(clean, makeHost(['/reminders', '/reminders/8']), {
-      params: { title: 'Water plants', frequency: 'Daily' },
-      templates: [{ pointer: '/title', value: 'Water plants' }],
-    });
-    await other.begin();
-    other.record({ name: 'navigate', url: '/reminders/new?title=Water+plants&frequency=Daily' });
-    await other.conclude('passed', 'created the reminder');
-    expect(stagedTrace(clean).actions[0]).toMatchObject({ url: '/reminders/new?title={{param:/title|form}}&frequency=Daily' });
-    expect(other.cacheInfo).not.toHaveProperty('notRecorded');
   });
 
   it('self-finalizes on a minted-id route match, and refuses non-matching end routes even when anchors match', async () => {

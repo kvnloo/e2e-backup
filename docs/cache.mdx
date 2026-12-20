@@ -109,11 +109,10 @@ await agent.act('create a company named {name}', { params: { name: unique(name) 
 await expect(screen.getByRole('heading', { name })).toBeVisible();
 ```
 
-Use `unique()` for data the flow enters or displays, and plain params for
-values that change the branch of the flow (like a plan name). Don't reuse a
-`unique()` value inside another param's value, or e2e will skip recording
-that step. For how `unique()` matches in a read-only project tool's output,
-see [Cached runs](/tools#cached-runs).
+If only the step needs the value, pass a function such as
+`params: { name: () => crypto.randomUUID() }`. It runs once on each call,
+including replay. Use plain params for choices and targets so a new plan
+or row gets a new recording. See [fresh input limits](/reference/agent#unique).
 
 For preview URLs that change on every deploy, set a stable
 [`app.identity`](/reference/config#identity). To reuse recordings from

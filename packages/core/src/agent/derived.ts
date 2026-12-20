@@ -63,7 +63,7 @@ function isDataShaped(needle: string): boolean {
   return !/\s/u.test(needle) && /\p{N}/u.test(needle);
 }
 
-function hasWord(text: string, needle: string): boolean {
+export function hasWord(text: string, needle: string): boolean {
   let from = 0;
   for (;;) {
     const at = text.indexOf(needle, from);

@@ -11,6 +11,7 @@ import { actionEvent, containerText, describeAction, describeTarget, withinKey, 
 import { describePosition, hasTwinsWithoutTestId, matchedTierRank, relocateDescriptor } from '../cache/relocate.ts';
 import type { CompletedToolCall } from '../cache/recorder.ts';
 import { jsonWords, plainToolOutput, sanitizeToolInput } from '../cache/tool-call.ts';
+import { paramPointer, type ParamTemplate } from '../cache/template.ts';
 import { appNavigation } from '../cache/route.ts';
 import { isTapActionName, type DerivedReason, type NodeActionName, type PointActionName, type PointPathActionName, type RecordedAction } from '../cache/trace.ts';
 import { derivedJoinReason, derivedReason } from './derived.ts';
@@ -98,6 +99,7 @@ export interface ActionDispatcherOptions {
   readonly instruction: string;
   readonly params: Readonly<Record<string, JsonValue>> | undefined;
   readonly secrets: ReadonlyMap<string, Secret>;
+  readonly templates?: readonly ParamTemplate[];
   readonly trace: () => StepTraceSession | undefined;
   readonly onAction?: ActionHook | undefined;
   readonly onBeforeAction?: BeforeActionHook | undefined;
@@ -471,13 +473,24 @@ export class ActionDispatcher {
     });
   }
 
-  private type(target: ExecutorTarget, value: string): Promise<void> {
-    if (typeof value !== 'string') {
-      throw new TestError('INVALID_ARGUMENT', 'type value must be a string');
+  private type(target: ExecutorTarget, input: string | { readonly param: string }): Promise<void> {
+    let value: string;
+    let param: string | undefined;
+    if (typeof input === 'string') {
+      value = input;
+    } else {
+      const name = input?.param;
+      if (typeof name !== 'string' || name === '' || 'value' in input) {
+        throw new TestError('INVALID_ARGUMENT', 'type needs either a string or a param name');
+      }
+      param = name.startsWith('/') ? name : paramPointer('', name);
+      const template = this.options.templates?.find(({ pointer }) => pointer === param);
+      if (template === undefined) throw new TestError('INVALID_ARGUMENT', 'type param must name a dynamic string in this step');
+      value = template.value;
     }
     return this.commitTargeted('type', target, async (node) => {
       await this.session.perform(node.ref, { kind: 'fill', value, sensitive: false }, this.accounting.actionOperation());
-      return { name: 'type', node, value };
+      return { name: 'type', node, value, ...(param === undefined ? {} : { param }) };
     });
   }
 

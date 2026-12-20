@@ -22,8 +22,7 @@ import {
   type TraceTargetDescriptor,
 } from './trace.ts';
 import { readRecordedModel } from './trace-fields.ts';
-import { sha256Hex } from '../internal/ids.ts';
-import { toolOutputDigest, type ParamTemplate } from './template.ts';
+import { canonicalDigest, sha256Hex } from '../internal/ids.ts';
 import { bound, boundIsAmbiguous } from '../internal/text.ts';
 
 const DERIVED_GAP_SUMMARY = 'tool type (run-time value)';
@@ -32,7 +31,6 @@ export interface TraceRecorderOptions {
   readonly redact: (text: string) => string;
   readonly redactCut: (text: string) => string;
   readonly maxActions?: number;
-  readonly templates?: readonly ParamTemplate[];
 }
 
 export type CompletedToolCall = {
@@ -47,12 +45,10 @@ export class TraceRecorder {
   private readonly redact: (text: string) => string;
   private readonly redactCut: (text: string) => string;
   private readonly maxActions: number;
-  private readonly templates: readonly ParamTemplate[];
 
   constructor(options: TraceRecorderOptions) {
     this.redact = options.redact;
     this.redactCut = options.redactCut;
-    this.templates = options.templates ?? [];
     this.maxActions = Math.min(options.maxActions ?? MAX_TRACE_ACTIONS, MAX_TRACE_ACTIONS);
   }
 
@@ -85,12 +81,11 @@ export class TraceRecorder {
   }
 
   recordToolCall(toolName: string, completed?: CompletedToolCall, derived?: DerivedReason): void {
-    const outputDigest = completed === undefined ? undefined : toolOutputDigest(completed.output, this.templates);
-    if (completed === undefined || outputDigest === undefined) {
+    if (completed === undefined) {
       this.recordGap(toolName, derived);
       return;
     }
-    this.push({ name: 'callTool', summary: toolSummary(toolName, this.redact), tool: completed.tool, input: completed.input, outputDigest });
+    this.push({ name: 'callTool', summary: toolSummary(toolName, this.redact), tool: completed.tool, input: completed.input, outputDigest: canonicalDigest(completed.output) });
     this.lastActionAt = Date.now();
   }
 
@@ -182,7 +177,10 @@ export class TraceRecorder {
       case 'closeTab':
         return { name: 'closeTab', summary, tab: action.tab };
       case 'type':
-        return { name: 'type', summary, target: requireTarget(), value: this.verbatim(action.value) };
+        return {
+          name: 'type', summary, target: requireTarget(),
+          value: action.param === undefined ? this.verbatim(action.value) : { param: this.verbatim(action.param) },
+        };
       case 'typeSecret':
         return { name: 'typeSecret', summary, target: requireTarget(), secret: action.secret };
       case 'press':

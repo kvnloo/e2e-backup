@@ -371,16 +371,25 @@ export function grammarTools(
   const focused = verbs.has('typeText');
   if (verbs.has('type') || focused) {
     const mode = keyboardTarget(verbs.has('type'), focused);
+    const inputs = mode === 'focus' ? undefined : context.step.inputParams;
     tools['type'] = screenTool({
-      description: TYPE_DESCRIPTIONS[mode],
+      description: inputs === undefined
+        ? TYPE_DESCRIPTIONS[mode]
+        : `${TYPE_DESCRIPTIONS[mode]} For a fresh field input, pass target and param (top-level name or JSON Pointer) instead of value. Use value if the input also determines a choice or target. Fresh inputs: ${JSON.stringify(inputs)}.`,
       inputSchema: z.object({
         ...(mode === 'focus' ? {} : { target: mode === 'either' ? target.optional() : target }),
-        value: z.string(),
+        ...(inputs === undefined ? { value: z.string() } : { value: z.string().optional(), param: z.string().min(1).optional() }),
         ...(focused ? { replace: z.boolean().optional().describe('Without target: select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.') } : {}),
       }),
       execute: (input) => {
         const id = 'target' in input ? (input.target as string | undefined) : undefined;
-        const { value } = input;
+        const value = 'value' in input ? input.value : undefined;
+        const param = 'param' in input ? input.param : undefined;
+        if (param !== undefined) {
+          if (id === undefined || value !== undefined) throw new TestError('INVALID_ARGUMENT', 'type with param needs a target and no value');
+          return acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => context.actions.type({ id }, { param }));
+        }
+        if (value === undefined) throw new TestError('INVALID_ARGUMENT', 'type needs a value or param');
         return id === undefined
           ? acting({ done: 'Typed into the focused field.', attempt: 'type into the focused field' }, () =>
               context.actions.typeText(value, { replace: (input as { replace?: boolean }).replace === true }),
