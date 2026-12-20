@@ -317,6 +317,23 @@ describe.each(browsers)('history moves in $name', ({ name, installed }) => {
       });
     });
 
+    it.skipIf(name !== 'chromium')('on Chromium, back and forward to an entry that now answers 204 or a download fail at once and stay', async () => {
+      await attempt(async (browser) => {
+        await browser.shown.navigate('/values');
+        await browser.shown.navigate('/form');
+        await browser.shown.navigate('/login');
+        await browser.shown.back();
+        await browser.route('**/values', (route) => route.fulfill({ status: 204 }));
+        await browser.route('**/login', (route) => route.fulfill({ headers: { 'content-disposition': 'attachment; filename="login.csv"' }, body: 'a,b' }));
+        const aborted = { code: 'ACTION_FAILED', message: expect.stringContaining('net::ERR_ABORTED') };
+        // A budget the move could not wait out keeps an outright wait for the deadline from passing as an abort.
+        await expect(browser.shown.back({ timeout: 10_000 })).rejects.toMatchObject(aborted);
+        expect(await browser.shown.url()).toBe(`${app.url}/form`);
+        await expect(browser.shown.forward({ timeout: 10_000 })).rejects.toMatchObject(aborted);
+        expect(await browser.shown.url()).toBe(`${app.url}/form`);
+      });
+    });
+
     it.skipIf(!installed)('back reaches a pushState entry after an iframe navigation shifted joint history', async () => {
       await attempt(async (browser) => {
         await browser.shown.navigate('/');

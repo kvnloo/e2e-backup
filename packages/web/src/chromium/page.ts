@@ -1577,7 +1577,7 @@ export class CdpPage {
   }
 
   /**
-   * Runs `work` and fails immediately with `NavigationError` if a `beforeunload` dialog is dismissed (or, when `abortOnStop` is true, if the main frame stops loading without committing).
+   * Runs `work` and fails immediately with `NavigationError` if a `beforeunload` dialog is dismissed or the main frame stops loading without committing.
    * `work` calls `newAttempt` before it sends the command again, so an earlier navigation's stop cannot abort the new attempt.
    */
   private async abortOnBeforeUnloadDismissed<T>(
@@ -1585,7 +1585,6 @@ export class CdpPage {
     hasCommitted: () => boolean,
     work: (signal: AbortSignal, newAttempt: () => void) => Promise<T>,
     outerSignal?: AbortSignal,
-    abortOnStop = true,
   ): Promise<T> {
     let beforeUnload = false;
     let started = false;
@@ -1609,10 +1608,15 @@ export class CdpPage {
     const offStart = this.session.on('Page.frameStartedLoading', ({ frameId }) => {
       if (frameId === this.mainFrameId) started = true;
     });
+    // A same-document move (the page's own `pushState()` too) starts and stops loading around itself: that stop drops nothing.
+    const offWithin = this.session.on('Page.navigatedWithinDocument', ({ frameId }) => {
+      if (frameId === this.mainFrameId) started = false;
+    });
     const offStop = this.session.on('Page.frameStoppedLoading', ({ frameId }) => {
-      if (!abortOnStop || frameId !== this.mainFrameId || !started) return;
+      if (frameId !== this.mainFrameId || !started) return;
       if (hasCommitted() || this.hasOpenDialog()) return;
-      // Chromium can abort a reload (e.g. a suppressed back-to-back beforeunload) via frameStartedLoading -> frameStoppedLoading with no commit.
+      // Chromium drops a reload (e.g. a suppressed back-to-back beforeunload) or a history move to an entry that now
+      // answers 204 or a download via frameStartedLoading -> frameStoppedLoading with no commit.
       triggerAbort();
     });
     try {
@@ -1626,6 +1630,7 @@ export class CdpPage {
       offOpen();
       offClose();
       offStart();
+      offWithin();
       offStop();
     }
   }
@@ -1708,13 +1713,14 @@ export class CdpPage {
     let targetUrl = this.live(this.mainFrameId).url;
     let before = this.live(this.mainFrameId).loaderId;
     let documents = this.documents;
-    let reachedEntry = false;
+    let moved = this.movedWithinDocument;
     await this.abortOnBeforeUnloadDismissed(
       () => targetUrl,
-      () => reachedEntry || this.documents !== documents || this.frameStates.get(this.mainFrameId)?.loaderId !== before,
-      async (signal) => {
+      () => this.movedWithinDocument !== moved || this.documents !== documents || this.frameStates.get(this.mainFrameId)?.loaderId !== before,
+      async (signal, newAttempt) => {
         const { entryUrl, snapshot } = await this.sendActivePage(
           async (attemptSignal) => {
+            newAttempt();
             const { currentIndex, entries } = await this.session.send('Page.getNavigationHistory');
             const targetIndex = currentIndex + delta;
             const entry = entries[targetIndex];
@@ -1727,7 +1733,8 @@ export class CdpPage {
             targetUrl = entry.url;
             before = this.live(this.mainFrameId).loaderId;
             documents = this.documents;
-            const snap = { before, documents, moved: this.movedWithinDocument };
+            moved = this.movedWithinDocument;
+            const snap = { before, documents, moved };
             await this.session.send('Page.navigateToHistoryEntry', { entryId: entry.id });
             return { entryUrl: entry.url, snapshot: snap };
           },
@@ -1746,7 +1753,6 @@ export class CdpPage {
           signal,
         );
         if (this.documents === snapshot.documents) {
-          reachedEntry = true;
           if ((options.waitUntil ?? 'load') === 'networkidle') {
             await this.settle(undefined, 'networkidle', Math.max(1, deadline - Date.now()), signal, 'navigation');
           }
@@ -1755,7 +1761,6 @@ export class CdpPage {
         await this.settle(snapshot.before, options.waitUntil ?? 'load', Math.max(1, deadline - Date.now()), signal, 'navigation', undefined, snapshot.documents, crashesBefore);
       },
       options.signal,
-      false,
     );
     if (this.documents !== documents) this.throwIfErrorPage();
   }
