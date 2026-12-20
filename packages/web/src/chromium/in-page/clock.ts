@@ -47,6 +47,7 @@ export function clockControl(call?: ClockCall): void | Promise<void> {
   let paused = false;
   let advancing = false;
   let wake: number | undefined;
+  let draining: MessageChannel | undefined;
 
   /** Timers measure elapsed time. Moving or fixing the wall clock never changes their deadlines. */
   const elapsed = (): number => ticks + (paused || advancing ? 0 : realNow() - anchor);
@@ -68,21 +69,42 @@ export function clockControl(call?: ClockCall): void | Promise<void> {
     else timer.due = ticks + timer.interval;
     timer.fire();
   };
-  /** Only one native alarm runs, for the next timer. A paused clock owns no alarm. */
+  /** Only one native alarm runs, for the next timer. A paused clock owns no alarm, and a drain arms one when it ends. */
   const arm = (): void => {
     builtins.clearTimeout(wake);
     wake = undefined;
-    if (paused || advancing) return;
+    if (paused || advancing || draining !== undefined) return;
     const first = next();
     if (first === undefined) return;
     wake = builtins.setTimeout(() => {
+      wake = undefined;
       pin();
-      try {
-        if (first.due <= ticks && timers.has(first.id)) fire(first);
-      } finally {
-        arm();
-      }
+      drain(ticks);
     }, Math.max(0, Math.ceil(first.due - elapsed())));
+  };
+  // Fires every timer due by `until`, each in its own task. A native timeout per
+  // callback would nest, and Chromium clamps nested timeouts to 4 ms.
+  const drain = (until: number): void => {
+    pin();
+    const timer = paused || advancing ? undefined : next();
+    if (timer === undefined || timer.due > until) {
+      draining?.port1.close();
+      draining?.port2.close();
+      draining = undefined;
+      arm();
+      return;
+    }
+    if (draining === undefined) {
+      draining = new MessageChannel();
+      draining.port1.addEventListener('message', () => drain(until));
+      draining.port1.start();
+    }
+    const { port2 } = draining;
+    try {
+      fire(timer);
+    } finally {
+      port2.postMessage(null);
+    }
   };
   /** Registers one page callback on the elapsed-time axis. */
   const schedule = (callback: () => void, delay: number, recurring = false): number => {
