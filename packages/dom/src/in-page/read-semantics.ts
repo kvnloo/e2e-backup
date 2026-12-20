@@ -1388,6 +1388,12 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       if (text !== '') labels.push(text);
     }
     const shown = labels.map(withoutGlyphs).filter((label) => label !== '');
+    // A zero-width space or a soft hyphen only marks where a word may wrap, so a label also matches the word typed
+    // without it, as Playwright's `getByLabel` and a substring query read it.
+    for (const label of shown.slice()) {
+      const unbroken = label.replace(/[\u200b\u00ad]/g, '');
+      if (unbroken !== label && unbroken.trim() !== '') shown.push(unbroken);
+    }
     return shown.length === 0 ? null : shown;
   };
 
