@@ -20,6 +20,7 @@ const STATES = /\[([^\]]*)\]$/;
 const TEST_ID = /\btestid="(?:[^"\\]|\\.)*"/g;
 const COLUMN_ATTR = /\bcolumn="(?:[^"\\]|\\.)*"/;
 const DATA_CELL_ROLES: ReadonlySet<string> = new Set(['cell', 'textbox']);
+const NESTED_ROW_ROLES: ReadonlySet<string> = new Set(['treeitem', 'row']);
 const MARKED_STATES: readonly string[] = ['focused', 'selected'];
 const MAX_MARKED = 3;
 
@@ -109,7 +110,7 @@ function isMultiColumnRow(node: ListedNode): boolean {
   let cells = 0;
   const count = (current: ListedNode): boolean => {
     for (const child of current.children) {
-      if (child.hidden) continue;
+      if (child.hidden || NESTED_ROW_ROLES.has(child.role)) continue;
       if (COLUMN_ATTR.test(child.line) || DATA_CELL_ROLES.has(child.role)) {
         cells += 1;
         if (cells >= 2) return true;

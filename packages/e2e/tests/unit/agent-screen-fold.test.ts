@@ -188,6 +188,22 @@ describe('foldListing', () => {
     const jobOutline = foldListing(['#w1 window "Jobs"', ' #o1 tree "Jobs"', ...fourColRows, ...propGroups, ' #apply button "Apply filters"'].join('\n'));
     expect(jobOutline.text.split('\n')).toContain('  … 16 more treeitems like these (80 lines folded)');
     expect(jobOutline.text.split('\n')).toContain(' #apply button "Apply filters"');
+
+    // Expanding a single-column sidebar category whose nested treeitem/row carries its own cell does not count as a multi-column row.
+    const expandedSidebar = [
+      '#w1 window "Notes"',
+      ' #o1 tree "Sidebar"',
+      '  #cat0 treeitem "Folders" [expanded]',
+      '   #cat0c cell "Folders"',
+      '   #sub0 treeitem "Work"',
+      '    #sub0c cell "Work"',
+      '  #cat1 treeitem "Tags" [expanded]',
+      '   #cat1c cell "Tags"',
+      '   #sub1 row "Pinned"',
+      '    #sub1c cell "Pinned"',
+      ...Array.from({ length: 18 }, (_, index) => `  #nav${String(index)} treeitem "Section ${String(index)}"\n   #nav${String(index)}c cell "Section ${String(index)}"`),
+    ].join('\n');
+    expect(foldListing(expandedSidebar).text).toBe(expandedSidebar);
   });
 
   it('keeps a short run and a run broken by another role whole', () => {
