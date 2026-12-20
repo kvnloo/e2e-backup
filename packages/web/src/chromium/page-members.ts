@@ -68,7 +68,7 @@ function evaluation(surface: ChromiumSurface, step: EngineStepFactory): WebScree
 function historyStep(surface: ChromiumSurface, step: EngineStepFactory, name: string, run: (page: CdpPage, call: EngineCall) => Promise<unknown>) {
   return step<[options?: ActionOptions], void>({ name, timeout: (options) => timeoutOption(options) ?? 'navigation' }, async (call, options) => {
     rejectUnknownOptions(name, options, ['timeout']);
-    await surface.acted(call, surface.guard(call, 'navigation', (operation) => surface.navigating(operation, (page) => run(page, operation))));
+    await surface.acted(call, surface.guard(call, 'navigation', (operation) => surface.navigating(operation, (page) => run(page, operation)), translateCdpError, 'full'));
   });
 }
 

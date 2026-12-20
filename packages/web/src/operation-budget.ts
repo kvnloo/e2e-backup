@@ -23,8 +23,11 @@ const PLAYWRIGHT_TIMEOUT_LEAD_MS = 250;
  * keeps its own steps and their budgets, so the operation is not cut under
  * it, and only cancellation ends the wait. A lifecycle mutation has an
  * outer deadline and retains its queue turn until the driver answers.
+ * `full` hands the work the whole budget, with no lead: for work that waits
+ * on its own until the deadline and has nothing to report then but the
+ * timeout (a Direct CDP navigation).
  */
-export type OperationBound = 'deadline' | 'test-code' | 'mutation';
+export type OperationBound = 'deadline' | 'full' | 'test-code' | 'mutation';
 
 /**
  * Bounds one operation by its budget: a call still pending at the deadline
@@ -53,6 +56,7 @@ export function withOperationDeadline<T>(
       label,
     );
   }
+  if (bound === 'full') return withConnectionBudget(budget, label, work);
   return withConnectionBudget(budget, label, (remaining) =>
     work(() => {
       const current = remaining();

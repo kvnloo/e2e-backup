@@ -1571,15 +1571,23 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     const waitUntil = navigationEvent(options);
     const settleScripts = options === undefined || (typeof options === 'object' && options !== null && !('waitUntil' in options));
     const resolved = urlResolver(this.worker.app)(url);
-    await this.acted(operation, this.guard(operation, 'navigation', (current) =>
-      this.navigating(current, (page, checkRouteAbort) => page.navigate(resolved, { waitUntil, settleScripts, timeoutMs: current.timeoutMs, signal: current.signal, checkRouteAbort, appUnreachable: true }), { openPage: true, settleScripts }),
+    await this.acted(operation, this.guard(
+      operation,
+      'navigation',
+      (current) => this.navigating(current, (page, checkRouteAbort) => page.navigate(resolved, { waitUntil, settleScripts, timeoutMs: current.timeoutMs, signal: current.signal, checkRouteAbort, appUnreachable: true }), { openPage: true, settleScripts }),
+      translateCdpError,
+      'full',
     ));
   }
 
   /** Goes one entry back in the history of the tab the operation is on. */
   back(operation: EngineCall): Promise<void> {
-    return this.acted(operation, this.guard(operation, 'navigation', (current) =>
-      this.navigating(current, (page) => page.back({ waitUntil: 'load', timeoutMs: current.timeoutMs, signal: current.signal })),
+    return this.acted(operation, this.guard(
+      operation,
+      'navigation',
+      (current) => this.navigating(current, (page) => page.back({ waitUntil: 'load', timeoutMs: current.timeoutMs, signal: current.signal })),
+      translateCdpError,
+      'full',
     ));
   }
 

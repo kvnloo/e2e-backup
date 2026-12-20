@@ -1,12 +1,12 @@
 /** Web screen URL and title reads and `screen.waitForURL` polling on the screen's own tab. */
 
 import {
+  Deadline,
   pollCondition,
   rejectUnknownOptions,
   TestError,
   timeoutOption,
   toTextPattern,
-  waitDeadline,
   type EngineCall,
   type EngineStepFactory,
 } from '@e2e-dev/core/engine';
@@ -26,12 +26,12 @@ interface BrowserSample {
 }
 
 /**
- * Polls one browser condition until it holds, and fails with the last read a
- * little before the call's own timeout. Every read is bounded by what is left
- * of the poll, so a page that stops answering ends it at its own timeout.
+ * Polls one browser condition until it holds, and fails with the last read at
+ * the call's own timeout. Every read is bounded by what is left of the poll,
+ * so a page that stops answering ends it at its own timeout.
  */
 async function poll(call: EngineCall, name: string, label: string, read: (call: EngineCall) => Promise<BrowserSample>): Promise<void> {
-  const deadline = waitDeadline(call.timeoutMs);
+  const deadline = new Deadline(call.timeoutMs);
   // pollCondition calls onTimeout only after a read completed, so a sample is always there.
   let last: BrowserSample | undefined;
   await pollCondition({

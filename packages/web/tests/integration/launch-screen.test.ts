@@ -26,6 +26,8 @@ if (hasWebKit && process.platform === 'linux') {
 }
 
 const TIMEOUT_MS = 1_500;
+// The earliest a call on `TIMEOUT_MS` may end: its timer and `Date.now()` read different clocks.
+const AT_TIMEOUT_MS = TIMEOUT_MS - 50;
 
 describe('a web context launch() opened', { timeout: 60_000 }, () => {
   let server: Server;
@@ -204,32 +206,34 @@ describe('a web context launch() opened', { timeout: 60_000 }, () => {
     await expect(context.waitForScreen(async () => {}, { timeout: 100 })).rejects.toMatchObject({ code: 'ACTION_FAILED' });
   });
 
-  it('fails screen.navigate() and the history steps at the launch timeout', async () => {
+  it('fails screen.navigate() and the history steps at the launch timeout, not before', async () => {
     const context = await open(TIMEOUT_MS);
     try {
       await context.screen.navigate('/other', { waitUntil: 'load' });
       await expect(context.screen.navigate('/other', { waitUntil: 'invalid' } as never)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
       const started = Date.now();
       await expect(context.screen.navigate('/hangs')).rejects.toMatchObject({ category: 'test' });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(AT_TIMEOUT_MS);
       expect(Date.now() - started).toBeLessThan(TIMEOUT_MS + 2_000);
 
       await context.screen.navigate('/hangs-on-reload', { waitUntil: 'load' });
       const reloading = Date.now();
       await expect(context.screen.reload()).rejects.toBeInstanceOf(Error);
+      expect(Date.now() - reloading).toBeGreaterThanOrEqual(AT_TIMEOUT_MS);
       expect(Date.now() - reloading).toBeLessThan(TIMEOUT_MS + 2_000);
     } finally {
       await context.dispose();
     }
   });
 
-  it('fails screen.waitForURL() with no timeout of its own at the launch timeout', async () => {
+  it('fails screen.waitForURL() with no timeout of its own at the launch timeout, not before', async () => {
     await using context = await open(TIMEOUT_MS);
     await context.screen.navigate('/');
 
     const started = Date.now();
     await expect(context.screen.waitForURL(/\/never$/)).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
     const elapsed = Date.now() - started;
-    expect(elapsed).toBeGreaterThanOrEqual(1_000);
+    expect(elapsed).toBeGreaterThanOrEqual(AT_TIMEOUT_MS);
     expect(elapsed).toBeLessThan(TIMEOUT_MS + 2_000);
   });
 
