@@ -217,6 +217,20 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     };
   };
 
+  // `memoized` for a fact that `compute` reads from the same fact of `parentOf(el)`. A miss fills the cache from the
+  // topmost uncached ancestor down, so that each `compute` finds its parent's value cached: a recursion of one call per
+  // level overflows the stack on a DOM nested about 1,500 levels deep, which the browser still renders.
+  const memoizedUp = <T,>(parentOf: (el: Element) => Element | null, compute: (el: Element) => T): ((el: Element) => T) => {
+    const cache = new Map<Element, T>();
+    return (el) => {
+      if (cache.has(el)) return cache.get(el) as T;
+      const chain = [el];
+      for (let up = parentOf(el); up !== null && !cache.has(up); up = parentOf(up)) chain.push(up);
+      for (let index = chain.length - 1; index >= 0; index -= 1) cache.set(chain[index]!, compute(chain[index]!));
+      return cache.get(el) as T;
+    };
+  };
+
   /** Concrete WAI-ARIA roles, excluding abstract roles that cannot label an element. */
   const ARIA_ROLES = [
     'alert', 'alertdialog', 'application', 'article', 'banner', 'blockquote', 'button', 'caption',
@@ -653,7 +667,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   });
 
   /** True for an element with no box because it, or something above it in the flat tree, is not displayed, or no slot takes it. */
-  const isUndisplayed = memoized((el: Element): boolean => {
+  const isUndisplayed = memoizedUp((el) => flatParentOf(el), (el: Element): boolean => {
     const style = styleOf(el);
     if (style === undefined || style.display === 'none') return true;
     const parent = parentElOf(el);
@@ -1709,7 +1723,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * Every `<details>` on the way up is asked. Known by name, not `instanceof`,
    * so one adopted from another frame still counts.
    */
-  const isInClosedDetails = memoized((el: Element): boolean => {
+  const isInClosedDetails = memoizedUp((el) => flatParentOf(el), (el: Element): boolean => {
     const parent = flatParentOf(el);
     if (parent === null) return false;
     if (localOf(parent) === 'details' && isHtml(parent) && foldsBody(parent) && firstSummaryOf(parent) !== el) return true;
@@ -1721,7 +1735,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * (`skipsContents`), slotted and shadow content included, as
    * `checkVisibility()` reads it.
    */
-  const isSkippedContent = memoized((el: Element): boolean => {
+  const isSkippedContent = memoizedUp((el) => flatParentOf(el), (el: Element): boolean => {
     const parent = flatParentOf(el);
     if (parent === null) return false;
     return skipsContents(parent, styleOf(parent)) || isSkippedContent(parent);
@@ -1800,7 +1814,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   });
 
   /** `display: none` or `aria-hidden` on the element or any element above it across shadow hosts, or an unslotted light child. */
-  const isOutOfAriaTree = memoized((el: Element): boolean => {
+  const isOutOfAriaTree = memoizedUp((el) => parentOrHostOf(el), (el: Element): boolean => {
     const parent = parentElOf(el);
     if (parent !== null && shadowRootOf(parent) !== null && assignedSlotOf(el) === null) return true;
     const style = styleOf(el);
@@ -1978,7 +1992,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * Cumulative 2x2 linear transform matrix `[a, b, c, d]` for `el` through its flat-tree ancestors, memoized per read.
    * Null when a 3D rendering context or a perspective makes the map to the viewport non-affine, so no 2x2 matrix fits.
    */
-  const transformMatrixOf = memoized((el: Element): readonly [number, number, number, number] | null => {
+  const transformMatrixOf = memoizedUp((el) => (isTopLayer(el) ? null : flatParentOf(el)), (el: Element): readonly [number, number, number, number] | null => {
     const parent = isTopLayer(el) ? null : flatParentOf(el);
     const isSvg = namespaceOf(el) === 'http://www.w3.org/2000/svg';
     // Inside an SVG viewport (everything except an outermost `<svg>` — including one directly under `<foreignObject>` —
@@ -2410,7 +2424,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
    * boundaries, `false` cutting the chain. Memoized so a subtree under one
    * disabled ancestor costs one walk, not one per node.
    */
-  const ariaDisabledInChain = memoized((el: Element): boolean => {
+  const ariaDisabledInChain = memoizedUp((el) => parentOrHostOf(el), (el: Element): boolean => {
     const attribute = (getAttr(el, 'aria-disabled') ?? '').toLowerCase();
     if (attribute === 'true') return true;
     if (attribute === 'false') return false;
@@ -2843,7 +2857,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         }
         return false;
       };
-      const isDropped = memoized((el: Element): boolean => {
+      const isDropped = memoizedUp((el) => parentOrHostOf(el), (el: Element): boolean => {
         if (hidesSubtree(el, styleOf(el))) return true;
         if (slotPathOf(el).dropped) return true;
         const parent = parentOrHostOf(el);

@@ -758,6 +758,17 @@ describe('HTML-AAM implicit roles in Chromium role queries', () => {
     ).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('at most 50000 candidates') });
   });
 
+  it('locates a button under 1500 nested elements, which a page builds by script and Chromium renders', async () => {
+    const tab = await testPage(handle);
+    await tab.setContent('<div id="root"></div>');
+    await tab.evaluate(() => {
+      let parent = document.getElementById('root')!;
+      for (let i = 0; i < 1500; i += 1) parent = parent.appendChild(document.createElement('div'));
+      parent.insertAdjacentHTML('beforeend', '<button data-testid="deep">Deep action</button>');
+    });
+    expect((await handle.locate(byRole('button', 'Deep action'), op)).map((node) => node.testId)).toEqual(['deep']);
+  });
+
   it('locates a form whose named control shadows getRootNode()', async () => {
     const tab = await testPage(handle);
     await tab.setContent(`
