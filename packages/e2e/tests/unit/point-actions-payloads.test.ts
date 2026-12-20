@@ -416,6 +416,70 @@ describe('desktop-style point actions and screenshot payloads', () => {
     expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
   });
 
+  it('keeps screenshots when listed press_at or by-id drag_at fails after dispatch, while omitting them on pre-dispatch refusals', async () => {
+    let frame = FRAME_A;
+    let pressAttempts = 0;
+    let dragAttempts = 0;
+    const engine = defineEngine({
+      name: 'listed-post-dispatch-stub',
+      version: '1.0.0',
+      platform: 'macos',
+      start: startWith({
+        actions: { kinds: ['tap', 'press', 'dragTo'] },
+        perform: async (ref, action) => {
+          if (action.kind === 'press') {
+            pressAttempts += 1;
+            if (pressAttempts === 1) {
+              throw new EngineError('NOT_ACTIONABLE', 'textbox is read-only', { retryable: false });
+            }
+            frame = FRAME_B;
+            throw new EngineError('ENGINE_FAILURE', 'navigation failed after Enter submitted the form', { retryable: false });
+          }
+          if (action.kind === 'dragTo') {
+            dragAttempts += 1;
+            if (dragAttempts === 1) {
+              throw new EngineError('NOT_ACTIONABLE', `${ref.id} is disabled`, { retryable: false });
+            }
+            frame = solidPng(64);
+            throw new EngineError('ENGINE_FAILURE', 'drag target crashed after drop dispatch', { retryable: false });
+          }
+        },
+        observe: async (options) =>
+          snapshot(SCREEN_NODES, options?.pixels === true ? { pixels: frame, maskedRegionCount: 0 } : {}),
+      }),
+    });
+
+    const model = installFakeLoopModel((call) => {
+      const n = call.toolResults.length;
+      if (n === 0) return [{ toolName: 'screenshot', input: {} }];
+      // Pre-dispatch INVALID_ARGUMENT on listed press_at -> omits PNG.
+      if (n === 1) return [{ toolName: 'press_at', input: { x: 50, y: 65, key: 'NotAKey' } }];
+      // Pre-dispatch NOT_ACTIONABLE on listed press_at -> omits PNG.
+      if (n === 2) return [{ toolName: 'press_at', input: { x: 50, y: 65, key: 'Enter' } }];
+      // Post-dispatch ENGINE_FAILURE (without ACTION_MAY_HAVE_COMMITTED) on listed press_at -> keeps fresh PNG.
+      if (n === 3) return [{ toolName: 'press_at', input: { x: 50, y: 65, key: 'Enter' } }];
+      // Pre-dispatch NOT_ACTIONABLE on by-id drag_at -> omits PNG.
+      if (n === 4) return [{ toolName: 'drag_at', input: { x: 50, y: 25, to_x: 50, to_y: 105 } }];
+      // Post-dispatch ENGINE_FAILURE (without ACTION_MAY_HAVE_COMMITTED) on by-id drag_at -> keeps fresh PNG.
+      if (n === 5) return [{ toolName: 'drag_at', input: { x: 50, y: 25, to_x: 50, to_y: 105 } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'checked listed post-dispatch failures' } }];
+    });
+
+    const { fixtures, session } = await attemptFixtures(engine, { config: { agents: { default: { model } } } });
+    await fixtures.agent.act('listed press_at and by-id drag_at post-dispatch failures');
+    await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
+
+    expect(pressAttempts).toBe(2);
+    expect(dragAttempts).toBe(2);
+    expect(loopCalls[2]!.lastToolResult).not.toContain('"type":"file"');
+    expect(loopCalls[3]!.lastToolResult).not.toContain('"type":"file"');
+    expect(loopCalls[4]!.lastToolResult).toContain('"type":"file"');
+    expect(loopCalls[4]!.lastToolResult).toContain('navigation failed after Enter submitted the form');
+    expect(loopCalls[5]!.lastToolResult).not.toContain('"type":"file"');
+    expect(loopCalls[6]!.lastToolResult).toContain('"type":"file"');
+    expect(loopCalls[6]!.lastToolResult).toContain('drag target crashed after drop dispatch');
+  });
+
   it('keeps waiting for delayed tree changes on screens without interactive nodes when no screenshot was taken', async () => {
     let stage: 'initial' | 'loading' = 'initial';
     let keyPressedAt: number | undefined;
