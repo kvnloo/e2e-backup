@@ -415,4 +415,94 @@ describe('desktop-style point actions and screenshot payloads', () => {
 
     expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
   });
+
+  it('keeps waiting for delayed tree changes on screens without interactive nodes when no screenshot was taken', async () => {
+    let stage: 'initial' | 'loading' = 'initial';
+    let keyPressedAt: number | undefined;
+    let sawReady = false;
+    const engine = defineEngine({
+      name: 'tree-only-bare-screen-stub',
+      version: '1.0.0',
+      platform: 'macos',
+      start: startWith({
+        actions: { kinds: ['tap'] },
+        perform: async () => {
+          stage = 'loading';
+        },
+        keyboard: {
+          type: async () => undefined,
+          press: async () => {
+            keyPressedAt = Date.now();
+          },
+        },
+        observe: async (options) => {
+          if (stage === 'initial') {
+            return snapshot(
+              [{ ref: { id: 'go', revision: '' }, role: 'button', name: 'Open', rect: { x: 10, y: 10, width: 100, height: 30 } }],
+              options?.pixels === true ? { pixels: FRAME_A, maskedRegionCount: 0 } : {},
+            );
+          }
+          const ready = keyPressedAt !== undefined && Date.now() - keyPressedAt >= 300;
+          if (ready) sawReady = true;
+          return snapshot(
+            [{ ref: { id: 'status', revision: '' }, role: 'heading', name: ready ? 'Ready' : 'Loading' }],
+            options?.pixels === true ? { pixels: ready ? FRAME_B : FRAME_A, maskedRegionCount: 0 } : {},
+          );
+        },
+      }),
+    });
+
+    const model = installFakeLoopModel((call) => {
+      const n = call.toolResults.length;
+      if (n === 0) return [{ toolName: 'tap', input: { target: 'go' } }];
+      if (n === 1) return [{ toolName: 'press', input: { key: 'Enter' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'tree updated to Ready' } }];
+    });
+
+    const { fixtures, session } = await attemptFixtures(engine, { config: { agents: { default: { model } } } });
+    await fixtures.agent.act('tree-only transition to bare screen then delayed update');
+    await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
+
+    expect(sawReady).toBe(true);
+    expect(loopCalls[2]!.lastToolResult).toContain('Ready');
+  });
+
+  it('keeps waiting for delayed tree changes on a bare screen when pixels are disallowed (file: app)', async () => {
+    let keyPressedAt: number | undefined;
+    let sawReady = false;
+    const engine = defineEngine({
+      name: 'pixels-disallowed-bare-screen-stub',
+      version: '1.0.0',
+      platform: 'macos',
+      start: startWith({
+        keyboard: {
+          type: async () => undefined,
+          press: async () => {
+            keyPressedAt = Date.now();
+          },
+        },
+        observe: async () => {
+          const ready = keyPressedAt !== undefined && Date.now() - keyPressedAt >= 300;
+          if (ready) sawReady = true;
+          return snapshot([{ ref: { id: 'status', revision: '' }, role: 'heading', name: ready ? 'Ready' : 'Loading' }]);
+        },
+      }),
+    });
+
+    const model = installFakeLoopModel((call) => {
+      const n = call.toolResults.length;
+      if (n === 0) return [{ toolName: 'press', input: { key: 'Enter' } }];
+      return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'file-app tree updated' } }];
+    });
+
+    const { fixtures, session } = await attemptFixtures(engine, {
+      app: { url: 'file:///app/index.html' },
+      config: { agents: { default: { model } } },
+    });
+    await fixtures.agent.act('file-app bare screen delayed update');
+    await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
+
+    expect(sawReady).toBe(true);
+    expect(loopCalls[1]!.lastToolResult).toContain('Ready');
+  });
 });

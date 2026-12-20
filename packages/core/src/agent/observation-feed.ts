@@ -67,7 +67,7 @@ export class ObservationFeed {
   private semanticHistory = true;
   private readonly shown = new Set<string>();
   private readonly recent: PastScreen[] = [];
-  private pendingChange: PendingChange<AgentObservation> | undefined;
+  private pendingChange: (PendingChange<AgentObservation> & { readonly hasPixels: boolean }) | undefined;
   private lastPixelBaseline:
     | { readonly textShape: string; readonly digest: string; readonly committedActions: number }
     | undefined;
@@ -168,23 +168,19 @@ export class ObservationFeed {
   armChange(waitMs: number, confirmsChange?: ConfirmsChange<AgentObservation>): void {
     if (this.newest === undefined) return;
     let shape = changeShape(this.newest);
-    if (
+    const isBareSemantic =
       shape !== undefined &&
       this.newest.kind === 'semantic' &&
-      this.newest.pixels === undefined &&
-      interactiveNodeCount(this.newest) === 0
-    ) {
-      if (this.lastPixelBaseline !== undefined && this.lastPixelBaseline.textShape === shape) {
-        shape = `${shape}\n<pixels ${this.lastPixelBaseline.digest}>`;
-      } else {
-        // Without a pixel digest on a bare canvas, comparing a text-only baseline
-        // against the next pixel-bearing capture would treat the mere presence of
-        // pixels as an immediate change and short-circuit the redraw wait.
-        shape = undefined;
-      }
+      interactiveNodeCount(this.newest) === 0;
+    let hasPixels = isBareSemantic && this.newest.pixels !== undefined;
+    const baseline = this.lastPixelBaseline;
+    if (isBareSemantic && this.newest.pixels === undefined && baseline !== undefined && baseline.textShape === shape) {
+      shape = `${shape}\n<pixels ${baseline.digest}>`;
+      hasPixels = true;
     }
     this.pendingChange = shape === undefined ? undefined : {
       shape,
+      hasPixels,
       deadlineMs: Date.now() + waitMs,
       confirmsChange: this.pendingChange === undefined ? confirmsChange : undefined,
     };
@@ -353,6 +349,7 @@ export class ObservationFeed {
   ): Promise<AgentObservation> {
     if (mode === 'raw') return this.capture(pixels, diagnostic, clock);
     const changedFrom = this.pendingChange;
+    const changeShapeOf = changedFrom?.hasPixels === false ? textChangeShape : changeShape;
     this.pendingChange = undefined;
     return settleObservation(
       () => this.capture(pixels, diagnostic, clock),
@@ -365,7 +362,7 @@ export class ObservationFeed {
         changedFrom,
         stableWaitMs: mode === 'held-still' ? HELD_STILL_MS : 0,
         ...(mode === 'held-still' && settledWhen !== undefined ? { settledWhen } : {}),
-        changeShapeOf: changeShape,
+        changeShapeOf,
         transitional: isTransitionalObservation,
       },
     );
@@ -376,7 +373,7 @@ export class ObservationFeed {
     if (observation.kind === 'pixels') {
       this.lastPixelBaseline = undefined;
     } else {
-      const textShape = observationShape({ ...observation, pixels: undefined });
+      const textShape = textChangeShape(observation);
       if (observation.pixels !== undefined && textShape !== undefined) {
         this.lastPixelBaseline = {
           textShape,
@@ -488,6 +485,10 @@ export class ObservationFeed {
     return relocated.kind === 'found' ? latest.nodes.get(relocated.id) : undefined;
   }
 
+}
+
+function textChangeShape(observation: AgentObservation): string | undefined {
+  return observation.kind === 'pixels' ? undefined : observationShape({ ...observation, pixels: undefined });
 }
 
 function echoesInput(node: SemanticNode): boolean {
