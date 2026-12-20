@@ -192,6 +192,11 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const SET_VALUE_TYPES = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range']);
   /** Roles whose `aria-checked` is a checked state, as the web reads them. */
   const CHECKED_ROLES = new Set(['checkbox', 'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'switch', 'treeitem']);
+  /** Roles that take `aria-readonly`, as read-semantics.ts and Playwright's `getReadonly` list them. */
+  const ARIA_READONLY_ROLES = new Set([
+    'checkbox', 'combobox', 'grid', 'gridcell', 'listbox', 'radiogroup', 'slider', 'spinbutton', 'textbox',
+    'columnheader', 'rowheader', 'searchbox', 'switch', 'treegrid',
+  ]);
   /** Concrete WAI-ARIA roles, used to pick the first recognized token from a fallback role list. */
   const VALID_ARIA_ROLES = new Set([
     'alert', 'alertdialog', 'application', 'article', 'banner', 'blockquote', 'button', 'caption', 'cell', 'checkbox',
@@ -1084,7 +1089,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (isDisabled(element)) return { ok: false, reason: 'it is disabled' };
       if (isInert(element)) return { ok: false, reason: 'it is inert (a modal or the app blocks it)' };
       // An editing host says so itself: it has no readOnly of its own. An element inside one is as read-only as its host.
-      const readOnly = (at: Element): boolean => elGetAttr(at, 'aria-readonly')?.toLowerCase() === 'true';
+      // `aria-readonly` counts only on a role that takes it, as `toBeEditable` reads it: a plain editing host ignores it.
+      const readOnly = (at: Element): boolean => ARIA_READONLY_ROLES.has(explicitRole(at)) && elGetAttr(at, 'aria-readonly')?.toLowerCase() === 'true';
       if (field?.readOnly === true || (field === undefined && (readOnly(element) || readOnly(editingHost(element))))) return { ok: false, reason: 'it is read-only' };
       // A value can be set on a field no user reaches; typing into one would fail on its own.
       if (!visible(element)) return { ok: false, reason: 'it is not visible' };
