@@ -301,16 +301,49 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     return null;
   };
   /**
+   * The roles an `aria-disabled` above an element reaches, the list the
+   * reader and Playwright's `toBeDisabled` consult: widgets and the
+   * composites that hold them, not text or a plain container.
+   */
+  const ARIA_DISABLED_ROLES = new Set([
+    'application', 'button', 'composite', 'gridcell', 'group', 'input', 'link', 'menuitem', 'scrollbar',
+    'separator', 'tab', 'checkbox', 'columnheader', 'combobox', 'grid', 'listbox', 'menu', 'menubar',
+    'menuitemcheckbox', 'menuitemradio', 'option', 'radio', 'radiogroup', 'row', 'rowheader', 'searchbox',
+    'select', 'slider', 'spinbutton', 'switch', 'tablist', 'textbox', 'toolbar', 'tree', 'treegrid', 'treeitem',
+  ]);
+  /** The tags whose own role is one of `ARIA_DISABLED_ROLES`: a link, a form control, a group, a row or header, a separator. */
+  const ARIA_DISABLED_TAGS = 'a[href], area[href], button, input, select, textarea, option, optgroup, fieldset, details, tr, th, hr';
+  /**
+   * What a pointer action on `target` works, as Playwright retargets it: a
+   * field or the editing host of a contenteditable as it is, else the
+   * button, checkbox, switch, or radio it is part of.
+   */
+  const widgetOf = (target: Element): Element => {
+    if (target instanceof HTMLElement && target.isContentEditable) return editingHost(target);
+    if (elMatches(target, 'input, textarea, select')) return target;
+    for (let at: Element | null = target; at !== null; at = parentElOf(at)) {
+      if (elMatches(at, 'button') || ['button', 'checkbox', 'switch', 'radio'].includes(explicitRole(at))) return at;
+    }
+    return target;
+  };
+  /**
    * Whether the element is disabled, as Chromium's tree and Playwright read
    * it: its nearest form control's :disabled (a disabled fieldset disables its
    * controls, not a link in it), or the nearest aria-disabled attribute above
-   * it saying true (a nearer aria-disabled="false" enables it again).
+   * the widget it is part of saying true (a nearer aria-disabled="false"
+   * enables it again). Inherited, the attribute reaches only a widget whose
+   * role takes it, as the reader reads it: help text in a disabled group is
+   * not disabled.
    */
   const isDisabled = (target: Element): boolean => {
     const control = elClosest(target, 'button, input, select, textarea, option, optgroup');
     if (control !== null && elMatches(control, ':disabled')) return true;
-    const ariaDisabled = above(target, '[aria-disabled]');
-    return ariaDisabled !== null && elGetAttr(ariaDisabled, 'aria-disabled')?.toLowerCase() === 'true';
+    const widget = widgetOf(target);
+    const ariaDisabled = above(widget, '[aria-disabled]');
+    if (ariaDisabled === null || elGetAttr(ariaDisabled, 'aria-disabled')?.toLowerCase() !== 'true') return false;
+    if (ariaDisabled === widget || (widget instanceof HTMLElement && widget.isContentEditable)) return true;
+    const role = explicitRole(widget);
+    return role !== '' && role !== 'none' && role !== 'presentation' ? ARIA_DISABLED_ROLES.has(role) : elMatches(widget, ARIA_DISABLED_TAGS);
   };
   const closedRoots = (globalThis as Record<symbol, (WeakMap<Element, ShadowRoot> & { readonly count?: number }) | undefined>)[Symbol.for('e2e.closedShadowRoots')];
   const modalOrder = (globalThis as Record<symbol, WeakMap<Element, number> | undefined>)[Symbol.for('e2e.modalDialogOrder')];
@@ -665,14 +698,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const labelled = (): Element => {
     let element = live();
     const editable = (target: Element): boolean => target instanceof HTMLElement && target.isContentEditable;
-    if (!elMatches(element, 'input, textarea, select') && !editable(element)) {
-      for (let at: Element | null = element; at !== null; at = parentElOf(at)) {
-        if (elMatches(at, 'button') || ['button', 'checkbox', 'switch', 'radio'].includes(explicitRole(at))) {
-          element = at;
-          break;
-        }
-      }
-    }
+    if (!elMatches(element, 'input, textarea, select') && !editable(element)) element = widgetOf(element);
     if (elMatches(element, FOLLOW_LABEL_STOPS) || FOLLOW_LABEL_ROLES.has(explicitRole(element)) || editable(element)) return element;
     const label = elClosest(element, 'label');
     return label instanceof HTMLLabelElement ? (label.control ?? element) : element;
