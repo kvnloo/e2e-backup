@@ -7,7 +7,7 @@
  */
 
 import { EngineError, pollCondition, type Deadline, type EngineCall, type ViewportPoint } from '@e2e-dev/core/engine';
-import { notActionable, stale } from './errors.ts';
+import { isPreMutationDetached, notActionable, stale } from './errors.ts';
 import { activeUnder, nextFrame, type NodeOps, type Readiness, type ScrollAlign } from './in-page/node-ops.ts';
 import { newObjectGroup, type CdpPage } from './page.ts';
 
@@ -309,6 +309,8 @@ async function focusedElement(page: CdpPage, objectGroup: string): Promise<Focus
   return found === undefined ? undefined : { frameId: found.frameId, objectId: found.objectId };
 }
 
+const FOCUS_READS = 3;
+
 /**
  * Refuses typing when nothing that takes keystrokes has focus, in any frame
  * of the page: keys sent to a document body are accepted by the browser and
@@ -317,16 +319,22 @@ async function focusedElement(page: CdpPage, objectGroup: string): Promise<Focus
  * element, as a handle in `objectGroup`; a refusal releases it.
  */
 export async function requireEditableFocus(page: CdpPage, objectGroup: string = newObjectGroup()): Promise<FocusedHandle> {
-  const focused = await focusedElement(page, objectGroup);
-  if (focused === undefined) throw noEditableFocus();
-  try {
-    if (await page.callNodeOp(focused.frameId, focused.objectId, 'takesText', [])) return focused;
-  } catch (cause) {
+  for (let read = 1; ; read += 1) {
+    const focused = await focusedElement(page, objectGroup);
+    if (focused === undefined) throw noEditableFocus();
+    let takesText: boolean;
+    try {
+      takesText = await page.callNodeOp(focused.frameId, focused.objectId, 'takesText', []);
+    } catch (cause) {
+      page.releaseGroup(focused.frameId, objectGroup);
+      // A form that re-renders on a timer replaces the focused field between the two reads, and focuses its copy. No key went out yet.
+      if (read < FOCUS_READS && isPreMutationDetached(cause)) continue;
+      throw cause;
+    }
+    if (takesText) return focused;
     page.releaseGroup(focused.frameId, objectGroup);
-    throw cause;
+    throw noEditableFocus();
   }
-  page.releaseGroup(focused.frameId, objectGroup);
-  throw noEditableFocus();
 }
 
 /** The refusal to type with nothing that takes keystrokes focused. */
