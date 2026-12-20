@@ -42,10 +42,13 @@ function scriptedApp(initial: readonly Window[], { keepsKeyboard = false }: { ke
   return { app, scenario };
 }
 
-async function launched(initial: readonly Window[], { physicalInput = false, keepsKeyboard = false }: { physicalInput?: boolean; keepsKeyboard?: boolean } = {}) {
+async function launched(
+  initial: readonly Window[],
+  { physicalInput = false, keepsKeyboard = false, maxDepth }: { physicalInput?: boolean; keepsKeyboard?: boolean; maxDepth?: number } = {},
+) {
   const { app, scenario } = scriptedApp(initial, { keepsKeyboard });
   const fake = fakeDriver(scenario);
-  const surface = new DesktopSurface(resolveOptions({ settle: false, physicalInput }), 'macos', () => fake);
+  const surface = new DesktopSurface(resolveOptions({ settle: false, physicalInput, ...(maxDepth === undefined ? {} : { maxDepth }) }), 'macos', () => fake);
   surfaces.push(surface);
   await surface.start({ projectRoot: process.cwd(), app: { bundleId: 'dev.e2e.spike.form' }, env: {}, headed: false, signal, onEvent: () => undefined });
   await surface.openApp(operation(), true);
@@ -307,7 +310,7 @@ describe('DesktopSurface: screens', () => {
 
   it('does not report an attached modal sheet as a second unseen screen', async () => {
     const { surface, app } = await launched([MAIN]);
-    const sheet: Window = { id: '205', title: '저장', is_focused: true, bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    const sheet: Window = { id: '205', title: '저장', is_focused: true, parent_id: '101', parent_depth: 1, bounds: { x: 140, y: 120, width: 320, height: 220 } };
     app.open = [sheet, { ...MAIN, sheet_focused: true, sheet_id: '205' }];
     // Stateless before observe() as well as during observe().
     expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101']);
@@ -348,7 +351,7 @@ describe('DesktopSurface: screens', () => {
       ...scenario,
       snapshot: [(_fake, args) => withInlinedSheet((args[0] as { windowId: string }).windowId)],
     });
-    const sheet: Window = { id: '205', title: 'Save', parent_id: '101', bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    const sheet: Window = { id: '205', title: 'Save', parent_id: '101', parent_depth: 1, bounds: { x: 140, y: 120, width: 320, height: 220 } };
     // An independent window with identical bounds and title listed before the sheet stays listed before and after observe().
     const independentSameBounds: Window = { id: '206', title: 'Save', bounds: { x: 140, y: 120, width: 320, height: 220 } };
     app.open = [{ ...MAIN, is_focused: false }, independentSameBounds, sheet];
@@ -359,7 +362,7 @@ describe('DesktopSurface: screens', () => {
     app.open = [MAIN, sheet];
     expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101']);
     expect((await surface.observe(operation(), undefined)).screens).toBeUndefined();
-    // An overlapping same-title document with no parent_id is never hidden when a sheet has an AX-only sheet_id.
+    // An overlapping same-title document with no parent_id stays listed even while MAIN holds an unlisted AX-only sheet.
     const sameTitleDoc: Window = { id: '208', title: 'Save', bounds: { x: 120, y: 110, width: 800, height: 550 } };
     app.open = [{ ...MAIN, sheet_focused: true, sheet_id: 'ax-deadbeef' }, sameTitleDoc];
     expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '208']);
@@ -367,20 +370,24 @@ describe('DesktopSurface: screens', () => {
     expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '208']);
   });
 
-  it('keeps a focused sheet excluded across focus moves, restores a detached window, and preserves an already-activated window', async () => {
+  it('keeps an attached sheet excluded across focus moves, restores a detached window, aligns held-handle reads, and preserves an activated window', async () => {
     const { surface, app } = await launched([MAIN, PANEL]);
 
-    // Attached sheet stays excluded when focus moves from MAIN to PANEL and back, without flickering.
-    const sheet: Window = { id: '205', title: 'Save', is_focused: true, bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    // Attached sheet stays excluded via parent_id when focus moves from MAIN to PANEL and back.
+    const sheet: Window = { id: '205', title: 'Save', is_focused: true, parent_id: '101', parent_depth: 1, bounds: { x: 140, y: 120, width: 320, height: 220 } };
     app.open = [sheet, { ...MAIN, sheet_focused: true, sheet_id: '205' }, PANEL];
     expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
     app.open = [{ ...sheet, is_focused: false }, { ...MAIN, is_focused: false }, { ...PANEL, is_focused: true }];
     expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
     app.open = [sheet, { ...MAIN, sheet_focused: true, sheet_id: '205' }, PANEL];
     expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
-    // If that window detaches and takes independent focus away from MAIN, it is listed and active again.
-    const detached: Window = { id: '205', title: 'Save', is_focused: true, bounds: { x: 700, y: 100, width: 320, height: 220 } };
-    app.open = [{ ...MAIN, is_focused: false }, PANEL, detached];
+    // Detaching in place (clearing parent_id) immediately restores it as an independent screen.
+    const detached: Window = { id: '205', title: 'Save', is_focused: false, bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    app.open = [{ ...MAIN, is_focused: false }, { ...PANEL, is_focused: true }, detached];
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102', '205']);
+    // Taking focus makes the detached window active.
+    const focusedDetached: Window = { ...detached, is_focused: true };
+    app.open = [{ ...MAIN, is_focused: false }, PANEL, focusedDetached];
     const afterDetach = await surface.screens(operation());
     expect(afterDetach.screens.map((screen) => screen.id)).toEqual(['101', '102', '205']);
     expect(afterDetach.activeId).toBe('205');
@@ -390,16 +397,17 @@ describe('DesktopSurface: screens', () => {
     const aux: Window = { id: '208', title: 'Aux', bounds: { x: 500, y: 100, width: 300, height: 200 } };
     app.open = [MAIN, PANEL, aux];
     await surface.activateWindow('208', operation());
-    app.open = [MAIN, PANEL, { ...aux, parent_id: '101' }];
+    app.open = [MAIN, PANEL, { ...aux, parent_id: '101', parent_depth: 1 }];
     const withActivated = await surface.screens(operation());
     expect(withActivated.screens.map((screen) => screen.id)).toEqual(['101', '102', '208']);
     expect(withActivated.activeId).toBe('208');
     expect((await surface.observe(operation(), undefined)).screens).toEqual({ count: 3, active: 2 });
 
-    // An unactivated window that becomes excluded via parent_id cannot be resurrected by activateScreen().
-    const unactivated: Window = { id: '210', title: 'Sheet', parent_id: '101', bounds: { x: 140, y: 120, width: 300, height: 200 } };
+    // An unactivated window that becomes excluded via parent_id fails both activateScreen() and handle-scoped observe().
+    const unactivated: Window = { id: '210', title: 'Sheet', parent_id: '101', parent_depth: 1, bounds: { x: 140, y: 120, width: 300, height: 200 } };
     app.open = [MAIN, PANEL, unactivated];
     await expect(surface.activateScreen('210', operation())).rejects.toMatchObject({ code: 'ACTION_FAILED' });
+    await expect(surface.observe(operation('210'), undefined)).rejects.toMatchObject({ code: 'ACTION_FAILED' });
 
     // A focused popover attached to a secondary window carries focus priority to its owner over an unrelated main window.
     const inspector: Window = { id: '102', title: 'Inspector', is_focused: false, is_main: false, bounds: { x: 600, y: 100, width: 300, height: 200 } };
@@ -409,23 +417,23 @@ describe('DesktopSurface: screens', () => {
     expect(withPopover.screens.map((screen) => screen.id)).toEqual(['101', '102']);
     expect(withPopover.activeId).toBe('102');
 
-    // A sheet reported with native parent_id that detaches in place immediately reappears as an independent screen.
-    const nativeSheet: Window = { id: '212', title: 'Save', is_focused: true, parent_id: '101', bounds: { x: 140, y: 120, width: 320, height: 220 } };
-    app.open = [{ ...MAIN, is_focused: true, sheet_focused: true, sheet_id: '212' }, nativeSheet, inspector];
-    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102']);
-    app.open = [{ ...MAIN, is_focused: false }, { id: '212', title: 'Save', is_focused: false, bounds: { x: 140, y: 120, width: 320, height: 220 } }, { ...inspector, is_focused: true }];
-    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '102', '212']);
-
-    // A child nested deeper than maxDepth stays listed so its controls remain reachable when the parent snapshot truncates.
-    const deepChild: Window = { id: '213', title: 'Deep Popover', parent_id: '101', parent_depth: 99, bounds: { x: 150, y: 150, width: 200, height: 120 } };
-    app.open = [MAIN, deepChild];
-    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '213']);
-
-    // Temporary attachment metadata on the launch window never invalidates FIRST_SCREEN.
-    app.open = [{ ...MAIN, parent_id: '102' }, PANEL];
-    expect((await surface.screens(operation())).primaryId).toBe('101');
+    // Temporary attachment metadata on the launch window never invalidates FIRST_SCREEN or drops it from activeWindow().
+    app.open = [{ ...MAIN, parent_id: '102', parent_depth: 1 }, PANEL];
+    const withMainParent = await surface.screens(operation());
+    expect(withMainParent.primaryId).toBe('101');
+    expect(withMainParent.activeId).toBe('101');
     app.open = [MAIN, PANEL];
     expect((await surface.screens(operation())).primaryId).toBe('101');
+  });
+
+  it('keeps an attached child listed when its controls fall past a small maxDepth', async () => {
+    const { surface, app } = await launched([MAIN], { maxDepth: 3 });
+    // parent_depth 1 sits at snapshot level 2 (< maxDepth 3), so its controls at level 3 are read and it is excluded.
+    const directSheet: Window = { id: '205', title: 'Sheet', parent_id: '101', parent_depth: 1, bounds: { x: 140, y: 120, width: 320, height: 220 } };
+    // parent_depth 2 sits at snapshot level 3 (>= maxDepth 3), so snapshot.rs stops before its controls and it stays listed.
+    const deepPopover: Window = { id: '206', title: 'Popover', parent_id: '101', parent_depth: 2, bounds: { x: 150, y: 150, width: 200, height: 120 } };
+    app.open = [MAIN, directSheet, deepPopover];
+    expect((await surface.screens(operation())).screens.map((screen) => screen.id)).toEqual(['101', '206']);
   });
 
   it('places the observed window by the listing that found it when a window closes while its pixels are captured', async () => {

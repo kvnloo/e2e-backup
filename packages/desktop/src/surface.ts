@@ -427,15 +427,14 @@ export class DesktopSurface {
 
   private async openScreen(screen: string, operation: EngineCall): Promise<string> {
     this.requireApp();
-    const windows = await this.ownWindows(operation, 'appMustRun');
-    const listed = this.openWindows.inOrder(windows, this.activeChoice(windows));
-    const where = this.named({ screenId: screen }, listed);
+    const where = this.named({ screenId: screen }, await this.ownWindows(operation, 'appMustRun'));
     if (where.kind !== 'window') throw closedWindow(screen);
     return where.id;
   }
 
   private named({ screenId }: Pick<EngineCall, 'screenId'>, windows: readonly RawWindow[]): CallWindow {
-    return this.openWindows.resolve(screenId, windows);
+    if (screenId === undefined) return { kind: 'active' };
+    return this.openWindows.resolve(screenId, this.openWindows.inOrder(windows, this.activeChoice(windows)));
   }
 
   private activeChoice(windows: readonly RawWindow[]): string | undefined {
@@ -449,7 +448,7 @@ export class DesktopSurface {
 
   private activeWindow(windows: readonly RawWindow[]): RawWindow | undefined {
     const chosen = this.activeChoice(windows);
-    return chosen === undefined ? byPreference(windows, this.openWindows.attachedIds(windows), undefined, this.options.maxDepth)[0] : windows.find((window) => window.id === chosen);
+    return chosen === undefined ? byPreference(windows, this.openWindows.attachedIds(windows))[0] : windows.find((window) => window.id === chosen);
   }
 
   async closeApp(signal: AbortSignal, timeoutMs: number): Promise<void> {
@@ -589,7 +588,7 @@ export class DesktopSurface {
       if (scope !== STATUS_ITEMS && !open.has(scope)) this.ids.delete(identity);
     }
     this.points.keep(open);
-    const candidates = target === undefined ? byPreference(windows, this.openWindows.attachedIds(windows), undefined, this.options.maxDepth) : windows.filter((window) => window.id === target);
+    const candidates = target === undefined ? byPreference(windows, this.openWindows.attachedIds(windows)) : windows.filter((window) => window.id === target);
     const read = { windows, candidates: candidates.length, where };
     const failures: DriverFailure[] = [];
     const { pid } = this.appProcess;

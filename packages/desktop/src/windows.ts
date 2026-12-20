@@ -1,10 +1,10 @@
 import { EngineError, FIRST_SCREEN, TestError } from '@e2e-dev/core/engine';
 import type { RawWindow } from './driver.ts';
-import type { ProjectedScreen, Rect } from './nodes.ts';
+import type { ProjectedScreen } from './nodes.ts';
 
 export function byPreference(windows: readonly RawWindow[], exclude?: ReadonlySet<string>, keep?: string, maxDepth?: number): RawWindow[] {
-  const sheets = attachedSheetIds(windows, keep, maxDepth);
-  const excluded = (window: RawWindow): boolean => window.id !== keep && (sheets.has(window.id) || exclude?.has(window.id) === true);
+  const excludedIds = exclude ?? attachedSheetIds(windows, keep, maxDepth);
+  const excluded = (window: RawWindow): boolean => window.id !== keep && excludedIds.has(window.id);
   const byId = new Map<string, RawWindow>();
   for (const window of windows) byId.set(window.id, window);
   const focusedOwners = new Set<string>();
@@ -36,21 +36,6 @@ function isReadable(window: RawWindow): boolean {
   return window.system !== true && window.accessible !== false;
 }
 
-function usableRect(rect: Rect | undefined): rect is Rect {
-  return rect !== undefined && rect.width > 0 && rect.height > 0;
-}
-
-const SHEET_BOUNDS_TOLERANCE = 4;
-
-function nearlySameRect(a: Rect, b: Rect): boolean {
-  return (
-    Math.abs(a.x - b.x) <= SHEET_BOUNDS_TOLERANCE &&
-    Math.abs(a.y - b.y) <= SHEET_BOUNDS_TOLERANCE &&
-    Math.abs(a.width - b.width) <= SHEET_BOUNDS_TOLERANCE &&
-    Math.abs(a.height - b.height) <= SHEET_BOUNDS_TOLERANCE
-  );
-}
-
 function attachedSheetIds(windows: readonly RawWindow[], keep?: string, maxDepth?: number): ReadonlySet<string> {
   const readableIds = new Set<string>();
   for (const window of windows) {
@@ -58,18 +43,11 @@ function attachedSheetIds(windows: readonly RawWindow[], keep?: string, maxDepth
   }
   const sheets = new Set<string>();
   for (const window of windows) {
-    const withinDepth = maxDepth === undefined || window.parent_depth === undefined || window.parent_depth <= maxDepth;
-    if (withinDepth && window.parent_id !== undefined && window.parent_id !== window.id && window.id !== keep && readableIds.has(window.parent_id)) {
+    if (window.id === keep || window.parent_id === undefined || window.parent_id === window.id) continue;
+    // snapshot.rs starts the parent window at level 1 and stops descending at level >= max_depth, so a child's own controls are read only while parent_depth + 1 < maxDepth.
+    const withinDepth = maxDepth === undefined || window.parent_depth === undefined || window.parent_depth + 1 < maxDepth;
+    if (withinDepth && readableIds.has(window.parent_id)) {
       sheets.add(window.id);
-    }
-    if (
-      isReadable(window) &&
-      window.sheet_focused === true &&
-      window.sheet_id !== undefined &&
-      window.sheet_id !== window.id &&
-      window.sheet_id !== keep
-    ) {
-      sheets.add(window.sheet_id);
     }
   }
   return sheets;
@@ -155,8 +133,6 @@ export class OpenWindows {
   private first: string | undefined;
   private missingFirst: string | undefined;
   private readonly ranks = new Map<string, number>();
-  /** Attached sheets seen via `sheet_focused`/`sheet_id` without native `parent_id`, kept across focus moves while the parent stays open and the sheet stays in place. */
-  private readonly attached = new Map<string, { readonly parentId: string; readonly bounds?: Rect }>();
   private rank = 0;
 
   constructor(
@@ -168,7 +144,6 @@ export class OpenWindows {
     this.first = undefined;
     this.missingFirst = undefined;
     this.ranks.clear();
-    this.attached.clear();
   }
 
   launched(id: string): void {
@@ -179,37 +154,6 @@ export class OpenWindows {
   attachedIds(windows: readonly RawWindow[], keep?: string): ReadonlySet<string> {
     const sheets = new Set(attachedSheetIds(windows, keep, this.maxDepth));
     if (this.first !== undefined) sheets.delete(this.first);
-    const byId = new Map<string, RawWindow>();
-    for (const window of windows) byId.set(window.id, window);
-    for (const window of windows) {
-      if (!isReadable(window) || window.sheet_focused !== true || window.sheet_id === undefined || window.sheet_id === window.id) continue;
-      const child = byId.get(window.sheet_id);
-      if (child === undefined) continue;
-      // When the driver reports native `parent_id`, rely on it statelessly so in-place detachment clears immediately.
-      if (child.parent_id !== undefined) {
-        this.attached.delete(child.id);
-        continue;
-      }
-      const bounds = usableRect(child.bounds) ? child.bounds : undefined;
-      this.attached.set(child.id, { parentId: window.id, ...(bounds === undefined ? {} : { bounds }) });
-    }
-    for (const [childId, entry] of this.attached) {
-      const parent = byId.get(entry.parentId);
-      const child = byId.get(childId);
-      if (parent === undefined || !isReadable(parent) || child === undefined) {
-        this.attached.delete(childId);
-        continue;
-      }
-      if (child.is_focused === true && parent.is_focused !== true) {
-        this.attached.delete(childId);
-        continue;
-      }
-      if (entry.bounds !== undefined && usableRect(child.bounds) && !nearlySameRect(entry.bounds, child.bounds)) {
-        this.attached.delete(childId);
-        continue;
-      }
-      if (childId !== keep && childId !== this.first) sheets.add(childId);
-    }
     return sheets;
   }
 
@@ -239,7 +183,7 @@ export class OpenWindows {
       }
       return;
     }
-    this.first ??= byPreference(windows, sheets, keep, this.maxDepth).find(isReadable)?.id;
+    this.first ??= byPreference(windows, sheets, keep).find(isReadable)?.id;
   }
 
   get firstId(): string | undefined {
