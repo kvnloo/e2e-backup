@@ -83,6 +83,9 @@ describe('screen.evaluate error boundaries', () => {
       .resolves.toEqual({ success: false, message: 'ordinary data' });
     await expect(browser.shown.evaluate('function () { return arguments.length; }')).resolves.toBe(0);
     await expect(browser.shown.evaluate('function () { return arguments.length; }', null)).resolves.toBe(1);
+    const store = { name: 'Mill' };
+    await expect(browser.shown.evaluate((list: { stores: object[]; selected: object }) => list.stores.indexOf(list.selected), { stores: [store], selected: store }))
+      .resolves.toBe(0);
   });
 
   it('evaluates a string as an expression and calls a function it evaluates to', async () => {

@@ -21,7 +21,7 @@ import {
 import type { ActionOptions } from '@e2e-dev/core';
 import type { Page } from 'playwright-core';
 import { classifyInputError } from './actions.ts';
-import { compileEvaluation, decodeEvaluation, pageFunctionSource } from './evaluation.ts';
+import { compileEvaluation, decodeEvaluation, encodeArgument, pageFunctionSource } from './evaluation.ts';
 import { readTab, waitForUrlStep } from './page-reads.ts';
 import type { FrameScreen, WebExtension, WebKeyboard, WebMouse, WebScreenMembers, WebTypeOptions } from './fixtures.ts';
 import { frameNode, selectorNode } from './locators.ts';
@@ -52,8 +52,7 @@ function evaluation(surface: PlaywrightSurface, step: EngineStepFactory): WebScr
     const source = typeof fn === 'string' ? fn : pageFunctionSource(fn);
     validateJsonValue(arg, 'evaluate argument');
     const compiled = compileEvaluation(source, arg !== undefined);
-    // JSON safety is checked above; Playwright's recursive argument type cannot expand JsonValue.
-    const input: unknown = arg;
+    const input = encodeArgument(arg);
     // A handle, not a value: the boundary resolves to a string, which Playwright
     // keeps out of its in-page serializer when it is taken back from a handle.
     const report = await surface.guard(call, 'evaluate', (operation) => surface.onTab(operation, async ({ page }) => {

@@ -6,11 +6,12 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { compileEvaluation, decodeEvaluation, pageFunctionSource, pageValueEncoder } from '../../src/evaluation.ts';
+import type { JsonValue } from '@e2e-dev/core';
+import { compileEvaluation, decodeEvaluation, encodeArgument, pageFunctionSource, pageValueEncoder } from '../../src/evaluation.ts';
 
 /** Runs the compiled boundary in this process and decodes its report like `screen.evaluate`. */
-async function run(source: string, hasArgument: boolean, arg?: unknown): Promise<unknown> {
-  return decodeEvaluation(await compileEvaluation(source, hasArgument)(arg));
+async function run(source: string, hasArgument: boolean, arg?: JsonValue): Promise<unknown> {
+  return decodeEvaluation(await compileEvaluation(source, hasArgument)(encodeArgument(arg)));
 }
 
 describe('compileEvaluation', () => {

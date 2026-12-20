@@ -19,7 +19,7 @@ import {
   type ScreenScope,
 } from '@e2e-dev/core/engine';
 import type { ActionOptions } from '@e2e-dev/core';
-import { compileEvaluation, decodeEvaluation, pageFunctionSource } from '../evaluation.ts';
+import { compileEvaluation, decodeEvaluation, encodeArgument, pageFunctionSource } from '../evaluation.ts';
 import type { WebExtension, WebKeyboard, WebMouse, WebScreenMembers, WebTypeOptions } from '../fixtures.ts';
 import { waitForUrlStep } from '../page-reads.ts';
 import { selectorQueries } from '../page-members.ts';
@@ -52,7 +52,7 @@ function evaluation(surface: ChromiumSurface, step: EngineStepFactory): WebScree
     const compiled = compileEvaluation(source, arg !== undefined);
     const report = await surface.guard(call, 'evaluate', (operation) => surface.onTab(operation, async ({ page }) => {
       try {
-        return await page.evaluateMainWorld<string>(page.mainFrame, compiled, [arg], true);
+        return await page.evaluateMainWorld<string>(page.mainFrame, compiled, [encodeArgument(arg)], true);
       } catch (cause) {
         // The boundary catches what the test's code throws; a throw past it means the page broke what the boundary needs.
         if (cause instanceof PageScriptError) throw new TestError('EVALUATE_FAILED', `evaluate failed: ${cause.message}`, { cause });

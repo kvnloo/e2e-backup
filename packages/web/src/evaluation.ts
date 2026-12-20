@@ -36,6 +36,48 @@ export function pageFunctionSource(fn: (...args: never[]) => unknown): string {
   }
 }
 
+// A protocol value is a JSON tree, which repeats an object the argument
+// reaches twice, so the page rebuilds the argument from this form instead:
+// `[0, items]` is an array, `[1, [key, value, ...]]` a plain object, and
+// `[2, n]` the nth array or object already rebuilt. Anything else is itself.
+export function encodeArgument(arg: JsonValue | undefined): unknown {
+  const seen = new Map<object, number>();
+  const encode = (value: JsonValue): unknown => {
+    if (typeof value !== 'object' || value === null) return value;
+    const at = seen.get(value);
+    if (at !== undefined) return [2, at];
+    seen.set(value, seen.size);
+    if (Array.isArray(value)) return [0, value.map(encode)];
+    return [1, Object.entries(value).flatMap(([key, item]) => [key, encode(item)])];
+  };
+  return arg === undefined ? undefined : encode(arg);
+}
+
+// Rebuilds in the page what `encodeArgument` wrote, before the caller's code
+// runs. Embedded as source, it takes `defineProperty` from a literal, and
+// defines each property so a `__proto__` key stays an ordinary one.
+function pageArgumentDecoder(): (wire: unknown) => unknown {
+  const { defineProperty } = ({}).constructor as ObjectConstructor;
+  const built: object[] = [];
+  const decode = (wire: unknown): unknown => {
+    if (typeof wire !== 'object' || wire === null) return wire;
+    const node = wire as readonly [number, unknown];
+    const kind = node[0];
+    if (kind === 2) return built[node[1] as number];
+    const parts = node[1] as readonly unknown[];
+    const value: object = kind === 0 ? [] : {};
+    built[built.length] = value;
+    const define = (key: PropertyKey, item: unknown) => defineProperty(value, key, { value: decode(item), writable: true, enumerable: true, configurable: true });
+    if (kind === 0) {
+      for (let i = 0; i < parts.length; i++) define(i, parts[i]);
+    } else {
+      for (let i = 0; i < parts.length; i += 2) define(parts[i] as string, parts[i + 1]);
+    }
+    return value;
+  };
+  return decode;
+}
+
 /** What the page-side boundary reports, as JSON text: the result, a thrown message, or why the result is not JSON. */
 type EvaluationReport =
   | { ok: true; value?: JsonValue }
@@ -149,7 +191,7 @@ export function compileEvaluation(source: string, hasArgument: boolean): (arg: u
           }
           return '{"ok":false,"message":"evaluate result cannot be read"}';
         }
-      })((${pageValueEncoder.toString()})(), async () => ((result) => typeof result === 'function' ? result(${hasArgument ? 'arg' : ''}) : result)((${source}\n)));
+      })((${pageValueEncoder.toString()})(), async () => ((result) => typeof result === 'function' ? result(${hasArgument ? `(${pageArgumentDecoder.toString()})()(arg)` : ''}) : result)((${source}\n)));
     `) as (arg: unknown) => Promise<string>;
   } catch (cause) {
     throw new TestError('EVALUATE_FAILED', message(cause), { cause });
