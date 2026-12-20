@@ -378,7 +378,9 @@ describe('desktop-style point actions and screenshot payloads', () => {
 
   it('rejects a same-turn no-op verdict when the app repainted independently during a pixel-omitting refusal', async () => {
     let frame = FRAME_A;
+    let sawInitialScreenshot = false;
     let sawRefusalObserve = false;
+    let observedFrameBAfterRefusal = false;
     const engine = defineEngine({
       name: 'independent-repaint-stub',
       version: '1.0.0',
@@ -390,7 +392,12 @@ describe('desktop-style point actions and screenshot payloads', () => {
         performAt: async () => undefined,
         observe: async (options) => {
           if (sawRefusalObserve) frame = FRAME_B;
-          if (options?.pixels === false) sawRefusalObserve = true;
+          if (options?.pixels === true) {
+            sawInitialScreenshot = true;
+            if (frame === FRAME_B) observedFrameBAfterRefusal = true;
+          } else if (sawInitialScreenshot) {
+            sawRefusalObserve = true;
+          }
           return snapshot(SCREEN_NODES, options?.pixels === true ? { pixels: frame, maskedRegionCount: 0 } : {});
         },
       }),
@@ -413,6 +420,8 @@ describe('desktop-style point actions and screenshot payloads', () => {
     await expect(fixtures.agent.act('independent repaint during refusal')).rejects.toThrow();
     await session.close({ signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' });
 
+    expect(sawRefusalObserve).toBe(true);
+    expect(observedFrameBAfterRefusal).toBe(true);
     expect(loopCalls[3]!.lastToolResult).toContain('Rejected: tap_at had no visible effect in this turn');
   });
 
