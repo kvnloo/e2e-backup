@@ -104,6 +104,14 @@ export interface NodeOps {
   };
   /** The element's first box with an area, in its document's viewport; null when it lays out none. */
   box(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
+  /** Starts recording whether pointer input reaches the element, for `pointerReached`, and answers the element. */
+  watchPointer(): Element;
+  /**
+   * Ends `watchPointer`'s record and answers it: whether pointer input reached
+   * the element, whether the element is still in its document, which a
+   * handler of that input can have taken it from, and its `box` if it is.
+   */
+  pointerReached(): { readonly reached: boolean; readonly connected: boolean; readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null };
   /**
    * The box a pointer action aims at: the element's `box`, else, for a
    * checkbox or radio with no box that a label of its own draws, the
@@ -221,6 +229,15 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const FOLLOW_LABEL_ROLES = new Set(['link', 'button', 'checkbox', 'switch', 'radio']);
   /** The first recognized WAI-ARIA role token in an element's fallback list, matching read-semantics.ts and Playwright: empty when there is none. */
   const explicitRole = (element: Element): string => (Element.prototype.getAttribute.call(element, 'role') ?? '').trim().split(/\s+/).map((token) => token.toLowerCase()).find((token) => VALID_ARIA_ROLES.has(token)) ?? '';
+  /** The pointer watches `watchPointer` started in this document's world, by element. */
+  const pointerWatches = (): WeakMap<Element, { reached: boolean; readonly stop: () => void }> => {
+    const key = Symbol.for('e2e.pointerWatches');
+    const known: WeakMap<Element, { reached: boolean; readonly stop: () => void }> | undefined = Reflect.get(globalThis, key);
+    if (known !== undefined) return known;
+    const created = new WeakMap<Element, { reached: boolean; readonly stop: () => void }>();
+    Reflect.set(globalThis, key, created);
+    return created;
+  };
   /** The node's element. A node the document dropped fails as one: the harness locates it again, where a reason would only wait out the deadline. */
   const live = (beforeMutation = true): Element => {
     if (owner?.isConnected !== true) {
@@ -1185,6 +1202,34 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     },
     box() {
       return firstArea(Array.from(clientRectsOf(live())));
+    },
+    watchPointer() {
+      const element = live();
+      const watches = pointerWatches();
+      watches.get(element)?.stop();
+      const types = ['pointerover', 'pointermove'];
+      const watch = {
+        reached: false,
+        stop: () => {
+          for (const type of types) element.removeEventListener(type, record, true);
+        },
+      };
+      // Captured on the element itself, so input that reaches a part of it inside a shadow root counts too.
+      const record = (): void => {
+        watch.reached = true;
+        watch.stop();
+      };
+      for (const type of types) element.addEventListener(type, record, true);
+      watches.set(element, watch);
+      return element;
+    },
+    pointerReached() {
+      const watches = pointerWatches();
+      const watch = owner === null ? undefined : watches.get(owner);
+      watch?.stop();
+      if (owner !== null) watches.delete(owner);
+      const connected = owner?.isConnected === true;
+      return { reached: watch?.reached === true, connected, box: connected ? ops.box() : null };
     },
     dragTargetPreview() {
       const element = live();

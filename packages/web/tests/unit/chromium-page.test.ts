@@ -1168,7 +1168,7 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('hover throws NODE_STALE when parent hover shifts the target out from under the pointer and succeeds on retry, allows disabled targets, and succeeds when its own move covers the target', async () => {
+  it('hover throws NODE_STALE when parent hover shifts the target out from under the pointer and succeeds on retry, allows disabled targets, and succeeds when its own move covers or remounts the target', async () => {
     const own = await tab('/plain');
     try {
       await own.evaluateMainWorld(
@@ -1207,6 +1207,19 @@ describe('CdpPage regressions on real Chromium', () => {
       const tippedRef = (await locate(own, selectorNode('#tipped'), { registry: reg, settings: { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true }, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
       await performOnNode(own, reg, tippedRef, { kind: 'hover' }, call(3_000));
       expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#tip').hidden`)).toBe(false);
+
+      // The app answers the move by mounting the button anew under a tooltip: the move reached the button, so it is done too.
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.insertAdjacentHTML('beforeend', '<button id="remounts" style="position:absolute;left:300px;top:300px;width:140px;height:44px">Task actions</button><div id="remount-tip" hidden style="position:absolute;left:294px;top:290px;width:160px;height:64px;background:#9e9">Reassign</div>');
+        const button = document.querySelector('#remounts');
+        button.addEventListener('pointerenter', () => {
+          button.replaceWith(button.cloneNode(true));
+          document.querySelector('#remount-tip').hidden = false;
+        }, { once: true });
+      })()`);
+      const remountsRef = (await locate(own, selectorNode('#remounts'), { registry: reg, settings: { testIdAttribute: 'data-testid', site: undefined, base64Transfer: true }, deadline: Date.now() + 5_000, signal: new AbortController().signal })).nodes[0]!.ref;
+      await performOnNode(own, reg, remountsRef, { kind: 'hover' }, call(3_000));
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#remount-tip').hidden`)).toBe(false);
     } finally {
       await own.close();
     }

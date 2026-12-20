@@ -1108,19 +1108,32 @@ async function holding<T>(page: CdpPage, budget: CallBudget, down: () => Promise
 /**
  * Hovers the node: the move is the action, sent once the node is the topmost
  * element at its point. An app can answer the move by covering the node, as
- * a tooltip over its button does, and the node took the hover all the same:
- * a node whose box, and frame in the page, held still is done. A node that
- * changed its box or whose frame moved as the pointer arrived must still be
- * under it; one that moved away or remounted is stale, so the harness
- * locates it again and moves to where it is now.
+ * a tooltip over its button does, or by replacing it, as a component that
+ * renders its hover state can, and the node took the hover all the same: a
+ * node the move reached and that left the document as it did, or whose box,
+ * and frame in the page, held still, is done. A node that changed its box or
+ * whose frame moved as the pointer arrived must still be under it; one that
+ * moved away, or left the document before the move reached it, is stale, so
+ * the harness locates it again and moves to where it is now.
  */
 async function hover(step: Step): Promise<void> {
   const target = await actionableTarget(step, false);
   step.budget.check();
-  await step.page.mouse.move(target.point.x, target.point.y, gesture(step.budget));
-  const before = target.ownBox;
-  const after = before === null ? null : await op(step, 'box');
-  if (before !== null && after !== null && sameBox(before, after) && !(await frameMoved(step, target))) return;
+  const group = newObjectGroup();
+  try {
+    const objectId = await step.page.callNodeOpForObject(step.frameId, { registryId: step.registryId }, 'watchPointer', group);
+    if (objectId === null) throw stale('the element left the document before the pointer moved');
+    await step.page.mouse.move(target.point.x, target.point.y, gesture(step.budget));
+    const after = await op({ page: step.page, frameId: step.frameId, objectId }, 'pointerReached');
+    if (!after.connected) {
+      if (after.reached) return;
+      throw stale('the element left the document before the pointer reached it');
+    }
+    const before = target.ownBox;
+    if (before !== null && after.box !== null && sameBox(before, after.box) && !(await frameMoved(step, target))) return;
+  } finally {
+    step.page.releaseGroup(step.frameId, group);
+  }
   await confirmUnderPointer(step, target, false);
 }
 
