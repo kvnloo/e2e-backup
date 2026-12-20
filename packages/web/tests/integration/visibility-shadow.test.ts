@@ -248,6 +248,41 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
     expect(flatten(tree).some((node) => [node.name, node.text].some((text) => text?.includes('Loose text under a box-less wrapper')))).toBe(true);
   });
 
+  it('nests what a host slots under the shadow element its slot sits in, in the agent tree', async () => {
+    const other = await context.newPage();
+    await other.setContent(`
+      <confirm-dialog><p>This removes all 12 boards.</p><button>Delete</button><button slot="nowhere">Never shown</button></confirm-dialog>
+      <script>
+        customElements.define('confirm-dialog', class extends HTMLElement {
+          constructor() {
+            super();
+            this.attachShadow({ mode: 'closed' }).innerHTML =
+              '<div role="dialog" aria-label="Delete project?"><h2>Delete project?</h2><slot></slot><button>Cancel</button></div>';
+          }
+        });
+      </script>
+    `);
+    let nextId = 1;
+    const { tree } = await captureDocument(
+      {
+        testIdAttribute: 'data-testid', base64Transfer: true,
+        site: undefined,
+        reserveIds: (count) => { const first = nextId; nextId += count; return first; },
+        commit: () => undefined,
+      },
+      other,
+      { framePath: [], budget: 200, deadline: Date.now() + 10_000, signal: new AbortController().signal },
+    );
+    expect(tree.children?.map((node) => node.role)).toEqual(['dialog']);
+    expect(tree.children?.[0]?.children?.map((node) => [node.role, node.name ?? node.text])).toEqual([
+      ['heading', 'Delete project?'],
+      [undefined, 'This removes all 12 boards.'],
+      ['button', 'Delete'],
+      ['button', 'Cancel'],
+    ]);
+    await other.close();
+  });
+
   it('hides a button under a closed details adopted from another frame', async () => {
     const other = await context.newPage();
     await other.setContent('<iframe srcdoc="<details><summary>Adopted</summary><button id=adopted>Adopted</button></details>"></iframe>');
@@ -293,8 +328,10 @@ describe('visibility across shadow boundaries, in the flat tree', () => {
       other,
       { framePath: [], budget: 200, deadline: Date.now() + 10_000, signal: new AbortController().signal },
     );
-    // One listing of the root's 1,001 slots, not one per slotted child, and a root that assigns by name never lists what a slot holds.
-    expect(await other.evaluate(() => (globalThis as unknown as { counts: { scans: number; lists: number } }).counts)).toEqual({ scans: 0, lists: 1 });
+    // One listing of the root's 1,001 slots, not one per slotted child, and what a slot holds is read once, where the tree walk meets the slot.
+    const counts = await other.evaluate(() => (globalThis as unknown as { counts: { scans: number; lists: number } }).counts);
+    expect(counts.lists).toBe(1);
+    expect(counts.scans).toBeLessThanOrEqual(1001);
     await other.close();
   });
 

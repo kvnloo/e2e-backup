@@ -2179,6 +2179,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (dialog === undefined) return undefined;
     const ancestors = new Set<Element>();
     for (let up = parentOrHostOf(dialog); up !== null; up = parentOrHostOf(up)) ancestors.add(up);
+    // The tree walk reaches a dialog slotted into a shadow root through the slot and the shadow elements around it.
+    for (let up = flatParentOf(dialog); up !== null; up = flatParentOf(up)) ancestors.add(up);
     return {
       placeOf(el) {
         if (ancestors.has(el)) return 'ancestor';
@@ -3230,17 +3232,22 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (OPAQUE_TAGS.indexOf(tag) !== -1) return;
     // The element keeps its box, and nothing under it renders (`isSkippedContent`).
     if (skipsContents(el, style)) return;
-    for (const child of childrenOf(el)) walk(child, nextParent);
-    // A shadow root is part of what the user sees, so it is part of what the
-    // model is shown. Walking the host's light children and its shadow tree
-    // double-counts nothing: slotted elements are light children, and the shadow
-    // tree holds the `<slot>` placeholders rather than copies of them. A closed
-    // root is unreachable from `shadowRoot`, so it comes from the record the
-    // context's init script kept when the page attached it.
+    // The walk follows the flat tree, as the page renders it and Chromium's tree
+    // reads it: a host shows its shadow tree, which shows each light child at
+    // the `<slot>` that takes it, so a dialog drawn in a shadow root holds the
+    // body and buttons slotted into it. A light child no slot takes renders
+    // nothing. A closed root is unreachable from `shadowRoot`, so it comes from
+    // the record the context's init script kept when the page attached it.
     const shadow = shadowRootOf(el);
-    if (shadow !== null) {
-      for (const child of childrenOf(shadow)) walk(child, nextParent);
-    }
+    for (const child of shadow !== null ? childrenOf(shadow) : slottedChildrenOf(el) ?? childrenOf(el)) walk(child, nextParent);
+  };
+
+  // The elements assigned to an HTML `<slot>`, or null for any other element and for a slot that takes none and shows
+  // its own children instead. A slot assigned to an outer slot is walked as one, so its own assignment follows.
+  const slottedChildrenOf = (el: Element): Element[] | null => {
+    if (localOf(el) !== 'slot' || !isHtml(el)) return null;
+    const assigned = (el as HTMLSlotElement).assignedElements();
+    return assigned.length === 0 ? null : assigned;
   };
 
   // Read before the walk: the page behind a modal dialog comes first in tree
