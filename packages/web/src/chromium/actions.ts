@@ -964,7 +964,7 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
 }
 
 async function swipeNode(step: Step, action: ActionOf<'swipe'>): Promise<void> {
-  const found = await actionableTarget(step, 'swipe');
+  const found = await actionableTarget(step, { swipe: action.direction });
   const box: Box | null = found.ownBox;
   if (box === null) throw notActionable('the element has no box on screen to swipe');
   await wheel(step.page, step.budget, action.direction === 'up' || action.direction === 'down' ? box.height : box.width, action, found.point);

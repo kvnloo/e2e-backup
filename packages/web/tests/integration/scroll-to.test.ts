@@ -320,6 +320,17 @@ describe('scrolling through the engine', () => {
     expect(await shown.evaluate(() => document.getElementById('list')!.scrollTop)).toBe(144);
   });
 
+  it('swipes a list, not a pane inside it that covers its centre and keeps its own scroll', async () => {
+    const shown = await testPage(handle);
+    await shown.setContent(`<!doctype html><div id="list" style="position:relative;width:400px;height:200px;overflow:auto">
+      <aside id="pane" style="position:absolute;top:25px;left:85px;width:230px;height:145px;overflow:auto;overscroll-behavior:contain"><div style="height:500px">Notes</div></aside>
+      <div style="height:950px"></div>
+    </div>`);
+    const [list] = await handle.locate(selectorNode('#list'), operation());
+    await handle.perform(list!.ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, operation());
+    await expect.poll(() => shown.evaluate(() => [document.getElementById('list')!.scrollTop, document.getElementById('pane')!.scrollTop])).toEqual([100, 0]);
+  });
+
   it.each([['visible clip', 0], ['clip', 62]] as const)('centers an overflowing list only if the wrapper clips it (%s)', async (overflow, outerTop) => {
     const shown = await testPage(handle);
     await shown.setContent(`<!doctype html><div id="outer" style="height:480px;overflow:auto">

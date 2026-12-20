@@ -139,8 +139,13 @@ export interface NodeOps {
    * false it scrolls nothing.
    */
   probeActionable(enabled: boolean, scrolls: boolean, align?: ScrollAlign): Promise<ActionableProbe>;
-  /** A wheel needs a hit point but does not press the element. */
-  swipeBox(align?: ScrollAlign): ActionableProbe;
+  /**
+   * A wheel needs a hit point but does not press the element. An element
+   * that scrolls along the wheel's axis (`vertical`, or horizontal) is aimed
+   * at a point where no scroll container inside it takes the wheel first,
+   * when its box has one.
+   */
+  swipeBox(vertical: boolean, align?: ScrollAlign): ActionableProbe;
   /**
    * Where a touch swipe can start: checks the element is shown and not
    * inert, scrolls it to `align` after something covered the start, waits
@@ -933,6 +938,46 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (!hit.ok) return { ok: false, reason: hit.reason, covered: true };
     return { ok: true, point: centre, ownBox: ops.box() };
   };
+  /**
+   * Where a wheel along an axis scrolls the element itself: `aimed`, unless a
+   * scroll container inside the element is under that point, which takes the
+   * wheel first and, with `overscroll-behavior`, keeps it at its end. Then the
+   * first point of a grid over the shown box, nearest the centre first, that
+   * hits the element with no such container on the way. `aimed` when the
+   * element does not scroll along the axis, or no point avoids one.
+   */
+  const wheelAim = (aimed: ActionableProbe & { readonly ok: true }, box: NonNullable<ReturnType<NodeOps['box']>>, vertical: boolean): ActionableProbe => {
+    const element = live();
+    const scrollsAlong = (at: Element): boolean => {
+      const range = vertical ? at.scrollHeight - at.clientHeight : at.scrollWidth - at.clientWidth;
+      if (range < 1) return false;
+      const style = getComputedStyle(at);
+      return /auto|scroll|overlay/.test(vertical ? style.overflowY : style.overflowX);
+    };
+    const doc = ownerDocOf(element);
+    if (element === doc.scrollingElement || !scrollsAlong(element)) return aimed;
+    const reaches = (x: number, y: number): boolean => {
+      if (!ops.hitTest(x, y).ok) return false;
+      for (let at = deepAt(doc, x, y); at !== null && at !== element; at = flatParent(at)) {
+        if (scrollsAlong(at)) return false;
+      }
+      return true;
+    };
+    if (reaches(aimed.point.x, aimed.point.y)) return aimed;
+    const left = Math.max(0, box.x);
+    const top = Math.max(0, box.y);
+    const right = Math.min(viewWidth(), box.x + box.width);
+    const bottom = Math.min(viewHeight(), box.y + box.height);
+    const shares = [0.5, 0.25, 0.75, 0.05, 0.95];
+    const candidates = shares.flatMap((x) => shares.map((y) => ({ x, y })))
+      .toSorted((a, b) => Math.hypot(a.x - 0.5, a.y - 0.5) - Math.hypot(b.x - 0.5, b.y - 0.5));
+    for (const share of candidates) {
+      const x = Math.floor(left + (right - left) * share.x);
+      const y = Math.floor(top + (bottom - top) * share.y);
+      if (reaches(x, y)) return { ...aimed, point: { x, y } };
+    }
+    return aimed;
+  };
   /** Validates and normalizes a direct-value input (`date`, `time`, `color`, `range`, etc.) without mutating the live control. */
   const validateDirectValue = (
     element: HTMLInputElement,
@@ -1420,13 +1465,16 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (!settledState.ok) return { ok: false, reason: settledState.reason };
       return aim(box);
     },
-    swipeBox(align) {
+    swipeBox(vertical, align) {
       const ready = ops.checkEnabled(false);
       if (!ready.ok) return ready;
       if (align !== undefined) ops.scrollIntoView(align);
       else ops.scrollIntoViewIfNeeded();
       const box = ops.box();
-      if (box !== null) return aim(box);
+      if (box !== null) {
+        const aimed = aim(box);
+        return aimed.ok ? wheelAim(aimed, box, vertical) : aimed;
+      }
       // A `display: contents` element lays out no box of its own to swipe; fail fast rather than polling the full call budget.
       return getComputedStyle(live()).display === 'contents'
         ? { ok: false, reason: 'it has no box on screen to swipe', final: true }

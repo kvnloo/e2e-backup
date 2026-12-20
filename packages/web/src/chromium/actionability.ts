@@ -6,7 +6,7 @@
  * closed shadow roots and modal dialogs are.
  */
 
-import { EngineError, pollCondition, type Deadline, type EngineCall, type ViewportPoint } from '@e2e-dev/core/engine';
+import { EngineError, pollCondition, type Deadline, type EngineCall, type ScrollDirection, type ViewportPoint } from '@e2e-dev/core/engine';
 import { notActionable, stale } from './errors.ts';
 import { activeUnder, nextFrame, type NodeOps, type Readiness, type ScrollAlign } from './in-page/node-ops.ts';
 import { newObjectGroup, type CdpPage } from './page.ts';
@@ -159,11 +159,13 @@ export async function waitFrames(page: CdpPage, frameIds: readonly string[]): Pr
  * for it), through every frame around it. After each read where something
  * covered it, it is scrolled to the end, the centre, then the start of the
  * view in turn, as Playwright retries, to clear sticky chrome at an edge.
- * A swipe uses the current box without waiting for stability. With
+ * A swipe uses the current box without waiting for stability, aimed where
+ * a wheel in its direction reaches the node before a scroll container
+ * inside it. With
  * `scroll` false nothing is scrolled, a covered element included: a finger
  * that holds a drag's source cannot scroll to its target.
  */
-export async function actionableTarget(target: NodeTarget, enabled: boolean | 'swipe', { scroll = true }: { readonly scroll?: boolean } = {}): Promise<ActionableTarget> {
+export async function actionableTarget(target: NodeTarget, enabled: boolean | { readonly swipe: ScrollDirection }, { scroll = true }: { readonly scroll?: boolean } = {}): Promise<ActionableTarget> {
   let reason = 'it never became actionable';
   let found: ActionableTarget | undefined;
   let covered = false;
@@ -174,7 +176,9 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
     const align = covered && scroll ? RETRY_ALIGNS[retries++ % RETRY_ALIGNS.length] : undefined;
     covered = false;
     const alignment = align === undefined ? [] as const : [align] as const;
-    const check = enabled === 'swipe' ? op(target, 'swipeBox', ...alignment) : op(target, 'probeActionable', enabled, scroll, ...alignment);
+    const check = typeof enabled === 'object'
+      ? op(target, 'swipeBox', enabled.swipe === 'up' || enabled.swipe === 'down', ...alignment)
+      : op(target, 'probeActionable', enabled, scroll, ...alignment);
     const checked = await beforeDeadline(target, check);
     if (checked === ENDED || target.call.signal.aborted) return reason;
     if (!checked.ok) {
@@ -197,7 +201,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | 's
     const first = await beforeDeadline(target, toPage(target.page, target.frameId, checked.point));
     if (first === ENDED || target.call.signal.aborted) return reason;
     if (!first.hit) return scrollUncoveredFrame();
-    if (enabled === 'swipe') {
+    if (typeof enabled === 'object') {
       return { point: whole(first.point), local: checked.point, ownBox: checked.ownBox };
     }
     const framesToTick = [...first.ancestorFrameIds, target.frameId];
