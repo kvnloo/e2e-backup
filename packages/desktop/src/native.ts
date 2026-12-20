@@ -46,8 +46,6 @@ export interface DragOptions {
   fromY: number
   toX: number
   toY: number
-  /** How many intermediate drag steps to send between start and end (defaults to 10, clamped to 1..=200). */
-  steps?: number
   /** Names this drag, so `cancelInput` stops it and releases the mouse button cleanly. */
   inputId?: number
   timeoutMs: number

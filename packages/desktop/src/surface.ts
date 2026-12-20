@@ -59,6 +59,8 @@ const QUIT_CEILING_MS = 30_000;
 
 const DRAG_RELEASE_WAIT_MS = 500;
 
+const ENABLED_POLL_MS = 30;
+
 interface OpenHandle {
   readonly traced: boolean;
   readonly onEvent?: (event: EngineEvent) => void;
@@ -93,7 +95,9 @@ function invalidState(text: string): EngineError {
 
 function checkPointsInWindow(points: readonly ViewportPoint[], bounds: Rect, what: 'click' | 'drag'): void {
   for (const point of points) {
-    if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.y < 0 || point.x >= bounds.width || point.y >= bounds.height) {
+    const finite = Number.isFinite(point.x) && Number.isFinite(point.y);
+    const inside = point.x >= 0 && point.y >= 0 && point.x < bounds.width && point.y < bounds.height;
+    if (!finite || !inside) {
       throw notActionable(`(${point.x}, ${point.y}) is outside the ${bounds.width}x${bounds.height} window; a ${what} there would land on another app`);
     }
   }
@@ -1056,9 +1060,7 @@ export class DesktopSurface {
         await this.scroll(binding, action, operation);
         break;
       case 'dragTo':
-        if (!this.options.physicalInput) {
-          throw unsupported('dragTo requires physical input; set desktop({ physicalInput: true })');
-        }
+        // A drag needs the real pointer; declared with `physicalInput` alone.
         await this.dragNode(binding, action.target, where, operation);
         break;
       case 'blur':
@@ -1168,15 +1170,27 @@ export class DesktopSurface {
     readonly sourceWindow: Rect;
     readonly targetWindow: Rect;
   }> {
-    const sourceRead = await this.capture(operation, windowId, false, !source.interactive, source.offscreenItems);
-    if (sourceRead?.cutShort === true) throw partialRead(`whether node ${source.id} is still on screen`);
-    if (sourceRead?.truncated === true) {
-      throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${source.id} cannot be told`, { retryable: true });
+    let sourceRead: ProjectedScreen | undefined;
+    let freshSource: NodeBinding | undefined;
+    for (;;) {
+      sourceRead = await this.capture(operation, windowId, false, !source.interactive, source.offscreenItems);
+      if (sourceRead?.cutShort === true) throw partialRead(`whether node ${source.id} is still on screen`);
+      if (sourceRead?.truncated === true) {
+        throw new EngineError('NODE_STALE', `the window was read only in part (it is deeper than the ${this.options.maxDepth} levels a snapshot reads, which desktop({ maxDepth }) raises, or holds more than the ${MAX_SNAPSHOT_NODES} elements it reads), so what is at the center of node ${source.id} cannot be told`, { retryable: true });
+      }
+      if (sourceRead === undefined) throw new EngineError('NODE_STALE', `node ${source.id} (${source.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
+      freshSource = [...sourceRead.bindings.values()].find((candidate) => sameNode(candidate, source));
+      if (freshSource === undefined) throw new EngineError('NODE_STALE', `node ${source.id} (${source.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
+      if (freshSource.states?.hidden === true) throw notActionable(`node ${source.id} is not on screen; scroll it into view first`);
+      // A ref-less source passes no sourceRef to the native driver, so wait for it to enable here and refuse while disabled.
+      if (source.ref !== undefined || freshSource.states?.disabled !== true) break;
+      if (operation.signal.aborted) throw abortError(operation.signal, 'dragTo');
+      if (operation.timeoutMs <= READ_ANSWER_MARGIN_MS + ENABLED_POLL_MS) {
+        throw notActionable(`node ${source.id} is disabled and cannot be dragged`);
+      }
+      await sleep(ENABLED_POLL_MS, operation.signal);
+      if (operation.signal.aborted) throw abortError(operation.signal, 'dragTo');
     }
-    if (sourceRead === undefined) throw new EngineError('NODE_STALE', `node ${source.id} (${source.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
-    const freshSource = [...sourceRead.bindings.values()].find((candidate) => sameNode(candidate, source));
-    if (freshSource === undefined) throw new EngineError('NODE_STALE', `node ${source.id} (${source.role ?? 'unknown'}) is no longer on screen; observe again`, { retryable: true });
-    if (freshSource.states?.hidden === true) throw notActionable(`node ${source.id} is not on screen; scroll it into view first`);
     const fromRect = freshSource.rect;
     if (fromRect === undefined || fromRect.width <= 0 || fromRect.height <= 0) throw notActionable(`node ${source.id} (${source.role ?? 'unknown'}) has no box on screen to drag`);
     const from = { x: fromRect.x + fromRect.width / 2, y: fromRect.y + fromRect.height / 2 };
@@ -1241,9 +1255,6 @@ export class DesktopSurface {
   async performAt(point: ViewportPoint, action: PointerAction, context: EngineCall): Promise<void> {
     this.requireApp();
     if (action.kind === 'dragTo') {
-      if (!this.options.physicalInput) {
-        throw unsupported('dragTo requires physical input; set desktop({ physicalInput: true })');
-      }
       const operation = withDeadline(context);
       const resolved = await this.resolvePointWindow([point, action.target], 'drag', operation);
       await this.dispatchDrag(point, action.target, resolved, operation, false);

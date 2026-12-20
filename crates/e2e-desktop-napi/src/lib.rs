@@ -559,8 +559,6 @@ pub struct DragOptions {
     pub from_y: f64,
     pub to_x: f64,
     pub to_y: f64,
-    /// How many intermediate drag steps to send between start and end (defaults to 10, clamped to 1..=200).
-    pub steps: Option<u32>,
     /// Names this drag, so `cancelInput` stops it and releases the mouse button cleanly.
     pub input_id: Option<u32>,
     pub timeout_ms: f64,
@@ -583,7 +581,6 @@ pub async fn drag(options: DragOptions) -> Value {
         actions::drag_at(
             (options.from_x, options.from_y),
             (options.to_x, options.to_y),
-            options.steps,
             options.input_id,
             deadline,
             target,

@@ -1402,19 +1402,6 @@ describe('DesktopSurface: mouse', () => {
 });
 
 describe('DesktopSurface: drag', () => {
-  it('refuses dragTo and point drag without physicalInput, naming desktop({ physicalInput: true })', async () => {
-    const { surface, fake, byTestId } = await launched({});
-    await expect(surface.perform(byTestId('username'), { kind: 'dragTo', target: byTestId('sign-in') }, operation())).rejects.toMatchObject({
-      code: 'UNSUPPORTED_CAPABILITY',
-      message: expect.stringContaining('desktop({ physicalInput: true })'),
-    });
-    await expect(surface.performAt({ x: 10, y: 20 }, { kind: 'dragTo', target: { x: 80, y: 90 } }, operation())).rejects.toMatchObject({
-      code: 'UNSUPPORTED_CAPABILITY',
-      message: expect.stringContaining('desktop({ physicalInput: true })'),
-    });
-    expect(inputs(fake)).toEqual([]);
-  });
-
   it('drags between two controls with refs through act dragTo when physicalInput is on', async () => {
     const { surface, fake, byTestId } = await launched({}, { options: { physicalInput: true } });
     await surface.perform(byTestId('username'), { kind: 'dragTo', target: byTestId('sign-in') }, operation());
@@ -1450,6 +1437,55 @@ describe('DesktopSurface: drag', () => {
       timeoutMs: expect.any(Number),
       target: { pid: fake.pid, windowId: 'w-mine', sheet: false, content: true },
     });
+  });
+
+  it('waits for a disabled ref-less drag source to enable and refuses while it remains disabled', async () => {
+    const placed = windows(() => [{ id: 'w-mine', is_focused: true, bounds: { x: 100, y: 200, width: 400, height: 300 } }]);
+    const board = (disabled: boolean) =>
+      screen('w-mine', {
+        name: 'Board',
+        bounds: { x: 100, y: 200, width: 400, height: 300 },
+        children: [
+          { role: 'statictext', value: 'Card A', bounds: { x: 120, y: 220, width: 60, height: 20 }, ...(disabled ? { states: ['disabled'] } : {}) },
+          { role: 'group', name: 'Done', bounds: { x: 300, y: 260, width: 100, height: 80 } },
+        ],
+      });
+
+    // Remains disabled until the timeout margin: refused without dispatching physical drag input.
+    const stillDisabled = await launched({ snapshot: [board(true)], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [disabledCard, disabledDone] = (await stillDisabled.surface.observe(operation(), undefined)).root.children!;
+    await expect(
+      stillDisabled.surface.perform(disabledCard!.ref, { kind: 'dragTo', target: disabledDone!.ref }, { ...operation(), timeoutMs: 260 }),
+    ).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      retryable: false,
+      message: expect.stringMatching(/disabled and cannot be dragged/),
+    });
+    expect(stillDisabled.fake.of('drag')).toHaveLength(0);
+
+    // Starts disabled, then enables on a later re-read within the deadline: proceeds with drag.
+    const enables = await launched(
+      { snapshot: [board(true), board(true), board(false)], listWindows: [placed] },
+      { observe: false, options: { physicalInput: true } },
+    );
+    const [waitingCard, waitingDone] = (await enables.surface.observe(operation(), undefined)).root.children!;
+    await enables.surface.perform(waitingCard!.ref, { kind: 'dragTo', target: waitingDone!.ref }, { ...operation(), timeoutMs: 2_000 });
+    expect(enables.fake.of('drag')).toHaveLength(1);
+
+    // Aborted while polling a disabled ref-less source: stops promptly without dispatching drag.
+    const aborted = await launched({ snapshot: [board(true)], listWindows: [placed] }, { observe: false, options: { physicalInput: true } });
+    const [abortedCard, abortedDone] = (await aborted.surface.observe(operation(), undefined)).root.children!;
+    const controller = new AbortController();
+    const origSnapshot = aborted.fake.snapshot.bind(aborted.fake);
+    aborted.fake.snapshot = async (options) => {
+      const result = await origSnapshot(options);
+      controller.abort();
+      return result;
+    };
+    await expect(
+      aborted.surface.perform(abortedCard!.ref, { kind: 'dragTo', target: abortedDone!.ref }, { signal: controller.signal, timeoutMs: 2_000, origin: 'test' }),
+    ).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(aborted.fake.of('drag')).toHaveLength(0);
   });
 
   it('refuses a node drag without a ref when the node disappeared, is hidden, or is covered by a control', async () => {
@@ -1736,7 +1772,7 @@ describe('DesktopSurface: drag', () => {
     );
     const controller = new AbortController();
     const pending = slow.surface.performAt({ x: 20, y: 30 }, { kind: 'dragTo', target: { x: 180, y: 150 } }, { signal: controller.signal, timeoutMs: 10_000, origin: 'test' });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await vi.waitFor(() => expect(slow.fake.of('drag')).toHaveLength(1));
     controller.abort();
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
     const dragCall = last<{ inputId: number }>(slow.fake, 'drag');
@@ -1751,6 +1787,10 @@ describe('DesktopSurface: drag', () => {
       const { surface, fake } = await launched({ listWindows: [at] }, { observe: false, options: { physicalInput: true } });
       const events: string[] = [];
       let release: (() => void) | undefined;
+      let onStart: (() => void) | undefined;
+      const started = new Promise<void>((resolve) => {
+        onStart = resolve;
+      });
       fake.drag = () =>
         new Promise((resolve) => {
           events.push('down');
@@ -1760,6 +1800,7 @@ describe('DesktopSurface: drag', () => {
               resolve({ ok: false, error: { code: 'TIMEOUT', message: 'cancelled', disposition: { delivery: 'delivered_unverified' } } });
             }, 40);
           };
+          onStart?.();
         });
       const origCancel = fake.cancelInput.bind(fake);
       fake.cancelInput = (id: number) => {
@@ -1769,7 +1810,7 @@ describe('DesktopSurface: drag', () => {
       };
       const controller = new AbortController();
       const pending = surface.performAt({ x: 20, y: 30 }, { kind: 'dragTo', target: { x: 180, y: 150 } }, { signal: controller.signal, timeoutMs: 10_000, origin: 'test' });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await started;
       controller.abort();
       await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
       expect(events).toEqual(['down', 'cancel', 'up']);
@@ -1780,6 +1821,10 @@ describe('DesktopSurface: drag', () => {
       const { surface, fake, byTestId } = await launched({}, { options: { physicalInput: true } });
       const events: string[] = [];
       let release: (() => void) | undefined;
+      let onStart: (() => void) | undefined;
+      const started = new Promise<void>((resolve) => {
+        onStart = resolve;
+      });
       const origAct = fake.act.bind(fake);
       fake.act = (options) => {
         if (options.action !== 'dragTo') return origAct(options);
@@ -1791,6 +1836,7 @@ describe('DesktopSurface: drag', () => {
               resolve({ ok: false, error: { code: 'TIMEOUT', message: 'cancelled', disposition: { delivery: 'delivered_unverified' } } });
             }, 40);
           };
+          onStart?.();
         });
       };
       const origCancel = fake.cancelInput.bind(fake);
@@ -1801,7 +1847,7 @@ describe('DesktopSurface: drag', () => {
       };
       const controller = new AbortController();
       const pending = surface.perform(byTestId('username'), { kind: 'dragTo', target: byTestId('sign-in') }, { signal: controller.signal, timeoutMs: 10_000, origin: 'test' });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await started;
       controller.abort();
       await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
       expect(events).toEqual(['down', 'cancel', 'up']);

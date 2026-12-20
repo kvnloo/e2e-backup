@@ -200,14 +200,43 @@ struct DragChecks<'a> {
     dest_element: Option<&'a Element>,
 }
 
+/// Polls `read` until the control reports enabled, refusing once the wait approaches `deadline` (leaving
+/// `ANSWER_MARGIN`), or failing early when `check_live` reports cancellation/timeout or `read` fails.
+fn wait_enabled_with(deadline: Instant, what: &str, mut read: impl FnMut() -> Outcome<bool>, mut check_live: impl FnMut() -> Outcome<()>) -> Outcome<()> {
+    let refuse_at = deadline.checked_sub(ANSWER_MARGIN).unwrap_or(deadline);
+    loop {
+        if read()? {
+            return Ok(());
+        }
+        check_live()?;
+        if Instant::now() + POLL >= refuse_at {
+            return Err(Failure::refused(codes::ACTION_FAILED, format!("{what}: the control is disabled")));
+        }
+        sleep(POLL);
+    }
+}
+
+/// Waits within `guard.deadline` for `element` to become enabled, checking cancellation between polls, and refuses
+/// while it remains disabled or if it goes away/stalls.
+fn wait_enabled(element: &Element, guard: &Guard, what: &str) -> Outcome<()> {
+    wait_enabled_with(
+        guard.deadline,
+        what,
+        || match unsafe { element.raw().CurrentIsEnabled() } {
+            Ok(is_enabled) => Ok(is_enabled.as_bool()),
+            Err(error) if uia::gone(error.code()) || uia::stalled(error.code()) => Err(uia::refused(&error, what)),
+            Err(_) => Ok(true),
+        },
+        || guard.live(what),
+    )
+}
+
 /// Physical pointer drag between two points on screen. With `target`, the window the points were taken in is brought
 /// forward first, and no drag starts once another window covers either point. With `source_ref` or `target_ref`, the
 /// respective endpoint must also land on that control rather than an inner pressable child or a covering element.
-#[expect(clippy::too_many_arguments, reason = "endpoints, step count, cancellation, target window, and optional source/target refs")]
 pub fn drag_at(
     from: (f64, f64),
     to: (f64, f64),
-    steps: Option<u32>,
     input_id: Option<u32>,
     deadline: Instant,
     target: Option<PointTarget>,
@@ -220,7 +249,7 @@ pub fn drag_at(
     let target_entry = target_ref.map(resolve).transpose()?;
     if let Some(source_entry) = source_entry.as_ref() {
         guard.needs_input(HWND(source_entry.host as _), codes::STALE_REF);
-        require_enabled(&source_entry.element, "drag")?;
+        wait_enabled(&source_entry.element, &guard, "drag")?;
     }
     let window_target = match target {
         Some(target) => {
@@ -241,12 +270,12 @@ pub fn drag_at(
         dest_target: target_ref_pair,
         dest_element: target_entry.as_ref().map(|entry| &entry.element),
     };
-    drag_points_guarded(from, to, steps, &guard, &checks)
+    drag_points_guarded(from, to, &guard, &checks)
 }
 
 /// Drags from the center of `entry` to the center of `target_entry` with the real pointer.
 pub(super) fn drag_on(entry: &Entry, target_entry: &Entry, guard: &Guard) -> Outcome<()> {
-    require_enabled(&entry.element, "drag")?;
+    wait_enabled(&entry.element, guard, "drag")?;
     let hwnd = window_list::find(entry.pid, entry.home.window())?;
     let target_hwnd = window_list::find(target_entry.pid, target_entry.home.window())?;
     guard.go("drag")?;
@@ -266,7 +295,7 @@ pub(super) fn drag_on(entry: &Entry, target_entry: &Entry, guard: &Guard) -> Out
         dest_target: Some((&dest_target, target_hwnd)),
         dest_element: Some(&target_entry.element),
     };
-    drag_points_guarded(from, to, None, guard, &checks)
+    drag_points_guarded(from, to, guard, &checks)
 }
 
 /// Verifies endpoint windows before and after potentially blocking UI Automation checks so a window covering either
@@ -281,7 +310,7 @@ fn verify_drag_endpoints(mut check_windows: impl FnMut() -> Outcome<()>, mut che
 }
 
 /// Runs a physical drag while re-verifying source and destination windows and elements before moving and before pressing.
-fn drag_points_guarded(from: (f64, f64), to: (f64, f64), steps: Option<u32>, guard: &Guard, checks: &DragChecks<'_>) -> Outcome<()> {
+fn drag_points_guarded(from: (f64, f64), to: (f64, f64), guard: &Guard, checks: &DragChecks<'_>) -> Outcome<()> {
     let verify = |when: &str| -> Outcome<()> {
         verify_drag_endpoints(
             || {
@@ -313,7 +342,7 @@ fn drag_points_guarded(from: (f64, f64), to: (f64, f64), steps: Option<u32>, gua
             },
         )
     };
-    input::drag(from, to, steps, &|phase| match phase {
+    input::drag(from, to, &|phase| match phase {
         crate::drag::DragPhase::Move => {
             verify("before the move")?;
             guard.go("drag")
@@ -523,8 +552,9 @@ const PRESSED_TYPES: [UIA_CONTROLTYPE_ID; 13] = [
 
 #[cfg(test)]
 mod tests {
-    use super::{Aim, aim_along, aimed, content_free, takes_press, unread, verify_drag_endpoints};
+    use super::{Aim, aim_along, aimed, content_free, takes_press, unread, verify_drag_endpoints, wait_enabled_with};
     use crate::failure::{Delivery, Failure, Outcome, codes};
+    use std::time::{Duration, Instant};
     use windows::Win32::Foundation::E_FAIL;
     use windows::Win32::UI::Accessibility::{
         UIA_ComboBoxControlTypeId, UIA_EditControlTypeId, UIA_ListItemControlTypeId, UIA_PaneControlTypeId, UIA_TextControlTypeId,
@@ -628,5 +658,53 @@ mod tests {
         )
         .expect("pure point drag checks windows once when no UIA runs");
         assert_eq!(plain_checks.get(), 1);
+    }
+
+    #[test]
+    fn waits_for_enabled_within_deadline_and_honors_cancellation() {
+        // Control becomes enabled on the third poll within the deadline.
+        let polls = std::cell::Cell::new(0);
+        wait_enabled_with(
+            Instant::now() + Duration::from_secs(2),
+            "drag",
+            || {
+                let n = polls.get() + 1;
+                polls.set(n);
+                Ok(n >= 3)
+            },
+            || Ok(()),
+        )
+        .expect("enabled on third poll");
+        assert_eq!(polls.get(), 3);
+
+        // Control stays disabled past refuse_at (within ANSWER_MARGIN of deadline): refused, nothing delivered.
+        let err = wait_enabled_with(Instant::now() + Duration::from_millis(260), "drag", || Ok(false), || Ok(())).expect_err("stays disabled");
+        assert_eq!((err.code, err.delivery), (codes::ACTION_FAILED, Delivery::NotDelivered));
+        assert!(err.message.contains("disabled"));
+
+        // Cancellation interrupts polling immediately with TIMEOUT.
+        let cancel_polls = std::cell::Cell::new(0);
+        let err = wait_enabled_with(
+            Instant::now() + Duration::from_secs(2),
+            "drag",
+            || {
+                cancel_polls.set(cancel_polls.get() + 1);
+                Ok(false)
+            },
+            || Err(Failure::refused(codes::TIMEOUT, "drag: the action was cancelled before its input was sent")),
+        )
+        .expect_err("cancelled while waiting");
+        assert_eq!((err.code, err.delivery), (codes::TIMEOUT, Delivery::NotDelivered));
+        assert_eq!(cancel_polls.get(), 1);
+
+        // Stale/unresponsive read errors propagate immediately without sleeping.
+        let err = wait_enabled_with(
+            Instant::now() + Duration::from_secs(2),
+            "drag",
+            || Err(Failure::refused(codes::STALE_REF, "drag: the element no longer exists")),
+            || Ok(()),
+        )
+        .expect_err("stale ref propagates");
+        assert_eq!((err.code, err.delivery), (codes::STALE_REF, Delivery::NotDelivered));
     }
 }

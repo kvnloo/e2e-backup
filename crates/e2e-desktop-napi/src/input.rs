@@ -522,7 +522,7 @@ pub fn post_mouse_up(point: (f64, f64), held: HeldButton) -> Outcome<()> {
 /// Drags with the real pointer from `from` to `to` across interpolated `LeftMouseDragged` steps.
 /// Once `LeftMouseDown` is posted, `LeftMouseUp` is always posted before returning—even when
 /// `proceed` fails due to cancellation or timeout—so the user's pointer is never left stuck pressed.
-pub fn drag(from: (f64, f64), to: (f64, f64), steps: Option<u32>, proceed: &dyn Fn(crate::drag::DragPhase) -> Outcome<()>) -> Outcome<()> {
+pub fn drag(from: (f64, f64), to: (f64, f64), proceed: &dyn Fn(crate::drag::DragPhase) -> Outcome<()>) -> Outcome<()> {
     crate::drag::validate_points(from, to)?;
     let source = source()?;
     let make = |kind: CGEventType, at: (f64, f64)| {
@@ -535,7 +535,6 @@ pub fn drag(from: (f64, f64), to: (f64, f64), steps: Option<u32>, proceed: &dyn 
     crate::drag::run_drag(
         from,
         to,
-        steps,
         proceed,
         |at| {
             let event = make(CGEventType::MouseMoved, at)?;

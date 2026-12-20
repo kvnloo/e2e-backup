@@ -7,11 +7,8 @@
 
 use crate::failure::{Failure, Outcome, codes};
 
-/// Default number of interpolated drag steps between start and end.
-pub const DEFAULT_DRAG_STEPS: u32 = 10;
-
-/// Upper bound on interpolated drag steps so a single drag stays bounded.
-pub const MAX_DRAG_STEPS: u32 = 200;
+/// Number of interpolated drag steps between start and end.
+pub const DRAG_STEPS: u32 = 10;
 
 /// Phases of a pointer drag checked against the caller's guard (`proceed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,14 +22,13 @@ pub enum DragPhase {
 }
 
 /// Interpolated points along the straight path from `from` to `to`, ending at `to`.
-pub(crate) fn drag_points(from: (f64, f64), to: (f64, f64), steps: Option<u32>) -> Vec<(f64, f64)> {
-    let count = steps.unwrap_or(DEFAULT_DRAG_STEPS).clamp(1, MAX_DRAG_STEPS);
-    (1..=count)
+pub(crate) fn drag_points(from: (f64, f64), to: (f64, f64)) -> Vec<(f64, f64)> {
+    (1..=DRAG_STEPS)
         .map(|step| {
-            if step == count {
+            if step == DRAG_STEPS {
                 to
             } else {
-                let t = f64::from(step) / f64::from(count);
+                let t = f64::from(step) / f64::from(DRAG_STEPS);
                 (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t)
             }
         })
@@ -82,11 +78,9 @@ fn finish_after_error(primary: Failure, release: Outcome<()>) -> Failure {
 /// Once `emit_down` succeeds, `emit_up(last)` is always called before returning—even when a later
 /// `proceed` or `emit_drag` fails—so the left mouse button is never left stuck pressed.
 /// Any failure after `emit_move` succeeded is marked `delivered()`.
-#[expect(clippy::too_many_arguments, reason = "four platform event emitters beside the drag arguments and guard")]
 pub(crate) fn run_drag(
     from: (f64, f64),
     to: (f64, f64),
-    steps: Option<u32>,
     proceed: &dyn Fn(DragPhase) -> Outcome<()>,
     mut emit_move: impl FnMut((f64, f64)) -> Outcome<()>,
     mut emit_down: impl FnMut((f64, f64)) -> Outcome<()>,
@@ -102,7 +96,7 @@ pub(crate) fn run_drag(
     };
     emit_down(from).map_err(Failure::delivered)?;
     let mut last = from;
-    for (index, point) in drag_points(from, to, steps).into_iter().enumerate() {
+    for (index, point) in drag_points(from, to).into_iter().enumerate() {
         let step = (index + 1) as u32;
         if let Err(failure) = proceed(DragPhase::Step(step)) {
             // Always release at the last reached point so the mouse button is never stuck pressed.
@@ -118,7 +112,7 @@ pub(crate) fn run_drag(
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_DRAG_STEPS, DragPhase, MAX_DRAG_STEPS, drag_points, run_drag};
+    use super::{DRAG_STEPS, DragPhase, drag_points, run_drag};
     use crate::failure::{Delivery, Failure, codes};
     use std::cell::RefCell;
 
@@ -131,19 +125,12 @@ mod tests {
     }
 
     #[test]
-    fn interpolates_steps_and_clamps_bounds() {
-        let default = drag_points((0.0, 0.0), (100.0, 50.0), None);
-        assert_eq!(default.len(), DEFAULT_DRAG_STEPS as usize);
-        assert_eq!(default[0], (10.0, 5.0));
-        assert_eq!(default[4], (50.0, 25.0));
-        assert_eq!(default.last(), Some(&(100.0, 50.0)));
-
-        // Zero steps clamps to 1 step directly to the destination.
-        assert_eq!(drag_points((10.0, 20.0), (40.0, 80.0), Some(0)), vec![(40.0, 80.0)]);
-        // Excessively large step counts are capped at MAX_DRAG_STEPS.
-        let capped = drag_points((0.0, 0.0), (10.0, 10.0), Some(5_000));
-        assert_eq!(capped.len(), MAX_DRAG_STEPS as usize);
-        assert_eq!(capped.last(), Some(&(10.0, 10.0)));
+    fn interpolates_steps_ending_at_destination() {
+        let points = drag_points((0.0, 0.0), (100.0, 50.0));
+        assert_eq!(points.len(), DRAG_STEPS as usize);
+        assert_eq!(points[0], (10.0, 5.0));
+        assert_eq!(points[4], (50.0, 25.0));
+        assert_eq!(points.last(), Some(&(100.0, 50.0)));
     }
 
     #[test]
@@ -151,8 +138,7 @@ mod tests {
         let log = RefCell::new(Vec::new());
         run_drag(
             (10.0, 20.0),
-            (50.0, 60.0),
-            Some(4),
+            (110.0, 120.0),
             &|_| Ok(()),
             |(x, y)| {
                 log.borrow_mut().push(Event::Move(x, y));
@@ -173,18 +159,13 @@ mod tests {
         )
         .expect("drag succeeds");
 
-        assert_eq!(
-            *log.borrow(),
-            vec![
-                Event::Move(10.0, 20.0),
-                Event::Down(10.0, 20.0),
-                Event::Drag { to: (20.0, 30.0), from: (10.0, 20.0) },
-                Event::Drag { to: (30.0, 40.0), from: (20.0, 30.0) },
-                Event::Drag { to: (40.0, 50.0), from: (30.0, 40.0) },
-                Event::Drag { to: (50.0, 60.0), from: (40.0, 50.0) },
-                Event::Up(50.0, 60.0),
-            ]
-        );
+        let events = log.borrow();
+        assert_eq!(events.len(), 3 + DRAG_STEPS as usize);
+        assert_eq!(events[0], Event::Move(10.0, 20.0));
+        assert_eq!(events[1], Event::Down(10.0, 20.0));
+        assert_eq!(events[2], Event::Drag { to: (20.0, 30.0), from: (10.0, 20.0) });
+        assert_eq!(events[11], Event::Drag { to: (110.0, 120.0), from: (100.0, 110.0) });
+        assert_eq!(events[12], Event::Up(110.0, 120.0));
     }
 
     #[test]
@@ -194,7 +175,6 @@ mod tests {
             let err = run_drag(
                 from,
                 to,
-                Some(2),
                 &|_| Ok(()),
                 |(x, y)| {
                     log.borrow_mut().push(Event::Move(x, y));
@@ -225,7 +205,6 @@ mod tests {
         let before_move = run_drag(
             (0.0, 0.0),
             (10.0, 10.0),
-            Some(3),
             &|phase| if phase == DragPhase::Move { Err(Failure::refused(codes::TIMEOUT, "cancelled")) } else { Ok(()) },
             |(x, y)| {
                 log.borrow_mut().push(Event::Move(x, y));
@@ -248,7 +227,6 @@ mod tests {
         let before_down = run_drag(
             (5.0, 6.0),
             (15.0, 16.0),
-            Some(3),
             &|phase| if phase == DragPhase::Down { Err(Failure::refused(codes::TIMEOUT, "cancelled")) } else { Ok(()) },
             |(x, y)| {
                 log.borrow_mut().push(Event::Move(x, y));
@@ -275,8 +253,7 @@ mod tests {
         let log = RefCell::new(Vec::new());
         let err = run_drag(
             (10.0, 20.0),
-            (50.0, 60.0),
-            Some(4),
+            (110.0, 120.0),
             &|phase| if phase == DragPhase::Step(1) { Err(Failure::refused(codes::TIMEOUT, "cancelled")) } else { Ok(()) },
             |(x, y)| {
                 log.borrow_mut().push(Event::Move(x, y));
@@ -303,8 +280,7 @@ mod tests {
         log.borrow_mut().clear();
         let err = run_drag(
             (10.0, 20.0),
-            (50.0, 60.0),
-            Some(4),
+            (110.0, 120.0),
             &|phase| if phase == DragPhase::Step(3) { Err(Failure::refused(codes::TIMEOUT, "timed out")) } else { Ok(()) },
             |(x, y)| {
                 log.borrow_mut().push(Event::Move(x, y));
@@ -340,8 +316,7 @@ mod tests {
         log.borrow_mut().clear();
         let err = run_drag(
             (0.0, 0.0),
-            (40.0, 0.0),
-            Some(4),
+            (100.0, 0.0),
             &|_| Ok(()),
             |(x, y)| {
                 log.borrow_mut().push(Event::Move(x, y));
@@ -373,7 +348,6 @@ mod tests {
         let err = run_drag(
             (0.0, 0.0),
             (20.0, 0.0),
-            Some(2),
             &|phase| if phase == DragPhase::Step(1) { Err(Failure::refused(codes::TIMEOUT, "cancelled")) } else { Ok(()) },
             |_| Ok(()),
             |_| Ok(()),
@@ -389,7 +363,6 @@ mod tests {
         let err = run_drag(
             (0.0, 0.0),
             (20.0, 0.0),
-            Some(2),
             &|_| Ok(()),
             |_| Ok(()),
             |_| Ok(()),
@@ -407,7 +380,7 @@ mod tests {
     fn step_deltas_sum_to_rounded_total_displacement() {
         let from = (100.0, 100.0);
         let to = (104.0, 115.0);
-        let points = drag_points(from, to, None);
+        let points = drag_points(from, to);
         let mut prev = from;
         let mut total = (0i64, 0i64);
         for point in points {
@@ -427,7 +400,6 @@ mod tests {
         let err = run_drag(
             (5.0, 6.0),
             (15.0, 16.0),
-            Some(2),
             &|phase| {
                 if phase == DragPhase::Down {
                     // Simulate a cancel arriving right after proceed(Down) checked cancellation.
@@ -464,7 +436,6 @@ mod tests {
         run_drag(
             (25.0, 35.0),
             (25.0, 35.0),
-            Some(2),
             &|_| Ok(()),
             |(x, y)| {
                 log.borrow_mut().push(Event::Move(x, y));
@@ -484,15 +455,11 @@ mod tests {
             },
         )
         .expect("zero-distance drag succeeds");
-        assert_eq!(
-            *log.borrow(),
-            vec![
-                Event::Move(25.0, 35.0),
-                Event::Down(25.0, 35.0),
-                Event::Drag { to: (25.0, 35.0), from: (25.0, 35.0) },
-                Event::Drag { to: (25.0, 35.0), from: (25.0, 35.0) },
-                Event::Up(25.0, 35.0),
-            ]
-        );
+        let events = log.borrow();
+        assert_eq!(events.len(), 3 + DRAG_STEPS as usize);
+        assert_eq!(events[0], Event::Move(25.0, 35.0));
+        assert_eq!(events[1], Event::Down(25.0, 35.0));
+        assert!(events[2..12].iter().all(|event| *event == Event::Drag { to: (25.0, 35.0), from: (25.0, 35.0) }));
+        assert_eq!(events[12], Event::Up(25.0, 35.0));
     }
 }
