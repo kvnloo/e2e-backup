@@ -5,7 +5,7 @@ import { isReadonlyArray } from '../internal/objects.ts';
 import { collapseText, normalizeText } from '../internal/text.ts';
 import type { JsonValue } from '../types.ts';
 import { ANNOUNCEMENT_ROLES } from './anchors.ts';
-import { each, MAX_TRACE_ANCHORS, MAX_TRACE_DESCRIPTOR_CHARS, type ActionTrace, type TraceTargetDescriptor } from './trace.ts';
+import { each, MAX_BOUND_GONE_ANCHORS, MAX_TRACE_DESCRIPTOR_CHARS, type ActionTrace, type TraceTargetDescriptor } from './trace.ts';
 
 export interface ParamTemplate {
   readonly pointer: string;
@@ -251,7 +251,7 @@ function mapGone(trace: ActionTrace, map: MapEvidence, recordingInputs?: readonl
     if (keepLiteralToo) goneAnchors.push(anchor);
     goneAnchors.push(result);
   }
-  return goneAnchors.length <= MAX_TRACE_ANCHORS ? goneAnchors : undefined;
+  return goneAnchors.length <= MAX_BOUND_GONE_ANCHORS ? goneAnchors : undefined;
 }
 
 function mapResult(

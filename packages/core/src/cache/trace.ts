@@ -22,6 +22,7 @@ export function targetLabel(target: Pick<TraceTargetDescriptor, 'role' | 'name' 
 }
 
 export const MAX_TRACE_ANCHORS = 8;
+export const MAX_BOUND_GONE_ANCHORS = MAX_TRACE_ANCHORS * 2;
 export const MAX_TRACE_END_WAIT_MS = 120_000;
 
 export function oneOf<T extends string>(values: readonly T[]): (value: unknown) => value is T {

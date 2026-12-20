@@ -9,6 +9,7 @@ import {
   isNodeActionName,
   isTapActionName,
   KEY_CONTEXT_FIELDS,
+  MAX_BOUND_GONE_ANCHORS,
   MAX_TRACE_ACTIONS,
   MAX_TRACE_ANCHORS,
   MAX_TRACE_DESCRIPTOR_CHARS,
@@ -94,8 +95,6 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
   if (startPath === undefined || endPath === undefined || truncated === undefined || endWaitMs === undefined) return undefined;
   const endAnchors = readAnchors(raw['endAnchors']);
   if (endAnchors === undefined) return undefined;
-  const goneAnchors = readAnchors(raw['goneAnchors']);
-  if (goneAnchors === undefined) return undefined;
 
   const actionsRaw = raw['actions'];
   if (!Array.isArray(actionsRaw) || actionsRaw.length === 0 || actionsRaw.length > MAX_TRACE_ACTIONS) {
@@ -103,6 +102,9 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
   }
   const actions = each(actionsRaw, readRecordedAction);
   if (actions === undefined) return undefined;
+  const hasBoundInput = actions.some((action) => action.name === 'type' && typeof action.value !== 'string');
+  const goneAnchors = readAnchors(raw['goneAnchors'], hasBoundInput ? MAX_BOUND_GONE_ANCHORS : MAX_TRACE_ANCHORS);
+  if (goneAnchors === undefined) return undefined;
   const keyedBy = readKeyContext(raw['keyedBy']);
 
   return {
@@ -124,9 +126,9 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
   };
 }
 
-function readAnchors(document: unknown): TraceTargetDescriptor[] | undefined {
+function readAnchors(document: unknown, limit = MAX_TRACE_ANCHORS): TraceTargetDescriptor[] | undefined {
   if (document === undefined) return [];
-  if (!Array.isArray(document) || document.length > MAX_TRACE_ANCHORS) return undefined;
+  if (!Array.isArray(document) || document.length > limit) return undefined;
   return each(document, readDescriptor);
 }
 

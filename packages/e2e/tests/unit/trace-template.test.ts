@@ -12,7 +12,8 @@ import {
   templateTrace,
   type ParamTemplate,
 } from '@e2e-dev/core/lib/cache/template';
-import type { ActionTrace } from '@e2e-dev/core/lib/cache/trace';
+import { buildTraceEntry, type ActionTrace } from '@e2e-dev/core/lib/cache/trace';
+import { readTraceEntry } from '@e2e-dev/core/lib/cache/trace-read';
 import { unique } from '@e2e-dev/core/lib/params';
 import { redactedNodes } from '../helpers/redacted.ts';
 
@@ -219,15 +220,20 @@ describe('templateTrace and expandTrace', () => {
   it('rejects a save that leaves the current or original pending item on screen', () => {
     const pending = (company: string) => ({ ref: { id: 'draft', revision: 'r' }, text: 'Pending ' + company });
     const saved = { ref: { id: 'result', revision: 'r' }, role: 'status', name: 'Saved' };
-    const start = redactedNodes([pending('Alpha')]);
+    const fields = ['Address', 'Street', 'Contact', 'Company', 'Country', 'Region', 'Postal code'].map((text) => ({
+      ref: { id: text, revision: 'r' }, text,
+    }));
+    const start = redactedNodes([pending('Alpha'), ...fields]);
     const delta = describeDelta(start, redactedNodes([saved]), false);
     const recording = templateTrace({
       ...trace('Alpha'),
       endAnchors: delta.appeared,
       goneAnchors: delta.gone,
     }, inputs('Alpha'), start)!;
-    const replay = expandTrace(recording, inputs('Beta'))!;
-    const before = redactedNodes([pending('Beta')]);
+    const entry = readTraceEntry(buildTraceEntry(recording));
+    expect(entry).toBeDefined();
+    const replay = expandTrace(entry!.payload, inputs('Beta'))!;
+    const before = redactedNodes([pending('Beta'), ...fields]);
     expect(deltaMismatch(replay, redactedNodes([saved]), before)).toBeUndefined();
     for (const company of ['Beta', 'Alpha']) {
       expect(deltaMismatch(replay, redactedNodes([saved, pending(company)]), before)).toMatchObject({ present: [{ text: 'Pending ' + company }] });
