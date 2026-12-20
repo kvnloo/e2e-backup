@@ -87,10 +87,10 @@ async function callFactory(ref: FactoryRef, lookup: EngineLookup, role: 'engine'
     }
     const hintName = role === 'engine' && factory.name !== '' ? factory.name : undefined;
     if (isE2EError(cause)) {
-      throw role === 'engine' ? translateEngineOptionHints(cause, ref, hintName) : cause;
+      throw role === 'engine' ? translateEngineOptionHints(cause, ref, hintName, gateway) : cause;
     }
     const refusal = new ConfigurationError('INVALID_CONFIG', `${describe(ref)} refused its options: ${errorMessage(cause)}`, { cause });
-    throw role === 'engine' ? translateEngineOptionHints(refusal, ref, hintName) : refusal;
+    throw role === 'engine' ? translateEngineOptionHints(refusal, ref, hintName, gateway) : refusal;
   }
 }
 

@@ -63,6 +63,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     readonly ttlMs?: number;
     readonly maxSessions?: number;
     readonly maxSteps?: number;
+    readonly gateway?: 'mcp' | 'cli';
     readonly video?: RecordingMode;
     readonly target?: Pick<Target, 'needs' | 'appIdentity'>;
     readonly loaded?: Promise<void>;
@@ -104,6 +105,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       idleMs: options.idleMs,
       ttlMs: options.ttlMs,
       maxSessions: options.maxSessions,
+      gateway: options.gateway,
       onSessionEnd: options.onSessionEnd,
       ...(options.connectAttachment === undefined ? {} : { connectAttachment: options.connectAttachment }),
     });
@@ -488,6 +490,24 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     } finally {
       await bare.close('done', optedId);
     }
+
+    // Ad-hoc CLI sessions keep testLines enabled by default since e2e session open has no --test-lines flag.
+    const cliHost = host(fakes.next, { gateway: 'cli' });
+    const cliOpened = await cliHost.open({ engine: '@e2e-dev/desktop', app: FAKE_APP });
+    const cliId = sessionId(cliOpened);
+    try {
+      expect(cliOpened.text).toContain('- locate ');
+      expect(cliOpened.text).toContain('- test_lines');
+      expect(cliOpened.text).toContain('Every action prints the test line');
+      const { result: observed } = await cliHost.call(cliId, 'observe', {}, { signal });
+      const observeText = observed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      const saveId = /#(\S+) button "Save"/.exec(observeText)![1]!;
+      const { result: tapped } = await cliHost.call(cliId, 'tap', { target: saveId }, { signal });
+      const tapText = tapped.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(tapText).toContain('Test line: await screen.getByRole("button", "Save").tap();');
+    } finally {
+      await cliHost.close('done', cliId);
+    }
   });
 
   it('exposes activate when the engine has screens and brings the active window to the front', async () => {
@@ -660,6 +680,41 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       expect(configNav.text).toContain('web({ chromiumSandbox: false })');
     } finally {
       await navFail.close('done', sessionId(configNav));
+    }
+
+    // CLI gateway formats ad-hoc engine hints as --engine FactoryRef JSON (without outer {"engine": ...} wrapper).
+    const cliOpenFail = host(
+      engines({
+        onStart: () => {
+          throw new Error('drive it with desktop({ attach: true })');
+        },
+      }).next,
+      { gateway: 'cli' },
+    );
+    await expect(cliOpenFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP })).rejects.toThrow(
+      `drive it with --engine '{"package": "@e2e-dev/desktop", "options": {"attach": true}}'`,
+    );
+
+    const cliCallFail = host(
+      engines({
+        scene: () => [{ id: 'note', role: 'textbox', name: 'Note' }],
+        perform: () => {
+          throw new Error('run with desktop({ physicalInput: true })');
+        },
+      }).next,
+      { gateway: 'cli' },
+    );
+    const cliAdHocId = sessionId(await cliCallFail.open({ engine: '@e2e-dev/desktop', app: FAKE_APP }));
+    try {
+      const { result: obs } = await cliCallFail.call(cliAdHocId, 'observe', {}, { signal });
+      const noteId = /#(\S+) textbox "Note"/.exec(obs.content.map((part) => ('text' in part ? part.text : '')).join('\n'))![1]!;
+      const { result: failed } = await cliCallFail.call(cliAdHocId, 'tap', { target: noteId }, { signal });
+      const text = failed.content.map((part) => ('text' in part ? part.text : '')).join('\n');
+      expect(failed.isError).toBe(true);
+      expect(text).toContain(`--engine '{"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}'`);
+      expect(text).not.toContain('{"engine":');
+    } finally {
+      await cliCallFail.close('done', cliAdHocId);
     }
   });
 

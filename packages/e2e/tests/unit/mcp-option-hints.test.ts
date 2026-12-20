@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EngineError } from '@e2e-dev/core/engine';
 import { ConfigurationError } from '@e2e-dev/core/lib/internal/errors';
+import { parseEngineOption } from '../../src/cli/session-args.ts';
 import { formatEngineOptionHints, translateEngineOptionHints } from '../../src/mcp/option-hints.ts';
 
 describe('formatEngineOptionHints', () => {
@@ -113,6 +114,39 @@ describe('formatEngineOptionHints', () => {
       engine: { package: 'kiosk-engine', options: { workspace: 'D:\\Apps and Tools', waitMs: 1000 } },
     });
   });
+
+  it('formats CLI gateway hints as --engine FactoryRef JSON accepted by e2e session open', () => {
+    const attach = formatEngineOptionHints(
+      'drive it with desktop({ attach: true })',
+      desktop,
+      'desktop',
+      'cli',
+    );
+    expect(attach).toBe(`drive it with --engine '{"package": "@e2e-dev/desktop", "options": {"attach": true}}'`);
+    const json = /--engine '(\{.*\})'/.exec(attach)![1]!;
+    expect(parseEngineOption(json)).toEqual({ package: '@e2e-dev/desktop', options: { attach: true } });
+
+    const withExport = formatEngineOptionHints(
+      'set web({ webMcp: true })',
+      { package: '@e2e-dev/testmu/web', export: 'web' },
+      'web',
+      'cli',
+    );
+    expect(withExport).toBe(`set --engine '{"package": "@e2e-dev/testmu/web", "export": "web", "options": {"webMcp": true}}'`);
+    expect(parseEngineOption(/--engine '(\{.*\})'/.exec(withExport)![1]!)).toEqual({
+      package: '@e2e-dev/testmu/web',
+      export: 'web',
+      options: { webMcp: true },
+    });
+
+    const withSingleQuote = formatEngineOptionHints(
+      'desktop({ label: "it\'s ready" })',
+      desktop,
+      'desktop',
+      'cli',
+    );
+    expect(withSingleQuote).toBe(`--engine '{"package": "@e2e-dev/desktop", "options": {"label": "it'\\''s ready"}}'`);
+  });
 });
 
 describe('translateEngineOptionHints', () => {
@@ -128,6 +162,13 @@ describe('translateEngineOptionHints', () => {
       code: 'ACTION_FAILED',
       retryable: false,
       message: 'Select All sent to an app in the background selects nothing; use fill(), or set {"engine": {"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}}',
+    });
+
+    expect(translateEngineOptionHints(original, { package: '@e2e-dev/desktop' }, 'desktop', 'cli')).toMatchObject({
+      category: 'test',
+      code: 'ACTION_FAILED',
+      retryable: false,
+      message: `Select All sent to an app in the background selects nothing; use fill(), or set --engine '{"package": "@e2e-dev/desktop", "options": {"physicalInput": true}}'`,
     });
 
     const withDetails = new ConfigurationError('INVALID_CONFIG', 'check desktop({ attach: true })', {

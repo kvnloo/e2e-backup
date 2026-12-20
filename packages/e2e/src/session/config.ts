@@ -46,7 +46,7 @@ export async function loadEngineConfig(
       { projectRoot: path.resolve(options.cwd), env: options.env, outputMode: 'session' },
     );
   } catch (cause) {
-    throw translateEngineOptionHints(cause, session, engine.name);
+    throw translateEngineOptionHints(cause, session, engine.name, gateway);
   }
 }
 

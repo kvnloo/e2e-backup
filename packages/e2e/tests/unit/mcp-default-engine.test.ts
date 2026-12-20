@@ -51,6 +51,10 @@ describe('loadEngine', () => {
       code: 'INVALID_CONFIG',
       message: expect.stringContaining('Start with {"engine": {"package": "kiosk-engine", "options": {"reuse": true}}}'),
     });
+    await expect(loadEngine({ package: 'kiosk-engine' }, { ...lookup, gateway: 'cli' })).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringContaining(`Start with --engine '{"package": "kiosk-engine", "options": {"reuse": true}}'`),
+    });
   });
 
   it('translates validate() option hints for a re-exported engine using engine.name and the caller package', async () => {
@@ -64,6 +68,12 @@ describe('loadEngine', () => {
     ).rejects.toMatchObject({
       code: 'INVALID_CONFIG',
       message: expect.stringContaining('{"engine": {"package": "dual-engine", "options": {"credentialOrigins": "<value>"}}} requires {"engine": {"package": "dual-engine", "options": {"headers": "<value>"}}}'),
+    });
+    await expect(
+      loadEngineConfig({ cwd: lookup.cwd, enginesDir: lookup.enginesDir, env: {}, gateway: 'cli' }, { package: 'dual-engine', app: { url: 'http://127.0.0.1:3000' } }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_CONFIG',
+      message: expect.stringContaining(`--engine '{"package": "dual-engine", "options": {"credentialOrigins": "<value>"}}' requires --engine '{"package": "dual-engine", "options": {"headers": "<value>"}}'`),
     });
   });
 

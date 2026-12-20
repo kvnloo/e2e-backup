@@ -1,12 +1,14 @@
 /**
  * Translates TypeScript config-syntax engine option hints in error messages
- * (`desktop({ attach: true })`, `desktop({ maxDepth })`) into the JSON
- * `open_session` shape (`{"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}`)
- * at the MCP boundary for ad-hoc `engine` sessions.
+ * (`desktop({ attach: true })`, `desktop({ maxDepth })`) into the active
+ * gateway's ad-hoc engine syntax: `{"engine": {"package": "@e2e-dev/desktop", "options": {"attach": true}}}`
+ * for MCP `open_session`, or `--engine '{"package": "@e2e-dev/desktop", "options": {"attach": true}}'`
+ * for CLI `e2e session open`.
  */
 
 import { classifyError, E2EError } from '@e2e-dev/core/lib/internal/errors';
 import type { FactoryRef } from '../session/default-engine.ts';
+import type { SessionGateway } from '../session-tools/surface.ts';
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
 const BEFORE_CALL = /[A-Za-z0-9_$.]/;
@@ -26,6 +28,7 @@ export function formatEngineOptionHints(
   text: string,
   ref: Pick<FactoryRef, 'package' | 'export'>,
   engineName?: string,
+  gateway: SessionGateway = 'mcp',
 ): string {
   const names = factoryNames(ref, engineName);
   if (names.length === 0) return text;
@@ -49,7 +52,7 @@ export function formatEngineOptionHints(
           skipSpace(cursor);
           if (cursor.text[cursor.index] === ')') {
             cursor.index += 1;
-            out += text.slice(last, index) + renderHint(ref, optionsJson);
+            out += text.slice(last, index) + renderHint(ref, optionsJson, gateway);
             last = cursor.index;
             index = cursor.index;
             continue;
@@ -94,9 +97,10 @@ export function translateEngineOptionHints(
   cause: unknown,
   ref: Pick<FactoryRef, 'package' | 'export'>,
   engineName?: string,
+  gateway: SessionGateway = 'mcp',
 ): unknown {
   const classified = classifyError(cause);
-  const translated = formatEngineOptionHints(classified.message, ref, engineName);
+  const translated = formatEngineOptionHints(classified.message, ref, engineName, gateway);
   if (translated === classified.message) return cause;
   return new E2EError(classified.category, classified.code, translated, {
     retryable: classified.retryable,
@@ -115,13 +119,17 @@ function factoryNames(ref: Pick<FactoryRef, 'package' | 'export'>, engineName: s
   return [...names];
 }
 
-function renderHint(ref: Pick<FactoryRef, 'package' | 'export'>, optionsJson: string): string {
+function renderHint(ref: Pick<FactoryRef, 'package' | 'export'>, optionsJson: string, gateway: SessionGateway): string {
   const parts = [
     `"package": ${JSON.stringify(ref.package)}`,
     ...(ref.export === undefined ? [] : [`"export": ${JSON.stringify(ref.export)}`]),
     `"options": ${optionsJson}`,
   ];
-  return `{"engine": {${parts.join(', ')}}}`;
+  const factory = `{${parts.join(', ')}}`;
+  if (gateway === 'cli') {
+    return `--engine '${factory.replaceAll("'", "'\\''")}'`;
+  }
+  return `{"engine": ${factory}}`;
 }
 
 function escapeRegExp(value: string): string {
