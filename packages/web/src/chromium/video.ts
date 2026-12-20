@@ -81,7 +81,8 @@ export class VideoRecorder {
     if (screen === undefined) return;
     const jpeg = Buffer.from(screen.data, 'base64');
     void segment.encoder.frame(jpeg);
-    if (metrics !== undefined) sessionScreencast(session).seed(jpeg, metrics.cssVisualViewport.clientWidth);
+    const cssWidth = metrics?.cssVisualViewport?.clientWidth;
+    if (typeof cssWidth === 'number' && cssWidth > 0) sessionScreencast(session).seed(jpeg, cssWidth);
   }
 
   /** Starts the active tab at the requested size or its current viewport. */
