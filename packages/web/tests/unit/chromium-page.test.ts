@@ -154,6 +154,16 @@ const PAGES: Readonly<Record<string, string>> = {
     card.addEventListener('pointerdown', () => { document.querySelector('#lock').hidden = false; });
     for (const type of ['mousedown', 'mouseup', 'click']) card.addEventListener(type, () => globalThis.sourceEvents.push(type));
   </script></body>`,
+  // The archive bar shows once the card is pressed.
+  '/drop-shows-on-press': `<!doctype html><body><style>#card, #archive { position: absolute; top: 60px; width: 120px; height: 60px } #archive { left: 300px }</style>
+    <div id="card" draggable="true">Soup</div><div id="archive" hidden>Archive</div><script>
+    const archive = document.querySelector('#archive');
+    const card = document.querySelector('#card');
+    card.addEventListener('pointerdown', () => { archive.hidden = false; });
+    card.addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'Soup'));
+    archive.addEventListener('dragover', (event) => event.preventDefault());
+    archive.addEventListener('drop', (event) => { event.preventDefault(); archive.textContent = event.dataTransfer.getData('text/plain'); });
+  </script></body>`,
   // The board renders its drop lane anew as the card is pressed, or as its drag starts.
   '/lane-remounts-on-press': remountsLane('mousedown'),
   '/lane-remounts-on-dragstart': remountsLane('dragstart'),
@@ -668,6 +678,18 @@ describe('CdpPage regressions on real Chromium', () => {
       await expect(performOnNode(own, registry, source.ref, { kind: 'dragTo', target: target.ref }, call(900))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
       expect(await own.evaluateMainWorld<string[]>(own.mainFrame, 'globalThis.sourceEvents')).toEqual([]);
       expect(own.mouse.pressed()).toEqual([]);
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('drops on a target that pressing the source shows', async () => {
+    const own = await tab('/drop-shows-on-press');
+    try {
+      const source = await onlyNode(own, '#card');
+      const target = await onlyNode(own, '#archive');
+      await performOnNode(own, registry, source.ref, { kind: 'dragTo', target: target.ref }, call(3_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#archive').textContent`)).toBe('Soup');
     } finally {
       await own.close();
     }

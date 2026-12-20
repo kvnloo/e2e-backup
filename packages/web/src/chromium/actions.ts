@@ -875,26 +875,35 @@ async function dropTarget(step: Step, home: RefHome, scroll = true): Promise<Dro
   }
 }
 
+/** Whether the element a drag's drop target names now is visible and not inert. */
+async function dropTargetShown(step: Step, home: RefHome): Promise<boolean> {
+  const { frameId, registryId } = await currentMatch(step.page, step.registry, home, step.deadline, step.call.signal);
+  return (await op({ page: step.page, frameId, registryId }, 'checkVisible')).ok;
+}
+
 /**
  * Drags the node onto another using trusted pointer input. Chromium's drag
  * interception (`Input.setInterceptDrags`) delivers trusted `pointerdown`,
  * `dragstart`, `dragenter`, `dragover`, `drop`, and `dragend` events for
- * draggable elements, and regular pointer events otherwise. The target is
- * waited for with the pointer over the source before the source is
- * pressed, measured again once it is, and re-checked after the first move
- * in case `dragstart` shifted, hid, or replaced the drop zone.
+ * draggable elements, and regular pointer events otherwise. A shown target
+ * is waited for with the pointer over the source before the source is
+ * pressed; the target is measured again once it is, and re-checked after the
+ * first move in case `dragstart` shifted, hid, or replaced the drop zone.
  */
 async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
   const { page, budget, registry } = step;
   const otherHome = registry.lookup(action.target);
   let source = await actionableTarget(step, true);
   await moveOverNode(step, source);
-  // A drag given up with the source pressed is released where it was pressed, which clicks the source: wait for the
-  // target first, with the pointer over the source, since a drop zone can show only while the source is hovered.
-  await dropTarget(step, otherHome);
-  // Scrolling the target into view can take the source from under the pointer.
-  source = await actionableTarget(step, true);
-  await moveOverNode(step, source);
+  // Wait for a shown target before pressing, with the pointer over the source since a drop zone can show only while
+  // the source is hovered, so a covered one fails with nothing pressed. A hidden one is waited for once the source is
+  // pressed, which can be what shows it; a press given up then releases without activating the source.
+  if (await dropTargetShown(step, otherHome)) {
+    await dropTarget(step, otherHome);
+    // Scrolling the target into view can take the source from under the pointer.
+    source = await actionableTarget(step, true);
+    await moveOverNode(step, source);
+  }
   let before: DropTarget | undefined;
   const target = async (): Promise<ViewportPoint> => {
     before = await dropTarget(step, otherHome);
