@@ -3,7 +3,6 @@ import { answerWithin } from './budget.ts';
 import type { PageTarget } from './page.ts';
 
 const LAYOUT_MS = 2_000;
-const DEFAULT_LONG_SIDE = 1_280;
 const MAX_CDP_DIMENSION = 2 ** 31 - 1;
 
 /** The stream's current window and the document it last published. */
@@ -17,19 +16,25 @@ interface Source {
 /** Live frames of whichever Electron window is shown. */
 export class FrameStream {
   private source: Source | undefined;
+  /** Set by `stop`: the stream never follows a window again. */
+  private stopped = false;
+  /** Detaches the `load` listener of the window followed last, kept past a failed start so a reload retries it. */
+  private offLoad: (() => void) | undefined;
   private readonly maxLongSide: number;
 
   constructor(
     private readonly options: EngineFramesOptions,
     private readonly allowed: (page: PageTarget) => boolean,
   ) {
-    this.maxLongSide = Math.min(options.maxLongSide ?? DEFAULT_LONG_SIDE, MAX_CDP_DIMENSION);
+    this.maxLongSide = Math.min(options.maxLongSide ?? MAX_CDP_DIMENSION, MAX_CDP_DIMENSION);
   }
 
   /** Detaches the old window immediately, even if its CDP session is busy. */
   follow(page: PageTarget | undefined): Promise<void> {
-    if (this.source?.page === page) return this.source?.ready ?? Promise.resolve();
-    void this.stop().catch(() => undefined);
+    if (this.stopped) return Promise.resolve();
+    if (this.source !== undefined && this.source.page === page) return this.source.ready;
+    if (this.offLoad !== undefined) this.options.onClear?.();
+    void this.detach().catch(() => undefined);
     if (page === undefined || page.isClosed()) return Promise.resolve();
     const cast = page.screencast.subscribe('streaming', {
       // Chromium fits the device pixels inside these bounds without upscaling.
@@ -40,7 +45,8 @@ export class FrameStream {
         this.publish(source, page.generation, jpeg, timestamp, metadata.deviceWidth);
       },
     });
-    const off = page.on('load', () => {
+    this.offLoad = page.on('load', () => {
+      if (this.stopped) return;
       if (this.source === undefined) {
         void this.follow(page).catch(() => undefined);
         return;
@@ -55,10 +61,7 @@ export class FrameStream {
         void cast.stop().catch(() => undefined);
         if (!page.isClosed() && !page.session.isDetached()) throw cause;
       }),
-      stop: () => {
-        off();
-        return cast.stop();
-      },
+      stop: () => cast.stop(),
     };
     this.source = source;
     void this.seed().catch(() => undefined);
@@ -95,8 +98,15 @@ export class FrameStream {
     if (jpeg !== undefined && source.sampled !== generation) this.publish(source, generation, jpeg, Date.now(), viewport?.clientWidth);
   }
 
-  /** Stops publishing immediately, then releases the page's screencast. */
+  /** Stops publishing immediately, then releases the page's screencast; the stream follows no window after. */
   stop(): Promise<void> {
+    this.stopped = true;
+    return this.detach();
+  }
+
+  private detach(): Promise<void> {
+    this.offLoad?.();
+    this.offLoad = undefined;
     const source = this.source;
     this.source = undefined;
     return source?.stop() ?? Promise.resolve();

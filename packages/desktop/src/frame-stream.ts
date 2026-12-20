@@ -154,6 +154,7 @@ export class FrameStream {
     if (this.stopped || sameWindow(this.source?.window, window)) return;
     const previous = this.source;
     this.source = undefined;
+    if (previous !== undefined && previous.window.id !== window?.id) this.options.onClear?.();
     if (previous !== undefined) await this.close(previous, operation);
     if (window !== undefined && !this.stopped) await this.open(window, operation);
   }

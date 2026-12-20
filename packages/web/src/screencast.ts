@@ -10,7 +10,7 @@
 
 import type { Page } from 'playwright-core';
 import type { EngineFrame, EngineFramesOptions, ViewportSize } from '@e2e-dev/core/engine';
-import { fitLongSide, LiveFrames, liveFrame, streamLongSide } from './frames.ts';
+import { fitLongSide, LiveFrames, liveFrame } from './frames.ts';
 import { currentViewport } from './support.ts';
 import type { AttemptVideo } from './video.ts';
 
@@ -34,9 +34,10 @@ interface ScreencastRecording {
 
 /** Live frames' claim on a page's screencast. */
 interface ScreencastStream {
-  readonly longSide: number;
+  readonly longSide: number | undefined;
   readonly fps: number | undefined;
   frame(frame: EngineFrame): void;
+  error(cause: unknown): void;
 }
 
 const screencasts = new WeakMap<Page, PageScreencast>();
@@ -80,7 +81,7 @@ class PageScreencast {
   /**
    * Ends the recording and writes its file, throwing only what its own stop
    * threw; the stream, if any, restarts at its own settings after, and a
-   * failed restart only ends its frames.
+   * failed restart errors its frames.
    */
   unrecord(): Promise<void> {
     return this.inTurn(async () => {
@@ -88,7 +89,7 @@ class PageScreencast {
       try {
         if (this.running !== undefined && 'path' in this.running) await this.halt();
       } finally {
-        await this.apply().catch(() => undefined);
+        await this.apply().catch((cause: unknown) => this.stream?.error(cause));
       }
     });
   }
@@ -173,7 +174,7 @@ export interface FramedVideo extends AttemptVideo {
 export function withLiveFrames(video: AttemptVideo): FramedVideo {
   const frames = new LiveFrames<Page, ScreencastStream>({
     holderOf: screencastOf,
-    stream: ({ maxFps, maxLongSide }, frame) => ({ longSide: streamLongSide(maxLongSide), fps: maxFps, frame }),
+    stream: ({ maxFps, maxLongSide }, sink) => ({ longSide: maxLongSide, fps: maxFps, frame: sink.frame, error: sink.error }),
   });
   return {
     arm: (page, signal) => video.arm(page, signal),

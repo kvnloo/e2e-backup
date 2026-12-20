@@ -3837,6 +3837,8 @@ screen.getByRole('button').stream satisfies never;
 ({
   startFrames: async (framesOptions: import('../../src/engine/index.ts').EngineFramesOptions, call: EngineCall) => {
     framesOptions.onFrame({ data: new Uint8Array(1), mediaType: 'image/jpeg', width: 1, height: 1, timestamp: Date.now() } satisfies import('../../src/engine/index.ts').EngineFrame);
+    framesOptions.onClear?.();
+    framesOptions.onError?.(new Error('device gone'));
     call satisfies EngineCall;
   },
   stopFrames: async () => undefined,

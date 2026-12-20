@@ -3,7 +3,7 @@
  * stops take turns in one queue, so a reader that attaches while the last
  * one's stop runs starts a new capture after it, and the engine never runs
  * two captures at once. A reader asking for a higher rate or a larger size
- * than the running capture restarts it wider.
+ * than the running capture restarts it wider; one leaving never narrows it.
  */
 
 import type { EngineCall } from './contract.ts';
@@ -16,9 +16,6 @@ const FRAME_CALL_MS = 10_000;
 
 /** The most a session's close waits for a capture to stop, so a slow stop never starves the handle's dispose. */
 const FRAME_STOP_ON_CLOSE_MS = 5_000;
-
-/** The default long-side cap used when combining an unbounded reader with an explicit size request. */
-const DEFAULT_LONG_SIDE = 1280;
 
 /** What a frame capture calls on the handle. */
 export interface FrameCaptureParts {
@@ -98,7 +95,17 @@ export function createFrameCapture(parts: FrameCaptureParts): FrameCapture {
     running = true;
     active = bounds;
     try {
-      await parts.start({ onFrame: (frame) => push(captured, frame), ...bounds }, { signal: lifetime.signal, timeoutMs: FRAME_CALL_MS, origin: 'test' });
+      await parts.start(
+        {
+          onFrame: (frame) => push(captured, frame),
+          onClear: () => {
+            if (captured === generation && running) clear();
+          },
+          onError: (cause) => fail(captured, cause),
+          ...bounds,
+        },
+        { signal: lifetime.signal, timeoutMs: FRAME_CALL_MS, origin: 'test' },
+      );
     } catch (cause) {
       running = false;
       latest = undefined;
@@ -109,6 +116,18 @@ export function createFrameCapture(parts: FrameCaptureParts): FrameCapture {
     }
   };
 
+  /** Ends every reader with an engine-reported capture failure and stops the capture behind them. */
+  const fail = (captured: number, cause: unknown): void => {
+    if (captured !== generation || !running) return;
+    running = false;
+    latest = undefined;
+    generation += 1;
+    endAll({ failure: cause });
+    void enqueue(async () => {
+      if (live && !closed) await stopCapture(backgroundCall());
+    });
+  };
+
   const reconcile = async (): Promise<void> => {
     if (closed) return;
     if (subscribers.size === 0) {
@@ -116,7 +135,7 @@ export function createFrameCapture(parts: FrameCaptureParts): FrameCapture {
       return;
     }
     const wanted = combinedBounds();
-    if (running && sameBounds(active, wanted)) return;
+    if (running && !widens(active, wanted)) return;
     if (live) {
       await stopCapture(backgroundCall());
       if (live) {
@@ -128,30 +147,19 @@ export function createFrameCapture(parts: FrameCaptureParts): FrameCapture {
     await startCapture(combinedBounds());
   };
 
-  /** Combines active readers' bounds so every reader gets at least what it asked for without shrinking explicit sizes to an engine default. */
+  /** The widest bounds any reader asks, unbounded when one asks none, so every reader gets at least what it asked for. */
   const combinedBounds = (): Bounds => ({
-    maxFps: highestFps(),
-    maxLongSide: highestLongSide(),
+    maxFps: highest((subscriber) => subscriber.maxFps),
+    maxLongSide: highest((subscriber) => subscriber.maxLongSide),
   });
-  const highestFps = (): number | undefined => {
+  const highest = (read: (subscriber: FrameSubscriber) => number | undefined): number | undefined => {
     let most = 0;
     for (const subscriber of subscribers) {
-      const value = subscriber.maxFps;
+      const value = read(subscriber);
       if (value === undefined) return undefined;
       most = Math.max(most, value);
     }
     return most === 0 ? undefined : most;
-  };
-  const highestLongSide = (): number | undefined => {
-    let most = 0;
-    let hasDefault = false;
-    for (const subscriber of subscribers) {
-      const value = subscriber.maxLongSide;
-      if (value === undefined) hasDefault = true;
-      else most = Math.max(most, value);
-    }
-    if (most === 0) return undefined;
-    return hasDefault ? Math.max(DEFAULT_LONG_SIDE, most) : most;
   };
 
   const clear = (): void => {
@@ -214,9 +222,10 @@ interface Bounds {
   readonly maxLongSide?: number | undefined;
 }
 
-/** Whether two bound sets match, so capture restarts only when effective bounds change. */
-function sameBounds(left: Bounds, right: Bounds): boolean {
-  return left.maxFps === right.maxFps && left.maxLongSide === right.maxLongSide;
+/** Whether `wanted` asks more than the running capture gives; a capture never restarts narrower, so a leaving reader causes no gap. */
+function widens(active: Bounds, wanted: Bounds): boolean {
+  const wider = (running: number | undefined, asked: number | undefined): boolean => running !== undefined && (asked === undefined || asked > running);
+  return wider(active.maxFps, wanted.maxFps) || wider(active.maxLongSide, wanted.maxLongSide);
 }
 
 /** The call of a stop no reader waits for. */

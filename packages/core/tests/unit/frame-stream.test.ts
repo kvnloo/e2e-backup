@@ -24,7 +24,14 @@ function frame(n: number): EngineFrame {
 /** An engine handle that captures frames the test pushes, and what it was asked to do. */
 function capturingHandle(stop: () => Promise<void> = async () => undefined, start: () => Promise<void> = async () => undefined) {
   const events: string[] = [];
-  const state: { push: ((frame: EngineFrame) => void) | undefined; starts: number; stops: number; bounds: unknown[] } = { push: undefined, starts: 0, stops: 0, bounds: [] };
+  const state: {
+    push: ((frame: EngineFrame) => void) | undefined;
+    clear: (() => void) | undefined;
+    fail: ((cause: unknown) => void) | undefined;
+    starts: number;
+    stops: number;
+    bounds: unknown[];
+  } = { push: undefined, clear: undefined, fail: undefined, starts: 0, stops: 0, bounds: [] };
   const handle: EngineSessionHandle = {
     startFrames: async (options) => {
       events.push('start');
@@ -32,6 +39,8 @@ function capturingHandle(stop: () => Promise<void> = async () => undefined, star
       await start();
       state.starts += 1;
       state.push = options.onFrame;
+      state.clear = options.onClear;
+      state.fail = options.onError;
     },
     stopFrames: async () => {
       events.push('stop');
@@ -197,7 +206,7 @@ describe('screen.stream.frames', () => {
     expect((await read).value?.timestamp).toBe(2);
   });
 
-  it('reconciles capture bounds across joining and leaving readers and clears cached frames on close', async () => {
+  it('widens the capture for a joining reader, never narrows it for a leaving one, and clears cached frames on close', async () => {
     const { handle, state } = capturingHandle();
     const { session, stream } = await openStream({ ...handle, closeApp: async () => undefined });
     const small = stream.frames({ maxFps: 5, maxLongSide: 320 }).getReader();
@@ -210,17 +219,17 @@ describe('screen.stream.frames', () => {
     await vi.waitFor(() => expect(state.starts).toBe(2));
     expect(state.bounds).toEqual([{ maxFps: 5, maxLongSide: 320 }, { maxFps: 15, maxLongSide: 1920 }]);
 
-    // A default reader joining an explicit 1920px capture keeps 1920px rather than shrinking to the engine default.
+    // An unbounded reader joining an explicit 1920px capture lifts every bound, so the surface keeps its own size.
     const unscaled = stream.frames().getReader();
     void unscaled.read();
     await vi.waitFor(() => expect(state.starts).toBe(3));
-    expect(state.bounds[2]).toEqual({ maxFps: undefined, maxLongSide: 1920 });
+    expect(state.bounds[2]).toEqual({ maxFps: undefined, maxLongSide: undefined });
 
-    // Leaving narrows the capture back down to the remaining reader's bounds.
     await unscaled.cancel();
     await large.cancel();
-    await vi.waitFor(() => expect(state.starts).toBe(4));
-    expect(state.bounds[3]).toEqual({ maxFps: 5, maxLongSide: 320 });
+    // oxlint-disable-next-line e2e/no-test-sleep -- negative wait: proves readers leaving never restart the capture narrower
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state.starts).toBe(3);
 
     // Closing the app clears the cached frame so a newly joining reader waits for a fresh one.
     state.push?.(frame(2));
@@ -239,6 +248,33 @@ describe('screen.stream.frames', () => {
     expect((await waiting).value?.timestamp).toBe(3);
     await small.cancel();
     await afterClose.cancel();
+  });
+
+  it('drops the cached frame of a source the engine cleared, and ends readers with a failure the engine reports', async () => {
+    const { handle, state } = capturingHandle();
+    const { stream } = await openStream(handle);
+    const first = stream.frames().getReader();
+    const read = first.read();
+    (await running(state))(frame(1));
+    expect((await read).value?.timestamp).toBe(1);
+
+    state.clear?.();
+    const joining = stream.frames().getReader();
+    let settled = false;
+    const waiting = joining.read().then((result) => {
+      settled = true;
+      return result;
+    });
+    // oxlint-disable-next-line e2e/no-test-sleep -- negative wait: proves a reader after onClear does not replay the cleared source's frame
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(settled).toBe(false);
+    state.push?.(frame(2));
+    expect((await waiting).value?.timestamp).toBe(2);
+
+    state.fail?.(new Error('device went away'));
+    await expect(joining.read()).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringContaining('device went away') });
+    await expect(first.read()).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await vi.waitFor(() => expect(state.stops).toBe(1));
   });
 
   it('errors a stream with its signal\'s reason or the failed start, and stops a capture its signal left', async () => {

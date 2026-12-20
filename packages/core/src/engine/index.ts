@@ -913,6 +913,10 @@ export interface EngineFramesOptions {
    * recording's size. Undefined keeps the surface's size.
    */
   readonly maxLongSide?: number | undefined;
+  /** Call when the active screen closes or detaches on its own, so readers wait for a fresh frame instead of getting the gone screen's last one. */
+  readonly onClear?: (() => void) | undefined;
+  /** Call when the capture fails after `startFrames` resolved and cannot recover; readers get `cause` and the runner calls `stopFrames`. */
+  readonly onError?: ((cause: unknown) => void) | undefined;
 }
 
 /** What `artifacts.screenshot` captures when it is not the viewport. */

@@ -53,6 +53,8 @@ export interface FrameTools {
   find(tool: 'adb' | 'ffmpeg' | 'idb' | 'simctl'): Promise<string | undefined>;
   /** Spawns a tool with piped stdout and ignored stderr. */
   spawn(file: string, args: readonly string[], stdin: 'pipe' | 'ignore'): ChildProcess;
+  /** The option of the ffmpeg at `ffmpeg` that passes frame timestamps through: `-fps_mode` from 5.1, `-vsync` before. */
+  passthroughOption(ffmpeg: string): Promise<'-fps_mode' | '-vsync'>;
 }
 
 /** How long a native stream may stay silent before a screenshot seeds the first frame: `screenrecord` waits for a repaint. */
@@ -61,6 +63,8 @@ const SEED_AFTER_MS = 200;
 const SHOT_GAP_MS = 50;
 /** Longest pause between screenshot retries after failures. */
 const MAX_BACKOFF_MS = 1_000;
+/** Consecutive failed screenshots after which the last capture left gives up, as on a device that went away. */
+const SHOT_FAILURES = 5;
 /** A `screenrecord` run shorter than this that ends is a failure, not its time limit. */
 const MIN_RECORD_RUN_MS = 5_000;
 /** How long a stopped process gets after SIGTERM before SIGKILL, and after SIGKILL before it is left. */
@@ -126,6 +130,7 @@ class Run {
   private newest = -Infinity;
   /** Frames pushed so far. */
   pushed = 0;
+  private failed = false;
   private stopping: Promise<void> | undefined;
 
   constructor(readonly options: EngineFramesOptions) {}
@@ -148,6 +153,13 @@ class Run {
     } catch {
       // The contract says onFrame never throws; a capture must not die if it does.
     }
+  }
+
+  /** Reports a capture that cannot go on, once; the runner then stops the run. */
+  fail(cause: unknown): void {
+    if (this.stopped || this.failed) return;
+    this.failed = true;
+    this.options.onError?.(cause);
   }
 
   /** Spawns a process the run kills when it stops. */
@@ -214,7 +226,9 @@ async function begin(run: Run, source: FrameSource, tools: FrameTools): Promise<
     const [adb, ffmpeg] = await Promise.all([tools.find('adb'), tools.find('ffmpeg')]);
     if (run.stopped) return;
     if (adb !== undefined && ffmpeg !== undefined) {
-      await streamAndroid(run, source, tools, { serial: local.id, adb, ffmpeg });
+      const passthrough = await tools.passthroughOption(ffmpeg);
+      if (run.stopped) return;
+      await streamAndroid(run, source, tools, { serial: local.id, adb, ffmpeg, passthrough });
       return;
     }
   } else if (local?.simulator === true && source.platform === 'ios') {
@@ -230,9 +244,18 @@ async function begin(run: Run, source: FrameSource, tools: FrameTools): Promise<
 
 // ---- universal: agent-device screenshots ----
 
-/** Loops agent-device screenshots, one in flight, paced to `maxFps`. Works on every device, local or remote. */
+/**
+ * Loops agent-device screenshots, one in flight, paced to `maxFps`. Works on
+ * every device, local or remote. The last capture a run falls back to, so
+ * after `SHOT_FAILURES` failures in a row it fails the run.
+ */
 function screenshotLoop(run: Run, source: FrameSource): void {
-  captureLoop(run, { depth: 1, gapMs: SHOT_GAP_MS, capture: () => screenshotFrame(run, source) });
+  captureLoop(run, {
+    depth: 1,
+    gapMs: SHOT_GAP_MS,
+    capture: () => screenshotFrame(run, source),
+    onFailures: { after: SHOT_FAILURES, giveUp: (cause) => run.fail(cause) },
+  });
 }
 
 /** One agent-device screenshot as a JPEG frame, and the logical long side it reported. */
@@ -264,8 +287,8 @@ interface LoopOptions {
   /** The least time between one capture ending and the next starting. */
   readonly gapMs: number;
   readonly capture: () => Promise<Captured>;
-  /** After `after` consecutive failed captures, ends the loop and calls `giveUp` once. */
-  readonly onFailures?: { readonly after: number; readonly giveUp: () => void };
+  /** After `after` consecutive failed captures, ends the loop and calls `giveUp` once with the last failure. */
+  readonly onFailures?: { readonly after: number; readonly giveUp: (cause: unknown) => void };
 }
 
 /** Runs `capture` in a paced loop until the run stops, pushing each image in capture order. */
@@ -287,13 +310,13 @@ function captureLoop(run: Run, options: LoopOptions): void {
         const { image } = captured;
         run.push(frameOf(image, captured.logicalLongSide), startedAt);
         if (!(await sleep(options.gapMs, run.signal))) return;
-      } catch {
+      } catch (cause) {
         // Another worker may have given up while this capture ran: one fallback, not one per worker.
         if (run.stopped || given) return;
         failures += 1;
         if (options.onFailures !== undefined && failures >= options.onFailures.after) {
           given = true;
-          options.onFailures.giveUp();
+          options.onFailures.giveUp(cause);
           return;
         }
         if (!(await sleep(Math.min(MAX_BACKOFF_MS, 100 * 2 ** Math.min(failures, 4)), run.signal))) return;
@@ -315,6 +338,7 @@ interface AndroidTools {
   readonly serial: string;
   readonly adb: string;
   readonly ffmpeg: string;
+  readonly passthrough: '-fps_mode' | '-vsync';
 }
 
 /**
@@ -407,11 +431,11 @@ async function recordOnce(
   ended: (outcome: RecordOutcome) => void,
 ): Promise<void> {
   if (run.stopped) return;
-  const { serial, adb, ffmpeg } = android;
+  const { serial, adb, ffmpeg, passthrough } = android;
   const startedAt = Date.now();
   // `echo $$` names the remote shell, which `exec` turns into screenrecord, so the stop can kill exactly it.
   const recorder = run.spawn(tools, adb, ['-s', serial, 'exec-out', 'echo $$; exec screenrecord --output-format=h264 --bit-rate=4000000 -'], 'ignore');
-  const decoder = run.spawn(tools, ffmpeg, ffmpegArgs(run.options), 'pipe');
+  const decoder = run.spawn(tools, ffmpeg, ffmpegArgs(run.options, passthrough), 'pipe');
   let pushed = 0;
   const splitter = new JpegSplitter();
   decoder.stdout?.on('data', (chunk: Buffer) => {
@@ -472,9 +496,10 @@ async function recordOnce(
  * longer side (even, never upscaled) and at most `maxFps`. A single thread
  * on both ends: frame threading holds frames back, so a still screen's last
  * paints would not come out. `-fflags nobuffer` stops all output from this
- * input, so it stays off.
+ * input, so it stays off. `passthrough` is the ffmpeg's name for
+ * `-fps_mode`, which ffmpeg before 5.1 calls `-vsync`.
  */
-function ffmpegArgs({ maxLongSide, maxFps }: EngineFramesOptions): string[] {
+function ffmpegArgs({ maxLongSide, maxFps }: EngineFramesOptions, passthrough: '-fps_mode' | '-vsync'): string[] {
   const interval = maxFps !== undefined && maxFps > 0 ? 1 / maxFps : undefined;
   const args = ['-loglevel', 'error'];
   // The rate limit drops frames by wall time; raw H.264 carries no timestamps of its own.
@@ -489,7 +514,7 @@ function ffmpegArgs({ maxLongSide, maxFps }: EngineFramesOptions): string[] {
   }
   if (filters.length > 0) args.push('-vf', filters.join(','));
   // Wall-clock timestamps under the default constant rate would be padded with copies of each frame.
-  if (interval !== undefined) args.push('-fps_mode', 'passthrough');
+  if (interval !== undefined) args.push(passthrough, 'passthrough');
   args.push('-threads', '1', '-f', 'image2pipe', '-pix_fmt', 'yuvj420p', '-vcodec', 'mjpeg', '-q:v', '5', 'pipe:1');
   return args;
 }
@@ -909,6 +934,7 @@ function latestOnly<A extends unknown[]>(work: (...args: A) => Promise<void>): (
 // ---- host tools ----
 
 const found = new Map<string, Promise<string | undefined>>();
+const passthroughs = new Map<string, Promise<'-fps_mode' | '-vsync'>>();
 
 /** The host's tools: adb in agent-device's order, simctl through `xcrun --find`, the rest on PATH. Each lookup runs once per process. */
 const hostTools: FrameTools = {
@@ -923,7 +949,25 @@ const hostTools: FrameTools = {
   spawn(file, args, stdin) {
     return spawn(file, args, { stdio: [stdin, 'pipe', 'ignore'] });
   },
+  passthroughOption(ffmpeg) {
+    let probe = passthroughs.get(ffmpeg);
+    if (probe === undefined) {
+      probe = new Promise((resolve) => {
+        execFile(ffmpeg, ['-hide_banner', '-version'], { encoding: 'utf8', timeout: QUERY_MS }, (_error, stdout) => resolve(passthroughOf(stdout)));
+      });
+      passthroughs.set(ffmpeg, probe);
+    }
+    return probe;
+  },
 };
+
+/** `-vsync` for an ffmpeg `-version` names as before 5.1 (Ubuntu 22.04 ships 4.4), else `-fps_mode`: a git build names no release and is newer. */
+function passthroughOf(version: string): '-fps_mode' | '-vsync' {
+  const release = /version n?(\d+)\.(\d+)/.exec(version);
+  if (release === null) return '-fps_mode';
+  const [major, minor] = [Number(release[1]), Number(release[2])];
+  return major < 5 || (major === 5 && minor < 1) ? '-vsync' : '-fps_mode';
+}
 
 /** The path of `tool` on this host, or undefined when it is not installed. */
 async function locate(tool: 'adb' | 'ffmpeg' | 'idb' | 'simctl'): Promise<string | undefined> {

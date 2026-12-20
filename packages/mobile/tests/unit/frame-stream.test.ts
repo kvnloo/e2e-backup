@@ -116,6 +116,7 @@ function fakeTools(
       onSpawn(child);
       return child.process;
     },
+    passthroughOption: async () => '-fps_mode',
   };
   return { tools, children };
 }
@@ -277,6 +278,29 @@ describe('Android screenrecord stream', () => {
     children.find(isRemoteKill)!.exit(0);
     await stopping;
     expect(children.filter(isRemoteKill)).toHaveLength(1);
+  });
+});
+
+describe('remote device stream', () => {
+  it('errors the stream once screenshots keep failing, as on a device that went away, and stops capturing', async () => {
+    const gone = new Error('device disconnected');
+    let shots = 0;
+    const source: FrameSource = {
+      platform: 'android',
+      pixelUnits: false,
+      local: () => undefined,
+      logicalLongSide: () => undefined,
+      screenshot: async () => {
+        shots += 1;
+        throw gone;
+      },
+    };
+    const errors: unknown[] = [];
+    const stream = new FrameStream(source, fakeTools(() => undefined).tools);
+    await stream.start({ onFrame: () => undefined, onError: (cause) => errors.push(cause) }, new AbortController().signal);
+    await vi.waitFor(() => expect(errors).toEqual([gone]), { timeout: 5_000 });
+    expect(shots).toBe(5);
+    await stream.stop();
   });
 });
 

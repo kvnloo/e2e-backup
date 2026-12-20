@@ -2346,6 +2346,8 @@ export interface EngineFramesOptions {
   readonly onFrame: (frame: EngineFrame) => void;
   readonly maxFps?: number | undefined;
   readonly maxLongSide?: number | undefined;
+  readonly onClear?: (() => void) | undefined;
+  readonly onError?: ((cause: unknown) => void) | undefined;
 }
 
 export interface EngineFrame {
@@ -2372,7 +2374,8 @@ async stopFrames(call) {
 - The runner starts one capture per handle when the first reader reads,
   shares it with every reader, and calls `stopFrames` once the last one
   leaves or the session closes. It restarts the capture (`stopFrames`, then
-  `startFrames`) when a new reader asks for a higher rate or a larger size.
+  `startFrames`) when a new reader asks for a higher rate or a larger size,
+  never narrower when one leaves.
 - `startFrames` resolves once the capture runs; `call` bounds the start only.
   After a start that fails or times out, the runner calls `stopFrames`, so
   stop a capture that started late too.
@@ -2382,7 +2385,13 @@ async stopFrames(call) {
 - `maxFps` is a ceiling; the runner paces each reader to its own rate on top.
   Leave it unset to let the surface pick.
 - `maxLongSide` caps the longer image side in pixels; never upscale. A
-  capture shared with a running video may keep the video's size.
+  capture shared with a running video may keep the video's size. Unset
+  keeps the surface's size.
+- Call `onClear` when the active screen closes or detaches on its own, so a
+  reader waits for a fresh frame instead of the gone screen's last one.
+- Call `onError` when a running capture fails for good after `startFrames`
+  resolved. The runner ends every reader with that error, then calls
+  `stopFrames`.
 - `scale` is image pixels per logical unit, `1` when omitted. `timestamp` is
   when the surface showed the frame, in milliseconds since the Unix epoch.
 - Follow the active screen as tabs or windows change, and share one capture

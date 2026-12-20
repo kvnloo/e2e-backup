@@ -6,21 +6,13 @@
 
 import { raceAbort, type EngineFrame, type EngineFramesOptions, type ViewportSize } from '@e2e-dev/core/engine';
 
-/** The longer side of a streamed frame when a reader asks no ceiling: enough to watch a page, cheap to encode. */
-const DEFAULT_LONG_SIDE = 1280;
-
-/** The longer side a stream on its own captures at: the reader's ceiling, else the default. */
-export function streamLongSide(maxLongSide: number | undefined): number {
-  return maxLongSide ?? DEFAULT_LONG_SIDE;
-}
-
 /**
- * `size` scaled down to fit `longSide`, never up, in even whole pixels of at
- * least 2: Playwright clears a screencast size's lowest bit, so an odd side
- * loses a pixel and a side of 1 becomes 0.
+ * `size` scaled down to fit `longSide`, never up, or kept without one, in
+ * even whole pixels of at least 2: Playwright clears a screencast size's
+ * lowest bit, so an odd side loses a pixel and a side of 1 becomes 0.
  */
-export function fitLongSide(size: ViewportSize, longSide: number): ViewportSize {
-  const ratio = Math.min(1, longSide / Math.max(size.width, size.height));
+export function fitLongSide(size: ViewportSize, longSide: number | undefined): ViewportSize {
+  const ratio = longSide === undefined ? 1 : Math.min(1, longSide / Math.max(size.width, size.height));
   const even = (side: number): number => Math.max(2, Math.floor((side * ratio) / 2) * 2);
   return { width: even(size.width), height: even(size.height) };
 }
@@ -84,12 +76,19 @@ export interface FrameHolder<S> {
   settle(): Promise<void>;
 }
 
+/** Where a stream's screencast hands its frames, and a failure that ends them. */
+export interface FrameSink {
+  frame(frame: EngineFrame): void;
+  /** The screencast stopped for good and cannot restart. */
+  error(cause: unknown): void;
+}
+
 /** What `LiveFrames` needs of one browser path. */
 export interface LiveFramesParts<K, S> {
   /** The screencast of page `key`. */
   holderOf(key: K): FrameHolder<S>;
-  /** The claim a stream asking `options` puts on a screencast, handing each frame to `frame`. */
-  stream(options: Pick<EngineFramesOptions, 'maxFps' | 'maxLongSide'>, frame: (frame: EngineFrame) => void): S;
+  /** The claim a stream asking `options` puts on a screencast, handing what it has to `sink`. */
+  stream(options: Pick<EngineFramesOptions, 'maxFps' | 'maxLongSide'>, sink: FrameSink): S;
   /** The page `key` closed: its screencast went with it. */
   gone?(key: K): void;
 }
@@ -102,6 +101,8 @@ export interface LiveFramesParts<K, S> {
  */
 export class LiveFrames<K extends object, S> {
   private stream: S | undefined;
+  /** Tells the stream's reader its cached frame shows a page no longer shown. */
+  private clearShown: (() => void) | undefined;
   private target: K | undefined;
   private attached: { readonly key: K; readonly stream: S } | undefined;
   /** Pages whose holders changed since the last `settle`. */
@@ -111,7 +112,10 @@ export class LiveFrames<K extends object, S> {
 
   /** Shows `target` once `work` moved the video; `gone` when the page shown so far closed. */
   async follow(target: K | undefined, work: () => Promise<void>, gone = false): Promise<void> {
-    if (gone && this.target !== undefined && this.target !== target) this.parts.gone?.(this.target);
+    if (this.target !== undefined && this.target !== target) {
+      if (gone) this.parts.gone?.(this.target);
+      this.clearShown?.();
+    }
     this.target = target;
     this.move();
     try {
@@ -126,12 +130,21 @@ export class LiveFrames<K extends object, S> {
    * when its screencast cannot start or `signal` aborts first; either way no
    * capture of this stream is left running.
    */
-  async start({ maxFps, maxLongSide, onFrame }: EngineFramesOptions, signal?: AbortSignal): Promise<void> {
+  async start({ maxFps, maxLongSide, onFrame, onClear, onError }: EngineFramesOptions, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
-    const stream: S = this.parts.stream({ maxFps, maxLongSide }, (frame) => {
-      if (this.stream === stream) onFrame(frame);
-    });
+    const stream: S = this.parts.stream(
+      { maxFps, maxLongSide },
+      {
+        frame: (frame) => {
+          if (this.stream === stream) onFrame(frame);
+        },
+        error: (cause) => {
+          if (this.stream === stream) onError?.(cause);
+        },
+      },
+    );
     this.stream = stream;
+    this.clearShown = onClear;
     this.move();
     const key = this.attached?.key;
     if (key !== undefined) this.touched.delete(key);
@@ -153,6 +166,7 @@ export class LiveFrames<K extends object, S> {
   /** Stops the stream: no frame reaches its reader from here on. */
   stop(): Promise<void> {
     this.stream = undefined;
+    this.clearShown = undefined;
     this.move();
     return this.settle();
   }
@@ -160,6 +174,7 @@ export class LiveFrames<K extends object, S> {
   /** Forgets the stream on a session that closes with its pages. */
   close(): void {
     this.stream = undefined;
+    this.clearShown = undefined;
     this.move();
     this.touched.clear();
   }

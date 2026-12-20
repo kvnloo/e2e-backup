@@ -1,8 +1,9 @@
 /**
  * A page's one screencast shared by the video and live frames, on scripted
  * pages: Playwright gets settings it accepts, a recording that fails to start
- * or a stream that fails to restart leaves the other holder whole, and
- * Chromium never hands a video frames of the stream's size.
+ * or a stream that fails to restart leaves the other holder whole (and
+ * errors the stream), and Chromium never hands a video frames of the
+ * stream's size.
  */
 
 import type { Page } from 'playwright-core';
@@ -72,14 +73,16 @@ describe('Playwright page screencast', () => {
     expect(starts.map((start) => start.path)).toEqual([undefined, undefined]);
   });
 
-  it('ends a recording when the stream cannot restart after it', async () => {
+  it('ends a recording when the stream cannot restart after it, and errors the stream', async () => {
     const { page, starts, fail, isRunning } = playwrightPage();
     const framed = withLiveFrames(noVideo);
     await framed.pageOpened(page);
-    await framed.startFrames({ onFrame: () => undefined });
+    const errors: unknown[] = [];
+    await framed.startFrames({ onFrame: () => undefined, onError: (cause) => errors.push(cause) });
     await screencastOf(page).record(recording);
     fail.stream = true;
     await expect(screencastOf(page).unrecord()).resolves.toBeUndefined();
+    expect(errors).toEqual([new Error('start failed')]);
     expect(isRunning()).toBe(false);
     expect(starts.map((start) => start.path)).toEqual([undefined, '/tmp/video.webm']);
   });

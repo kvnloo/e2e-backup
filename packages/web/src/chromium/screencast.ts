@@ -10,7 +10,7 @@
 
 import type { Protocol } from 'devtools-protocol';
 import { withTimeout, type EngineFrame } from '@e2e-dev/core/engine';
-import { LiveFrames, liveFrame, streamLongSide } from '../frames.ts';
+import { LiveFrames, liveFrame } from '../frames.ts';
 import type { Session } from './cdp/connection.ts';
 
 const CDP_TIMEOUT_MS = 2000;
@@ -28,6 +28,7 @@ interface ScreencastVideo {
 interface ScreencastStream {
   readonly params: ScreencastParams;
   frame(frame: EngineFrame): void;
+  error(cause: unknown): void;
 }
 
 /** A closed or hung page must not hold up a tab switch or the encoder's finalizing. */
@@ -88,11 +89,11 @@ class PageScreencast {
     });
   }
 
-  /** Ends the recording; the stream, if any, goes on at its own settings. `gone` for a page that closed. */
+  /** Ends the recording; the stream, if any, goes on at its own settings, and a failed restart errors its frames. `gone` for a page that closed. */
   unrecord(gone: boolean): Promise<void> {
     if (gone) this.markGone();
     this.video = undefined;
-    return this.inTurn(() => this.apply().catch(() => undefined));
+    return this.inTurn(() => this.apply().catch((cause: unknown) => this.stream?.error(cause)));
   }
 
   /**
@@ -202,9 +203,9 @@ export type ChromiumLiveFrames = LiveFrames<Session, ScreencastStream>;
 export function chromiumLiveFrames(): ChromiumLiveFrames {
   return new LiveFrames<Session, ScreencastStream>({
     holderOf: sessionScreencast,
-    stream: ({ maxLongSide }, frame) => {
-      const side = streamLongSide(maxLongSide);
-      return { params: { format: 'jpeg', quality: STREAM_QUALITY, maxWidth: side, maxHeight: side }, frame };
+    stream: ({ maxLongSide }, sink) => {
+      const bounds = maxLongSide === undefined ? {} : { maxWidth: maxLongSide, maxHeight: maxLongSide };
+      return { params: { format: 'jpeg', quality: STREAM_QUALITY, ...bounds }, frame: sink.frame, error: sink.error };
     },
     gone: (session) => sessionScreencast(session).markGone(),
   });

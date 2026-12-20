@@ -7,6 +7,7 @@ import type { Protocol } from 'devtools-protocol/types/protocol.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Connection } from '../../src/cdp/connection.ts';
 import { electronHandle } from '../../src/engine.ts';
+import { FrameStream } from '../../src/frame-stream.ts';
 import { PageTarget } from '../../src/page.ts';
 import { Recorder } from '../../src/video.ts';
 import { call, testSurface } from './helpers/surface.ts';
@@ -152,6 +153,18 @@ describe('live frames', () => {
 });
 
 describe('screencast lifecycle', () => {
+  it('never restarts a stream stopped after its start failed when the window loads again', async () => {
+    const camera = new Camera();
+    const start = camera.hold('Page.startScreencast');
+    const stream = new FrameStream({ onFrame: () => undefined }, () => true);
+    const following = stream.follow(camera.page);
+    start.answer('renderer busy');
+    await expect(following).rejects.toThrow(/renderer busy/);
+    await stream.stop();
+    camera.page.emit('load');
+    expect(camera.starts).toBe(1);
+  });
+
   it('detaches its listener when stopping fails and starts a new cast on the same page', async () => {
     const camera = new Camera();
     const session = camera.page.session;
