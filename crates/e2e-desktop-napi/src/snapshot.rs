@@ -544,7 +544,11 @@ fn collapse_transparent(node: &mut RawNode) {
     let mut kept = Vec::with_capacity(node.children.len());
     for mut child in std::mem::take(&mut node.children) {
         collapse_transparent(&mut child);
-        if transparent_wrapper(&child) && child.children_count.is_none() && child.elided == 0 {
+        if transparent_wrapper(&child)
+            && child.children_count.is_none()
+            && child.elided == 0
+            && !(child.states.contains(&"focused") && child.states.contains(&"disabled"))
+        {
             if child.subtree_truncated {
                 node.subtree_truncated = true;
             }
@@ -1582,6 +1586,30 @@ mod tests {
 
         let value = serde_json::to_value(&root).expect("serializes to JSON");
         assert!(json_depth(&value) < 16, "collapsed tree JSON depth should stay tiny, got {}", json_depth(&value));
+
+        // A focused, disabled anonymous wrapper is kept so nodes.ts can record focusedDisabled and refuse typing.
+        let mut disabled_root = RawNode {
+            role: "window",
+            name: Some("App".into()),
+            children: vec![RawNode {
+                role: "group",
+                states: vec!["focused", "disabled"],
+                children: vec![RawNode {
+                    role: "group",
+                    children: vec![RawNode { role: "statictext", name: Some("Label".into()), ..RawNode::default() }],
+                    ..RawNode::default()
+                }],
+                ..RawNode::default()
+            }],
+            ..RawNode::default()
+        };
+        collapse_transparent(&mut disabled_root);
+        assert_eq!(disabled_root.children.len(), 1);
+        assert_eq!(disabled_root.children[0].role, "group");
+        assert!(disabled_root.children[0].states.contains(&"focused"));
+        assert!(disabled_root.children[0].states.contains(&"disabled"));
+        assert_eq!(disabled_root.children[0].children.len(), 1);
+        assert_eq!(disabled_root.children[0].children[0].role, "statictext");
     }
 
     #[test]
