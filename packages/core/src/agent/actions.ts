@@ -66,7 +66,7 @@ export interface PlacedPoint extends Placement {
   readonly under?: RedactedNode;
 }
 
-const CONTAINER_ROLES: ReadonlySet<string> = new Set(['row', 'listitem', 'article', 'group', 'region', 'dialog', 'tabpanel']);
+export const CONTAINER_ROLES: ReadonlySet<string> = new Set(['row', 'listitem', 'article', 'group', 'region', 'dialog', 'tabpanel']);
 const MAX_WITHIN_CHARS = 80;
 
 export function withinKey(text: string): string {

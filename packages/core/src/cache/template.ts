@@ -1,3 +1,4 @@
+import { CONTAINER_ROLES } from '../agent/actions.ts';
 import { hasWord } from '../agent/derived.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { isReadonlyArray } from '../internal/objects.ts';
@@ -228,18 +229,25 @@ function mapResult(
 ): ActionTrace | undefined {
   const endPath = trace.endPath === undefined ? undefined : map(trace.endPath, 'path');
   if (trace.endPath !== undefined && endPath === undefined) return undefined;
+  const scopes = new Set(trace.endAnchors?.map((anchor) => anchor.within));
   const endAnchors = each(trace.endAnchors ?? [], (anchor) => {
+    const result = { ...anchor };
+    if (anchor.within !== undefined) {
+      const within = map(anchor.within, 'anchor');
+      if (within === undefined) return undefined;
+      result.within = within;
+    }
     if (anchor.value !== undefined) {
       const pointer = filledParam(trace, anchor);
-      if (pointer === undefined && anchor.role !== 'textbox') return anchor;
+      if (pointer === undefined && anchor.role !== 'textbox') return result;
       const value = pointer === undefined ? map(anchor.value, 'anchor') : mapFill(anchor.value, pointer);
-      return value === undefined ? undefined : { ...anchor, value };
+      return value === undefined ? undefined : { ...result, value };
     }
-    if (anchor.role !== undefined && !OUTPUT_ROLES.has(anchor.role)) return anchor;
-    const result = { ...anchor };
+    const output = anchor.role === undefined || OUTPUT_ROLES.has(anchor.role);
+    const container = anchor.role !== undefined && CONTAINER_ROLES.has(anchor.role);
     for (const field of ['name', 'text'] as const) {
       const text = anchor[field];
-      if (text === undefined) continue;
+      if (text === undefined || (!output && !(container && scopes.has(text)))) continue;
       const mapped = map(text, 'anchor');
       if (mapped === undefined) return undefined;
       result[field] = mapped;

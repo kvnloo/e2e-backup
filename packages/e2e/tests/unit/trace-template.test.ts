@@ -259,8 +259,13 @@ describe('templateTrace and expandTrace', () => {
 
   it('keeps the form scope fixed and refuses a scope the step never named', () => {
     const form = trace('Acme');
+    const result = (value: string) => [
+      { role: 'group', name: value },
+      { role: 'textbox', name: 'Name', within: value, value },
+    ];
     const scoped = {
       ...form,
+      endAnchors: result('Acme'),
       actions: form.actions.map((action) =>
         action.name === 'type' ? { ...action, target: { ...action.target, within: 'Billing' } } : action,
       ),
@@ -268,7 +273,9 @@ describe('templateTrace and expandTrace', () => {
     const billing = (value: string) => ({ ...inputs(value), params: { name: value, form: 'Billing' } });
     expect(templateTrace(scoped, inputs('Acme'), new Map())).toBeUndefined();
     const recorded = templateTrace(scoped, billing('Acme'), new Map())!;
-    expect(expandTrace(recorded, billing('Globex'))?.actions).toEqual(scoped.actions);
+    const replay = expandTrace(recorded, billing('Globex'));
+    expect(replay?.actions).toEqual(scoped.actions);
+    expect(replay?.endAnchors).toEqual(result('Globex'));
     expect(expandTrace(recorded, billing('Billing'))).toBeUndefined();
   });
 
