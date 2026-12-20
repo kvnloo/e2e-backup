@@ -529,22 +529,24 @@ describe('e2e session CLI gateway', { timeout: 60_000 }, () => {
     await runCli(['session', 'close', '--all'], { cwd: project.dir, env });
   });
 
-  it('opens a configless session with --engine and --url in a directory without e2e.config.ts', async () => {
+  it('opens an ad-hoc session with --engine and --url both with and without e2e.config.ts', async () => {
     const sessionDir = makeSessionDir();
     const env = baseEnv(sessionDir);
     const bareDir = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-cli-bare-'));
 
     try {
-      const opened = await runCli(['session', 'open', '--engine', '@e2e-dev/web', '--url', app.url], { cwd: bareDir, env });
-      expect(opened.status, opened.stderr).toBe(0);
-      expect(opened.stdout).toContain('no config file: one target on @e2e-dev/web');
+      for (const cwd of [bareDir, project.dir]) {
+        const opened = await runCli(['session', 'open', '--engine', '@e2e-dev/web', '--url', app.url], { cwd, env });
+        expect(opened.status, opened.stderr).toBe(0);
+        expect(opened.stdout).toContain('ad-hoc engine session (no config file loaded): one target on @e2e-dev/web');
 
-      const obs = await runCli(['session', 'call', 'observe'], { cwd: bareDir, env });
-      expect(obs.status, obs.stderr).toBe(0);
-      expect(obs.stdout).toContain('Current screen');
+        const obs = await runCli(['session', 'call', 'observe'], { cwd, env });
+        expect(obs.status, obs.stderr).toBe(0);
+        expect(obs.stdout).toContain('Current screen');
 
-      const closed = await runCli(['session', 'close'], { cwd: bareDir, env });
-      expect(closed.status, closed.stderr).toBe(0);
+        const closed = await runCli(['session', 'close'], { cwd, env });
+        expect(closed.status, closed.stderr).toBe(0);
+      }
     } finally {
       fs.rmSync(bareDir, { recursive: true, force: true });
     }
@@ -577,7 +579,7 @@ describe('e2e session CLI gateway', { timeout: 60_000 }, () => {
 
     const refused: readonly (readonly [args: readonly string[], message: string])[] = [
       [['open', '--url', 'http://localhost:3000'], 'e2e session open: --url requires --engine'],
-      [['open', '--engine', '@e2e-dev/web', '--url', 'http://localhost:3000'], 'e2e session open: --engine opens a session where there is no config file'],
+      [['open', '--engine', '@e2e-dev/web', '--target', 'web'], 'e2e session open: --target names part of a config file'],
       [['list', '--all', '--config', 'e2e.config.ts'], "option '--config <path>' cannot be used with option '--all'"],
       [['close', '--all', '--session', 'abc'], "option '--session <id>' cannot be used with option '--all'"],
       [['call'], "missing required argument 'tool'"],

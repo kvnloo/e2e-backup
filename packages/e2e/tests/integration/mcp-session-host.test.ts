@@ -532,12 +532,12 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(errors['open']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     expect(errors['extend']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
     expect(errors['extendScreen']).toMatchObject({ code: 'AUTH_CREDENTIAL_UNAVAILABLE' });
-    expect(await isolated.catalog(adhocSession, undefined)).not.toContain('admin');
-    const detail = await isolated.catalog(adhocSession, 'whoami');
+    expect((await isolated.catalog(adhocSession, undefined)).text).not.toContain('admin');
+    const detail = (await isolated.catalog(adhocSession, 'whoami')).text;
     expect(detail).toContain('"guest"');
     expect(detail).not.toContain('"admin"');
 
-    const adhocHelper = await isolated.call(
+    const { result: adhocHelper } = await isolated.call(
       adhocSession,
       'run_code',
       { code: `const { username } = await import(${JSON.stringify(helperPath)}); return username();` },
@@ -546,7 +546,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(adhocHelper.isError).toBe(true);
     expect(adhocHelper.content.map((part) => ('text' in part ? part.text : '')).join('\n')).toContain('AUTH_CREDENTIAL_UNAVAILABLE');
 
-    const projectHelper = await isolated.call(
+    const { result: projectHelper } = await isolated.call(
       projectSession,
       'run_code',
       { code: `const { username } = await import(${JSON.stringify(helperPath)}); return username();` },
@@ -566,7 +566,7 @@ describe('SessionHost', { timeout: 60_000 }, () => {
       },
     };
     try {
-      const scheduled = await isolated.call(
+      const { result: scheduled } = await isolated.call(
         projectSession,
         'run_code',
         {

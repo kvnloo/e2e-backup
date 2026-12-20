@@ -702,7 +702,7 @@ bunx e2e session close [--session <id>] [--all]
 
 | Subcommand | Description |
 | --- | --- |
-| `open` | Opens a session on a target from `e2e.config.ts`, a held test (`--attach <id>`), or an engine package without a config (`--engine` with `--url` or `--app <json>`). Also accepts `--config`, `--target`, `--headed`, `--path`, `--test`, and `--json`. |
+| `open` | Opens a session on a target from `e2e.config.ts`, a held test (`--attach <id>`), or an ad-hoc engine session without loading a config file (`--engine` with `--url` or `--app <json>`, with or without `e2e.config.ts`). Also accepts `--config`, `--target`, `--headed`, `--path`, `--test`, and `--json`. |
 | `list` | Lists open sessions for the current scope. `list --json` includes `scope` for each session. `--all` queries every live daemon, adds a `SCOPE` column in text, and includes `skipped` in JSON if a daemon could not be queried. `--all` excludes `--config`. |
 | `tools [tool]` | Lists every tool available for the open session's config and engine, or prints one tool's full description and JSON Schema. Pass `--json` for machine-readable output. |
 | `call <tool> [args]` | Validates arguments against the tool's schema, runs the tool, and prints its redacted result. Pass a JSON object or `-` to read JSON from stdin; pass `--file <field=path>` (or `field=-` for stdin) for multi-line values such as `run_code` (which executes unconfined in the daemon or held test worker, like `e2e mcp`). Inline images from `screenshot` are saved at mode `0600` to `--out <path>` (a client-side path, unlike `screenshot`'s project-relative `path` argument) or the session artifact directory and printed as file paths. |

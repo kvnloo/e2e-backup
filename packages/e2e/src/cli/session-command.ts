@@ -72,7 +72,7 @@ export function registerSessionCommand(
     .command('open')
     .summary('open a live session on a target or an engine package')
     .description(
-      'Start a live session (booting the scope daemon if one is not running) and print the session ID, available tools, and first screen. In a project without an e2e config file, pass --engine with --url or --app.',
+      'Start a live session (booting the scope daemon if one is not running) and print the session ID, available tools, and first screen. Pass --engine with --url or --app to open an ad-hoc session without loading a config file (works with or without e2e.config.ts).',
     )
     .option('--config <path>', 'config file (default: the nearest e2e.config.ts, .mts, .js, or .mjs)')
     .option('--target <name>', 'target name from the config; required when the config declares several')
@@ -82,7 +82,7 @@ export function registerSessionCommand(
     .option('--attach <id>', 'attach to a held test by the ID in its pause header; excludes other target flags')
     .option(
       '--engine <pkg-or-json>',
-      'only without a config file: engine package name ("@e2e-dev/web") or JSON factory call (\'{"package":"@e2e-dev/mobile","options":{"platform":"ios"}}\')',
+      'open an ad-hoc session without loading a config file (works with or without e2e.config.ts): engine package name ("@e2e-dev/web") or JSON factory call (\'{"package":"@e2e-dev/mobile","options":{"platform":"ios"}}\')',
     )
     .option('--app <json>', 'with --engine: the engine\'s app option as JSON (e.g. \'{"url":"http://localhost:3000"}\')')
     .option('--url <url>', 'with --engine: shorthand for app.url')
