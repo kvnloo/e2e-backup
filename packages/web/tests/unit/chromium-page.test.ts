@@ -2176,6 +2176,27 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('runs the change handler of a filled main-frame date input with user activation', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<input id="day" type="date"><input id="starts" type="time"><output id="out"></output>';
+        document.querySelector('#day').addEventListener('change', () => {
+          try {
+            document.querySelector('#starts').showPicker();
+            document.querySelector('#out').textContent = 'Opened';
+          } catch (error) {
+            document.querySelector('#out').textContent = error.name;
+          }
+        });
+      })()`);
+      await performOnNode(own, registry, (await onlyNode(own, '#day')).ref, { kind: 'fill', value: '2030-03-10', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `[document.querySelector('#day').value, document.querySelector('#out').textContent]`)).toEqual(['2030-03-10', 'Opened']);
+    } finally {
+      await own.close();
+    }
+  });
+
   it('waits one frame in stableBox for paint-only CSS animations while keeping two frames for geometric, opacity, filter, SVG hit-region, and throwing animations', async () => {
     const own = await tab('/plain');
     try {
