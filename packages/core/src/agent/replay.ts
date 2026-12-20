@@ -331,6 +331,11 @@ export class ReplayTarget implements ExecutorTarget {
     this.#descriptor = descriptor;
   }
 
+  /** A remount may change a counter the recording explicitly allows to vary. */
+  get actionLabelPattern(): string | undefined {
+    return this.#descriptor.actionLabelPattern;
+  }
+
   matches(id: string, nodes: ObservedNodes): boolean {
     const match = relocateDescriptor(this.#descriptor, nodes);
     return match.kind === 'found' && match.id === id;
@@ -1055,7 +1060,7 @@ async function pollSettled<T>(
     await sleep(delay, host.signal);
     screen = await captureBefore(host, 'raw', deadline, target);
   }
-  if (wrongPath) throw new ReplayGuardError('the recorded screen did not appear before the next action');
+  if (wrongPath) throw new ReplayGuardError('the recorded screen did not appear before the next action', 'target-not-found');
   return undefined;
 }
 

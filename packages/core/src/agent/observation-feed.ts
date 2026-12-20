@@ -344,8 +344,11 @@ export class ObservationFeed {
       if (!this.traceEligible || observation.path !== previous.path || scope === 'ambiguous') return undefined;
       const target = recordingTarget(scopedBase, scope, this.runtime);
       if (!target || (scope?.within !== undefined && !target.within)) return undefined;
-      const match = relocateDescriptor(target, observation.nodes);
-      if (match.kind !== 'found' || matchedTierRank(target, observation.nodes) !== 0) return undefined;
+      // The original match below enforces the explicit counter pattern on the new node.
+      const { actionLabel: _label, ...identity } = target;
+      const retry = original?.actionLabelPattern ? identity : target;
+      const match = relocateDescriptor(retry, observation.nodes);
+      if (match.kind !== 'found' || matchedTierRank(retry, observation.nodes) !== 0) return undefined;
       if (original && !original.matches(match.id, observation.nodes)) return undefined;
       const node = observation.nodes.get(match.id);
       return node && { node, observation };
