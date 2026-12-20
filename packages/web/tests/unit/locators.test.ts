@@ -226,6 +226,14 @@ describe('projectExpression', () => {
     expect(chainOf(projectExpression(page, tablist).locator)).toEqual([ROOTS, 'role(tablist)']);
   });
 
+  it('drops zero-width spaces and soft hyphens from a role name, as Playwright drops them from the name it matches', () => {
+    const broken: LocatorExpression = {
+      kind: 'query',
+      query: { kind: 'role', value: { kind: 'string', value: 'button', exact: true }, name: { kind: 'string', value: 'Pass\u00adwort\u200b', exact: true } },
+    };
+    expect(chainOf(projectExpression(page, broken).locator)).toEqual([ROOTS, exactRoleName('button', 'Passwort')]);
+  });
+
   it('defers positions on a displayValue query until its candidates are value-filtered', () => {
     const projected = projectExpression(page, {
       kind: 'index',

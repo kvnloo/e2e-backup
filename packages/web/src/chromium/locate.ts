@@ -474,7 +474,7 @@ function normalizeWebRoleName(raw: string): string {
   return raw.replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ');
 }
 
-/** Matches a role query's `name` per the web contract: raw RegExp, or glyph-tolerant Unicode `u`/`iu` string match on the browser's normalized accessible name. */
+/** Matches a role query's `name` per the web contract: raw RegExp, or glyph-tolerant Unicode `u`/`iu` string match of the normalized query on the browser's normalized accessible name. */
 function compileWebRoleNameMatcher(pattern: TextPattern): (raw: string) => boolean {
   if (pattern.kind === 'regexp') {
     const re = new RegExp(pattern.source, pattern.flags);
@@ -484,9 +484,8 @@ function compileWebRoleNameMatcher(pattern: TextPattern): (raw: string) => boole
     };
   }
   const gap = '[\\s\\p{Co}]';
-  const body = pattern.value
-    .trim()
-    .split(/\s+/u)
+  const body = normalizeWebRoleName(pattern.value)
+    .split(' ')
     .map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
     .join(`${gap}+`);
   const re = pattern.exact

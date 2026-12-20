@@ -138,10 +138,11 @@ const GLYPH_OR_SPACE = '[\\s\\p{Co}]';
  * "\uf090 Login", the button a person reads as Login. A glyph may stand
  * wherever the name has a space or begins or ends. Exact is whole and
  * case-sensitive, else a case-insensitive substring, as Playwright matches a
- * string name.
+ * string name. Zero-width spaces and soft hyphens are dropped from the query,
+ * as Playwright drops them from the name it compares against.
  */
 function glyphTolerantName(name: string, exact: boolean): RegExp {
-  return tolerantPattern(name, exact, GLYPH_OR_SPACE);
+  return tolerantPattern(name.replace(/[\u200b\u00ad]/g, ''), exact, GLYPH_OR_SPACE);
 }
 
 /**
