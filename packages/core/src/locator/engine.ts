@@ -349,7 +349,7 @@ export class LocatorEngine {
         });
       } catch (cause) {
         // A retry the deadline cut off saw nothing new: the wait ends on the failure it was retrying.
-        if (retried !== undefined && reads.cutOff(cause)) throw translateLocatorError(retried, expression);
+        if (retried !== undefined && reads.cutOff(cause)) throw translateLocatorError(retried, expression, true);
         const engineError = asEngineError(cause);
         if (engineError?.retryable === true) {
           if (missingFrame === 'empty' && engineError.code === 'FRAME_NOT_FOUND') return [];
@@ -359,6 +359,8 @@ export class LocatorEngine {
             await sleep(Math.min(pollDelay(now - startedMs), reads.deadline.remaining(now)), signal);
             continue;
           }
+          // The deadline ran out on a failure the engine asked to read again, so the error says what that read was waiting for.
+          throw translateLocatorError(cause, expression, true);
         }
         throw translateLocatorError(cause, expression);
       }
@@ -997,7 +999,7 @@ function lateAction(kind: string, target: string): TestError {
 }
 
 /** Translates an engine error into the runner-owned public taxonomy. */
-export function translateLocatorError(cause: unknown, expression?: LocatorExpression): E2EError {
+export function translateLocatorError(cause: unknown, expression?: LocatorExpression, waited = false): E2EError {
   const suffix = expression === undefined ? '' : `: ${describeExpression(expression)}`;
-  return translateEngineError(cause, suffix);
+  return translateEngineError(cause, suffix, waited);
 }

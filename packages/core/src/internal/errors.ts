@@ -334,18 +334,34 @@ export function combineExitCodes(codes: readonly number[]): 0 | 1 | 2 | 3 | 4 | 
 }
 
 /**
+ * The engine's reason for asking to read again, in brackets after the
+ * runner's own text. Empty when the engine gave none.
+ */
+function staleReason(message: string): string {
+  const reason = message.trim();
+  return reason === '' ? '' : ` (${reason})`;
+}
+
+/**
  * Canonical EngineError -> runner taxonomy mapping.
  * Applies to every engine surface: lifecycle, app, screen, artifacts,
  * state capture/restore, and observation. Non-EngineError causes become
  * non-retryable infrastructure ENGINE_FAILURE.
+ *
+ * `waited` marks a locator read whose deadline ran out on a retryable
+ * `cause`. Its `NODE_STALE` then carries the engine's message: that is what
+ * the read was waiting for (a window read only in part, a document still
+ * loading), which "stale" alone does not say. Any other `NODE_STALE` keeps
+ * the fixed text, as an engine's message can name a node id that differs
+ * from run to run.
  */
-export function translateEngineError(cause: unknown, suffix = ''): E2EError {
+export function translateEngineError(cause: unknown, suffix = '', waited = false): E2EError {
   if (isE2EError(cause)) return classifyError(cause);
   const engineError = asEngineError(cause);
   if (engineError !== undefined) {
     switch (engineError.code) {
       case 'NODE_STALE':
-        return new TestError('LOCATOR_NOT_FOUND', `node became stale${suffix}`, { cause });
+        return new TestError('LOCATOR_NOT_FOUND', `node became stale${waited ? staleReason(engineError.message) : ''}${suffix}`, { cause });
       case 'FRAME_NOT_FOUND':
         return new TestError('LOCATOR_NOT_FOUND', `${engineError.message}${suffix}`, { cause });
       case 'FRAME_AMBIGUOUS':

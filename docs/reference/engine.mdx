@@ -1691,6 +1691,10 @@ export type EngineErrorCode =
 repeatable read. Any other retryable claim is coerced to a non-retryable
 `ENGINE_FAILURE`.
 
+A locator read whose deadline runs out on a retryable `NODE_STALE` fails with
+`node became stale (<your message>)`, so write the message as what the read
+was waiting for.
+
 #### Timeouts at a deadline
 
 An `OPERATION_TIMEOUT` on a locate or read that started with under 100 ms, or
