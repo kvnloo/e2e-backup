@@ -19,7 +19,8 @@ export interface MaskState {
  * Paints a black box over every element `selector` matches in the document
  * and in each open shadow root, hides the text caret, and stops animations:
  * a finite one jumps to its end, an endless one to its start, so a field an
- * animation moves stays under the box measured for it.
+ * animation moves stays under the box measured for it. A scroll-driven one
+ * keeps the progress its scroller gives it.
  */
 export function placeMasks(selector: string): MaskState {
   // The cleanup of masks still in place, kept on the global of the realm the masks run in between the two calls. In the page's own realm, where closed shadow roots are recorded, the page can reach it too.
@@ -79,6 +80,10 @@ export function placeMasks(selector: string): MaskState {
     for (const animation of animations) {
       // A paused animation holds still already; one the capture cancelled is played again after it, which would start it.
       if (animation.effect === null || animation.playbackRate === 0 || animation.playState === 'paused') continue;
+      // A scroll-driven animation (a view timeline is a scroll timeline too) moves only as its scroller does, which
+      // moves a field out from under its mask anyway. Ended or cancelled, it would draw its element at a progress the
+      // page does not show.
+      if (typeof ScrollTimeline === 'function' && animation.timeline instanceof ScrollTimeline) continue;
       const end = animation.effect.getComputedTiming().endTime;
       try {
         if (Number.isFinite(Number(end))) {
