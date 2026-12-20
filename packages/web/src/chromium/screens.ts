@@ -1,4 +1,4 @@
-import type { EngineCall, EngineScreen, EngineScreens } from '@e2e-dev/core/engine';
+import { EngineError, type EngineCall, type EngineScreen, type EngineScreens } from '@e2e-dev/core/engine';
 import { NO_PAGE_OPEN } from '../tab-target.ts';
 import { translateCdpError } from './errors.ts';
 import { invalidState } from '../support.ts';
@@ -36,7 +36,12 @@ export function chromiumScreensOf(surface: ChromiumSurface): Required<EngineScre
         activeId: listed[tabs.findIndex((tab) => surface.shownTab() === tab)]?.id,
       };
     }),
-    focus: ({ id }, call) => surface.guard(call, 'screen', (current) => surface.showTab(surface.target(id).tab, current.signal)),
+    focus: ({ id, foreground }, call) => surface.guard(call, 'screen', (current) => {
+      if (foreground === true && !surface.worker.headed && surface.worker.settings.connect === undefined && surface.worker.leases === undefined) {
+        throw new EngineError('UNSUPPORTED_CAPABILITY', 'cannot bring a headless browser window to the front; open the session with headed: true', { retryable: false });
+      }
+      return surface.showTab(surface.target(id).tab, current.signal, { foreground: foreground === true });
+    }),
     close: ({ id }, call) => surface.guard(call, 'screen', () => surface.closeTab(surface.target(id).tab)),
     open: (call) => surface.guard(call, 'screen', async (current) => {
       const tab = await surface.openTab(current.signal);

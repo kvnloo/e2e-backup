@@ -1093,14 +1093,20 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     return this.createTab(binding, 'blank', signal);
   }
 
-  async showTab(tab: ChromiumTab, signal: AbortSignal): Promise<void> {
+  async showTab(tab: ChromiumTab, signal: AbortSignal, options?: { readonly foreground?: boolean }): Promise<void> {
     const open = (): void => {
       if (!this.isOpen(tab)) throw new TestError('ACTION_FAILED', 'the tab is closed');
     };
+    signal.throwIfAborted();
     open();
     await this.inTurn(async () => {
+      signal.throwIfAborted();
       open();
       await this.show(tab, signal);
+      if (options?.foreground === true && !tab.page.isClosed()) {
+        signal.throwIfAborted();
+        await tab.page.bringToFront();
+      }
     }, true);
   }
 
