@@ -561,9 +561,12 @@ await agent.act('create a company named {name}', {
 The [replay cache](/cache) supports simple forms where the agent fills
 each fresh input by reference. Other typed values must come from plain
 params. Name fixed options and the final button in the instruction or
-plain params. Copied inputs, ambiguous targets and steps that also call
-project tools run live. Re-record older steps that used `unique()` before
-running with `--strict-cache`.
+plain params. For steps with fresh inputs, replay checks recorded alerts
+exactly so a confirmation for an old ID cannot stand in for the new one.
+
+Copied inputs, keyboard fallbacks, ambiguous targets and steps that also
+call project tools run live. Re-record older steps that used `unique()`
+before running with `--strict-cache`.
 
 ```ts
 import { unique } from 'e2e';

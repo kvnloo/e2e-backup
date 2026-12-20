@@ -164,6 +164,16 @@ describe('field text', () => {
     expect(text.prompts).toHaveLength(1);
     expect(fixture.turns[0]?.calls?.[0]).toContain('Buy milk');
   });
+  it('passes an explicit fresh field reference through to the runner', async () => {
+    const scripted = scriptedDecision(actOnce('type'));
+    const text = scriptedOutputs([{ param: '/reminder/name', text: null }]);
+    const fixture = context({ tree: FIELD, model: text.model, params: { reminder: { name: 'Daily' } } });
+    const step = { ...fixture.ctx.step, inputParams: ['/reminder/name'] };
+    const verdict = await decisionExecutor({ model: scripted.model }).runStep({ ...fixture.ctx, step });
+    expect(verdict.status).toBe('passed');
+    expect(JSON.stringify(text.prompts)).toContain('/reminder/name');
+    expect(fixture.actions.type).toHaveBeenCalledWith({ id: 'name' }, { param: '/reminder/name' });
+  });
   it('keeps secret values out of the text prompt', async () => {
     const scripted = scriptedDecision(actOnce('type'));
     const text = scriptedText(['irrelevant']);

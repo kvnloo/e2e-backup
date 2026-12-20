@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-12-20T19:10:52.519Z",
+  "createdAt": "2026-12-20T19:34:15.498Z",
   "payload": {
     "actions": [
       {
@@ -45,7 +45,7 @@
       "testId": "tests-agent/unique-cache.e2e.ts::act%20adds%20an%20address%20with%20a%20run-unique%20label",
       "targetId": "web",
       "instructionDigest": "11b01dc434012d6af5d08cacb58e81edfd7afa2fd09129ae47fab02a2e5db711",
-      "paramsDigest": "49ed432ec36207f5728e4da6da98006ed0d126739d72fdcdb919e032bfd6a511",
+      "paramsDigest": "bea39c97ba0645d42699088fb7204d59062f845316897e016f3ed24e12fe6ab8",
       "callIndex": 0,
       "agent": "default"
     },
@@ -73,7 +73,7 @@
         "text": "7 Pine Way, Bend"
       }
     ],
-    "endWaitMs": 10164,
+    "endWaitMs": 10168,
     "keyedBy": {
       "cacheSchema": "trace-1",
       "policyVersion": "conservative/6",

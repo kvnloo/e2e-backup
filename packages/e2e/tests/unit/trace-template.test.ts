@@ -83,10 +83,10 @@ describe('templateParams and the key', () => {
   it('puts a placeholder where each unique value was and leaves everything else literal', () => {
     const templates = [{ pointer: '/name', value: 'E2E abc' }, { pointer: '/owner/tags/1', value: 'new' }];
     expect(templateParams({ name: 'E2E abc', qty: 2, s: admin, owner: { tags: ['vip', 'new'] } }, templates)).toEqual({
-      name: '{{param:/name}}',
+      name: '{{param:fill:/name}}',
       qty: 2,
       s: admin,
-      owner: { tags: ['vip', '{{param:/owner/tags/1}}'] },
+      owner: { tags: ['vip', '{{param:fill:/owner/tags/1}}'] },
     });
     expect(templateParams(undefined, [])).toEqual({});
   });
@@ -95,6 +95,7 @@ describe('templateParams and the key', () => {
     const key = (name: string, plan: string) =>
       paramsDigest(templateParams({ name, plan }, [{ pointer: '/name', value: name }]));
     expect(key('E2E abc', 'pro')).toBe(key('E2E xyz', 'pro'));
+    expect(key('E2E abc', 'pro')).not.toBe(paramsDigest({ name: '{{param:/name}}', plan: 'pro' }));
     expect(key('E2E abc', 'pro')).not.toBe(key('E2E abc', 'starter'));
     expect(key('E2E abc', 'pro')).not.toBe(paramsDigest(templateParams({ name: 'E2E abc', plan: 'pro' }, [])));
   });
@@ -111,10 +112,10 @@ describe('templateParams and the key', () => {
         ],
       ),
     ).toEqual({
-      'x|slug': '{{param:/x~2slug}}',
-      'a|b': { name: '{{param:/a~2b/name}}' },
-      'p%25q': '{{param:/p%25q}}',
-      name: '{{param:/name}}',
+      'x|slug': '{{param:fill:/x~2slug}}',
+      'a|b': { name: '{{param:fill:/a~2b/name}}' },
+      'p%25q': '{{param:fill:/p%25q}}',
+      name: '{{param:fill:/name}}',
     });
   });
 });
@@ -181,7 +182,7 @@ describe('templateText and expandText', () => {
   it('keeps an ordinary internal brace and distinguishes a literal ~3 from an escaped brace', () => {
     const params = { 'a}b': unique('Internal'), 'a~3': unique('Tilde'), 'a}': unique('Brace') };
     const { projected, templates } = validateParams(params, 'agent.act');
-    expect(templateParams(projected, templates)).toEqual({ 'a}b': '{{param:/a}b}}', 'a~3': '{{param:/a~03}}', 'a}': '{{param:/a~3}}' });
+    expect(templateParams(projected, templates)).toEqual({ 'a}b': '{{param:fill:/a}b}}', 'a~3': '{{param:fill:/a~03}}', 'a}': '{{param:fill:/a~3}}' });
     expect(expandText(templateText('Brace / Tilde / Internal', templates), values(templates))).toBe('Brace / Tilde / Internal');
   });
 
@@ -211,6 +212,20 @@ describe('templateTrace and expandTrace', () => {
     expect(expandTrace(recorded, { ...inputs('Globex'), templates: [] })).toBeUndefined();
     const edited = { ...recorded, endAnchors: [{ role: 'combobox', name: 'Plan', value: '{{param:/name}}' }] };
     expect(expandTrace(edited, inputs('Globex'))).toBeUndefined();
+  });
+
+  it('binds announcement text and collapsed field values without changing the input', () => {
+    const result = (company: string) => [
+      { role: 'textbox', name: 'Name', value: company },
+      { role: 'textbox', name: 'Receipt', value: `Created ${company}` },
+      { role: 'alert', text: `Created ${company}` },
+      { role: 'alertdialog', name: `Created ${company}` },
+    ];
+    const form = { ...trace('Alpha Team'), endAnchors: result('Alpha Team') };
+    const recorded = templateTrace(form, inputs('Alpha  Team'), new Map())!;
+    expect(expandTrace(recorded, inputs('Beta   Team'))?.endAnchors).toEqual(result('Beta Team'));
+    const plain = templateTrace(form, inputs('Alpha Team'), new Map())!;
+    expect(expandTrace(plain, inputs('Beta   Team'))?.endAnchors).toEqual(result('Beta Team'));
   });
 
   it('skips a trace when a fresh input was copied as a literal or used to decide a plan', () => {

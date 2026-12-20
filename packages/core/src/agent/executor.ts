@@ -536,7 +536,7 @@ export interface StepExecutorContext {
 /** The part of an executor context required by grammar and project tools. */
 export type ActionContext = Pick<StepExecutorContext, 'target' | 'actions' | 'observe' | 'attachScreenshot'> & {
   readonly budgets: Pick<ExecutorBudgets, 'runTool'>;
-  readonly step: Pick<ExecutorStep, 'kind' | 'vision' | 'secrets' | 'inputParams'>;
+  readonly step: Pick<ExecutorStep, 'kind' | 'vision' | 'secrets' | 'inputParams'> & Partial<Pick<ExecutorStep, 'params'>>;
 };
 
 export type StepVerdictStatus = 'passed' | 'failed' | 'blocked';

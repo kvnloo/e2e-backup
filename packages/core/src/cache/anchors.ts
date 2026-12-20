@@ -23,7 +23,7 @@ export interface RecordedDelta {
 
 const ANCHOR_FIELDS: readonly DescriptorField[] = ['role', 'name', 'text', 'testId', 'placeholder', 'inputPurpose'];
 
-const ANNOUNCEMENT_ROLES: ReadonlySet<string> = new Set(['alert', 'alertdialog', 'status']);
+export const ANNOUNCEMENT_ROLES: ReadonlySet<string> = new Set(['alert', 'alertdialog', 'status']);
 
 const ALERT_ROLES: ReadonlySet<string> = new Set(['alert', 'alertdialog']);
 
@@ -191,10 +191,11 @@ export function deltaMismatch(
   delta: RecordedDelta,
   nodes: ReadonlyMap<string, RedactedNode>,
   beforeNodes: ReadonlyMap<string, RedactedNode>,
+  { exactAlerts = false }: { readonly exactAlerts?: boolean } = {},
 ): DeltaMismatch | undefined {
   const live = projectAnchors(nodes);
   const appeared = delta.endAnchors ?? [];
-  const missing = appeared.filter((anchor) => !appearedIn(anchor, live));
+  const missing = appeared.filter((anchor) => !appearedIn(anchor, live, exactAlerts));
   const present = (delta.goneAnchors ?? []).filter((anchor) => anchorIn(anchor, live));
   const before = projectAnchors(beforeNodes).filter((anchor) => isAlert(anchor.descriptor));
   const unrecordedAlerts = live
@@ -202,7 +203,7 @@ export function deltaMismatch(
       (anchor) =>
         isAlert(anchor.descriptor) &&
         !before.some((earlier) => anchorIn(anchor.descriptor, [earlier])) &&
-        !appeared.some((recorded) => appearedIn(recorded, [anchor])),
+        !appeared.some((recorded) => appearedIn(recorded, [anchor], exactAlerts)),
     )
     .map((anchor) => anchor.descriptor);
   return missing.length === 0 && present.length === 0 && unrecordedAlerts.length === 0 ? undefined : { missing, present, unrecordedAlerts };
@@ -237,17 +238,18 @@ function anchorIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[]): 
   return anchorOnTiers(anchor, nodes, (tier) => tier.kind !== 'shape');
 }
 
-function appearedIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[]): boolean {
-  return anchorOnTiers(anchor, nodes, () => true);
+function appearedIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], exactAlerts = false): boolean {
+  return anchorOnTiers(anchor, nodes, () => true, exactAlerts);
 }
 
 function anchorOnTiers(
   anchor: TraceTargetDescriptor,
   nodes: readonly AnchorNode[],
   tried: (tier: DescriptorTier) => boolean,
+  exactAlerts = false,
 ): boolean {
   const states = statesKey(anchor.states);
-  const shape = isAlert(anchor) ? alertShape : (descriptor: TraceTargetDescriptor) => descriptor;
+  const shape = !exactAlerts && isAlert(anchor) ? alertShape : (descriptor: TraceTargetDescriptor) => descriptor;
   return descriptorTiers(anchor).some(
     (tier) =>
       tried(tier) &&

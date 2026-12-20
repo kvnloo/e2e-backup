@@ -372,6 +372,10 @@ describe('deltaMismatch', () => {
     expect(holds([savedAnchor], [savedMarker, declined])).toBe(false);
     expect(holds([savedAnchor], [savedMarker, declined], [declined])).toBe(true);
     expect(holds([savedAnchor, { role: 'alert', text: 'Card declined' }], [savedMarker, declined])).toBe(true);
+
+    const created = { role: 'alert', text: 'Created Beta123456789' };
+    const stale = node('a', { role: 'alert', text: 'Created Alpha12345678' });
+    expect(deltaMismatch({ endAnchors: [created] }, nodes([stale]), nodes([]), { exactAlerts: true })?.missing).toEqual([created]);
   });
 
   it('masks volatile clock times, ISO instants, and ordinal dates as placeholders when comparing alerts', () => {

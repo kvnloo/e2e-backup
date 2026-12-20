@@ -1,6 +1,7 @@
 import { redactToolResult } from './redaction.ts';
 import type { StepResult, Tool, ToolSet } from 'ai';
 import { z } from 'zod';
+import { paramPointer } from '../cache/template.ts';
 import { isTapActionName, type NodeActionName, type PointActionName } from '../cache/trace.ts';
 import { KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
@@ -387,7 +388,7 @@ export function grammarTools(
         const param = 'param' in input ? input.param : undefined;
         if (param !== undefined) {
           if (id === undefined || value !== undefined) throw new TestError('INVALID_ARGUMENT', 'type with param needs a target and no value');
-          return acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => context.actions.type({ id }, { param }));
+          return acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, { param }, `#${id}`));
         }
         if (value === undefined) throw new TestError('INVALID_ARGUMENT', 'type needs a value or param');
         return id === undefined
@@ -619,7 +620,7 @@ export function grammarTools(
 async function typeIntoNode(
   context: ActionContext,
   target: { readonly id: string },
-  value: string,
+  value: Parameters<ActionContext['actions']['type']>[1],
   label: string,
 ): Promise<ActionOutcome | undefined> {
   try {
@@ -628,12 +629,26 @@ async function typeIntoNode(
   } catch (cause) {
     if (isRuntimeHardStop(cause) || !context.target.verbs.has('typeText') || !isNotFillable(cause)) throw cause;
   }
+  const text = typeof value === 'string' ? value : keyboardParam(context.step, value.param);
   await context.actions.tap(target);
-  await context.actions.typeText(value, { replace: false });
+  await context.actions.typeText(text, { replace: false });
   return {
     lead: `${label} ${TYPED_THROUGH_KEYBOARD}. The tree does not list this node's text, so an unchanged listing says nothing about the typing: verify it through the app's reaction or a screenshot.`,
     expectChange: false,
   };
+}
+
+function keyboardParam(step: ActionContext['step'], name: string): string {
+  const pointer = name.startsWith('/') ? name : paramPointer('', name);
+  let value: unknown = step.params;
+  if (step.inputParams?.includes(pointer)) {
+    for (const part of pointer.slice(1).split('/')) {
+      const key = part.replaceAll('~1', '/').replaceAll('~0', '~');
+      value = value !== null && typeof value === 'object' ? Object.getOwnPropertyDescriptor(value, key)?.value : undefined;
+    }
+    if (typeof value === 'string') return value;
+  }
+  throw new TestError('INVALID_ARGUMENT', 'type param must name a dynamic string in this step');
 }
 
 const TYPED_THROUGH_KEYBOARD = 'is not an input; tapped it to focus it and typed through the keyboard';

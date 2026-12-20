@@ -1,8 +1,9 @@
 import { hasWord } from '../agent/derived.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { isReadonlyArray } from '../internal/objects.ts';
-import { normalizeText } from '../internal/text.ts';
+import { collapseText, normalizeText } from '../internal/text.ts';
 import type { JsonValue } from '../types.ts';
+import { ANNOUNCEMENT_ROLES } from './anchors.ts';
 import { each, type ActionTrace, type TraceTargetDescriptor } from './trace.ts';
 
 export interface ParamTemplate {
@@ -84,7 +85,7 @@ export function templateParams(
 ): Readonly<Record<string, JsonValue>> {
   const pointers = new Set(templates.map((template) => template.pointer));
   const walk = (value: JsonValue, pointer: string): JsonValue => {
-    if (pointers.has(pointer)) return placeholder(pointer);
+    if (pointers.has(pointer)) return placeholder(`fill:${pointer}`);
     if (value === null || typeof value !== 'object') return value;
     if (isReadonlyArray(value)) return value.map((item, index) => walk(item, paramPointer(pointer, index)));
     return walkObject(value, pointer);
@@ -205,7 +206,7 @@ function hasSafeBindings(trace: ActionTrace, { templates, params, instruction }:
   return inputs.size === used.size;
 }
 
-const OUTPUT_ROLES = new Set(['heading', 'status', 'listitem', 'text', 'paragraph']);
+const OUTPUT_ROLES = new Set([...ANNOUNCEMENT_ROLES, 'heading', 'listitem', 'text', 'paragraph']);
 
 function filledParam(trace: ActionTrace, anchor: TraceTargetDescriptor): string | undefined {
   const fill = trace.actions.findLast((action) =>
@@ -220,16 +221,16 @@ function filledParam(trace: ActionTrace, anchor: TraceTargetDescriptor): string 
 
 function mapResult(
   trace: ActionTrace,
-  map: (text: string) => string | undefined,
+  map: (text: string, kind: 'path' | 'anchor') => string | undefined,
   mapFill: (text: string, pointer: string) => string | undefined,
 ): ActionTrace | undefined {
-  const endPath = trace.endPath === undefined ? undefined : map(trace.endPath);
+  const endPath = trace.endPath === undefined ? undefined : map(trace.endPath, 'path');
   if (trace.endPath !== undefined && endPath === undefined) return undefined;
   const endAnchors = each(trace.endAnchors ?? [], (anchor) => {
     if (anchor.value !== undefined) {
       const pointer = filledParam(trace, anchor);
-      if (pointer === undefined) return anchor;
-      const value = mapFill(anchor.value, pointer);
+      if (pointer === undefined && anchor.role !== 'textbox') return anchor;
+      const value = pointer === undefined ? map(anchor.value, 'anchor') : mapFill(anchor.value, pointer);
       return value === undefined ? undefined : { ...anchor, value };
     }
     if (anchor.role !== undefined && !OUTPUT_ROLES.has(anchor.role)) return anchor;
@@ -237,7 +238,7 @@ function mapResult(
     for (const field of ['name', 'text'] as const) {
       const text = anchor[field];
       if (text === undefined) continue;
-      const mapped = map(text);
+      const mapped = map(text, 'anchor');
       if (mapped === undefined) return undefined;
       result[field] = mapped;
     }
@@ -265,7 +266,7 @@ export function templateTrace(trace: ActionTrace, inputs: StepInputs, start: Rea
     return true;
   });
   return mapResult(trace, (text) => templateText(text, echoes), (text, pointer) =>
-    templates.some((input) => input.pointer === pointer && input.value === text) ? placeholder(pointer) : text,
+    templates.some((input) => input.pointer === pointer && collapseText(input.value) === text) ? placeholder(pointer) : text,
   );
 }
 
@@ -273,8 +274,13 @@ export function expandTrace(trace: ActionTrace, inputs: StepInputs): ActionTrace
   if (!hasSafeBindings(trace, inputs)) return undefined;
   if (inputs.templates.length === 0) return JSON.stringify(trace).includes(PLACEHOLDER_PREFIX) ? undefined : trace;
   const values = new Map(inputs.templates.map(({ pointer, value }) => [pointer, value]));
-  const result = mapResult(trace, (text) => expandText(text, values), (text, pointer) =>
-    text === placeholder(pointer) ? values.get(pointer) : text,
-  );
+  const result = mapResult(trace, (text, kind) => {
+    const expanded = expandText(text, values);
+    return kind === 'anchor' && expanded !== undefined ? collapseText(expanded) : expanded;
+  }, (text, pointer) => {
+    if (text !== placeholder(pointer)) return text;
+    const value = values.get(pointer);
+    return value === undefined ? undefined : collapseText(value);
+  });
   return result === undefined || JSON.stringify(result).includes(PLACEHOLDER_PREFIX) ? undefined : result;
 }

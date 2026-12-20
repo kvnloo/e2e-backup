@@ -4,7 +4,7 @@ import type { Point } from './overlay.ts';
 export type Pointer = 'tap' | 'double_tap' | 'long_press' | 'hover' | 'secondary_tap' | 'scroll_to' | 'submit' | 'check' | 'select';
 export type Action =
   | { readonly operation: Pointer; readonly target: Target }
-  | { readonly operation: 'type'; readonly target: Target; readonly text: string }
+  | { readonly operation: 'type'; readonly target: Target; readonly input: string | { readonly param: string } }
   | { readonly operation: 'typeSecret'; readonly target: Target; readonly name: string }
   | { readonly operation: 'upload'; readonly target: Target; readonly paths: readonly string[] }
   | { readonly operation: 'drag'; readonly target: Target; readonly destinationId: string }
@@ -54,7 +54,7 @@ export async function perform(ctx: StepExecutorContext, action: Action): Promise
       await actions.select(node(action.target), action.target.optionLabel ?? '');
       return undefined;
     case 'type':
-      await actions.type(node(action.target), action.text);
+      await actions.type(node(action.target), action.input);
       return undefined;
     case 'typeSecret':
       await actions.typeSecret(node(action.target), action.name);

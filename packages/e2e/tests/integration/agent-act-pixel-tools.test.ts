@@ -96,7 +96,7 @@ test('types into a focused drawn field with type and press without a target', as
 
 test('types into a listed widget the engine cannot fill', async ({ agent, screen }) => {
   await screen.navigate('/canvas');
-  await agent.act('type yo into the pad');
+  await agent.act('type {message} into the pad', { params: { message: () => 'yo' } });
   await expect(screen.getByRole('status')).toHaveText('pad: yo');
 });
 
@@ -180,9 +180,9 @@ function actModel(call: LoopCall) {
     if (calls === 3) return [{ toolName: 'press', input: { key: 'Enter' } }];
     return conclude('passed');
   }
-  if (call.prompt.includes('type yo into the pad')) {
+  if (call.prompt.includes('type {message} into the pad')) {
     const pad = /#(\S+) application "Pad"/.exec(call.prompt)?.[1] ?? 'missing';
-    if (calls === 0) return [{ toolName: 'type', input: { target: pad, value: 'yo' } }];
+    if (calls === 0) return [{ toolName: 'type', input: { target: pad, param: 'message' } }];
     if (calls === 1) return [{ toolName: 'press', input: { target: pad, key: 'Enter' } }];
     return conclude('passed');
   }
@@ -401,7 +401,7 @@ describe('agent.act pixel verbs', () => {
     const step = stepOf('types into a listed widget the engine cannot fill');
     const actions = step.events.filter((event) => event.kind === 'engine');
     expect(actions.map((event) => `${event.name}:${event.status}`)).toEqual(['type:failed', 'tap:passed', 'typeText:passed', 'press:passed']);
-    const [, second] = turnsOf('type yo into the pad');
+    const [, second] = turnsOf('type {message} into the pad');
     expect(second!.lastToolResult).toMatch(/#\S+ is not an input; tapped it to focus it and typed through the keyboard\./);
     expect(second!.lastToolResult).toContain(
       "The tree does not list this node's text, so an unchanged listing says nothing about the typing: verify it through the app's reaction or a screenshot.",
