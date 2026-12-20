@@ -19,6 +19,7 @@ const PAGE = `
   <plain-host data-testid="unslotted"><span>Never shown</span></plain-host>
   <closed-total data-testid="closed"></closed-total>
   <button data-testid="save" style="text-transform: uppercase">Save<br>all <x-icon></x-icon></button>
+  <button data-testid="localized" lang="ja" style="text-transform: capitalize">日本語help don't <x-icon></x-icon></button>
   <drop-down data-testid="menu"><div>Delete item</div></drop-down>
   <details data-testid="folded"><summary>More</summary><p data-testid="inside">Folded <x-icon></x-icon></p></details>
   <div contenteditable data-testid="editor"><div>A   B</div><x-icon></x-icon></div>
@@ -89,6 +90,7 @@ describe('text an open shadow root renders', () => {
 
   it('keeps reading an element around a host as innerText does: its case, its line breaks, and no slot the root hides', async () => {
     expect(await texts(byTestId('save'))).toEqual(['SAVE ALL *']);
+    expect(await texts(byTestId('localized'))).toEqual(["日本語Help Don't *"]);
     expect(await texts(byTestId('menu'))).toEqual(['Menu']);
   });
 
