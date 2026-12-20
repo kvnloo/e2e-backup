@@ -68,7 +68,7 @@ describe('translateEngineError', () => {
     const locator = ': getByRole("button")';
     const stale = (message: string, waited: boolean) => translateEngineError(new EngineError('NODE_STALE', message, { retryable: true }), locator, waited);
     expect(stale(reason, true)).toMatchObject({ category: 'test', code: 'LOCATOR_NOT_FOUND', message: `node became stale (${reason})${locator}` });
-    // Anywhere else the text stays fixed: an engine's message can name a node id that differs between runs.
+    // Anywhere else the text stays fixed: there the message is about a node the runner locates again.
     expect(stale(reason, false).message).toBe(`node became stale${locator}`);
     expect(stale('', true).message).toBe(`node became stale${locator}`);
   });

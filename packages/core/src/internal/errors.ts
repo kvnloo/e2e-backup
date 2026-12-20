@@ -343,8 +343,8 @@ export function combineExitCodes(codes: readonly number[]): 0 | 1 | 2 | 3 | 4 | 
  * `cause`. Its `NODE_STALE` then carries the engine's message: that is what
  * the read was waiting for (a window read only in part, a document still
  * loading), which "stale" alone does not say. Any other `NODE_STALE` keeps
- * the fixed text, as an engine's message can name a node id that differs
- * from run to run.
+ * the fixed text: there the message is about a node the runner locates
+ * again, not about why a wait ran out.
  */
 export function translateEngineError(cause: unknown, suffix = '', waited = false): E2EError {
   if (isE2EError(cause)) return classifyError(cause);
