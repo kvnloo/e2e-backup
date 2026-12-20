@@ -2098,6 +2098,22 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('fills a text input the app moved in from a same-origin iframe', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<iframe hidden></iframe><form></form>';
+        const source = document.querySelector('iframe').contentDocument;
+        source.body.innerHTML = '<input id="driver" value="Sam">';
+        document.querySelector('form').append(source.body.firstChild);
+      })()`);
+      await performOnNode(own, registry, (await onlyNode(own, '#driver')).ref, { kind: 'fill', value: 'Jean', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#driver').value`)).toBe('Jean');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('refuses direct form mutations inside hidden, zero-size, inert, modal-blocked, or focus-hidden iframes', async () => {
     const own = await tab('/plain');
     try {

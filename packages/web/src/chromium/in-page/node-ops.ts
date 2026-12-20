@@ -169,10 +169,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
    * Whether `target` is a document, by the native node type getter: the page may have replaced its `Document` global
    * (MooTools does), and a custom element may define its own `nodeType`.
    */
-  const isDocument = (target: Node): target is Document => (rawNodeType !== undefined ? (rawNodeType.call(target) as number) : target.nodeType) === 9;
+  const nodeTypeOf = (target: Node): number => (rawNodeType !== undefined ? (rawNodeType.call(target) as number) : target.nodeType);
+  const isDocument = (target: Node): target is Document => nodeTypeOf(target) === 9;
   const elementOf = (target: Node): Element | null => {
     if (isDocument(target)) return target.documentElement;
-    return target instanceof Element ? target : target.parentElement;
+    // By node type too: an element the app moved in from another frame is no `instanceof Element` of this one.
+    return nodeTypeOf(target) === 1 ? (target as Element) : target.parentElement;
   };
   const owner = elementOf(node);
   /**
@@ -253,6 +255,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const rawCheckVisibility = typeof Element.prototype.checkVisibility === 'function' ? Element.prototype.checkVisibility : undefined;
   const rawGetAnimations = typeof Element.prototype.getAnimations === 'function' ? Element.prototype.getAnimations : undefined;
   const rawTagName = Object.getOwnPropertyDescriptor(Element.prototype, 'tagName')?.get;
+  const rawNamespaceURI = Object.getOwnPropertyDescriptor(Element.prototype, 'namespaceURI')?.get;
   const rawId = Object.getOwnPropertyDescriptor(Element.prototype, 'id')?.get;
   const rawShadowRoot = Object.getOwnPropertyDescriptor(Element.prototype, 'shadowRoot')?.get;
   const rawAssignedSlot = Object.getOwnPropertyDescriptor(Element.prototype, 'assignedSlot')?.get;
@@ -287,8 +290,13 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     }
     return value === undefined ? doc.execCommand(command, false) : doc.execCommand(command, false, value);
   };
+  // Known by name, not `instanceof`: an element the app moved in from another frame keeps that frame's prototypes.
+  const isHtmlEl = (el: Element): el is HTMLElement => (rawNamespaceURI !== undefined ? rawNamespaceURI.call(el) : el.namespaceURI) === 'http://www.w3.org/1999/xhtml';
+  const isInput = (el: Element): el is HTMLInputElement => isHtmlEl(el) && tagOf(el).toLowerCase() === 'input';
+  const isTextArea = (el: Element): el is HTMLTextAreaElement => isHtmlEl(el) && tagOf(el).toLowerCase() === 'textarea';
+  const isEditableEl = (el: Element): el is HTMLElement => isHtmlEl(el) && el.isContentEditable;
   /** An input's type as the browser reads it (an unknown type is `text`); another element's type attribute. */
-  const typeOf = (target: Element): string => (target instanceof HTMLInputElement ? target.type : (elGetAttr(target, 'type') ?? '').toLowerCase());
+  const typeOf = (target: Element): string => (isInput(target) ? target.type : (elGetAttr(target, 'type') ?? '').toLowerCase());
   /**
    * The nearest element matching `selector`, from `target` up the tree it is
    * drawn in, as Chromium's tree reads it: a slotted element's slot, and the
@@ -680,7 +688,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   /** The editing host an element in a contenteditable sits in, which takes focus for it: the element itself otherwise. */
   const editingHost = (target: Element): Element => {
     let host = target;
-    if (target instanceof HTMLElement && target.isContentEditable) {
+    if (isEditableEl(target)) {
       for (let parent = parentElOf(host); parent?.isContentEditable === true; parent = parentElOf(host)) host = parent;
     }
     return host;
@@ -1077,10 +1085,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     checkEditable() {
       const element = live();
       const type = typeOf(element);
-      const field = element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && (TEXT_INPUT_TYPES.has(type) || SET_VALUE_TYPES.has(type))) ? element : undefined;
+      const field = isTextArea(element) || (isInput(element) && (TEXT_INPUT_TYPES.has(type) || SET_VALUE_TYPES.has(type))) ? element : undefined;
       // Playwright's wording, which tests written against it match on.
-      if (element instanceof HTMLInputElement && field === undefined) return { ok: false, reason: `Input of type ${JSON.stringify(type)} cannot be filled`, final: true };
-      if (field === undefined && !(element instanceof HTMLElement && element.isContentEditable)) return { ok: false, reason: 'Element is not an <input>, <textarea> or [contenteditable] element', final: true };
+      if (isInput(element) && field === undefined) return { ok: false, reason: `Input of type ${JSON.stringify(type)} cannot be filled`, final: true };
+      if (field === undefined && !isEditableEl(element)) return { ok: false, reason: 'Element is not an <input>, <textarea> or [contenteditable] element', final: true };
       if (isDisabled(element)) return { ok: false, reason: 'it is disabled' };
       if (isInert(element)) return { ok: false, reason: 'it is inert (a modal or the app blocks it)' };
       // An editing host says so itself: it has no readOnly of its own. An element inside one is as read-only as its host.
@@ -1094,10 +1102,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const target = live();
       // An element inside an editing host takes no focus of its own: the host does, and the target's contents are selected in it.
       const host = editingHost(target);
-      if (host instanceof HTMLElement) host.focus();
+      if (isHtmlEl(host)) host.focus();
       live(false);
       if (!holdsFocus(host)) return false;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      if (isInput(target) || isTextArea(target)) {
         target.select();
         return true;
       }
@@ -1113,7 +1121,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const target = live();
       if (!holdsFocus(editingHost(target))) return false;
       const doc = ownerDocOf(target);
-      const empty = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+      const empty = isInput(target) || isTextArea(target)
         ? target.value === ''
         : firstElChild(target) === null && textContentOf(target) === '';
       // An empty value deletes the selection; deleting nothing from an empty field changes nothing, which is the fill asked for.
@@ -1463,7 +1471,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     },
     commitSetValue(value) {
       const element = live(false);
-      if (!(element instanceof HTMLInputElement)) return { ok: false, reason: 'Element is not an <input>, <textarea> or [contenteditable] element', final: true };
+      if (!isInput(element)) return { ok: false, reason: 'Element is not an <input>, <textarea> or [contenteditable] element', final: true };
       const ready = ops.checkEditable();
       if (!ready.ok) return ready;
       const checked = validateDirectValue(element, value);
@@ -1494,7 +1502,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
           (clock?.builtins ?? view).setTimeout(resolve, 0);
         });
       const initial = live();
-      if (initial instanceof HTMLInputElement) {
+      if (isInput(initial)) {
         const type = typeOf(initial);
         if (type === 'number' && value.trim() !== '' && Number.isNaN(Number(value))) {
           return { kind: 'set', result: { ok: false, reason: 'Cannot type text into input[type=number]' } };
@@ -1517,7 +1525,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const target = live(false);
       const host = editingHost(target);
       if (!holdsFocus(host)) return { kind: 'lostFocus' };
-      const isField = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+      const isField = isInput(target) || isTextArea(target);
       const empty = isField
         ? target.value === ''
         : firstElChild(target) === null && textContentOf(target) === '';
