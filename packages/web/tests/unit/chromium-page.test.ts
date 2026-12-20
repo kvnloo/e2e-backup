@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createServer, type Server } from 'node:http';
+import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { EngineCall, LocatorExpression, SemanticNode } from '@e2e-dev/core/engine';
@@ -194,6 +194,8 @@ function resizes(width: string, height: string): string {
 }
 
 let server: Server;
+/** Takes the response to `/late-body` once its headers went out: the frame commits on them, and parses nothing until the body comes. */
+let holdLateBody: ((response: ServerResponse) => void) | undefined;
 let browser: LaunchedChromium;
 let page: CdpPage;
 let origin: string;
@@ -235,6 +237,12 @@ beforeAll(async () => {
     if (request.url === '/stream') {
       // The nested worker can signal receipt of the headers while the body stays open.
       response.write('pending');
+      return;
+    }
+    if (request.url === '/late-body' && holdLateBody !== undefined) {
+      response.writeHead(200, { 'content-type': 'text/html' });
+      response.flushHeaders();
+      holdLateBody(response);
       return;
     }
     if (request.url === '/slow') {
@@ -1014,6 +1022,38 @@ describe('CdpPage regressions on real Chromium', () => {
       }`, [base64]);
       expect(pixel).toEqual([0, 0, 0, 255]);
     } finally {
+      await own.close();
+    }
+  });
+
+  it('masks a frame whose document committed with no root yet once its parser makes one, instead of withholding the capture', async () => {
+    const own = await tab('/plain');
+    try {
+      const held = new Promise<ServerResponse>((resolve) => {
+        holdLateBody = resolve;
+      });
+      await own.evaluateMainWorld<void>(own.mainFrame, `document.body.style.margin = '0';
+        document.body.replaceChildren(Object.assign(document.createElement('iframe'), { src: '/late-body', style: 'display:block;border:0;width:300px;height:100px' }))`);
+      const body = await held;
+      await expect.poll(() => own.frames().filter((frame) => frame.mainWorldId !== undefined).length).toBe(2);
+      const frame = own.frames().find((candidate) => candidate.frameId !== own.mainFrame)!;
+      expect(await own.evaluateMainWorld<boolean>(frame.frameId, 'document.documentElement === null')).toBe(true);
+      // The body goes out once the frame has taken up the capture's first call: masks placed at once find no root.
+      const send = own.session.send.bind(own.session) as (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+      own.session.send = ((method: string, params?: Record<string, unknown>) => {
+        const sent = send(method, params);
+        if (method === 'Runtime.callFunctionOn' && params?.executionContextId === frame.mainWorldId && !body.writableEnded) {
+          void send('Runtime.evaluate', { expression: '0', contextId: frame.mainWorldId }).finally(() => {
+            body.end('<!doctype html><body style="margin:0"><input type="password" value="hunter2" style="width:200px;height:50px;border:0;padding:0;background:red;color:red"></body>');
+          });
+        }
+        return sent;
+      }) as typeof own.session.send;
+      const image = decodePng(await blobBytes(captureScreenshot(own, {}, call())));
+      expect(body.writableEnded).toBe(true);
+      expect(image.pixelAt(100, 25)).toEqual([0, 0, 0, 255]);
+    } finally {
+      holdLateBody = undefined;
       await own.close();
     }
   });

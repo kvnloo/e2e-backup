@@ -57,6 +57,23 @@ interface FrameLayers {
 const VIEWPORT_WATCH_KEY = 'e2e.captureViewportWatch';
 
 /**
+ * Page-side: resolves once the frame's document has its root element. A
+ * document that has just committed has none until its parser makes it, and
+ * a mask has nowhere to go in until then.
+ */
+const PARSED = `function () {
+  if (document.documentElement !== null) return;
+  return new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (document.documentElement === null) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(document, { childList: true });
+  });
+}`;
+
+/**
  * Starts the watch on the viewport in a frame's isolated world, where the
  * page cannot take it apart: a capture past the viewport can resize and
  * scroll the page under the masks and put it back before they are read
@@ -74,7 +91,8 @@ const VIEWPORT_WATCH_KEY = 'e2e.captureViewportWatch';
  * drawn after the size is back. Its cleanup is kept before anything is
  * added, so a watch that failed half way takes back what it added.
  */
-const WATCH = `function (selector) {
+const WATCH = `async function (selector) {
+  await (${PARSED})();
   const key = Symbol.for(${JSON.stringify(VIEWPORT_WATCH_KEY)});
   globalThis[key]?.off();
   delete globalThis[key];
@@ -119,8 +137,9 @@ const WATCH = `function (selector) {
   return true;
 }`;
 
-/** `placeMasks` run in a frame's own world, where the closed shadow roots are recorded, with whether they are. */
-const PLACE = `function (selector) {
+/** `placeMasks` run in a frame's own world, where the closed shadow roots are recorded, with whether they are, once the document has its root. */
+const PLACE = `async function (selector) {
+  await (${PARSED})();
   const tracked = Symbol.for(${JSON.stringify(CLOSED_SHADOW_ROOTS_KEY)}) in globalThis;
   return { ...(${placeMasks.toString()})(selector), tracked };
 }`;
