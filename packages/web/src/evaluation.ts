@@ -1,6 +1,6 @@
 /** Separates exceptions thrown by trusted page code from failures of the evaluation transport. */
 import type { JsonValue } from '@e2e-dev/core';
-import { TestError } from '@e2e-dev/core/engine';
+import { isSecret, TestError, validateJsonValue } from '@e2e-dev/core/engine';
 import { message } from './support.ts';
 
 /** The `__name` helper tsx's `keepNames` output calls, declared beside test code serialized into the page; it takes `defineProperty` before that code runs. */
@@ -34,6 +34,34 @@ export function pageFunctionSource(fn: (...args: never[]) => unknown): string {
       throw new TestError('EVALUATE_FAILED', 'page function cannot be serialized', { cause });
     }
   }
+}
+
+// Each array and plain object is copied as it is read, so a getter runs once
+// and the page gets what validation saw; an object reached twice is copied
+// once. A secret or any other object stays as it is for validation to refuse.
+export function evaluateArgument(arg: unknown): JsonValue | undefined {
+  const copies = new Map<object, unknown>();
+  const copy = (value: unknown): unknown => {
+    if (typeof value !== 'object' || value === null || isSecret(value)) return value;
+    if (copies.has(value)) return copies.get(value);
+    if (Array.isArray(value)) {
+      const items: unknown[] = [];
+      copies.set(value, items);
+      for (let index = 0; index < value.length; index += 1) items.push(copy(value[index]));
+      return items;
+    }
+    const prototype: unknown = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return value;
+    const record: Record<string, unknown> = prototype === null ? Object.create(null) : {};
+    copies.set(value, record);
+    for (const key of Object.keys(value)) {
+      Object.defineProperty(record, key, { value: copy((value as Record<string, unknown>)[key]), enumerable: true, writable: true, configurable: true });
+    }
+    return record;
+  };
+  const snapshot = copy(arg);
+  validateJsonValue(snapshot, 'evaluate argument');
+  return snapshot as JsonValue | undefined;
 }
 
 /** What the page-side boundary reports, as JSON text: the result, a thrown message, or why the result is not JSON. */

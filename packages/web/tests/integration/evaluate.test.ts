@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { secrets } from 'e2e';
 import { ProtocolError } from '../../src/chromium/cdp/connection.ts';
 import { ChromiumSurface } from '../../src/chromium/surface.ts';
 import type { CdpPage } from '../../src/chromium/page.ts';
@@ -83,6 +84,14 @@ describe('screen.evaluate error boundaries', () => {
       .resolves.toEqual({ success: false, message: 'ordinary data' });
     await expect(browser.shown.evaluate('function () { return arguments.length; }')).resolves.toBe(0);
     await expect(browser.shown.evaluate('function () { return arguments.length; }', null)).resolves.toBe(1);
+  });
+
+  it('reads an argument once, and still refuses a secret in it', async () => {
+    let serial = 1000;
+    const receipt = { get number() { serial += 1; return serial; } };
+    await expect(browser.shown.evaluate((row: { number: number }) => row.number, receipt)).resolves.toBe(1001);
+    expect(serial).toBe(1001);
+    await expect(browser.shown.evaluate((row: unknown) => row !== null, { token: secrets.get('key') } as never)).rejects.toMatchObject({ code: 'POLICY_DENIED' });
   });
 
   it('evaluates a string as an expression and calls a function it evaluates to', async () => {
