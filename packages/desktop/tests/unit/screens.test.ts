@@ -534,6 +534,22 @@ describe('DesktopSurface: screens', () => {
     await surface.close(signal, 2_000);
   });
 
+  it('keeps an open window that is temporarily unreadable retryable instead of reporting it closed', async () => {
+    const { surface, fake, app } = await launched([MAIN, PANEL]);
+    app.open = [{ ...MAIN, accessible: false }, { ...PANEL, accessible: false }];
+    await expect(surface.observe(operation(FIRST_SCREEN), undefined)).rejects.toMatchObject({
+      code: 'NODE_STALE',
+      retryable: true,
+    });
+    await expect(surface.observe(operation('102'), undefined)).rejects.toMatchObject({
+      code: 'NODE_STALE',
+      retryable: true,
+    });
+    app.open = [MAIN, PANEL];
+    await surface.observe(operation(FIRST_SCREEN), undefined);
+    expect(read(fake)).toBe('101');
+  });
+
 });
 
 describe('desktop screens', () => {
