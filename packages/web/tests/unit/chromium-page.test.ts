@@ -1966,6 +1966,28 @@ describe('CdpPage regressions on real Chromium', () => {
   });
 
 
+  it('fills a color input with a CSS color it stores as hex, and refuses a malformed one', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<input id="c" type="color" value="#112233">';
+        globalThis.inputs = [];
+        document.querySelector('#c').addEventListener('input', (event) => globalThis.inputs.push(event.target.value));
+      })()`);
+      const field = (await onlyNode(own, '#c')).ref;
+      await performOnNode(own, registry, field, { kind: 'fill', value: 'RebeccaPurple', sensitive: false }, call());
+      await expect(performOnNode(own, registry, field, { kind: 'fill', value: 'not-a-color', sensitive: false }, call())).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('Malformed value for input[type=color]'),
+      });
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#c').value`)).toBe('#663399');
+      await performOnNode(own, registry, field, { kind: 'fill', value: 'black', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, 'globalThis.inputs')).toEqual(['#663399', '#000000']);
+    } finally {
+      await own.close();
+    }
+  });
+
   it('rejects chained microtask focus redirection during sensitive fill', async () => {
     const own = await tab('/plain');
     try {

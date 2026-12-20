@@ -933,6 +933,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     if (!hit.ok) return { ok: false, reason: hit.reason, covered: true };
     return { ok: true, point: centre, ownBox: ops.box() };
   };
+  // A color input turns black and a malformed value alike into #000000; a canvas keeps its fill style when given one that is not a CSS color.
+  const isCssColor = (doc: Document, value: string): boolean => {
+    const context = doc.createElement('canvas').getContext('2d');
+    if (context === null) return false;
+    context.fillStyle = '#010203';
+    context.fillStyle = value;
+    return context.fillStyle !== '#010203';
+  };
   /** Validates and normalizes a direct-value input (`date`, `time`, `color`, `range`, etc.) without mutating the live control. */
   const validateDirectValue = (
     element: HTMLInputElement,
@@ -952,8 +960,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
         const probe = element.ownerDocument.createElement('input');
         probe.type = type;
         probe.value = set;
-        // A malformed value sanitizes to "" (a color to black); a well-formed one may come back normalized, such as seconds of :00 dropped.
-        if (type === 'color' ? probe.value !== set : probe.value === '') return refused;
+        // A malformed value sanitizes to "" (a color to black); a well-formed one may come back normalized, such as seconds of :00 dropped or a named color as hex.
+        if (type === 'color' ? probe.value === '#000000' && !isCssColor(element.ownerDocument, set) : probe.value === '') return refused;
       }
     }
     return { ok: true, value: set };
