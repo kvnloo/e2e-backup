@@ -98,6 +98,8 @@ test('types into a listed widget the engine cannot fill', async ({ agent, screen
   await screen.navigate('/canvas');
   await agent.act('type {message} into the pad', { params: { message: () => 'yo' } });
   await expect(screen.getByRole('status')).toHaveText('pad: yo');
+  await agent.act('type hi into the pad');
+  await expect(screen.getByRole('status')).toHaveText('pad: yohi');
 });
 
 test('refuses focused typing when nothing editable has focus', async ({ screen, agent }) => {
@@ -180,9 +182,10 @@ function actModel(call: LoopCall) {
     if (calls === 3) return [{ toolName: 'press', input: { key: 'Enter' } }];
     return conclude('passed');
   }
-  if (call.prompt.includes('type {message} into the pad')) {
+  if (call.prompt.includes('into the pad')) {
     const pad = /#(\S+) application "Pad"/.exec(call.prompt)?.[1] ?? 'missing';
-    if (calls === 0) return [{ toolName: 'type', input: { target: pad, param: 'message' } }];
+    const fill = call.prompt.includes('type hi into the pad') ? { value: 'hi' } : { param: 'message' };
+    if (calls === 0) return [{ toolName: 'type', input: { target: pad, ...fill } }];
     if (calls === 1) return [{ toolName: 'press', input: { target: pad, key: 'Enter' } }];
     return conclude('passed');
   }

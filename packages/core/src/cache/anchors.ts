@@ -1,5 +1,5 @@
 import type { RedactedNode } from '../agent/observation.ts';
-import { describeTarget } from '../agent/actions.ts';
+import { containerKey, describeTarget, parentsOf } from '../agent/actions.ts';
 import { CLOCK_TIME, DAY_MONTH_DATE, ISO_DATE, MONTH_DAY_DATE } from '../internal/dates.ts';
 import { bound, collapseText } from '../internal/text.ts';
 import { descriptorTiers, fieldsEqual, tierView, type DescriptorField, type DescriptorTier } from './relocate.ts';
@@ -21,7 +21,7 @@ export interface RecordedDelta {
   readonly goneAnchors?: readonly TraceTargetDescriptor[];
 }
 
-const ANCHOR_FIELDS: readonly DescriptorField[] = ['role', 'name', 'text', 'testId', 'placeholder', 'inputPurpose'];
+const ANCHOR_FIELDS: readonly DescriptorField[] = ['role', 'name', 'text', 'testId', 'placeholder', 'inputPurpose', 'within'];
 
 export const ANNOUNCEMENT_ROLES: ReadonlySet<string> = new Set(['alert', 'alertdialog', 'status']);
 
@@ -31,9 +31,10 @@ export function describeDelta(
   startNodes: ReadonlyMap<string, RedactedNode>,
   endNodes: ReadonlyMap<string, RedactedNode>,
   routeMoved: boolean,
+  { scopeInputs = false }: { readonly scopeInputs?: boolean } = {},
 ): StepDelta {
-  const start = projectAnchors(startNodes);
-  const end = projectAnchors(endNodes);
+  const start = projectAnchors(startNodes, scopeInputs);
+  const end = projectAnchors(endNodes, scopeInputs);
   const startKeys = new Set(start.map((anchor) => anchor.key));
   const endKeys = new Set(end.map((anchor) => anchor.key));
   const appeared = deltaSide(end, start, (anchor) => startKeys.has(anchor.key), routeMoved);
@@ -187,17 +188,23 @@ export interface DeltaMismatch {
   readonly unrecordedAlerts: readonly TraceTargetDescriptor[];
 }
 
+function hasScopedInputs(delta: RecordedDelta): boolean {
+  const scoped = (anchor: TraceTargetDescriptor) => anchor.within !== undefined;
+  return delta.endAnchors?.some(scoped) === true || delta.goneAnchors?.some(scoped) === true;
+}
+
 export function deltaMismatch(
   delta: RecordedDelta,
   nodes: ReadonlyMap<string, RedactedNode>,
   beforeNodes: ReadonlyMap<string, RedactedNode>,
   { exactAlerts = false }: { readonly exactAlerts?: boolean } = {},
 ): DeltaMismatch | undefined {
-  const live = projectAnchors(nodes);
+  const scopeInputs = hasScopedInputs(delta);
+  const live = projectAnchors(nodes, scopeInputs);
   const appeared = delta.endAnchors ?? [];
   const missing = appeared.filter((anchor) => !appearedIn(anchor, live, exactAlerts));
   const present = (delta.goneAnchors ?? []).filter((anchor) => anchorIn(anchor, live));
-  const before = projectAnchors(beforeNodes).filter((anchor) => isAlert(anchor.descriptor));
+  const before = projectAnchors(beforeNodes, scopeInputs).filter((anchor) => isAlert(anchor.descriptor));
   const unrecordedAlerts = live
     .filter(
       (anchor) =>
@@ -222,7 +229,7 @@ export function deltaEvidenced(
   const echoes = (anchor: TraceTargetDescriptor) => changed.has(identityKey(anchor)) && targets.has(identityKey(anchor));
   const outcome = [...appeared, ...gone].some((anchor) => !echoes(anchor));
   const counted = (anchor: TraceTargetDescriptor) => !outcome || !echoes(anchor);
-  const baseline = projectAnchors(baselineNodes);
+  const baseline = projectAnchors(baselineNodes, hasScopedInputs(delta));
   return (
     appeared.some((anchor) => counted(anchor) && !appearedIn(anchor, baseline)) ||
     gone.some((anchor) => counted(anchor) && anchorIn(anchor, baseline))
@@ -230,7 +237,7 @@ export function deltaEvidenced(
 }
 
 function identityKey(descriptor: TraceTargetDescriptor): string {
-  const { value: _value, states: _states, ...control } = descriptor;
+  const { value: _value, states: _states, within: _within, ...control } = descriptor;
   return anchorKey(control);
 }
 
@@ -266,18 +273,25 @@ function anchorOnTiers(
 }
 
 const projections = new WeakMap<ReadonlyMap<string, RedactedNode>, readonly AnchorNode[]>();
+const scopedProjections = new WeakMap<ReadonlyMap<string, RedactedNode>, readonly AnchorNode[]>();
 
-function projectAnchors(nodes: ReadonlyMap<string, RedactedNode>): readonly AnchorNode[] {
-  const cached = projections.get(nodes);
+function projectAnchors(nodes: ReadonlyMap<string, RedactedNode>, scopeInputs: boolean): readonly AnchorNode[] {
+  const cache = scopeInputs ? scopedProjections : projections;
+  const cached = cache.get(nodes);
   if (cached !== undefined) return cached;
   const anchors: AnchorNode[] = [];
+  let parents: ReadonlyMap<string, string> | undefined;
   for (const node of nodes.values()) {
-    const descriptor = anchorDescriptor(node);
-    if (descriptor === undefined) continue;
+    const anchor = anchorDescriptor(node);
+    if (anchor === undefined) continue;
+    const within = scopeInputs && (node.role === 'textbox' || node.value !== undefined)
+      ? containerKey(node.ref.id, nodes, parents ??= parentsOf(nodes))
+      : undefined;
+    const descriptor = within === undefined ? anchor : { ...anchor, within };
     const key = anchorKey(isAlert(descriptor) ? alertShape(descriptor) : descriptor);
     anchors.push({ descriptor, key, leaf: node.children === undefined || node.children.length === 0 });
   }
-  projections.set(nodes, anchors);
+  cache.set(nodes, anchors);
   return anchors;
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validateParams } from '@e2e-dev/core/lib/agent/act-validation';
+import { deltaMismatch, describeDelta } from '@e2e-dev/core/lib/cache/anchors';
 import { paramsDigest } from '@e2e-dev/core/lib/cache/identity';
 import {
   expandText,
@@ -13,6 +14,7 @@ import {
 } from '@e2e-dev/core/lib/cache/template';
 import type { ActionTrace } from '@e2e-dev/core/lib/cache/trace';
 import { unique } from '@e2e-dev/core/lib/params';
+import { redactedNodes } from '../helpers/redacted.ts';
 
 const admin = { kind: 'secret', name: 'admin', purpose: 'password' } as const;
 
@@ -226,6 +228,33 @@ describe('templateTrace and expandTrace', () => {
     expect(expandTrace(recorded, inputs('Beta   Team'))?.endAnchors).toEqual(result('Beta Team'));
     const plain = templateTrace(form, inputs('Alpha Team'), new Map())!;
     expect(expandTrace(plain, inputs('Beta   Team'))?.endAnchors).toEqual(result('Beta Team'));
+  });
+
+  it('verifies each Name in its own form after the two values change', () => {
+    const forms = (billing: string, shipping: string) => redactedNodes(['Billing', 'Shipping'].flatMap((scope) => {
+      const field = { ref: { id: scope, revision: 'r' }, role: 'textbox', name: 'Name', value: scope === 'Billing' ? billing : shipping };
+      const legend = { ref: { id: scope + '-legend', revision: 'r' }, role: 'text', text: scope };
+      const group = { ref: { id: scope + '-group', revision: 'r' }, role: 'group', name: scope, children: [legend, field] };
+      return [group, legend, field];
+    }));
+    const step = (billing: string, shipping: string) => ({
+      instruction: 'Fill Name in Billing with {billing} and Name in Shipping with {shipping}',
+      params: { billing, shipping },
+      templates: [{ pointer: '/billing', value: billing }, { pointer: '/shipping', value: shipping }],
+    });
+    const start = forms('', '');
+    const delta = describeDelta(start, forms('Alpha', 'Beta'), false, { scopeInputs: true });
+    const recorded = templateTrace({
+      ...trace('Alpha'),
+      actions: [
+        { name: 'type', summary: 'Billing', target: { role: 'textbox', name: 'Name', within: 'Billing' }, value: { param: '/billing' } },
+        { name: 'type', summary: 'Shipping', target: { role: 'textbox', name: 'Name', within: 'Shipping' }, value: { param: '/shipping' } },
+      ],
+      endAnchors: delta.appeared,
+    }, step('Alpha', 'Beta'), start)!;
+    const replay = expandTrace(recorded, step('Gamma', 'Delta'))!;
+    expect(deltaMismatch(replay, forms('Gamma', 'Delta'), start)).toBeUndefined();
+    expect(deltaMismatch(replay, forms('Delta', 'Gamma'), start)?.missing).toHaveLength(2);
   });
 
   it('keeps the form scope fixed and refuses a scope the step never named', () => {

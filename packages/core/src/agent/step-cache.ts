@@ -453,7 +453,7 @@ export class StepTraceSession {
     const { nodes: endNodes, path: endPath } = observation;
     const startNodes = redactNodesAgain(this.startNodes, this.redaction);
     const routeMoved = this.startPath !== undefined && endPath !== undefined && !sameRoute(this.startPath, endPath);
-    const delta = describeDelta(startNodes, endNodes, routeMoved);
+    const delta = describeDelta(startNodes, endNodes, routeMoved, { scopeInputs: this.options.templates.length > 0 });
     if (delta.appeared.length === 0 && delta.gone.length === 0 && !routeMoved) return 'no-change';
     const trace = recorder.finalize({
       executor: this.options.executor,

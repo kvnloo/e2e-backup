@@ -212,6 +212,7 @@ const OUTPUT_ROLES = new Set([...ANNOUNCEMENT_ROLES, 'heading', 'listitem', 'tex
 function filledParam(trace: ActionTrace, anchor: TraceTargetDescriptor): string | undefined {
   const fill = trace.actions.findLast((action) =>
     action.name === 'type' &&
+    action.target.within === anchor.within &&
     action.target.role === anchor.role &&
     action.target.name === anchor.name &&
     action.target.testId === anchor.testId &&
