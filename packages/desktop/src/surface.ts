@@ -1597,13 +1597,13 @@ export class DesktopSurface {
     if (secure === undefined) throw unmasked('a secure field on screen has no bounds to mask');
     if (screen.truncated) {
       if (screen.cutShort && secure.length === 0) throw new EngineError('ENGINE_FAILURE', `the window was read only in part${screen.timedOut ? ', as the read ran out of time' : ''}, so it cannot be shown to hold no secure field`, { retryable: false });
-      throw unmasked(
-        screen.cutShort
-          ? 'the snapshot did not read the whole window, so a secure field may be missing from it'
-          : screen.truncationReasons?.includes('max_depth') === true
-            ? `the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), so a secure field may be missing from the read`
-            : 'part of the window could not be read whole, so a secure field may be missing from the read',
-      );
+      if (screen.cutShort) {
+        throw unmasked('the snapshot did not read the whole window, so a secure field may be missing from it');
+      }
+      if (screen.truncationReasons?.includes('max_depth') === true) {
+        throw unmasked(`the window is deeper than desktop({ maxDepth }) reads (${this.options.maxDepth} levels), so a secure field may be missing from the read`);
+      }
+      throw unmasked('part of the window could not be read whole, so a secure field may be missing from the read');
     }
     const directory = await mkdtemp(path.join(this.appProcess.home ?? tmpdir(), 'shot-'));
     try {
