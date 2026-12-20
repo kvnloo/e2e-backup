@@ -104,7 +104,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   const nextSiblingOf = (node: Node): ChildNode | null => (rawNextSibling !== undefined ? rawNextSibling.call(node) : node.nextSibling);
   const childNodesOf = (node: Node): NodeListOf<ChildNode> => (rawChildNodes !== undefined ? rawChildNodes.call(node) : node.childNodes);
   const attributesOf = (el: Element): NamedNodeMap => (rawAttributes !== undefined ? rawAttributes.call(el) : el.attributes);
-  const clientRectsOf = (el: Element): DOMRectList => rawGetClientRects.call(el);
+  const clientRectsOf = (el: Element): DOMRectList => {
+    layOutSkippedContent();
+    return rawGetClientRects.call(el);
+  };
   const cssZoomOf = (el: Element): number => {
     const value: unknown = rawCurrentCSSZoom !== undefined
       ? rawCurrentCSSZoom.call(el)
@@ -667,8 +670,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   /** Rendered text as a person sees it: innerText, aria-hidden glyphs included. */
   const textOf = (el: Element): string => {
-    if (el instanceof HTMLElement) return el.innerText;
-    return textContentOf(el);
+    if (!(el instanceof HTMLElement)) return textContentOf(el);
+    layOutSkippedContent();
+    return el.innerText;
   };
 
   /**
@@ -796,11 +800,52 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   }
 
   /** Computed style of any element, SVG included, or undefined in a document with no view, memoized for the duration of this read. */
-  const styleOf = memoized((el: Element): CSSStyleDeclaration | undefined =>
-    ownerDocOf(el).defaultView?.getComputedStyle(el));
+  const styleOf = memoized((el: Element): CSSStyleDeclaration | undefined => {
+    const style = ownerDocOf(el).defaultView?.getComputedStyle(el);
+    if (style !== undefined) noteSkippedContent(el, style);
+    return style;
+  });
 
   /** Bounding client rect of any element, memoized for the duration of this read. */
-  const rectOf = memoized((el: Element): DOMRect => rawGetBoundingClientRect.call(el));
+  const rectOf = memoized((el: Element): DOMRect => {
+    layOutSkippedContent();
+    return rawGetBoundingClientRect.call(el);
+  });
+
+  /**
+   * Chromium styles content it skips (under `content-visibility`, or folded into a closed `<details>`) only for the
+   * element a style is read from, and lays it out only for the one a box or innerText is read from; after either, the
+   * next box or innerText read can lay out the whole page again. Reading every row of a long `content-visibility:
+   * auto` list or of many closed `<details>` was quadratic. A range over the read's tree lays all of that content out
+   * at once, after which those reads stay cheap: in a read of more than one element, a tree whose skipped content was
+   * styled is laid out that way before the next box or innerText read.
+   */
+  const unlaidTrees = new Set<Node>();
+  const laidOutTrees = new Set<Node>();
+  const noteSkippedContent = (el: Element, style: CSSStyleDeclaration): void => {
+    if (options.mode.kind === 'node' || options.mode.kind === 'hidden') return;
+    // An element with no box has none to lay out.
+    if (style.display === 'none' || style.display === 'contents') return;
+    const tree = rootNodeOf(el);
+    if (laidOutTrees.has(tree) || unlaidTrees.has(tree)) return;
+    if (typeof el.checkVisibility !== 'function' || el.checkVisibility({ contentVisibilityAuto: true })) return;
+    const above = flatParentOf(el);
+    if (above === null || !isUndisplayed(above)) unlaidTrees.add(tree);
+  };
+  const layOutSkippedContent = (): void => {
+    if (unlaidTrees.size === 0) return;
+    for (const tree of unlaidTrees) {
+      laidOutTrees.add(tree);
+      try {
+        const range = ownerDocOf(element).createRange();
+        range.selectNodeContents(tree === rootNodeOf(element) ? element : tree);
+        range.getBoundingClientRect();
+      } catch {
+        // Only a speed-up: a document whose named elements shadow `createRange` is read as before.
+      }
+    }
+    unlaidTrees.clear();
+  };
 
   /** `display` values on which `content-visibility: hidden` skips nothing (checked against `checkVisibility()` in Chromium). */
   const BOXES_THAT_SKIP_NOTHING = new Set(['contents', 'inline', 'inline list-item', 'table', 'inline-table', 'table-row', 'table-row-group', 'table-header-group', 'table-footer-group', 'ruby', 'ruby-text']);

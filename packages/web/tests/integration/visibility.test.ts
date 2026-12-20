@@ -341,3 +341,29 @@ describe('the tree walk through hidden content', () => {
     expect(await page.getByTestId('skipping').innerText()).toBe('');
   });
 });
+
+describe('a read of content the page skips', () => {
+  it('lays out content-visibility: auto rows and closed details bodies once, not once for each element read', async () => {
+    const rows = Array.from({ length: 60 }, (_, index) => `
+      <div style="content-visibility:auto;contain-intrinsic-size:auto 40px"><button>Act ${String(index)}</button></div>
+      <details><summary>More ${String(index)}</summary><p>Body <button>Inner ${String(index)}</button></p></details>
+    `).join('');
+    await page.setContent(`<div style="height:3000px"></div>${rows}`);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    // Chromium's count of layouts, which a read of skipped content paid once per element, a whole page each time.
+    const layouts = async () => (await cdp.send('Performance.getMetrics')).metrics.find((metric) => metric.name === 'LayoutCount')?.value ?? Number.NaN;
+    const before = await layouts();
+    const { nodes } = await page.locator('html').evaluate(readSemanticsFunction<{ kind: 'all'; maxNodes: number; idSeed: number }>, {
+      testIdAttribute: 'data-testid',
+      secureFieldSelector: SECURE_FIELD_SELECTOR,
+      mode: { kind: 'all' as const, maxNodes: 10_000, idSeed: 1 },
+    });
+    const after = await layouts();
+    await cdp.detach();
+    const buttons = nodes.filter((node) => node.role === 'button');
+    expect(buttons.map((node) => [node.name, node.states.hidden])).toContainEqual(['Act 59', false]);
+    expect(buttons.map((node) => [node.name, node.states.hidden])).toContainEqual(['Inner 59', true]);
+    expect(after - before).toBeLessThan(10);
+  });
+});
