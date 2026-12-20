@@ -78,6 +78,7 @@ const JPEG_QUALITY = 80;
 /** One live capture of a surface's screen, started and stopped any number of times, one run at a time. */
 export class FrameStream {
   private run: Run | undefined;
+  private stopping: Promise<void> | undefined;
 
   constructor(
     private readonly source: FrameSource,
@@ -103,7 +104,13 @@ export class FrameStream {
   async stop(): Promise<void> {
     const run = this.run;
     this.run = undefined;
-    await run?.stop();
+    if (run !== undefined) {
+      const stopping = run.stop().finally(() => {
+        if (this.stopping === stopping) this.stopping = undefined;
+      });
+      this.stopping = stopping;
+    }
+    await this.stopping;
   }
 }
 

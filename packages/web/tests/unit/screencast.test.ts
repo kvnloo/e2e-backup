@@ -124,4 +124,17 @@ describe('Chromium page screencast', () => {
     expect(encoded).toHaveLength(1);
     expect(streamed).toHaveLength(2);
   });
+
+  it('pushes a seeded still to an already-attached stream on a quiet tab', async () => {
+    const { session } = chromiumSession();
+    const frames = chromiumLiveFrames();
+    const streamed: EngineFrame[] = [];
+    await frames.follow(session, async () => undefined);
+    await frames.start({ onFrame: (frame) => streamed.push(frame) });
+    sessionScreencast(session).seed(JPEG, 32);
+    expect(streamed).toHaveLength(1);
+    // A second seed once a frame is already cached does not duplicate delivery.
+    sessionScreencast(session).seed(JPEG, 32);
+    expect(streamed).toHaveLength(1);
+  });
 });

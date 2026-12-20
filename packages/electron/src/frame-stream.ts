@@ -40,11 +40,19 @@ export class FrameStream {
         this.publish(source, page.generation, jpeg, timestamp, metadata.deviceWidth);
       },
     });
-    const off = page.on('load', () => void this.seed().catch(() => undefined));
+    const off = page.on('load', () => {
+      if (this.source === undefined) {
+        void this.follow(page).catch(() => undefined);
+        return;
+      }
+      void this.seed().catch(() => undefined);
+    });
     const source: Source = {
       page,
       ready: cast.ready.catch((cause: unknown) => {
         if (this.source !== source) return this.source?.ready;
+        this.source = undefined;
+        void cast.stop().catch(() => undefined);
         if (!page.isClosed() && !page.session.isDetached()) throw cause;
       }),
       stop: () => {

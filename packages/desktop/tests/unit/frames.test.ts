@@ -95,7 +95,7 @@ describe('DesktopSurface: live frames', () => {
     const { surface, fake } = await launched([MAIN], { startFrameStream: [{ ...ok({ stream_id: 42 }), until: late }] });
     const starting = surface.startFrames({ onFrame: () => undefined }, operation()).catch((cause: unknown) => cause);
     await vi.waitFor(() => expect(fake.of('startFrameStream')).toHaveLength(1), { timeout: 1_000 });
-    await surface.stopFrames(operation(50));
+    await expect(surface.stopFrames(operation(50))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
     await expect(starting).resolves.toMatchObject({ code: expect.any(String) });
     answer();
     await vi.waitFor(() => expect(fake.of('stopFrameStream').map((call) => call.args[0])).toEqual([42]), { timeout: 1_000 });

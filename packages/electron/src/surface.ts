@@ -120,6 +120,7 @@ export class ElectronSurface {
   private downloads = 0;
   private recorder: Recorder | undefined;
   private frameStream: FrameStream | undefined;
+  private stoppingFrames: Promise<void> | undefined;
   /** Recordings started on this handle, for their file names. */
   private recordings = 0;
   /** The versions the last launch reported, for `info`. */
@@ -869,11 +870,17 @@ export class ElectronSurface {
     await withBudget(operation, 'stop live frames', () => stopped);
   }
 
-  /** Releases the stream while the handle is open or disposing. */
+  /** Releases the stream while the handle is open or disposing, sharing any in-flight stop across retries. */
   private releaseFrames(): Promise<void> {
     const stream = this.frameStream;
     this.frameStream = undefined;
-    return stream?.stop() ?? Promise.resolve();
+    if (stream !== undefined) {
+      const stopping = stream.stop().finally(() => {
+        if (this.stoppingFrames === stopping) this.stoppingFrames = undefined;
+      });
+      this.stoppingFrames = stopping;
+    }
+    return this.stoppingFrames ?? Promise.resolve();
   }
 
   // --- video ---

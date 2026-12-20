@@ -106,20 +106,30 @@ describe('screen.stream.frames', () => {
   });
 
   it('paces a reader to its maxFps, keeping only the newest frame of the wait', async () => {
-    const { handle, state } = capturingHandle();
-    const { stream } = await openStream(handle);
-    const reader = stream.frames({ maxFps: 10 }).getReader();
-    const first = reader.read();
-    const push = await running(state);
-    push(frame(1));
-    expect((await first).value?.timestamp).toBe(1);
+    vi.useFakeTimers();
+    try {
+      const { handle, state } = capturingHandle();
+      const { stream } = await openStream(handle);
+      const reader = stream.frames({ maxFps: 10 }).getReader();
+      const first = reader.read();
+      const push = await running(state);
+      push(frame(1));
+      expect((await first).value?.timestamp).toBe(1);
 
-    const readAt = performance.now();
-    const next = reader.read();
-    push(frame(2));
-    push(frame(3));
-    expect((await next).value?.timestamp).toBe(3);
-    expect(performance.now() - readAt).toBeGreaterThanOrEqual(80);
+      let resolved = false;
+      const next = reader.read().then((result) => {
+        resolved = true;
+        return result;
+      });
+      push(frame(2));
+      push(frame(3));
+      await vi.advanceTimersByTimeAsync(99);
+      expect(resolved).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await next).value?.timestamp).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('shares one capture among readers and stops it once the last one leaves', async () => {

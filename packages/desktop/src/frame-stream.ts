@@ -44,6 +44,8 @@ interface Source {
   readonly window: StreamWindow;
   /** The native start, as the driver answers it, kept to stop a stream that started after its caller gave up. */
   readonly started: Promise<Envelope<{ readonly stream_id: number }>>;
+  /** Shared native stop call so retries and background cleanup await the same completion. */
+  stopping?: Promise<Envelope<unknown>> | undefined;
   /** Set once the source is stopped: a frame it pushes after that is dropped. */
   stopped: boolean;
 }
@@ -108,12 +110,19 @@ export class FrameStream {
     this.lifetime.abort();
     if (this.source !== undefined) this.source.stopped = true;
     const deadline = Date.now() + operation.timeoutMs;
-    // The lookup running now gives up at once, but may have started a stream first: wait for it, then stop whichever
-    // stream is current.
+    // The lookup running now gives up at once, but may have started or queued a stream stop first: wait for it, then
+    // stop whichever stream is current and drain any cleanup registered during cancellation.
     await within(Promise.all([this.running, ...this.closing]), operation.timeoutMs);
     const current = this.source;
     this.source = undefined;
     if (current !== undefined) await this.close(current, { signal: operation.signal, timeoutMs: Math.max(1, deadline - Date.now()) });
+    while (this.closing.size > 0) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new EngineError('OPERATION_TIMEOUT', 'stopping live frames timed out', { retryable: false });
+      }
+      await within(Promise.all(this.closing), remaining);
+    }
   }
 
   private schedule(delayMs: number): void {
@@ -180,14 +189,12 @@ export class FrameStream {
     const driver = this.host.driver();
     if (driver === undefined) return;
     try {
-      await call(
-        async () => {
-          const started = await source.started;
-          if (!started.ok) return { ok: true, data: undefined } as const;
-          return driver.stopFrameStream(started.data.stream_id, Math.max(1, operation.timeoutMs));
-        },
-        { label: 'stop frames', input: false, signal: operation.signal, timeoutMs: operation.timeoutMs },
-      );
+      await call(() => this.stopNative(source, driver, Math.max(1, operation.timeoutMs)), {
+        label: 'stop frames',
+        input: false,
+        signal: operation.signal,
+        timeoutMs: operation.timeoutMs,
+      });
     } catch (cause) {
       // The start may still run, or the stop did not answer: stop the stream whenever its start answers.
       this.release(source);
@@ -198,14 +205,22 @@ export class FrameStream {
   /** Stops `source`'s native stream once its start answers, bound to no call: a start that answers late never leaks. */
   private release(source: Source): void {
     source.stopped = true;
-    const released = source.started
-      .then(async (started) => {
-        const driver = this.host.driver();
-        if (started.ok && driver !== undefined) await driver.stopFrameStream(started.data.stream_id, LATE_STOP_MS);
-      })
+    const driver = this.host.driver();
+    if (driver === undefined) return;
+    const released = this.stopNative(source, driver, LATE_STOP_MS)
+      .then(() => undefined)
       .catch(() => undefined);
     this.closing.add(released);
     void released.finally(() => this.closing.delete(released));
+  }
+
+  /** Issues at most one native `stopFrameStream` per source so overlapping stops await the same completion. */
+  private stopNative(source: Source, driver: DesktopDriver, timeoutMs: number): Promise<Envelope<unknown>> {
+    source.stopping ??= source.started.then((started) => {
+      if (!started.ok) return { ok: true, data: undefined } as const;
+      return driver.stopFrameStream(started.data.stream_id, timeoutMs);
+    });
+    return source.stopping;
   }
 
   /** `operation`, also given up once the stream stops; its time left is read when asked, as the caller's is. */

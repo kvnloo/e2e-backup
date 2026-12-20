@@ -102,8 +102,11 @@ class PageScreencast {
    */
   seed(jpeg: Buffer, cssWidth: number): void {
     const timestamp = Date.now();
-    if (this.running === undefined || liveFrame(jpeg, cssWidth, timestamp) === undefined) return;
+    const frame = liveFrame(jpeg, cssWidth, timestamp);
+    if (this.running === undefined || frame === undefined) return;
+    const hadLast = this.last !== undefined;
     this.last = { jpeg, cssWidth, timestamp };
+    if (!hadLast && this.stream !== undefined) this.stream.frame(frame);
   }
 
   /** Joins live frames to the page, at once on the newest frame a running screencast has; `settle` starts one if none runs. */
