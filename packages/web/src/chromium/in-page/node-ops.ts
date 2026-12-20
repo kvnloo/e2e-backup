@@ -1080,8 +1080,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const field = element instanceof HTMLTextAreaElement || (element instanceof HTMLInputElement && (TEXT_INPUT_TYPES.has(type) || SET_VALUE_TYPES.has(type))) ? element : undefined;
       // Playwright's wording, which tests written against it match on.
       if (element instanceof HTMLInputElement && field === undefined) return { ok: false, reason: `Input of type ${JSON.stringify(type)} cannot be filled`, final: true };
-      if (field === undefined && !(element instanceof HTMLElement && element.isContentEditable)) return { ok: false, reason: 'Element is not an <input>, <textarea> or [contenteditable] element', final: true };
+      // Disabled is checked first, as Playwright waits for enabled before editable: an editor the app disables while it
+      // loads often turns contenteditable off until then too.
       if (isDisabled(element)) return { ok: false, reason: 'it is disabled' };
+      if (field === undefined && !(element instanceof HTMLElement && element.isContentEditable)) return { ok: false, reason: 'Element is not an <input>, <textarea> or [contenteditable] element', final: true };
       if (isInert(element)) return { ok: false, reason: 'it is inert (a modal or the app blocks it)' };
       // An editing host says so itself: it has no readOnly of its own. An element inside one is as read-only as its host.
       const readOnly = (at: Element): boolean => elGetAttr(at, 'aria-readonly')?.toLowerCase() === 'true';

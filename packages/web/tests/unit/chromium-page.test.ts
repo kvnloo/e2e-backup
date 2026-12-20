@@ -461,6 +461,31 @@ describe('CdpPage regressions on real Chromium', () => {
     expect(scrubbed.message).toContain('[redacted]');
   });
 
+  it('waits for an editor the app disables and makes uneditable while it loads', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(
+        own.mainFrame,
+        `document.body.innerHTML = '<div id="note" role="textbox" contenteditable="false" aria-disabled="true">Loading</div>'`,
+      );
+      const note = (await onlyNode(own, '#note')).ref;
+      await expect(performOnNode(own, registry, note, { kind: 'fill', value: 'Draft', sensitive: false }, call(300))).rejects.toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: expect.stringContaining('it is disabled'),
+      });
+      const filled = performOnNode(own, registry, note, { kind: 'fill', value: 'Draft', sensitive: false }, call());
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        const note = document.querySelector('#note');
+        note.removeAttribute('aria-disabled');
+        note.contentEditable = 'true';
+      })()`);
+      await filled;
+      expect(await own.evaluateMainWorld(own.mainFrame, `document.querySelector('#note').textContent`)).toBe('Draft');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('withholds a capture when a frame could not be masked, even once that frame went away', async () => {
     const own = await tab('/mask-fails');
     try {
