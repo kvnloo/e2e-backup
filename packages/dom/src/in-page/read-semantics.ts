@@ -662,6 +662,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return above !== null && isUndisplayed(above);
   });
 
+  /** True for text the layout draws: white space it collapses away has no box, a space or line break it keeps does. */
+  const drawsBox = (node: Text): boolean => {
+    const range = ownerDocOf(node).createRange();
+    range.selectNodeContents(node);
+    return Array.from(range.getClientRects()).some((rect) => rect.width > 0 || rect.height > 0);
+  };
+
   /** True for an element innerText reads nothing under: not displayed, in skipped content, or folded into a closed `<details>`. */
   const isUnrendered = (el: Element): boolean => isUndisplayed(el) || isSkippedContent(el) || isInClosedDetails(el);
 
@@ -730,6 +737,12 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     if (!(el instanceof HTMLElement) || !holdsOpenShadow(el) || isUnrendered(el)) return { text: textOf(el), shadow: false };
     let text = '';
     let shadow = false;
+    // Whether what was read since it was last cleared draws anything: text, or a space or line break that renders.
+    let drawn = false;
+    const add = (piece: string, draws = piece !== ''): void => {
+      text += piece;
+      drawn ||= draws;
+    };
     const read = (node: Node): void => {
       if (node.nodeType === 3) {
         // Text takes its place and its style from its parent in the flat tree: its slot, or the element read.
@@ -738,30 +751,37 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         const style = styleOf(slot);
         if (style?.visibility !== 'visible' || skipsContents(slot, style)) return;
         if (localOf(slot) === 'details' && isHtml(slot) && foldsBody(slot)) return;
-        text += casedText((node as Text).data, style.textTransform, slot, text);
+        const data = (node as Text).data;
+        // White space the layout collapses away has no box; a space or line break that separates two runs has one.
+        if (data.trim() === '' && !drawsBox(node as Text)) return;
+        add(casedText(data, style.textTransform, slot, text));
         return;
       }
       if (!(node instanceof Element) || isUnrendered(node)) return;
       if (!(node instanceof HTMLElement)) {
-        text += foreignTextOf(node, false);
+        const foreign = foreignTextOf(node, false);
+        add(foreign, foreign.trim() !== '');
         return;
       }
       // A slot with nodes assigned shows them, read as the host's light children, and not its fallback.
       if (node instanceof HTMLSlotElement && node.assignedNodes().length > 0) return;
       const style = styleOf(node)!;
       if (localOf(node) === 'br') {
-        text += style.visibility === 'visible' ? '\n' : '';
+        add(style.visibility === 'visible' ? '\n' : '');
         return;
       }
       const inner = walkedTextOf(node);
       shadow ||= inner.shadow;
-      text += isInlineLevel(style) ? inner.text : `\n${inner.text}\n`;
+      const block = !isInlineLevel(style);
+      if (block) text += '\n';
+      add(inner.text);
+      if (block) text += '\n';
     };
     childNodesOf(el).forEach(read);
-    const light = text.length;
+    drawn = false;
     const root = openShadowOf(el);
     if (root !== null) childNodesOf(root).forEach(read);
-    shadow ||= text.slice(light).trim() !== '';
+    shadow ||= drawn;
     return shadow ? { text, shadow } : { text: textOf(el), shadow };
   });
 

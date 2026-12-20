@@ -18,6 +18,8 @@ const PAGE = `
   <card-frame data-testid="card"><span>Slotted</span></card-frame>
   <plain-host data-testid="unslotted"><span>Never shown</span></plain-host>
   <closed-total data-testid="closed"></closed-total>
+  <p data-testid="separated">Shared by<x-gap></x-gap><span>Mina</span></p>
+  <p data-testid="tight">Save<x-gap style="display: inline-block"><i></i></x-gap>All</p>
   <button data-testid="save" style="text-transform: uppercase">Save<br>all <x-icon></x-icon></button>
   <drop-down data-testid="menu"><div>Delete item</div></drop-down>
   <details data-testid="folded"><summary>More</summary><p data-testid="inside">Folded <x-icon></x-icon></p></details>
@@ -33,6 +35,7 @@ const PAGE = `
     const attach = (tag, html, mode = 'open') => document.querySelectorAll(tag).forEach((host) => { host.attachShadow({ mode }).innerHTML = html; });
     attach('cart-total', '<style>p { margin: 0 }</style><p>Total: <b>$5.00</b></p><p style="display:none">Hidden</p>');
     attach('shipping-cost', '<b>$4.00</b>');
+    attach('x-gap', ' <slot></slot> ');
     attach('card-frame', '<i>Before </i><slot>Fallback</slot><i> after</i>');
     attach('plain-host', '<i>Only shadow</i>');
     attach('closed-total', '<p>Closed total</p>', 'closed');
@@ -85,6 +88,8 @@ describe('text an open shadow root renders', () => {
     expect(await texts(byTestId('row'))).toEqual(['Shipping $4.00']);
     expect(await texts(byTestId('card'))).toEqual(['SlottedBefore after']);
     expect(await texts(byTestId('unslotted'))).toEqual(['Only shadow']);
+    expect(await texts(byTestId('separated'))).toEqual(['Shared by Mina']);
+    expect(await texts(byTestId('tight'))).toEqual(['SaveAll']);
   });
 
   it('keeps reading an element around a host as innerText does: its case, its line breaks, and no slot the root hides', async () => {
