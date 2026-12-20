@@ -539,8 +539,11 @@ async function watchChecked(control: Step): Promise<{ readonly reported: () => b
  * Sets a checkbox, switch, or radio with one click, then polls its state
  * until the deadline, so a control that commits after an await passes and
  * one that never changes fails. A control gone by the first read took the
- * click (an app that swaps a picked radio for its selected view); one that
- * goes later, still in its old state, fails. A tab that closes once the
+ * click when the page reported its change, or when nothing its locator
+ * matches alone took its place (an app that swaps a picked radio for its
+ * selected view); otherwise the state of that replacement is polled, so a
+ * click the app cancelled before it rendered an unchanged copy fails. One
+ * that goes later, still in its old state, fails. A tab that closes once the
  * click went out, as a popup whose Done checkbox closes it does, cannot be
  * read: the click counts as done only when the page reported the native box
  * in the wanted state on its change (`reportChecked`). A box that cancelled
@@ -579,6 +582,7 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
       throw closedFailure();
     }
     let first = true;
+    let current = control;
     await pollCondition({
       deadline: step.deadline,
       signal: step.call.signal,
@@ -587,11 +591,11 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
         const firstRead = first;
         first = false;
         try {
-          return (await op(control, 'readChecked')) === want;
+          return (await op(current, 'readChecked')) === want;
         } catch (cause) {
           // An iframe's session can detach just before its tab's own: one round trip on the tab's session lets a
           // detach already on its way arrive, so a closing tab is not taken for an iframe that went away.
-          if (control.frameId !== page.mainFrame && !page.isClosed() && (isStaleProtocolError(cause) || isDisconnectedError(cause))) {
+          if (current.frameId !== page.mainFrame && !page.isClosed() && (isStaleProtocolError(cause) || isDisconnectedError(cause))) {
             await page.session.send('Runtime.evaluate', { expression: '0', returnByValue: true }).catch(() => undefined);
           }
           if (tabClosed()) {
@@ -601,8 +605,14 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
             throw closedFailure();
           }
           if (!isStaleProtocolError(cause) && !isDetached(cause)) throw cause;
-          if (firstRead) return true;
-          throw unchanged(' before the control was replaced');
+          if (!firstRead) throw unchanged(' before the control was replaced');
+          if (watch?.reported() === want) return true;
+          const replacement = await replacementOf(step, control !== step);
+          if (replacement === undefined) return true;
+          // Read as the control from now on: the next read tells a click that took from one the app cancelled.
+          current = replacement;
+          first = true;
+          return false;
         }
       },
       onTimeout: () => unchanged(),
@@ -610,6 +620,25 @@ async function setChecked(step: Step, want: boolean): Promise<void> {
   } finally {
     watch?.stop();
   }
+}
+
+/**
+ * What a located ref's locator matches alone now that the element it named
+ * left its document, followed to its label's control when the action
+ * followed one; undefined for a ref no locator named alone, or a locator that
+ * now matches no element or several.
+ */
+async function replacementOf(step: Step, followed: boolean): Promise<Step | undefined> {
+  if (step.home.unique === undefined) return undefined;
+  let match: Pick<RefHome, 'frameId' | 'registryId'>;
+  try {
+    match = await currentMatch(step.page, step.registry, step.home, step.deadline, step.call.signal);
+  } catch (cause) {
+    if (cause instanceof EngineError && cause.code === 'NODE_STALE') return undefined;
+    throw cause;
+  }
+  const located: Step = { ...step, frameId: match.frameId, registryId: match.registryId };
+  return followed ? followLabel(located) : located;
 }
 
 /** Whether a node op refused a node that left its document. */

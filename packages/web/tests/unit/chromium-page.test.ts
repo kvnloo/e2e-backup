@@ -773,6 +773,26 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('reads a checkbox the click replaced through its locator, unless the box reported its change', async () => {
+    // What the box's own handler renders in its place, and whether check() then succeeds.
+    const cases = [
+      ['a copy after its change', `onchange="this.outerHTML = '<input id=box type=checkbox>'"`, true],
+      ['a checked copy from its click handler', `onclick="this.outerHTML = '<input id=box type=checkbox checked>'"`, true],
+      ['an unchecked copy after cancelling the click', `onclick="event.preventDefault(); this.outerHTML = '<input id=box type=checkbox disabled>'"`, false],
+    ] as const;
+    for (const [replaced, handler, checks] of cases) {
+      const own = await tab('/plain');
+      try {
+        await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = ${JSON.stringify(`<label><input id="box" type="checkbox" ${handler}> Glass cover</label>`)}`);
+        const checked = performOnNode(own, registry, (await onlyNode(own, '#box')).ref, { kind: 'check' }, call(1_000));
+        if (checks) await expect(checked, replaced).resolves.toBeUndefined();
+        else await expect(checked, replaced).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringContaining('checked state did not change') });
+      } finally {
+        await own.close();
+      }
+    }
+  });
+
   it('cancels a touch tap whose lift the browser refuses, and fails the tap', async () => {
     const own = await tab('/plain');
     try {
