@@ -8,6 +8,7 @@ use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSFileManager, NSLocale, NSString, NSURL};
 use serde::Serialize;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -42,39 +43,96 @@ pub fn nfc(text: &str) -> String {
     NSString::from_str(text).precomposedStringWithCanonicalMapping().to_string()
 }
 
+/// Whether `ch` belongs to Unicode General Category `Cf` (Format characters such as
+/// `U+00AD` soft hyphen, zero-width joiners/spaces, directional marks, and BOM).
+fn is_unicode_format(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x00AD
+            | 0x0600..=0x0605
+            | 0x061C
+            | 0x06DD
+            | 0x070F
+            | 0x08E2
+            | 0x180E
+            | 0x200B..=0x200F
+            | 0x202A..=0x202E
+            | 0x2060..=0x2064
+            | 0x2066..=0x206F
+            | 0xFEFF
+            | 0xFFF9..=0xFFFB
+            | 0x110BD
+            | 0x110CD
+            | 0x13430..=0x13438
+            | 0x1BCA0..=0x1BCA3
+            | 0x1D173..=0x1D17A
+            | 0xE0001
+            | 0xE0020..=0xE007F
+    )
+}
+
+/// Removes Unicode `Cf` format characters (for example `U+00AD` soft hyphens in Dutch `"Reken\u{00AD}machine"`).
+fn strip_format_chars(text: &str) -> Cow<'_, str> {
+    if text.is_ascii() || !text.chars().any(is_unicode_format) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.chars().filter(|&ch| !is_unicode_format(ch)).collect())
+}
+
 /// Strips a single trailing `.app` suffix (case-insensitively) without slicing inside a UTF-8 char.
 fn strip_app_suffix(text: &str) -> &str {
     let bytes = text.as_bytes();
     if bytes.len() >= 4 && bytes[bytes.len() - 4..].eq_ignore_ascii_case(b".app") { &text[..text.len() - 4] } else { text }
 }
 
-/// Applies Unicode case folding (`ß` -> `ss`, final sigma `ς` -> `σ`) after lowercasing.
+/// Applies full Unicode case folding (matching `CaseFolding.txt` C+F equivalence classes and
+/// TypeScript's `caseFold`). Uppercasing before lowercasing folds compatibility letters such as
+/// micro sign `µ` (`U+00B5`) -> `Μ` -> `μ`, long s `ſ` -> `s`, ligatures `ﬁ` -> `fi`, and Greek
+/// symbols `ϐ`/`ϑ`/`ϕ`, while preserving `U+0131` (`ı`) and folding `ß`/`ẞ` -> `ss` and `ς` -> `σ`.
 fn case_fold(text: &str) -> String {
-    let lower = text.to_lowercase();
-    if !lower.contains(['ß', 'ς']) {
-        return lower;
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
     }
-    lower.replace('ß', "ss").replace('ς', "σ")
+    let upper = if text.contains('\u{0131}') {
+        let mut out = String::with_capacity(text.len());
+        for ch in text.chars() {
+            if ch == '\u{0131}' {
+                out.push(ch);
+            } else {
+                out.extend(ch.to_uppercase());
+            }
+        }
+        out
+    } else {
+        text.to_uppercase()
+    };
+    let lower = upper.to_lowercase();
+    let folded = if lower.contains(['ß', 'ς']) { lower.replace('ß', "ss").replace('ς', "σ") } else { lower };
+    nfc(&folded)
 }
 
-/// Normalizes a display name preserving literal whitespace (only NFC, `.app` strip, trim, and lowercase),
+/// Normalizes a display name preserving literal whitespace (only NFC, `.app` strip, trim, and full case fold),
 /// so exact filename matching prefers literal spacing (e.g. `"Foo Bar"` over `"Foo  Bar"`).
 fn literal_name_key(text: &str) -> String {
-    strip_app_suffix(nfc(text).trim()).to_lowercase()
+    case_fold(strip_app_suffix(nfc(text).trim()))
 }
 
-/// Normalizes a display name for case-insensitive, NFC-aware, whitespace-folded comparison
-/// (folding typographic spaces such as `U+00A0` NBSP into ordinary ASCII spaces).
+/// Normalizes a display name for case-insensitive, NFC-aware, format-stripped, whitespace-folded
+/// comparison (removing `Cf` format chars like `U+00AD` soft hyphen and folding typographic spaces
+/// such as `U+00A0` NBSP into ordinary ASCII spaces).
 fn normalize_name_key(text: &str) -> String {
     let composed = nfc(text);
-    let stripped = strip_app_suffix(composed.trim());
+    let cleaned = strip_format_chars(&composed);
+    let stripped = strip_app_suffix(cleaned.trim());
     let folded_ws: String = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
     case_fold(&folded_ws)
 }
 
 /// Normalizes a bundle identifier for case-insensitive comparison.
 fn normalize_id_key(text: &str) -> String {
-    case_fold(nfc(text).trim())
+    let composed = nfc(text);
+    let cleaned = strip_format_chars(&composed);
+    case_fold(cleaned.trim())
 }
 
 /// Standard macOS folders where installed `.app` bundles live, in priority order.
@@ -213,6 +271,15 @@ fn push_alias(aliases: &mut Vec<String>, candidate: &str) {
     }
 }
 
+/// Whether an `InfoPlist.loctable` locale key applies to macOS: plain `<locale>` or `<locale>~mac`,
+/// skipping non-macOS idiom variants such as `~iphone`, `~ipad`, `~appletv`, and `~applewatch`.
+fn is_macos_loctable_key(key: &str) -> bool {
+    match key.split_once('~') {
+        None => true,
+        Some((_, idiom)) => idiom.eq_ignore_ascii_case("mac"),
+    }
+}
+
 /// Extracts `CFBundleDisplayName` and `CFBundleName` from a localization dictionary.
 fn localized_names_from_dict(dict: &NSDictionary<NSString, AnyObject>) -> (Option<String>, Option<String>) {
     (dict_string(dict, "CFBundleDisplayName"), dict_string(dict, "CFBundleName"))
@@ -289,18 +356,23 @@ fn preferred_bundle_localized_names(
     }
 
     // 1. Modern macOS system apps store InfoPlist localizations in `InfoPlist.loctable`.
+    // Probe `<locale>~mac` before `<locale>` so macOS-specific names win over shared entries.
     let loctable_path = resources.join("InfoPlist.loctable");
     if loctable_path.exists()
         && let Some(loctable) = load_plist_dict(&loctable_path)
     {
         for key in &keys {
-            let Some(value) = loctable.objectForKey(&NSString::from_str(key)) else { continue };
-            let Ok(locale_dict) = value.downcast::<NSDictionary>() else { continue };
-            // SAFETY: `InfoPlist.loctable` locale entries map NSString keys to plist values.
-            let typed: &NSDictionary<NSString, AnyObject> = unsafe { &*(Retained::as_ptr(&locale_dict).cast()) };
-            let (display, name) = localized_names_from_dict(typed);
-            if display.is_some() || name.is_some() {
-                return (display, name);
+            let base = key.split_once('~').map_or(key.as_str(), |(prefix, _)| prefix);
+            let mac_key = format!("{base}~mac");
+            for probe in [mac_key.as_str(), base] {
+                let Some(value) = loctable.objectForKey(&NSString::from_str(probe)) else { continue };
+                let Ok(locale_dict) = value.downcast::<NSDictionary>() else { continue };
+                // SAFETY: `InfoPlist.loctable` locale entries map NSString keys to plist values.
+                let typed: &NSDictionary<NSString, AnyObject> = unsafe { &*(Retained::as_ptr(&locale_dict).cast()) };
+                let (display, name) = localized_names_from_dict(typed);
+                if display.is_some() || name.is_some() {
+                    return (display, name);
+                }
             }
         }
     }
@@ -445,6 +517,11 @@ fn running_applications_fresh() -> Vec<Retained<NSRunningApplication>> {
 /// Discovers installed apps from `roots` (in folder-priority order) plus live running GUI apps.
 /// When `deduplicate_by_id` is true, keeps the first installed bundle per bundle identifier.
 fn discover_entries_in(roots: &[PathBuf], deduplicate_by_id: bool, include_running: bool) -> Vec<AppEntry> {
+    discover_entries_from_bundles(collect_bundle_paths_in(roots), deduplicate_by_id, include_running)
+}
+
+/// Discovers installed apps from an already-collected bundle path list plus live running GUI apps.
+fn discover_entries_from_bundles(collected: CollectedBundles, deduplicate_by_id: bool, include_running: bool) -> Vec<AppEntry> {
     let file_manager = NSFileManager::defaultManager();
     let preferred_languages = NSLocale::preferredLanguages();
     let mut preferred_locale_keys = Vec::new();
@@ -458,7 +535,6 @@ fn discover_entries_in(roots: &[PathBuf], deduplicate_by_id: bool, include_runni
     let mut entries: Vec<AppEntry> = Vec::new();
     let mut indices_by_id: HashMap<String, Vec<usize>> = HashMap::new();
 
-    let collected = collect_bundle_paths_in(roots);
     for bundle_path in collected.top_level.into_iter().chain(collected.nested) {
         let Some(entry) = read_bundle_entry(&bundle_path, &file_manager, &preferred_languages, &preferred_locale_keys) else { continue };
         let key = normalize_id_key(&entry.app.bundle_id);
@@ -585,7 +661,25 @@ fn all_locale_names_of(bundle_path: &Path) -> Vec<String> {
     let resources = bundle_path.join("Contents/Resources");
 
     if let Some(loctable) = load_plist_dict(&resources.join("InfoPlist.loctable")) {
+        // Prefer `<locale>~mac` entries over plain `<locale>` entries and skip non-macOS idioms
+        // such as `~iphone`, `~ipad`, `~appletv`, and `~applewatch`.
+        let mut mac_bases = HashSet::new();
+        let mut mac_keys = Vec::new();
+        let mut plain_keys = Vec::new();
         for key in loctable.allKeys().iter() {
+            let key_str = key.to_string();
+            if !is_macos_loctable_key(&key_str) {
+                continue;
+            }
+            if let Some((base, _)) = key_str.split_once('~') {
+                mac_bases.insert(base.to_owned());
+                mac_keys.push(key);
+            } else {
+                plain_keys.push((key_str, key));
+            }
+        }
+        let ordered_keys = mac_keys.into_iter().chain(plain_keys.into_iter().filter(|(base, _)| !mac_bases.contains(base)).map(|(_, key)| key));
+        for key in ordered_keys {
             let Some(value) = loctable.objectForKey(&key) else { continue };
             let Ok(locale_dict) = value.downcast::<NSDictionary>() else { continue };
             // SAFETY: `InfoPlist.loctable` locale entries map NSString keys to plist values (NSString for display/bundle names).
@@ -632,9 +726,11 @@ fn resolve_installed_in(target: &str, roots: &[PathBuf], use_workspace: bool) ->
 
     let workspace = use_workspace.then(NSWorkspace::sharedWorkspace);
 
-    // 1. Fast path: exact bundle identifier lookup through LaunchServices.
+    // 1. Fast path: exact bundle identifier lookup through LaunchServices (verifying the bundle still
+    // exists on disk so a deleted build cached by LaunchServices falls back to standard folders).
     if let Some(ref ws) = workspace
         && let Some(url) = ws.URLForApplicationWithBundleIdentifier(&NSString::from_str(trimmed))
+        && url.path().is_some_and(|path| Path::new(&path.to_string()).join("Contents/Info.plist").exists())
     {
         return Ok(url);
     }
@@ -672,8 +768,9 @@ fn resolve_installed_in(target: &str, roots: &[PathBuf], use_workspace: bool) ->
         return Ok(NSURL::fileURLWithPath(&NSString::from_str(&bundle_path.to_string_lossy())));
     }
 
-    // 5. Tiered metadata match (bundle ID -> canonical name -> host localized name -> aliases).
-    let mut entries = discover_entries_in(roots, false, use_workspace);
+    // 5. Tiered metadata match (bundle ID -> canonical name -> host localized name -> aliases),
+    // reusing the bundle paths collected in step 2 instead of walking app folders a second time.
+    let mut entries = discover_entries_from_bundles(collected, false, use_workspace);
     entries.retain(|entry| Path::new(&entry.app.app_path).join("Contents/Info.plist").exists());
     if let Some(entry) = match_entry(trimmed, &entries) {
         return Ok(NSURL::fileURLWithPath(&NSString::from_str(&entry.app.app_path)));
@@ -709,16 +806,27 @@ pub fn resolve_installed(target: &str) -> Outcome<Retained<NSURL>> {
     resolve_installed_in(target, &app_folders(), true)
 }
 
+/// A ranked close-match suggestion for `APP_NOT_FOUND`.
+struct AppSuggestion<'a> {
+    entry: &'a AppEntry,
+    /// Non-primary alias that produced the winning match, shown so the user can see why the app matched.
+    matched_alias: Option<String>,
+}
+
 /// Formats the `APP_NOT_FOUND` message with close-match suggestions when available.
-fn not_found_message(target: &str, suggestions: &[&AppEntry]) -> String {
+fn not_found_message(target: &str, suggestions: &[AppSuggestion<'_>]) -> String {
     if suggestions.is_empty() {
         return format!("no installed app has the name or bundle id \"{target}\"");
     }
     let formatted: Vec<String> = suggestions
         .iter()
-        .map(|entry| {
+        .map(|suggestion| {
+            let entry = suggestion.entry;
             let label = entry.app.localized_name.as_deref().unwrap_or(&entry.app.name);
-            format!("{label} ({})", entry.app.bundle_id)
+            match suggestion.matched_alias.as_deref() {
+                Some(alias) => format!("{label} (\"{alias}\", {})", entry.app.bundle_id),
+                None => format!("{label} ({})", entry.app.bundle_id),
+            }
         })
         .collect();
     format!("no installed app has the name or bundle id \"{target}\"; did you mean: {}", formatted.join(", "))
@@ -795,7 +903,7 @@ struct SuggestionRank {
 }
 
 /// Returns up to `limit` close-match app suggestions for `target`, ranked by prefix, substring, and edit similarity.
-fn suggest_apps<'a>(target: &str, entries: &'a [AppEntry], limit: usize) -> Vec<&'a AppEntry> {
+fn suggest_apps<'a>(target: &str, entries: &'a [AppEntry], limit: usize) -> Vec<AppSuggestion<'a>> {
     let query_id = normalize_id_key(target);
     let query_name = normalize_name_key(target);
     if query_name.is_empty() && query_id.is_empty() {
@@ -804,49 +912,53 @@ fn suggest_apps<'a>(target: &str, entries: &'a [AppEntry], limit: usize) -> Vec<
     let query_name_chars: Vec<char> = query_name.chars().collect();
     let query_id_chars: Vec<char> = query_id.chars().collect();
 
-    let mut ranked: Vec<(SuggestionRank, &'a AppEntry)> = Vec::new();
+    let mut ranked: Vec<(SuggestionRank, AppSuggestion<'a>)> = Vec::new();
 
     for entry in entries {
-        let mut best: Option<(u8, usize)> = None;
-        let mut consider = |score: Option<(u8, usize)>| {
+        let mut best: Option<((u8, usize), Option<String>)> = None;
+        let mut consider = |score: Option<(u8, usize)>, alias: Option<&str>| {
             if let Some(candidate) = score
-                && best.is_none_or(|current| candidate < current)
+                && best.as_ref().is_none_or(|(current, _)| candidate < *current)
             {
-                best = Some(candidate);
+                best = Some((candidate, alias.map(str::to_owned)));
             }
         };
 
         let bundle_lower = normalize_id_key(&entry.app.bundle_id);
-        consider(match_score(&query_id, &query_id_chars, &bundle_lower));
+        consider(match_score(&query_id, &query_id_chars, &bundle_lower), None);
         if let Some(last_segment) = bundle_lower.rsplit('.').next() {
-            consider(match_score(&query_name, &query_name_chars, last_segment));
+            consider(match_score(&query_name, &query_name_chars, last_segment), None);
         }
 
         let name_lower = normalize_name_key(&entry.app.name);
-        consider(match_score(&query_name, &query_name_chars, &name_lower));
+        consider(match_score(&query_name, &query_name_chars, &name_lower), None);
 
-        if let Some(ref localized) = entry.app.localized_name {
-            let localized_lower = normalize_name_key(localized);
-            consider(match_score(&query_name, &query_name_chars, &localized_lower));
+        let localized_lower = entry.app.localized_name.as_deref().map(normalize_name_key);
+        if let Some(ref localized_key) = localized_lower {
+            consider(match_score(&query_name, &query_name_chars, localized_key), None);
         }
 
         for alias in &entry.aliases {
             let alias_lower = normalize_name_key(alias);
-            consider(match_score(&query_name, &query_name_chars, &alias_lower));
+            let is_primary = alias_lower == name_lower || localized_lower.as_deref() == Some(alias_lower.as_str());
+            consider(match_score(&query_name, &query_name_chars, &alias_lower), (!is_primary).then_some(alias.as_str()));
         }
 
-        if let Some((tier, distance)) = best {
+        if let Some(((tier, distance), matched_alias)) = best {
             let label = entry.app.localized_name.as_deref().unwrap_or(&entry.app.name).to_lowercase();
-            ranked.push((SuggestionRank { tier, distance, not_running: !entry.app.running, label, bundle_id: bundle_lower }, entry));
+            ranked.push((
+                SuggestionRank { tier, distance, not_running: !entry.app.running, label, bundle_id: bundle_lower },
+                AppSuggestion { entry, matched_alias },
+            ));
         }
     }
 
     ranked.sort_by(|left, right| left.0.cmp(&right.0));
     let mut seen_ids = HashSet::new();
     let mut suggestions = Vec::new();
-    for (rank, entry) in ranked {
+    for (rank, suggestion) in ranked {
         if seen_ids.insert(rank.bundle_id) {
-            suggestions.push(entry);
+            suggestions.push(suggestion);
             if suggestions.len() >= limit {
                 break;
             }
@@ -858,8 +970,8 @@ fn suggest_apps<'a>(target: &str, entries: &'a [AppEntry], limit: usize) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::{
-        AppEntry, DiscoveredApp, discover_entries_in, is_standalone_running_accessory, list_apps, match_entry, nfc, not_found_message, resolve_installed,
-        resolve_installed_in, strip_app_suffix, suggest_apps,
+        AppEntry, DiscoveredApp, all_locale_names_of, discover_entries_in, is_macos_loctable_key, is_standalone_running_accessory, list_apps, match_entry, nfc,
+        not_found_message, resolve_installed, resolve_installed_in, strip_app_suffix, suggest_apps,
     };
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -918,6 +1030,23 @@ mod tests {
         std::fs::write(lproj.join("InfoPlist.strings"), strings).unwrap();
     }
 
+    fn write_loctable(bundle: &Path, entries: &[(&str, &str, &str)]) {
+        let resources = bundle.join("Contents/Resources");
+        std::fs::create_dir_all(&resources).unwrap();
+        let mut xml = String::from(concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+            "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n",
+            "<plist version=\"1.0\"><dict>\n",
+        ));
+        for (locale, display_name, bundle_name) in entries {
+            xml.push_str(&format!(
+                "  <key>{locale}</key><dict><key>CFBundleDisplayName</key><string>{display_name}</string><key>CFBundleName</key><string>{bundle_name}</string></dict>\n"
+            ));
+        }
+        xml.push_str("</dict></plist>\n");
+        std::fs::write(resources.join("InfoPlist.loctable"), xml).unwrap();
+    }
+
     #[test]
     fn normalizes_nfd_korean_and_strips_app_suffix() {
         // NFD Hangul Jamo for "계산기" -> NFC "계산기".
@@ -936,6 +1065,9 @@ mod tests {
             entry("com.apple.Notes", "Notes", Some("Σημειώσεις"), false),
             entry("com.apple.findmy", "Find My", Some("나의\u{00A0}찾기"), false),
             entry("dev.example.strasse", "Straße Test", None, false),
+            entry("dev.example.utorrent", "µTorrent", None, false),
+            entry("dev.example.dutch-calc", "Dutch Calc", Some("Reken\u{00AD}machine"), false),
+            entry("dev.example.dotless", "Sınav", None, false),
         ];
 
         assert_eq!(match_entry("com.apple.calculator", &entries).unwrap().app.bundle_id, "com.apple.calculator");
@@ -949,10 +1081,62 @@ mod tests {
         assert_eq!(match_entry("시스템 설정", &entries).unwrap().app.bundle_id, "com.apple.systempreferences");
         // Ordinary ASCII space matches non-breaking space U+00A0.
         assert_eq!(match_entry("나의 찾기", &entries).unwrap().app.bundle_id, "com.apple.findmy");
-        // Full Unicode case folding for German sharp s and Greek final sigma.
+        // Full Unicode case folding: German sharp s / capital sharp s, Greek final sigma, micro sign <-> Greek mu.
         assert_eq!(match_entry("STRASSE TEST", &entries).unwrap().app.bundle_id, "dev.example.strasse");
+        assert_eq!(match_entry("STRAẞE TEST", &entries).unwrap().app.bundle_id, "dev.example.strasse");
         assert_eq!(match_entry("ΣΗΜΕΙΏΣΕΙΣ", &entries).unwrap().app.bundle_id, "com.apple.Notes");
+        assert_eq!(match_entry("ΜTorrent", &entries).unwrap().app.bundle_id, "dev.example.utorrent");
+        assert_eq!(match_entry("μTorrent", &entries).unwrap().app.bundle_id, "dev.example.utorrent");
+        // Soft hyphen U+00AD (and other Cf format chars) are stripped on both sides.
+        assert_eq!(match_entry("Rekenmachine", &entries).unwrap().app.bundle_id, "dev.example.dutch-calc");
+        assert_eq!(match_entry("Calc\u{200B}ulator", &entries).unwrap().app.bundle_id, "com.apple.calculator");
+        // Turkish dotless i U+0131 is preserved rather than folded to ASCII i.
+        assert_eq!(match_entry("Sınav", &entries).unwrap().app.bundle_id, "dev.example.dotless");
+        assert!(match_entry("Sinav", &entries).is_none());
         assert!(match_entry("계산", &entries).is_none());
+    }
+
+    #[test]
+    fn loctable_prefers_mac_idiom_and_skips_non_mac_idioms() {
+        assert!(is_macos_loctable_key("en"));
+        assert!(is_macos_loctable_key("en~mac"));
+        assert!(is_macos_loctable_key("ko_KR~MAC"));
+        assert!(!is_macos_loctable_key("en~appletv"));
+        assert!(!is_macos_loctable_key("en~iphone"));
+        assert!(!is_macos_loctable_key("en~ipad"));
+        assert!(!is_macos_loctable_key("en~applewatch"));
+
+        objc2::rc::autoreleasepool(|_| {
+            let root = temp_apps_dir("loctable-idioms");
+            let bundle = write_fake_bundle(&root, "Mac Settings.app", "dev.review.settings", "Mac Settings", Some("Mac Settings"));
+            write_loctable(
+                &bundle,
+                &[
+                    ("en", "Generic Settings", "Generic Settings"),
+                    ("en~mac", "Mac System Settings", "Mac System Settings"),
+                    ("en~appletv", "Sprocket", "Sprocket"),
+                    ("en~iphone", "Phone Settings", "Phone Settings"),
+                    ("en~ipad", "Pad Settings", "Pad Settings"),
+                    ("en~applewatch", "Watch Settings", "Watch Settings"),
+                    ("nl", "Reken\u{00AD}machine", "Reken\u{00AD}machine"),
+                ],
+            );
+
+            let all_names = all_locale_names_of(&bundle);
+            assert!(all_names.iter().any(|name| name == "Mac System Settings"), "expected en~mac name: {all_names:?}");
+            assert!(!all_names.iter().any(|name| name == "Generic Settings"), "en~mac should supersede plain en: {all_names:?}");
+            assert!(!all_names.iter().any(|name| name == "Sprocket"), "en~appletv must be skipped: {all_names:?}");
+            assert!(!all_names.iter().any(|name| name == "Phone Settings"), "en~iphone must be skipped: {all_names:?}");
+            assert!(!all_names.iter().any(|name| name == "Pad Settings"), "en~ipad must be skipped: {all_names:?}");
+            assert!(!all_names.iter().any(|name| name == "Watch Settings"), "en~applewatch must be skipped: {all_names:?}");
+
+            let roots = vec![root.clone()];
+            assert!(resolve_installed_in("Mac System Settings", &roots, false).is_ok());
+            assert!(resolve_installed_in("Rekenmachine", &roots, false).is_ok());
+            assert!(resolve_installed_in("Sprocket", &roots, false).is_err());
+
+            let _ = std::fs::remove_dir_all(&root);
+        });
     }
 
     #[test]
@@ -1040,6 +1224,8 @@ mod tests {
     fn suggests_close_matches_without_short_substring_noise() {
         let mut apps_entry = entry("com.apple.apps.launcher", "Apps", Some("앱"), false);
         apps_entry.aliases.push("App".to_owned());
+        let mut books_entry = entry("com.apple.iBooksX", "Books", None, false);
+        books_entry.aliases.push("Böcker".to_owned());
         let entries = vec![
             entry("com.apple.calculator", "Calculator", Some("계산기"), false),
             entry("com.apple.iCal", "Calendar", Some("캘린더"), false),
@@ -1047,21 +1233,33 @@ mod tests {
             entry("com.apple.Notes", "Notes", Some("메모"), false),
             entry("com.apple.TV", "TV", None, false),
             apps_entry,
+            books_entry,
         ];
 
         let prefix = suggest_apps("계산", &entries, 5);
         assert_eq!(prefix.len(), 1);
-        assert_eq!(prefix[0].app.bundle_id, "com.apple.calculator");
+        assert_eq!(prefix[0].entry.app.bundle_id, "com.apple.calculator");
+        assert_eq!(prefix[0].matched_alias, None);
         assert_eq!(not_found_message("계산", &prefix), "no installed app has the name or bundle id \"계산\"; did you mean: 계산기 (com.apple.calculator)");
 
         let substring = suggest_apps("설정", &entries, 5);
-        assert_eq!(substring[0].app.bundle_id, "com.apple.systempreferences");
+        assert_eq!(substring[0].entry.app.bundle_id, "com.apple.systempreferences");
 
         let typo_ko = suggest_apps("계산가", &entries, 5);
-        assert_eq!(typo_ko[0].app.bundle_id, "com.apple.calculator");
+        assert_eq!(typo_ko[0].entry.app.bundle_id, "com.apple.calculator");
 
         let typo_en = suggest_apps("Calclator", &entries, 5);
-        assert_eq!(typo_en[0].app.bundle_id, "com.apple.calculator");
+        assert_eq!(typo_en[0].entry.app.bundle_id, "com.apple.calculator");
+
+        // Non-primary locale alias match surfaces the matched alias so the user sees why it was suggested.
+        let alias_match = suggest_apps("Docker", &entries, 5);
+        assert_eq!(alias_match.len(), 1);
+        assert_eq!(alias_match[0].entry.app.bundle_id, "com.apple.iBooksX");
+        assert_eq!(alias_match[0].matched_alias.as_deref(), Some("Böcker"));
+        assert_eq!(
+            not_found_message("Docker", &alias_match),
+            "no installed app has the name or bundle id \"Docker\"; did you mean: Books (\"Böcker\", com.apple.iBooksX)"
+        );
 
         // Short aliases ("App", "TV", "Notes") must not trigger noisy suggestions on unrelated longer names.
         assert!(suggest_apps("WhatsApp", &entries, 5).is_empty());
@@ -1155,6 +1353,15 @@ mod tests {
             let near_ja = resolve_installed("計算").expect_err("Japanese near miss should suggest Calculator");
             assert_eq!(near_ja.code, crate::failure::codes::APP_NOT_FOUND);
             assert!(near_ja.message.contains("com.apple.calculator"), "unexpected message: {}", near_ja.message);
+
+            // Dutch Calculator contains a U+00AD soft hyphen ("Reken\u00ADmachine") in InfoPlist.loctable.
+            let calc_nl = resolve_installed("Rekenmachine").expect("should resolve Dutch Rekenmachine despite soft hyphen");
+            assert!(calc_nl.path().unwrap().to_string().ends_with("Calculator.app"));
+
+            // Non-macOS loctable idiom entries (e.g. System Settings' en~appletv = "Sprocket") must never match.
+            if let Ok(sprocket) = resolve_installed("Sprocket") {
+                assert!(!sprocket.path().unwrap().to_string().ends_with("System Settings.app"), "en~appletv Sprocket must not open System Settings");
+            }
 
             let near_miss = resolve_installed("Calclator").expect_err("typo should fail with suggestions");
             assert_eq!(near_miss.code, crate::failure::codes::APP_NOT_FOUND);
