@@ -216,6 +216,24 @@ describe('templateTrace and expandTrace', () => {
     expect(expandTrace(edited, inputs('Globex'))).toBeUndefined();
   });
 
+  it('rejects a save that leaves the current or original pending item on screen', () => {
+    const pending = (company: string) => ({ ref: { id: 'draft', revision: 'r' }, text: 'Pending ' + company });
+    const saved = { ref: { id: 'result', revision: 'r' }, role: 'status', name: 'Saved' };
+    const start = redactedNodes([pending('Alpha')]);
+    const delta = describeDelta(start, redactedNodes([saved]), false);
+    const recording = templateTrace({
+      ...trace('Alpha'),
+      endAnchors: delta.appeared,
+      goneAnchors: delta.gone,
+    }, inputs('Alpha'), start)!;
+    const replay = expandTrace(recording, inputs('Beta'))!;
+    const before = redactedNodes([pending('Beta')]);
+    expect(deltaMismatch(replay, redactedNodes([saved]), before)).toBeUndefined();
+    for (const company of ['Beta', 'Alpha']) {
+      expect(deltaMismatch(replay, redactedNodes([saved, pending(company)]), before)).toMatchObject({ present: [{ text: 'Pending ' + company }] });
+    }
+  });
+
   it('binds announcement text and collapsed field values without changing the input', () => {
     const result = (company: string) => [
       { role: 'textbox', name: 'Name', value: company },

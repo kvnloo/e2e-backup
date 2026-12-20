@@ -5,7 +5,7 @@ import { isReadonlyArray } from '../internal/objects.ts';
 import { collapseText, normalizeText } from '../internal/text.ts';
 import type { JsonValue } from '../types.ts';
 import { ANNOUNCEMENT_ROLES } from './anchors.ts';
-import { each, type ActionTrace, type TraceTargetDescriptor } from './trace.ts';
+import { each, MAX_TRACE_ANCHORS, MAX_TRACE_DESCRIPTOR_CHARS, type ActionTrace, type TraceTargetDescriptor } from './trace.ts';
 
 export interface ParamTemplate {
   readonly pointer: string;
@@ -222,10 +222,43 @@ function filledParam(trace: ActionTrace, anchor: TraceTargetDescriptor): string 
   return fill?.name === 'type' && typeof fill.value !== 'string' ? fill.value.param : undefined;
 }
 
+type MapEvidence = (text: string, kind: 'path' | 'anchor' | 'within') => string | undefined;
+
+function mapGone(trace: ActionTrace, map: MapEvidence, recordingInputs?: readonly ParamTemplate[]): TraceTargetDescriptor[] | undefined {
+  const goneAnchors: TraceTargetDescriptor[] = [];
+  for (const anchor of trace.goneAnchors ?? []) {
+    const changedSelection = (anchor.role === 'option' || anchor.role === 'combobox') && trace.endAnchors?.some((end) =>
+      end.role === anchor.role && end.name === anchor.name && end.testId === anchor.testId && end.within === anchor.within,
+    );
+    if (changedSelection) {
+      goneAnchors.push(anchor);
+      continue;
+    }
+    const result = { ...anchor };
+    let changed = false;
+    for (const field of ['name', 'text', 'value', 'within', 'testId', 'placeholder'] as const) {
+      const text = anchor[field];
+      if (text === undefined) continue;
+      const mapped = recordingInputs === undefined
+        ? map(text, field === 'within' ? 'within' : 'anchor')
+        : templateText(text, recordingInputs);
+      if (mapped === undefined || mapped.length > MAX_TRACE_DESCRIPTOR_CHARS) return undefined;
+      if (mapped === text) continue;
+      result[field] = mapped;
+      changed = true;
+    }
+    const keepLiteralToo = recordingInputs !== undefined && changed;
+    if (keepLiteralToo) goneAnchors.push(anchor);
+    goneAnchors.push(result);
+  }
+  return goneAnchors.length <= MAX_TRACE_ANCHORS ? goneAnchors : undefined;
+}
+
 function mapResult(
   trace: ActionTrace,
-  map: (text: string, kind: 'path' | 'anchor' | 'within') => string | undefined,
+  map: MapEvidence,
   mapFill: (text: string, pointer: string) => string | undefined,
+  recordingInputs?: readonly ParamTemplate[],
 ): ActionTrace | undefined {
   const endPath = trace.endPath === undefined ? undefined : map(trace.endPath, 'path');
   if (trace.endPath !== undefined && endPath === undefined) return undefined;
@@ -255,8 +288,12 @@ function mapResult(
     return result;
   });
   if (endAnchors === undefined) return undefined;
+
+  const goneAnchors = mapGone(trace, map, recordingInputs);
+  if (goneAnchors === undefined) return undefined;
   return {
     ...trace,
+    ...(trace.goneAnchors === undefined ? {} : { goneAnchors }),
     ...(endPath === undefined ? {} : { endPath }),
     ...(trace.endAnchors === undefined ? {} : { endAnchors }),
   };
@@ -277,6 +314,7 @@ export function templateTrace(trace: ActionTrace, inputs: StepInputs, start: Rea
   });
   return mapResult(trace, (text) => templateText(text, echoes), (text, pointer) =>
     templates.some((input) => input.pointer === pointer && collapseText(input.value) === text) ? placeholder(pointer) : text,
+    templates,
   );
 }
 
