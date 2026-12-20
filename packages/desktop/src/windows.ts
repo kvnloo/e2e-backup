@@ -36,19 +36,47 @@ function isReadable(window: RawWindow): boolean {
   return window.system !== true && window.accessible !== false;
 }
 
-function attachedSheetIds(windows: readonly RawWindow[], keep?: string, maxDepth?: number): ReadonlySet<string> {
-  const readableIds = new Set<string>();
-  for (const window of windows) {
-    if (isReadable(window)) readableIds.add(window.id);
-  }
+function attachedSheetIds(
+  windows: readonly RawWindow[],
+  keep?: string,
+  maxDepth?: number,
+  exempt?: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const byId = new Map<string, RawWindow>();
+  for (const window of windows) byId.set(window.id, window);
+  const depthFromRetained = new Map<string, number | undefined>();
+  const visiting = new Set<string>();
+
+  const retainedDepth = (window: RawWindow): number | undefined => {
+    if (depthFromRetained.has(window.id)) return depthFromRetained.get(window.id);
+    if (window.id === keep || exempt?.has(window.id) === true) {
+      depthFromRetained.set(window.id, undefined);
+      return undefined;
+    }
+    const parentId = window.parent_id;
+    if (parentId === undefined || parentId === window.id || visiting.has(parentId)) {
+      depthFromRetained.set(window.id, undefined);
+      return undefined;
+    }
+    const parent = byId.get(parentId);
+    if (parent === undefined || !isReadable(parent)) {
+      depthFromRetained.set(window.id, undefined);
+      return undefined;
+    }
+    visiting.add(window.id);
+    const parentDepth = retainedDepth(parent) ?? 0;
+    visiting.delete(window.id);
+    // snapshot.rs starts the retained window at level 1 and stops descending at level >= max_depth, so a child's own controls are read only while cumulative depth + 1 < maxDepth.
+    const total = parentDepth + (window.parent_depth ?? 1);
+    const withinDepth = maxDepth === undefined || total + 1 < maxDepth || (window.parent_depth === undefined && parentDepth === 0);
+    const result = withinDepth ? total : undefined;
+    depthFromRetained.set(window.id, result);
+    return result;
+  };
+
   const sheets = new Set<string>();
   for (const window of windows) {
-    if (window.id === keep || window.parent_id === undefined || window.parent_id === window.id) continue;
-    // snapshot.rs starts the parent window at level 1 and stops descending at level >= max_depth, so a child's own controls are read only while parent_depth + 1 < maxDepth.
-    const withinDepth = maxDepth === undefined || window.parent_depth === undefined || window.parent_depth + 1 < maxDepth;
-    if (withinDepth && readableIds.has(window.parent_id)) {
-      sheets.add(window.id);
-    }
+    if (retainedDepth(window) !== undefined) sheets.add(window.id);
   }
   return sheets;
 }
@@ -152,9 +180,10 @@ export class OpenWindows {
   }
 
   attachedIds(windows: readonly RawWindow[], keep?: string): ReadonlySet<string> {
-    const sheets = new Set(attachedSheetIds(windows, keep, this.maxDepth));
-    if (this.first !== undefined) sheets.delete(this.first);
-    return sheets;
+    const exempt = new Set<string>();
+    if (this.first !== undefined) exempt.add(this.first);
+    if (this.missingFirst !== undefined) exempt.add(this.missingFirst);
+    return attachedSheetIds(windows, keep, this.maxDepth, exempt);
   }
 
   see(windows: readonly RawWindow[], keep?: string): void {

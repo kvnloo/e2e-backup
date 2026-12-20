@@ -136,12 +136,22 @@ describe('OpenWindows', () => {
     const attached = open.attachedIds([firstWithParent, PANEL]);
     expect(attached.has('101')).toBe(false);
     expect(byPreference([firstWithParent, PANEL], attached).map(({ id }) => id)).toEqual(['101', '102']);
-    // A child is excluded only while parent_depth + 1 < maxDepth so its own controls fit inside the parent snapshot.
+    // A child is excluded only while cumulative depth + 1 < maxDepth from its retained ancestor (including through excluded sheets).
     const shallow = new OpenWindows({ locked: () => false, appName: () => 'Form' }, 3);
     const directSheet: RawWindow = { id: '208', title: 'Sheet', parent_id: '101', parent_depth: 1 };
     const boundaryPopover: RawWindow = { id: '209', title: 'Popover', parent_id: '101', parent_depth: 2 };
-    shallow.see([MAIN, directSheet, boundaryPopover]);
-    expect(shallow.inOrder([MAIN, directSheet, boundaryPopover]).map(({ id }) => id)).toEqual(['101', '209']);
+    const nestedPopover: RawWindow = { id: '210', title: 'Nested Popover', parent_id: '208', parent_depth: 1 };
+    shallow.see([MAIN, directSheet, boundaryPopover, nestedPopover]);
+    expect(shallow.inOrder([MAIN, directSheet, boundaryPopover, nestedPopover]).map(({ id }) => id)).toEqual(['101', '209', '210']);
+    // A returning missing first window is restored even when it reappears with a parent_id.
+    const returning = openWindows().open;
+    returning.see([MAIN, PANEL]);
+    returning.see([PANEL]);
+    expect(returning.firstId).toBeUndefined();
+    const reattachedFirst: RawWindow = { ...MAIN, parent_id: '102', parent_depth: 1 };
+    returning.see([reattachedFirst, PANEL]);
+    expect(returning.firstId).toBe('101');
+    expect(returning.resolve(FIRST_SCREEN, [reattachedFirst, PANEL])).toEqual(window('101'));
   });
 });
 
