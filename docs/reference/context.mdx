@@ -192,9 +192,9 @@ const all = await context.screens();
 const [receipt] = await context.screens({ title: /^Receipt/ });
 ```
 
-- `title` picks screens by title: a string matches the whole title after
-  whitespace and Unicode NFC normalization (as `toHaveTitle` does). A `RegExp`
-  tests the raw title first, then the whitespace- and NFC-normalized title.
+- `title` picks screens by title after whitespace and Unicode NFC
+  normalization (as `toHaveTitle` does): a string matches the whole title,
+  and a `RegExp` tests the normalized title.
 - `url` matches the URL verbatim, with a whole-string comparison or a
   `RegExp` tested against the raw URL. A desktop window has no URL, so even
   `{ url: /.*/ }` matches none. Use `title` to find a desktop window.

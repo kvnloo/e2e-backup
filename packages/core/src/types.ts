@@ -412,10 +412,9 @@ export type RoleAlias = 'img';
 /**
  * A string matches whole text after normalization by default (`exact: false`
  * is a case-insensitive substring match); a RegExp uses its own source and
- * flags, testing normalized text and its Unicode NFC form (plus an
- * NFC-normalized literal fallback when the source contains literal non-NFC
- * text outside escapes, character classes, group headers, and quantified
- * atoms) where normalization applies.
+ * flags against the normalized text, normalizing literal non-NFC text in its
+ * source (outside escapes, character classes, group headers, and quantified
+ * atoms) to NFC where Unicode normalization applies.
  */
 export type TextMatch = string | RegExp;
 

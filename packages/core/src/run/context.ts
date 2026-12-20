@@ -120,7 +120,6 @@ const MATCHED = ['title', 'url'] as const satisfies readonly (keyof ScreenMatche
 function matchesTitle(title: string | undefined, wanted: string | RegExp | undefined): boolean {
   if (wanted === undefined) return true;
   if (title === undefined) return false;
-  if (typeof wanted !== 'string' && testPattern(wanted.source, wanted.flags, title)) return true;
   return matchesText(title, toTextPattern(wanted, { exact: true }));
 }
 
@@ -134,13 +133,9 @@ function matches(screen: EngineScreen, match: ScreenMatcher | undefined): boolea
   return matchesTitle(screen.title, match?.title) && matchesLocation(screen.location, match?.url);
 }
 
-/** Whether `screen` matches `match` verbatim against its raw title (and URL, if any). */
-function matchesRawTitle(screen: EngineScreen, match: ScreenMatcher): boolean {
-  const wanted = match.title;
-  if (wanted === undefined || screen.title === undefined) return false;
-  const titleMatches =
-    typeof wanted === 'string' ? screen.title === wanted : testPattern(wanted.source, wanted.flags, screen.title);
-  return titleMatches && matchesLocation(screen.location, match.url);
+function matchesRawTitle(title: string | undefined, wanted: string | RegExp): boolean {
+  if (title === undefined) return false;
+  return typeof wanted === 'string' ? title === wanted : testPattern(wanted.source, wanted.flags, title);
 }
 
 function checkMatcher(api: string, match: ScreenMatcher | undefined): void {
@@ -268,10 +263,12 @@ function screensMembers(parts: ContextParts): Partial<WindowScreens<WindowScreen
             cut = error;
             return undefined;
           });
+          const matched = listed?.screens.filter(wanted);
+          const wantedTitle = match?.title;
           const found =
-            match !== undefined
-              ? (listed?.screens.find((each) => matchesRawTitle(each, match)) ?? listed?.screens.find(wanted))
-              : listed?.screens.find(wanted);
+            wantedTitle !== undefined
+              ? (matched?.find((each) => matchesRawTitle(each.title, wantedTitle)) ?? matched?.[0])
+              : matched?.[0];
           if (found !== undefined) return screenOf(found);
           last = listed?.screens ?? last;
           if (deadline.remaining() <= 0) {

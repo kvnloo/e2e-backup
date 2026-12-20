@@ -677,6 +677,8 @@ describe('engine members', () => {
     const doc = await context.waitForScreen({ title: '무제 7' });
     await check(doc).toHaveTitle('무제 7');
     await check(doc).toHaveTitle(/^무제 7$/);
+    await check(doc).not.toHaveTitle(/^(?!무제 7$).+/);
+    expect(await Promise.all((await context.screens({ title: /^(?!무제 7$).+/ })).map((screen) => screen.title()))).toEqual(['Main']);
     expect(await doc.title()).toBe(titleNfdNbsp);
   });
 

@@ -235,18 +235,10 @@ export function compileTextMatcher(
   if (pattern.kind === 'regexp') {
     const { source, flags } = pattern;
     const normalizedSource = normalizeUnicode ? normalizeRegexpSource(source, flags) : source;
-    let rawTest: ((input: string) => boolean) | undefined;
-    let normalizedTest: ((input: string) => boolean) | undefined;
+    let test: ((input: string) => boolean) | undefined;
     return (actual) => {
-      rawTest ??= compilePattern(source, flags);
-      if (!comparison.normalize) return rawTest(actual);
-      const collapsed = normalizeText(actual);
-      if (rawTest(collapsed)) return true;
-      if (!normalizeUnicode) return false;
-      const nfc = hasNonAscii(collapsed) ? collapsed.normalize('NFC') : collapsed;
-      if (normalizedSource === source) return nfc !== collapsed && rawTest(nfc);
-      normalizedTest ??= compilePattern(normalizedSource, flags);
-      return normalizedTest(nfc);
+      test ??= compilePattern(normalizedSource, flags);
+      return test(read(actual));
     };
   }
   const foldLower = (text: string): string => {

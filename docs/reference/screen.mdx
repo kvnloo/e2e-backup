@@ -46,10 +46,10 @@ substring match.
 On desktop, mobile, and Electron (which resolve through core), those queries
 and `filter({ hasText, hasNotText })` also normalize Unicode to NFC so
 decomposed text (such as macOS Accessibility names) matches composed queries.
-A `RegExp` uses its own source and flags, testing the whitespace-normalized
-text and its NFC form; if the pattern source contains literal non-NFC
-characters outside escapes, character classes, group headers, and quantified
-atoms, it also tries an NFC-normalized literal fallback. On the web engine,
+A `RegExp` uses its own source and flags against the whitespace- and
+NFC-normalized text, normalizing literal non-NFC characters in its source
+(outside escapes, character classes, group headers, and quantified atoms) to
+NFC. On the web engine,
 exact string `getByLabel` and `getByDisplayValue` normalize Unicode to NFC,
 while `getByRole`, `getByText`, `getByPlaceholder`, substring or `RegExp`
 `getByLabel`, and `filter({ hasText })` delegate to Playwright and compare

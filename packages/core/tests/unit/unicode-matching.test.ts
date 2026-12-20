@@ -108,14 +108,15 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
 
     // Quantifiers, character classes, lookaheads, and named capture backreferences stay intact.
     const combiningAcute = '\u0301';
-    const optionalCombining = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}?$`, 'u')));
-    expect(optionalCombining('Cafe')).toBe(true);
-    expect(optionalCombining(`Cafe${combiningAcute}`)).toBe(true);
-    expect(optionalCombining('Caf')).toBe(false);
+    // `b` + U+0301 has no precomposed NFC form, so the combining mark remains distinct after NFC normalization.
+    const optionalCombining = compileTextMatcher(toTextPattern(new RegExp(`^Cab${combiningAcute}?$`, 'u')));
+    expect(optionalCombining('Cab')).toBe(true);
+    expect(optionalCombining(`Cab${combiningAcute}`)).toBe(true);
+    expect(optionalCombining('Ca')).toBe(false);
 
     const rangeClass = compileTextMatcher(toTextPattern(new RegExp(`^[a-z${combiningAcute}]+$`, 'u')));
     expect(rangeClass('£')).toBe(false);
-    expect(rangeClass(`cafe${combiningAcute}`)).toBe(true);
+    expect(rangeClass(`cab${combiningAcute}`)).toBe(true);
 
     const negatedClass = compileTextMatcher(toTextPattern(new RegExp(`^[^e${combiningAcute}]+$`, 'u')));
     expect(negatedClass('e')).toBe(false);
@@ -129,28 +130,41 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(namedBackref('aa')).toBe(true);
     expect(namedBackref('ab')).toBe(false);
 
-    // Negative lookahead with a decomposed literal does not match its excluded NFD input.
+    // Negated RegExps test only the NFC-normalized string so NFD/NFC inputs are not falsely accepted.
     const negativeLookahead = compileTextMatcher(toTextPattern(new RegExp(`^(?!Cafe${combiningAcute}$).+$`, 'u')));
     expect(negativeLookahead(`Cafe${combiningAcute}`)).toBe(false);
+    expect(negativeLookahead('Café')).toBe(false);
     expect(negativeLookahead('Other')).toBe(true);
+
+    const negatedUntitled = compileTextMatcher(toTextPattern(/^(?!무제 7$).+/));
+    expect(negatedUntitled(UNTITLED_NFD)).toBe(false);
+    expect(negatedUntitled(UNTITLED_NFC)).toBe(false);
+    expect(negatedUntitled('무제 8')).toBe(true);
+
+    const negatedHangul = compileTextMatcher(toTextPattern(/^[^가-힣]+$/));
+    expect(negatedHangul('한글'.normalize('NFD'))).toBe(false);
+    expect(negatedHangul('한글')).toBe(false);
+    expect(negatedHangul('abc')).toBe(true);
 
     // Non-quantifier literal `{...}` does not block NFC normalization, while numeric quantifiers still protect their atom.
     const literalBraceKorean = compileTextMatcher(toTextPattern(new RegExp('^무제{version}$'.normalize('NFD'))));
     expect(literalBraceKorean('무제{version}')).toBe(true);
     const literalBraceLatin = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}{draft}$`)));
     expect(literalBraceLatin('Café{draft}')).toBe(true);
-    const numericQuantifier = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}{2}$`, 'u')));
-    expect(numericQuantifier(`Cafe${combiningAcute}${combiningAcute}`)).toBe(true);
-    expect(numericQuantifier('CaféCafé')).toBe(false);
+    const numericQuantifier = compileTextMatcher(toTextPattern(new RegExp(`^Cab${combiningAcute}{2}$`, 'u')));
+    expect(numericQuantifier(`Cab${combiningAcute}${combiningAcute}`)).toBe(true);
+    expect(numericQuantifier(`Cab${combiningAcute}`)).toBe(false);
+    const cafeNumericQuantifier = compileTextMatcher(toTextPattern(new RegExp(`^Cafe${combiningAcute}{2}$`, 'u')));
+    expect(cafeNumericQuantifier('CaféCafé')).toBe(false);
 
-    // Escaped decomposed forms still match NFD candidates without falsely matching NFC text.
-    expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\u0301$', 'u')))('cafe\u0301')).toBe(true);
-    expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\p{M}$', 'u')))('cafe\u0301')).toBe(true);
-    expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\p{M}$', 'u')))('café')).toBe(false);
-    expect(compileTextMatcher(toTextPattern(new RegExp('^[\\u1100-\\u11ff]+$', 'u')))('무제'.normalize('NFD'))).toBe(true);
-    expect(compileTextMatcher(toTextPattern(new RegExp('^[\\u1100-\\u11ff]+$', 'u')))('무제')).toBe(false);
-    expect(compileTextMatcher(toTextPattern(new RegExp('^100\\u2126$', 'u')))('100\u2126')).toBe(true);
-    expect(compileTextMatcher(toTextPattern(/^[^가-힣]+$/))('한글')).toBe(false);
+    // Under NFC normalization, candidates are tested only in NFC form; raw mode keeps decomposed code points intact.
+    const raw = { mode: 'equals', normalize: false } as const;
+    expect(compileTextMatcher(toTextPattern(new RegExp('^cafe\\u0301$', 'u')))('cafe\u0301')).toBe(false);
+    expect(compareText('cafe\u0301', toTextPattern(new RegExp('^cafe\\u0301$', 'u')), raw)).toBe(true);
+    expect(compileTextMatcher(toTextPattern(new RegExp('^[\\u1100-\\u11ff]+$', 'u')))('무제'.normalize('NFD'))).toBe(false);
+    expect(compareText('무제'.normalize('NFD'), toTextPattern(new RegExp('^[\\u1100-\\u11ff]+$', 'u')), raw)).toBe(true);
+    expect(compileTextMatcher(toTextPattern(new RegExp('^100\\u2126$', 'u')))('100\u2126')).toBe(false);
+    expect(compareText('100\u2126', toTextPattern(new RegExp('^100\\u2126$', 'u')), raw)).toBe(true);
   });
 
   it('supports whitespace-only normalization without Unicode NFC folding when normalizeUnicode is false', () => {
@@ -252,9 +266,9 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     expect(await context.screens({ title: UNTITLED_NFC })).toEqual([untitled]);
     expect(await context.screens({ title: APPLE_ACCOUNT_NFC })).toEqual([apple]);
     expect(await context.screens({ title: /^MacBook Pro/ })).toEqual([macbook]);
-    // Raw-title RegExps (such as patterns built from screen.title() with literal NBSP or raw whitespace) keep matching.
-    expect(await context.screens({ title: new RegExp(`^${MACBOOK_NBSP}$`) })).toEqual([macbook]);
-    expect(await context.waitForScreen({ title: new RegExp(`^${APPLE_ACCOUNT_NFD_NBSP}$`, 'u') })).toBe(apple);
+    // Negated RegExp matchers exclude NFD/NBSP titles rather than matching raw titles before normalization.
+    expect(await context.screens({ title: /^(?!무제 7$).+/ })).toEqual([apple, macbook, settings]);
+    expect(await context.waitForScreen({ title: /^(?!무제 7$).+/ })).toBe(apple);
   });
 
   it('prefers an exact verbatim title match in waitForScreen for strings and RegExps when normalized-equivalent windows are open', async () => {
@@ -277,7 +291,11 @@ describe('Unicode NFC/NFD and NBSP text matching', () => {
     const urlFiltered = await context.waitForScreen({ title: /^Quarterly Report$/u, url: /\/nbsp$/ });
     expect(await urlFiltered.title()).toBe('Quarterly\u00A0Report');
 
-    expect(await context.screens({ title: /  Q1 $/ })).toHaveLength(1);
+    // Negated matchers exclude whitespace/NBSP-equivalent titles in both screens() and waitForScreen().
+    const notQuarterly = await context.screens({ title: /^(?!Quarterly Report$).+/ });
+    expect(await Promise.all(notQuarterly.map((screen) => screen.title()))).toEqual(['Report  Q1 ']);
+    const waitedNotQuarterly = await context.waitForScreen({ title: /^(?!Quarterly Report$).+/ });
+    expect(await waitedNotQuarterly.title()).toBe('Report  Q1 ');
   });
 
   it('keeps distinct NFC and NFD DOM testIds separate under textQuery: "text" while normalizing native testIds', () => {
