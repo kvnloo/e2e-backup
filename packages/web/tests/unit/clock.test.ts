@@ -80,6 +80,7 @@ describe('clock replay script', () => {
   function replayInAdvancingClock(steps: readonly { readonly call: Parameters<typeof clockScript>[0][number]; readonly at: number }[]): {
     readonly readNow: () => number;
     readonly runFor: (ms: number) => Promise<void>;
+    readonly evaluate: (code: string) => unknown;
   } {
     let perfMs = 100;
     const context: Record<string, unknown> = {
@@ -103,6 +104,7 @@ describe('clock replay script', () => {
     return {
       readNow: () => vm.runInContext('Date.now()', context) as number,
       runFor: (ms: number) => vm.runInContext(`globalThis.__pwClock.controller.runFor(${ms})`, context) as Promise<void>,
+      evaluate: (code: string) => vm.runInContext(code, context),
     };
   }
 
@@ -130,5 +132,15 @@ describe('clock replay script', () => {
     expect(readNow()).toBe(T0 + HOUR);
     await runFor(250);
     expect(readNow()).toBe(T0 + HOUR + 250);
+  });
+
+  it('runs performance on with Date when a new document replays a clock that has been running', () => {
+    const T0 = Date.parse('2024-02-02T08:00:00Z');
+    const { evaluate } = replayInAdvancingClock([{ call: { method: 'install', ms: T0 }, at: Date.now() - 500 }]);
+    const { wall, origin, monotonic } = JSON.parse(evaluate('JSON.stringify({ wall: Date.now(), origin: performance.timeOrigin, monotonic: performance.now() })') as string) as { wall: number; origin: number; monotonic: number };
+    expect(origin).toBe(T0);
+    expect(monotonic).toBeGreaterThanOrEqual(500);
+    // Each native read in the sandbox advances 5 ms, so the two clocks may differ by a few reads.
+    expect(Math.abs(wall - (origin + monotonic))).toBeLessThan(100);
   });
 });

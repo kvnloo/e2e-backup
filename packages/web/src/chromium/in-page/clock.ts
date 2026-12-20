@@ -10,6 +10,7 @@ interface Controller {
   resume(): void;
   setFixedTime(ms: number): void;
   setSystemTime(ms: number): void;
+  shift(ms: number): void;
 }
 
 interface Timer {
@@ -183,6 +184,11 @@ export function clockControl(call?: ClockCall): void | Promise<void> {
       fixed = undefined;
       origin = ms - Math.floor(elapsed());
       timeOrigin ??= ms;
+    },
+    // Replay in a new document moves elapsed time, back as well, with no page timer registered yet to fire.
+    shift(ms) {
+      ticks += ms;
+      arm();
     },
   };
   Reflect.set(globalThis, '__pwClock', { builtins, controller });

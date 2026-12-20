@@ -458,26 +458,25 @@ const CLOCK_REPLAY_KEY = 'e2e.clockReplay';
  * has run on since: the time between the call before and this one is added
  * ahead of it, and the time since this one after it, so a reload or a new
  * tab finds the clock where the tabs already open have it, never back at
- * its first install. A paused clock, or one with a fixed time, stays where
- * the call left it. The time is read off the native `Date` the first clock
- * script of the document kept, and nothing has a timer yet, so the clock is
- * moved without firing any.
+ * its first install. That time moves `performance` with `Date`, as it did
+ * in the tabs already open; a fixed time holds `Date` only. A paused clock
+ * stays where the call left it. The time is read off the native `Date` the
+ * first clock script of the document kept, and nothing has a timer yet, so
+ * the clock is moved without firing any.
  */
 const CLOCK_REPLAY = `function (call, at) {
   const key = Symbol.for(${JSON.stringify(CLOCK_REPLAY_KEY)});
   let replay = globalThis[key];
   if (replay === undefined) {
     const NativeDate = Date;
-    replay = { realNow: '__pwClock' in globalThis ? undefined : () => NativeDate.now(), at: undefined, ahead: 0, paused: false, fixed: false };
+    replay = { realNow: '__pwClock' in globalThis ? undefined : () => NativeDate.now(), at: undefined, ahead: 0, paused: false };
     Object.defineProperty(globalThis, key, { value: replay });
   }
   ${CLOCK_INSTALL}
   const controller = globalThis.__pwClock.controller;
-  const running = () => !replay.paused && !replay.fixed;
-  const shift = (ms) => { if (ms !== 0) controller.setSystemTime(controller.now() + ms); };
   try {
     // What the call before ran ahead to reach this moment comes back off: only the time up to this call passed before it.
-    if (running() && replay.at !== undefined) shift(Math.max(0, at - replay.at) - replay.ahead);
+    if (!replay.paused && replay.at !== undefined) controller.shift(Math.max(0, at - replay.at) - replay.ahead);
     replay.ahead = 0;
     replay.at = at;
     if (call.method === 'resume') {
@@ -490,11 +489,10 @@ const CLOCK_REPLAY = `function (call, at) {
       controller[call.method](call.ms)?.catch(() => {});
       if (call.method === 'pauseAt') replay.paused = true;
       if (call.method === 'install') replay.paused = false;
-      if (call.method !== 'fastForward' && call.method !== 'runFor') replay.fixed = call.method === 'setFixedTime';
     }
-    if (running() && replay.realNow !== undefined) {
+    if (!replay.paused && replay.realNow !== undefined) {
       replay.ahead = Math.max(0, replay.realNow() - at);
-      shift(replay.ahead);
+      controller.shift(replay.ahead);
     }
   } catch {}
 }`;
