@@ -7,7 +7,7 @@ import {
   type EngineStepOptions,
   type Screen,
 } from '@e2e-dev/core/engine';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RawMenuItem, RawMenuLevelItem } from '../../src/driver.ts';
 import { defineDesktop } from '../../src/engine.ts';
 import type { DesktopExtension } from '../../src/fixtures.ts';
@@ -262,11 +262,11 @@ describe('app.menu.items()', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const { handle, menu } = await openDesktop({
+    const { fake, handle, menu } = await openDesktop({
       scenario: { menuBar: [{ ok: true, data: BAR, until: held }] },
     });
     const pending = menu.items();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await vi.waitFor(() => expect(fake.of('menuBar')).toHaveLength(1));
     await handle.closeApp!({ signal: new AbortController().signal, timeoutMs: 2_000, origin: 'test' });
     release();
     await expect(pending).rejects.toMatchObject({ code: 'INVALID_STATE' });
@@ -381,7 +381,7 @@ describe('app.menu.click()', () => {
   it('validates path and options before touching the platform or driver', async () => {
     const { fake, menu } = await openDesktop({ platform: 'windows', openApp: false });
     // Sparse array with a hole (`every` skips holes, `Array.from` does not).
-    // oxlint-disable-next-line no-sparse-arrays
+    // oxlint-disable-next-line no-sparse-arrays -- intentionally constructs a sparse array hole to verify Array.from rejects it
     const sparse = ['File', ,] as unknown as readonly string[];
     const nullProto = Object.create(null) as unknown as string;
     for (const invalid of [[], 'File' as unknown as readonly string[], sparse, ['File', 42 as unknown as string], ['File', nullProto]]) {
@@ -438,7 +438,7 @@ describe('app.menu.click()', () => {
       signal: controller.signal,
     });
     const pending = menu.click(['File', 'Autosave']);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await vi.waitFor(() => expect(fake.of('menuClick')).toHaveLength(1));
     controller.abort();
     await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
     const sent = fake.of('menuClick')[0]?.args[0] as { inputId: number } | undefined;
@@ -460,23 +460,30 @@ describe('app.menu.click()', () => {
   });
 
   it('preserves the last disabled reason when the final read hits OPERATION_TIMEOUT at the deadline', async () => {
-    let reads = 0;
-    const err = await pressMenuPath({
-      deadline: new Deadline(120),
-      signal: new AbortController().signal,
-      path: ['File', 'Save'],
-      readLevel: async (labels) => {
-        reads += 1;
-        if (reads <= 2) return levelOf(BAR, labels) ?? [];
-        await new Promise((resolve) => setTimeout(resolve, 150));
-        throw new EngineError('OPERATION_TIMEOUT', 'read timed out', { retryable: false });
-      },
-      click: async () => undefined,
-    }).then(() => undefined, (cause: unknown) => cause as { code?: string; message?: string });
-    expect(err).toMatchObject({
-      code: 'NOT_ACTIONABLE',
-      message: 'app.menu.click: "File" > "Save" is disabled',
-    });
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      const pending = pressMenuPath({
+        deadline: new Deadline(120),
+        signal: new AbortController().signal,
+        path: ['File', 'Save'],
+        readLevel: async (labels) => {
+          reads += 1;
+          if (reads <= 2) return levelOf(BAR, labels) ?? [];
+          vi.advanceTimersByTime(150);
+          throw new EngineError('OPERATION_TIMEOUT', 'read timed out', { retryable: false });
+        },
+        click: async () => undefined,
+      }).then(() => undefined, (cause: unknown) => cause as { code?: string; message?: string });
+      await vi.runAllTimersAsync();
+      const err = await pending;
+      expect(err).toMatchObject({
+        code: 'NOT_ACTIONABLE',
+        message: 'app.menu.click: "File" > "Save" is disabled',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not double-prefix app.menu.click when driver refuses unsent until timeout', async () => {
@@ -603,8 +610,12 @@ describe('app.menu.click()', () => {
   it('refuses to send a pending click after app.close() or when attach switches to another copy', async () => {
     // 1. app.close() during an in-flight menuLevel read.
     let releaseClose!: () => void;
+    let enteredClose!: () => void;
     const heldClose = new Promise<void>((resolve) => {
       releaseClose = resolve;
+    });
+    const inCloseRead = new Promise<void>((resolve) => {
+      enteredClose = resolve;
     });
     const closeRead = menuLevels([BAR]);
     const closing = await openDesktop({
@@ -613,14 +624,18 @@ describe('app.menu.click()', () => {
           (driver, args) => {
             const answer = typeof closeRead === 'function' ? closeRead(driver, args) : closeRead;
             const { path } = args[0] as { readonly path: readonly string[] };
-            return path.length === 1 ? { ...answer, until: heldClose } : answer;
+            if (path.length === 1) {
+              enteredClose();
+              return { ...answer, until: heldClose };
+            }
+            return answer;
           },
         ],
         menuClick: [{ ok: true, data: {} }],
       },
     });
     const pendingClose = closing.menu.click(['File', 'Autosave']);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await inCloseRead;
     await closing.handle.closeApp!({ signal: new AbortController().signal, timeoutMs: 2_000, origin: 'test' });
     releaseClose();
     await expect(pendingClose).rejects.toMatchObject({ code: 'INVALID_STATE' });
@@ -630,8 +645,12 @@ describe('app.menu.click()', () => {
     const firstPid = standIn();
     const secondPid = standIn();
     let releaseAttach!: () => void;
+    let enteredAttach!: () => void;
     const heldAttach = new Promise<void>((resolve) => {
       releaseAttach = resolve;
+    });
+    const inAttachRead = new Promise<void>((resolve) => {
+      enteredAttach = resolve;
     });
     const attachRead = menuLevels([BAR]);
     const attached = await openDesktop({
@@ -646,14 +665,18 @@ describe('app.menu.click()', () => {
           (driver, args) => {
             const answer = typeof attachRead === 'function' ? attachRead(driver, args) : attachRead;
             const { path } = args[0] as { readonly path: readonly string[] };
-            return path.length === 1 ? { ...answer, until: heldAttach } : answer;
+            if (path.length === 1) {
+              enteredAttach();
+              return { ...answer, until: heldAttach };
+            }
+            return answer;
           },
         ],
         menuClick: [{ ok: true, data: {} }],
       },
     });
     const pendingAttach = attached.menu.click(['File', 'Autosave']);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await inAttachRead;
     await attached.handle.openApp!({ restart: true }, { signal: new AbortController().signal, timeoutMs: 10_000, origin: 'test' });
     releaseAttach();
     await expect(pendingAttach).rejects.toMatchObject({ code: 'INVALID_STATE' });

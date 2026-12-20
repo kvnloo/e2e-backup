@@ -159,6 +159,11 @@ export async function pressMenuPath({ deadline, signal, path, readLevel, click }
   });
 }
 
+function isMissingOrBusyMenuFailure(cause: DriverFailure): boolean {
+  if (cause.code === 'STALE_REF' || cause.code === 'ELEMENT_NOT_FOUND') return true;
+  return cause.code === 'APP_UNRESPONSIVE' && cause.details.retryable === true;
+}
+
 /**
  * Translates a driver failure from a menu call. Unlike a window snapshot or
  * locator ref, a missing or rebuilt menu element (`ELEMENT_NOT_FOUND`,
@@ -167,11 +172,8 @@ export async function pressMenuPath({ deadline, signal, path, readLevel, click }
  * `app.menu.items` fails with `ACTION_FAILED` rather than `LOCATOR_NOT_FOUND`.
  */
 export function translateMenuError(cause: unknown, label: string, input: boolean): Error {
-  if (
-    cause instanceof DriverFailure &&
-    (!input || cause.notDelivered) &&
-    (cause.code === 'STALE_REF' || cause.code === 'ELEMENT_NOT_FOUND' || (cause.code === 'APP_UNRESPONSIVE' && cause.details.retryable === true))
-  ) {
+  const undelivered = cause instanceof DriverFailure && (!input || cause.notDelivered);
+  if (undelivered && isMissingOrBusyMenuFailure(cause)) {
     const text = cause.message.startsWith(`${label}: `) ? cause.message : `${label}: ${cause.message}`;
     return new EngineError('NOT_ACTIONABLE', text, { retryable: false, cause });
   }

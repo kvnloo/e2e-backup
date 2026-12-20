@@ -980,7 +980,7 @@ test('runs on its own attempt', async () => {
     });
     const coded = host(() => fake);
     const opened = await coded.open({});
-    expect(opened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
+    expect(opened.text).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
     const id = sessionId(opened);
     const signal = new AbortController().signal;
     const { result: ran } = await coded.call(id, 'run_code', { code: "const listed = await app.menu.items(); await app.menu.click(['View', 'Scientific']); return listed[0].label;" }, { signal });
@@ -1005,9 +1005,9 @@ test('runs on its own attempt', async () => {
     });
     const customHost = host(() => customFunctions);
     const customOpened = await customHost.open({});
-    expect(customOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\(\), evaluate\(\);/m);
-    expect(customOpened).not.toContain('menu.items()');
-    expect(customOpened).not.toContain('evaluate(fn');
+    expect(customOpened.text).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\(\), evaluate\(\);/m);
+    expect(customOpened.text).not.toContain('menu.items()');
+    expect(customOpened.text).not.toContain('evaluate(fn');
     await customHost.close('done');
 
     // A custom Windows engine that exposes enumerable app.menu still gets advertised.
@@ -1024,7 +1024,7 @@ test('runs on its own attempt', async () => {
     });
     const windowsHost = host(() => customWindows);
     const windowsOpened = await windowsHost.open({});
-    expect(windowsOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
+    expect(windowsOpened.text).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
     await windowsHost.close('done');
 
     // A non-enumerable app member (such as @e2e-dev/desktop's macOS-only menu on Windows) is omitted from the summary.
@@ -1039,8 +1039,8 @@ test('runs on its own attempt', async () => {
     });
     const hiddenHost = host(() => hiddenMenu);
     const hiddenOpened = await hiddenHost.open({});
-    expect(hiddenOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\);/m);
-    expect(hiddenOpened).not.toContain('menu.items()');
+    expect(hiddenOpened.text).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\);/m);
+    expect(hiddenOpened.text).not.toContain('menu.items()');
     await hiddenHost.close('done');
 
     // A proxied menu whose symbol descriptor throws keeps both menu methods and screen intact,
@@ -1061,8 +1061,8 @@ test('runs on its own attempt', async () => {
     });
     const symbolProxiedHost = host(() => symbolProxied);
     const symbolProxiedOpened = await symbolProxiedHost.open({});
-    expect(symbolProxiedOpened).toMatch(/^ {2}screen: .*getByRole/m);
-    expect(symbolProxiedOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
+    expect(symbolProxiedOpened.text).toMatch(/^ {2}screen: .*getByRole/m);
+    expect(symbolProxiedOpened.text).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu\.items\(\), menu\.click\(\);/m);
     await symbolProxiedHost.close('done');
 
     let ownKeysCalls = 0;
@@ -1081,8 +1081,8 @@ test('runs on its own attempt', async () => {
     const ownKeysProxiedHost = host(() => ownKeysProxied);
     const ownKeysProxiedOpened = await ownKeysProxiedHost.open({});
     expect(ownKeysCalls).toBeGreaterThan(0);
-    expect(ownKeysProxiedOpened).toMatch(/^ {2}screen: .*getByRole/m);
-    expect(ownKeysProxiedOpened).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu;/m);
+    expect(ownKeysProxiedOpened.text).toMatch(/^ {2}screen: .*getByRole/m);
+    expect(ownKeysProxiedOpened.text).toMatch(/^ {2}app: open\(\), open\(\{ restart: true \}\), close\(\), menu;/m);
     await ownKeysProxiedHost.close('done');
   });
 
