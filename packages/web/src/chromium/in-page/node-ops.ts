@@ -681,7 +681,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
   const editingHost = (target: Element): Element => {
     let host = target;
     if (target instanceof HTMLElement && target.isContentEditable) {
-      for (let parent = parentElOf(host); parent?.isContentEditable === true; parent = parentElOf(host)) host = parent;
+      // The document element of a designMode (or editable) document is editable too, but a selection in the body
+      // moves focus to the body: it is the host that holds focus.
+      const root = ownerDocOf(target).documentElement;
+      for (let parent = parentElOf(host); parent?.isContentEditable === true && parent !== root; parent = parentElOf(host)) host = parent;
     }
     return host;
   };

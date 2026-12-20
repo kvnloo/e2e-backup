@@ -2048,6 +2048,24 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('fills and clears the body of a designMode iframe editor', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `(() => {
+        document.body.innerHTML = '<iframe id="editor" style="width:420px;height:100px"></iframe>';
+        document.querySelector('#editor').contentDocument.designMode = 'on';
+      })()`);
+      const body = (await nodesOn(own, frameNode('#editor', selectorNode('body'))))[0]!.ref;
+      const text = `document.querySelector('#editor').contentDocument.body.textContent`;
+      await performOnNode(own, registry, body, { kind: 'fill', value: 'Hello support', sensitive: false }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, text)).toBe('Hello support');
+      await performOnNode(own, registry, body, { kind: 'clear' }, call());
+      expect(await own.evaluateMainWorld(own.mainFrame, text)).toBe('');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('honors beforeinput vetoes, numeric masks, and DOM/focus mutations on clear', async () => {
     const own = await tab('/plain');
     try {
