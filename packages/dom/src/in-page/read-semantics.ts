@@ -3151,8 +3151,47 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     return directTextOf(el) !== '' && !isReadInLine(el);
   };
 
-  const walk = (el: Element, parent: number): void => {
+  // `aria-owns` puts the elements it names under the owner, as Chromium's tree and Playwright's snapshot read them: a
+  // tree whose items a virtualized list renders elsewhere holds them. An element has one owner, the first to name it,
+  // and none that sits under it, so the tree stays a tree. The walk skips an owned element where it sits and lists it
+  // after the owner's own children. One whose owner the walk never lists in full (dropped, outside a modal dialog, an
+  // opaque element) is listed where it sits after the walk ends, last among its parent's children.
+  const ownerOf = new Map<Element, Element>();
+  const ownedBy = new Map<Element, Element[]>();
+  const isAbove = (el: Element, below: Element): boolean => {
+    for (let at: Element | null = below; at !== null; at = ownerOf.get(at) ?? flatParentOf(at)) {
+      if (at === el) return true;
+    }
+    return false;
+  };
+  // IDREFs resolve in the owner's own tree, so a shadow root's owners are read when the walk enters it, before any
+  // element they name.
+  const readOwners = (scope: Element | ShadowRoot): void => {
+    for (const owner of Array.from(scope.querySelectorAll('[aria-owns]'))) {
+      for (const id of (getAttr(owner, 'aria-owns') ?? '').trim().split(/\s+/)) {
+        const owned = id === '' ? null : referencedElementOf(owner, id);
+        if (owned === null || ownerOf.has(owned) || isAbove(owned, owner)) continue;
+        ownerOf.set(owned, owner);
+        const list = ownedBy.get(owner);
+        if (list === undefined) ownedBy.set(owner, [owned]);
+        else list.push(owned);
+      }
+    }
+  };
+  const walkedOwned = new Set<Element>();
+  const skippedOwned: [Element, number][] = [];
+  const walkOwned = (owned: Element, parent: number): void => {
+    if (walkedOwned.has(owned)) return;
+    walkedOwned.add(owned);
+    walk(owned, parent, true);
+  };
+
+  const walk = (el: Element, parent: number, byOwner = false): void => {
     if (truncated) return;
+    if (!byOwner && ownerOf.has(el)) {
+      skippedOwned.push([el, parent]);
+      return;
+    }
     const tag = tagOf(el).toLowerCase();
     if (SKIP_TAGS.indexOf(tag) !== -1) return;
     // Read once and share: `isHidden` and the empty-box test both need it, and
@@ -3190,9 +3229,11 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
     let nextParent = parent;
     const drawnByLabel = hidden && isDrawnByLabel(el, style);
+    // An owner with no box of its own (an empty `role="tree"` whose items sit elsewhere) shows what it owns.
+    const drawnByOwned = hidden && !drawnByLabel && style?.visibility === 'visible' && (ownedBy.get(el)?.some((owned) => !isHidden(owned)) ?? false);
     // An empty painted rectangle carries no semantics to be "interesting" by and
     // is still something a person sees and aims at; `roleOf` names it `box`.
-    const isVisible = !hidden || drawnByLabel;
+    const isVisible = !hidden || drawnByLabel || drawnByOwned;
     if (place !== 'ancestor' && isVisible) {
       if (isInteresting(el) || isVisibleEmptyBox(el)) {
         if (nodes.length >= maxNodes) {
@@ -3201,7 +3242,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         }
         nextParent = include(el, parent, style);
         // Listed on purpose, so not "hidden", as a select's options are below.
-        if (drawnByLabel) nodes[nextParent]!.states.hidden = false;
+        if (drawnByLabel || drawnByOwned) nodes[nextParent]!.states.hidden = false;
       }
     }
     // A closed select paints none of its options, so the hidden test would
@@ -3239,8 +3280,10 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     // context's init script kept when the page attached it.
     const shadow = shadowRootOf(el);
     if (shadow !== null) {
+      readOwners(shadow);
       for (const child of childrenOf(shadow)) walk(child, nextParent);
     }
+    for (const owned of ownedBy.get(el) ?? []) walkOwned(owned, nextParent);
   };
 
   // Read before the walk: the page behind a modal dialog comes first in tree
@@ -3250,7 +3293,9 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   // page of fixed controls leaves `<html>` with no height of its own.
   nodes[include(element, -1)]!.states.hidden = false;
   if (modal === undefined && isInert(element, styleOf(element))) return observation() as SemanticResult<Mode, Registry>;
+  readOwners(element);
   for (const child of childrenOf(element)) walk(child, 0);
+  for (const [owned, parent] of skippedOwned) walkOwned(owned, parent);
 
   return observation() as SemanticResult<Mode, Registry>;
 };
