@@ -364,7 +364,18 @@ async function primaryTap(step: Step, skip?: () => Promise<boolean>): Promise<vo
 
 async function focus(step: Step): Promise<void> {
   await waitReady(step, 'checkConnected');
-  if ((await sendOp(step.budget, step, 'focus')) === 'moved') throw lostFocus();
+  await focusNode(step, false);
+}
+
+async function focusNode(step: Step, resetSelection: boolean): Promise<void> {
+  const first = !step.budget.sent;
+  const outcome = await sendOp(step.budget, step, 'focus', resetSelection);
+  if (outcome === 'moved') throw lostFocus();
+  if (outcome === 'replaced') {
+    // An app that builds its editor on first focus swaps the element out: no key went out yet, so the harness may locate the replacement and focus it again.
+    if (first) step.budget.withdraw();
+    throw stale('the app replaced the element as it took focus');
+  }
 }
 
 /**
@@ -619,7 +630,7 @@ function isDetached(cause: unknown): boolean {
 
 async function press(step: Step, key: string): Promise<void> {
   await waitReady(step, 'checkConnected');
-  if ((await sendOp(step.budget, step, 'focus', true)) === 'moved') throw lostFocus();
+  await focusNode(step, true);
   await step.budget.send(() => step.page.afterAction(
     () => step.page.keyboard.press(key, gesture(step.budget)),
     Math.max(1, step.deadline.remaining()),

@@ -71,8 +71,8 @@ export interface NodeOps {
   hitTest(x: number, y: number): Readiness;
   /** Scrolls the element to `block` along both axes (the viewport's centre by default), or the label that draws it (see `stableBox`). */
   scrollIntoView(block?: ScrollAlign): void;
-  /** Focuses the element: `held` when it holds focus after, `moved` when the app sent focus elsewhere, `none` when it cannot take focus and focus stayed where it was. */
-  focus(resetSelection?: boolean): 'held' | 'moved' | 'none';
+  /** Focuses the element: `held` when it holds focus after, `moved` when the app sent focus elsewhere, `replaced` when the app took the element out of the page as it took focus, `none` when it cannot take focus and focus stayed where it was. */
+  focus(resetSelection?: boolean): 'held' | 'moved' | 'replaced' | 'none';
   blur(): void;
   /** A text field or editing host that is enabled and not read-only. */
   checkEditable(): Readiness;
@@ -1065,6 +1065,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const root = rootNodeOf(target);
       const active = isDocument(root) || root instanceof ShadowRoot ? root.activeElement : null;
       if (took && active !== null && target.contains(active)) return 'held';
+      if (took && !target.isConnected) return 'replaced';
       return took ? 'moved' : 'none';
     },
     blur() {
