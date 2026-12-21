@@ -170,6 +170,17 @@ describe('agent action on a stale node', () => {
     expect(replaced.performedIds).toEqual([replaced.tappedId]);
   });
 
+  it('does not retry a stale tap on the only visible row after its testId changes', async () => {
+    const result = await runStaleTap({
+      observe: (gen, performs) => performs === 0
+        ? [listRow(gen, 'alpha', 'Row 1 of 2', { testId: 'item-alpha' })]
+        : [listRow(gen, 'beta', 'Row 2 of 2', { testId: 'item-beta' })],
+      targetId: (gen) => `btn-alpha-${gen}`,
+    });
+    expect(result.failure).toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
+    expect(result.performedIds).toEqual([result.tappedId]);
+  });
+
   it('fails closed when two rows share a testId and the targeted row disappears', async () => {
     const result = await runStaleTap({
       observe: (gen, performs) =>
