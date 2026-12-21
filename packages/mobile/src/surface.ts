@@ -1989,13 +1989,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let before = this.latestScreen;
     let covered: { readonly cause: unknown; readonly locatedBy: LocatorExpression } | undefined;
     let tryStartedAt = 0;
+    let sendingFrom = 0;
+    let sendMs = 0;
     let pacedMs = 0;
-    const coverFailure = (): Error | undefined => (covered === undefined ? undefined : staleOr(covered.cause, label, this.where));
     const run = async (): Promise<unknown> => {
       let target = entry;
       if (covered !== undefined) {
         const { locatedBy } = covered;
         target = await this.relocated(entry, operation, input, filling, (index) => this.onlyMatch(locatedBy, entry, index));
+        if (input.remainingMs() <= hold + pacedMs + sendMs) throw staleOr(covered.cause, label, this.where);
         before = this.latestScreen;
       } else if (filling) {
         if (deterministic) await this.waitForTransition(entry, operation, input);
@@ -2012,6 +2014,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         tryStartedAt += Date.now() - steadyingFrom;
         if (filling && !target.takesText) throw refuseFill(target);
       }
+      sendingFrom = Date.now();
       switch (action.kind) {
         case 'tap':
           return input.press(client, { ...this.actionTarget(target, true), ...settle });
@@ -2022,7 +2025,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         case 'multiTap':
           return input.press(client, { ...this.actionTarget(target), count: action.count, ...settle });
         case 'longPress':
-          return input.send(() => client.interactions.longPress({ ...this.actionTarget(target), ...settle, durationMs: hold }), hold, 'input', coverFailure);
+          return input.send(() => client.interactions.longPress({ ...this.actionTarget(target), ...settle, durationMs: hold }), hold);
         case 'hover':
           return input.send(() => client.interactions.hover(this.actionTarget(target)));
         case 'fill':
@@ -2033,7 +2036,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
             && action.kind === 'fill' && !action.sensitive && !target.node.states?.secure && /^\d{2,}$/.test(text);
           const options = obj({ ...this.actionTarget(target), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
           pacedMs = paced ? (text.length - 1) * IOS_DIGIT_DELAY_MS : 0;
-          return input.send(() => client.interactions.fill(options), pacedMs, 'input', coverFailure);
+          return input.send(() => client.interactions.fill(options), pacedMs);
         }
         case 'check':
         case 'uncheck': {
@@ -2122,15 +2125,17 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         if (covered !== undefined && !input.hasSent && isTimeoutReason(cause)) {
           throw staleOr(covered.cause, label, this.where);
         }
+        const refusal = covered !== undefined && isUnreadableCapture(cause) ? covered.cause : cause;
+        if (refusal === cause) sendMs = Date.now() - sendingFrom;
         const { locatedBy } = entry;
-        if (locatedBy === undefined || !this.retriesCover(cause, action, operation, input, hold + pacedMs + Date.now() - tryStartedAt)) {
+        if (locatedBy === undefined || !this.retriesCover(refusal, action, operation, input, hold + pacedMs + Date.now() - tryStartedAt)) {
           if ((action.kind === 'swipe' || action.kind === 'scrollIntoView') && input.hasSent) {
             this.noteGesture(operation);
             this.markAction(before);
           }
-          throw staleOr(cause, label, this.where);
+          throw staleOr(refusal, label, this.where);
         }
-        covered = { cause, locatedBy };
+        covered = { cause: refusal, locatedBy };
       }
       await sleep(COVER_POLL_MS, operation.signal);
     }

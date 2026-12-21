@@ -50,12 +50,10 @@ export class InputBudget {
     return this.send(dispatch, holdMs, 'swipe');
   }
 
-  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, minimumMs = 0, kind: 'input' | 'swipe' = 'input', tooLong?: () => Error | undefined): Promise<T> {
+  send<T>(dispatch: (signal: AbortSignal) => Promise<T>, minimumMs = 0, kind: 'input' | 'swipe' = 'input'): Promise<T> {
     const remaining = this.remainingMs();
     if (remaining <= 0) return Promise.reject(this.spent());
     if (minimumMs >= remaining) {
-      const instead = tooLong?.();
-      if (instead !== undefined) return Promise.reject(instead);
       const left = `needs more than ${minimumMs} ms, but only ${Math.floor(remaining)} ms of its timeout are left`;
       return Promise.reject(
         this.sent

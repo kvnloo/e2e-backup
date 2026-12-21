@@ -51,9 +51,6 @@ describe('support helpers', () => {
         message: expect.stringMatching(/^longPress needs more than 3000 ms, but only 2000 ms of its timeout are left/),
       });
       expect(held).toBe(false);
-      const cover = new Error('covered');
-      await expect(new InputBudget('longPress', 2_000, (pending) => pending, new AbortController().signal).send(async () => (held = true), 3_000, 'input', () => cover)).rejects.toBe(cover);
-      expect(held).toBe(false);
 
     } finally {
       vi.useRealTimers();
