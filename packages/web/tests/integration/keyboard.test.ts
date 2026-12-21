@@ -42,6 +42,20 @@ describe('held keyboard input', () => {
     const events = await browser.shown.evaluate(() => document.querySelector('#events')?.textContent ?? '');
     expect(events).toBe('keydown|Shift|true|false;keydown|Shift|true|true;keydown|B|true|false;keyup|B|true|false;keyup|Shift|false|false;keydown|b|false|false;keyup|b|false|false;');
   });
+  it('presses ordinary keys together and releases them in reverse order', async () => {
+    await browser.shown.keyboard.press('ArrowUp+ArrowRight');
+    await browser.shown.keyboard.press('KeyA+KeyB');
+    const events = await browser.shown.evaluate(() => document.querySelector('#events')?.textContent ?? '');
+    expect(events).toBe(
+      'keydown|ArrowUp|false|false;keydown|ArrowRight|false|false;keyup|ArrowRight|false|false;keyup|ArrowUp|false|false;'
+      + 'keydown|a|false|false;keydown|b|false|false;keyup|b|false|false;keyup|a|false|false;',
+    );
+  });
+  it('rejects an unknown key before sending any part of a chord', async () => {
+    await expect(browser.shown.keyboard.press('Shift+UnknownKey')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    const events = await browser.shown.evaluate(() => document.querySelector('#events')?.textContent ?? '');
+    expect(events).toBe('');
+  });
   it('marks a second down as repeat and a later release ends the held sequence', async () => {
     await browser.shown.keyboard.down('a');
     await browser.shown.keyboard.down('a');

@@ -459,7 +459,8 @@ describe('CDP input', () => {
     await keyboard.down('Shift');
     await expect(mouse.click(2, 3, { modifiers: ['Alt', 'Shift'], signal: abort.signal })).rejects.toThrow();
     expect(commands.map(({ params }) => params)).toContainEqual(expect.objectContaining({ type: 'mouseReleased', buttons: 0, modifiers: 9 }));
-    await expect(keyboard.press('Control+KeyA')).rejects.toThrow('failed');
+    await expect(keyboard.press('Control+KeyB+KeyA')).rejects.toThrow('failed');
+    expect(commands.at(-2)?.params).toMatchObject({ type: 'keyUp', code: 'KeyB', modifiers: 10 });
     await mouse.move(10, 7, { steps: 2 });
     expect(commands.at(-2)?.params).toMatchObject({ type: 'mouseMoved', x: 6, y: 5, buttons: 0, modifiers: 8 });
     await keyboard.held.release();

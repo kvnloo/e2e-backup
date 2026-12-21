@@ -181,12 +181,13 @@ export class Keyboard {
 
   async press(key: string, options: Gesture = {}): Promise<void> {
     const parts = splitChord(key);
-    const name = parts.pop()!;
-    for (const part of parts) requireModifier(part);
+    if (parts.length > 1) {
+      for (const part of parts) this.describe(part);
+    }
     const pressed: string[] = [];
     const failures: unknown[] = [];
     try {
-      for (const part of [...parts, name]) {
+      for (const part of parts) {
         proceed(options);
         await this.down(part);
         pressed.push(part);
@@ -227,7 +228,7 @@ export class Keyboard {
       const chars = [...key];
       const codePoint = chars.length === 1 ? chars[0]!.codePointAt(0) : undefined;
       if (codePoint === undefined || codePoint < 0x20 || (codePoint >= 0x7f && codePoint <= 0x9f)) {
-        throw new Error(`Unknown key ${JSON.stringify(key)}`);
+        throw new TestError('INVALID_ARGUMENT', 'Unknown key name');
       }
       description = { key, code: '', keyCode: 0, keyCodeWithoutLocation: 0, text: key, location: 0 };
     }
