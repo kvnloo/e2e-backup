@@ -754,8 +754,8 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     return scrolls(scrolling) ? scrolling : null;
   };
   let scrolled = false;
-  const scroll = (target: Element, block: ScrollAlign, before = elRect(target)): void => {
-    target.scrollIntoView({ block, inline: block, behavior: 'instant' });
+  const scroll = (target: Element, block: ScrollLogicalPosition, before = elRect(target), inline = block): void => {
+    target.scrollIntoView({ block, inline, behavior: 'instant' });
     const after = elRect(target);
     scrolled = before.left !== after.left || before.top !== after.top;
   };
@@ -1195,8 +1195,10 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const target = laidOut(subject);
       if (clientRectsOf(target).length === 0) return false;
       const rect = elRect(target);
-      const inside = rect.top >= 0 && rect.left >= 0 && rect.bottom <= viewHeight() && rect.right <= viewWidth();
-      if (!inside || (rect.width > 0 && rect.height > 0 && intersection(target, rect).ratio < 1)) scroll(target, 'center', rect);
+      const shown = clippedRect(target, rect);
+      const across = rect.left >= 0 && rect.right <= viewWidth() && Math.max(0, shown.right - shown.left) >= rect.width;
+      const down = rect.top >= 0 && rect.bottom <= viewHeight() && Math.max(0, shown.bottom - shown.top) >= rect.height;
+      if (!across || !down) scroll(target, down ? 'nearest' : 'center', rect, across ? 'nearest' : 'center');
       return true;
     },
     selectAll() {

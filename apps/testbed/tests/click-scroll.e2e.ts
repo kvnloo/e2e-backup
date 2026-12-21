@@ -110,4 +110,18 @@ test.describe('page click scroll', { platforms: ['web'], tags: ['playwright'] },
     expect(error).toMatchObject({ code: 'ACTION_FAILED' });
     expect(await screen.evaluate('scrollY')).toBe(0);
   });
+
+  test('a click below a scroll pane scrolls it only down when the target already fits across', async ({ screen }) => {
+    await screen.navigate(content(`
+      <style>
+        #pane { width: 320px; height: 160px; overflow: auto; }
+        .row { display: grid; grid-template-columns: 160px 140px 240px; width: 540px; height: 40px; align-items: center; }
+        .row button { justify-self: start; }
+      </style>
+      <div id=pane>${Array.from({ length: 12 }, (_, index) => `<div class=row><span>Order ${index + 1}</span><button onclick="window.clicked = this.textContent">Inspect ${index + 1}</button><span>Address</span></div>`).join('')}</div>
+    `));
+    await screen.getByRole('button', 'Inspect 12').click();
+    expect(await screen.evaluate('window.clicked')).toBe('Inspect 12');
+    expect(await screen.evaluate('[document.querySelector("#pane").scrollLeft, document.querySelector("#pane").scrollTop > 0]')).toEqual([0, true]);
+  });
 });
