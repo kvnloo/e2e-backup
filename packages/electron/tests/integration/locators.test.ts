@@ -70,6 +70,21 @@ describe('locators', () => {
     await expect(screen.locator('#component button')).toHaveText('Slotted');
   });
 
+  it('filters icons by their own disabled state and reads a meter inside a radio', async () => {
+    await using context = await launchApp(oneWindow(`<title>Page</title>
+      <label for="q"><span role="img" aria-label="Info">i</span></label><input id="q" disabled>
+      <button disabled><span role="img" aria-label="Save">icon</span></button>
+      <div role="radio" aria-checked="true"><meter data-testid="usage" max="10" value="3"></meter></div>`));
+    await context.app.open();
+    const { screen } = context;
+
+    expect(await screen.getByRole('img').count()).toBe(2);
+    expect(await screen.getByRole('img', { disabled: false }).count()).toBe(2);
+    expect(await screen.getByRole('img', { disabled: true }).count()).toBe(0);
+    expect(await screen.locator('button').getByRole('img', { disabled: false }).isDisabled()).toBe(true);
+    expect(await screen.getByTestId('usage').inputValue()).toBe('3');
+  });
+
   it('matches a heading level only where the page states one', async () => {
     await using context = await launchApp(oneWindow(`<title>Page</title><div role="heading">Bare</div><div role="heading" aria-level="2">Stated</div><h2>Tag</h2>`));
     await context.app.open();

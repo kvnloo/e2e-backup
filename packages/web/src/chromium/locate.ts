@@ -738,6 +738,7 @@ export async function locate(page: CdpPage, requested: LocatorExpression, option
             ...(aria.role === null ? {} : { role: aria.role }),
             ...(aria.name === null ? {} : { name: aria.name }),
             ...(aria.level === null ? {} : { level: aria.level }),
+            ...(aria.states === undefined ? {} : { states: { ...node.states, ...aria.states } }),
             ...(children === undefined ? {} : { children }),
           };
         }

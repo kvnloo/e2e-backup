@@ -1,9 +1,5 @@
 import type { AllCandidateFilter, FrameInset, RawNodeData, RawObservation, RawObservedNode, SemanticMode, SemanticResult, TextFilterPattern } from '../read-node.ts';
 
-interface AriaRead {
-  ariaRead?: { role: string | null; name: string | null; rawName?: string | null; level: number | null };
-}
-
 /**
  * Serialized into the page by the engine. Must stay self-contained: no outer
  * captures beyond its two arguments.
@@ -1025,6 +1021,8 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
 
   const RANGE_ROLES = ['progressbar', 'scrollbar', 'slider', 'spinbutton', 'meter'];
   const VALUE_WIDGET_ROLES = ['textbox', 'searchbox', 'combobox', ...RANGE_ROLES];
+
+  const isValueWidget = (el: Element): boolean => VALUE_WIDGET_ROLES.indexOf(implicitRole(el) ?? '') !== -1;
 
   const rangeValueOf = (el: Element): string | null => {
     const filled = (name: string): string | null => {
@@ -2145,18 +2143,19 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       }
     }
     if (elMatches(target, 'a, input, textarea, button, select, option, optgroup') || explicitRole(target) === 'link' || widget(target) || editable(target)) return target;
-    if (VALUE_WIDGET_ROLES.indexOf(implicitRole(target) ?? '') !== -1) return target;
+    if (isValueWidget(target)) return target;
     const label = elClosest(target, 'label');
     const control = label === null || !isHtml(label) || labelControlOf === undefined ? null : (labelControlOf.call(label) as Element | null);
     return control ?? target;
   };
 
-  const describe = (el: Element, style = styleOf(el)): RawNodeData => {
+  const describe = (el: Element, style = styleOf(el)): RawNodeData & Pick<RawObservedNode, 'ariaRead'> => {
     const tag = tagOf(el).toLowerCase();
     const autocomplete = (getAttr(el, 'autocomplete') ?? '').toLowerCase();
     const target = projection.followLabel ? readTargetOf(el) : el;
     const own = controlStateOf(el);
-    const { value, checked } = target === el ? own : controlStateOf(target);
+    const { value: controlValue, checked } = target === el ? own : controlStateOf(target);
+    const value = target !== el && isValueWidget(el) ? own.value : controlValue;
 
     const disabled = isDisabled(target);
 
@@ -2201,7 +2200,16 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const role = isDocumentRoot ? 'document' : roleOf(el, tag);
     const level = levelOf(el, tag, role);
 
+    let ariaRead: RawObservedNode['ariaRead'];
+    if (options.mode.kind === 'all' && target !== el && role !== null) {
+      const ownDisabled = isDisabled(el);
+      if (ownDisabled !== disabled || own.checked !== checked) {
+        ariaRead = { role, name, level, states: { disabled: ownDisabled, checked: own.checked ?? false } };
+      }
+    }
+
     return {
+      ...(ariaRead === undefined ? {} : { ariaRead }),
       role,
       name,
       labels,
@@ -2350,7 +2358,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
       return styleOf(el)?.display === 'contents';
     };
 
-    const markRoleRead = (node: RawObservedNode & AriaRead, el: Element, ariaHidden: boolean): void => {
+    const markRoleRead = (node: RawObservedNode, el: Element, ariaHidden: boolean): void => {
       if (ariaHidden || ((isHidden(el) || styleOf(el)?.display === 'contents') && isHiddenForAria(el))) node.ariaHidden = true;
       const ariaRole = ariaRoleOf(el);
       if (isMixed(el, ariaRole ?? node.role)) node.mixed = true;
@@ -2358,6 +2366,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         const raw = ariaRole === null ? null : nameAs(el, ariaRole, true);
         const name = reportedName(el, raw);
         node.ariaRead = {
+          ...node.ariaRead,
           role: ariaRole,
           name,
           ...(raw !== name ? { rawName: raw } : {}),
@@ -2370,13 +2379,13 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
         const raw = nameAs(el, node.role, true);
         const name = reportedName(el, raw);
         if (name !== node.name || raw !== name) {
-          node.ariaRead = { role: node.role, name, ...(raw !== name ? { rawName: raw } : {}), level: node.level };
+          node.ariaRead = { ...node.ariaRead, role: node.role, name, ...(raw !== name ? { rawName: raw } : {}), level: node.level };
         }
         return;
       }
       const raw = accessibleName(el);
       if (raw !== node.name) {
-        node.ariaRead = { role: node.role, name: node.name, rawName: raw, level: node.level };
+        node.ariaRead = { ...node.ariaRead, role: node.role, name: node.name, rawName: raw, level: node.level };
       }
     };
     if (filter !== undefined) {

@@ -27,12 +27,14 @@ export interface WindowRead {
   readonly viewport: { readonly width: number; readonly height: number };
 }
 
+type AriaRead = NonNullable<PageNodes['nodes'][number]['ariaRead']>;
+
 interface LocateRead extends WindowRead {
   readonly selected: ReadonlyMap<string, ReadonlySet<string>>;
   readonly ariaHidden: ReadonlySet<string>;
   readonly mixed: ReadonlySet<string>;
   readonly labels: ReadonlyMap<string, readonly string[]>;
-  readonly ariaReads: ReadonlyMap<string, { readonly role: string | null; readonly name: string | null; readonly level: number | null }>;
+  readonly ariaReads: ReadonlyMap<string, AriaRead>;
   readonly valued: ReadonlySet<string>;
   readonly screen?: WindowRead;
 }
@@ -153,7 +155,7 @@ async function readAll(devtools: DevTools, window: AppWindow, context: ReadConte
   const read = built(window, generation, answer, answer, false);
   const idOf = (id: string): string => nodeId(window, generation, id);
   const labels = new Map<string, readonly string[]>();
-  const ariaReads = new Map<string, { readonly role: string | null; readonly name: string | null; readonly level: number | null }>();
+  const ariaReads = new Map<string, AriaRead>();
   for (const [index, id] of answer.ids.entries()) {
     const found = answer.nodes[index]?.labels;
     if (found !== null && found !== undefined) labels.set(idOf(id), found);
@@ -287,6 +289,7 @@ export async function locateIn(
           ...(aria.role === null ? {} : { role: aria.role }),
           ...(aria.name === null ? {} : { name: aria.name }),
           ...(aria.level === null ? {} : { level: aria.level }),
+          ...(aria.states === undefined ? {} : { states: { ...node.states, ...aria.states } }),
           ...(children === undefined ? {} : { children }),
         };
       } else {

@@ -25,7 +25,7 @@ export interface PageReadOptions {
 }
 
 export interface PageNodes {
-  readonly nodes: (RawObservedNode & { readonly ariaRead?: { readonly role: string | null; readonly name: string | null; readonly level: number | null } })[];
+  readonly nodes: RawObservedNode[];
   readonly ids: string[];
   readonly truncated: boolean;
 }

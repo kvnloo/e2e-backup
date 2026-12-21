@@ -77,6 +77,14 @@ export interface RawObservedNode extends RawNodeData {
   frameInset?: FrameInset;
   /** Out of the accessibility tree a role query reads: under `aria-hidden`, which may still paint, or hidden for ARIA as Playwright's role selector reads it; set only in an `all` read. */
   ariaHidden?: true;
+  /** Overrides for role queries only. Locator reads can follow a label or button to another control. */
+  ariaRead?: {
+    role: string | null;
+    name: string | null;
+    rawName?: string | null;
+    level: number | null;
+    states?: { disabled: boolean; checked: boolean };
+  };
   /**
    * Its `checked` or `pressed` state is mixed (an indeterminate checkbox or
    * radio under a checked role, or `aria-checked` or `aria-pressed` of

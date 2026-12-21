@@ -261,6 +261,26 @@ describe('an ARIA text widget\'s value', () => {
 });
 
 describe('a label or a button around a control', () => {
+  it('reads a nested value widget before its enclosing radio', async () => {
+    await page.setContent(`
+      <div role="radio" aria-checked="true" tabindex="0">
+        Plan A <meter data-testid="usage" max="10" value="3"></meter>
+        <span role="slider" aria-valuenow="5" data-testid="limit"></span>
+        <span role="combobox" data-testid="country">Japan</span>
+      </div>
+      <button disabled><meter data-testid="capacity" max="10" value="6"></meter></button>
+    `);
+    const options = { testIdAttribute: 'data-testid', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' as const } };
+    for (const [id, value] of [['usage', '3'], ['limit', '5'], ['country', 'Japan']] as const) {
+      const node = await page.getByTestId(id).evaluate(readSemanticsFunction<typeof options.mode>, options);
+      expect(node.states.checked, id).toBe(true);
+      expect(node.value, id).toBe(value);
+    }
+    const meter = await page.getByTestId('capacity').evaluate(readSemanticsFunction<typeof options.mode>, options);
+    expect(meter.states.disabled).toBe(true);
+    expect(meter.value).toBe('6');
+  });
+
   it('reads the value and states of the control it stands for, as Playwright\'s state reads retarget', async () => {
     await page.setContent(`
       <label data-testid="quantity">Quantity <input type="number" value="4" readonly></label>

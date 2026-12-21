@@ -137,12 +137,7 @@ export interface ReadSettings {
   readonly deviceScaleFactor?: number | undefined;
 }
 
-export interface AriaRead {
-  readonly role: string | null;
-  readonly name: string | null;
-  readonly rawName?: string | null;
-  readonly level: number | null;
-}
+type AriaRead = NonNullable<RawObservedNode['ariaRead']>;
 
 export type PageTextPattern =
   | { readonly kind: 'regexp'; readonly source: string; readonly flags: string; readonly innermost: boolean }
@@ -153,7 +148,7 @@ export type SelectorNarrowStep =
   | { readonly kind: 'index'; readonly index: 'first' | 'last' | number };
 
 export interface DocumentRead {
-  readonly nodes: (RawObservedNode & { readonly ariaRead?: AriaRead })[];
+  readonly nodes: RawObservedNode[];
   readonly ids: string[];
   readonly truncated: boolean;
   readonly href: string;
