@@ -93,7 +93,7 @@ export interface WebKeyboard extends Keyboard {
   press(key: string, options?: ActionOptions): Promise<void>;
   /** Types plain text key by key, `delay` milliseconds apart. */
   type(text: string, options?: WebTypeOptions): Promise<void>;
-  /** Holds one key until `up`; repeated `down` calls send a repeat event. */
+  /** Holds a key until `up` or a `press` that includes it. Repeated `down` calls send a repeat event. */
   down(key: string): Promise<void>;
   /** Releases a held key. */
   up(key: string): Promise<void>;

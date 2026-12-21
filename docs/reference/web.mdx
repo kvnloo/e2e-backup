@@ -918,8 +918,10 @@ await screen.keyboard.insertText('héllo');
 
 - `press` and `type` replace the [core keyboard's](/reference/screen#keyboard)
   with Playwright's. `type` takes a `delay` between keys.
-- `down(key)` holds a key until `up(key)` releases it, and a repeated `down`
-  sends a repeat event.
+- `down(key)` holds a key, and repeating `down` sends a repeat event.
+  Calling `up(key)` or any `press` that includes the key releases that key.
+  For example, `press('KeyA+KeyB')` releases `KeyA` and `KeyB` even when
+  `KeyA` is already held.
 - `insertText(text)` inserts text as an input method would: an `input`
   event and no key events.
 - Prefer `locator.press` and `locator.fill` when a target exists.

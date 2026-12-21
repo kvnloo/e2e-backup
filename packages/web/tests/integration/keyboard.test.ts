@@ -42,6 +42,17 @@ describe('held keyboard input', () => {
     const events = await browser.shown.evaluate(() => document.querySelector('#events')?.textContent ?? '');
     expect(events).toBe('keydown|Shift|true|false;keydown|Shift|true|true;keydown|B|true|false;keyup|B|true|false;keyup|Shift|false|false;keydown|b|false|false;keyup|b|false|false;');
   });
+  it('releases a held ordinary key named in a chord, as Playwright does', async () => {
+    await browser.shown.keyboard.down('KeyA');
+    await browser.shown.keyboard.press('KeyA+KeyB');
+    await browser.shown.keyboard.down('KeyA');
+    await browser.shown.keyboard.up('KeyA');
+    const events = await browser.shown.evaluate(() => document.querySelector('#events')?.textContent ?? '');
+    expect(events).toBe(
+      'keydown|a|false|false;keydown|a|false|true;keydown|b|false|false;keyup|b|false|false;'
+      + 'keyup|a|false|false;keydown|a|false|false;keyup|a|false|false;',
+    );
+  });
   it('presses ordinary keys together and releases them in reverse order', async () => {
     await browser.shown.keyboard.press('ArrowUp+ArrowRight');
     await browser.shown.keyboard.press('KeyA+KeyB');
