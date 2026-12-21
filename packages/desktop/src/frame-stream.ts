@@ -36,6 +36,7 @@ export class FrameStream {
   private timer: NodeJS.Timeout | undefined;
   private running: Promise<void> | undefined;
   private rerun = false;
+  private selection = 0;
   private readonly lifetime = new AbortController();
   private readonly closing = new Set<Promise<void>>();
 
@@ -64,8 +65,11 @@ export class FrameStream {
 
   refresh(targetId?: string): void {
     if (this.stopped) return;
-    if (targetId !== undefined && this.source !== undefined && this.source.window.id !== targetId) {
-      this.source.stopped = true;
+    if (targetId !== undefined) {
+      this.selection += 1;
+      if (this.source !== undefined && this.source.window.id !== targetId) {
+        this.source.stopped = true;
+      }
     }
     if (this.running !== undefined) {
       this.rerun = true;
@@ -83,8 +87,10 @@ export class FrameStream {
     const deadline = Date.now() + operation.timeoutMs;
     await within(Promise.all([this.running, ...this.closing]), operation.timeoutMs);
     const current = this.source;
-    this.source = undefined;
-    if (current !== undefined) await this.close(current, { signal: operation.signal, timeoutMs: Math.max(1, deadline - Date.now()) });
+    if (current !== undefined) {
+      await this.close(current, { signal: operation.signal, timeoutMs: Math.max(1, deadline - Date.now()) });
+      if (this.source === current) this.source = undefined;
+    }
     while (this.closing.size > 0) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
@@ -117,13 +123,14 @@ export class FrameStream {
 
   private async follow(): Promise<void> {
     const operation: EngineCall = { signal: this.lifetime.signal, timeoutMs: BACKGROUND_MS, origin: 'test' };
+    const selection = this.selection;
     const window = await this.host.window(operation);
-    if (this.stopped || sameWindow(this.source?.window, window)) return;
+    if (this.stopped || (this.source?.stopped !== true && sameWindow(this.source?.window, window))) return;
     const previous = this.source;
     this.source = undefined;
     if (previous !== undefined && previous.window.id !== window?.id) this.options.onClear?.();
     if (previous !== undefined) await this.close(previous, operation);
-    if (window !== undefined && !this.stopped) await this.open(window, operation);
+    if (window !== undefined && !this.stopped && this.selection === selection) await this.open(window, operation);
   }
 
   private async open(window: StreamWindow, operation: EngineCall): Promise<void> {
@@ -178,10 +185,24 @@ export class FrameStream {
   }
 
   private stopNative(source: Source, driver: DesktopDriver, timeoutMs: number): Promise<Envelope<unknown>> {
-    source.stopping ??= source.started.then((started) => {
-      if (!started.ok) return { ok: true, data: undefined } as const;
-      return driver.stopFrameStream(started.data.stream_id, timeoutMs);
-    });
+    if (source.stopping === undefined) {
+      const wrapped = source.started
+        .then((started) => {
+          if (!started.ok) return { ok: true, data: undefined } as const;
+          return driver.stopFrameStream(started.data.stream_id, timeoutMs);
+        })
+        .then(
+          (result) => {
+            if (!result.ok && source.stopping === wrapped) source.stopping = undefined;
+            return result;
+          },
+          (cause: unknown) => {
+            if (source.stopping === wrapped) source.stopping = undefined;
+            throw cause;
+          },
+        );
+      source.stopping = wrapped;
+    }
     return source.stopping;
   }
 

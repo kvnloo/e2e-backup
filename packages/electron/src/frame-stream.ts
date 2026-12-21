@@ -95,6 +95,10 @@ export class FrameStream {
     if (jpeg !== undefined && source.sampled !== generation) this.publish(source, generation, jpeg, Date.now(), viewport?.clientWidth);
   }
 
+  fail(cause: unknown): void {
+    if (!this.stopped) this.options.onError?.(cause);
+  }
+
   stop(): Promise<void> {
     this.stopped = true;
     return Promise.all([this.detach(), ...this.releasing]).then(() => undefined);

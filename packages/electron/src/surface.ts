@@ -123,7 +123,7 @@ export class ElectronSurface {
     this.app = new AppProcess(options, this.windowList, this.dialogs);
     this.windowList.onShown = (window) => {
       this.recorder?.follow(window?.page);
-      void this.frameStream?.follow(window?.page).catch(() => undefined);
+      void this.frameStream?.follow(window?.page).catch((cause: unknown) => this.frameStream?.fail(cause));
     };
     this.events = {
       log: (event) => this.emit(event),
