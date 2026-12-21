@@ -75,25 +75,22 @@ function installFieldMask() {
     }
     return null;
   };
-  let layoutChanged = true;
-  const changed = () => { layoutChanged = true; };
+  const check = (layoutChanged = false) => {
+    try {
+      failure ??= inspect();
+      if (layoutChanged && failure === null) preserveTargets();
+    } catch {
+      failure = false;
+    }
+    return failure;
+  };
+  const changed = () => { check(true); };
   const events = new AbortController();
   if (overlaps.length) {
     for (const name of ['scroll', 'resize', 'pointerover', 'pointerout', 'focusin', 'focusout', 'input']) {
       window.addEventListener(name, changed, { capture: true, signal: events.signal });
     }
   }
-  const check = () => {
-    try {
-      failure ??= inspect();
-      if (layoutChanged && failure === null) preserveTargets();
-      layoutChanged = false;
-    } catch {
-      failure = false;
-    }
-    return failure;
-  };
-  let animation: number;
   const watch = () => {
     if (check() === null) animation = requestAnimationFrame(watch);
   };
@@ -108,12 +105,12 @@ function installFieldMask() {
         }
       }
     }
-    layoutChanged = true;
-    check();
+    changed();
   });
   observer.observe(document, { subtree: true, childList: true, attributes: true });
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  watch();
+  changed();
+  let animation = requestAnimationFrame(watch);
   return (stop: boolean, capturing: boolean) => {
     check();
     const detached = removed;

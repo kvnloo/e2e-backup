@@ -1237,10 +1237,13 @@ describe('web engine lifecycle', () => {
           <section>Menu</section>
         </div>
       `);
-      const targets = () => page.evaluate(() => [...document.querySelectorAll('i,button')].map(el => {
-        const { x, y, width, height } = el.getBoundingClientRect();
-        return document.elementFromPoint(x + width / 2, y + height / 2)?.localName;
-      }));
+      const targets = (action?: 'focus' | 'blur') => page.evaluate(method => {
+        if (method) document.querySelector('button')![method]();
+        return [...document.querySelectorAll('i,button')].map(el => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return document.elementFromPoint(x + width / 2, y + height / 2)?.localName;
+        });
+      }, action);
       expect(await targets()).toEqual(['input', 'button']);
       await handle.artifacts.startVideo!(operation());
       expect(await targets()).toEqual(['input', 'button']);
@@ -1258,11 +1261,9 @@ describe('web engine lifecycle', () => {
       });
       expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
       await page.evaluate(() => scrollTo(0, 0));
-      await expect.poll(targets).toEqual(['input', 'button']);
-      await page.evaluate(() => document.querySelector('button')!.focus());
-      await expect.poll(targets).toEqual(['input', 'section']);
-      await page.evaluate(() => document.querySelector('button')!.blur());
-      await expect.poll(targets).toEqual(['input', 'button']);
+      await expect.poll(() => targets()).toEqual(['input', 'button']);
+      expect(await targets('focus')).toEqual(['input', 'section']);
+      expect(await targets('blur')).toEqual(['input', 'button']);
       await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('span')!).zIndex)).toBe('auto');
     });
