@@ -818,7 +818,11 @@ export interface EngineArtifacts {
    * start and stop more than once, never overlapping.
    */
   startVideo?(call: EngineCall): Promise<void>;
-  /** Stops recording and returns every segment written, in order. */
+  /**
+   * Stops recording and returns every segment written, in order. If stopping
+   * fails after discarding the recording, set `videoDiscarded: true` on the
+   * error so the caller knows it cannot retry the stop.
+   */
   stopVideo?(call: EngineCall): Promise<readonly VideoSegment[]>;
 }
 

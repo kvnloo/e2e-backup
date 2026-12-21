@@ -232,11 +232,13 @@ web({ screencast: { size: { width: 800, height: 450 }, quality: 60 } });
   sees. Use the same recording settings when you compare screenshots.
   With `on-first-retry`, a recorded retry can differ from a screenshot
   baseline that shows the controls. Making fields transparent can change
-  which element receives a click when controls overlap. Bring reveal buttons
-  into view before you start recording. Chromium can check a reveal button's
-  original click target only if that button is visible at the start. Fields
-  that appear later or scroll into view stay hidden. Any button that
-  overlaps them may no longer receive clicks.
+  which element receives a click. When recording starts, Chromium checks
+  the click target at the center of each visible overlap between a field
+  and another control. Keeping that target while the mask is active is
+  best effort. Bring password reveal controls into view before calling
+  `screen.startRecording()`. For attempt videos, this check runs after
+  the first successful navigation. Fields that scroll into view or are
+  inserted later stay hidden, but overlapping controls can miss clicks.
 - A [provider recording](#recording-on-the-provider) replaces the screencast
   and ignores `size` and `quality`. Providers reject `maskFields: true`.
 - Which attempts record is the config's [`video`](/reference/config#video)

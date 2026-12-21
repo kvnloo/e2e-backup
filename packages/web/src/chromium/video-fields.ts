@@ -18,17 +18,44 @@ function installFieldMask() {
     }
   };
 
-  const buttons = document.querySelector(selector) ? document.querySelectorAll('button, a[href], [role="button"], [onclick]') : [];
-  const covered: { button: Element; x: number; y: number }[] = [];
-  for (const button of buttons) {
-    if (button.matches(selector)) continue;
-    const rect = button.getBoundingClientRect();
-    if (!rect.width || !rect.height) continue;
-    const x = rect.left + rect.width / 2;
-    const y = rect.top + rect.height / 2;
-    if (button.contains(document.elementFromPoint(x, y))) covered.push({ button, x, y });
+  const overlap = (a: DOMRect, b: DOMRect) => {
+    const left = Math.max(a.left, b.left, 0);
+    const right = Math.min(a.right, b.right, innerWidth);
+    const top = Math.max(a.top, b.top, 0);
+    const bottom = Math.min(a.bottom, b.bottom, innerHeight);
+    if (left >= right || top >= bottom) return;
+    return { x: (left + right) / 2, y: (top + bottom) / 2 };
+  };
+  const inView = (r: DOMRect) => r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight;
+  const fields = Array.from(document.querySelectorAll(selector), field => ({ field, rect: field.getBoundingClientRect() }))
+    .filter(({ rect }) => inView(rect));
+  const overlaps: { target: Element; field: Element }[] = [];
+  for (const target of fields.length ? document.querySelectorAll('body *') : []) {
+    if (target.matches(selector)) continue;
+    const bounds = target.getBoundingClientRect();
+    if (!inView(bounds)) continue;
+    for (const { field, rect } of fields) {
+      const point = overlap(bounds, rect);
+      if (!point || target.contains(field)) continue;
+      if (target.contains(document.elementFromPoint(point.x, point.y))) overlaps.push({ target, field });
+    }
   }
+
   const layers: Animation[] = [];
+  const preserveTargets = () => {
+    for (const layer of layers.splice(0)) layer.cancel();
+    for (const { target, field } of overlaps) {
+      const point = overlap(target.getBoundingClientRect(), field.getBoundingClientRect());
+      if (!point || document.elementFromPoint(point.x, point.y) !== field) continue;
+      const lift = getComputedStyle(target).position === 'static'
+        ? { position: ['relative', 'relative'], inset: ['auto', 'auto'] }
+        : { zIndex: ['1', '1'] };
+      const layer = target.animate(lift, { fill: 'both' });
+      layer.finish();
+      if (target.contains(document.elementFromPoint(point.x, point.y))) layers.push(layer);
+      else layer.cancel();
+    }
+  };
 
   const inspect = () => {
     if (!document.adoptedStyleSheets.includes(sheet) || sheet.disabled || sheet.cssRules.length !== 1 || sheet.cssRules[0]?.cssText !== rule) return 'The mask stylesheet changed';
@@ -41,24 +68,14 @@ function installFieldMask() {
         if (getComputedStyle(field).opacity !== '0') return 'A form control overrides the mask';
       }
     }
-    for (const { button, x, y } of covered) {
-      const hit = document.elementFromPoint(x, y);
-      if (!hit?.matches(selector) || button.contains(hit)) continue;
-      const style = getComputedStyle(button);
-      const lift = style.position === 'static'
-        ? { position: ['relative', 'relative'], inset: ['auto', 'auto'] }
-        : { zIndex: ['1', '1'] };
-      const layer = button.animate(lift, { fill: 'both' });
-      layer.finish();
-      if (button.contains(document.elementFromPoint(x, y))) layers.push(layer);
-      else layer.cancel();
-    }
-    covered.length = 0;
     return null;
   };
+  let layoutChanged = true;
   const check = () => {
     try {
       failure ??= inspect();
+      if (layoutChanged && failure === null) preserveTargets();
+      layoutChanged = false;
     } catch {
       failure = false;
     }
@@ -79,6 +96,7 @@ function installFieldMask() {
         }
       }
     }
+    layoutChanged = true;
     check();
   });
   observer.observe(document, { subtree: true, childList: true, attributes: true });

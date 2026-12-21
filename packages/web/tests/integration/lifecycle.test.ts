@@ -1187,13 +1187,16 @@ describe('web engine lifecycle', () => {
       const page = await testPage(handle);
       await page.setContent(`
         <label><input type="password" value="synthetic" style="transition: all 1s"></label><span hidden></span><i
-          style="margin-left: -30px; color: white" onclick="document.querySelector('input').type = 'text'">show</i>
+          style="display: inline-block; width: 72px; margin-left: -30px; color: white">show</i>
       `);
+      await page.evaluate(() => {
+        document.querySelector('i')!.addEventListener('click', () => { document.querySelector('input')!.type = 'text'; });
+      });
       await waitForPaint(handle);
       await expect(handle.artifacts.startVideo!(operation())).resolves.toBeUndefined();
       const reveal = await page.evaluate(() => {
-        const { x, y, width, height } = document.querySelector('i')!.getBoundingClientRect();
-        return { x: x + width / 2, y: y + height / 2 };
+        const { x, y, height } = document.querySelector('i')!.getBoundingClientRect();
+        return { x: x + 15, y: y + height / 2 };
       });
       await handle.performAt(reveal, { kind: 'tap' }, operation());
       expect(await page.evaluate(() => document.querySelector('input')!.type)).toBe('text');
@@ -1224,7 +1227,7 @@ describe('web engine lifecycle', () => {
       await page.setContent(`
         <div dir="rtl"><input><i role="button" style="margin-right:-30px">x</i></div>
         <div style="position:relative; width:165px">
-          <button style="position:absolute; right:5px; top:4px">Show</button>
+          <span style="position:absolute; right:5px; top:4px"><button>Show</button></span>
           <input type="password" style="box-sizing:border-box; width:165px; height:30px">
         </div>
       `);
@@ -1235,8 +1238,16 @@ describe('web engine lifecycle', () => {
       expect(await targets()).toEqual(['input', 'button']);
       await handle.artifacts.startVideo!(operation());
       expect(await targets()).toEqual(['input', 'button']);
+      await page.evaluate(() => {
+        const menu = document.createElement('aside');
+        menu.style.cssText = 'position:absolute; inset:0';
+        document.querySelector('span')!.parentElement!.append(menu);
+      });
+      expect(await targets()).toEqual(['input', 'aside']);
+      await page.evaluate(() => document.querySelector('aside')!.remove());
+      expect(await targets()).toEqual(['input', 'button']);
       await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
-      expect(await page.evaluate(() => getComputedStyle(document.querySelector('button')!).zIndex)).toBe('auto');
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('span')!).zIndex)).toBe('auto');
     });
   });
 
