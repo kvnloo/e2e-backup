@@ -1177,7 +1177,7 @@ async putLink(link, { signal }) {
 - Optional. Called for each link once the attempt stopped the recording.
 - `link.url` is the `http(s)` URL the service serves the recording from, and
   `link.startedAt` is when the recording started, as an ISO timestamp.
-  `link.redaction` is always `incomplete`: a recording masks nothing.
+  `link.redaction` is always `incomplete`. A hosted recording can show secrets.
   `link.stepId` is the step that was running when the recording was
   registered, if any.
 - Its `ref` lands on the report's artifact beside `url`.
@@ -1201,7 +1201,7 @@ share one directory.
 | --- | --- |
 | Screenshots | A failed attempt captures one when the engine can. The built-in `agent.assert` captures one after either verdict, unless `screenshot: false`. `screen.screenshot('label')` captures one on request, and `locator.screenshot('label')` one element. They mask secure fields only. See [screenshots after a secret fill](/reference/security#screenshots-after-a-secret-fill). |
 | Downloads | Files saved through `context.waitForDownload`, kind `download`, as the app served them. [Downloads](/reference/security#downloads) says when the runner masks secrets in them. |
-| Videos | When a [`video`](#video) mode records the attempt. Videos mask nothing. See [where redaction stops](/reference/security#where-redaction-stops). |
+| Videos | When a [`video`](#video) mode records the attempt. Videos are unmasked by default. See [where redaction stops](/reference/security#where-redaction-stops). |
 | Agent transcripts | With [`--debug`](/reference/cli#debug-output), one per planned agent step. |
 | App logs | When the attempt keeps its [trace](#trace) and kept any [`app.logs`](/reference/app#logs) or [`app.errors`](/reference/app#errors) entry, kind `log`. See [App log files](#app-log-files). |
 
@@ -1328,7 +1328,7 @@ video: 'retain-on-failure', // default: 'off'
 
 - Where the mode is set decides what an engine that cannot record does. See
   [Engines that cannot record](#engines-that-cannot-record).
-- A video masks nothing, secrets included. See
+- A video can show secrets. See
   [What a video writes](#what-a-video-writes).
 
 #### Engines that cannot record
@@ -1359,7 +1359,11 @@ engine.
   is a step's offset into it.
 - The failure recap prints the recording's path, or its URL when a hosted
   browser keeps it.
-- A recording masks nothing and is recorded with `redaction: 'incomplete'`.
+- Recordings always carry `redaction: 'incomplete'`, even with
+  [Chromium field masking](/reference/web#screencast). With masking enabled,
+  capture starts after the first navigation. Replacing the document during
+  capture withholds the recording. If a masking check fails, an optional
+  video is omitted silently. A required video reports a cleanup failure.
 
 <Note>
 Under `retain-on-failure` a link is left out of the report of a passed

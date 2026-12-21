@@ -541,9 +541,9 @@ call {tool: "stop_recording"}
   still running, and the close result lists its files.
 
 <Warning>
-Recordings are not masked: they are files for a person to watch, and no
-tool returns their pixels. A secret typed into a plain input while
-recording is readable in the video.
+Recordings are unmasked by default. Even with [Chromium field masking](/reference/web#screencast),
+secrets outside form controls can appear. Review recordings before sharing
+them. The recording tools never return video pixels.
 </Warning>
 
 #### Project tools

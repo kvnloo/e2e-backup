@@ -84,7 +84,7 @@ function resolveWebSettings(options: WebOptions): WebSettings {
   if ('video' in options) {
     throw new ConfigurationError(
       'INVALID_CONFIG',
-      "web({ video }) was renamed web({ screencast }): it takes { size?, quality? } for the page screencast; which attempts record is the video mode on the config or a target",
+      "web({ video }) was renamed web({ screencast }): it takes { size?, quality?, maskFields? } for the page screencast; which attempts record is the video mode on the config or a target",
     );
   }
   if ('basicAuth' in options) {
@@ -125,7 +125,13 @@ function resolveWebSettings(options: WebOptions): WebSettings {
   validateMedia(options);
   if (options.initScripts !== undefined) validateInitScripts(options.initScripts);
   if (options.deviceScaleFactor !== undefined) validateDeviceScaleFactor(options);
-  if (options.screencast !== undefined) validateScreencast(options.screencast);
+  if (options.screencast !== undefined) {
+    validateScreencast(options.screencast);
+    const localChromium = !options.connect && !provider && (options.browser ?? 'chromium') === 'chromium';
+    if (options.screencast.maskFields && !localChromium) {
+      throw new ConfigurationError('INVALID_CONFIG', 'web({ screencast: { maskFields: true } }) requires local Chromium.');
+    }
+  }
   if (options.webMcp !== undefined) validateWebMcp(options, provider);
   const settings = webSettings(options, provider);
   validateContextOptions(settings);
@@ -262,14 +268,17 @@ function validateDeviceScaleFactor(options: WebOptions): void {
 
 function validateScreencast(screencast: unknown): void {
   if (!isPlainObject(screencast)) {
-    throw new ConfigurationError('INVALID_CONFIG', 'web({ screencast }) must be a plain object: { size?, quality? }');
+    throw new ConfigurationError('INVALID_CONFIG', 'web({ screencast }) must be a plain object: { size?, quality?, maskFields? }');
   }
-  for (const key of Object.keys(screencast)) {
-    if (key !== 'size' && key !== 'quality') {
-      throw new ConfigurationError('INVALID_CONFIG', `web({ screencast }) has unknown key "${key}"; it is { size?, quality? }, and which attempts record is the config's video`);
+  for (const key of Object.getOwnPropertyNames(screencast)) {
+    if (key !== 'size' && key !== 'quality' && key !== 'maskFields') {
+      throw new ConfigurationError('INVALID_CONFIG', `web({ screencast }) has unknown key "${key}"; it is { size?, quality?, maskFields? }, and which attempts record is the config's video`);
     }
   }
-  const { size, quality } = screencast as { size?: unknown; quality?: unknown };
+  const { size, quality, maskFields } = screencast as { size?: unknown; quality?: unknown; maskFields?: unknown };
+  if (maskFields !== undefined && typeof maskFields !== 'boolean') {
+    throw new ConfigurationError('INVALID_CONFIG', 'web({ screencast: { maskFields } }) must be a boolean');
+  }
   if (size !== undefined) validatePixelSize('web({ screencast: { size } })', size);
   if (quality !== undefined && (!Number.isInteger(quality) || (quality as number) < 0 || (quality as number) > 100)) {
     throw new ConfigurationError('INVALID_CONFIG', 'web({ screencast: { quality } }) must be an integer from 0 through 100');

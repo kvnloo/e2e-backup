@@ -34,7 +34,7 @@ Never guess e2e APIs, config keys, or CLI flags from memory. Full, version-match
 | Filter tests by a pull request diff or a JSON selection | `filters.mdx`, `reference/cli.mdx`, `reference/runner.mdx` |
 | Debugging failures & error codes | `debugging.mdx`, `reference/errors.mdx` |
 | Migrating from Playwright, Cypress, etc. | `migrate/<runner>.mdx` (e.g. `migrate/playwright.mdx`, `migrate/cypress.mdx`) |
-| Live MCP sessions, explore, engines | `reference/mcp.mdx`, `explore.mdx`, `web.mdx`, `reference/web.mdx`, `mobile.mdx`, `reference/mobile.mdx`, `desktop.mdx`, `electron.mdx`, `reference/electron.mdx` |
+| Live MCP sessions, explore, engines, video masking | `reference/mcp.mdx`, `explore.mdx`, `web.mdx`, `reference/web.mdx`, `mobile.mdx`, `reference/mobile.mdx`, `desktop.mdx`, `electron.mdx`, `reference/electron.mdx` |
 
 ## Rules
 

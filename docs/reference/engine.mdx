@@ -2327,7 +2327,7 @@ returns before the next start.
 
 #### Redaction
 
-- Videos are unmasked and carry `redaction: 'incomplete'`.
+- Videos are unmasked by default and always carry `redaction: 'incomplete'`.
 - A file a `download` event reports is the app's bytes. When the session
   knows a secret value, the runner rewrites a text one (`.txt`, `.csv`,
   `.json`, `.html`) and labels it `complete`.

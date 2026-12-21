@@ -200,6 +200,19 @@ describe('web({ initScripts })', () => {
 });
 
 describe('web({ screencast })', () => {
+  it('only accepts field masking on the local Chromium recorder', () => {
+    const screencast = { maskFields: true };
+    expect(() => web({ screencast })).not.toThrow();
+    const connect = { cdpEndpoint: () => 'ws://127.0.0.1:9222' };
+    const provider = { name: 'remote', acquire: async () => { throw new Error('unused'); }, release: async () => {} };
+    expect(() => web({ connect, screencast })).toThrow(/local Chromium/);
+    expect(() => web({ browser: provider, screencast })).toThrow(/local Chromium/);
+    for (const browser of ['firefox', 'webkit'] as const) {
+      expect(() => web({ browser, screencast })).toThrow(/local Chromium/);
+    }
+    expect(() => web({ screencast: { maskFields: 'yes' } } as unknown as WebOptions)).toThrow(/boolean/);
+  });
+
   it('rejects a fractional or empty size, a quality outside 0-100, and an unknown key as INVALID_CONFIG', () => {
     for (const screencast of [null, [], 'on', 1, new Date()]) {
       expect(() => web({ screencast } as unknown as Parameters<typeof web>[0])).toThrow(/must be a plain object/);

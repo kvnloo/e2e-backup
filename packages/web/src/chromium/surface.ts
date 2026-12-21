@@ -1006,7 +1006,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     try {
       this.check(token);
       signal.throwIfAborted();
-      await this.video.pageOpened(page.session);
+      if (!this.settings.screencast.maskFields) await this.video.pageOpened(page.session);
       this.check(token);
       signal.throwIfAborted();
       const tab = this.adopt(page, undefined, 'attempt');
@@ -1099,7 +1099,8 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     signal?.throwIfAborted();
     if (!this.isOpen(tab)) return;
     this.publish(tab);
-    await this.video.pageOpened(tab.page.session);
+    if (this.settings.screencast.maskFields && tab.needsNavigation) await this.video.pageClosing();
+    else await this.video.pageOpened(tab.page.session);
   }
 
   private publish(tab: ChromiumTab): void {
@@ -1428,19 +1429,20 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       const off = options.settleScripts ? page.session.on('Page.domContentEventFired', () => {
         if (page.generation !== before) this.navigations.delete(watch);
       }) : undefined;
+      const startPage = async () => {
+        tab.needsNavigation = false;
+        uncommitted = undefined;
+        if (this.settings.screencast.maskFields && this.shown === tab) await this.video.pageOpened(page.session);
+      };
       try {
         await work(page, () => watch.url);
       } finally {
         off?.();
-        if (uncommitted !== undefined && this.tabs.has(uncommitted) && committed()) {
-          uncommitted.needsNavigation = false;
-          uncommitted = undefined;
-        }
+        if (uncommitted !== undefined && this.tabs.has(uncommitted) && committed()) await startPage();
       }
       if (uncommitted !== undefined) {
         operation.signal.throwIfAborted();
-        uncommitted.needsNavigation = false;
-        uncommitted = undefined;
+        await startPage();
       }
     };
     this.navigations.add(watch);

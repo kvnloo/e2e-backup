@@ -581,12 +581,15 @@ test('the dialog slides in', { video: 'off' }, async ({ app, screen }) => {
   `--video`, `retain-on-failure`, and the retries `on-first-retry` records.
 - `name` is the file name stem, `recording` by default.
 - A recording still running when the test ends is stopped and kept.
-- Like the test's video, a recording masks nothing.
+- Recordings are unmasked by default. To hide moving form controls on local
+  Chromium, set [`web({ screencast: { maskFields: true } })`](/reference/web#screencast)
+  before you launch the app.
 
 | Throws | When |
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | The test's video records, or the engine records no video. |
 | `INVALID_ARGUMENT` | Another recording is running or `name` is not a string. |
+| `ENGINE_FAILURE` | Chromium cannot verify field masking on the active page. |
 
 #### `screen.stopRecording`
 
@@ -612,6 +615,7 @@ if ('path' in video) console.log(video.path);
 | --- | --- |
 | `INVALID_ARGUMENT` | No recording is running. |
 | `ACTION_FAILED` | Nothing was shown while recording. |
+| `ENGINE_FAILURE` | Chromium withheld the recording because a field masking check failed. |
 
 </Fold>
 

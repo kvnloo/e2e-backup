@@ -105,6 +105,15 @@ expiry (`SESSION_EXPIRED`), and the engine, version, and app that read it
 back) carry none of them and restore unchecked; the restoring context needs
 the `secrets` the app shows (`docs/reference/security.mdx`).
 
+## Video recordings
+
+Recordings are unmasked by default. On local Chromium,
+[`web({ screencast: { maskFields: true } })`](https://e2e.com/docs/reference/web#screencast)
+hides inputs, textareas and selects while recording a single document.
+The recorder withholds the video if it cannot verify the mask. Custom
+editors, system UI and secrets displayed elsewhere can still appear.
+Treat every recording as sensitive.
+
 ## Navigation and origins
 
 On the web a test or the agent may open any http(s) URL, and `about:blank`;

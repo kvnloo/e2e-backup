@@ -80,7 +80,7 @@ void launch(web(), { overrides: { viewport: { width: 390 } } });
 ({ initScripts: [(arg: { a: number }) => arg.a] }) satisfies WebOptions;
 // @ts-expect-error Playwright's { content } is a plain string here.
 ({ initScripts: [{ content: 'window.x = 1' }] }) satisfies WebOptions;
-({ screencast: { size: { width: 1280, height: 720 }, quality: 80 } }) satisfies WebOptions;
+({ screencast: { size: { width: 1280, height: 720 }, quality: 80, maskFields: true } }) satisfies WebOptions;
 // @ts-expect-error web({ video }) was renamed web({ screencast }).
 ({ video: { quality: 80 } }) satisfies WebOptions;
 

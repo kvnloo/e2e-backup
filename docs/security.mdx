@@ -26,7 +26,7 @@ Redaction matches strings, and screenshots mask secure fields only:
   plain input, or a value the app shows outside a secure field, is in the
   image and reaches your model provider. Use test credentials, not
   production secrets.
-- **Video and downloads.** Video masks nothing, and a download other than a
+- **Video and downloads.** Video is unmasked by default, and a download other than a
   redacted text file is kept as served. If the test typed a password, check
   them before you share them.
 - **`command.log`.** It holds your app's stdout and stderr verbatim. Keep

@@ -5,6 +5,7 @@ import { EngineError, withTimeout, type VideoSegment, type ViewportSize } from '
 import type { WebScreencastOptions } from '../options.ts';
 import type { Session } from './cdp/connection.ts';
 import type { Ffmpeg } from './ffmpeg.ts';
+import { recordMaskedFields } from './video-fields.ts';
 
 const FPS = 25;
 const FRAME_GRACE_MS = 1000;
@@ -17,7 +18,7 @@ interface Segment {
   readonly encoder: FrameEncoder;
   readonly absolute: string;
   readonly startedAt: string;
-  readonly off: () => void;
+  readonly capture: { off: () => void } | { stopMasked: (captureLast: boolean) => Promise<boolean> };
 }
 
 function bounded<T>(answer: Promise<T>): Promise<T> {
@@ -43,9 +44,14 @@ export class VideoRecorder {
   arm(session: Session | null, signal: AbortSignal = new AbortController().signal): Promise<void> {
     return this.enqueue(async () => {
       signal.throwIfAborted();
-      this.ffmpeg ??= await this.binaries.ensure(process.env, signal);
-      signal.throwIfAborted();
-      if (session !== null) await this.begin(session);
+      try {
+        this.ffmpeg ??= await this.binaries.ensure(process.env, signal);
+        signal.throwIfAborted();
+        if (session !== null) await this.begin(session, true);
+      } catch (cause) {
+        this.ffmpeg = undefined;
+        throw cause;
+      }
     });
   }
 
@@ -69,7 +75,7 @@ export class VideoRecorder {
     if (screen !== undefined) void segment.encoder.frame(Buffer.from(screen.data, 'base64'));
   }
 
-  private async begin(session: Session): Promise<void> {
+  private async begin(session: Session, starting = false): Promise<void> {
     if (this.ffmpeg === undefined || this.current?.session === session) return;
     await this.end(false);
     let size = this.options.size;
@@ -82,12 +88,26 @@ export class VideoRecorder {
     mkdirSync(this.dir, { recursive: true });
     const absolute = path.join(this.dir, this.count === 0 ? 'video.webm' : `video-part${this.count + 1}.webm`);
     const encoder = new FrameEncoder(this.ffmpeg, { width, height }, absolute);
+    if (this.options.maskFields) {
+      const startedAt = new Date().toISOString();
+      try {
+        const masked = await recordMaskedFields(session, this.options.quality ?? 90, FPS, jpeg => encoder.frame(jpeg));
+        this.count += 1;
+        this.current = { session, encoder, absolute, startedAt, capture: { stopMasked: masked } };
+      } catch {
+        await encoder.abort();
+        const failure = new EngineError('ENGINE_FAILURE', 'Cannot verify video field masking. Use one document without embedded content, shadow trees or opacity overrides.', { retryable: false });
+        if (starting) throw failure;
+        this.failure ??= failure;
+      }
+      return;
+    }
     const off = session.on('Page.screencastFrame', (frame) => {
       void encoder.frame(Buffer.from(frame.data, 'base64'))
         .then(() => session.send('Page.screencastFrameAck', { sessionId: frame.sessionId }))
         .catch(() => undefined);
     });
-    const segment = { session, encoder, absolute, startedAt: new Date().toISOString(), off };
+    const segment = { session, encoder, absolute, startedAt: new Date().toISOString(), capture: { off } };
     try {
       await bounded(session.send('Page.startScreencast', { format: 'jpeg', quality: this.options.quality ?? 90, maxWidth: width, maxHeight: height }));
     } catch (cause) {
@@ -106,9 +126,16 @@ export class VideoRecorder {
     this.current = undefined;
     if (segment === undefined) return;
     const { session, encoder, absolute, startedAt } = segment;
-    if (!closed && !discard) await this.snap(segment);
-    segment.off();
-    if (!closed) await bounded(session.send('Page.stopScreencast')).catch(() => undefined);
+    if ('stopMasked' in segment.capture) {
+      if (!await segment.capture.stopMasked(!closed && !discard) || closed) {
+        this.failure ??= new EngineError('ENGINE_FAILURE', 'Recording withheld because video field masking could not be verified.', { retryable: false });
+        return encoder.abort();
+      }
+    } else {
+      if (!closed && !discard) await this.snap(segment);
+      segment.capture.off();
+      if (!closed) await bounded(session.send('Page.stopScreencast')).catch(() => undefined);
+    }
     if (discard) return encoder.abort();
     try {
       await encoder.close();
@@ -125,8 +152,13 @@ export class VideoRecorder {
       this.ffmpeg = undefined;
       await this.end(false);
     });
+    const failure = this.failure;
+    this.failure = undefined;
+    if (failure || signal?.aborted) {
+      for (const { absolute } of this.finished.splice(0)) rmSync(absolute, { force: true });
+    }
     signal?.throwIfAborted();
-    if (this.failure !== undefined) throw this.failure;
+    if (failure) throw failure;
     return Promise.all(this.finished.splice(0).map(async ({ absolute, startedAt }) => ({ data: await openAsBlob(absolute, { type: 'video/webm' }), startedAt })));
   }
 
@@ -134,6 +166,7 @@ export class VideoRecorder {
     return this.enqueue(async () => {
       this.ffmpeg = undefined;
       await this.end(false, true);
+      this.failure = undefined;
       for (const { absolute } of this.finished.splice(0)) rmSync(absolute, { force: true });
     });
   }

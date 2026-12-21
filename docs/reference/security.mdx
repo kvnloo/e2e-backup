@@ -359,7 +359,10 @@ Redaction matches strings. These pass through:
   the screenshot,
 - a screenshot, including one sent to the model: it masks secure fields
   only, so a value the app shows elsewhere is in the image,
-- video: it masks nothing and is labeled `redaction: "incomplete"`. A
+- video: recordings are unmasked by default and always labeled
+  `redaction: "incomplete"`. Local Chromium can [hide moving form
+  controls](/reference/web#screencast) during capture. Values repeated in
+  ordinary text or drawn on a canvas can still appear. A
   recording a hosted browser or device service keeps stays with that
   service, and the report holds only its URL,
 - in an `e2e explore --changed-since` brief, a run of fewer than 8

@@ -1102,6 +1102,99 @@ describe('web engine lifecycle', () => {
     });
   });
 
+  it('starts masked attempt video on the app document and keeps the last paint before stop', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await handle.artifacts.startVideo!(operation());
+      await handle.navigate({ url: `${app.url}/form` }, operation());
+      const page = await testPage(handle);
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('0');
+      await page.evaluate(() => { document.body.style.background = 'black'; });
+      const [segment] = videoFiles(await handle.artifacts.stopVideo!(operation()));
+      expect((await lastFrame(page, Buffer.from(await segment!.data.arrayBuffer()))).inked).toBeGreaterThan(0.95);
+    });
+  });
+
+  it('hides moving and newly inserted controls until recording stops, including a password reveal', async () => {
+    const screencast = { maskFields: true };
+    const engine = web({ screencast });
+    screencast.maskFields = false;
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await page.setContent('<input type="password" value="synthetic" style="transition: all 1s">');
+      await waitForPaint(handle);
+      await handle.artifacts.startVideo!(operation());
+      const hidden = await page.evaluate(async () => {
+        const field = document.querySelector('input')!;
+        field.type = 'text';
+        document.body.append(document.createElement('textarea'), document.createElement('select'));
+        await field.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(150px)' }], 200).finished;
+        return [...document.querySelectorAll('input,textarea,select')].map(el => getComputedStyle(el).opacity);
+      });
+      expect(hidden).toEqual(['0', '0', '0']);
+      const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
+      expect(segments).toHaveLength(1);
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
+      const decoded = await lastFrame(page, Buffer.from(await segments[0]!.data.arrayBuffer()));
+      expect(decoded.inked).toBe(0);
+    });
+  });
+
+  it('hides the open select picker painted above the page', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await page.setContent(`
+        <style>select, ::picker(select) { appearance: base-select } option { background: lime }</style>
+        <select><option>Sample</option><option>Another</option></select>
+      `);
+      await handle.artifacts.startVideo!(operation());
+      await handle.performAt({ x: 18, y: 18 }, { kind: 'tap' }, operation());
+      expect(await page.evaluate(() => document.querySelector('select')!.matches(':open'))).toBe(true);
+      const [video] = videoFiles(await handle.artifacts.stopVideo!(operation()));
+      expect((await lastFrame(page, Buffer.from(await video!.data.arrayBuffer()))).inked).toBe(0);
+    });
+  });
+
+  it('withholds the entire recording when a field overrides the mask, even transiently', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await page.setContent('<input>');
+      await handle.artifacts.startVideo!(operation());
+      await page.evaluate(async () => {
+        const field = document.querySelector('input')!;
+        field.style.setProperty('opacity', '1', 'important');
+        await new Promise(requestAnimationFrame);
+        field.removeAttribute('style');
+      });
+      await expect(handle.artifacts.stopVideo!(operation())).rejects.toThrow(/field masking/);
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
+    });
+  });
+
+  it('refuses nested frames and closed shadow trees without leaving controls hidden', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await page.setContent('<input><iframe></iframe>');
+      await expect(handle.artifacts.startVideo!(operation())).rejects.toThrow(/field masking/);
+      await page.evaluate(() => document.querySelector('iframe')!.remove());
+      await handle.artifacts.startVideo!(operation());
+      expect(await handle.artifacts.stopVideo!(operation())).toHaveLength(1);
+      await page.evaluate(() => {
+        document.body.attachShadow({ mode: 'closed' }).append(document.createElement('input'));
+      });
+      await expect(handle.artifacts.startVideo!(operation())).rejects.toThrow(/field masking/);
+      expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
+    });
+  });
+
   it('records a video per page at the viewport size: a restart and a state reset each continue in a new segment', async () => {
     const engine = web();
     const nodesOf = (snapshot: { root: SemanticNode }) => [...walk(snapshot.root)];
