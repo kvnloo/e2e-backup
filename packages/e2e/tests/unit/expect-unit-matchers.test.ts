@@ -87,6 +87,34 @@ describe('unordered collection equality', () => {
     }
   });
 
+  it('ignores an unrequested next getter when matching a Map value by subset', () => {
+    const row = {
+      id: 1,
+      get next(): never {
+        throw new Error('unexpected getter');
+      },
+    };
+    const rows = new Map([['row', row]]);
+    e2eExpect(rows).toMatchObject(new Map([['row', { id: 1 }]]));
+    e2eExpect(rows).not.toMatchObject(new Map([['row', { id: 2 }]]));
+  });
+
+  it('ignores a prototype next getter when comparing Set entries', () => {
+    class Row extends Order {
+      get next(): never {
+        throw new Error('unexpected getter');
+      }
+    }
+    e2eExpect(new Set([new Row(1)])).toEqual(new Set([new Row(1)]));
+    e2eExpect(new Set([new Row(1)])).not.toEqual(new Set([new Row(2)]));
+    class IterableRow extends Row {
+      [Symbol.iterator](): Iterator<number> {
+        return [this.id].values();
+      }
+    }
+    e2eExpect(new Set([new IterableRow(1)])).toEqual(new Set([new IterableRow(1)]));
+  });
+
   it('preserves shared iterator entries and reads an iterator the same on every comparison', () => {
     const shared = [1, 2].values();
     e2eExpect(new Set([shared, {}])).toEqual(new Set([shared, {}]));

@@ -52,9 +52,10 @@ function isPrimitive(value: unknown): boolean {
 const MAX_ITERATOR_ITEMS = 1_000_000;
 
 function isOneShot(value: unknown): value is Iterator<unknown> & object {
-  if (typeof value !== 'object' || value === null || typeof (value as Iterator<unknown>).next !== 'function') return false;
+  if (typeof value !== 'object' || value === null) return false;
+  if (!types.isProxy(value) && !('next' in value)) return false;
   const iterate = (value as Partial<Iterable<unknown>>)[Symbol.iterator];
-  return typeof iterate === 'function' && iterate.call(value) === value;
+  return typeof iterate === 'function' && iterate.call(value) === value && typeof (value as Iterator<unknown>).next === 'function';
 }
 
 export function collectionEquality(actual: unknown, expected: unknown, testers: Tester[]): boolean | undefined {
