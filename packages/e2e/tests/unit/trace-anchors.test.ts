@@ -375,12 +375,15 @@ describe('deltaMismatch', () => {
     expect(holds([savedAnchor, { role: 'alert', text: 'Card declined' }], [savedMarker, declined])).toBe(true);
 
     const rollback = node('r', { role: 'status', text: 'Save failed. Transaction rolled back.' });
-    const mismatch = deltaMismatch({ endAnchors: [savedAnchor] }, nodes([savedMarker, rollback]), none, { exactAlerts: true });
+    const inputs = [{ pointer: '/name', value: 'Beta123456789' }];
+    const mismatch = deltaMismatch({ endAnchors: [savedAnchor] }, nodes([savedMarker, rollback]), none, inputs);
     expect(mismatch?.unrecordedAlerts).toEqual([{ role: 'status', text: rollback.text }]);
 
-    const created = { role: 'alert', text: 'Created Beta123456789' };
-    const stale = node('a', { role: 'alert', text: 'Created Alpha12345678' });
-    expect(deltaMismatch({ endAnchors: [created] }, nodes([stale]), nodes([]), { exactAlerts: true })?.missing).toEqual([created]);
+    const created = { role: 'alert', text: 'Created Beta123456789 at 12:04:31' };
+    const current = node('a', { role: 'alert', text: 'Created Beta123456789 at 13:05:32' });
+    const stale = node('a', { role: 'alert', text: 'Created Alpha12345678 at 13:05:32' });
+    expect(deltaMismatch({ endAnchors: [created] }, nodes([current]), none, inputs)).toBeUndefined();
+    expect(deltaMismatch({ endAnchors: [created] }, nodes([stale]), none, inputs)?.missing).toEqual([created]);
   });
 
   it('masks volatile clock times, ISO instants, and ordinal dates as placeholders when comparing alerts', () => {

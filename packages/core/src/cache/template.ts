@@ -153,6 +153,11 @@ function templateSegments(text: string, forms: readonly Spelling[]): Segment[] {
   return segments;
 }
 
+export function maskOutsideInputs(templates: readonly ParamTemplate[], mask: (text: string) => string): (text: string) => string {
+  const forms = spellings(templates);
+  return (text) => JSON.stringify(templateSegments(text, forms).map((part) => part.literal ? mask(part.text) : [part.text]));
+}
+
 export function templateText(text: string, templates: readonly ParamTemplate[]): string {
   return templateSegments(text, spellings(templates)).map((segment) => segment.text).join('');
 }
@@ -197,7 +202,8 @@ function hasSafeBindings(trace: ActionTrace, { templates, params, instruction }:
     const { target } = action;
     if (target.position !== undefined || target.twinsWithoutTestId) return false;
     if (target.within !== undefined && (target.within.endsWith('…') || !namedInStep(target.within))) return false;
-    if (Object.values(target).some((field) => typeof field === 'string' && marked.some((text) => field.toLowerCase().includes(text)))) return false;
+    const { role: _role, ...identity } = target;
+    if (Object.values(identity).some((field) => typeof field === 'string' && marked.some((text) => field.toLowerCase().includes(text)))) return false;
     if (action.name === 'type') {
       if (typeof action.value === 'string') {
         if (!literals.has(action.value)) return false;
@@ -281,13 +287,13 @@ function mapResult(
       if (within === undefined) return undefined;
       result.within = within;
     }
+    const pointer = anchor.value === undefined ? undefined : filledParam(trace, anchor);
+    if (pointer === undefined && (anchor.role === 'option' || anchor.role === 'combobox')) return result;
     if (anchor.value !== undefined) {
-      const pointer = filledParam(trace, anchor);
-      if (pointer === undefined && anchor.role !== 'textbox') return result;
       const value = pointer === undefined ? map(anchor.value, 'anchor') : mapFill(anchor.value, pointer);
-      return value === undefined ? undefined : { ...result, value };
+      if (value === undefined) return undefined;
+      result.value = value;
     }
-    if (anchor.role === 'option' || anchor.role === 'combobox') return result;
     for (const field of ['name', 'text'] as const) {
       const text = anchor[field];
       if (text === undefined) continue;

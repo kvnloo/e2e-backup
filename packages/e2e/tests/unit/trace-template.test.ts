@@ -260,8 +260,8 @@ describe('templateTrace and expandTrace', () => {
     const delta = describeDelta(start, receipt(original), false, name(original));
     const recorded = templateTrace({ ...trace(original), endAnchors: delta.appeared, goneAnchors: delta.gone }, inputs(original), start)!;
     const replay = expandTrace(readTraceEntry(buildTraceEntry(recorded))!.payload, inputs(current))!;
-    expect(deltaMismatch(replay, receipt(current), start, { exactAlerts: true })).toBeUndefined();
-    expect(deltaMismatch(replay, receipt(original), start, { exactAlerts: true })?.missing).toMatchObject([{ name: 'Saved ' + current }]);
+    expect(deltaMismatch(replay, receipt(current), start, name(current))).toBeUndefined();
+    expect(deltaMismatch(replay, receipt(original), start, name(current))?.missing).toMatchObject([{ name: 'Saved ' + current }]);
   });
 
   it('binds announcement text and collapsed field values without changing the input', () => {
@@ -276,6 +276,29 @@ describe('templateTrace and expandTrace', () => {
     expect(expandTrace(recorded, inputs('Beta   Team'))?.endAnchors).toEqual(result('Beta Team'));
     const plain = templateTrace(form, inputs('Alpha Team'), new Map())!;
     expect(expandTrace(plain, inputs('Beta   Team'))?.endAnchors).toEqual(result('Beta Team'));
+  });
+
+  it('rebinds editable text and search results when the new value overlaps a role', () => {
+    const echoes = (value: string) => [
+      { role: 'textbox', name: 'Name', text: value, value },
+      { role: 'searchbox', name: 'Filter results', value },
+    ];
+    const form = { ...trace('Alice'), endAnchors: echoes('Alice') };
+    const recorded = templateTrace(form, inputs('Alice'), new Map())!;
+    expect(expandTrace(recorded, inputs('Bo'))?.endAnchors).toEqual(echoes('Bo'));
+    expect(expandTrace(recorded, inputs('Name'))).toBeUndefined();
+  });
+
+  it('updates a typed combobox while keeping the selected option literal', () => {
+    const target = { role: 'combobox', name: 'City' };
+    const option = { role: 'option', name: 'Warsaw' };
+    const form = {
+      ...trace('Warsaw'),
+      actions: [{ name: 'type', target, summary: 'fill City', value: { param: '/name' } }] as const,
+      endAnchors: [{ ...target, value: 'Warsaw' }, option],
+    };
+    const recorded = templateTrace(form, inputs('Warsaw'), new Map())!;
+    expect(expandTrace(recorded, inputs('Paris'))?.endAnchors).toEqual([{ ...target, value: 'Paris' }, option]);
   });
 
   it('verifies each Name in its own form after the two values change', () => {

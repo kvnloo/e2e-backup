@@ -392,7 +392,7 @@ click, as a Shift-click extends a selection.
 | `right_click({ target, modifiers? })` | `secondaryTap` | Right-clicks one node to open its context menu. |
 | `hover({ target })` | `hover` | Moves the pointer over one node without pressing: hover menus, flyouts, tooltips, controls revealed on mouse-over. |
 | `type({ target?, value, replace? })` | `fill`; without `target`, `keyboard` | Replaces the node's value; without a target, types into whatever has focus. |
-| `type({ target, param })` | `fill` | Fills a fresh public input by top-level name or JSON Pointer such as `/owners/0/email`. Omit `value`. |
+| `type_param({ target, param })` | `fill` | Fills a fresh public input by its exact JSON Pointer, such as `/owners/0/email`. |
 | `type_secret({ target, name })` | `fill` | Fills a secret declared in the step's params. On a step that declares none, it fills nothing. |
 | `press({ target?, key, times? })` | `press`; without `target`, `keyboard` | Sends one key to a node or to the focused control, up to 20 times in one call. Each press is one action; with a target, the first press addresses the node and the rest go to whatever has focus, so a repeated `Tab` walks on. |
 | `select({ target, value })` | `selectOption` | Picks an option by its visible label. |
@@ -566,9 +566,10 @@ also appeared in the instruction or on the starting screen, e2e skips
 recording. For example, if `Daily` is both the reminder name and a fixed
 frequency, `Saved Daily` could refer to either one.
 
-Copied inputs, keyboard fallbacks, ambiguous targets and steps that also
-call project tools run live. Re-record older steps that used `unique()`
-before running with `--strict-cache`.
+Re-record older steps that used `unique()`. Steps that copy inputs, use
+keyboard fallback, press Enter, navigate, upload, check a box, tap more
+than once or call project tools run live. These steps and ambiguous
+targets fail under `--strict-cache` even after re-recording.
 
 ```ts
 import { unique } from 'e2e';

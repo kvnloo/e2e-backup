@@ -2,7 +2,7 @@ import type { RedactedNode } from '../agent/observation.ts';
 import { containerKey, describeTarget, parentsOf } from '../agent/actions.ts';
 import { CLOCK_TIME, DAY_MONTH_DATE, ISO_DATE, MONTH_DAY_DATE } from '../internal/dates.ts';
 import { bound, collapseText } from '../internal/text.ts';
-import { inputMatcher, type ParamTemplate } from './template.ts';
+import { inputMatcher, maskOutsideInputs, type ParamTemplate } from './template.ts';
 import { descriptorTiers, fieldsEqual, tierView, type DescriptorField, type DescriptorTier } from './relocate.ts';
 import {
   MAX_TRACE_ANCHORS,
@@ -184,8 +184,11 @@ function isAlert(anchor: TraceTargetDescriptor, includeStatus = false): boolean 
 
 const VOLATILE_SPANS: readonly RegExp[] = VOLATILE_TEXT.map((pattern) => new RegExp(pattern.source, `${pattern.flags}g`));
 
-function alertShape(anchor: TraceTargetDescriptor): TraceTargetDescriptor {
-  const mask = (text: string) => VOLATILE_SPANS.reduce((masked, span) => masked.replace(span, '#'), text);
+function maskVolatile(text: string): string {
+  return VOLATILE_SPANS.reduce((masked, span) => masked.replace(span, '#'), text);
+}
+
+function alertShape(anchor: TraceTargetDescriptor, mask = maskVolatile): TraceTargetDescriptor {
   return {
     ...anchor,
     ...(anchor.name === undefined ? {} : { name: mask(anchor.name) }),
@@ -208,20 +211,22 @@ export function deltaMismatch(
   delta: RecordedDelta,
   nodes: ReadonlyMap<string, RedactedNode>,
   beforeNodes: ReadonlyMap<string, RedactedNode>,
-  { exactAlerts = false }: { readonly exactAlerts?: boolean } = {},
+  templates: readonly ParamTemplate[] = [],
 ): DeltaMismatch | undefined {
+  const fresh = templates.length > 0;
+  const mask = fresh ? maskOutsideInputs(templates, maskVolatile) : maskVolatile;
   const scopeInputs = hasScopedInputs(delta);
   const live = projectAnchors(nodes, scopeInputs);
   const appeared = delta.endAnchors ?? [];
-  const missing = appeared.filter((anchor) => !appearedIn(anchor, live, exactAlerts));
+  const missing = appeared.filter((anchor) => !appearedIn(anchor, live, mask));
   const present = (delta.goneAnchors ?? []).filter((anchor) => anchorIn(anchor, live));
-  const before = projectAnchors(beforeNodes, scopeInputs).filter((anchor) => isAlert(anchor.descriptor, exactAlerts));
+  const before = projectAnchors(beforeNodes, scopeInputs).filter((anchor) => isAlert(anchor.descriptor, fresh));
   const unrecordedAlerts = live
     .filter(
       (anchor) =>
-        isAlert(anchor.descriptor, exactAlerts) &&
-        !anchorIn(anchor.descriptor, before, exactAlerts) &&
-        !appeared.some((recorded) => appearedIn(recorded, [anchor], exactAlerts)),
+        isAlert(anchor.descriptor, fresh) &&
+        !anchorIn(anchor.descriptor, before, mask) &&
+        !appeared.some((recorded) => appearedIn(recorded, [anchor], mask)),
     )
     .map((anchor) => anchor.descriptor);
   return missing.length === 0 && present.length === 0 && unrecordedAlerts.length === 0 ? undefined : { missing, present, unrecordedAlerts };
@@ -252,22 +257,22 @@ function identityKey(descriptor: TraceTargetDescriptor): string {
   return anchorKey(control);
 }
 
-function anchorIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], exactAlerts = false): boolean {
-  return anchorOnTiers(anchor, nodes, (tier) => tier.kind !== 'shape', exactAlerts);
+function anchorIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], mask = maskVolatile): boolean {
+  return anchorOnTiers(anchor, nodes, (tier) => tier.kind !== 'shape', mask);
 }
 
-function appearedIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], exactAlerts = false): boolean {
-  return anchorOnTiers(anchor, nodes, () => true, exactAlerts);
+function appearedIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], mask = maskVolatile): boolean {
+  return anchorOnTiers(anchor, nodes, () => true, mask);
 }
 
 function anchorOnTiers(
   anchor: TraceTargetDescriptor,
   nodes: readonly AnchorNode[],
   tried: (tier: DescriptorTier) => boolean,
-  exactAlerts = false,
+  mask = maskVolatile,
 ): boolean {
   const states = statesKey(anchor.states);
-  const shape = !exactAlerts && isAlert(anchor) ? alertShape : (descriptor: TraceTargetDescriptor) => descriptor;
+  const shape = (descriptor: TraceTargetDescriptor) => isAlert(anchor) ? alertShape(descriptor, mask) : descriptor;
   return descriptorTiers(anchor).some(
     (tier) =>
       tried(tier) &&

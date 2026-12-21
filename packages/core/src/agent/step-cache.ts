@@ -375,7 +375,7 @@ export class StepTraceSession {
     let mismatch: DeltaMismatch | undefined;
     const holds = (screen: SemanticScreen) => {
       if (trace.endPath !== undefined && screen.path !== undefined && !sameRoute(screen.path, trace.endPath)) return false;
-      mismatch = deltaMismatch(trace, screen.nodes, beforeNodes, { exactAlerts: this.options.templates.length > 0 });
+      mismatch = deltaMismatch(trace, screen.nodes, beforeNodes, this.options.templates);
       return mismatch === undefined;
     };
     const matches = (await verifyEndState(this.host, holds, {
