@@ -5,7 +5,7 @@ import { dataUrl, launchApp, oneWindow } from './app.ts';
 const NO_BOX = 'position:absolute;width:0;height:0;margin:0;border:0;padding:0';
 
 describe('a checkbox drawn by its label', () => {
-  it('shows a checkbox drawn by a label in its own shadow tree, and hides one when only a label outside its shadow tree names it', async () => {
+  it('lists a checkbox drawn by a label in its own shadow tree, but not one only a label outside its shadow tree names, while locators read both hidden', async () => {
     const page = `<body><label for="inner">Outside</label><div id="host"></div><div id="paired"></div><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input type="checkbox" id="inner" data-testid="inner" style="${NO_BOX}">';
       document.getElementById('paired').attachShadow({ mode: 'open' }).innerHTML = '<div><label for="pair">Box</label></div><div><input type="checkbox" id="pair" data-testid="pair" style="${NO_BOX}"></div>';
@@ -13,19 +13,23 @@ describe('a checkbox drawn by its label', () => {
     await using context = await launchApp(oneWindow(page));
     await context.app.open();
 
-    await expect(context.screen.getByTestId('pair')).toBeVisible();
+    await expect(context.screen.getByTestId('pair')).toBeHidden();
     await expect(context.screen.getByTestId('inner')).toBeAttached();
     await expect(context.screen.getByTestId('inner')).toBeHidden();
+    const tree = await context.screen.tree();
+    expect(tree).toContain('checkbox "Box"');
+    expect(tree.match(/checkbox/g)).toHaveLength(1);
   });
 
-  it('shows a slotted checkbox drawn by a label around its shadow host', async () => {
+  it('lists a slotted checkbox drawn by a label around its shadow host, which a locator reads hidden', async () => {
     const page = `<body><label>Wrapped <span id="host"><input type="checkbox" data-testid="wrapped" style="${NO_BOX}"></span></label><script>
       document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<b><slot></slot></b>';
     </script></body>`;
     await using context = await launchApp(oneWindow(page));
     await context.app.open();
 
-    await expect(context.screen.getByTestId('wrapped')).toBeVisible();
+    await expect(context.screen.getByTestId('wrapped')).toBeHidden();
+    expect(await context.screen.tree()).toContain('checkbox "Wrapped"');
   });
 });
 

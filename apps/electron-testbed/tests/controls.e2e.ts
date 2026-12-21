@@ -109,7 +109,7 @@ test.describe('controls page', () => {
 
   test('checks a checkbox its label draws, and finds text by text alone, as web() does', async ({ screen }) => {
     const drawn = screen.getByRole('checkbox', 'Drawn by its label');
-    await expect(drawn).toBeVisible();
+    await expect(drawn).toBeHidden();
     await drawn.check();
     await expect(drawn).toBeChecked();
     await screen.getByText('Drawn by its label').tap();

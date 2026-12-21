@@ -270,6 +270,21 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expect(handle.perform(btn!.ref, { kind: 'check' }, op)).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
   });
 
+  it('reads a checkbox its label draws over no box as hidden, as Playwright does, though a role query and the tree still list it', async () => {
+    await setBoth(`
+      <label><input type="checkbox" data-testid="zero" style="appearance:none;width:0;height:0;border:0;margin:0;padding:0"> I agree to the terms</label>
+      <label><input type="checkbox" data-testid="clipped" style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0)"> Send me updates</label>
+    `);
+    expect(await pwPage.getByRole('checkbox', { name: 'I agree to the terms', exact: true }).isVisible()).toBe(false);
+    expect(await pwPage.getByTestId('clipped').isVisible()).toBe(true);
+    const located = async (name: string) => (await handle.locate(byRole('checkbox', name), op)).map((node) => [node.testId, node.states?.hidden === true]);
+    expect(await located('I agree to the terms')).toEqual([['zero', true]]);
+    expect(await located('Send me updates')).toEqual([['clipped', false]]);
+    const tree = JSON.stringify((await handle.observe({}, op)).root);
+    expect(tree).toContain('"role":"checkbox","name":"I agree to the terms"');
+    expect(tree).not.toContain('"hidden":true');
+  });
+
   it('reads XPath, fills, and types on a page that replaced the global Document, as MooTools does', async () => {
     const tab = await testPage(handle);
     await setBoth('<input data-testid="name"><ul><li data-testid="a">a</li><li data-testid="b">b</li></ul>', () => {
