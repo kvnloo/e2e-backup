@@ -67,7 +67,8 @@ export class HeldInput {
 }
 
 export class Keyboard {
-  private readonly heldKeys = new Map<string, string>();
+  private readonly heldKeys = new Map<string, { name: string; order: number }>();
+  private keyOrder = 0;
   private cancelDrag: (() => Promise<boolean>) | undefined;
 
   constructor(
@@ -78,7 +79,7 @@ export class Keyboard {
 
   modifiers(): ReadonlySet<Modifier> {
     const result = new Set<Modifier>();
-    for (const name of this.heldKeys.values()) {
+    for (const { name } of this.heldKeys.values()) {
       const modifier = modifierOf(name);
       if (modifier !== undefined) result.add(modifier);
     }
@@ -97,7 +98,7 @@ export class Keyboard {
   }
 
   async releaseAll(): Promise<void> {
-    for (const name of [...this.heldKeys.values()].toReversed()) await this.up(name).catch(() => undefined);
+    for (const { name } of [...this.heldKeys.values()].toReversed()) await this.up(name).catch(() => undefined);
     this.held.keyboards.delete(this);
   }
 
@@ -105,12 +106,13 @@ export class Keyboard {
     this.cancelDrag = cancel;
   }
 
-  async down(name: string): Promise<void> {
+  async down(name: string, order = ++this.keyOrder): Promise<void> {
     const key = this.describe(name);
     if (key.code === 'Escape' && this.cancelDrag !== undefined && await this.cancelDrag()) return;
     const id = key.code || key.key;
     const previous = this.heldKeys.get(id);
-    this.heldKeys.set(id, name);
+    const hold = { name, order };
+    this.heldKeys.set(id, hold);
     this.held.keyboards.add(this);
     const modifiers = this.modifiers();
     const chord = [...(['Shift', 'Control', 'Alt', 'Meta'] as const).filter((mod) => modifiers.has(mod)), key.code].join('+');
@@ -123,7 +125,7 @@ export class Keyboard {
         autoRepeat: previous !== undefined, location: key.location, isKeypad: key.location === 3,
       });
     } catch (cause) {
-      if (this.heldKeys.get(id) === name) {
+      if (this.heldKeys.get(id) === hold) {
         if (previous === undefined) this.heldKeys.delete(id);
         else this.heldKeys.set(id, previous);
       }
@@ -132,11 +134,15 @@ export class Keyboard {
     }
   }
 
-  async up(name: string): Promise<void> {
+  async up(name: string, releaseThrough = this.keyOrder): Promise<void> {
     const key = this.describe(name);
-    this.heldKeys.delete(key.code || key.key);
+    const id = key.code || key.key;
+    if ((this.heldKeys.get(id)?.order ?? 0) > releaseThrough) return;
+    this.heldKeys.delete(id);
     if (platformKey(name) === modifierOf(name)) {
-      for (const [id, heldName] of this.heldKeys) if (modifierOf(heldName) === key.key) this.heldKeys.delete(id);
+      for (const [heldId, held] of this.heldKeys) {
+        if (held.order <= releaseThrough && modifierOf(held.name) === key.key) this.heldKeys.delete(heldId);
+      }
     }
     if (this.heldKeys.size === 0) this.held.keyboards.delete(this);
     await this.session.send('Input.dispatchKeyEvent', {
@@ -157,7 +163,7 @@ export class Keyboard {
       ? MODIFIER_ORDER.flatMap((modifier) => {
         const name = wanted.get(modifier);
         if (name !== undefined) return [{ name, down: true }];
-        return [...this.heldKeys.values()].filter((held) => modifierOf(held) === modifier).map((held) => ({ name: held, down: false }));
+        return [...this.heldKeys.values()].filter((held) => modifierOf(held.name) === modifier).map((held) => ({ name: held.name, down: false }));
       })
       : modifiers.map((name) => ({ name, down: true }));
     try {
@@ -184,12 +190,13 @@ export class Keyboard {
     if (parts.length > 1) {
       for (const part of parts) this.describe(part);
     }
+    const order = ++this.keyOrder;
     const pressed: string[] = [];
     const failures: unknown[] = [];
     try {
       for (const part of parts) {
         proceed(options);
-        await this.down(part);
+        await this.down(part, order);
         pressed.push(part);
       }
       if (options.delay) await sleep(options.delay, options.signal);
@@ -197,7 +204,7 @@ export class Keyboard {
     } catch (cause) {
       failures.push(cause);
     } finally {
-      for (const part of pressed.toReversed()) await this.up(part).catch((error: unknown) => failures.push(error));
+      for (const part of pressed.toReversed()) await this.up(part, order).catch((error: unknown) => failures.push(error));
     }
     if (failures.length > 0) throw failures[0];
   }
