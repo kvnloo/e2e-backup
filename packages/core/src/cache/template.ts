@@ -228,16 +228,18 @@ export function inputMatcher(templates: readonly ParamTemplate[]): (text: string
   };
 }
 
-function filledParam(trace: ActionTrace, anchor: TraceTargetDescriptor): string | undefined {
-  const fill = trace.actions.findLast((action) =>
-    action.name === 'type' &&
-    action.target.within === anchor.within &&
-    action.target.role === anchor.role &&
-    action.target.name === anchor.name &&
-    action.target.testId === anchor.testId &&
-    action.target.placeholder === anchor.placeholder,
-  );
-  return fill?.name === 'type' && typeof fill.value !== 'string' ? fill.value.param : undefined;
+function sameField(target: TraceTargetDescriptor, anchor: TraceTargetDescriptor): boolean {
+  return target.within === anchor.within && target.role === anchor.role && target.name === anchor.name &&
+    target.testId === anchor.testId && target.placeholder === anchor.placeholder;
+}
+
+function fieldAction(trace: ActionTrace, anchor: TraceTargetDescriptor, opposite: readonly TraceTargetDescriptor[] | undefined) {
+  if (anchor.role === 'option') {
+    const selected = (option: TraceTargetDescriptor) => option.states?.includes('selected') === true;
+    const changed = opposite?.some((other) => sameField(other, anchor) && selected(other) !== selected(anchor));
+    return trace.actions.findLast((action) => action.name === 'select' && (changed || action.value === (anchor.name ?? anchor.text)));
+  }
+  return trace.actions.findLast((action) => (action.name === 'type' || action.name === 'select') && sameField(action.target, anchor));
 }
 
 type MapEvidence = (text: string, kind: 'path' | 'anchor' | 'within') => string | undefined;
@@ -245,10 +247,7 @@ type MapEvidence = (text: string, kind: 'path' | 'anchor' | 'within') => string 
 function mapGone(trace: ActionTrace, map: MapEvidence, recordingInputs?: readonly ParamTemplate[]): TraceTargetDescriptor[] | undefined {
   const goneAnchors: TraceTargetDescriptor[] = [];
   for (const anchor of trace.goneAnchors ?? []) {
-    const changedSelection = (anchor.role === 'option' || anchor.role === 'combobox') && trace.endAnchors?.some((end) =>
-      end.role === anchor.role && end.name === anchor.name && end.testId === anchor.testId && end.within === anchor.within,
-    );
-    if (changedSelection) {
+    if (fieldAction(trace, anchor, trace.endAnchors)?.name === 'select') {
       goneAnchors.push(anchor);
       continue;
     }
@@ -287,10 +286,12 @@ function mapResult(
       if (within === undefined) return undefined;
       result.within = within;
     }
-    const pointer = anchor.value === undefined ? undefined : filledParam(trace, anchor);
-    if (pointer === undefined && (anchor.role === 'option' || anchor.role === 'combobox')) return result;
+    const action = fieldAction(trace, anchor, trace.goneAnchors);
+    if (action?.name === 'select') return result;
     if (anchor.value !== undefined) {
-      const value = pointer === undefined ? map(anchor.value, 'anchor') : mapFill(anchor.value, pointer);
+      const value = action?.name === 'type' && typeof action.value !== 'string'
+        ? mapFill(anchor.value, action.value.param)
+        : map(anchor.value, 'anchor');
       if (value === undefined) return undefined;
       result.value = value;
     }

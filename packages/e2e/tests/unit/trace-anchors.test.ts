@@ -376,13 +376,17 @@ describe('deltaMismatch', () => {
 
     const rollback = node('r', { role: 'status', text: 'Save failed. Transaction rolled back.' });
     const inputs = [{ pointer: '/name', value: 'Beta123456789' }];
-    const mismatch = deltaMismatch({ endAnchors: [savedAnchor] }, nodes([savedMarker, rollback]), none, inputs);
-    expect(mismatch?.unrecordedAlerts).toEqual([{ role: 'status', text: rollback.text }]);
+    const failed = node('f', { role: 'status', text: 'Failed to save Beta123456789' });
+    const mismatch = deltaMismatch({ endAnchors: [savedAnchor] }, nodes([savedMarker, rollback, failed]), none, inputs);
+    expect(mismatch?.unrecordedAlerts).toEqual([{ role: 'status', text: rollback.text }, { role: 'status', text: failed.text }]);
 
     const created = { role: 'alert', text: 'Created Beta123456789 at 12:04:31' };
     const current = node('a', { role: 'alert', text: 'Created Beta123456789 at 13:05:32' });
     const stale = node('a', { role: 'alert', text: 'Created Alpha12345678 at 13:05:32' });
-    expect(deltaMismatch({ endAnchors: [created] }, nodes([current]), none, inputs)).toBeUndefined();
+    const replaced = { endAnchors: [created], goneAnchors: [{ role: 'alert', text: stale.text! }] };
+    expect(deltaMismatch(replaced, nodes([current]), nodes([stale]), inputs)).toBeUndefined();
+    expect(deltaEvidenced(replaced, nodes([current]), [], inputs)).toBe(false);
+    expect(deltaMismatch(replaced, nodes([current, stale]), nodes([stale]), inputs)?.present).toEqual(replaced.goneAnchors);
     expect(deltaMismatch({ endAnchors: [created] }, nodes([stale]), none, inputs)?.missing).toEqual([created]);
   });
 

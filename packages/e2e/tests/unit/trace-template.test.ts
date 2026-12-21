@@ -213,8 +213,6 @@ describe('templateTrace and expandTrace', () => {
     expect(recorded.endAnchors).toEqual([{ role: 'heading', name: '{{param:/name}}' }]);
     expect(expandTrace(recorded, inputs('Globex'))).toEqual({ ...trace('Globex'), summary: 'created Acme Corp' });
     expect(expandTrace(recorded, { ...inputs('Globex'), templates: [] })).toBeUndefined();
-    const edited = { ...recorded, endAnchors: [{ role: 'combobox', name: 'Plan', value: '{{param:/name}}' }] };
-    expect(expandTrace(edited, inputs('Globex'))).toBeUndefined();
   });
 
   it('rejects a save that leaves the current or original pending item on screen', () => {
@@ -286,6 +284,7 @@ describe('templateTrace and expandTrace', () => {
     const echoes = (value: string) => [
       { role: 'textbox', name: 'Name', text: value, value },
       { role: 'searchbox', name: 'Filter results', value },
+      { role: 'combobox', name: 'City results', value },
     ];
     const form = { ...trace('Alice'), endAnchors: echoes('Alice') };
     const recorded = templateTrace(form, inputs('Alice'), new Map())!;
@@ -293,16 +292,29 @@ describe('templateTrace and expandTrace', () => {
     expect(expandTrace(recorded, inputs('Name'))).toBeUndefined();
   });
 
-  it('updates a typed combobox while keeping the selected option literal', () => {
-    const target = { role: 'combobox', name: 'City' };
-    const option = { role: 'option', name: 'Warsaw' };
+  it.each(['combobox', 'listbox'])('keeps the fixed %s selection when the typed city changes', (role) => {
+    const city = { role: 'combobox', name: 'City' };
+    const origin = { role, name: 'Origin' };
+    const option = { role: 'option', name: 'Warsaw', states: ['selected'] } as const;
+    const previous = { role: 'option', name: 'Berlin' };
+    const step = (value: string) => ({ ...inputs(value), instruction: 'Fill City with {name} and select Warsaw as Origin' });
     const form = {
       ...trace('Warsaw'),
-      actions: [{ name: 'type', target, summary: 'fill City', value: { param: '/name' } }] as const,
-      endAnchors: [{ ...target, value: 'Warsaw' }, option],
+      actions: [
+        { name: 'type', target: city, summary: 'fill City', value: { param: '/name' } },
+        { name: 'select', target: origin, summary: 'select Warsaw', value: 'Warsaw' },
+      ] as const,
+      endAnchors: [{ ...city, value: 'Warsaw' }, { ...origin, value: 'Warsaw' }, option, previous],
+      goneAnchors: [{ ...previous, states: ['selected'] as const }],
     };
-    const recorded = templateTrace(form, inputs('Warsaw'), new Map())!;
-    expect(expandTrace(recorded, inputs('Paris'))?.endAnchors).toEqual([{ ...target, value: 'Paris' }, option]);
+    const recorded = templateTrace(form, step('Warsaw'), new Map())!;
+    expect(recorded).toBeDefined();
+    const expected = [{ ...city, value: 'Paris' }, { ...origin, value: 'Warsaw' }, option, previous];
+    expect(expandTrace(recorded, step('Paris'))?.endAnchors).toEqual(expected);
+    const fromBerlin = templateTrace({ ...form, endAnchors: [{ ...city, value: 'Berlin' }, ...form.endAnchors.slice(1)] }, step('Berlin'), new Map())!;
+    expect(expandTrace(fromBerlin, step('Paris'))?.endAnchors).toEqual(expected);
+    const edited = { ...recorded, endAnchors: [{ ...origin, value: '{{param:/name}}' }] };
+    expect(expandTrace(edited, step('Paris'))).toBeUndefined();
   });
 
   it('verifies each Name in its own form after the two values change', () => {

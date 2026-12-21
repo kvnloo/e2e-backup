@@ -40,11 +40,12 @@ export function describeDelta(
   const end = projectAnchors(endNodes, scopeInputs);
   const startKeys = new Set(start.map((anchor) => anchor.key));
   const endKeys = new Set(end.map((anchor) => anchor.key));
-  const mentionsInput = scopeInputs ? inputMatcher(templates) : undefined;
+  const { mentionsInput, maskFor } = receiptChecks(templates);
   const appeared = deltaSide(end, start, (anchor) => startKeys.has(anchor.key), routeMoved, mentionsInput);
   if (appeared.receiptCount > MAX_TRACE_ANCHORS) return { appeared: [], gone: [], incomplete: true };
   const candidates = anchorCandidates(end);
-  const gone = deltaSide(start, end, ({ key, descriptor }) => endKeys.has(key) || anchorIn(descriptor, candidates(descriptor)), routeMoved);
+  const gone = deltaSide(start, end, ({ key, descriptor }) =>
+    endKeys.has(key) || anchorIn(descriptor, candidates(descriptor), maskFor(descriptor)), routeMoved);
   const pick = (side: DeltaSide, other: DeltaSide) => {
     const fallback = other.stable.length > 0 ? side.withCounts : side.all;
     const kept = side.stable.length > 0 ? side.stable : fallback;
@@ -177,8 +178,10 @@ function digitless(field: 'name' | 'text' | 'value', value: string | undefined):
   return value === undefined ? {} : { [field]: value.replace(/\d+/g, '#') };
 }
 
-function isAlert(anchor: TraceTargetDescriptor, includeStatus = false): boolean {
-  if (includeStatus && anchor.role === 'status') return !isVolatileAnchor(anchor, () => true);
+function isAlert(anchor: TraceTargetDescriptor, mentionsInput?: (text: string) => boolean): boolean {
+  if (mentionsInput !== undefined && anchor.role === 'status') {
+    return anchorTexts(anchor).some(mentionsInput) || !isVolatileAnchor(anchor, () => true);
+  }
   return anchor.role !== undefined && ALERT_ROLES.has(anchor.role);
 }
 
@@ -190,11 +193,12 @@ function maskVolatile(text: string): string {
 
 type TextMask = (text: string) => string;
 
-function receiptMask(templates: readonly ParamTemplate[]): (anchor: TraceTargetDescriptor) => TextMask | undefined {
-  if (templates.length === 0) return () => undefined;
-  const mentionsInput = inputMatcher(templates);
-  const mask = maskOutsideInputs(templates, maskVolatile);
-  return (anchor) => isAlert(anchor) || anchor.role === 'status' || mentionsInput(anchor.name) || mentionsInput(anchor.text) ? mask : undefined;
+function receiptChecks(templates: readonly ParamTemplate[]) {
+  const mentionsInput = templates.length === 0 ? undefined : inputMatcher(templates);
+  const mask = mentionsInput === undefined ? undefined : maskOutsideInputs(templates, maskVolatile);
+  const maskFor = (anchor: TraceTargetDescriptor) =>
+    ANNOUNCEMENT_ROLES.has(anchor.role ?? '') || mentionsInput?.(anchor.name) || mentionsInput?.(anchor.text) ? mask : undefined;
+  return { mentionsInput, maskFor };
 }
 
 function textShape(anchor: TraceTargetDescriptor, mask: TextMask): TraceTargetDescriptor {
@@ -222,18 +226,17 @@ export function deltaMismatch(
   beforeNodes: ReadonlyMap<string, RedactedNode>,
   templates: readonly ParamTemplate[] = [],
 ): DeltaMismatch | undefined {
-  const fresh = templates.length > 0;
-  const maskFor = receiptMask(templates);
+  const { mentionsInput, maskFor } = receiptChecks(templates);
   const scopeInputs = hasScopedInputs(delta);
   const live = projectAnchors(nodes, scopeInputs);
   const appeared = delta.endAnchors ?? [];
   const missing = appeared.filter((anchor) => !appearedIn(anchor, live, maskFor(anchor)));
-  const present = (delta.goneAnchors ?? []).filter((anchor) => anchorIn(anchor, live));
-  const before = projectAnchors(beforeNodes, scopeInputs).filter((anchor) => isAlert(anchor.descriptor, fresh));
+  const present = (delta.goneAnchors ?? []).filter((anchor) => anchorIn(anchor, live, maskFor(anchor)));
+  const before = projectAnchors(beforeNodes, scopeInputs).filter((anchor) => isAlert(anchor.descriptor, mentionsInput));
   const unrecordedAlerts = live
     .filter(
       (anchor) =>
-        isAlert(anchor.descriptor, fresh) &&
+        isAlert(anchor.descriptor, mentionsInput) &&
         !anchorIn(anchor.descriptor, before, maskFor(anchor.descriptor)) &&
         !appeared.some((recorded) => appearedIn(recorded, [anchor], maskFor(recorded))),
     )
@@ -256,10 +259,10 @@ export function deltaEvidenced(
   const outcome = [...appeared, ...gone].some((anchor) => !echoes(anchor));
   const counted = (anchor: TraceTargetDescriptor) => !outcome || !echoes(anchor);
   const baseline = projectAnchors(baselineNodes, hasScopedInputs(delta));
-  const maskFor = receiptMask(templates);
+  const { maskFor } = receiptChecks(templates);
   return (
     appeared.some((anchor) => counted(anchor) && !appearedIn(anchor, baseline, maskFor(anchor))) ||
-    gone.some((anchor) => counted(anchor) && anchorIn(anchor, baseline))
+    gone.some((anchor) => counted(anchor) && anchorIn(anchor, baseline, maskFor(anchor)))
   );
 }
 
