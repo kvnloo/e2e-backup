@@ -1,10 +1,9 @@
-import { CONTAINER_ROLES, withinKey } from '../agent/actions.ts';
+import { withinKey } from '../agent/actions.ts';
 import { hasWord } from '../agent/derived.ts';
 import type { RedactedNode } from '../agent/observation.ts';
 import { isReadonlyArray } from '../internal/objects.ts';
 import { collapseText, normalizeText } from '../internal/text.ts';
 import type { JsonValue } from '../types.ts';
-import { ANNOUNCEMENT_ROLES } from './anchors.ts';
 import { each, MAX_BOUND_GONE_ANCHORS, MAX_TRACE_DESCRIPTOR_CHARS, type ActionTrace, type TraceTargetDescriptor } from './trace.ts';
 
 export interface ParamTemplate {
@@ -132,10 +131,11 @@ export function templatesCollide(params: Readonly<Record<string, JsonValue>> | u
   return literal.some((plain) => marked.some((slot) => plain.text.includes(slot.text)));
 }
 
-export function templateText(text: string, templates: readonly ParamTemplate[]): string {
-  type Segment = { readonly literal: boolean; readonly text: string };
+type Segment = { readonly literal: boolean; readonly text: string };
+
+function templateSegments(text: string, forms: readonly Spelling[]): Segment[] {
   let segments: Segment[] = [{ literal: true, text }];
-  for (const spelling of spellings(templates)) {
+  for (const spelling of forms) {
     const next: Segment[] = [];
     for (const segment of segments) {
       if (!segment.literal || !segment.text.includes(spelling.text)) {
@@ -150,7 +150,11 @@ export function templateText(text: string, templates: readonly ParamTemplate[]):
     }
     segments = next;
   }
-  return segments.map((segment) => segment.text).join('');
+  return segments;
+}
+
+export function templateText(text: string, templates: readonly ParamTemplate[]): string {
+  return templateSegments(text, spellings(templates)).map((segment) => segment.text).join('');
 }
 
 export function expandText(text: string, values: ReadonlyMap<string, string>): string | undefined {
@@ -208,7 +212,15 @@ function hasSafeBindings(trace: ActionTrace, { templates, params, instruction }:
   return inputs.size === used.size;
 }
 
-const OUTPUT_ROLES = new Set([...ANNOUNCEMENT_ROLES, 'heading', 'listitem', 'text', 'paragraph']);
+export function inputMatcher(templates: readonly ParamTemplate[]): (text: string | undefined) => boolean {
+  const fold = (text: string) => text.normalize('NFC').toLowerCase();
+  const variants = spellings(templates).map(({ text }) => fold(text));
+  return (text) => {
+    if (text === undefined) return false;
+    const literal = fold(text);
+    return variants.some((form) => literal.includes(form));
+  };
+}
 
 function filledParam(trace: ActionTrace, anchor: TraceTargetDescriptor): string | undefined {
   const fill = trace.actions.findLast((action) =>
@@ -262,7 +274,6 @@ function mapResult(
 ): ActionTrace | undefined {
   const endPath = trace.endPath === undefined ? undefined : map(trace.endPath, 'path');
   if (trace.endPath !== undefined && endPath === undefined) return undefined;
-  const scopes = new Set(trace.endAnchors?.map((anchor) => anchor.within));
   const endAnchors = each(trace.endAnchors ?? [], (anchor) => {
     const result = { ...anchor };
     if (anchor.within !== undefined) {
@@ -276,11 +287,10 @@ function mapResult(
       const value = pointer === undefined ? map(anchor.value, 'anchor') : mapFill(anchor.value, pointer);
       return value === undefined ? undefined : { ...result, value };
     }
-    const output = anchor.role === undefined || OUTPUT_ROLES.has(anchor.role);
-    const container = anchor.role !== undefined && CONTAINER_ROLES.has(anchor.role);
+    if (anchor.role === 'option' || anchor.role === 'combobox') return result;
     for (const field of ['name', 'text'] as const) {
       const text = anchor[field];
-      if (text === undefined || (!output && !(container && scopes.has(text)))) continue;
+      if (text === undefined) continue;
       const mapped = map(text, 'anchor');
       if (mapped === undefined) return undefined;
       result[field] = mapped;
@@ -304,16 +314,23 @@ export function templateTrace(trace: ActionTrace, inputs: StepInputs, start: Rea
   const { templates, instruction } = inputs;
   if (templates.length === 0) return trace;
   const echoes = templates.filter((template) => {
-    const forms = spellings([template]).map(({ text }) => text.toLowerCase());
-    const matches = (text: string | undefined) => text !== undefined && forms.some((form) => text.toLowerCase().includes(form));
+    const matches = inputMatcher([template]);
     if (matches(instruction) || matches(trace.startPath)) return false;
     for (const node of start.values()) {
       if ([node.name, node.text, node.value, node.testId, node.attributes?.['placeholder']].some(matches)) return false;
     }
     return true;
   });
-  return mapResult(trace, (text) => templateText(text, echoes), (text, pointer) =>
-    templates.some((input) => input.pointer === pointer && collapseText(input.value) === text) ? placeholder(pointer) : text,
+  const allowed = spellings(echoes);
+  const mentionsInput = inputMatcher(templates);
+  const evidence: MapEvidence = (text, kind) => {
+    if (kind === 'path' && text === trace.startPath) return text;
+    const segments = templateSegments(text, allowed);
+    if (segments.some((segment) => segment.literal && mentionsInput(segment.text))) return undefined;
+    return segments.map((segment) => segment.text).join('');
+  };
+  return mapResult(trace, evidence, (text, pointer) =>
+    templates.some((input) => input.pointer === pointer && collapseText(input.value) === text) ? placeholder(pointer) : undefined,
     templates,
   );
 }

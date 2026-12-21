@@ -91,6 +91,7 @@ describe('describeDelta', () => {
     expect(delta.appeared[0]).toEqual({ role: 'listitem', text: 'Row 0' });
     expect(delta.appeared.at(-1)).toEqual({ role: 'listitem', text: `Row ${MAX_TRACE_ANCHORS - 1}` });
     expect(describeDelta(end, none, false).gone).toEqual(delta.appeared);
+    expect(describeDelta(none, end, false, [{ pointer: '/name', value: 'Row' }]).incomplete).toBe(true);
   });
 
   it('records typed field values redacted, and never carries a secure value or secret plaintext', () => {
@@ -372,6 +373,10 @@ describe('deltaMismatch', () => {
     expect(holds([savedAnchor], [savedMarker, declined])).toBe(false);
     expect(holds([savedAnchor], [savedMarker, declined], [declined])).toBe(true);
     expect(holds([savedAnchor, { role: 'alert', text: 'Card declined' }], [savedMarker, declined])).toBe(true);
+
+    const rollback = node('r', { role: 'status', text: 'Save failed. Transaction rolled back.' });
+    const mismatch = deltaMismatch({ endAnchors: [savedAnchor] }, nodes([savedMarker, rollback]), none, { exactAlerts: true });
+    expect(mismatch?.unrecordedAlerts).toEqual([{ role: 'status', text: rollback.text }]);
 
     const created = { role: 'alert', text: 'Created Beta123456789' };
     const stale = node('a', { role: 'alert', text: 'Created Alpha12345678' });

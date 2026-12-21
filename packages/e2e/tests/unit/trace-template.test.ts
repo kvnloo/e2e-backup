@@ -240,6 +240,30 @@ describe('templateTrace and expandTrace', () => {
     }
   });
 
+  it.each([
+    ['Alpha', 'Alpha', 'Alpha customers'],
+    ['Ada@Example.org', 'ada@example.org', 'Customers'],
+    ['Cafe\u0301', 'Café', 'Customers'],
+  ])('skips a receipt for %s when its text cannot be reliably bound', (value, shown, heading) => {
+    const start = redactedNodes([{ ref: { id: 'title', revision: 'r' }, role: 'heading', name: heading }]);
+    const receipt = { role: 'alert', name: 'Saved ' + shown };
+    expect(templateTrace({ ...trace(value), endAnchors: [receipt] }, inputs(value), start)).toBeUndefined();
+  });
+
+  it.each([
+    ['link', 'Client1234567', 'Client7654321'],
+    ['button', 'Alpha', 'Beta'],
+    ['status', 'Client1234567', 'Client7654321'],
+  ])('requires the new value in a %s receipt even when the form disappears', (role, original, current) => {
+    const start = redactedNodes([{ ref: { id: 'submit', revision: 'r' }, role: 'button', name: 'Save' }]);
+    const receipt = (value: string) => redactedNodes([{ ref: { id: 'receipt', revision: 'r' }, role, testId: 'receipt', name: 'Saved ' + value }]);
+    const delta = describeDelta(start, receipt(original), false, name(original));
+    const recorded = templateTrace({ ...trace(original), endAnchors: delta.appeared, goneAnchors: delta.gone }, inputs(original), start)!;
+    const replay = expandTrace(readTraceEntry(buildTraceEntry(recorded))!.payload, inputs(current))!;
+    expect(deltaMismatch(replay, receipt(current), start, { exactAlerts: true })).toBeUndefined();
+    expect(deltaMismatch(replay, receipt(original), start, { exactAlerts: true })?.missing).toMatchObject([{ name: 'Saved ' + current }]);
+  });
+
   it('binds announcement text and collapsed field values without changing the input', () => {
     const result = (company: string) => [
       { role: 'textbox', name: 'Name', value: company },
@@ -267,7 +291,7 @@ describe('templateTrace and expandTrace', () => {
       templates: [{ pointer: '/billing', value: billing }, { pointer: '/shipping', value: shipping }],
     });
     const start = forms('', '');
-    const delta = describeDelta(start, forms('Alpha', 'Beta'), false, { scopeInputs: true });
+    const delta = describeDelta(start, forms('Alpha', 'Beta'), false, step('Alpha', 'Beta').templates);
     const recorded = templateTrace({
       ...trace('Alpha'),
       actions: [

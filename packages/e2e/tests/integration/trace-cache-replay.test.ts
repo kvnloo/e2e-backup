@@ -202,6 +202,28 @@ describe('trace cache: fresh inputs on a reminder form', () => {
     actions: [1],
   };
 
+  it('keeps a named receipt live when the name also identifies a fixed option', async () => {
+    const app = await startFixtureApp();
+    const receipt = { ...save, open: () => '/reminders?receipt' };
+    const suite = flowsSuite([receipt], 'record');
+    const project = createProject({ [FLOWS_FILE]: suite });
+    const config = cacheConfig(flowsModel([receipt]));
+    try {
+      const first = await runExisting(project, { appUrl: app.url, config });
+      expectPassed(first);
+      expect(onlyActStep(first, receipt.title).cache?.notRecorded).toBe('param-collision');
+      writeFileSync(path.join(project.dir, FLOWS_FILE), suite.replace("name = 'Daily'", "name = 'Weekly'"));
+      const strict = await runExisting(project, { appUrl: app.url, config, runOptions: { strictCache: true } });
+      expect(onlyActStep(strict, receipt.title).error?.code).toBe('REPLAY_MISSING');
+      const live = await runExisting(project, { appUrl: app.url, config });
+      expectPassed(live);
+      expectMissed(onlyActStep(live, receipt.title), 'no-entry', 0);
+    } finally {
+      project.cleanup();
+      await app.close();
+    }
+  }, 120_000);
+
   it('replays only the bound field and rejects an edited target before the first action', async () => {
     const app = await startFixtureApp();
     const flows = [save, remove];

@@ -453,7 +453,8 @@ export class StepTraceSession {
     const { nodes: endNodes, path: endPath } = observation;
     const startNodes = redactNodesAgain(this.startNodes, this.redaction);
     const routeMoved = this.startPath !== undefined && endPath !== undefined && !sameRoute(this.startPath, endPath);
-    const delta = describeDelta(startNodes, endNodes, routeMoved, { scopeInputs: this.options.templates.length > 0 });
+    const delta = describeDelta(startNodes, endNodes, routeMoved, this.options.templates);
+    if (delta.incomplete) return this.skipBinding();
     if (delta.appeared.length === 0 && delta.gone.length === 0 && !routeMoved) return 'no-change';
     const trace = recorder.finalize({
       executor: this.options.executor,
@@ -470,12 +471,14 @@ export class StepTraceSession {
     if (trace === undefined) return 'skipped';
     if (trace.startPath === undefined && !opensWithNavigate(trace)) return 'skipped';
     const templated = templateTrace(trace, this.options, startNodes);
-    if (templated === undefined) {
-      if (this.info !== undefined && this.options.templates.length > 0) this.info = { ...this.info, notRecorded: 'param-collision' };
-      return 'skipped';
-    }
+    if (templated === undefined) return this.skipBinding();
     this.cache.staged.push({ kind: 'write', keyHash: this.keyHash, trace: templated, step: this.options.step });
     return 'staged';
+  }
+
+  private skipBinding(): 'skipped' {
+    if (this.info !== undefined && this.options.templates.length > 0) this.info = { ...this.info, notRecorded: 'param-collision' };
+    return 'skipped';
   }
 
   private async evict(): Promise<void> {

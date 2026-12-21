@@ -109,7 +109,7 @@ ${items}
 }
 
 export const RECORD_PAGES: Record<string, PageRenderer> = {
-  '/reminders': () => `<!doctype html>
+  '/reminders': (_state, url) => `<!doctype html>
     <fieldset>
       <legend>Reminder</legend>
       <label>Name <input id="title"></label>
@@ -122,7 +122,7 @@ export const RECORD_PAGES: Record<string, PageRenderer> = {
         const result = document.querySelector('output');
         result.dataset.name = document.querySelector('#title').value;
         result.dataset.frequency = document.querySelector('#frequency').value;
-        result.textContent = 'Saved';
+        result.textContent = ${url.searchParams.has('receipt') ? "'Saved ' + result.dataset.name" : "'Saved'"};
       }
     </script>
     <ul><li data-testid="r1"><span>r1</span> <button onclick="this.parentElement.remove()">Delete</button></li>

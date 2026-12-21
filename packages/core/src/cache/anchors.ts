@@ -2,6 +2,7 @@ import type { RedactedNode } from '../agent/observation.ts';
 import { containerKey, describeTarget, parentsOf } from '../agent/actions.ts';
 import { CLOCK_TIME, DAY_MONTH_DATE, ISO_DATE, MONTH_DAY_DATE } from '../internal/dates.ts';
 import { bound, collapseText } from '../internal/text.ts';
+import { inputMatcher, type ParamTemplate } from './template.ts';
 import { descriptorTiers, fieldsEqual, tierView, type DescriptorField, type DescriptorTier } from './relocate.ts';
 import {
   MAX_TRACE_ANCHORS,
@@ -14,6 +15,7 @@ import {
 export interface StepDelta {
   readonly appeared: TraceTargetDescriptor[];
   readonly gone: TraceTargetDescriptor[];
+  readonly incomplete?: true;
 }
 
 export interface RecordedDelta {
@@ -23,7 +25,7 @@ export interface RecordedDelta {
 
 const ANCHOR_FIELDS: readonly DescriptorField[] = ['role', 'name', 'text', 'testId', 'placeholder', 'inputPurpose', 'within'];
 
-export const ANNOUNCEMENT_ROLES: ReadonlySet<string> = new Set(['alert', 'alertdialog', 'status']);
+const ANNOUNCEMENT_ROLES: ReadonlySet<string> = new Set(['alert', 'alertdialog', 'status']);
 
 const ALERT_ROLES: ReadonlySet<string> = new Set(['alert', 'alertdialog']);
 
@@ -31,13 +33,16 @@ export function describeDelta(
   startNodes: ReadonlyMap<string, RedactedNode>,
   endNodes: ReadonlyMap<string, RedactedNode>,
   routeMoved: boolean,
-  { scopeInputs = false }: { readonly scopeInputs?: boolean } = {},
+  templates: readonly ParamTemplate[] = [],
 ): StepDelta {
+  const scopeInputs = templates.length > 0;
   const start = projectAnchors(startNodes, scopeInputs);
   const end = projectAnchors(endNodes, scopeInputs);
   const startKeys = new Set(start.map((anchor) => anchor.key));
   const endKeys = new Set(end.map((anchor) => anchor.key));
-  const appeared = deltaSide(end, start, (anchor) => startKeys.has(anchor.key), routeMoved);
+  const mentionsInput = scopeInputs ? inputMatcher(templates) : undefined;
+  const appeared = deltaSide(end, start, (anchor) => startKeys.has(anchor.key), routeMoved, mentionsInput);
+  if (appeared.receiptCount > MAX_TRACE_ANCHORS) return { appeared: [], gone: [], incomplete: true };
   const candidates = anchorCandidates(end);
   const gone = deltaSide(start, end, ({ key, descriptor }) => endKeys.has(key) || anchorIn(descriptor, candidates(descriptor)), routeMoved);
   const pick = (side: DeltaSide, other: DeltaSide) => {
@@ -82,6 +87,7 @@ function anchorCandidates(nodes: readonly AnchorNode[]): (anchor: TraceTargetDes
 }
 
 interface DeltaSide {
+  readonly receiptCount: number;
   readonly all: readonly AnchorNode[];
   readonly stable: readonly AnchorNode[];
   readonly withCounts: readonly AnchorNode[];
@@ -98,6 +104,7 @@ function deltaSide(
   other: readonly AnchorNode[],
   inOther: (anchor: AnchorNode) => boolean,
   routeMoved: boolean,
+  mentionsInput?: (text: string) => boolean,
 ): DeltaSide {
   let otherShapes: Set<string> | undefined;
   const countIsData = (count: TraceTargetDescriptor): boolean => {
@@ -106,6 +113,7 @@ function deltaSide(
     return otherShapes.has(countShape(count));
   };
   const seen = new Set<string>();
+  const receipts: AnchorNode[] = [];
   const announcements: AnchorNode[] = [];
   const leaves: AnchorNode[] = [];
   const containers: AnchorNode[] = [];
@@ -113,14 +121,16 @@ function deltaSide(
     if (seen.has(anchor.key) || inOther(anchor)) continue;
     seen.add(anchor.key);
     const role = anchor.descriptor.role ?? '';
-    if (ANNOUNCEMENT_ROLES.has(role)) announcements.push(anchor);
+    if (mentionsInput !== undefined && anchorTexts(anchor.descriptor).some(mentionsInput)) receipts.push(anchor);
+    else if (ANNOUNCEMENT_ROLES.has(role)) announcements.push(anchor);
     else if (anchor.leaf) leaves.push(anchor);
     else containers.push(anchor);
   }
   const all = [...announcements, ...leaves, ...containers];
   return {
+    receiptCount: receipts.length,
     all,
-    stable: all.filter((anchor) => isAlert(anchor.descriptor) || !isVolatileAnchor(anchor.descriptor, countIsData)),
+    stable: receipts.concat(all.filter((anchor) => isAlert(anchor.descriptor) || !isVolatileAnchor(anchor.descriptor, countIsData))),
     withCounts: all.filter((anchor) => isAlert(anchor.descriptor) || !isTextVolatile(anchor.descriptor)),
   };
 }
@@ -167,7 +177,8 @@ function digitless(field: 'name' | 'text' | 'value', value: string | undefined):
   return value === undefined ? {} : { [field]: value.replace(/\d+/g, '#') };
 }
 
-function isAlert(anchor: TraceTargetDescriptor): boolean {
+function isAlert(anchor: TraceTargetDescriptor, includeStatus = false): boolean {
+  if (includeStatus && anchor.role === 'status') return !isVolatileAnchor(anchor, () => true);
   return anchor.role !== undefined && ALERT_ROLES.has(anchor.role);
 }
 
@@ -204,12 +215,12 @@ export function deltaMismatch(
   const appeared = delta.endAnchors ?? [];
   const missing = appeared.filter((anchor) => !appearedIn(anchor, live, exactAlerts));
   const present = (delta.goneAnchors ?? []).filter((anchor) => anchorIn(anchor, live));
-  const before = projectAnchors(beforeNodes, scopeInputs).filter((anchor) => isAlert(anchor.descriptor));
+  const before = projectAnchors(beforeNodes, scopeInputs).filter((anchor) => isAlert(anchor.descriptor, exactAlerts));
   const unrecordedAlerts = live
     .filter(
       (anchor) =>
-        isAlert(anchor.descriptor) &&
-        !before.some((earlier) => anchorIn(anchor.descriptor, [earlier])) &&
+        isAlert(anchor.descriptor, exactAlerts) &&
+        !anchorIn(anchor.descriptor, before, exactAlerts) &&
         !appeared.some((recorded) => appearedIn(recorded, [anchor], exactAlerts)),
     )
     .map((anchor) => anchor.descriptor);
@@ -241,8 +252,8 @@ function identityKey(descriptor: TraceTargetDescriptor): string {
   return anchorKey(control);
 }
 
-function anchorIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[]): boolean {
-  return anchorOnTiers(anchor, nodes, (tier) => tier.kind !== 'shape');
+function anchorIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], exactAlerts = false): boolean {
+  return anchorOnTiers(anchor, nodes, (tier) => tier.kind !== 'shape', exactAlerts);
 }
 
 function appearedIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], exactAlerts = false): boolean {
@@ -288,7 +299,7 @@ function projectAnchors(nodes: ReadonlyMap<string, RedactedNode>, scopeInputs: b
       ? containerKey(node.ref.id, nodes, parents ??= parentsOf(nodes))
       : undefined;
     const descriptor = within === undefined ? anchor : { ...anchor, within };
-    const key = anchorKey(isAlert(descriptor) ? alertShape(descriptor) : descriptor);
+    const key = anchorKey(!scopeInputs && isAlert(descriptor) ? alertShape(descriptor) : descriptor);
     anchors.push({ descriptor, key, leaf: node.children === undefined || node.children.length === 0 });
   }
   cache.set(nodes, anchors);
