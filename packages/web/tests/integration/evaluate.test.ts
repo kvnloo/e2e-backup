@@ -127,6 +127,18 @@ describe('screen.evaluate error boundaries', () => {
     ['a class extending null', 'new (class Draft extends null { constructor() { return Object.create(new.target.prototype) } get sku() { return 42 } })()'],
     ['a custom prototype', 'Object.create(Object.assign(Object.create(null), { sku: 42 }))'],
     ['a borrowed constructor', 'Object.create(Object.assign(Object.create(null), { constructor: Object }))'],
+    ['a fabricated constructor chain', `() => {
+      const prototype = Object.create(null);
+      prototype.sku = 42;
+      prototype.constructor = function Draft() {};
+      Object.setPrototypeOf(prototype.constructor, Object.setPrototypeOf(function () {}, prototype));
+      return Object.create(prototype);
+    }`],
+    ['a fabricated valueOf chain', `() => {
+      const prototype = Object.create(null);
+      prototype.valueOf = Object.setPrototypeOf(function valueOf() {}, Object.setPrototypeOf(function () {}, prototype));
+      return Object.create(prototype);
+    }`],
     ['a constructor getter', `() => {
       const prototype = Object.defineProperty(Object.create(null), 'constructor', { get() { throw Error() } });
       Object.defineProperty(Object.prototype, 'value', { get() { throw Error() } });
@@ -134,6 +146,21 @@ describe('screen.evaluate error boundaries', () => {
     }`],
   ])('rejects a result with %s even when its prototype inherits from null', async (_, source) => {
     await expect(browser.shown.evaluate(source)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it.each(['delete Object.prototype.constructor', 'Object.prototype.constructor = null'])(
+    'preserves plain iframe objects after %s', async (change) => {
+      await page.setContent(`<iframe srcdoc="<script>window.draft = { sku: 42 }; ${change}</script>"></iframe>`);
+      await expect(browser.shown.evaluate('frames[0].draft')).resolves.toEqual({ sku: 42 });
+    },
+  );
+
+  it('does not call an iframe prototype getter when checking its realm', async () => {
+    await page.setContent(`<iframe srcdoc="<script>
+      window.draft = { sku: 42 };
+      Object.defineProperty(Object.prototype, 'valueOf', { get() { throw Error() } });
+    </script>"></iframe>`);
+    await expect(browser.shown.evaluate('frames[0].draft')).resolves.toEqual({ sku: 42 });
   });
 
   it('returns JSON only', async () => {
