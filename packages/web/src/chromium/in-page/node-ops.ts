@@ -2879,7 +2879,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
         const btnTitle = getAttr(el, 'title');
         return btnTitle === null ? '' : btnTitle.trim();
       }
-      if (!presentational && tag === 'svg') {
+      if (!presentational && namespaceOf(el) === 'http://www.w3.org/2000/svg') {
         for (let child = firstElChild(el); child !== null; child = nextElSibling(child)) {
           if (tagOf(child).toLowerCase() === 'title') return textContentOf(child);
         }
@@ -3077,7 +3077,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
       }
       const alt = getAttr(el, 'alt');
       if (alt !== null && alt.trim() !== '') return normalizeText(alt);
-      if (tag === 'svg') {
+      if (namespaceOf(el) === 'http://www.w3.org/2000/svg') {
         for (let child = firstElChild(el); child !== null; child = nextElSibling(child)) {
           if (tagOf(child).toLowerCase() === 'title') {
             const svgTitle = normalizeText(textContentOf(child));

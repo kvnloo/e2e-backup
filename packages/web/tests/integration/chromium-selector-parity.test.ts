@@ -100,6 +100,17 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('role=button[name="Save"]', ['pres-svg']);
   });
 
+  it('aligns raw role= names that any SVG element takes from its child title, not only an <svg>', async () => {
+    await setBoth(`
+      <svg width="100" height="40">
+        <g role="button" data-testid="seat"><title>Seat A1</title><rect width="40" height="40"/></g>
+        <a href="#b2" data-testid="seat-link"><title>Seat B2</title><rect x="50" width="40" height="40"/></a>
+      </svg>
+    `);
+    await expectSameAsPlaywright('role=button[name="Seat A1"]', ['seat']);
+    await expectSameAsPlaywright('role=link[name="Seat B2"]', ['seat-link']);
+  });
+
   it('aligns raw role= shadow-host accname in default and include-hidden modes', async () => {
     await setBoth(
       `
