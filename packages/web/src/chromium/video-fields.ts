@@ -47,13 +47,18 @@ function installFieldMask() {
     for (const { target, field } of overlaps) {
       const point = overlap(target.getBoundingClientRect(), field.getBoundingClientRect());
       if (!point || document.elementFromPoint(point.x, point.y) !== field) continue;
-      const lift = getComputedStyle(target).position === 'static'
-        ? { position: ['relative', 'relative'], inset: ['auto', 'auto'] }
-        : { zIndex: ['1', '1'] };
-      const layer = target.animate(lift, { fill: 'both' });
-      layer.finish();
-      if (target.contains(document.elementFromPoint(point.x, point.y))) layers.push(layer);
-      else layer.cancel();
+      for (let node: Element | null = target; node && !node.contains(field); node = node.parentElement) {
+        const lift = getComputedStyle(node).position === 'static'
+          ? { position: ['relative', 'relative'], inset: ['auto', 'auto'], zIndex: ['1', '1'] }
+          : { zIndex: ['1', '1'] };
+        const layer = node.animate(lift, { fill: 'both' });
+        layer.finish();
+        if (target.contains(document.elementFromPoint(point.x, point.y))) {
+          layers.push(layer);
+          break;
+        }
+        layer.cancel();
+      }
     }
   };
 
@@ -71,6 +76,13 @@ function installFieldMask() {
     return null;
   };
   let layoutChanged = true;
+  const changed = () => { layoutChanged = true; };
+  const events = new AbortController();
+  if (overlaps.length) {
+    for (const name of ['scroll', 'resize', 'pointerover', 'pointerout', 'focusin', 'focusout', 'input']) {
+      window.addEventListener(name, changed, { capture: true, signal: events.signal });
+    }
+  }
   const check = () => {
     try {
       failure ??= inspect();
@@ -109,6 +121,7 @@ function installFieldMask() {
     if (stop) {
       cancelAnimationFrame(animation);
       observer.disconnect();
+      events.abort();
       for (const layer of layers) layer.cancel();
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
       for (const field of document.querySelectorAll(selector)) cancelFade(field);

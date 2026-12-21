@@ -1225,10 +1225,16 @@ describe('web engine lifecycle', () => {
       await openHome(engine, handle, app);
       const page = await testPage(handle);
       await page.setContent(`
+        <style>
+          body { height: 3000px }
+          section { display: none; position: absolute; inset: 0 }
+          div:focus-within > section { display: block }
+        </style>
         <div dir="rtl"><input><i role="button" style="margin-right:-30px">x</i></div>
         <div style="position:relative; width:165px">
           <span style="position:absolute; right:5px; top:4px"><button>Show</button></span>
           <input type="password" style="box-sizing:border-box; width:165px; height:30px">
+          <section>Menu</section>
         </div>
       `);
       const targets = () => page.evaluate(() => [...document.querySelectorAll('i,button')].map(el => {
@@ -1246,8 +1252,48 @@ describe('web engine lifecycle', () => {
       expect(await targets()).toEqual(['input', 'aside']);
       await page.evaluate(() => document.querySelector('aside')!.remove());
       expect(await targets()).toEqual(['input', 'button']);
+      await page.evaluate(() => {
+        scrollTo(0, 2_000);
+        document.body.dataset.changed = 'true';
+      });
+      expect(await page.evaluate(() => scrollY)).toBeGreaterThan(0);
+      await page.evaluate(() => scrollTo(0, 0));
+      await expect.poll(targets).toEqual(['input', 'button']);
+      await page.evaluate(() => document.querySelector('button')!.focus());
+      await expect.poll(targets).toEqual(['input', 'section']);
+      await page.evaluate(() => document.querySelector('button')!.blur());
+      await expect.poll(targets).toEqual(['input', 'button']);
       await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('span')!).zIndex)).toBe('auto');
+    });
+  });
+
+  it('keeps the original click target inside a transformed wrapper while fields are masked', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await page.setContent(`
+        <div style="position:relative; width:200px">
+          <span style="position:absolute; inset:0; pointer-events:none; transform:translateZ(0)">
+            <button style="position:absolute; right:4px; top:4px; pointer-events:auto">Show</button>
+          </span>
+          <input type="password" style="width:200px; height:30px">
+        </div>
+      `);
+      const point = await page.evaluate(() => {
+        const rect = document.querySelector('button')!.getBoundingClientRect();
+        const x = rect.x + rect.width / 2;
+        const y = rect.y + rect.height / 2;
+        document.querySelector('button')!.addEventListener('click', () => { document.querySelector('input')!.type = 'text'; });
+        return { x, y, target: document.elementFromPoint(x, y)?.localName };
+      });
+      expect(point.target).toBe('button');
+      await handle.artifacts.startVideo!(operation());
+      await handle.performAt({ x: point.x, y: point.y }, { kind: 'tap' }, operation());
+      expect(await page.evaluate(() => document.querySelector('input')!.type)).toBe('text');
+      await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
+      expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
     });
   });
 
