@@ -94,6 +94,12 @@ class TabBudget extends CallBudget {
 }
 
 async function currentMatch(page: CdpPage, registry: CdpRefRegistry, home: RefHome, deadline: Deadline, signal: AbortSignal): Promise<Pick<RefHome, 'frameId' | 'registryId'>> {
+  const match = await matchOf(page, registry, home, deadline, signal);
+  if (match === undefined) throw stale('the located element changed before the action ran');
+  return match;
+}
+
+async function matchOf(page: CdpPage, registry: CdpRefRegistry, home: RefHome, deadline: Deadline, signal: AbortSignal): Promise<Pick<RefHome, 'frameId' | 'registryId'> | undefined> {
   const { unique } = home;
   if (unique === undefined) return home;
   const { homes = [] } = await locate(page, unique.expression, {
@@ -106,11 +112,8 @@ async function currentMatch(page: CdpPage, registry: CdpRefRegistry, home: RefHo
     if (cause instanceof EngineError && cause.code === 'FRAME_NOT_FOUND') throw stale('the frame the element was in changed before the action ran', cause);
     throw cause;
   });
-  const [match] = homes;
-  if (homes.length !== 1 || match === undefined) {
-    throw stale(homes.length > 1 ? 'the locator now matches more than one element' : 'the located element changed before the action ran');
-  }
-  return match;
+  if (homes.length > 1) throw stale('the locator now matches more than one element');
+  return homes[0];
 }
 
 async function verifyUnique(page: CdpPage, registry: CdpRefRegistry, home: RefHome, deadline: Deadline, signal: AbortSignal): Promise<void> {
@@ -714,11 +717,34 @@ interface DropTarget {
   readonly found: ActionableTarget;
 }
 
+async function untilMatched<T>(step: Step, home: RefHome, use: (node: NodeTarget) => Promise<T>): Promise<T> {
+  let result: { readonly value: T } | undefined;
+  let reason = 'the located element changed before the action ran';
+  await pollCondition({
+    deadline: step.deadline,
+    signal: step.call.signal,
+    negated: false,
+    evaluate: async () => {
+      const match = await matchOf(step.page, step.registry, home, step.deadline, step.call.signal);
+      if (match === undefined) return false;
+      try {
+        result = { value: await use({ page: step.page, frameId: match.frameId, registryId: match.registryId, call: step.call, deadline: step.deadline }) };
+        return true;
+      } catch (cause) {
+        if (!isStaleProtocolError(cause) && !isPreMutationDetached(cause) && !isDetached(cause)) throw cause;
+        reason = cause instanceof EngineError ? cause.message : 'the located element changed before the action ran';
+        return false;
+      }
+    },
+    onTimeout: () => stale(reason),
+  });
+  if (result === undefined) throw stale(reason);
+  return result.value;
+}
+
 async function dropTarget(step: Step, home: RefHome, scroll = true): Promise<DropTarget> {
   try {
-    const { frameId, registryId } = await currentMatch(step.page, step.registry, home, step.deadline, step.call.signal);
-    const node: NodeTarget = { page: step.page, frameId, registryId, call: step.call, deadline: step.deadline };
-    return { node, found: await unrounded(node, await actionableTarget(node, false, { scroll })) };
+    return await untilMatched(step, home, async (node) => ({ node, found: await unrounded(node, await actionableTarget(node, false, { scroll })) }));
   } catch (cause) {
     if (!(cause instanceof EngineError)) throw cause;
     const reason = `the drop target ${cause.message.replace(/^the element /, '')}`;
@@ -758,10 +784,10 @@ async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
       let preview: Awaited<ReturnType<NodeOps['dragTargetPreview']>>;
       let other: NodeTarget;
       try {
-        const { frameId, registryId } = await currentMatch(page, registry, otherHome, step.deadline, step.call.signal);
-        other = { page, frameId, registryId, call: step.call, deadline: step.deadline };
-        await waitReady(other, 'checkVisible');
-        preview = await op(other, 'dragTargetPreview');
+        ({ other, preview } = await untilMatched(step, otherHome, async (node) => {
+          await waitReady(node, 'checkVisible');
+          return { other: node, preview: await op(node, 'dragTargetPreview') };
+        }));
       } catch (cause) {
         if (budget.sent && cause instanceof EngineError && (cause.code === 'NOT_ACTIONABLE' || cause.code === 'NODE_STALE')) {
           throw new EngineError('ACTION_MAY_HAVE_COMMITTED', `the drop target ${cause.message.replace(/^the element /, '')}, and the source was already pressed`, { retryable: false, cause });

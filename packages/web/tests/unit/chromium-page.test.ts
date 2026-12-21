@@ -178,6 +178,8 @@ const PAGES: Readonly<Record<string, string>> = {
   </script></body>`,
   '/lane-remounts-on-press': remountsLane('mousedown'),
   '/lane-remounts-on-dragstart': remountsLane('dragstart'),
+  '/lane-returns-after-press': remountsLane('mousedown', 'lane.remove(); setTimeout(() => document.body.append(fresh), 250);'),
+  '/lane-hides-then-remounts-after-press': remountsLane('mousedown', "lane.style.visibility = 'hidden'; setTimeout(() => lane.replaceWith(fresh), 250);"),
   '/frame-shifts-on-hover': `<!doctype html><body style="margin:0"><style>#row { display: flex; justify-content: flex-end; width: 400px } #reveal { display: none; width: 120px; height: 60px } #row:hover #reveal { display: block }</style>
     <div id="row"><iframe id="f" srcdoc="<body style='margin:0'><button id='b' style='width:80px;height:40px'>Target</button></body>" style="width:100px;height:60px;border:0"></iframe><div id="reveal">Reveal</div></div></body>`,
   '/drag-escape': `<!doctype html><body style="margin:0"><style>div { width: 200px; height: 80px }</style><div id="clip" draggable="true">Clip</div><div id="track">Timeline</div><script>
@@ -248,7 +250,7 @@ function showsArchive(trigger: 'pointerdown' | 'dragstart'): string {
   </script></body>`;
 }
 
-function remountsLane(trigger: 'mousedown' | 'dragstart'): string {
+function remountsLane(trigger: 'mousedown' | 'dragstart', swap = 'lane.replaceWith(fresh);'): string {
   return `<!doctype html><body><style>#card, #lane { position: absolute; top: 60px; width: 120px; height: 60px; background: #ccc } #lane { left: 300px }</style>
     <div id="card" draggable="true">Dispatch</div><div id="lane">Assigned</div><script>
     const card = document.querySelector('#card');
@@ -258,7 +260,7 @@ function remountsLane(trigger: 'mousedown' | 'dragstart'): string {
       const fresh = lane.cloneNode(true);
       fresh.addEventListener('dragover', (event) => event.preventDefault());
       fresh.addEventListener('drop', (event) => { event.preventDefault(); fresh.textContent = event.dataTransfer.getData('text/plain'); });
-      lane.replaceWith(fresh);
+      ${swap}
     });
   </script></body>`;
 }
@@ -959,7 +961,7 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it.each(['/lane-remounts-on-press', '/lane-remounts-on-dragstart'])('drops on the one element the target locator names after %s replaced it', async (pathname) => {
+  it.each(['/lane-remounts-on-press', '/lane-remounts-on-dragstart', '/lane-returns-after-press', '/lane-hides-then-remounts-after-press'])('drops on the one element the target locator names after %s replaced it', async (pathname) => {
     const own = await tab(pathname);
     try {
       const source = await onlyNode(own, '#card');
