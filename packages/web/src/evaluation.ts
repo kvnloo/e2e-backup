@@ -96,7 +96,7 @@ function pageArgumentDecoder(): (wire: unknown) => unknown {
 }
 
 type EvaluationReport =
-  | { ok: true; value?: JsonValue }
+  | { ok: true; value?: unknown }
   | { ok: false; message: string }
   | { ok: false; invalid: string };
 
@@ -119,6 +119,8 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
     return `${out}"`;
   };
   const ancestors: object[] = [];
+  let seen: Map<object, number> | undefined;
+  let written = 0;
   const encode = (value: unknown): string => {
     if (value === null) return 'null';
     switch (typeof value) {
@@ -140,21 +142,35 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
     for (let i = 0; i < ancestors.length; i++) {
       if (ancestors[i] === value) return invalid('contains a cycle');
     }
+    const at = seen?.get(value);
+    if (at !== undefined) return `[2,${at}]`;
+    seen?.set(value, written);
+    written += 1;
     ancestors[ancestors.length] = value;
     let text = '';
     if (array) {
       for (let i = 0; i < value.length; i++) text += `${i === 0 ? '' : ','}${encode(value[i])}`;
-      text = `[${text}]`;
+      text = `[0,[${text}]]`;
     } else {
       const record = value as Record<string, unknown>;
       const names = keys(record);
-      for (let i = 0; i < names.length; i++) text += `${i === 0 ? '' : ','}${quote(names[i]!)}:${encode(record[names[i]!])}`;
-      text = `{${text}}`;
+      for (let i = 0; i < names.length; i++) text += `${i === 0 ? '' : ','}${quote(names[i]!)},${encode(record[names[i]!])}`;
+      text = `[1,[${text}]]`;
     }
     ancestors.length -= 1;
     return text;
   };
-  return (root) => (root === undefined ? undefined : encode(root));
+  return (root) => {
+    if (root === undefined) return undefined;
+    ancestors.length = 0;
+    written = 0;
+    try {
+      seen = new Map();
+    } catch {
+      seen = undefined;
+    }
+    return encode(root);
+  };
 }
 
 export function compileEvaluation(source: string, hasArgument: boolean): (arg: unknown) => Promise<string> {
@@ -192,15 +208,49 @@ export function compileEvaluation(source: string, hasArgument: boolean): (arg: u
   }
 }
 
+function unreadable(cause?: unknown): TestError {
+  return new TestError('EVALUATE_FAILED', 'page evaluation returned an unreadable result', cause === undefined ? undefined : { cause });
+}
+
+function decodeValue(wire: unknown): JsonValue {
+  const built: JsonValue[] = [];
+  const complete: boolean[] = [];
+  const decode = (node: unknown): JsonValue => {
+    if (!Array.isArray(node)) return node as JsonValue;
+    const [kind, body] = node as [unknown, unknown];
+    if (kind === 2) {
+      if (typeof body !== 'number' || complete[body] !== true) throw unreadable();
+      return built[body]!;
+    }
+    if (!Array.isArray(body) || (kind !== 0 && kind !== 1)) throw unreadable();
+    const id = built.length;
+    if (kind === 0) {
+      const list: JsonValue[] = [];
+      built[id] = list;
+      for (const item of body) list.push(decode(item));
+      complete[id] = true;
+      return list;
+    }
+    const record: Record<string, JsonValue> = {};
+    built[id] = record;
+    for (let i = 0; i < body.length; i += 2) {
+      Object.defineProperty(record, String(body[i]), { value: decode(body[i + 1]), writable: true, enumerable: true, configurable: true });
+    }
+    complete[id] = true;
+    return record;
+  };
+  return decode(wire);
+}
+
 export function decodeEvaluation(text: string): JsonValue | undefined {
   let report: EvaluationReport;
   try {
     // oxlint-disable-next-line e2e/no-unchecked-json -- the text is what compileEvaluation's own boundary wrote
     report = JSON.parse(text) as EvaluationReport;
   } catch (cause) {
-    throw new TestError('EVALUATE_FAILED', 'page evaluation returned an unreadable result', { cause });
+    throw unreadable(cause);
   }
-  if (report.ok) return report.value;
+  if (report.ok) return 'value' in report ? decodeValue(report.value) : undefined;
   if ('invalid' in report) throw new TestError('INVALID_ARGUMENT', `evaluate result ${report.invalid}`);
   throw new TestError('EVALUATE_FAILED', report.message);
 }

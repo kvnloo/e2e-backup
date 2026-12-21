@@ -126,8 +126,9 @@ describe('screen.evaluate error boundaries', () => {
     await expect(browser.shown.evaluate('() => document.body')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(browser.shown.evaluate('() => document.querySelector("div").getBoundingClientRect().toJSON()'))
       .resolves.toMatchObject({ width: expect.any(Number) });
-    await expect(browser.shown.evaluate('() => { const item = { sku: "a" }; return [item, item]; }'))
-      .resolves.toEqual([{ sku: 'a' }, { sku: 'a' }]);
+    const [first, second] = await browser.shown.evaluate('() => { const item = { sku: "a" }; return [item, item]; }') as JsonValue[];
+    expect(first).toEqual({ sku: 'a' });
+    expect(second).toBe(first);
     await expect(browser.shown.evaluate('() => "quote \\" line\\n\\u2028 \\ud83d\\ude00 lone \\ud800"'))
       .resolves.toBe('quote " line\n\u2028 \ud83d\ude00 lone \ud800');
   });
