@@ -4,11 +4,9 @@ import { createAnnexBParser } from '../engine/h264.ts';
 import type { EngineFrame, EngineVideoChunk, EngineVideoStreamOptions } from '../engine/index.ts';
 import type { FrameStreamRoute, FrameSubscriber } from '../engine/surface.ts';
 import { raceAbort } from '../engine/timing.ts';
-import { VIDEO_DEFAULT_FPS } from '../engine/video-route.ts';
+import { VIDEO_DEFAULT_BITRATE, VIDEO_DEFAULT_FPS, VIDEO_DEFAULT_KEYFRAME_MS } from '../engine/video-route.ts';
 import { ConfigurationError } from '../internal/errors.ts';
 
-const DEFAULT_KEYFRAME_MS = 2_000;
-const DEFAULT_BITRATE = 1_500_000;
 const IDLE_REPEAT_MS = 40;
 const PROBE_MS = 10_000;
 const TERM_MS = 1_000;
@@ -281,9 +279,9 @@ function sameShape(one: Shape | undefined, other: Shape): boolean {
 }
 
 function encoderArgs(ffmpeg: Ffmpeg, shape: Shape, fps: number, options: EngineVideoStreamOptions): string[] {
-  const keyframeMs = options.keyframeIntervalMs ?? DEFAULT_KEYFRAME_MS;
+  const keyframeMs = options.keyframeIntervalMs ?? VIDEO_DEFAULT_KEYFRAME_MS;
   const gopFrames = Math.max(1, Math.round((keyframeMs / 1000) * fps));
-  const bitrate = String(options.bitrate ?? DEFAULT_BITRATE);
+  const bitrate = String(options.bitrate ?? VIDEO_DEFAULT_BITRATE);
   return [
     '-hide_banner', '-loglevel', 'error',
     '-flags', 'low_delay', '-probesize', '32', '-analyzeduration', '0', '-threads', '1',

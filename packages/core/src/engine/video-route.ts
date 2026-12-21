@@ -10,6 +10,10 @@ export const VIDEO_QUEUE_BYTES = 8 * 1024 * 1024;
 
 export const VIDEO_DEFAULT_FPS = 15;
 
+export const VIDEO_DEFAULT_BITRATE = 1_500_000;
+
+export const VIDEO_DEFAULT_KEYFRAME_MS = 2_000;
+
 export interface VideoCaptureParts {
   readonly supported: () => boolean;
   readonly start: (options: EngineVideoStreamOptions, call: EngineCall) => Promise<void>;
@@ -82,16 +86,16 @@ export function createVideoCapture(parts: VideoCaptureParts): VideoCapture {
       await parts.stop(call);
     },
     bounds: (subscribers) => ({
-      maxFps: highestFps(subscribers),
+      maxFps: highestWithDefault(subscribers, (subscriber) => subscriber.maxFps, VIDEO_DEFAULT_FPS),
       maxLongSide: highestBound(subscribers, (subscriber) => subscriber.maxLongSide),
-      bitrate: extreme(subscribers, (subscriber) => subscriber.bitrate, Math.max),
-      keyframeIntervalMs: extreme(subscribers, (subscriber) => subscriber.keyframeIntervalMs, Math.min),
+      bitrate: highestWithDefault(subscribers, (subscriber) => subscriber.bitrate, VIDEO_DEFAULT_BITRATE),
+      keyframeIntervalMs: lowestWithDefault(subscribers, (subscriber) => subscriber.keyframeIntervalMs, VIDEO_DEFAULT_KEYFRAME_MS),
     }),
     widens: (active, wanted) =>
       (wanted.maxFps ?? VIDEO_DEFAULT_FPS) > (active.maxFps ?? VIDEO_DEFAULT_FPS) ||
       wider(active.maxLongSide, wanted.maxLongSide) ||
-      (wanted.bitrate !== undefined && (active.bitrate === undefined || wanted.bitrate > active.bitrate)) ||
-      (wanted.keyframeIntervalMs !== undefined && (active.keyframeIntervalMs === undefined || wanted.keyframeIntervalMs < active.keyframeIntervalMs)),
+      (wanted.bitrate ?? VIDEO_DEFAULT_BITRATE) > (active.bitrate ?? VIDEO_DEFAULT_BITRATE) ||
+      (wanted.keyframeIntervalMs ?? VIDEO_DEFAULT_KEYFRAME_MS) < (active.keyframeIntervalMs ?? VIDEO_DEFAULT_KEYFRAME_MS),
     feed: {
       accept,
       deliver(subscriber, chunk) {
@@ -103,11 +107,18 @@ export function createVideoCapture(parts: VideoCaptureParts): VideoCapture {
   });
 }
 
-function highestFps(subscribers: ReadonlySet<VideoSubscriber>): number | undefined {
-  const most = extreme(subscribers, (subscriber) => subscriber.maxFps, Math.max);
+function highestWithDefault(subscribers: ReadonlySet<VideoSubscriber>, read: (subscriber: VideoSubscriber) => number | undefined, fallback: number): number | undefined {
+  const most = extreme(subscribers, read, Math.max);
   if (most === undefined) return undefined;
-  const defaulted = [...subscribers].some((subscriber) => subscriber.maxFps === undefined);
-  return defaulted && most <= VIDEO_DEFAULT_FPS ? undefined : most;
+  const defaulted = [...subscribers].some((subscriber) => read(subscriber) === undefined);
+  return defaulted && most <= fallback ? undefined : most;
+}
+
+function lowestWithDefault(subscribers: ReadonlySet<VideoSubscriber>, read: (subscriber: VideoSubscriber) => number | undefined, fallback: number): number | undefined {
+  const least = extreme(subscribers, read, Math.min);
+  if (least === undefined) return undefined;
+  const defaulted = [...subscribers].some((subscriber) => read(subscriber) === undefined);
+  return defaulted && least >= fallback ? undefined : least;
 }
 
 function extreme<Subscriber>(subscribers: ReadonlySet<Subscriber>, read: (subscriber: Subscriber) => number | undefined, pick: (one: number, other: number) => number): number | undefined {

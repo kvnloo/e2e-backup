@@ -118,18 +118,30 @@ describe('screen.stream.video', () => {
     await unread.cancel();
   });
 
-  it('runs a shared encoding at the highest rate any reader asks for, counting a reader without maxFps as the default 15', async () => {
+  it('combines shared video bounds using defaults without downgrading default readers', async () => {
     const { handle, state } = videoHandle();
     const { stream } = await openStream(handle);
-    const fps = async (maxFps: number | undefined, starts: number): Promise<void> => {
-      void stream.video(maxFps === undefined ? { codec: 'h264' } : { codec: 'h264', maxFps }).getReader().read();
+    const open = async (options: { readonly maxFps?: number; readonly bitrate?: number; readonly keyframeIntervalMs?: number }, starts: number): Promise<void> => {
+      void stream.video({ codec: 'h264', ...options }).getReader().read();
       await vi.waitFor(() => expect(state.starts).toBe(starts));
     };
-    await fps(undefined, 1);
-    await fps(30, 2);
-    await fps(undefined, 2);
-    await fps(60, 3);
-    expect(state.options.map((options) => (options as { maxFps?: number }).maxFps)).toEqual([undefined, 30, 60]);
+    await open({ bitrate: 500_000, keyframeIntervalMs: 5_000 }, 1);
+    await open({}, 2);
+    await open({ bitrate: 400_000, keyframeIntervalMs: 8_000 }, 2);
+    await open({ maxFps: 30, bitrate: 3_000_000, keyframeIntervalMs: 500 }, 3);
+    await open({}, 3);
+    await open({ maxFps: 60 }, 4);
+    expect(
+      state.options.map((options) => {
+        const { maxFps, bitrate, keyframeIntervalMs } = options as { maxFps?: number; bitrate?: number; keyframeIntervalMs?: number };
+        return { maxFps, bitrate, keyframeIntervalMs };
+      }),
+    ).toEqual([
+      { maxFps: undefined, bitrate: 500_000, keyframeIntervalMs: 5_000 },
+      { maxFps: undefined, bitrate: undefined, keyframeIntervalMs: undefined },
+      { maxFps: 30, bitrate: 3_000_000, keyframeIntervalMs: 500 },
+      { maxFps: 60, bitrate: 3_000_000, keyframeIntervalMs: 500 },
+    ]);
   });
 
   it('drops a slow reader\'s stale GOP and resumes it at the next keyframe, never on an orphaned delta', async () => {
