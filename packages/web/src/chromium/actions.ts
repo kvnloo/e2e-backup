@@ -33,7 +33,7 @@ import { actionableTarget, beforeDeadline, confirmUnderPointer, ENDED, op, requi
 import type { Session } from './cdp/connection.ts';
 import type { MouseButton } from './cdp/input.ts';
 import { classifyCdpActionError, classifyCdpInputError, isDisconnectedError, isPreMutationDetached, isStaleProtocolError, lostFocus, notActionable, stale } from './errors.ts';
-import { nextFrame, reportChecked, type NodeOps } from './in-page/node-ops.ts';
+import { nextFrame, reportChecked, type NodeOps, type Readiness } from './in-page/node-ops.ts';
 import { locate } from './locate.ts';
 import { newObjectGroup, WORLD_NAME, type CdpPage } from './page.ts';
 import { ROOT_NODE_ID, type CdpRefRegistry, type RefHome } from './read.ts';
@@ -883,15 +883,44 @@ async function clickNode(step: Step, target: ActionableTarget, options: ClickOpt
   const { point } = target;
   const { modifiers } = options;
   const run = async (): Promise<void> => {
-    if (!page.mouse.isAt(point.x, point.y)) {
-      budget.check();
-      await page.mouse.move(point.x, point.y, gesture(budget));
+    const inMainFrame = step.frameId === page.mainFrame;
+    if (inMainFrame) await confirmUnderPointer(step, target);
+    const guarded = await guardPress(step);
+    const first = !budget.sent;
+    let verdict: Readiness = { ok: true };
+    try {
+      if (!inMainFrame) {
+        if (!page.mouse.isAt(point.x, point.y)) {
+          budget.check();
+          await page.mouse.move(point.x, point.y, gesture(budget));
+        }
+        await confirmUnderPointer(step, target);
+      }
+      await click(page, budget, point, { ...options, modifiers: [] });
+    } finally {
+      verdict = await guarded();
     }
-    await confirmUnderPointer(step, target);
-    await click(page, budget, point, { ...options, modifiers: [] });
+    if (verdict.ok) return;
+    if (first) budget.withdraw();
+    throw stale(`the element moved, was covered, or stopped taking the action as the pointer pressed it: ${verdict.reason}`);
   };
   if (modifiers === undefined) return run();
   await page.keyboard.withModifiers(modifiers, gesture(budget), run, true);
+}
+
+async function guardPress(step: Step): Promise<() => Promise<Readiness>> {
+  const group = newObjectGroup();
+  const release = (): void => step.page.releaseGroup(step.frameId, group);
+  const objectId = await step.page.callNodeOpForObject(step.frameId, { registryId: step.registryId }, 'guardPress', group).catch((cause: unknown) => {
+    release();
+    throw cause;
+  });
+  if (objectId === null) {
+    release();
+    throw stale('the element left the document before the press');
+  }
+  const guarded = { page: step.page, frameId: step.frameId, objectId };
+  return () => op(guarded, 'pressGuarded').catch((): Readiness => ({ ok: true })).finally(release);
 }
 
 async function holding<T>(page: CdpPage, budget: CallBudget, down: () => Promise<void>, held: (release: (cancel?: boolean) => Promise<void>) => Promise<T>): Promise<T> {

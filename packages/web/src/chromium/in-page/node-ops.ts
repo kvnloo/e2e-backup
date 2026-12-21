@@ -85,6 +85,8 @@ export interface NodeOps {
   box(): { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null;
   watchPointer(): Element;
   pointerReached(): { readonly reached: boolean; readonly connected: boolean; readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null };
+  guardPress(): Element;
+  pressGuarded(): Readiness;
   stableBox(): Promise<{ readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null; readonly moving: boolean }>;
   scrollIntoViewIfNeeded(label?: boolean): boolean;
   selectAll(): boolean;
@@ -143,6 +145,14 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const known = Reflect.get(globalThis, key) as WeakMap<Element, { reached: boolean; readonly stop: () => void }> | undefined;
     if (known !== undefined) return known;
     const created = new WeakMap<Element, { reached: boolean; readonly stop: () => void }>();
+    Reflect.set(globalThis, key, created);
+    return created;
+  };
+  const pressGuards = (): WeakMap<Element, { verdict: Readiness | undefined; readonly stop: () => void }> => {
+    const key = Symbol.for('e2e.pressGuards');
+    const known = Reflect.get(globalThis, key) as WeakMap<Element, { verdict: Readiness | undefined; readonly stop: () => void }> | undefined;
+    if (known !== undefined) return known;
+    const created = new WeakMap<Element, { verdict: Readiness | undefined; readonly stop: () => void }>();
     Reflect.set(globalThis, key, created);
     return created;
   };
@@ -1075,6 +1085,40 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       if (owner !== null) watches.delete(owner);
       const connected = owner?.isConnected === true;
       return { reached: watch?.reached === true, connected, box: connected ? ops.box() : null };
+    },
+    guardPress() {
+      const element = live();
+      const view = ownerDocOf(element).defaultView ?? window;
+      const guards = pressGuards();
+      guards.get(element)?.stop();
+      const types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu'];
+      const guard: { verdict: Readiness | undefined; readonly stop: () => void } = {
+        verdict: undefined,
+        stop: () => {
+          for (const type of types) EventTarget.prototype.removeEventListener.call(view, type, judge, true);
+        },
+      };
+      const judge = (event: Event): void => {
+        if (!event.isTrusted) return;
+        if (guard.verdict === undefined) {
+          const { clientX, clientY } = event as MouseEvent;
+          const ready = element.isConnected ? ops.checkEnabled(true) : { ok: false as const, reason: 'it left the document' };
+          guard.verdict = ready.ok ? hitTestFor(element, clientX, clientY) : ready;
+        }
+        if (guard.verdict.ok) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      };
+      for (const type of types) EventTarget.prototype.addEventListener.call(view, type, judge, true);
+      guards.set(element, guard);
+      return element;
+    },
+    pressGuarded() {
+      const guards = pressGuards();
+      const guard = owner === null ? undefined : guards.get(owner);
+      guard?.stop();
+      if (owner !== null) guards.delete(owner);
+      return guard?.verdict ?? { ok: true };
     },
     dragTargetPreview() {
       const element = live();

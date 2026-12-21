@@ -971,7 +971,7 @@ export class CdpPage {
   async callNodeOpForObject(
     frameId: string,
     node: string | { readonly registryId: string },
-    op: 'followLabel' | 'activeUnder' | 'findScrollContainer' | 'watchPointer',
+    op: 'followLabel' | 'activeUnder' | 'findScrollContainer' | 'watchPointer' | 'guardPress',
     objectGroup: string,
     args: readonly unknown[] = [],
   ): Promise<string | null> {
