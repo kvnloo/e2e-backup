@@ -191,13 +191,15 @@ export class VideoRecorder {
 
   stop(signal?: AbortSignal, finalSession?: Session): Promise<VideoSegment[]> {
     return this.enqueue(async () => {
-      const starting = this.options.maskFields && !this.current;
-      if (starting) await this.retryCleanup();
+      if (this.options.maskFields && !this.current) {
+        await this.retryCleanup();
+        signal?.throwIfAborted();
+      }
       if (finalSession && !signal?.aborted) await this.begin(finalSession);
       this.ffmpeg = undefined;
       let files: VideoSegment[];
       try {
-        await this.end(false, starting && signal?.aborted);
+        await this.end(false);
         files = this.failure || signal?.aborted ? [] : await this.readFinished();
         if (this.options.maskFields && this.failure) this.discardFinished();
       } catch (cause) {

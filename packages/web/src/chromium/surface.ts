@@ -1739,7 +1739,9 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
         return this.video.stop(signal, this.settings.screencast.maskFields ? this.videoSession() : undefined);
       });
     } catch (cause) {
-      throw translateCdpError(cause, 'video');
+      const error = translateCdpError(cause, 'video');
+      if (this.settings.screencast.maskFields && !('videoDiscarded' in error)) Object.assign(error, { videoDiscarded: false });
+      throw error;
     }
   }
 }

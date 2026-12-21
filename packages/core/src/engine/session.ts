@@ -115,7 +115,8 @@ function normalize(cause: unknown, label: string): never {
     retryable: false,
     cause,
   });
-  if (videoWasDiscarded(cause)) Object.assign(error, { videoDiscarded: true });
+  const videoDiscarded = videoWasDiscarded(cause);
+  if (videoDiscarded !== undefined) Object.assign(error, { videoDiscarded });
   throw error;
 }
 

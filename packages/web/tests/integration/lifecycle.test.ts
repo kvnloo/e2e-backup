@@ -1201,7 +1201,7 @@ describe('web engine lifecycle', () => {
       });
       const interrupted = handle.artifacts.stopVideo!(operation(cancel.signal));
       await expect(interrupted).rejects.toMatchObject({ code: 'CANCELLED' });
-      await expect(interrupted).rejects.not.toHaveProperty('videoDiscarded');
+      await expect(interrupted).rejects.toHaveProperty('videoDiscarded', false);
       if (action === 'restart') {
         await page.evaluate(() => { document.body.style.background = 'linear-gradient(white 50%, black 50%) fixed'; });
         await handle.artifacts.startVideo!(operation());
@@ -1236,7 +1236,7 @@ describe('web engine lifecycle', () => {
     });
   });
 
-  it('discards a cancelled final capture after a navigation timeout and lets the next recording start', async () => {
+  it('recovers the masked final view when stop is cancelled after a navigation timeout', async () => {
     const engine = web({
       screencast: { maskFields: true },
       initScripts: [() => { if (location.pathname === '/') new Image().src = '/slow'; }],
@@ -1245,6 +1245,7 @@ describe('web engine lifecycle', () => {
       await handle.artifacts.startVideo!(operation());
       await expect(handle.navigate({ url: app.url, options: { waitUntil: 'load' } }, call({ timeoutMs: 2_000 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
       const page = await testPage(handle);
+      await page.setContent('<body style="background:linear-gradient(white 75%, black 75%) fixed"><input style="background:black;width:100%;height:80px">');
       const cancel = new AbortController();
       const { connection } = chromiumOf(handle).target(undefined).page;
       const send = connection.send.bind(connection);
@@ -1256,13 +1257,15 @@ describe('web engine lifecycle', () => {
       });
       const interrupted = handle.artifacts.stopVideo!(operation(cancel.signal));
       await expect(interrupted).rejects.toMatchObject({ code: 'CANCELLED' });
-      await expect(interrupted).rejects.not.toHaveProperty('videoDiscarded');
+      await expect(interrupted).rejects.toHaveProperty('videoDiscarded', false);
+      const clips = videoFiles(await handle.artifacts.stopVideo!(operation()));
+      expect(clips).toHaveLength(1);
+      expect((await videoFrame(page, Buffer.from(await clips[0]!.data.arrayBuffer()))).inked).toBeCloseTo(0.25, 2);
       await expect(handle.artifacts.stopVideo!(operation())).resolves.toEqual([]);
       expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
       await handle.artifacts.startVideo!(operation());
       expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(1);
       await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
-      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
       expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
     });
   });
@@ -1580,7 +1583,7 @@ describe('web engine lifecycle', () => {
       });
       const failed = handle.artifacts.stopVideo!(operation());
       await expect(failed).rejects.toThrow('mask removal unavailable');
-      await expect(failed).rejects.not.toHaveProperty('videoDiscarded');
+      await expect(failed).rejects.toHaveProperty('videoDiscarded', false);
       expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(1);
       spy.mockRestore();
       await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', videoDiscarded: true });
@@ -1623,7 +1626,7 @@ describe('web engine lifecycle', () => {
         await handle.navigate({ url: `${app.url}/form` }, operation());
         const failed = handle.artifacts.stopVideo!(operation());
         await expect(failed).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
-        await expect(failed).rejects.not.toHaveProperty('videoDiscarded');
+        await expect(failed).rejects.toHaveProperty('videoDiscarded', false);
       } finally {
         rmdirSync(file);
         renameSync(saved, file);

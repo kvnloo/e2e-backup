@@ -821,7 +821,8 @@ export interface EngineArtifacts {
   /**
    * Stops recording and returns every segment written, in order. If stopping
    * fails after discarding the recording, set `videoDiscarded: true` on the
-   * error so the caller knows it cannot retry the stop.
+   * error so the caller knows it cannot retry the stop. Set it to false
+   * when the same recording still needs a stop to finish or return its clips.
    */
   stopVideo?(call: EngineCall): Promise<readonly VideoSegment[]>;
 }

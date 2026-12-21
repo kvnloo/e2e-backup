@@ -76,6 +76,9 @@ class SessionRecordings {
     let segments: readonly SessionVideoSegment[];
     try {
       segments = await this.session.artifacts.stopVideo!(operation);
+    } catch (cause) {
+      if (this.holder === 'stopping' && videoWasDiscarded(cause) === false) this.holder = span;
+      throw cause;
     } finally {
       if (this.holder === 'stopping') this.holder = undefined;
     }

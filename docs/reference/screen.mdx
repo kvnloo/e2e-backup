@@ -612,6 +612,10 @@ if ('path' in video) console.log(video.path);
 - Each video has a `startedAt` ISO timestamp. Hosted videos have an
   `http(s)` URL and a `mediaType` such as `video/mp4` or `text/html` for a player page.
 - The step links each video in the trace.
+- With field masking on, `screen.stopRecording()` can time out while Chromium
+  finishes a verified video. It can also report incomplete cleanup. In either
+  case, call `screen.stopRecording()` again before starting another recording.
+  If the stop is still pending, the runner retries at the end of the test.
 
 | Throws | When |
 | --- | --- |

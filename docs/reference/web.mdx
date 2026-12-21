@@ -266,9 +266,9 @@ can show a snapshot taken before masking.
 The recorder checks each capture and withholds the whole recording if the
 active tab closes, the document changes, a view transition is active, a
 style overrides the mask or a check fails. If capture fails, Chromium
-removes the mask and reports the error when recording stops. If Chromium
-cannot restore the page, it retries cleanup the next time you stop or start
-recording. The checks can result in fewer distinct frames on large pages.
+removes the mask and reports the error when recording stops. If cleanup fails,
+retry the operation that failed, either starting or stopping the recording.
+The checks can result in fewer distinct frames on large pages.
 
 Field masking is off by default. It doesn't hide custom editors, text
 outside controls, canvas content or system popups. Use synthetic data

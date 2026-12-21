@@ -7,6 +7,7 @@ import type { EngineCall, SessionVideoSegment, TargetSession } from '@e2e-dev/co
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
 import { attemptFixtures } from '../helpers/attempt-fixtures.ts';
+import { startWith } from '../helpers/fake-engine.ts';
 
 const operation: EngineCall = { signal: new AbortController().signal, timeoutMs: 1_000, origin: 'test' };
 
@@ -150,6 +151,50 @@ describe('screen recordings', () => {
     const broken = sessionRecordings(session(true, new Error('disk full')), 'web');
     await broken.startAttemptVideo(operation);
     await expect(broken.stopAttemptVideo(operation, { discard: true })).rejects.toThrow('disk full');
+  });
+
+  async function interruptedRecording(videoDiscarded: boolean | undefined) {
+    let first = true;
+    const engine = defineEngine({
+      name: 'toy',
+      version: '1.0.0',
+      platform: 'toy',
+      start: startWith({ artifacts: {
+        screenshot: async () => new Blob(),
+        startVideo: async () => undefined,
+        stopVideo: async () => {
+          if (first) {
+            first = false;
+            const error = new Error('stop interrupted');
+            throw videoDiscarded === undefined ? error : Object.assign(error, { videoDiscarded });
+          }
+          return [{ data: new Blob(['saved'], { type: 'video/webm' }), startedAt: '2026-10-27T10:00:00.000Z' }];
+        },
+      } }),
+    });
+    const { fixtures: { screen } } = await attemptFixtures(engine, { artifacts: sink() });
+    await screen.startRecording({ name: 'original' });
+    return screen;
+  }
+
+  it('recovers the original recording once when the engine reports a pending stop', async () => {
+    const screen = await interruptedRecording(false);
+    await expect(screen.stopRecording()).rejects.toThrow('stop interrupted');
+    await expect(screen.startRecording()).rejects.toThrow('already running');
+    const [video] = await screen.stopRecording();
+    expect(video).toMatchObject({ path: path.join(dir, 'recordings', '001-original.webm') });
+    await expect(screen.stopRecording()).rejects.toThrow('no recording is running');
+    expect(registered).toHaveLength(1);
+  });
+
+  it.each([true, undefined])('releases the recording after a stop error with videoDiscarded set to %s', async (videoDiscarded) => {
+    const screen = await interruptedRecording(videoDiscarded);
+    await expect(screen.stopRecording()).rejects.toThrow('stop interrupted');
+    await expect(screen.stopRecording()).rejects.toThrow('no recording is running');
+    await screen.startRecording({ name: 'next' });
+    const [video] = await screen.stopRecording();
+    expect(video).toMatchObject({ path: path.join(dir, 'recordings', '002-next.webm') });
+    expect(registered).toHaveLength(1);
   });
 
   it('refuses a second span, also while the first one stops, and a stop with nothing running', async () => {

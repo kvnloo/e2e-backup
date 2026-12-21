@@ -2309,10 +2309,11 @@ returns before the next start.
 - When the video mode is set explicitly, a `startVideo` that fails fails the
   launch and a `stopVideo` that fails fails cleanup. With the default mode, a
   failure of either drops the video quietly.
-- Set `videoDiscarded: true` on a `stopVideo` error only after the engine
-  finishes cleanup and discards the recording. MCP then allows a new
-  recording. Without `videoDiscarded: true`, MCP keeps the recording active
-  so the user can retry stopping it.
+- On a `stopVideo` error, set `videoDiscarded: true` only after you complete
+  cleanup and discard the video. Set `videoDiscarded: false` when the caller
+  should retry stopping the same recording. If you omit `videoDiscarded`,
+  `screen.stopRecording()` releases the recording and MCP keeps it active
+  for retry.
 - The runner decides which recordings to keep and deletes any file an attempt
   does not keep. When discarding, the runner ignores `POLICY_DENIED` only if
   the engine already discarded the recording.
