@@ -1185,12 +1185,20 @@ describe('web engine lifecycle', () => {
     await withHandle(engine, app, async (handle) => {
       await openHome(engine, handle, app);
       const page = await testPage(handle);
-      await page.setContent('<input type="password" value="synthetic" style="transition: all 1s">');
+      await page.setContent(`
+        <input type="password" value="synthetic" style="transition: all 1s"><i style="margin-left: -30px; color: white"
+          onclick="this.previousElementSibling.type = 'text'">show</i>
+      `);
       await waitForPaint(handle);
       await expect(handle.artifacts.startVideo!(operation())).resolves.toBeUndefined();
+      const reveal = await page.evaluate(() => {
+        const { x, y, width, height } = document.querySelector('i')!.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      });
+      await handle.performAt(reveal, { kind: 'tap' }, operation());
+      expect(await page.evaluate(() => document.querySelector('input')!.type)).toBe('text');
       const hidden = await page.evaluate(async () => {
         const field = document.querySelector('input')!;
-        field.type = 'text';
         document.body.append(document.createElement('textarea'), document.createElement('select'));
         document.body.style.background = 'linear-gradient(white 75%, black 75%) fixed';
         await field.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(150px)' }], 600).finished;
@@ -1201,6 +1209,7 @@ describe('web engine lifecycle', () => {
       const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
       expect(segments).toHaveLength(1);
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('i')!).isolation)).toBe('auto');
       const webm = Buffer.from(await segments[0]!.data.arrayBuffer());
       expect((await videoFrame(page, webm, 'withStripe')).inked).toBeCloseTo(0.25, 2);
       expect((await videoFrame(page, webm)).inked).toBe(0);
@@ -1261,11 +1270,11 @@ describe('web engine lifecycle', () => {
           frame.remove();
         });
       }
+      await expect.poll(() => page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
       await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({
         code: 'POLICY_DENIED', message: expect.stringContaining(reason),
       });
       expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
-      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
     });
   });
 

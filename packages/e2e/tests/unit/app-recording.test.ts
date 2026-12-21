@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ConfigurationError, defineEngine, type EngineEvent } from '@e2e-dev/core/lib/engine/index';
+import { ConfigurationError, defineEngine, EngineError, type EngineEvent } from '@e2e-dev/core/lib/engine/index';
 import type { EngineCall, SessionVideoSegment, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
@@ -136,6 +136,11 @@ describe('screen recordings', () => {
     const refused = sessionRecordings(session(true, other), 'web');
     await refused.startAttemptVideo(operation);
     await expect(refused.stopAttemptVideo(operation, { discard: true })).rejects.toBe(other);
+
+    const timeout = Object.assign(new EngineError('OPERATION_TIMEOUT', 'Mask check timed out', { retryable: false }), { videoDiscarded: true });
+    const stalled = sessionRecordings(session(true, timeout), 'web');
+    await stalled.startAttemptVideo(operation);
+    await expect(stalled.stopAttemptVideo(operation, { discard: true })).rejects.toBe(timeout);
 
     const broken = sessionRecordings(session(true, new Error('disk full')), 'web');
     await broken.startAttemptVideo(operation);

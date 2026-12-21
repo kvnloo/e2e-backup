@@ -230,6 +230,8 @@ web({ screencast: { size: { width: 800, height: 450 }, quality: 60 } });
   This includes checkboxes, radio buttons and submit inputs. The mask hides
   the controls on the live page and in screenshots, including those an agent
   sees. Use the same recording settings when you compare screenshots.
+  With `on-first-retry`, a recorded retry can differ from a baseline that
+  shows the controls.
 - A [provider recording](#recording-on-the-provider) replaces the screencast
   and ignores `size` and `quality`. Providers reject `maskFields: true`.
 - Which attempts record is the config's [`video`](/reference/config#video)
@@ -256,8 +258,9 @@ can show a snapshot taken before masking.
 
 The recorder checks each capture and withholds the whole recording if the
 active tab closes, the document changes, a view transition is active, a style
-overrides the mask or a check fails. These checks can reduce the number of
-distinct frames.
+overrides the mask or a check fails. If capture fails, Chromium removes
+the mask and reports the error when you stop recording. The checks can
+reduce the number of distinct frames on large pages.
 
 Field masking is off by default. It doesn't hide custom editors, text
 outside controls, canvas content or system popups. Use synthetic data

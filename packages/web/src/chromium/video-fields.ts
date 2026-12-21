@@ -18,15 +18,42 @@ function installFieldMask() {
     }
   };
 
+  const inlineLayers = new Map<Element, Animation>();
+  const overlappingInlineSibling = (field: Element) => {
+    const next = field.nextElementSibling;
+    if (!next || next.matches(selector)) return;
+    const style = getComputedStyle(next);
+    if (style.position !== 'static' || !style.display.startsWith('inline')) return;
+    const control = getComputedStyle(field);
+    if (control.position !== 'static' || control.transform !== 'none') return;
+    const a = field.getBoundingClientRect();
+    const b = next.getBoundingClientRect();
+    if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) return next;
+  };
+
   const inspect = () => {
     if (!document.adoptedStyleSheets.includes(sheet) || sheet.disabled || sheet.cssRules.length !== 1 || sheet.cssRules[0]?.cssText !== rule) return 'The mask stylesheet changed';
     if (document.querySelector('iframe, frame, object, embed, fencedframe')) return 'The page contains embedded content';
     if (document.querySelector(':active-view-transition')) return 'A view transition is active';
+    const overlapping = new Set<Element>();
     for (const field of document.querySelectorAll(selector)) {
       if (picker && field instanceof HTMLSelectElement && getComputedStyle(field, '::picker(select)').opacity !== '0') return 'A select picker is visible';
-      if (getComputedStyle(field).opacity === '0') continue;
-      cancelFade(field);
-      if (getComputedStyle(field).opacity !== '0') return 'A form control overrides the mask';
+      if (getComputedStyle(field).opacity !== '0') {
+        cancelFade(field);
+        if (getComputedStyle(field).opacity !== '0') return 'A form control overrides the mask';
+      }
+      const next = overlappingInlineSibling(field);
+      if (!next) continue;
+      overlapping.add(next);
+      if (inlineLayers.has(next)) continue;
+      const layer = next.animate({ isolation: ['isolate', 'isolate'] }, { fill: 'both' });
+      layer.finish();
+      inlineLayers.set(next, layer);
+    }
+    for (const [element, layer] of inlineLayers) {
+      if (overlapping.has(element)) continue;
+      layer.cancel();
+      inlineLayers.delete(element);
     }
     return null;
   };
@@ -65,6 +92,7 @@ function installFieldMask() {
     if (stop) {
       cancelAnimationFrame(animation);
       observer.disconnect();
+      for (const layer of inlineLayers.values()) layer.cancel();
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
       for (const field of document.querySelectorAll(selector)) cancelFade(field);
     }
@@ -181,7 +209,9 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
     if (failure) return;
     await bounded(frame(Buffer.from(shot.data, 'base64')));
     if (!stopping) {
-      timer = setTimeout(() => { pending = sample().catch(fail); }, Math.max(0, 1000 / fps - (performance.now() - start)));
+      timer = setTimeout(() => {
+        pending = sample().catch(fail).then(() => failure ? removeMask() : undefined);
+      }, Math.max(0, 1000 / fps - (performance.now() - start)));
     }
   }
 
