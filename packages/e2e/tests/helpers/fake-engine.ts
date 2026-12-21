@@ -134,7 +134,7 @@ export interface FakeEngineBehavior {
   artifacts?: boolean;
   video?: boolean;
   videoLinks?: readonly string[];
-  onStopVideo?(index: number): void | Promise<void>;
+  onStopVideo?(index: number, call: EngineCall): void | Promise<void>;
   onRestore?(storage: EngineStorageData): void | Promise<void>;
   onCapture?(): void | Promise<void>;
   info?: Readonly<Record<string, string>>;
@@ -474,7 +474,7 @@ export function createFakeEngine(behavior: FakeEngineBehavior = {}): FakeEngineH
                     },
                     async stopVideo(call: EngineCall) {
                       record('artifacts.stopVideo', handle, call);
-                      await behavior.onStopVideo?.(index);
+                      await behavior.onStopVideo?.(index, call);
                       const startedAt = videoStartedAt.get(index);
                       if (startedAt === undefined) return [];
                       videoStartedAt.delete(index);

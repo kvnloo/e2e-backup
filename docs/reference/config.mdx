@@ -1368,6 +1368,11 @@ engine.
   `POLICY_DENIED` cleanup error. A passing `retain-on-failure` attempt
   ignores that refusal if Chromium already discarded the video. Capture
   timeouts and encoder failures still report cleanup errors.
+- During attempt cleanup, the runner retries once before closing the session
+  when it needs to keep a video and the engine reports a pending stop.
+  This retry gets its own [`cleanupTimeout`](#cleanuptimeout) budget.
+  When the retry saves a required video, the runner still reports the
+  original cleanup error.
 
 <Note>
 Under `retain-on-failure` a link is left out of the report of a passed

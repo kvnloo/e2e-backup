@@ -1,7 +1,7 @@
 import type { EngineStorageData, EngineRuntime } from '../engine/index.ts';
 import { diagnosticCall, type TargetSession, type EngineCall, type SessionVideoSegment } from '../engine/surface.ts';
 import type { ResolvedConfig, ResolvedTarget } from '../config/resolve.ts';
-import { ConfigurationError, InfrastructureError, translateEngineError } from '../internal/errors.ts';
+import { ConfigurationError, InfrastructureError, translateEngineError, videoWasDiscarded } from '../internal/errors.ts';
 import { DebugTrace } from '../internal/debug.ts';
 import { engineApp } from '../config/app.ts';
 import { abortError, cancelledError, NEVER_ABORTS, waitAtMost, withAbort, withScopedBudget } from '../internal/time.ts';
@@ -304,7 +304,7 @@ export class EngineHost {
     await this.stopRunningRecording(session, artifactSink, failure);
     if (session.artifacts.stopVideo !== undefined && video !== undefined) {
       const recordings = sessionRecordings(session, this.target.name);
-      await this.stopVideo(video.policy, failure, async (operation) => {
+      await this.stopVideo('stopping the video', video, failure, async (operation) => {
         const segments = await recordings.stopAttemptVideo(operation, { discard: !video.keep });
         if (video.keep) registerVideos(artifactSink, segments);
       });
@@ -323,35 +323,40 @@ export class EngineHost {
   ): Promise<void> {
     const recordings = sessionRecordings(session, this.target.name);
     if (!recordings.spanRunning) return;
-    try {
-      await this.lifecycle(
-        'stopping the recording',
-        this.config.cleanupTimeout,
-        'CLEANUP_TIMEOUT',
-        NEVER_ABORTS,
-        (signal) => recordings.stopSpan(this.op(this.config.cleanupTimeout, signal), artifactSink),
-      );
-    } catch (cause) {
-      failure(cause);
-    }
+    await this.stopVideo('stopping the recording', { policy: 'required', keep: true }, failure, (operation) =>
+      recordings.stopSpan(operation, artifactSink),
+    );
   }
 
   private async stopVideo(
-    policy: VideoPolicy,
+    label: string,
+    video: NonNullable<SessionClose['video']>,
     failure: (cause: unknown) => void,
-    stop: (operation: EngineCall) => Promise<void>,
+    stop: (operation: EngineCall) => Promise<unknown>,
   ): Promise<void> {
+    let stopPending = false;
+    const collect = async (signal: AbortSignal) => {
+      try {
+        await stop(this.op(this.config.cleanupTimeout, signal));
+      } catch (cause) {
+        stopPending = videoWasDiscarded(cause) === false;
+        throw cause;
+      }
+    };
     try {
-      await this.lifecycle(
-        'stopping the video',
-        this.config.cleanupTimeout,
-        'CLEANUP_TIMEOUT',
-        NEVER_ABORTS,
-        (signal) => stop(this.op(this.config.cleanupTimeout, signal)),
-      );
+      await this.lifecycle(label, this.config.cleanupTimeout, 'CLEANUP_TIMEOUT', NEVER_ABORTS, collect);
     } catch (cause) {
-      if (policy !== 'required') return;
-      failure(cause);
+      if (video.policy === 'required') failure(cause);
+      if (!video.keep) return;
+      if (cause instanceof InfrastructureError && cause.code === 'CLEANUP_TIMEOUT') {
+        await new Promise<void>((afterAbortHandlers) => setImmediate(afterAbortHandlers));
+      }
+      if (!stopPending) return;
+      try {
+        await this.lifecycle('recovering the video', this.config.cleanupTimeout, 'CLEANUP_TIMEOUT', NEVER_ABORTS, collect);
+      } catch (recovery) {
+        if (video.policy === 'required') failure(recovery);
+      }
     }
   }
 

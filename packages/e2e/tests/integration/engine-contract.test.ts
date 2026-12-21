@@ -1270,6 +1270,32 @@ test('fails on purpose', async ({ screen }) => {
     60_000,
   );
 
+  it('recovers a retained attempt video after the engine acknowledges a stop timeout without hiding the cleanup error', async () => {
+    let stops = 0;
+    const fake = createFakeEngine({
+      video: true,
+      async onStopVideo(_index, { signal }) {
+        if (++stops !== 1) return;
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+        throw Object.assign(new Error('stop still pending'), { videoDiscarded: false });
+      },
+    });
+    const { outcome, project } = await runProject(
+      { 'tests/video.e2e.ts': PASSING_TEST },
+      { appUrl: APP_URL, config: { ...plainConfig(fake), cleanupTimeout: 500 }, runOptions: { video: 'on' } },
+    );
+    try {
+      const attempt = resultByTitle(outcome, 'taps a node').attempts[0]!;
+      expect(attempt.secondaryErrors).toMatchObject([{ code: 'CLEANUP_TIMEOUT', phase: 'cleanup' }]);
+      expect(outcome.exitCode).toBe(3);
+      expect(stops).toBe(2);
+      expect(videosOf(outcome, 'taps a node')).toMatchObject([{ redaction: 'incomplete', producer: { kind: 'attempt' } }]);
+      assertValidReport(outcome.report);
+    } finally {
+      project.cleanup();
+    }
+  });
+
   it(
     'a required video that fails to stop fails cleanup and exits 3 even though the test passed (#1231)',
     async () => {
@@ -1291,6 +1317,7 @@ test('fails on purpose', async ({ screen }) => {
       expect(attempt.secondaryErrors.find((error) => error.phase === 'cleanup')?.message).toContain(
         'video finalization exploded',
       );
+      expect(fake.operations.filter(({ method }) => method === 'artifacts.stopVideo')).toHaveLength(1);
       expect(outcome.exitCode).toBe(3);
       assertValidReport(outcome.report);
       project.cleanup();
