@@ -139,6 +139,11 @@ describe('screen.evaluate error boundaries', () => {
       prototype.valueOf = Object.setPrototypeOf(function valueOf() {}, Object.setPrototypeOf(function () {}, prototype));
       return Object.create(prototype);
     }`],
+    ['a borrowed native method with a fabricated function parent', `() => {
+      const prototype = Object.assign(Object.create(null), { sku: 42, valueOf: Object.prototype.valueOf });
+      Object.setPrototypeOf(prototype.valueOf, Object.setPrototypeOf(function () {}, prototype));
+      return Object.create(prototype);
+    }`],
     ['a constructor getter', `() => {
       const prototype = Object.defineProperty(Object.create(null), 'constructor', { get() { throw Error() } });
       Object.defineProperty(Object.prototype, 'value', { get() { throw Error() } });
@@ -148,7 +153,16 @@ describe('screen.evaluate error boundaries', () => {
     await expect(browser.shown.evaluate(source)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
 
-  it.each(['delete Object.prototype.constructor', 'Object.prototype.constructor = null'])(
+  it.each(['Array.isArray', 'Function.prototype'])('does not invoke a toString accessor on %s', async (object) => {
+    await page.setContent(`<script>Object.defineProperty(${object}, 'toString', { get() { throw Error() } })</script>`);
+    await expect(browser.shown.evaluate('42')).resolves.toBe(42);
+  });
+
+  it.each([
+    'delete Object.prototype.constructor',
+    'Object.prototype.constructor = null',
+    'delete Object.prototype.valueOf; delete Object.prototype.hasOwnProperty',
+  ])(
     'preserves plain iframe objects after %s', async (change) => {
       await page.setContent(`<iframe srcdoc="<script>window.draft = { sku: 42 }; ${change}</script>"></iframe>`);
       await expect(browser.shown.evaluate('frames[0].draft')).resolves.toEqual({ sku: 42 });

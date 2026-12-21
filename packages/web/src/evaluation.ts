@@ -103,13 +103,15 @@ type EvaluationReport =
 export function pageValueEncoder(): (root: unknown) => string | undefined {
   const { getOwnPropertyDescriptor, getPrototypeOf, hasOwn, keys, prototype: objectPrototype } = ({}).constructor as ObjectConstructor;
   const { isArray } = ([] as unknown[]).constructor as ArrayConstructor;
-  // oxlint-disable-next-line typescript/unbound-method -- inspect functions from other realms without calling them
-  const source = isArray.toString;
+  const localFunctionPrototype = getPrototypeOf(() => {}) as object;
+  const descriptorOfSource = getOwnPropertyDescriptor(localFunctionPrototype, 'toString');
+  const source: unknown = descriptorOfSource && hasOwn(descriptorOfSource, 'value') && descriptorOfSource.value;
   const hasFrameMethod = (prototype: object, name: string): boolean => {
     const descriptor = getOwnPropertyDescriptor(prototype, name);
     if (!descriptor || !hasOwn(descriptor, 'value') || typeof descriptor.value !== 'function') return false;
     const functionPrototype: unknown = getPrototypeOf(descriptor.value);
     if (typeof functionPrototype !== 'function' || getPrototypeOf(functionPrototype) !== prototype) return false;
+    if (typeof source !== 'function' || source.call(functionPrototype) !== source.call(localFunctionPrototype)) return false;
     const local = getOwnPropertyDescriptor(objectPrototype, name);
     return !!local && hasOwn(local, 'value') && typeof local.value === 'function' && source.call(descriptor.value) === source.call(local.value);
   };
@@ -149,7 +151,7 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
     const prototype: unknown = getPrototypeOf(value);
     if (!array && prototype !== null && prototype !== objectPrototype) {
       if (typeof prototype !== 'object' || getPrototypeOf(prototype) !== null) return invalid('must be JSON-safe');
-      if (!hasFrameMethod(prototype, 'valueOf') && !hasFrameMethod(prototype, 'hasOwnProperty')) return invalid('must be JSON-safe');
+      if (!hasFrameMethod(prototype, 'valueOf') && !hasFrameMethod(prototype, 'hasOwnProperty') && !hasFrameMethod(prototype, 'toString')) return invalid('must be JSON-safe');
     }
     for (let i = 0; i < ancestors.length; i++) {
       if (ancestors[i] === value) return invalid('contains a cycle');
