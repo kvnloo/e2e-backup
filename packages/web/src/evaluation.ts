@@ -103,17 +103,20 @@ type EvaluationReport =
 export function pageValueEncoder(): (root: unknown) => string | undefined {
   const { getOwnPropertyDescriptor, getPrototypeOf, hasOwn, keys, prototype: objectPrototype } = ({}).constructor as ObjectConstructor;
   const { isArray } = ([] as unknown[]).constructor as ArrayConstructor;
-  const localFunctionPrototype = getPrototypeOf(() => {}) as object;
-  const descriptorOfSource = getOwnPropertyDescriptor(localFunctionPrototype, 'toString');
-  const source: unknown = descriptorOfSource && hasOwn(descriptorOfSource, 'value') && descriptorOfSource.value;
-  const hasFrameMethod = (prototype: object, name: string): boolean => {
+  const ownData = (prototype: object, name: string): unknown => {
     const descriptor = getOwnPropertyDescriptor(prototype, name);
-    if (!descriptor || !hasOwn(descriptor, 'value') || typeof descriptor.value !== 'function') return false;
-    const functionPrototype: unknown = getPrototypeOf(descriptor.value);
+    return descriptor && hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+  };
+  const source = ownData(getPrototypeOf(() => {}) as object, 'toString');
+  const hasFrameMethod = (prototype: object, name: string): boolean => {
+    const method = ownData(prototype, name);
+    if (typeof method !== 'function' || typeof source !== 'function') return false;
+    const functionPrototype: unknown = getPrototypeOf(method);
     if (typeof functionPrototype !== 'function' || getPrototypeOf(functionPrototype) !== prototype) return false;
-    if (typeof source !== 'function' || source.call(functionPrototype) !== source.call(localFunctionPrototype)) return false;
-    const local = getOwnPropertyDescriptor(objectPrototype, name);
-    return !!local && hasOwn(local, 'value') && typeof local.value === 'function' && source.call(descriptor.value) === source.call(local.value);
+    const frameSource = ownData(functionPrototype, 'toString');
+    if (typeof frameSource !== 'function' || getPrototypeOf(frameSource) !== functionPrototype || source.call(frameSource) !== source.call(source)) return false;
+    const local = ownData(objectPrototype, name);
+    return typeof local === 'function' && source.call(method) === source.call(local);
   };
   // oxlint-disable-next-line typescript/unbound-method -- captured before any page code runs and called with .call on each string
   const charCodeAt = ''.charCodeAt;

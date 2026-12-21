@@ -139,11 +139,6 @@ describe('screen.evaluate error boundaries', () => {
       prototype.valueOf = Object.setPrototypeOf(function valueOf() {}, Object.setPrototypeOf(function () {}, prototype));
       return Object.create(prototype);
     }`],
-    ['a borrowed native method with a fabricated function parent', `() => {
-      const prototype = Object.assign(Object.create(null), { sku: 42, valueOf: Object.prototype.valueOf });
-      Object.setPrototypeOf(prototype.valueOf, Object.setPrototypeOf(function () {}, prototype));
-      return Object.create(prototype);
-    }`],
     ['a constructor getter', `() => {
       const prototype = Object.defineProperty(Object.create(null), 'constructor', { get() { throw Error() } });
       Object.defineProperty(Object.prototype, 'value', { get() { throw Error() } });
@@ -152,6 +147,16 @@ describe('screen.evaluate error boundaries', () => {
   ])('rejects a result with %s even when its prototype inherits from null', async (_, source) => {
     await expect(browser.shown.evaluate(source)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
   });
+
+  it.each(['function () {}', 'function () {}.bind(null)', 'new Proxy(function () {}, {})'])(
+    'rejects a borrowed native method with a fabricated parent %s', async (parent) => {
+      await expect(browser.shown.evaluate(`() => {
+        const prototype = Object.assign(Object.create(null), { sku: 42, valueOf: Object.prototype.valueOf });
+        Object.setPrototypeOf(prototype.valueOf, Object.setPrototypeOf(${parent}, prototype));
+        return Object.create(prototype);
+      }`)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    },
+  );
 
   it.each(['Array.isArray', 'Function.prototype'])('does not invoke a toString accessor on %s', async (object) => {
     await page.setContent(`<script>Object.defineProperty(${object}, 'toString', { get() { throw Error() } })</script>`);
