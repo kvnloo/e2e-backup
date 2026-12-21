@@ -1519,6 +1519,59 @@ describe('a covered target', () => {
     expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(2);
   });
 
+  it('retries a covered tap right after another action when the first try spent its time waiting for the screen to settle', async () => {
+    const h = harness({ transition: 500 });
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.filter((node) => node.label !== 'About') }));
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    coveredFor(h, 'interactions.press', 1);
+    const about = await located(h, ABOUT);
+    const startedAt = Date.now();
+
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(500);
+    expect(h.fake.calls.filter((call) => call.method === 'interactions.press').map((call) => call.args)).toEqual([
+      { ref: '@e3' },
+      { ref: formatPinnedRef('@e4', 2) },
+      { ref: formatPinnedRef('@e4', 3) },
+    ]);
+  });
+
+  it('fails a paced digit fill that stays covered with the cover, not the pace the budget cannot fit', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    coveredFor(h, 'interactions.fill', Infinity);
+    const search = await located(h, SEARCH);
+
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '0123456789', sensitive: false }, test())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: `perform fill failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
+    });
+
+    expect(h.fake.methods().filter((method) => method === 'interactions.fill').length).toBeGreaterThan(1);
+  });
+
+  it('fails a covered paced digit fill with the cover when the retry\'s capture leaves too little time for the pace', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    coveredFor(h, 'interactions.fill', Infinity);
+    const search = await located(h, SEARCH);
+    let captures = 0;
+    h.fake.respond('capture.snapshot', () => {
+      captures += 1;
+      // oxlint-disable-next-line e2e/no-test-sleep -- a fake modeling a slow capture, driven by the fake timers
+      return captures === 1 ? SETTINGS_SNAPSHOT : new Promise((resolve) => setTimeout(() => resolve(SETTINGS_SNAPSHOT), 300));
+    });
+
+    await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '0123456789', sensitive: false }, test())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: `perform fill failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
+    });
+
+    expect(h.fake.methods().filter((method) => method === 'interactions.fill')).toHaveLength(1);
+  });
+
   it('fills a covered field once the cover is gone', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
@@ -1746,7 +1799,7 @@ describe('a covered target', () => {
     let captures = 0;
     h.fake.respond('capture.snapshot', () => {
       captures += 1;
-      const keyboard = captures === 1 ? { kind: 'visible', frame: { x: 0, y: 583, width: 390, height: 261 } } : { kind: 'absent' };
+      const keyboard = captures === 1 ? { kind: 'visible', frame: { x: 0, y: 100, width: 390, height: 744 } } : { kind: 'absent' };
       return { ...SETTINGS_SNAPSHOT, refsGeneration: captures, keyboard };
     });
     const about = await located(h, ABOUT);
@@ -1838,7 +1891,7 @@ describe('a covered target', () => {
     expect(h.fake.calls.filter((call) => call.method === 'interactions.press').map((call) => call.args)).toEqual([{ ref }, { ref }]);
   });
 
-  it('reports a locator that matches more than one node after the cover as stale, so the harness reports it ambiguous', async () => {
+  it('fails a covered tap as stale when its locator matches more than one node after the cover', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
     coveredFor(h, 'interactions.press', Infinity);
@@ -1864,7 +1917,7 @@ describe('a covered target', () => {
     expect(h.fake.methods().filter((method) => method === 'interactions.drag')).toHaveLength(1);
   });
 
-  it('drags again by both locators once the cover is gone, and not at all to a drop target from an observation', async () => {
+  it('drags again by both locators once the cover is gone', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
     coveredFor(h, 'interactions.drag', 1);
@@ -1877,14 +1930,21 @@ describe('a covered target', () => {
       { source: formatPinnedRef('@e4', 2), destination: formatPinnedRef('@e3', 2) },
       { source: formatPinnedRef('@e4', 3), destination: formatPinnedRef('@e3', 3) },
     ]);
-
-    coveredFor(h, 'interactions.drag', 1);
-    const source = await located(h, ABOUT);
-    const observedBack = await observed(h, 'Back');
-    await expect(h.handle.perform!(source.ref, { kind: 'dragTo', target: observedBack.ref }, test())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
   });
 
-  it('reports a covered control that left the screen as stale, so the locator resolves it again', async () => {
+  it('does not drag again to a drop target from an observation', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    coveredFor(h, 'interactions.drag', 1);
+    const about = await located(h, ABOUT);
+    const back = await observed(h, 'Back');
+
+    await expect(h.handle.perform!(about.ref, { kind: 'dragTo', target: back.ref }, test())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
+
+    expect(h.fake.methods().filter((method) => method === 'interactions.drag')).toHaveLength(1);
+  });
+
+  it('fails a covered tap as stale when its control left the screen', async () => {
     const h = harness({ transition: 0 });
     await openHandle(h);
     coveredFor(h, 'interactions.press', Infinity);
