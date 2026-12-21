@@ -175,7 +175,7 @@ export function foldLastRun(current: Report, lastRun: Report): Report {
       for (const prior of history) {
         if (prior.serialGroupId === undefined || prior.serialGroupId === group.id) continue;
         const old = beforeGroups.get(prior.serialGroupId);
-        if (old !== undefined && !groups.has(old) && JSON.stringify(old.titlePath) === JSON.stringify(group.titlePath)) groups.add(old);
+        if (old !== undefined && (prior !== previous || JSON.stringify(old.titlePath) === JSON.stringify(group.titlePath))) groups.add(old);
       }
       if (groups.size > 0) absorbed.set(group.id, groups);
     }
