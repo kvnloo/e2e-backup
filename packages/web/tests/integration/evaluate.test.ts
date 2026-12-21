@@ -123,6 +123,19 @@ describe('screen.evaluate error boundaries', () => {
     await expect(browser.shown.evaluate('() => { const cart = {}; cart.self = cart; return cart; }')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT', message: 'evaluate result contains a cycle' });
   });
 
+  it.each([
+    ['a class extending null', 'new (class Draft extends null { constructor() { return Object.create(new.target.prototype) } get sku() { return 42 } })()'],
+    ['a custom prototype', 'Object.create(Object.assign(Object.create(null), { sku: 42 }))'],
+    ['a borrowed constructor', 'Object.create(Object.assign(Object.create(null), { constructor: Object }))'],
+    ['a constructor getter', `() => {
+      const prototype = Object.defineProperty(Object.create(null), 'constructor', { get() { throw Error() } });
+      Object.defineProperty(Object.prototype, 'value', { get() { throw Error() } });
+      return Object.create(prototype);
+    }`],
+  ])('rejects a result with %s even when its prototype inherits from null', async (_, source) => {
+    await expect(browser.shown.evaluate(source)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
   it('returns JSON only', async () => {
     await page.setContent('<div></div><iframe srcdoc="<script>window.draft = { text: \'hello\' }; window.saved = new Date(0);</script>"></iframe>');
     await expect(browser.shown.evaluate('frames[0].draft')).resolves.toEqual({ text: 'hello' });

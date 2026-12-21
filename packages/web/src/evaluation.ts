@@ -101,7 +101,7 @@ type EvaluationReport =
   | { ok: false; invalid: string };
 
 export function pageValueEncoder(): (root: unknown) => string | undefined {
-  const { getPrototypeOf, keys } = ({}).constructor as ObjectConstructor;
+  const { getOwnPropertyDescriptor, getPrototypeOf, hasOwn, keys, prototype: objectPrototype } = ({}).constructor as ObjectConstructor;
   const { isArray } = ([] as unknown[]).constructor as ArrayConstructor;
   // oxlint-disable-next-line typescript/unbound-method -- captured before any page code runs and called with .call on each string
   const charCodeAt = ''.charCodeAt;
@@ -137,7 +137,13 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
     }
     const array = isArray(value);
     const prototype: unknown = getPrototypeOf(value);
-    if (!array && prototype !== null && getPrototypeOf(prototype) !== null) return invalid('must be JSON-safe');
+    if (!array && prototype !== null && prototype !== objectPrototype) {
+      if (getPrototypeOf(prototype) !== null) return invalid('must be JSON-safe');
+      const descriptor = getOwnPropertyDescriptor(prototype, 'constructor');
+      if (!descriptor || !hasOwn(descriptor, 'value') || typeof descriptor.value !== 'function') return invalid('must be JSON-safe');
+      const functionPrototype: unknown = getPrototypeOf(descriptor.value);
+      if (typeof functionPrototype !== 'function' || getPrototypeOf(functionPrototype) !== prototype) return invalid('must be JSON-safe');
+    }
     for (let i = 0; i < ancestors.length; i++) {
       if (ancestors[i] === value) return invalid('contains a cycle');
     }
