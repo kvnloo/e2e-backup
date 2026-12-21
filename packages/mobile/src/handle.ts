@@ -1,4 +1,4 @@
-import { customLocator, type EngineCall, type EngineSessionHandle, type EngineStorageData, type RevocableHandle } from '@e2e-dev/core/engine';
+import { customLocator, type EngineCall, type EngineSessionHandle, type EngineStorageData, type EngineVideoStreamOptions, type RevocableHandle } from '@e2e-dev/core/engine';
 import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
 import { contextMembers, deviceMetadata } from './device.ts';
 import type { MobileExtension } from './engine.ts';
@@ -63,6 +63,12 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
     },
     startFrames: async (options, call) => held.value.startFrames(options, call),
     stopFrames: async (call) => held.current?.stopFrames(call),
+    ...(held.value.supportsNativeVideoStream
+      ? {
+          startVideoStream: async (options: EngineVideoStreamOptions, call: EngineCall) => held.value.startVideoStream(options, call),
+          stopVideoStream: async (call: EngineCall) => held.current?.stopVideoStream(call),
+        }
+      : {}),
     artifacts: {
       screenshot: (options, call) => operate(held, 'screenshot', call, (surface, budget) => surface.screenshot(options, call, budget)),
       startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),

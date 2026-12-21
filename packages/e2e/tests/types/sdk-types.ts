@@ -120,7 +120,7 @@ import { electron } from '../../../electron/dist/engine-entry.js';
 import { web as webEngine, type FrameScreen, type WebFixtures, type WebScreen } from '@e2e-dev/web';
 import type { WindowScreen } from '@e2e-dev/core';
 import { locatorBrand, secretBrand } from '@e2e-dev/core/lib/internal/brands';
-import { callAborted, CallBudget, defineEngine, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from '../../src/engine/index.ts';
+import { callAborted, CallBudget, createAnnexBParser, defineEngine, raceAbort, translateCallFailure, waitDeadline, type CallFailureTranslation } from '../../src/engine/index.ts';
 // @ts-expect-error isDefinedTool left e2e/agent: config loading checks each tools entry itself
 import { isDefinedTool } from '../../src/agent/public.ts';
 // @ts-expect-error createAgent left e2e/agent: an agents entry is the plain object it took
@@ -3602,5 +3602,38 @@ screen.getByRole('button').stream satisfies never;
     call satisfies EngineCall;
   },
   stopFrames: async () => undefined,
+  dispose: async () => undefined,
+}) satisfies EngineSessionHandle;
+void (async () => {
+  const video = screen.stream.video({ codec: 'h264', maxFps: 15, maxLongSide: 1280, bitrate: 1_500_000, keyframeIntervalMs: 2_000, signal: AbortSignal.timeout(1_000) });
+  video satisfies ReadableStream<import('../../src/index.ts').ScreenVideoChunk>;
+  for await (const chunk of video) {
+    chunk.type satisfies 'key' | 'delta';
+    chunk.data satisfies Uint8Array;
+    chunk.redaction satisfies 'incomplete';
+    if (chunk.config !== undefined) {
+      chunk.config satisfies import('../../src/index.ts').ScreenVideoConfig;
+      chunk.config.description satisfies Uint8Array;
+      chunk.config.scale satisfies number;
+    }
+  }
+})();
+({ codec: 'h264' }) satisfies import('../../src/index.ts').ScreenVideoOptions;
+// @ts-expect-error codec is required: no implicit default
+screen.stream.video({});
+// @ts-expect-error only h264 is supported
+screen.stream.video({ codec: 'vp9' });
+({
+  startVideoStream: async (videoOptions: import('../../src/engine/index.ts').EngineVideoStreamOptions, call: EngineCall) => {
+    const parser = createAnnexBParser({ onChunk: (chunk) => videoOptions.onChunk(chunk), scale: 2 });
+    parser.push(new Uint8Array([0, 0, 0, 1, 0x67]), Date.now());
+    parser.flush();
+    videoOptions.onChunk({ type: 'delta', data: new Uint8Array(1), timestamp: Date.now() } satisfies import('../../src/engine/index.ts').EngineVideoChunk);
+    videoOptions.codec satisfies 'h264';
+    videoOptions.onClear?.();
+    videoOptions.onError?.(new Error('encoder gone'));
+    call satisfies EngineCall;
+  },
+  stopVideoStream: async () => undefined,
   dispose: async () => undefined,
 }) satisfies EngineSessionHandle;

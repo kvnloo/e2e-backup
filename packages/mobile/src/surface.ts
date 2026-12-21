@@ -16,6 +16,7 @@ import {
   type EngineDisposeOptions,
   type EngineEvent,
   type EngineFramesOptions,
+  type EngineVideoStreamOptions,
   type EngineObserveOptions,
   type EngineScreenshotOptions,
   type EngineLaunchOptions,
@@ -68,6 +69,7 @@ import { assertAppId, linkLabel } from './links.ts';
 import { previousLocale, requireLocale } from './locale.ts';
 import { ambientDaemonIsLocal, type DevicePool } from './pool.ts';
 import { FrameStream, type FrameShot, type LocalDevice } from './frame-stream.ts';
+import { VideoStream } from './video-stream.ts';
 import { bootRequest, untilAborted } from './warm.ts';
 import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
 import { createLeaseStorageBackend, isValidAppId, MobileStateLifecycle, receiptDirectory } from './state/lifecycle.ts';
@@ -512,6 +514,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private localDevice: LocalDevice | undefined;
   private frames: FrameStream | undefined;
+  private video: VideoStream | undefined;
 
   constructor(
     readonly options: MobileOptions<Platform>,
@@ -532,6 +535,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   get supportsStorage(): boolean {
     return this.stateLifecycle.hasBackend;
+  }
+
+  get supportsNativeVideoStream(): boolean {
+    return this.options.platform === 'android' && this.localDevice !== undefined;
   }
 
   get pinnedApp(): string | undefined {
@@ -820,7 +827,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   async close(options: Pick<EngineDisposeOptions, 'signal' | 'timeoutMs'>): Promise<void> {
     const { signal } = options;
-    if (this.frames !== undefined) await untilAborted(this.frames.stop(), signal);
+    if (this.frames !== undefined || this.video !== undefined) await untilAborted(Promise.all([this.frames?.stop(), this.video?.stop()]), signal);
     const dangling = this.recording;
     const videoDir = this.handle?.videoDir;
     const recordings = this.handle?.recordings ?? [];
@@ -902,6 +909,20 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   async stopFrames(call: EngineCall): Promise<void> {
     if (this.frames !== undefined) await raceAbort(this.frames.stop(), call.signal, 'stopping live frames');
+  }
+
+  async startVideoStream(options: EngineVideoStreamOptions, call: EngineCall): Promise<void> {
+    this.openHandle('startVideoStream');
+    this.requireClient();
+    this.video ??= new VideoStream({
+      pixelUnits: this.options.coordinates === 'px',
+      local: () => (this.options.platform === 'android' ? this.localDevice : undefined),
+    });
+    await this.video.start(options, call.signal);
+  }
+
+  async stopVideoStream(call: EngineCall): Promise<void> {
+    if (this.video !== undefined) await raceAbort(this.video.stop(), call.signal, 'stopping live video');
   }
 
   private frameShot(signal: AbortSignal): Promise<FrameShot> {
@@ -1061,8 +1082,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const handle = this.handle;
     this.handle = undefined;
     const frames = this.frames;
+    const video = this.video;
     this.frames = undefined;
-    if (frames !== undefined) await untilAborted(frames.stop(), signal);
+    this.video = undefined;
+    if (frames !== undefined || video !== undefined) await untilAborted(Promise.all([frames?.stop(), video?.stop()]), signal);
     this.localDevice = undefined;
     const halfBudget = (): AbortSignal => (timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.floor(timeoutMs / 2)))]));
     let restoreFailure: { readonly cause: unknown } | undefined;

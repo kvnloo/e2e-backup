@@ -425,7 +425,7 @@ async function androidLogicalLongSide(run: Run, tools: FrameTools, { adb, serial
   return long / (Number(density[1]) / 160);
 }
 
-async function killRemote(tools: FrameTools, { adb, serial }: AndroidTools, pid: string): Promise<void> {
+export async function killRemote(tools: FrameTools, { adb, serial }: Pick<AndroidTools, 'adb' | 'serial'>, pid: string): Promise<void> {
   const child = tools.spawn(adb, ['-s', serial, 'shell', `kill ${pid} 2>/dev/null`], 'ignore');
   child.on('error', () => undefined);
   await collect(child, KILL_GRACE_MS);
@@ -686,7 +686,7 @@ function exited(child: ChildProcess): Promise<{ readonly code: number | null }> 
   });
 }
 
-function spawned(child: ChildProcess): Promise<boolean> {
+export function spawned(child: ChildProcess): Promise<boolean> {
   if (child.pid !== undefined) return Promise.resolve(true);
   return new Promise((resolve) => {
     child.once('spawn', () => resolve(true));
@@ -694,7 +694,7 @@ function spawned(child: ChildProcess): Promise<boolean> {
   });
 }
 
-async function terminate(child: ChildProcess): Promise<void> {
+export async function terminate(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (child.pid === undefined) {
     const up = spawned(child);
@@ -707,14 +707,14 @@ async function terminate(child: ChildProcess): Promise<void> {
   await settleWithin(exit, KILL_GRACE_MS);
 }
 
-async function collect(child: ChildProcess, timeoutMs: number): Promise<string> {
+export async function collect(child: ChildProcess, timeoutMs: number): Promise<string> {
   const chunks: Buffer[] = [];
   child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk));
   if (!(await settleWithin(exited(child), timeoutMs))) await terminate(child);
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function settleWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
+export async function settleWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), ms);
@@ -769,7 +769,7 @@ function latestOnly<A extends unknown[]>(work: (...args: A) => Promise<void>): (
 const found = new Map<string, Promise<string | undefined>>();
 const passthroughs = new Map<string, Promise<'-fps_mode' | '-vsync'>>();
 
-const hostTools: FrameTools = {
+export const hostTools: FrameTools = {
   find(tool) {
     let lookup = found.get(tool);
     if (lookup === undefined) {

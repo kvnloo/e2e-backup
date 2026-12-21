@@ -45,6 +45,8 @@ describe('HandleSession.open refuses a half-declared handle', () => {
       [{ startFrames: noop }, 'must declare startFrames and stopFrames together'],
       [{ stopFrames: noop }, 'must declare startFrames and stopFrames together'],
       [{ startFrames: noop, stopFrames: true }, 'must give startFrames and stopFrames as functions'],
+      [{ startVideoStream: noop }, 'must declare startVideoStream and stopVideoStream together'],
+      [{ startVideoStream: noop, stopVideoStream: true }, 'must give startVideoStream and stopVideoStream as functions'],
     ] as const;
     for (const [members, problem] of cases) {
       const disposed: string[] = [];

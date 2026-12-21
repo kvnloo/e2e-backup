@@ -122,7 +122,8 @@ These calls fail with `POLICY_DENIED`.
   `agent.assert` and a failure keep none, and `vision: 'only'` is
   `POLICY_DENIED`.
 - A [`video`](/reference/config#video) you turn on, and a
-  [`screen.stream.frames()`](/reference/screen#screen-stream-frames) stream
+  [`screen.stream.frames()`](/reference/screen#screen-stream-frames) or
+  [`screen.stream.video()`](/reference/screen#screen-stream-video) stream
   you read, show the browser wherever it goes, a file outside the directory
   included.
 - The directory of the app's file is the whole readable scope. In a project
@@ -364,9 +365,11 @@ Redaction matches strings. These pass through:
 - video: it masks nothing and is labeled `redaction: "incomplete"`. A
   recording a hosted browser or device service keeps stays with that
   service, and the report holds only its URL,
-- live frames from [`screen.stream.frames()`](/reference/screen#screen-stream-frames):
+- live frames from [`screen.stream.frames()`](/reference/screen#screen-stream-frames)
+  and live video from [`screen.stream.video()`](/reference/screen#screen-stream-video):
   like video, they mask nothing and carry `redaction: "incomplete"`. They
-  only flow when your test code asks for them,
+  only flow when your test code asks for them, and e2e never sends them to
+  a model,
 - in an `e2e explore --changed-since` brief, a run of fewer than 8
   characters of a value, such as a short last line of a multiline key that
   git prints on a line of its own,

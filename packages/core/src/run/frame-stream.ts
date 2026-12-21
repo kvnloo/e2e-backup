@@ -5,10 +5,11 @@ import { ConfigurationError, TestError, translateEngineError } from '../internal
 import { isAbortSignal, isPlainObject, rejectUnknownOptions } from '../internal/options.ts';
 import { MAX_TIMER_MS } from '../internal/time.ts';
 import type { ScreenFrame, ScreenFramesOptions, ScreenStream } from '../types.ts';
+import { settledStream, videoStream } from './video-stream.ts';
 
 const API = 'screen.stream.frames';
 
-export function screenStream(session: Pick<TargetSession, 'frameStream'>, targetName: string, ended: AbortSignal): ScreenStream {
+export function screenStream(session: Pick<TargetSession, 'frameStream' | 'videoStream'>, targetName: string, ended: AbortSignal): ScreenStream {
   return {
     frames(given?: ScreenFramesOptions): ReadableStream<ScreenFrame> {
       const options = readOptions(given);
@@ -21,6 +22,7 @@ export function screenStream(session: Pick<TargetSession, 'frameStream'>, target
       if (ended.aborted) return settledStream(undefined);
       return readerStream(route, ended, options);
     },
+    video: (options) => videoStream(session.videoStream, targetName, ended, options),
   };
 }
 
@@ -41,18 +43,6 @@ function readOptions(options: unknown): ScreenFramesOptions {
     throw new TestError('INVALID_ARGUMENT', `${API}() options.signal must be an AbortSignal`);
   }
   return { maxFps, maxLongSide, signal };
-}
-
-function settledStream(ended: { readonly failure: unknown } | undefined): ReadableStream<ScreenFrame> {
-  return new ReadableStream<ScreenFrame>(
-    {
-      start(controller) {
-        if (ended === undefined) controller.close();
-        else controller.error(ended.failure);
-      },
-    },
-    { highWaterMark: 0 },
-  );
 }
 
 function readerStream(route: FrameStreamRoute, ended: AbortSignal, { maxFps, maxLongSide, signal }: ScreenFramesOptions): ReadableStream<ScreenFrame> {

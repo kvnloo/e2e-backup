@@ -12,7 +12,7 @@ import type {
   ViewportPoint,
   ViewportSize,
 } from './contract.ts';
-import type { EngineExtension, EngineFrame, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
+import type { EngineExtension, EngineFrame, EngineObserveOptions, EngineVideoChunk, EngineVideoConfig, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { LogLevel, LogLocation, ScreenScope } from '../types.ts';
 
 export type * from './contract.ts';
@@ -232,6 +232,26 @@ export interface FrameStreamRoute {
   attach(subscriber: FrameSubscriber): () => void;
 }
 
+export interface LiveVideoConfig extends EngineVideoConfig {
+  readonly scale: number;
+}
+
+export interface VideoSubscriber {
+  readonly maxFps?: number | undefined;
+  readonly maxLongSide?: number | undefined;
+  readonly bitrate?: number | undefined;
+  readonly keyframeIntervalMs?: number | undefined;
+  chunk(chunk: EngineVideoChunk, config: LiveVideoConfig): void;
+  clear?(): void;
+  end(ended?: { readonly failure: unknown }): void;
+}
+
+export interface VideoStreamRoute {
+  readonly supported: boolean;
+  attach(subscriber: VideoSubscriber): () => void;
+  resync(subscriber: VideoSubscriber): void;
+}
+
 export interface EnvironmentFacts {
   push(facts: Readonly<Record<string, string>>): void;
   read(redact: (text: string) => string): Readonly<Record<string, string>> | undefined;
@@ -266,6 +286,7 @@ export interface TargetSession {
   readonly environment: EnvironmentFacts;
   readonly downloads: DownloadRoute;
   readonly frameStream: FrameStreamRoute;
+  readonly videoStream: VideoStreamRoute;
   readonly captureState?: ((operation: EngineCall) => Promise<EngineStorageData>) | undefined;
   readonly restoreState?: ((state: EngineStorageData, operation: SessionCall) => Promise<void>) | undefined;
   throwPending(): void;

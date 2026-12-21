@@ -119,6 +119,7 @@ export function handleShapeProblem(handle: EngineSessionHandle): string | undefi
     [handle.performAt !== undefined, handle.pointerActions !== undefined, 'declare performAt and pointerActions together'],
     [handle.artifacts?.startVideo !== undefined, handle.artifacts?.stopVideo !== undefined, 'declare artifacts.startVideo and stopVideo together'],
     [handle.startFrames !== undefined, handle.stopFrames !== undefined, 'declare startFrames and stopFrames together'],
+    [handle.startVideoStream !== undefined, handle.stopVideoStream !== undefined, 'declare startVideoStream and stopVideoStream together'],
   ];
   for (const [one, other, rule] of pairs) if (one !== other) return `must ${rule}`;
   if (handle.perform !== undefined && (typeof handle.perform !== 'function' || !kinds(handle.actions))) return 'must give perform with a non-empty actions.kinds';
@@ -143,6 +144,7 @@ export function handleShapeProblem(handle: EngineSessionHandle): string | undefi
   if (handle.screens !== undefined && typeof handle.observe !== 'function') return 'declares screens without observe';
   if (handle.artifacts?.startVideo !== undefined && (typeof handle.artifacts.startVideo !== 'function' || typeof handle.artifacts.stopVideo !== 'function')) return 'must give artifacts.startVideo and stopVideo as functions';
   if (handle.startFrames !== undefined && (typeof handle.startFrames !== 'function' || typeof handle.stopFrames !== 'function')) return 'must give startFrames and stopFrames as functions';
+  if (handle.startVideoStream !== undefined && (typeof handle.startVideoStream !== 'function' || typeof handle.stopVideoStream !== 'function')) return 'must give startVideoStream and stopVideoStream as functions';
   if (handle.measureViewportIntersection !== undefined) {
     if (typeof handle.measureViewportIntersection !== 'function') return 'declares measureViewportIntersection as a non-function';
     if (typeof handle.locate !== 'function') return 'declares measureViewportIntersection without locate';

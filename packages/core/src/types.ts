@@ -660,6 +660,61 @@ export interface ScreenStream {
    * The stream closes when the attempt ends.
    */
   frames(options?: ScreenFramesOptions): ReadableStream<ScreenFrame>;
+  /**
+   * Streams live unmasked H.264 video chunks of the active screen as a Web
+   * `ReadableStream`, ready for WebCodecs `VideoDecoder` / `EncodedVideoChunk`.
+   * Each reader starts on a `'key'` chunk carrying `config`; slow readers drop
+   * stale GOPs and resume at the next keyframe rather than corrupting decode.
+   * Call `video()` per consumer instead of `tee()`. Throws
+   * `UNSUPPORTED_CAPABILITY` synchronously when the engine streams neither
+   * video nor frames; engines that stream only frames are encoded with
+   * `ffmpeg` (`E2E_FFMPEG_PATH` or `PATH`, built with libx264). The stream
+   * closes when the attempt ends.
+   */
+  video(options: ScreenVideoOptions): ReadableStream<ScreenVideoChunk>;
+}
+
+/** Options of `screen.stream.video()`. */
+export interface ScreenVideoOptions {
+  /** Video codec. Currently only `'h264'` is supported. */
+  readonly codec: 'h264';
+  /** Cap encoded frame rate per second. Readers share the highest rate any of them asks for. */
+  readonly maxFps?: number | undefined;
+  /** Requested ceiling on the longer side in pixels; never upscales. Readers share the largest size any of them asks for. */
+  readonly maxLongSide?: number | undefined;
+  /** Target video bitrate in bits per second. */
+  readonly bitrate?: number | undefined;
+  /** Maximum interval between keyframes in milliseconds. */
+  readonly keyframeIntervalMs?: number | undefined;
+  /** Stops the stream from outside a locked `for await` loop. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** What `VideoDecoder.configure()` needs to decode the chunks that follow. */
+export interface ScreenVideoConfig {
+  /** WebCodecs codec string derived from SPS bytes, e.g. `'avc1.42E01F'`. */
+  readonly codec: string;
+  /** ISO/IEC 14496-15 `AVCDecoderConfigurationRecord` (`avcC`) bytes for `VideoDecoder.configure()`. */
+  readonly description: Uint8Array;
+  /** Encoded image width in pixels. */
+  readonly width: number;
+  /** Encoded image height in pixels. */
+  readonly height: number;
+  /** Encoded image pixels per logical pixel, the unit `screen.tapAt` points are in. */
+  readonly scale: number;
+}
+
+/** One encoded access unit of the live video. */
+export interface ScreenVideoChunk {
+  readonly type: 'key' | 'delta';
+  /** AVCC 4-byte length-prefixed H.264 access unit bytes. */
+  readonly data: Uint8Array;
+  /** Milliseconds since the Unix epoch when presented. */
+  readonly timestamp: number;
+  /** Present on the first keyframe and whenever SPS/PPS, dimensions, or scale change. */
+  readonly config?: ScreenVideoConfig | undefined;
+  /** Live video streams are unmasked, matching `screen.startRecording()`. */
+  readonly redaction: 'incomplete';
 }
 
 /** Options of `screen.stream.frames()`. */

@@ -9,7 +9,7 @@ export function screenLifecycle(build: () => AppLifecycle): Pick<Screen, ScreenL
     screenshot: (labelOrOptions?: string | ScreenScreenshotOptions, options?: ScreenScreenshotOptions) => lifecycle().screenshot(labelOrOptions, options),
     startRecording: (options) => lifecycle().startRecording(options),
     stopRecording: () => lifecycle().stopRecording(),
-    stream: { frames: (options) => lifecycle().stream.frames(options) },
+    stream: { frames: (options) => lifecycle().stream.frames(options), video: (options) => lifecycle().stream.video(options) },
     navigate: (url, options) => lifecycle().navigate(url, options),
     back: (options) => lifecycle().back(options),
   };
