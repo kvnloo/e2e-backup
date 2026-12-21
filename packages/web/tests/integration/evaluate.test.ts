@@ -149,6 +149,13 @@ describe('screen.evaluate error boundaries', () => {
       .rejects.toMatchObject({ code: 'EVALUATE_FAILED', category: 'test' });
   });
 
+  it('returns each object the page returned once the page replaced Map with one that lacks methods or lies', async () => {
+    await page.setContent('<script>window.Map = class {};</script>');
+    await expect(browser.shown.evaluate('() => { const item = { sku: "a" }; return [item, item]; }')).resolves.toEqual([{ sku: 'a' }, { sku: 'a' }]);
+    await page.setContent('<script>window.Map = class { set(key, id) { this.last = id; } get() { return this.last >= 1 ? 1 : undefined; } };</script>');
+    await expect(browser.shown.evaluate('() => [{ sku: "a" }, { sku: "b" }]')).resolves.toEqual([{ sku: 'a' }, { sku: 'b' }]);
+  });
+
   it('runs keepNames output after the code deleted Object', async () => {
     await expect(browser.shown.evaluate('() => { delete window.Object; return __name(() => 1, "pick").name; }')).resolves.toBe('pick');
   });

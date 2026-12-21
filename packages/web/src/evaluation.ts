@@ -120,7 +120,27 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
   };
   const ancestors: object[] = [];
   let seen: Map<object, number> | undefined;
+  const unshared = (): Record<number, object> => ({ __proto__: null }) as Record<number, object>;
+  let started = unshared();
   let written = 0;
+  const writtenAt = (value: object): number | undefined => {
+    try {
+      const at = seen?.get(value);
+      return typeof at === 'number' && started[at] === value ? at : undefined;
+    } catch {
+      seen = undefined;
+      return undefined;
+    }
+  };
+  const start = (value: object): void => {
+    started[written] = value;
+    try {
+      seen?.set(value, written);
+    } catch {
+      seen = undefined;
+    }
+    written += 1;
+  };
   const encode = (value: unknown): string => {
     if (value === null) return 'null';
     switch (typeof value) {
@@ -142,10 +162,9 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
     for (let i = 0; i < ancestors.length; i++) {
       if (ancestors[i] === value) return invalid('contains a cycle');
     }
-    const at = seen?.get(value);
+    const at = writtenAt(value);
     if (at !== undefined) return `[2,${at}]`;
-    seen?.set(value, written);
-    written += 1;
+    start(value);
     ancestors[ancestors.length] = value;
     let text = '';
     if (array) {
@@ -163,6 +182,7 @@ export function pageValueEncoder(): (root: unknown) => string | undefined {
   return (root) => {
     if (root === undefined) return undefined;
     ancestors.length = 0;
+    started = unshared();
     written = 0;
     try {
       seen = new Map();
