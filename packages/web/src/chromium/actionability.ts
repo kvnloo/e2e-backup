@@ -170,7 +170,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | { 
     if (first === ENDED || target.call.signal.aborted) return reason;
     if (!first.hit) return scrollUncoveredFrame();
     if (typeof enabled === 'object') {
-      return { point: whole(first.point), local: checked.point, ownBox: checked.ownBox };
+      return { point: first.point, local: checked.point, ownBox: checked.ownBox };
     }
     const framesToTick = [...first.ancestorFrameIds, target.frameId];
     const ticked = await beforeDeadline(target, waitFrames(target.page, framesToTick));
@@ -191,7 +191,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | { 
       if (frameMoved(second, third)) return 'the frame it is in is still moving';
       settled = third;
     }
-    return { point: whole(settled.point), local: checked.point, ownBox: checked.ownBox };
+    return { point: settled.point, local: checked.point, ownBox: checked.ownBox };
   };
   await pollCondition({
     deadline: target.deadline,
@@ -266,7 +266,7 @@ export async function missedUnderPointer(target: NodeTarget, found: ActionableTa
     return pressable.ok ? undefined : `the element moved, was covered, or stopped taking the action as the pointer reached it: ${pressable.reason}`;
   }
   const placed = await toPage(target.page, target.frameId, found.local);
-  const now = whole(placed.point);
+  const now = placed.point;
   if (!placed.hit || now.x !== found.point.x || now.y !== found.point.y) return 'the frame the element is in moved or was covered as the pointer reached it';
   const localX = found.local.x + (found.point.x - placed.point.x);
   const localY = found.local.y + (found.point.y - placed.point.y);

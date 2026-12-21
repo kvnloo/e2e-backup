@@ -992,7 +992,7 @@ async function hover(step: Step): Promise<void> {
 
 async function frameMoved(step: Step, target: ActionableTarget): Promise<boolean> {
   if (step.frameId === step.page.mainFrame) return false;
-  const now = whole((await toPage(step.page, step.frameId, target.local)).point);
+  const now = (await toPage(step.page, step.frameId, target.local)).point;
   return now.x !== target.point.x || now.y !== target.point.y;
 }
 

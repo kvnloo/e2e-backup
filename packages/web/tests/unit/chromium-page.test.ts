@@ -146,6 +146,15 @@ const PAGES: Readonly<Record<string, string>> = {
     };
   </script></body>`,
   '/renames-on-hover': `<!doctype html><body><button onclick="globalThis.taps += 1" onpointerenter="this.textContent = 'Delete'">Save</button><script>globalThis.taps = 0;</script></body>`,
+  '/subpixel-bars': `<!doctype html><body style="margin:0"><div id="src" draggable="true" style="width:60px;height:30px;background:#ccc">Drag</div>
+    <svg width="600" height="140" style="display:block"><rect id="bar" x="40.2" y="10" width="0.6" height="120"/></svg>
+    <iframe id="f" style="display:block;width:300px;height:160px;border:0" srcdoc="<body style='margin:0'><svg width='200' height='140'><rect id='bar' x='40.2' y='10' width='0.6' height='120' onclick=&quot;this.dataset.clicked = 'yes'&quot;/></svg></body>"></iframe><script>
+    globalThis.hits = [];
+    src.addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'x'));
+    bar.addEventListener('click', () => hits.push('click'));
+    bar.addEventListener('dragover', (event) => event.preventDefault());
+    bar.addEventListener('drop', (event) => { event.preventDefault(); hits.push('drop'); });
+  </script></body>`,
   '/scaled-drag': `<!doctype html><body style="margin:0"><div style="transform:scale(0.5);transform-origin:0 0;margin-left:100px">
     <iframe id="f" srcdoc="<body style='margin:0'><div id='src' draggable='true' ondragstart=&quot;event.dataTransfer.setData('text/plain','x')&quot; style='position:absolute;left:20px;top:20px;width:60px;height:30px;background:#ccc'>Drag</div><div id='dst' ondragover='event.preventDefault()' ondrop=&quot;this.dataset.dropped='yes'&quot; style='position:absolute;left:240px;top:200px;width:80px;height:40px;background:#eee'>Drop</div></body>" style="display:block;width:400px;height:300px;border:0"></iframe>
   </div></body>`,
@@ -1412,12 +1421,17 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('taps an svg bar narrower than a pixel that holds no whole-pixel x', async () => {
-    const own = await tab('/plain');
+  it('taps and drops onto an svg bar narrower than a pixel that holds no whole-pixel x, in the page and in a frame', async () => {
+    const own = await tab('/subpixel-bars');
     try {
-      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<svg width="600" height="180"><rect id="bar" x="40.2" y="10" width="0.6" height="120" onclick="this.dataset.clicked = \\'yes\\'"/></svg>'`);
-      await performOnNode(own, registry, (await onlyNode(own, '#bar')).ref, { kind: 'tap' }, call(2_000));
-      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#bar').dataset.clicked`)).toBe('yes');
+      await expect.poll(() => own.frames().filter((frame) => frame.mainWorldId !== undefined).length).toBe(2);
+      const bar = await onlyNode(own, '#bar');
+      await performOnNode(own, registry, bar.ref, { kind: 'tap' }, call(2_000));
+      await performOnNode(own, registry, (await onlyNode(own, '#src')).ref, { kind: 'dragTo', target: bar.ref }, call(5_000));
+      expect(await own.evaluateMainWorld<string[]>(own.mainFrame, 'globalThis.hits')).toEqual(['click', 'drop']);
+      const [framed] = await nodesOn(own, frameNode('#f', selectorNode('#bar')));
+      await performOnNode(own, registry, framed!.ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#f').contentDocument.querySelector('#bar').dataset.clicked`)).toBe('yes');
     } finally {
       await own.close();
     }
