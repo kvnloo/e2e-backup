@@ -1988,6 +1988,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const hold = action.kind === 'longPress' ? (action.durationMs ?? DEFAULT_LONG_PRESS_MS) : 0;
     let before = this.latestScreen;
     let covered: { readonly cause: unknown; readonly locatedBy: LocatorExpression } | undefined;
+    let tryStartedAt = 0;
+    let pacedMs = 0;
+    const coverFailure = (): Error | undefined => (covered === undefined ? undefined : staleOr(covered.cause, label, this.where));
     const run = async (): Promise<unknown> => {
       let target = entry;
       if (covered !== undefined) {
@@ -1996,13 +1999,17 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
         before = this.latestScreen;
       } else if (filling) {
         if (deterministic) await this.waitForTransition(entry, operation, input);
+        tryStartedAt = Date.now();
         target = await this.relocated(entry, operation, input, true);
         if (!target.takesText) throw refuseFill(target);
       } else if (deterministic) {
         target = await this.settled(entry, action.kind, operation, input);
+        tryStartedAt = Date.now();
       }
       if (deterministic) {
+        const steadyingFrom = Date.now();
         target = await this.steadied(target, operation, input, filling);
+        tryStartedAt += Date.now() - steadyingFrom;
         if (filling && !target.takesText) throw refuseFill(target);
       }
       switch (action.kind) {
@@ -2014,15 +2021,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           return input.press(client, { ...this.actionTarget(target), count: 2, ...settle });
         case 'multiTap':
           return input.press(client, { ...this.actionTarget(target), count: action.count, ...settle });
-        case 'longPress': {
-          const cover = covered;
-          return input.send(
-            () => client.interactions.longPress({ ...this.actionTarget(target), ...settle, durationMs: hold }),
-            hold,
-            'input',
-            cover === undefined ? undefined : () => staleOr(cover.cause, label, this.where),
-          );
-        }
+        case 'longPress':
+          return input.send(() => client.interactions.longPress({ ...this.actionTarget(target), ...settle, durationMs: hold }), hold, 'input', coverFailure);
         case 'hover':
           return input.send(() => client.interactions.hover(this.actionTarget(target)));
         case 'fill':
@@ -2032,7 +2032,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           const paced = this.options.platform === 'ios' && (provider === undefined || !PROVIDER_TEXT_BACKENDS.has(provider))
             && action.kind === 'fill' && !action.sensitive && !target.node.states?.secure && /^\d{2,}$/.test(text);
           const options = obj({ ...this.actionTarget(target), text, delayMs: paced ? IOS_DIGIT_DELAY_MS : undefined, ...settle });
-          return input.send(() => client.interactions.fill(options), paced ? (text.length - 1) * IOS_DIGIT_DELAY_MS : 0);
+          pacedMs = paced ? (text.length - 1) * IOS_DIGIT_DELAY_MS : 0;
+          return input.send(() => client.interactions.fill(options), pacedMs, 'input', coverFailure);
         }
         case 'check':
         case 'uncheck': {
@@ -2113,7 +2114,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       }
     };
     for (;;) {
-      const startedAt = Date.now();
+      tryStartedAt = Date.now();
       try {
         await raceAbort(() => this.track(run()), operation.signal, label);
         break;
@@ -2122,7 +2123,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           throw staleOr(covered.cause, label, this.where);
         }
         const { locatedBy } = entry;
-        if (locatedBy === undefined || !this.retriesCover(cause, action, operation, input, hold + Date.now() - startedAt)) {
+        if (locatedBy === undefined || !this.retriesCover(cause, action, operation, input, hold + pacedMs + Date.now() - tryStartedAt)) {
           if ((action.kind === 'swipe' || action.kind === 'scrollIntoView') && input.hasSent) {
             this.noteGesture(operation);
             this.markAction(before);
