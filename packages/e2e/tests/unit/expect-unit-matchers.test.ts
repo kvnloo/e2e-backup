@@ -115,6 +115,28 @@ describe('unordered collection equality', () => {
     e2eExpect(new Set([new IterableRow(1)])).toEqual(new Set([new IterableRow(1)]));
   });
 
+  it('skips unrelated iterator methods when next is not callable', () => {
+    class Row extends Order {
+      [Symbol.iterator](): never { throw new Error('unexpected iterator'); }
+    }
+    const own = { id: 1, next: null, [Symbol.iterator](): never { throw new Error('unexpected iterator'); } };
+    Object.defineProperty(Row.prototype, 'next', { value: null });
+    for (const row of [own, new Row(1)]) {
+      e2eExpect(new Map([['row', row]])).toMatchObject(new Map([['row', { id: 1, next: null }]]));
+    }
+  });
+
+  it('matches requested fields on proxied collections whose iterators reject the proxy', () => {
+    for (const collection of [new Map(), new Set()]) {
+      const row = new Proxy(Object.assign(collection, { id: 1 }), {});
+      e2eExpect(new Set([row])).toMatchObject(new Set([{ id: 1 }]));
+      e2eExpect(new Set([row])).not.toMatchObject(new Set([{ id: 2 }]));
+    }
+    const bytes = new Map([['x', new Proxy(new Uint8Array([42]), {})]]);
+    e2eExpect(bytes).toMatchObject(new Map([['x', { 0: 42 }]]));
+    e2eExpect(bytes).not.toMatchObject(new Map([['x', { 0: 41 }]]));
+  });
+
   it('replays iterators that expose next through a proxy getter', () => {
     const iterator = (id: number) => {
       const items = [id].values();
