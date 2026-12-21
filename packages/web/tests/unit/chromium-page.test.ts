@@ -215,6 +215,15 @@ const PAGES: Readonly<Record<string, string>> = {
       start = null;
     });
   </script></body>`,
+  '/odd-row-drop': `<!doctype html><body><div id="card" draggable="true" style="height:30px">Draft</div><div id="row" style="height:45px">Review</div><script>
+    const row = document.querySelector('#row');
+    document.querySelector('#card').addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'Draft'));
+    row.addEventListener('dragover', (event) => event.preventDefault());
+    row.addEventListener('drop', (event) => {
+      const box = row.getBoundingClientRect();
+      row.textContent = event.clientY < box.top + box.height / 2 ? 'Before' : 'After';
+    });
+  </script></body>`,
   '/drag-loses-both': `<!doctype html><body><div id="src" draggable="true" style="width:60px;height:30px;background:#ccc">Drag</div><div id="dst" ondragover="event.preventDefault()" style="width:60px;height:30px;background:#eee">Drop</div><script>
     globalThis.ended = 0;
     const src = document.querySelector('#src');
@@ -972,6 +981,18 @@ describe('CdpPage regressions on real Chromium', () => {
       const done = await onlyNode(own, '#done');
       await performOnNode(own, registry, draft.ref, { kind: 'dragTo', target: done.ref }, call(3_000));
       expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('output').value`)).toBe('Done');
+    } finally {
+      await own.close();
+    }
+  });
+
+  it('drops at the unrounded centre of a target, so an odd-height row reads the drop as above its middle', async () => {
+    const own = await tab('/odd-row-drop');
+    try {
+      const source = await onlyNode(own, '#card');
+      const target = await onlyNode(own, '#row');
+      await performOnNode(own, registry, source.ref, { kind: 'dragTo', target: target.ref }, call(3_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#row').textContent`)).toBe('Before');
     } finally {
       await own.close();
     }
