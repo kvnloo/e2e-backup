@@ -29,7 +29,7 @@ export interface DeviceSession {
   readonly platform: MobilePlatform;
   /** The raw driver session name: `e2e-<run id>-<worker>`, or `<session>-<worker>` under the `session` option. */
   readonly session: string;
-  /** The device id: a simulator UDID or an Android serial. */
+  /** The device id: a simulator UDID, an Android serial, or a HarmonyOS HDC serial. */
   readonly deviceId: string;
   readonly deviceName: string;
   /** The device selection the engine passes commands; spread it into a call that can run before `app.open()`. */
@@ -257,7 +257,7 @@ export function rawSession(surface: AgentDeviceSurface): DeviceSession {
 
 /** What `context.metadata` reads on a mobile target: the device the context drives. */
 export interface MobileMetadata {
-  /** The device id: a simulator UDID or an Android serial. */
+  /** The device id: a simulator UDID, an Android serial, or a HarmonyOS HDC serial. */
   readonly deviceId: string;
   /** The device's name, such as `iPhone 16`. */
   readonly deviceName: string;
@@ -284,7 +284,10 @@ export function contextMembers(held: RevocableHandle<AgentDeviceSurface>, step: 
     name: string,
     run: (call: EngineCall, ...args: Args) => Promise<Result>,
     label?: (...args: Args) => string,
-  ): ((...args: Args) => Promise<Result>) => step<Args, Result>({ name: `context.${name}`, ...(label === undefined ? {} : { label }) }, run);
+  ): ((...args: Args) => Promise<Result>) => step<Args, Result>({ name: `context.${name}`, ...(label === undefined ? {} : { label }) }, async (call, ...args) => {
+    if (held.value.options.platform === 'harmonyos') throw unsupported(`context.${name} is unavailable on HarmonyOS`);
+    return run(call, ...args);
+  });
   const setting = (call: EngineCall, label: string, update: (client: DeviceSessionClient) => Promise<unknown>): Promise<unknown> =>
     held.value.deviceCommand(label, update, call.signal);
   return {

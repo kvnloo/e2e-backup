@@ -38,14 +38,14 @@ interface FreeDeviceStart {
   readonly getReservedResources: ReadReservations;
 }
 
-async function startOnFreeDevice(
-  runtime: MobileRuntime,
+async function startOnFreeDevice<Platform extends MobilePlatform>(
+  runtime: MobileRuntime<Platform>,
   start: FreeDeviceStart,
   driven: ReadonlySet<string>,
   signal: AbortSignal,
   notice: (line: string) => void,
   reserve?: (device: string) => boolean,
-): Promise<AgentDeviceSurface | undefined> {
+): Promise<AgentDeviceSurface<Platform> | undefined> {
   if (!runtime.pool.drivesLocalDevices) return undefined;
   const excluded = new Set(driven);
   for (;;) {
@@ -69,7 +69,7 @@ async function startOnFreeDevice(
   }
 }
 
-export async function startWorker(runtime: MobileRuntime, options: EngineStartOptions<MobileResource>): Promise<EngineRuntime<MobileExtension>> {
+export async function startWorker<Platform extends MobilePlatform>(runtime: MobileRuntime<Platform>, options: EngineStartOptions<MobileResource>): Promise<EngineRuntime<MobileExtension<Platform>>> {
   const app = mobileApp(options.app.declared);
   const { signal, projectRoot, getReservedResources } = options;
   const notice = (message: string): void => options.onEvent({ type: 'notice', message });
@@ -110,7 +110,7 @@ export async function startWorker(runtime: MobileRuntime, options: EngineStartOp
   return new MobileWorkerScope(runtime, primary, resource, app, projectRoot, notice, getReservedResources, releaseWorker);
 }
 
-async function startUnprepared(runtime: MobileRuntime, app: MobileAppDeclaration, projectRoot: string, signal: AbortSignal, notice: (line: string) => void, getReservedResources: ReadReservations): Promise<MobileWorkerScope> {
+async function startUnprepared<Platform extends MobilePlatform>(runtime: MobileRuntime<Platform>, app: MobileAppDeclaration, projectRoot: string, signal: AbortSignal, notice: (line: string) => void, getReservedResources: ReadReservations): Promise<MobileWorkerScope<Platform>> {
   const runId = randomUUID();
   const own = { session: runtime.pool.sessionFor(runId, 0, 'unprepared'), runId, targetName: 'unprepared', receiptDir: receiptDirectory() };
   const primary = await startOnFreeDevice(runtime, { ...own, app, projectRoot, primary: true, getReservedResources }, new Set(), signal, notice);
@@ -125,17 +125,17 @@ async function startUnprepared(runtime: MobileRuntime, app: MobileAppDeclaration
   return new MobileWorkerScope(runtime, primary, { ...own, binding: {} }, app, projectRoot, notice, getReservedResources, () => pruneDirtySlotLedger(own.receiptDir));
 }
 
-export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
+export class MobileWorkerScope<Platform extends MobilePlatform = MobilePlatform> implements EngineRuntime<MobileExtension<Platform>> {
   private primaryTaken = false;
   private readonly extra = new Set<AgentDeviceSurface>();
   private readonly reserving = new Set<string>();
   private disposed = false;
   private readonly closing = new AbortController();
-  private readonly pending = new Set<Promise<MobileHandle>>();
+  private readonly pending = new Set<Promise<MobileHandle<Platform>>>();
 
   constructor(
-    private readonly runtime: MobileRuntime,
-    readonly primary: AgentDeviceSurface,
+    private readonly runtime: MobileRuntime<Platform>,
+    readonly primary: AgentDeviceSurface<Platform>,
     private readonly own: MobileResource,
     private readonly app: MobileAppDeclaration,
     private readonly projectRoot: string,
@@ -144,7 +144,7 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     private readonly releaseWorker?: () => void,
   ) {}
 
-  async launch(options: EngineLaunchOptions): Promise<MobileHandle> {
+  async launch(options: EngineLaunchOptions): Promise<MobileHandle<Platform>> {
     const device = this.runtime.pool.launchDevice(options.overrides);
     if (this.disposed) throw disposedWorker();
     if (options.signal.aborted) throw new EngineError('CANCELLED', 'opening the mobile handle was cancelled', { retryable: false });
@@ -168,7 +168,7 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     return this.primary.drives?.devices.some((id) => reservationId(platform, id) === reservationId(platform, device) || id.toLowerCase() === lower) === true;
   }
 
-  private async openPrimary(options: EngineLaunchOptions): Promise<MobileHandle> {
+  private async openPrimary(options: EngineLaunchOptions): Promise<MobileHandle<Platform>> {
     this.primaryTaken = true;
     try {
       await this.primary.open(options);
@@ -193,7 +193,7 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
     );
   }
 
-  private async openAnother(options: EngineLaunchOptions, device: string | undefined): Promise<MobileHandle> {
+  private async openAnother(options: EngineLaunchOptions, device: string | undefined): Promise<MobileHandle<Platform>> {
     const start = {
       app: this.app,
       projectRoot: this.projectRoot,
@@ -213,7 +213,7 @@ export class MobileWorkerScope implements EngineRuntime<MobileExtension> {
       claimed.push(id);
       return true;
     };
-    let surface: AgentDeviceSurface | undefined;
+    let surface: AgentDeviceSurface<Platform> | undefined;
     try {
       const { onEvent } = options;
       const notice = onEvent ? (message: string) => onEvent({ type: 'notice', message }) : this.notice;

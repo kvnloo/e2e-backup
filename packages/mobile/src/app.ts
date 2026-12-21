@@ -15,6 +15,7 @@ export interface MobileAppDeclaration {
 }
 
 const LOOPBACK_NOTES: Readonly<Record<MobilePlatform, string>> = {
+  harmonyos: "a connected HarmonyOS phone uses its own loopback",
   ios: "a simulator shares this machine's loopback, and a hosted device cannot reach it at all",
   android: "127.0.0.1 on an Android emulator is the emulator itself (this machine is 10.0.2.2), and a hosted device cannot reach this machine's loopback at all",
 };
@@ -69,6 +70,10 @@ export function validateApp(declared: EngineAppDeclaration, fileApp: boolean, pl
       'INVALID_CONFIG',
       `app.url is declared, but a mobile() target cannot open a website in the device's browser yet; test the installed app with app.bundleId or app.appPath. When it lands, note that ${LOOPBACK_NOTES[platform]}`,
     );
+  }
+  if (platform === 'harmonyos') {
+    if (declared.appPath !== undefined || declared.bundleId === undefined) throw new ConfigurationError('INVALID_CONFIG', 'Set app.bundleId to an installed HarmonyOS app and omit app.appPath.');
+    if (declared.permissions !== undefined || declared.launchArguments !== undefined || declared.launchArgumentValues !== undefined) throw new ConfigurationError('INVALID_CONFIG', 'HarmonyOS supports launching an installed app by bundleId only. Omit permissions and launchArguments.');
   }
   const app = mobileApp(declared);
   if (app.bundleId === undefined && app.appPath === undefined) {

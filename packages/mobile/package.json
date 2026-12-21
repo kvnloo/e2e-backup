@@ -1,7 +1,7 @@
 {
   "name": "@e2e-dev/mobile",
   "version": "0.13.1",
-  "description": "Mobile engine (iOS and Android) for e2e agentic end-to-end testing, built on agent-device",
+  "description": "Mobile engine (iOS, Android, and local HarmonyOS phones) for e2e agentic end-to-end testing, built on agent-device",
   "keywords": [
     "e2e",
     "end-to-end",
