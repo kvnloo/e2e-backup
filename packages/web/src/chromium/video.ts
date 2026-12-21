@@ -5,7 +5,7 @@ import { EngineError, withTimeout, type VideoSegment, type ViewportSize } from '
 import type { WebScreencastOptions } from '../options.ts';
 import type { Session } from './cdp/connection.ts';
 import type { Ffmpeg } from './ffmpeg.ts';
-import { recordMaskedFields } from './video-fields.ts';
+import { maskStartupError, recordMaskedFields } from './video-fields.ts';
 
 const FPS = 25;
 const FRAME_GRACE_MS = 1000;
@@ -82,8 +82,10 @@ export class VideoRecorder {
     try {
       await this.startSegment(session, this.ffmpeg);
     } catch (cause) {
-      if (starting || !this.options.maskFields) throw cause;
-      this.failure = cause instanceof Error ? cause : new Error('Video recording could not start.');
+      if (!this.options.maskFields) throw cause;
+      const failure = maskStartupError(session, cause);
+      if (starting) throw failure;
+      this.failure = failure;
     }
   }
 

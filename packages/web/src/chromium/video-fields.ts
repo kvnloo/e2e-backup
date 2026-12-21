@@ -105,12 +105,20 @@ async function checkDetachedShadowHosts(session: Session, objectId: string): Pro
   }
 }
 
+function invalidated(reason: string, failure?: Error): Error {
+  if (!failure || isDisconnectedError(failure.cause) || isNavigationRaceError(failure.cause)) return withheld(reason);
+  return failure;
+}
+
+export function maskStartupError(session: Session, cause: unknown): Error {
+  const error = translateCdpError(cause, 'Video field masking');
+  return session.isTargetDetached() ? invalidated('The active tab closed', error) : error;
+}
+
 export async function recordMaskedFields(session: Session, quality: number, fps: number, frame: (jpeg: Buffer) => Promise<void>) {
   let failure: Error | undefined;
   const fail = (cause: unknown) => { failure ??= translateCdpError(cause, 'Video field masking'); };
-  const invalidate = (reason: string) => {
-    if (!failure || isDisconnectedError(failure.cause) || isNavigationRaceError(failure.cause)) failure = withheld(reason);
-  };
+  const invalidate = (reason: string) => { failure = invalidated(reason, failure); };
   const detach = [
     session.on('Page.frameAttached', () => invalidate('An embedded frame was attached')),
     session.on('Page.frameNavigated', () => invalidate('The document changed')),
@@ -153,10 +161,10 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
   async function stop({ closed, discard }: { closed?: boolean; discard?: boolean }): Promise<Error | undefined> {
     stopping = true;
     clearTimeout(timer);
-    if (closed) invalidate('The active tab closed');
     await pending;
-    if (!discard && !failure) await sample().catch(fail);
+    if (!closed && !discard && !failure) await sample().catch(fail);
     await removeMask();
+    if (closed || session.isTargetDetached()) invalidate('The active tab closed');
     for (const off of detach) off();
     return failure;
   }

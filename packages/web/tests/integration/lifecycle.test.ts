@@ -1378,6 +1378,27 @@ describe('web engine lifecycle', () => {
     });
   });
 
+  it.each(['startup', 'stop'])('withholds masked video when the active tab closes during %s', async (stage) => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      if (stage === 'stop') await handle.artifacts.startVideo!(operation());
+      const page = chromiumOf(handle).target(undefined).page;
+      const { connection, session } = page;
+      const send = connection.send.bind(connection);
+      const command = stage === 'startup' ? 'Page.getLayoutMetrics' : 'Page.captureScreenshot';
+      using spy = vi.spyOn(connection, 'send');
+      spy.mockImplementation((method, params, id) => {
+        if (method !== command || id !== session.sessionId) return send(method, params, id);
+        return Promise.all([session.once('Page.frameNavigated'), page.close()]);
+      });
+      const action = stage === 'startup' ? handle.artifacts.startVideo!(operation()) : handle.artifacts.stopVideo!(operation());
+      await expect(action).rejects.toMatchObject({ code: 'POLICY_DENIED', ...(stage === 'stop' && { videoDiscarded: true }) });
+      expect(connection.isClosed()).toBe(false);
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
+    });
+  });
+
   it.each(['detach', 'navigation race'] as const)('discards all segments when the active tab closes during capture (%s)', async (event) => {
     const engine = web({ screencast: { maskFields: true } });
     await withHandle(engine, app, async (handle) => {
