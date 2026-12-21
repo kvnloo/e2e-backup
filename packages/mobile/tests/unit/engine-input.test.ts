@@ -1494,11 +1494,52 @@ describe('a covered target', () => {
     const about = await located(h, ABOUT);
     // oxlint-disable-next-line e2e/no-test-sleep -- a fake modeling a slow capture, driven by the fake timers
     h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(SETTINGS_SNAPSHOT), 3_000)));
+    const before = h.fake.calls.length;
 
     await expect(h.handle.perform!(about.ref, { kind: 'tap' }, test())).rejects.toMatchObject({
       code: 'NOT_ACTIONABLE',
       message: expect.stringContaining(COVERED.target_covered.hint),
     });
+
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot']);
+  });
+
+  it('fails with the cover, without tapping again, when the time left after a retry\'s capture cannot fit another tap', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    const about = await located(h, ABOUT);
+    // oxlint-disable-next-line e2e/no-test-sleep -- a fake modeling a slow capture, driven by the fake timers
+    h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(SETTINGS_SNAPSHOT), 400)));
+    h.fake.respond('interactions.press', () => new Promise((_resolve, reject) => setTimeout(() => reject(covered()), 300)));
+    const before = h.fake.calls.length;
+
+    await expect(h.handle.perform!(about.ref, { kind: 'tap' }, test())).rejects.toMatchObject({
+      code: 'NOT_ACTIONABLE',
+      message: `perform tap failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
+    });
+
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot']);
+  });
+
+  it('keeps retrying a covered tap through a slow capture that cannot read the app', async () => {
+    const h = harness({ platform: 'android', transition: 0 });
+    await openHandle(h);
+    coveredFor(h, 'interactions.press', 1, covered, ANDROID_ID_SNAPSHOT);
+    const greet = await located(h, testIdQuery('greet'));
+    let captures = 0;
+    h.fake.respond('capture.snapshot', () => {
+      captures += 1;
+      if (captures > 1) return ANDROID_ID_SNAPSHOT;
+      const unreadable = new AppError('COMMAND_FAILED', 'Android snapshot helper returned insufficient foreground app content', {
+        androidSnapshotHelperFailureReason: 'content-poor-app-window',
+      });
+      return new Promise((_resolve, reject) => setTimeout(() => reject(unreadable), 375));
+    });
+    const before = h.fake.calls.length;
+
+    await h.handle.perform!(greet.ref, { kind: 'tap' }, test());
+
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.press', 'capture.snapshot', 'capture.snapshot', 'interactions.press']);
   });
 
   it('stops retrying a covered tap when another try as slow as the last cannot fit its budget', async () => {
@@ -1563,13 +1604,49 @@ describe('a covered target', () => {
       // oxlint-disable-next-line e2e/no-test-sleep -- a fake modeling a slow capture, driven by the fake timers
       return captures === 1 ? SETTINGS_SNAPSHOT : new Promise((resolve) => setTimeout(() => resolve(SETTINGS_SNAPSHOT), 300));
     });
+    const before = h.fake.calls.length;
 
     await expect(h.handle.perform!(search.ref, { kind: 'fill', value: '0123456789', sensitive: false }, test())).rejects.toMatchObject({
       code: 'NOT_ACTIONABLE',
       message: `perform fill failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
     });
 
-    expect(h.fake.methods().filter((method) => method === 'interactions.fill')).toHaveLength(1);
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['capture.snapshot', 'interactions.fill', 'capture.snapshot']);
+  });
+
+  it('retries a covered fill right after another action when the first try spent its time waiting for the screen to settle', async () => {
+    const h = harness({ transition: 500 });
+    await openHandle(h);
+    h.fake.respond('capture.snapshot', () => ({ ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.filter((node) => node.label !== 'Search') }));
+    await h.handle.perform!((await observed(h, 'Back')).ref, { kind: 'tap' }, test());
+    coveredFor(h, 'interactions.fill', 1);
+    const search = await located(h, SEARCH);
+    const startedAt = Date.now();
+
+    await h.handle.perform!(search.ref, { kind: 'fill', value: 'blue', sensitive: false }, test());
+
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(500);
+    expect(h.fake.methods().filter((method) => method === 'interactions.fill')).toHaveLength(2);
+  });
+
+  it('retries a covered tap after a swipe when the first try spent its time waiting for the control to stop moving', async () => {
+    const h = harness({ transition: 0 });
+    await openHandle(h);
+    await h.handle.perform!((await screenRootOf(h)).ref, { kind: 'swipe', direction: 'down', distance: 0.5, durationMs: 400 }, test());
+    coveredFor(h, 'interactions.press', 1);
+    let captures = 0;
+    h.fake.respond('capture.snapshot', () => {
+      captures += 1;
+      const y = Math.min(120 + captures * 10, 180);
+      return { ...SETTINGS_SNAPSHOT, nodes: SETTINGS_NODES.map((node) => (node.label === 'About' ? { ...node, rect: { ...node.rect, y } } : node)) };
+    });
+    const about = await located(h, ABOUT);
+    const startedAt = Date.now();
+
+    await h.handle.perform!(about.ref, { kind: 'tap' }, test());
+
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(500);
+    expect(h.fake.methods().filter((method) => method === 'interactions.press')).toHaveLength(2);
   });
 
   it('fills a covered field once the cover is gone', async () => {
@@ -1677,13 +1754,14 @@ describe('a covered target', () => {
     const about = await located(h, ABOUT);
     // oxlint-disable-next-line e2e/no-test-sleep -- a fake modeling a slow capture, driven by the fake timers
     h.fake.respond('capture.snapshot', () => new Promise((resolve) => setTimeout(() => resolve(SETTINGS_SNAPSHOT), 450)));
+    const before = h.fake.calls.length;
 
     await expect(h.handle.perform!(about.ref, { kind: 'longPress', durationMs: 500 }, test())).rejects.toMatchObject({
       code: 'NOT_ACTIONABLE',
       message: `perform longPress failed: ${COVERED.target_covered.text} Hint: ${COVERED.target_covered.hint}`,
     });
 
-    expect(h.fake.methods().filter((method) => method === 'interactions.longPress')).toHaveLength(1);
+    expect(h.fake.calls.slice(before).map((call) => call.method)).toEqual(['interactions.longPress', 'capture.snapshot']);
   });
 
   it('acts at once after a retried tap on a control the screen showed right before the tap landed', async () => {
