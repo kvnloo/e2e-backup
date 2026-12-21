@@ -151,10 +151,14 @@ const PAGES: Readonly<Record<string, string>> = {
     document.querySelector('#src').addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'Pasta'));
     document.addEventListener('dragenter', () => { document.querySelector('#scrim').hidden = false; });
   </script></body>`,
-  '/blocked-drop': `<!doctype html><body><style>#card, #lane, #lock { position: absolute; top: 60px; width: 120px; height: 60px } #lane, #lock { left: 300px } #lock { background: #ffed96 }</style>
-    <button id="card" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'dispatch')">Open dispatch</button><div id="lane">Assigned</div><div id="lock">Lane locked</div><script>
-    globalThis.sourceEvents = [];
-    for (const type of ['mousedown', 'mouseup', 'click']) document.querySelector('#card').addEventListener(type, () => globalThis.sourceEvents.push(type));
+  '/drop-unlocks-on-press': `<!doctype html><body><style>#card, #lane, #lock { position: absolute; top: 60px; width: 120px; height: 60px } #lane, #lock { left: 300px } #lock { background: #ffed96 }</style>
+    <div id="card" draggable="true">Open dispatch</div><div id="lane">Assigned</div><div id="lock">Lane locked</div><script>
+    const lane = document.querySelector('#lane');
+    const card = document.querySelector('#card');
+    card.addEventListener('pointerdown', () => { document.querySelector('#lock').hidden = true; });
+    card.addEventListener('dragstart', (event) => event.dataTransfer.setData('text/plain', 'dispatch'));
+    lane.addEventListener('dragover', (event) => event.preventDefault());
+    lane.addEventListener('drop', (event) => { event.preventDefault(); lane.textContent = event.dataTransfer.getData('text/plain'); });
   </script></body>`,
   '/drop-locks-on-press': `<!doctype html><body><style>#card, #lane, #lock { position: absolute; top: 60px; width: 120px; height: 60px } #lane, #lock { left: 300px } #lock { background: #ffed96 }</style>
     <button id="card" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'dispatch')">Open dispatch</button><div id="lane">Assigned</div><div id="lock" hidden>Lane locked</div><script>
@@ -894,14 +898,13 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
-  it('presses nothing on the source of a drag whose drop target stays covered', async () => {
-    const own = await tab('/blocked-drop');
+  it('drops on a target that pressing the source uncovers', async () => {
+    const own = await tab('/drop-unlocks-on-press');
     try {
       const source = await onlyNode(own, '#card');
       const target = await onlyNode(own, '#lane');
-      await expect(performOnNode(own, registry, source.ref, { kind: 'dragTo', target: target.ref }, call(900))).rejects.toMatchObject({ code: 'NOT_ACTIONABLE' });
-      expect(await own.evaluateMainWorld<string[]>(own.mainFrame, 'globalThis.sourceEvents')).toEqual([]);
-      expect(own.mouse.pressed()).toEqual([]);
+      await performOnNode(own, registry, source.ref, { kind: 'dragTo', target: target.ref }, call(3_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#lane').textContent`)).toBe('dispatch');
     } finally {
       await own.close();
     }

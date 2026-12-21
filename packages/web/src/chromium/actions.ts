@@ -740,21 +740,11 @@ async function unrounded(node: NodeTarget, found: ActionableTarget): Promise<Act
   return placed.hit ? { ...found, point: placed.point, local: centre } : found;
 }
 
-async function dropTargetShown(step: Step, home: RefHome): Promise<boolean> {
-  const { frameId, registryId } = await currentMatch(step.page, step.registry, home, step.deadline, step.call.signal);
-  return (await op({ page: step.page, frameId, registryId }, 'checkVisible')).ok;
-}
-
 async function dragTo(step: Step, action: ActionOf<'dragTo'>): Promise<void> {
   const { page, budget, registry } = step;
   const otherHome = registry.lookup(action.target);
-  let source = await actionableTarget(step, false);
+  const source = await actionableTarget(step, false);
   await moveOverNode(step, source, false);
-  if (await dropTargetShown(step, otherHome)) {
-    await dropTarget(step, otherHome);
-    source = await actionableTarget(step, false);
-    await moveOverNode(step, source, false);
-  }
   let before: DropTarget | undefined;
   const target = async (): Promise<ViewportPoint> => {
     before = await dropTarget(step, otherHome);
