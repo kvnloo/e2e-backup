@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, openAsBlob, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { ConfigurationError, EngineError, withTimeout, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
+import { EngineError, withTimeout, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
 import type { WebScreencastOptions } from '../options.ts';
 import type { Session } from './cdp/connection.ts';
 import type { Ffmpeg } from './ffmpeg.ts';
@@ -18,7 +18,7 @@ interface Segment {
   readonly encoder: FrameEncoder;
   readonly absolute: string;
   readonly startedAt: string;
-  readonly capture: { off: () => void } | { stopMasked: (captureLast: boolean) => Promise<boolean> };
+  readonly capture: { off: () => void } | { stopMasked: Awaited<ReturnType<typeof recordMaskedFields>> };
 }
 
 function bounded<T>(answer: Promise<T>): Promise<T> {
@@ -106,7 +106,7 @@ export class VideoRecorder {
         this.current = { session, encoder, absolute, startedAt, capture: { stopMasked: masked } };
       } catch (cause) {
         await encoder.abort();
-        throw new ConfigurationError('POLICY_DENIED', 'Cannot verify video field masking. Use one document without embedded content, shadow trees, view transitions or opacity overrides.', { cause });
+        throw cause;
       }
       return;
     }
@@ -135,8 +135,9 @@ export class VideoRecorder {
     if (segment === undefined) return;
     const { session, encoder, absolute, startedAt } = segment;
     if ('stopMasked' in segment.capture) {
-      if (!await segment.capture.stopMasked(!closed && !discard) || closed) {
-        this.failure ??= new ConfigurationError('POLICY_DENIED', 'Recording withheld because video field masking could not be verified.');
+      const failure = await segment.capture.stopMasked({ closed, discard });
+      if (failure) {
+        this.failure ??= failure;
         return encoder.abort();
       }
     } else {

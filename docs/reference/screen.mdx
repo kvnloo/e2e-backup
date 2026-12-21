@@ -590,6 +590,8 @@ test('the dialog slides in', { video: 'off' }, async ({ app, screen }) => {
 | `UNSUPPORTED_CAPABILITY` | The test's video records, or the engine records no video. |
 | `INVALID_ARGUMENT` | Another recording is running or `name` is not a string. |
 | `POLICY_DENIED` | Chromium cannot verify field masking on the active page. |
+| `ACTION_FAILED` | Chromium timed out while checking the field mask. |
+| `ENGINE_FAILURE` | Chromium could not start video capture. |
 
 #### `screen.stopRecording`
 
@@ -614,7 +616,8 @@ if ('path' in video) console.log(video.path);
 | Throws | When |
 | --- | --- |
 | `INVALID_ARGUMENT` | No recording is running. |
-| `ACTION_FAILED` | Nothing was shown while recording. |
+| `ACTION_FAILED` | Nothing was shown while recording, or Chromium timed out while checking the field mask. |
+| `ENGINE_FAILURE` | Chromium could not capture the video, or the encoder failed. |
 | `POLICY_DENIED` | Chromium withheld the recording because a field masking check failed. |
 
 </Fold>

@@ -1117,9 +1117,10 @@ describe('web engine lifecycle', () => {
   it('starts masked attempt video on the app document and keeps the last paint before stop', async () => {
     const engine = web({ screencast: { maskFields: true } });
     await withHandle(engine, app, async (handle) => {
+      const page = await testPage(handle);
+      expect(page.url()).toBe('about:blank');
       await handle.artifacts.startVideo!(operation());
       await handle.navigate({ url: `${app.url}/form` }, operation());
-      const page = await testPage(handle);
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('0');
       await page.evaluate(() => { document.body.style.background = 'black'; });
       const [segment] = videoFiles(await handle.artifacts.stopVideo!(operation()));
@@ -1211,6 +1212,105 @@ describe('web engine lifecycle', () => {
       });
       await expect(handle.artifacts.startVideo!(operation())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
       expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
+    });
+  });
+
+  it.each([
+    ['navigation', 'document changed'],
+    ['hidden frame', 'embedded frame'],
+  ])('withholds masked video on %s during capture', async (change, reason) => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await handle.artifacts.startVideo!(operation());
+      if (change === 'navigation') {
+        await handle.navigate({ url: `${app.url}/form` }, operation());
+      } else {
+        await page.evaluate(() => {
+          const frame = document.createElement('iframe');
+          frame.hidden = true;
+          document.body.append(frame);
+          frame.remove();
+        });
+      }
+      await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({
+        code: 'POLICY_DENIED', message: expect.stringContaining(reason),
+      });
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
+    });
+  });
+
+  it('withholds masked video if a shadow tree appears during the final screenshot', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await handle.artifacts.startVideo!(operation());
+      const { connection } = chromiumOf(handle).target(undefined).page;
+      const send = connection.send.bind(connection);
+      using spy = vi.spyOn(connection, 'send');
+      spy.mockImplementation(async (method, params, session) => {
+        if (method === 'Page.captureScreenshot') {
+          await page.evaluate(() => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            host.attachShadow({ mode: 'open' }).append(document.createElement('input'));
+          });
+        }
+        return send(method, params, session);
+      });
+      await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({
+        code: 'POLICY_DENIED', message: expect.stringContaining('shadow tree'),
+      });
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
+    });
+  });
+
+  it('keeps the first masked capture timeout and removes the mask', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await handle.artifacts.startVideo!(operation());
+      const { connection } = chromiumOf(handle).target(undefined).page;
+      const send = connection.send.bind(connection);
+      using spy = vi.spyOn(connection, 'send');
+      spy.mockImplementation(async (method, params, session) => {
+        if (method === 'DOMSnapshot.captureSnapshot') return new Promise<never>(() => {});
+        return send(method, params, session);
+      });
+      await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
+      expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
+    });
+  });
+
+  it.each(['startup', 'removal'])('preserves the transport error during field mask %s and restores controls', async (stage) => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      if (stage === 'removal') await handle.artifacts.startVideo!(operation());
+      const { connection } = chromiumOf(handle).target(undefined).page;
+      const send = connection.send.bind(connection);
+      const cause = new Error('recording unavailable');
+      let failed = false;
+      using spy = vi.spyOn(connection, 'send');
+      spy.mockImplementation(async (method, params, session) => {
+        const remove = method === 'Runtime.callFunctionOn' && (params as { arguments?: { value?: unknown }[] }).arguments?.[0]?.value === true;
+        if (!failed && (stage === 'startup' ? method === 'Page.captureScreenshot' : remove)) {
+          failed = true;
+          throw cause;
+        }
+        return send(method, params, session);
+      });
+      const action = stage === 'startup' ? handle.artifacts.startVideo!(operation()) : handle.artifacts.stopVideo!(operation());
+      await expect(action).rejects.toMatchObject({ code: 'ENGINE_FAILURE', cause, message: expect.stringContaining(cause.message) });
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
     });
   });
 

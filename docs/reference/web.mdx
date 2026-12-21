@@ -227,7 +227,9 @@ web({ screencast: { size: { width: 800, height: 450 }, quality: 60 } });
   `textarea` and `select` while recording. The controls keep their space and
   stay transparent as they move, scroll or switch from password to plain text.
   The mask covers customizable select menus and newly added controls.
-  It hides them on the live page and in screenshots, including those an agent sees.
+  This includes checkboxes, radio buttons and submit inputs. The mask hides
+  the controls on the live page and in screenshots, including those an agent
+  sees. Use the same recording settings when you compare screenshots.
 - A [provider recording](#recording-on-the-provider) replaces the screencast
   and ignores `size` and `quality`. Providers reject `maskFields: true`.
 - Which attempts record is the config's [`video`](/reference/config#video)
@@ -243,9 +245,10 @@ web({ screencast: { size: { width: 800, height: 450 }, quality: 60 } });
 For a masked recording, open the page before
 [`screen.startRecording()`](/reference/screen#screen-startrecording) and
 stop recording before navigating. Masked attempt videos start after the
-first successful navigation. If the first page appears but navigation times
-out, a successful retry starts recording. If you stop before retrying, the
-video shows only the final masked view of the page.
+first successful navigation. If the first page appears and navigation times
+out, a successful navigation retry starts recording. Calling `app.open()`
+again only activates the existing tab. Stopping before you retry navigation
+saves only the final masked view.
 
 Use a single document without embedded pages, objects, plugins or author
 shadow trees. Wait for view transitions to finish before recording. They

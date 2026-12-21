@@ -286,7 +286,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
   readonly storage?: EngineStorage;
   readonly artifacts: EngineArtifacts = {
     screenshot: (options, call) => this.screenshot(options, call),
-    startVideo: (call) => this.guard(call, 'video', (current) => this.video.arm(this.shown?.page.session ?? null, current.signal)),
+    startVideo: (call) => this.guard(call, 'video', (current) => this.video.arm(this.videoSession() ?? null, current.signal)),
     stopVideo: (call) => this.collectVideo(call),
   };
   readonly handlers: BackgroundHandlers;
@@ -931,7 +931,8 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     }
     this.binding = binding;
     this.invalidate();
-    if (this.shown !== undefined) await this.video.pageOpened(this.shown.page.session);
+    const session = this.videoSession();
+    if (session) await this.video.pageOpened(session);
   }
 
   openTabs(): readonly ChromiumTab[] {
@@ -1099,8 +1100,9 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     signal?.throwIfAborted();
     if (!this.isOpen(tab)) return;
     this.publish(tab);
-    if (this.settings.screencast.maskFields && tab.needsNavigation) await this.video.pageClosing();
-    else await this.video.pageOpened(tab.page.session);
+    const session = this.videoSession();
+    if (session) await this.video.pageOpened(session);
+    else await this.video.pageClosing();
   }
 
   private publish(tab: ChromiumTab): void {
@@ -1140,7 +1142,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     } else {
       this.publish(next);
     }
-    return this.video.pageClosed(next?.page.session);
+    return this.video.pageClosed(this.videoSession());
   }
 
   private returnTo(closed: ChromiumTab): ChromiumTab | undefined {
@@ -1724,14 +1726,18 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     return open.length >= 2 && active >= 0 ? { ...snapshot, screens: { count: open.length, active } } : snapshot;
   }
 
+  private videoSession(): Session | undefined {
+    if (this.settings.screencast.maskFields && this.shown?.needsNavigation) return undefined;
+    return this.shown?.page.session;
+  }
+
   private async collectVideo(operation: EngineCall): Promise<readonly VideoSegment[]> {
     try {
       return await withConnectionBudget(operation, 'video', async (remaining) => {
         await this.tabWork;
         const { signal } = remaining();
-        if (this.settings.screencast.maskFields && this.shown?.needsNavigation === false) {
-          await this.video.pageOpened(this.shown.page.session);
-        }
+        const session = this.videoSession();
+        if (this.settings.screencast.maskFields && session) await this.video.pageOpened(session);
         return this.video.stop(signal);
       });
     } catch (cause) {
