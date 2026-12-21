@@ -3,6 +3,20 @@ import type { Session } from './cdp/connection.ts';
 import { isDisconnectedError, isNavigationRaceError, translateCdpError } from './errors.ts';
 import { newObjectGroup } from './page.ts';
 
+function prepareFieldMask(install: typeof installFieldMask) {
+  let mask: ReturnType<typeof installFieldMask> | undefined;
+  let stopped = false;
+  return (stop: boolean, capturing: boolean) => {
+    if (stop) {
+      stopped = true;
+      return mask?.(true, false) ?? null;
+    }
+    if (stopped) return false;
+    mask ??= install();
+    return mask(false, capturing);
+  };
+}
+
 function installFieldMask() {
   const sheet = new CSSStyleSheet();
   const selector = 'input, textarea, select';
@@ -198,11 +212,12 @@ export async function recordMaskedFields(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: Promise<void> | undefined;
   let stopping = false;
-  let installing = false;
+  const maskGroup = newObjectGroup();
 
-  function releaseListeners(): void {
-    if (!stopping || installing || objectId) return;
+  function releaseMask(): void {
+    if (!stopping || objectId || !detach.length) return;
     for (const off of detach.splice(0)) off();
+    void session.send('Runtime.releaseObjectGroup', { objectGroup: maskGroup }).catch(() => undefined);
   }
 
   async function check(id: string, phase: 'before' | 'after' | 'remove'): Promise<void> {
@@ -232,8 +247,7 @@ export async function recordMaskedFields(
       fail(cause);
     }
     objectId = undefined;
-    releaseListeners();
-    void session.send('Runtime.releaseObject', { objectId: id }).catch(() => undefined);
+    releaseMask();
   }
 
   async function removeMask(): Promise<void> {
@@ -253,7 +267,7 @@ export async function recordMaskedFields(
     if (!closed && !discard && !failure) await sample().catch(fail);
     await removeMask();
     if (closed || session.isTargetDetached()) invalidate('The active tab closed');
-    releaseListeners();
+    releaseMask();
     return failure;
   }
 
@@ -280,22 +294,12 @@ export async function recordMaskedFields(
     if (frameTree.childFrames?.length) throw withheld('The page contains an embedded frame');
     const { executionContextId } = await bounded(session.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: '__e2e_video_fields__' }));
     context = executionContextId;
-    const installation = session.send('Runtime.evaluate', {
-      contextId: executionContextId, expression: `(${installFieldMask.toString()})()`,
-    }).then(async reply => {
-      objectId = reply.result.objectId;
-      if (stopping) await removeMask();
-      return reply;
-    });
-    const waitForInstall = async () => { await bounded(installation); };
-    installing = true;
-    deferred.add(waitForInstall);
-    const { exceptionDetails } = await bounded(installation.finally(() => {
-      installing = false;
-      deferred.delete(waitForInstall);
-      releaseListeners();
+    const { result, exceptionDetails } = await bounded(session.send('Runtime.evaluate', {
+      contextId: executionContextId, objectGroup: maskGroup,
+      expression: `(${prepareFieldMask.toString()})(${installFieldMask.toString()})`,
     }));
-    if (exceptionDetails || !objectId) throw new Error('Could not install video field masking.');
+    if (exceptionDetails || result.type !== 'function' || !result.objectId) throw new Error('Could not install video field masking.');
+    objectId = result.objectId;
     await sample();
     if (failure) throw failure;
     return stop;

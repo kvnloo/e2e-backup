@@ -1151,6 +1151,68 @@ describe('web engine lifecycle', () => {
     });
   });
 
+  it('allows a fresh recording while a timed-out mask installation reply is still pending', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      const { connection } = chromiumOf(handle).target(undefined).page;
+      const send = connection.send.bind(connection);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let stalled = false;
+      using spy = vi.spyOn(connection, 'send');
+      spy.mockImplementation(async (method, params, session) => {
+        const reply = await send(method, params, session);
+        if (method === 'Runtime.evaluate' && !stalled) {
+          stalled = true;
+          await held;
+        }
+        return reply;
+      });
+      try {
+        await expect(handle.artifacts.startVideo!(operation())).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+        expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
+        await handle.artifacts.startVideo!(operation());
+      } finally {
+        release();
+      }
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('0');
+      await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
+      expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
+    });
+  });
+
+  it.each(['retry', 'restart'])('keeps an interrupted masked stop separate from a fresh recording on %s', async (action) => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await page.setContent('<body style="background:linear-gradient(white 75%, black 75%) fixed"><input style="background:black;width:100%;height:80px">');
+      await handle.artifacts.startVideo!(operation());
+      const cancel = new AbortController();
+      const { connection } = chromiumOf(handle).target(undefined).page;
+      const send = connection.send.bind(connection);
+      using spy = vi.spyOn(connection, 'send');
+      spy.mockImplementation(async (method, params, session) => {
+        const reply = await send(method, params, session);
+        if (method === 'Runtime.callFunctionOn' && (params as { arguments?: { value?: unknown }[] }).arguments?.[0]?.value === true) cancel.abort();
+        return reply;
+      });
+      const interrupted = handle.artifacts.stopVideo!(operation(cancel.signal));
+      await expect(interrupted).rejects.toMatchObject({ code: 'CANCELLED' });
+      await expect(interrupted).rejects.not.toHaveProperty('videoDiscarded');
+      if (action === 'restart') {
+        await page.evaluate(() => { document.body.style.background = 'linear-gradient(white 50%, black 50%) fixed'; });
+        await handle.artifacts.startVideo!(operation());
+      }
+      const clips = videoFiles(await handle.artifacts.stopVideo!(operation()));
+      expect(clips).toHaveLength(1);
+      expect((await videoFrame(page, Buffer.from(await clips[0]!.data.arrayBuffer()))).inked).toBeCloseTo(action === 'restart' ? 0.5 : 0.25, 2);
+      await expect(handle.artifacts.stopVideo!(operation())).resolves.toEqual([]);
+    });
+  });
+
   it('restores the page when masked startup is cancelled during the first screenshot', async () => {
     const engine = web({ screencast: { maskFields: true } });
     await withHandle(engine, app, async (handle) => {

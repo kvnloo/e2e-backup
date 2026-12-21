@@ -54,7 +54,7 @@ export class VideoRecorder {
       signal.throwIfAborted();
       if (this.options.maskFields) {
         await this.retryCleanup();
-        if (this.ffmpeg === undefined && this.failure) await this.discard();
+        if (this.ffmpeg === undefined && (this.failure || this.finished.length)) await this.discard();
       }
       try {
         this.ffmpeg ??= await this.binaries.ensure(process.env, signal);
@@ -191,14 +191,15 @@ export class VideoRecorder {
 
   stop(signal?: AbortSignal, finalSession?: Session): Promise<VideoSegment[]> {
     return this.enqueue(async () => {
-      if (this.options.maskFields && !this.current) await this.retryCleanup();
+      const starting = this.options.maskFields && !this.current;
+      if (starting) await this.retryCleanup();
       if (finalSession && !signal?.aborted) await this.begin(finalSession);
       this.ffmpeg = undefined;
       let files: VideoSegment[];
       try {
-        await this.end(false, this.options.maskFields && signal?.aborted);
+        await this.end(false, starting && signal?.aborted);
         files = this.failure || signal?.aborted ? [] : await this.readFinished();
-        if (this.options.maskFields && (this.failure || signal?.aborted)) this.discardFinished();
+        if (this.options.maskFields && this.failure) this.discardFinished();
       } catch (cause) {
         if (this.options.maskFields) this.failure ??= new EngineError('ENGINE_FAILURE', 'Video cleanup failed.', { retryable: false, cause });
         throw cause;
