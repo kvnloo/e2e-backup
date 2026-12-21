@@ -166,6 +166,23 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('role=button[name="Open Snap"]', ['fig-owns-btn']);
   });
 
+  it('reads a located status, alert, or list item by its accessible name, which its text does not give, though the tree shows the text', async () => {
+    await setBoth(`
+      <output data-testid="saved">Changes saved.</output>
+      <div role="status" aria-label="Sync" data-testid="sync">Done</div>
+      <div role="alert" data-testid="alert">Disk almost full</div>
+      <ul><li data-testid="item">Apples</li></ul>
+    `);
+    const located = async (role: string) => (await handle.locate(byRole(role), op)).map((node) => [node.testId, node.name ?? '']);
+    expect(await located('status')).toEqual([['saved', ''], ['sync', 'Sync']]);
+    expect(await located('alert')).toEqual([['alert', '']]);
+    expect(await located('listitem')).toEqual([['item', '']]);
+    expect(await pwPage.getByRole('status', { name: '', exact: true }).count()).toBe(1);
+    const tree = JSON.stringify((await handle.observe({}, op)).root);
+    expect(tree).toContain('"name":"Changes saved."');
+    expect(tree).toContain('"name":"Apples"');
+  });
+
   it('aligns anchored regex text matching and shadow-root text suppression', async () => {
     await setBoth(
       '<button data-testid="outer">Save <span>or <b data-testid="deep">Save</b> as</span></button><div id="shadow-text" data-testid="shadow-text-host"></div>',
