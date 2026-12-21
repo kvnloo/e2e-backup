@@ -1283,9 +1283,12 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     async probeActionable(enabled, scrolls, align) {
       const ready = ops.checkEnabled(enabled);
       if (!ready.ok) return { ok: false, reason: ready.reason };
+      const still = await ops.stableBox();
+      if (still.box === null) return { ok: false, reason: 'it has no box on screen (hidden, or empty)' };
+      if (still.moving) return { ok: false, reason: 'it is still moving' };
       if (align !== undefined) ops.scrollIntoView(align);
       else if (scrolls) ops.scrollIntoViewIfNeeded(true);
-      const { box, moving } = await ops.stableBox();
+      const { box, moving } = scrolled ? await ops.stableBox() : still;
       if (box === null) return { ok: false, reason: 'it has no box on screen (hidden, or empty)' };
       if (moving) return { ok: false, reason: 'it is still moving' };
       modalState = undefined;

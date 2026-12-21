@@ -50,4 +50,23 @@ test.describe('actions on moving elements', { platforms: ['web'] }, () => {
     expect(error).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringMatching(/still moving|not stable/) });
     expect(await screen.evaluate('window.clicks')).toBeUndefined();
   });
+
+  test('click waits for an offscreen element to stop moving before it scrolls to it', async ({ screen }) => {
+    await screen.navigate(content(`
+      <style>
+        #pane { width: 300px; height: 200px; overflow: auto; }
+        #spacer { height: 400px; }
+        .nudge { animation: nudge 180ms linear infinite alternate; }
+        @keyframes nudge { to { transform: translateX(30px); } }
+      </style>
+      <div id=pane><div id=spacer></div><button class=nudge onclick="window.clicks = (window.clicks ?? 0) + 1">Review</button></div>
+      <script>
+        const button = document.querySelector('button');
+        new IntersectionObserver(([entry]) => { if (entry.isIntersecting) button.classList.remove('nudge'); }, { root: document.querySelector('#pane') }).observe(button);
+      </script>
+    `));
+    const error = await failure(() => screen.getByRole('button', 'Review').click({ timeout: 1000 }));
+    expect(error).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('still moving') });
+    expect(await screen.evaluate('[window.clicks ?? 0, document.querySelector("#pane").scrollTop]')).toEqual([0, 0]);
+  });
 });
