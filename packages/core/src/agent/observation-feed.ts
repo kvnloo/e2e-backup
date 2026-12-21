@@ -33,7 +33,7 @@ import type { StepAccounting } from './step-accounting.ts';
 const MAX_RECENT_OBSERVATIONS = 8;
 const MAX_SHOWN_TEXTS = 4_096;
 
-const POSITIONAL_CONTAINER_KEY = /^(?:(?:rank|row|line|pos(?:ition)?|no\.?)\s+)?#?\d+(?:st|nd|rd|th)?[.)]?$/iu;
+const POSITIONAL_CONTAINER_KEY = /^(?:(?:rank|row|line|pos(?:ition)?|no\.?)\s+)?#?\d+(?:st|nd|rd|th)?(?:\s+of\s+\d+)?[.)]?$/iu;
 
 type PastScreen = Pick<SemanticAgentObservation, 'nodes' | 'viewport'>;
 

@@ -344,11 +344,13 @@ describe('agent action on a stale node', () => {
     expect(sharedRaw.performedIds).toEqual([sharedRaw.tappedId]);
   });
 
-  it('rejects positional row labels (numbers, ordinals, Rank N) when controls have no unique testId', async () => {
+  it('rejects positional row labels with or without totals when controls have no unique testId', async () => {
     for (const [first, second] of [
       ['1', '2'],
       ['1st', '2nd'],
       ['Rank 1', 'Rank 2'],
+      ['Row 1 of 2', 'Row 2 of 2'],
+      ['1st of 2', '2nd of 2'],
     ] as const) {
       const result = await runStaleTap({
         observe: (gen, performs) =>
