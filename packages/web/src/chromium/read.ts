@@ -342,6 +342,7 @@ const PAGE_READ = `function (options, selectors, base64, enterFrames, textPatter
           for (let child = open.firstElementChild; child !== null; child = nextElSibling(child)) {
             if (walkText(child)) anyChild = true;
           }
+          if (!anyChild && test(domTextOf(open))) anyChild = true;
         }
         const closed = closedRoots?.get(root);
         if (closed) {

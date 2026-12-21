@@ -2421,6 +2421,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
               for (let child = open.firstElementChild; child !== null; child = nextElSibling(child)) {
                 if (walkText(child)) anyChild = true;
               }
+              if (!anyChild && test(domTextOf(open))) anyChild = true;
             }
             const closed = closedShadowRoots?.get(root);
             if (closed !== undefined) {

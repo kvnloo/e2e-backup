@@ -178,6 +178,20 @@ describe('Chromium CDP selector and role-query parity', () => {
     expect(await rawIds('text:light=/^Hello/')).toEqual([]);
   });
 
+  it('leaves out a shadow host whose shadow root as a whole holds the text, as Playwright\'s getByText does', async () => {
+    await setBoth('<x-price data-testid="price"></x-price><x-note data-testid="note"></x-note>', () => {
+      document.querySelector('x-price')!.attachShadow({ mode: 'open' }).innerHTML = '<span>USD </span><b>42.00</b>';
+      document.querySelector('x-note')!.attachShadow({ mode: 'open' }).innerHTML = 'Bare note';
+    });
+    const byText = (value: string, exact: boolean): LocatorExpression => ({ kind: 'query', query: { kind: 'text', value: { kind: 'string', value, exact } } });
+    for (const text of ['USD 42.00', 'Bare note']) {
+      for (const exact of [true, false]) {
+        expect(await pwPage.getByText(text, { exact }).count(), text).toBe(0);
+        expect(await handle.locate(byText(text, exact), op), text).toEqual([]);
+      }
+    }
+  });
+
   it('keeps an or() inside a has filter in document order across an open shadow root, as outside the filter', async () => {
     await setBoth('<article data-testid="account"><div id="profile"></div><div data-testid="fallback">No priority</div></article>', () => {
       document.getElementById('profile')!.attachShadow({ mode: 'open' }).innerHTML = '<div data-testid="profile"><span data-testid="vip">Priority</span></div>';
