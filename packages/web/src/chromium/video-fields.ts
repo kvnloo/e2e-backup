@@ -18,43 +18,41 @@ function installFieldMask() {
     }
   };
 
-  const inlineLayers = new Map<Element, Animation>();
-  const overlappingInlineSibling = (field: Element) => {
+  const coveredTargets: { field: Element; next: Element; x: number; y: number }[] = [];
+  for (const field of document.querySelectorAll(selector)) {
     const next = field.nextElementSibling;
-    if (!next || next.matches(selector)) return;
-    const style = getComputedStyle(next);
-    if (style.position !== 'static' || !style.display.startsWith('inline')) return;
-    const control = getComputedStyle(field);
-    if (control.position !== 'static' || control.transform !== 'none') return;
+    if (!next || next.matches(selector)) continue;
     const a = field.getBoundingClientRect();
     const b = next.getBoundingClientRect();
-    if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) return next;
-  };
+    const left = Math.max(a.left, b.left, 0);
+    const top = Math.max(a.top, b.top, 0);
+    const right = Math.min(a.right, b.right, innerWidth);
+    const bottom = Math.min(a.bottom, b.bottom, innerHeight);
+    if (left >= right || top >= bottom) continue;
+    const x = (left + right) / 2;
+    const y = (top + bottom) / 2;
+    if (next.contains(document.elementFromPoint(x, y))) coveredTargets.push({ field, next, x, y });
+  }
+  const inlineLayers: Animation[] = [];
 
   const inspect = () => {
     if (!document.adoptedStyleSheets.includes(sheet) || sheet.disabled || sheet.cssRules.length !== 1 || sheet.cssRules[0]?.cssText !== rule) return 'The mask stylesheet changed';
     if (document.querySelector('iframe, frame, object, embed, fencedframe')) return 'The page contains embedded content';
     if (document.querySelector(':active-view-transition')) return 'A view transition is active';
-    const overlapping = new Set<Element>();
     for (const field of document.querySelectorAll(selector)) {
       if (picker && field instanceof HTMLSelectElement && getComputedStyle(field, '::picker(select)').opacity !== '0') return 'A select picker is visible';
       if (getComputedStyle(field).opacity !== '0') {
         cancelFade(field);
         if (getComputedStyle(field).opacity !== '0') return 'A form control overrides the mask';
       }
-      const next = overlappingInlineSibling(field);
-      if (!next) continue;
-      overlapping.add(next);
-      if (inlineLayers.has(next)) continue;
+    }
+    for (const { field, next, x, y } of coveredTargets) {
+      if (document.elementFromPoint(x, y) !== field) continue;
       const layer = next.animate({ isolation: ['isolate', 'isolate'] }, { fill: 'both' });
       layer.finish();
-      inlineLayers.set(next, layer);
+      inlineLayers.push(layer);
     }
-    for (const [element, layer] of inlineLayers) {
-      if (overlapping.has(element)) continue;
-      layer.cancel();
-      inlineLayers.delete(element);
-    }
+    coveredTargets.length = 0;
     return null;
   };
   const check = () => {
@@ -92,7 +90,7 @@ function installFieldMask() {
     if (stop) {
       cancelAnimationFrame(animation);
       observer.disconnect();
-      for (const layer of inlineLayers.values()) layer.cancel();
+      for (const layer of inlineLayers) layer.cancel();
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
       for (const field of document.querySelectorAll(selector)) cancelFade(field);
     }

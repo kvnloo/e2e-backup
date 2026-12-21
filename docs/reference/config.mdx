@@ -1364,10 +1364,10 @@ engine.
   capture starts after the first successful navigation. If navigation times
   out after the document commits, stopping before a retry captures only the
   final masked view. Replacing the document during capture withholds the
-  recording. A masking refusal reports a `POLICY_DENIED` cleanup failure
-  when the run needs to keep the video. A passing `retain-on-failure`
-  attempt ignores that refusal if Chromium already discarded the video.
-  Capture timeouts and encoder failures still report cleanup errors.
+  recording. When a run needs to keep the video, a masking refusal reports a
+  `POLICY_DENIED` cleanup error. A passing `retain-on-failure` attempt
+  ignores that refusal if Chromium already discarded the video. Capture
+  timeouts and encoder failures still report cleanup errors.
 
 <Note>
 Under `retain-on-failure` a link is left out of the report of a passed

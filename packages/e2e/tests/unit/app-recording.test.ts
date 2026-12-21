@@ -132,6 +132,11 @@ describe('screen recordings', () => {
     await recordings.startAttemptVideo(operation);
     await expect(recordings.stopAttemptVideo(operation, { discard: false })).rejects.toBe(denied);
 
+    const invalid = Object.assign(new ConfigurationError('INVALID_CONFIG', 'Invalid recording settings'), { videoDiscarded: true });
+    const misconfigured = sessionRecordings(session(true, invalid), 'web');
+    await misconfigured.startAttemptVideo(operation);
+    await expect(misconfigured.stopAttemptVideo(operation, { discard: true })).rejects.toBe(invalid);
+
     const other = new ConfigurationError('POLICY_DENIED', 'Provider blocked the stop');
     const refused = sessionRecordings(session(true, other), 'web');
     await refused.startAttemptVideo(operation);

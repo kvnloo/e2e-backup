@@ -1216,6 +1216,23 @@ describe('web engine lifecycle', () => {
     });
   });
 
+  it('keeps the original click target when a field covers an inline sibling', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await page.setContent('<div dir="rtl"><input><i style="margin-right:-30px">x</i></div>');
+      const target = () => page.evaluate(() => {
+        const { x, y, width, height } = document.querySelector('i')!.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2)?.localName;
+      });
+      expect(await target()).toBe('input');
+      await handle.artifacts.startVideo!(operation());
+      expect(await target()).toBe('input');
+      await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
+    });
+  });
+
   it('hides the open select picker painted above the page', async () => {
     const engine = web({ viewport: { width: 384, height: 256 }, screencast: { maskFields: true } });
     await withHandle(engine, app, async (handle) => {
