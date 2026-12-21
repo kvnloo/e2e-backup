@@ -23,6 +23,7 @@ interface Consumer {
   readonly size: ViewportSize;
   allowed(page: PageTarget): boolean;
   consume(jpeg: Buffer, metadata: Protocol.Page.ScreencastFrameMetadata): void | Promise<void>;
+  error?(cause: unknown): void;
 }
 
 interface Subscription {
@@ -64,7 +65,10 @@ export class Screencast {
       ready: this.update(),
       stop: () => {
         if (this.consumers.get(kind) === consumer) this.consumers.delete(kind);
-        return this.update();
+        return this.update().catch((cause: unknown) => {
+          if (kind === 'recording') this.consumers.get('streaming')?.error?.(cause);
+          throw cause;
+        });
       },
     };
   }
@@ -100,7 +104,16 @@ export class Screencast {
         this.cast = undefined;
         this.stopping = undefined;
       });
-      return this.stopping.then(() => this.update());
+      return this.stopping.then(
+        () => this.update(),
+        (cause: unknown) => {
+          const streaming = this.consumers.get('streaming');
+          if (streaming !== undefined) {
+            void this.update().catch((restartCause: unknown) => streaming.error?.(restartCause));
+          }
+          throw cause;
+        },
+      );
     }
     if (mode === undefined) return Promise.resolve();
     const off = session.on('Page.screencastFrame', (frame) => {

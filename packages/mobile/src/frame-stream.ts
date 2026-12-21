@@ -63,8 +63,8 @@ export class FrameStream {
     try {
       await raceAbort(begin(run, this.source, this.tools), signal, 'starting live frames');
     } catch (cause) {
-      if (this.run === run) this.run = undefined;
-      await run.stop();
+      if (this.run === run) await this.stop();
+      else await run.stop();
       throw cause;
     }
   }

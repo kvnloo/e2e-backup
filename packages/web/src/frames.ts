@@ -67,6 +67,7 @@ export interface LiveFramesParts<K, S> {
 export class LiveFrames<K extends object, S> {
   private stream: S | undefined;
   private clearShown: (() => void) | undefined;
+  private reportError: ((cause: unknown) => void) | undefined;
   private target: K | undefined;
   private attached: { readonly key: K; readonly stream: S } | undefined;
   private readonly touched = new Set<K>();
@@ -102,6 +103,7 @@ export class LiveFrames<K extends object, S> {
     );
     this.stream = stream;
     this.clearShown = onClear;
+    this.reportError = onError;
     this.move();
     const key = this.attached?.key;
     if (key !== undefined) this.touched.delete(key);
@@ -122,6 +124,7 @@ export class LiveFrames<K extends object, S> {
   stop(): Promise<void> {
     this.stream = undefined;
     this.clearShown = undefined;
+    this.reportError = undefined;
     this.move();
     return this.settle();
   }
@@ -129,6 +132,7 @@ export class LiveFrames<K extends object, S> {
   close(): void {
     this.stream = undefined;
     this.clearShown = undefined;
+    this.reportError = undefined;
     this.move();
     this.touched.clear();
   }
@@ -136,7 +140,13 @@ export class LiveFrames<K extends object, S> {
   private async settle(): Promise<void> {
     const touched = [...this.touched];
     this.touched.clear();
-    await Promise.all(touched.map((key) => this.parts.holderOf(key).settle().catch(() => undefined)));
+    await Promise.all(
+      touched.map((key) =>
+        this.parts.holderOf(key).settle().catch((cause: unknown) => {
+          if (this.attached?.key === key) this.reportError?.(cause);
+        }),
+      ),
+    );
   }
 
   private move(): void {

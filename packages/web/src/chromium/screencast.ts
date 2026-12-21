@@ -64,7 +64,7 @@ class PageScreencast {
         await this.apply();
       } catch (cause) {
         if (this.video === video) this.video = undefined;
-        await this.apply().catch(() => undefined);
+        await this.apply().catch((error: unknown) => this.stream?.error(error));
         throw cause;
       }
     });
@@ -170,7 +170,11 @@ export function chromiumLiveFrames(): ChromiumLiveFrames {
     holderOf: sessionScreencast,
     stream: ({ maxLongSide }, sink) => {
       const bounds = maxLongSide === undefined ? {} : { maxWidth: maxLongSide, maxHeight: maxLongSide };
-      return { params: { format: 'jpeg', quality: STREAM_QUALITY, ...bounds }, frame: sink.frame, error: sink.error };
+      return {
+        params: { format: 'jpeg', quality: STREAM_QUALITY, ...bounds },
+        frame: (frame) => sink.frame(frame),
+        error: (cause) => sink.error(cause),
+      };
     },
     gone: (session) => sessionScreencast(session).markGone(),
   });

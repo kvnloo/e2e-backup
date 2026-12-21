@@ -55,7 +55,7 @@ class PageScreencast {
         await this.apply();
       } catch (cause) {
         if (this.recording === recording) this.recording = undefined;
-        await this.apply().catch(() => undefined);
+        await this.apply().catch((error: unknown) => this.stream?.error(error));
         throw cause;
       }
     });
@@ -141,7 +141,12 @@ export interface FramedVideo extends AttemptVideo {
 export function withLiveFrames(video: AttemptVideo): FramedVideo {
   const frames = new LiveFrames<Page, ScreencastStream>({
     holderOf: screencastOf,
-    stream: ({ maxFps, maxLongSide }, sink) => ({ longSide: maxLongSide, fps: maxFps, frame: sink.frame, error: sink.error }),
+    stream: ({ maxFps, maxLongSide }, sink) => ({
+      longSide: maxLongSide,
+      fps: maxFps,
+      frame: (frame) => sink.frame(frame),
+      error: (cause) => sink.error(cause),
+    }),
   });
   return {
     arm: (page, signal) => video.arm(page, signal),

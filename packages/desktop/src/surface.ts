@@ -397,7 +397,7 @@ export class DesktopSurface {
     if (!windows.some((window) => window.id === id)) throw notActionable('the window has closed; context.screens() lists the open ones');
     this.chosenWindow = id;
     this.points.forgetActive();
-    this.frames?.refresh();
+    this.frames?.refresh(id);
   }
 
   async closeWindow(id: string, operation: EngineCall): Promise<void> {
@@ -475,8 +475,9 @@ export class DesktopSurface {
 
   async stopFrames(context: Pick<EngineCall, 'signal' | 'timeoutMs'>): Promise<void> {
     const frames = this.frames;
-    this.frames = undefined;
-    await frames?.stop(context);
+    if (frames === undefined) return;
+    await frames.stop(context);
+    if (this.frames === frames) this.frames = undefined;
   }
 
   private async stopFramesQuietly(signal: AbortSignal, timeoutMs: number): Promise<void> {

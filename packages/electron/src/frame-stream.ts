@@ -16,6 +16,7 @@ export class FrameStream {
   private source: Source | undefined;
   private stopped = false;
   private offLoad: (() => void) | undefined;
+  private readonly releasing = new Set<Promise<void>>();
   private readonly maxLongSide: number;
 
   constructor(
@@ -38,6 +39,9 @@ export class FrameStream {
         const timestamp = metadata.timestamp === undefined ? Date.now() : Math.round(metadata.timestamp * 1_000);
         this.publish(source, page.generation, jpeg, timestamp, metadata.deviceWidth);
       },
+      error: (cause) => {
+        if (!this.stopped && this.source === source) this.options.onError?.(cause);
+      },
     });
     this.offLoad = page.on('load', () => {
       if (this.stopped) return;
@@ -52,7 +56,7 @@ export class FrameStream {
       ready: cast.ready.catch((cause: unknown) => {
         if (this.source !== source) return this.source?.ready;
         this.source = undefined;
-        void cast.stop().catch(() => undefined);
+        void this.trackRelease(cast.stop()).catch(() => undefined);
         if (!page.isClosed() && !page.session.isDetached()) throw cause;
       }),
       stop: () => cast.stop(),
@@ -93,7 +97,7 @@ export class FrameStream {
 
   stop(): Promise<void> {
     this.stopped = true;
-    return this.detach();
+    return Promise.all([this.detach(), ...this.releasing]).then(() => undefined);
   }
 
   private detach(): Promise<void> {
@@ -101,7 +105,16 @@ export class FrameStream {
     this.offLoad = undefined;
     const source = this.source;
     this.source = undefined;
-    return source?.stop() ?? Promise.resolve();
+    if (source === undefined) return Promise.resolve();
+    return this.trackRelease(source.stop());
+  }
+
+  private trackRelease(release: Promise<void>): Promise<void> {
+    const tracked = release.finally(() => {
+      this.releasing.delete(tracked);
+    });
+    this.releasing.add(tracked);
+    return tracked;
   }
 
   private current(source: Source, generation: number): boolean {

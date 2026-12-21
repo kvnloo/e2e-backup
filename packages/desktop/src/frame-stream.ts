@@ -62,8 +62,11 @@ export class FrameStream {
     this.schedule(delay);
   }
 
-  refresh(): void {
+  refresh(targetId?: string): void {
     if (this.stopped) return;
+    if (targetId !== undefined && this.source !== undefined && this.source.window.id !== targetId) {
+      this.source.stopped = true;
+    }
     if (this.running !== undefined) {
       this.rerun = true;
       return;
