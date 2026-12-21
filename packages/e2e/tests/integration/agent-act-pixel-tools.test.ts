@@ -184,8 +184,9 @@ function actModel(call: LoopCall) {
   }
   if (call.prompt.includes('into the pad')) {
     const pad = /#(\S+) application "Pad"/.exec(call.prompt)?.[1] ?? 'missing';
-    const fill = call.prompt.includes('type hi into the pad') ? { value: 'hi' } : { param: 'message' };
-    if (calls === 0) return [{ toolName: 'type', input: { target: pad, ...fill } }];
+    if (calls === 0) return call.prompt.includes('type hi into the pad')
+      ? [{ toolName: 'type', input: { target: pad, value: 'hi' } }]
+      : [{ toolName: 'type_param', input: { target: pad, param: '/message' } }];
     if (calls === 1) return [{ toolName: 'press', input: { target: pad, key: 'Enter' } }];
     return conclude('passed');
   }

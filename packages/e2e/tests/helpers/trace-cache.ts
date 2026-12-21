@@ -53,7 +53,7 @@ export function handedOffNotice(calls: readonly LoopCall[]): string {
 
 const tap = (target: string): LoopToolCall => ({ toolName: 'tap', input: { target } });
 const type = (target: string, value: string): LoopToolCall => ({ toolName: 'type', input: { target, value } });
-const typeParam = (target: string, param: string): LoopToolCall => ({ toolName: 'type', input: { target, param } });
+const typeParam = (target: string, param: string): LoopToolCall => ({ toolName: 'type_param', input: { target, param } });
 
 const incrementTwice: ScriptedFlow = {
   act: (call) => {
@@ -88,7 +88,7 @@ export const FLOWS: readonly Flow[] = [
         act: (call) => {
           const submit = tap(nodeIdFor(call.prompt, /button "(Create|Save)"/u));
           if (call.prompt.includes('Replay stopped')) return [submit];
-          return [typeParam(nodeIdFor(call.prompt, /textbox "Company name"/u), 'name'), submit];
+          return [typeParam(nodeIdFor(call.prompt, /textbox "Company name"/u), '/name'), submit];
         },
         done: /"Company state" text="created"/u,
       },
@@ -103,7 +103,7 @@ export const FLOWS: readonly Flow[] = [
   await expect(screen.getByRole('heading', { name: 'Results for ' + q })).toBeVisible();`,
     script: {
       'search for {q}': {
-        act: (call) => [typeParam(nodeIdFor(call.prompt, /textbox "Query"/u), 'q'), tap(nodeIdFor(call.prompt, /button "Search"/u))],
+        act: (call) => [typeParam(nodeIdFor(call.prompt, /textbox "Query"/u), '/q'), tap(nodeIdFor(call.prompt, /button "Search"/u))],
         done: /"Search state" text="done"/u,
       },
     },

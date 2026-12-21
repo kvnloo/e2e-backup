@@ -172,7 +172,8 @@ describe('field text', () => {
     const verdict = await decisionExecutor({ model: scripted.model }).runStep({ ...fixture.ctx, step });
     expect(verdict.status).toBe('passed');
     expect(JSON.stringify(text.prompts)).toContain('/reminder/name');
-    expect(fixture.actions.type).toHaveBeenCalledWith({ id: 'name' }, { param: '/reminder/name' });
+    expect(fixture.actions.typeParam).toHaveBeenCalledWith({ id: 'name' }, '/reminder/name');
+    expect(fixture.actions.type).not.toHaveBeenCalled();
   });
   it('keeps secret values out of the text prompt', async () => {
     const scripted = scriptedDecision(actOnce('type'));

@@ -1,11 +1,11 @@
 import { redactToolResult } from './redaction.ts';
 import type { StepResult, Tool, ToolSet } from 'ai';
 import { z } from 'zod';
-import { paramPointer } from '../cache/template.ts';
+import { fillWithKeyboardRecovery } from './fill.ts';
 import { isTapActionName, type NodeActionName, type PointActionName } from '../cache/trace.ts';
 import { KEY_MODIFIERS, type KeyModifier } from '../engine/contract.ts';
 import type { ViewportPoint } from '../engine/surface.ts';
-import { codedMessage, hasCause, TestError } from '../internal/errors.ts';
+import { codedMessage, TestError } from '../internal/errors.ts';
 import { VIEWPORT_LIMITS } from '../internal/geometry.ts';
 import { isPlainObject } from '../internal/options.ts';
 import type { AgentErrorCode } from '../types.ts';
@@ -372,34 +372,35 @@ export function grammarTools(
   const focused = verbs.has('typeText');
   if (verbs.has('type') || focused) {
     const mode = keyboardTarget(verbs.has('type'), focused);
-    const inputs = mode === 'focus' ? undefined : context.step.inputParams;
-    let description: string = TYPE_DESCRIPTIONS[mode];
-    if (inputs !== undefined) {
-      description += ' For a fresh field input, pass target and param (top-level name or JSON Pointer) instead of value. Use value if the input also determines a choice or target.';
-      description += inputs.length === 0 ? ' The step message lists any fresh inputs.' : ` Fresh inputs: ${JSON.stringify(inputs)}.`;
-    }
     tools['type'] = screenTool({
-      description,
+      description: TYPE_DESCRIPTIONS[mode],
       inputSchema: z.object({
         ...(mode === 'focus' ? {} : { target: mode === 'either' ? target.optional() : target }),
-        ...(inputs === undefined ? { value: z.string() } : { value: z.string().optional(), param: z.string().min(1).optional() }),
+        value: z.string(),
         ...(focused ? { replace: z.boolean().optional().describe('Without target: select all and delete before typing, for a field that visibly holds text you must remove; default false. Leave it off for an empty field.') } : {}),
       }),
       execute: (input) => {
         const id = 'target' in input ? (input.target as string | undefined) : undefined;
-        const value = 'value' in input ? input.value : undefined;
-        const param = 'param' in input ? input.param : undefined;
-        if (param !== undefined) {
-          if (id === undefined || value !== undefined) throw new TestError('INVALID_ARGUMENT', 'type with param needs a target and no value');
-          return acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, { param }, `#${id}`));
-        }
-        if (value === undefined) throw new TestError('INVALID_ARGUMENT', 'type needs a value or param');
+        const { value } = input;
         return id === undefined
           ? acting({ done: 'Typed into the focused field.', attempt: 'type into the focused field' }, () =>
               context.actions.typeText(value, { replace: (input as { replace?: boolean }).replace === true }),
             )
           : acting({ done: `Typed into #${id}.`, attempt: `type #${id}` }, () => typeIntoNode(context, { id }, value, `#${id}`));
       },
+    });
+  }
+  const inputs = context.step.inputParams;
+  if (verbs.has('type') && inputs !== undefined) {
+    tools['type_param'] = screenTool({
+      description: 'Use this for fresh inputs. Pass the exact JSON Pointer as param without copying its value into type. ' +
+        (inputs.length === 0 ? 'The step message lists the available inputs.' : `Available: ${JSON.stringify(inputs)}.`),
+      inputSchema: z.object({ target, param: z.string().min(1) }),
+      execute: ({ target: id, param }) =>
+        acting({ done: `Typed into #${id}.`, attempt: `type_param #${id}` }, async () => {
+          const result = await context.actions.typeParam({ id }, param);
+          return result === 'keyboard' ? keyboardOutcome(`#${id}`) : undefined;
+        }),
     });
   }
   if (verbs.has('press') || verbs.has('pressKey')) {
@@ -623,48 +624,27 @@ export function grammarTools(
 async function typeIntoNode(
   context: ActionContext,
   target: { readonly id: string },
-  value: Parameters<ActionContext['actions']['type']>[1],
+  value: string,
   label: string,
 ): Promise<ActionOutcome | undefined> {
-  try {
-    await context.actions.type(target, value);
-    return undefined;
-  } catch (cause) {
-    if (isRuntimeHardStop(cause) || !context.target.verbs.has('typeText') || !isNotFillable(cause)) throw cause;
-  }
-  const text = typeof value === 'string' ? value : keyboardParam(context.step, value.param);
-  await context.actions.tap(target);
-  await context.actions.typeText(text, { replace: false });
+  const result = await fillWithKeyboardRecovery(
+    () => context.actions.type(target, value),
+    context.actions, target, value, context.target.verbs.has('typeText'),
+  );
+  return result === 'keyboard' ? keyboardOutcome(label) : undefined;
+}
+
+function keyboardOutcome(label: string): ActionOutcome {
   return {
     lead: `${label} ${TYPED_THROUGH_KEYBOARD}. The tree does not list this node's text, so an unchanged listing says nothing about the typing: verify it through the app's reaction or a screenshot.`,
     expectChange: false,
   };
 }
 
-function keyboardParam(step: ActionContext['step'], name: string): string {
-  const pointer = name.startsWith('/') ? name : paramPointer('', name);
-  let value: unknown = step.params;
-  if (step.inputParams?.includes(pointer)) {
-    for (const part of pointer.slice(1).split('/')) {
-      const key = part.replaceAll('~1', '/').replaceAll('~0', '~');
-      value = value !== null && typeof value === 'object' ? Object.getOwnPropertyDescriptor(value, key)?.value : undefined;
-    }
-    if (typeof value === 'string') return value;
-  }
-  throw new TestError('INVALID_ARGUMENT', 'type param must name a dynamic string in this step');
-}
-
 const TYPED_THROUGH_KEYBOARD = 'is not an input; tapped it to focus it and typed through the keyboard';
 
 export function typedThroughKeyboard(result: string): boolean {
   return (result.split('\n', 1)[0] ?? '').includes(TYPED_THROUGH_KEYBOARD);
-}
-
-function isNotFillable(cause: unknown): boolean {
-  return hasCause(
-    cause,
-    ({ code, message }) => code === 'NOT_ACTIONABLE' && typeof message === 'string' && /not an? <?(input|textarea)|not editable/i.test(message),
-  );
 }
 
 function createPointTools(

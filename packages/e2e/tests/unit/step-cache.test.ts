@@ -356,7 +356,7 @@ describe('StepTraceSession', () => {
       templates: [{ pointer: '/title', value: 'Daily' }],
     });
     await session.begin();
-    session.record({ name: 'type', node: redacted({ ref: { id: '1', revision: 'r' }, role: 'textbox', name: 'Title' }), value: 'Daily', param: '/title' });
+    session.record({ name: 'type', node: redacted({ ref: { id: '1', revision: 'r' }, role: 'textbox', name: 'Title' }), source: { kind: 'param', pointer: '/title', value: 'Daily' } });
     await session.conclude('passed', 'created the Daily reminder');
     expect(context.staged).toEqual([]);
     expect(session.cacheInfo).toMatchObject({ mode: 'missed', notRecorded: 'param-collision' });

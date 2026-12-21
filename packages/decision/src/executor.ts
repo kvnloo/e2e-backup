@@ -226,10 +226,10 @@ class Step {
         if (answer === undefined) return { verdict: blocked(this.budgetMessage()) };
         if (answer.param != null) {
           if (answer.text !== null || !inputs?.includes(answer.param)) throw invalid('Expected one declared field input or literal text.');
-          return prepared({ operation, target, input: { param: answer.param } }, `param ${answer.param}`);
+          return prepared({ operation: 'typeParam', target, path: answer.param }, `param ${answer.param}`);
         }
         if (answer.text === null || answer.text === '') return { skip: target.description, because: 'no value for this field' };
-        return prepared({ operation, target, input: answer.text }, answer.text);
+        return prepared({ operation, target, text: answer.text }, answer.text);
       }
       case 'upload': {
         const answer = await this.askText(PATHS, operation, space.pageText, field);

@@ -150,7 +150,10 @@ function planCall(action: Exclude<RecordedAction, { readonly name: 'callTool' }>
       return {
         kind: 'targeted',
         descriptor: action.target,
-        invoke: (t) => actions.type(t, action.value),
+        invoke: async (t) => {
+          if (typeof action.value === 'string') await actions.type(t, action.value);
+          else await actions.typeParam(t, action.value.param);
+        },
       };
     case 'typeSecret':
       return {

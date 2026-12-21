@@ -179,7 +179,7 @@ export class TraceRecorder {
       case 'type':
         return {
           name: 'type', summary, target: requireTarget(),
-          value: action.param === undefined ? this.verbatim(action.value) : { param: this.verbatim(action.param) },
+          value: action.source.kind === 'literal' ? this.verbatim(action.source.value) : { param: this.verbatim(action.source.pointer) },
         };
       case 'typeSecret':
         return { name: 'typeSecret', summary, target: requireTarget(), secret: action.secret };

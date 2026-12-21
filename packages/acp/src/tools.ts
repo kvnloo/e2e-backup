@@ -176,6 +176,7 @@ function widestStep(first: StepExecutorContext): StepExecutorContext {
 }
 
 function unavailable(name: string): string {
+  if (name === 'type_param') return 'this step declares no fresh inputs';
   if (name === 'type_secret') return 'this step declares no secrets';
   return `${name} is not available in this step`;
 }

@@ -178,7 +178,7 @@ describe('trace cache: fresh inputs on a reminder form', () => {
     script: {
       'Save a reminder named {name} that repeats Daily': {
         act: ({ prompt }) => [
-          { toolName: 'type', input: { target: nodeIdFor(prompt, /textbox "Name"/u), param: '/reminders/0/name' } },
+          { toolName: 'type_param', input: { target: nodeIdFor(prompt, /textbox "Name"/u), param: '/reminders/0/name' } },
           { toolName: 'select', input: { target: nodeIdFor(prompt, /combobox "Frequency"/u), value: 'Daily' } },
           { toolName: 'tap', input: { target: nodeIdFor(prompt, /button "Save"/u) } },
         ],
