@@ -50,7 +50,11 @@ function findFfmpeg(env: Readonly<Record<string, string | undefined>>): Promise<
   const path = configured === undefined || configured === '' ? 'ffmpeg' : configured;
   let probe = probes.get(path);
   if (probe === undefined) {
-    probe = probeFfmpeg(path, configured !== undefined && configured !== '');
+    const attempt = probeFfmpeg(path, configured !== undefined && configured !== '').catch((cause: unknown) => {
+      if (probes.get(path) === attempt) probes.delete(path);
+      throw cause;
+    });
+    probe = attempt;
     probes.set(path, probe);
   }
   return probe;

@@ -11,7 +11,7 @@ const MIN_RECORD_RUN_MS = 5_000;
 const QUERY_MS = 5_000;
 const STOP_TASKS_MS = 2_000;
 const DEFAULT_BITRATE = 4_000_000;
-const IDLE_FLUSH_MS = 80;
+const IDLE_FLUSH_MS = 250;
 
 export class VideoStream {
   private run: VideoRun | undefined;
