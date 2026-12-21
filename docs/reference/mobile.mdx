@@ -349,10 +349,9 @@ moved. Raise it for slower transitions.
 - The wait counts against the action's timeout. A timeout too short for the
   rest of the budget, or for a swipe's `duration` after it, fails with
   `ACTION_FAILED` and sends nothing.
-- On Android, a screen or drawer that slides away stays in the tree while it
-  moves. Because controls underneath haven't moved, the engine skips the
-  wait. Locator actions in a test still retry until the target is uncovered.
-  See [Visibility](#visibility).
+- On Android, when a screen or drawer slides away over controls underneath,
+  test locator actions wait for it to clear within the action's timeout
+  instead of using `transition`. See [Visibility](#visibility).
 
 If the control changes during the wait, the action finds it again within its timeout before acting.
 
@@ -1756,15 +1755,13 @@ so does the focused field.
 
 - A container whose centre is under the keyboard stays visible while one of
   its children shows above it.
-- A node under another view, such as a footer that the keyboard lifts, isn't
-  hidden. When agent-device reports that another view covers the node,
-  locator actions in a test, such as `tap()` and `fill()`, retry until the
-  node is uncovered or the action times out. That way, a screen or drawer
-  still sliding away doesn't fail the action. If the node stays covered, the
-  action fails with `ACTION_FAILED`, and the message names what's covering
-  it. Tapping a node under the keyboard works the same way. Live agent
-  actions and agent steps replayed from the cache fail right away with that
-  message. Dismiss what's covering the node, or scroll it clear.
+- A node under another view, such as a footer the keyboard lifts, isn't
+  hidden. When another view or the soft keyboard covers the target, test
+  locator actions like `tap()` and `fill()` wait for the cover to clear
+  within the action's timeout, so a sliding screen or closing drawer doesn't
+  fail the step. If the target stays covered, the action fails with
+  `ACTION_FAILED` and names what covers it. Live and cached agent actions
+  fail right away instead. Dismiss the cover, or scroll the target clear.
 
 ## Scrolling
 
