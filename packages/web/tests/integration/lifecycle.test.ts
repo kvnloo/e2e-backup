@@ -1242,7 +1242,7 @@ describe('web engine lifecycle', () => {
     });
   });
 
-  it('withholds masked video if a shadow tree appears during the final screenshot', async () => {
+  it.each(['open', 'closed', 'none'] as const)('checks masked video when the final screenshot has a shadow tree of type %s', async (mode) => {
     const engine = web({ screencast: { maskFields: true } });
     await withHandle(engine, app, async (handle) => {
       await openHome(engine, handle, app);
@@ -1252,19 +1252,24 @@ describe('web engine lifecycle', () => {
       const send = connection.send.bind(connection);
       using spy = vi.spyOn(connection, 'send');
       spy.mockImplementation(async (method, params, session) => {
-        if (method === 'Page.captureScreenshot') {
-          await page.evaluate(() => {
-            const host = document.createElement('div');
-            document.body.append(host);
-            host.attachShadow({ mode: 'open' }).append(document.createElement('input'));
-          });
-        }
-        return send(method, params, session);
+        if (method !== 'Page.captureScreenshot') return send(method, params, session);
+        await page.evaluate((kind) => {
+          const wrapper = document.createElement('div');
+          wrapper.id = 'temporary';
+          const host = wrapper.appendChild(document.createElement('div'));
+          const root = kind === 'none' ? host : host.attachShadow({ mode: kind });
+          const input = root.appendChild(document.createElement('input'));
+          input.style.cssText = 'background:lime;width:240px;height:100px';
+          document.body.append(wrapper);
+        }, mode);
+        const shot = await send(method, params, session);
+        if (mode !== 'open') await page.evaluate(() => document.getElementById('temporary')!.remove());
+        return shot;
       });
-      await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({
-        code: 'POLICY_DENIED', message: expect.stringContaining('shadow tree'),
-      });
-      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
+      const result = await handle.artifacts.stopVideo!(operation()).then(files => ({ count: files.length }), (error: unknown) => error);
+      const denied = { code: 'POLICY_DENIED', message: expect.stringContaining('shadow tree') };
+      expect(result).toMatchObject(mode === 'none' ? { count: 1 } : denied);
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(mode === 'none');
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
     });
   });
@@ -1341,6 +1346,16 @@ describe('web engine lifecycle', () => {
       const tab = await handle.screens.open!(operation());
       await handle.artifacts.startVideo!(operation());
       await handle.screens.focus({ id: tab.id }, operation());
+      const { connection, session } = chromiumOf(handle).target(undefined).page;
+      const send = connection.send.bind(connection);
+      using spy = vi.spyOn(connection, 'send');
+      await new Promise<void>((resolve) => {
+        spy.mockImplementation((method, params, id) => {
+          if (method !== 'Page.captureScreenshot') return send(method, params, id);
+          resolve();
+          return session.once('Page.frameNavigated');
+        });
+      });
       await handle.screens.close({ id: tab.id }, operation());
       expect(await first.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
       await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({ code: 'POLICY_DENIED' });

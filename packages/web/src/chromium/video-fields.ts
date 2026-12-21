@@ -1,6 +1,7 @@
 import { ConfigurationError, EngineError, withTimeout } from '@e2e-dev/core/engine';
 import type { Session } from './cdp/connection.ts';
-import { translateCdpError } from './errors.ts';
+import { isDisconnectedError, translateCdpError } from './errors.ts';
+import { newObjectGroup } from './page.ts';
 
 function installFieldMask() {
   const sheet = new CSSStyleSheet();
@@ -41,19 +42,33 @@ function installFieldMask() {
   const watch = () => {
     if (check() === null) animation = requestAnimationFrame(watch);
   };
-  const observer = new MutationObserver(check);
+  let removed: Set<Element> | undefined;
+  const observer = new MutationObserver((changes) => {
+    if (removed) {
+      for (const change of changes) {
+        for (const node of change.removedNodes) {
+          if (!(node instanceof Element)) continue;
+          removed.add(node);
+          for (const child of node.querySelectorAll('*')) removed.add(child);
+        }
+      }
+    }
+    check();
+  });
   observer.observe(document, { subtree: true, childList: true, attributes: true });
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   watch();
-  return (stop: boolean) => {
+  return (stop: boolean, capturing: boolean) => {
     check();
+    const detached = removed;
+    removed = capturing ? new Set() : undefined;
     if (stop) {
       cancelAnimationFrame(animation);
       observer.disconnect();
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
       for (const field of document.querySelectorAll(selector)) cancelFade(field);
     }
-    return failure;
+    return failure ?? (!stop && detached?.size ? Array.from(detached) : null);
   };
 }
 
@@ -73,6 +88,19 @@ async function checkDocument(session: Session): Promise<void> {
   if (roots?.value.some(index => strings[index] !== 'user-agent')) throw withheld('The page contains a shadow tree');
 }
 
+async function checkDetachedShadowHosts(session: Session, objectId: string): Promise<void> {
+  const { result, exceptionDetails } = await session.send('Runtime.getProperties', { objectId, ownProperties: true });
+  const nodes = result.filter(property => property.name !== 'length');
+  if (exceptionDetails || result.find(property => property.name === 'length')?.value?.value !== nodes.length) {
+    throw new Error('Could not inspect removed elements during video capture.');
+  }
+  for (const { value } of nodes) {
+    if (!value?.objectId) throw new Error('Could not inspect a removed element during video capture.');
+    const { node } = await session.send('DOM.describeNode', { objectId: value.objectId, depth: 0 });
+    if (node.shadowRoots?.some(root => root.shadowRootType !== 'user-agent')) throw withheld('The page contains a shadow tree');
+  }
+}
+
 export async function recordMaskedFields(session: Session, quality: number, fps: number, frame: (jpeg: Buffer) => Promise<void>) {
   let failure: Error | undefined;
   const fail = (cause: unknown) => { failure ??= translateCdpError(cause, 'Video field masking'); };
@@ -85,13 +113,20 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
   let pending: Promise<void> | undefined;
   let stopping = false;
 
-  async function check(id: string, remove: boolean): Promise<void> {
-    const reply = await bounded(session.send('Runtime.callFunctionOn', {
-      objectId: id, functionDeclaration: 'function(stop) { return this(stop); }', arguments: [{ value: remove }], returnByValue: true,
-    }));
-    if (reply.exceptionDetails) throw new Error(remove ? 'Could not remove the video field mask.' : 'Could not check the video field mask.');
-    if (typeof reply.result.value === 'string') throw withheld(reply.result.value);
-    if (reply.result.value !== null) throw new Error('Could not inspect the masked controls.');
+  async function check(id: string, phase: 'before' | 'after' | 'remove'): Promise<void> {
+    const objectGroup = newObjectGroup();
+    try {
+      const { result, exceptionDetails } = await bounded(session.send('Runtime.callFunctionOn', {
+        objectId: id, objectGroup, functionDeclaration: 'function(stop, capturing) { return this(stop, capturing); }',
+        arguments: [{ value: phase === 'remove' }, { value: phase === 'before' }],
+      }));
+      if (exceptionDetails) throw new Error(phase === 'remove' ? 'Could not remove the video field mask.' : 'Could not check the video field mask.');
+      if (typeof result.value === 'string') throw withheld(result.value);
+      if (result.subtype === 'array' && result.objectId) return await bounded(checkDetachedShadowHosts(session, result.objectId));
+      if (result.value !== null) throw new Error('Could not inspect the masked controls.');
+    } finally {
+      void session.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined);
+    }
   }
 
   async function removeMask(): Promise<void> {
@@ -99,10 +134,10 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
     const id = objectId;
     objectId = undefined;
     try {
-      await check(id, true);
+      await check(id, 'remove');
     } catch (cause) {
       fail(cause);
-      if (!(cause instanceof ConfigurationError)) await check(id, true).catch(fail);
+      if (!(cause instanceof ConfigurationError)) await check(id, 'remove').catch(fail);
     } finally {
       void session.send('Runtime.releaseObject', { objectId: id }).catch(() => undefined);
     }
@@ -111,7 +146,7 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
   async function stop({ closed, discard }: { closed?: boolean; discard?: boolean }): Promise<Error | undefined> {
     stopping = true;
     clearTimeout(timer);
-    if (closed) fail(withheld('The active tab closed'));
+    if (closed && (!failure || isDisconnectedError(failure.cause))) failure = withheld('The active tab closed');
     await pending;
     if (!discard && !failure) await sample().catch(fail);
     await removeMask();
@@ -123,11 +158,11 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
     const start = performance.now();
     if (failure) return;
     if (!objectId) throw new Error('Missing video field mask.');
-    await check(objectId, false);
+    await check(objectId, 'before');
     await checkDocument(session);
     const shot = await bounded(session.send('Page.captureScreenshot', { format: 'jpeg', quality }));
     await checkDocument(session);
-    await check(objectId, false);
+    await check(objectId, 'after');
     if (failure) return;
     await bounded(frame(Buffer.from(shot.data, 'base64')));
     if (!stopping) {
