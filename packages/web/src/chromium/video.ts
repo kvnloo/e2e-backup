@@ -178,13 +178,26 @@ export class VideoRecorder {
     }
   }
 
+  private async readFinished(): Promise<VideoSegment[]> {
+    const segments = this.options.maskFields ? this.finished : this.finished.splice(0);
+    try {
+      return await Promise.all(segments.map(async ({ absolute, startedAt }) => ({ data: await openAsBlob(absolute, { type: 'video/webm' }), startedAt })));
+    } catch (cause) {
+      if (!this.options.maskFields) throw cause;
+      this.failure = new EngineError('ENGINE_FAILURE', 'Could not open a video segment.', { retryable: false, cause });
+      return [];
+    }
+  }
+
   stop(signal?: AbortSignal, finalSession?: Session): Promise<VideoSegment[]> {
     return this.enqueue(async () => {
       if (this.options.maskFields && !this.current) await this.retryCleanup();
       if (finalSession && !signal?.aborted) await this.begin(finalSession);
       this.ffmpeg = undefined;
+      let files: VideoSegment[];
       try {
         await this.end(false, this.options.maskFields && signal?.aborted);
+        files = this.failure || signal?.aborted ? [] : await this.readFinished();
         if (this.options.maskFields && (this.failure || signal?.aborted)) this.discardFinished();
       } catch (cause) {
         if (this.options.maskFields) this.failure ??= new EngineError('ENGINE_FAILURE', 'Video cleanup failed.', { retryable: false, cause });
@@ -200,8 +213,6 @@ export class VideoRecorder {
         this.failure = undefined;
         throw Object.assign(failure, { videoDiscarded: true });
       }
-      const files = await Promise.all(this.finished.map(async ({ absolute, startedAt }) => ({ data: await openAsBlob(absolute, { type: 'video/webm' }), startedAt })));
-      signal?.throwIfAborted();
       this.finished.length = 0;
       return files;
     });

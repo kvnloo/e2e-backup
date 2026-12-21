@@ -1529,6 +1529,24 @@ describe('web engine lifecycle', () => {
     });
   });
 
+  it.each([false, true])('recovers when an earlier video segment disappears with maskFields=%s', async (maskFields) => {
+    const engine = web({ screencast: { maskFields } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      await handle.artifacts.startVideo!(operation());
+      await handle.openApp({ restart: true }, operation());
+      const file = path.join(handle.dir, 'video.webm');
+      renameSync(file, file + '.moved');
+      const failed = handle.artifacts.stopVideo!(operation());
+      const expected = maskFields ? { code: 'ENGINE_FAILURE', videoDiscarded: true } : { code: 'ENGINE_FAILURE' };
+      await expect(failed).rejects.toMatchObject(expected);
+      expect(existsSync(path.join(handle.dir, 'video-part2.webm'))).toBe(!maskFields);
+      await expect(handle.artifacts.stopVideo!(operation())).resolves.toEqual([]);
+      await handle.artifacts.startVideo!(operation());
+      await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
+    });
+  });
+
   it('retries a failed segment deletion before confirming a masked recording was discarded', async () => {
     const engine = web({ screencast: { maskFields: true } });
     await withHandle(engine, app, async (handle) => {

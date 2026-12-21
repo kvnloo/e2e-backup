@@ -198,6 +198,12 @@ export async function recordMaskedFields(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending: Promise<void> | undefined;
   let stopping = false;
+  let installing = false;
+
+  function releaseListeners(): void {
+    if (!stopping || installing || objectId) return;
+    for (const off of detach.splice(0)) off();
+  }
 
   async function check(id: string, phase: 'before' | 'after' | 'remove'): Promise<void> {
     const objectGroup = newObjectGroup();
@@ -226,7 +232,7 @@ export async function recordMaskedFields(
       fail(cause);
     }
     objectId = undefined;
-    if (stopping) for (const off of detach.splice(0)) off();
+    releaseListeners();
     void session.send('Runtime.releaseObject', { objectId: id }).catch(() => undefined);
   }
 
@@ -247,7 +253,7 @@ export async function recordMaskedFields(
     if (!closed && !discard && !failure) await sample().catch(fail);
     await removeMask();
     if (closed || session.isTargetDetached()) invalidate('The active tab closed');
-    if (!objectId) for (const off of detach.splice(0)) off();
+    releaseListeners();
     return failure;
   }
 
@@ -282,8 +288,13 @@ export async function recordMaskedFields(
       return reply;
     });
     const waitForInstall = async () => { await bounded(installation); };
+    installing = true;
     deferred.add(waitForInstall);
-    const { exceptionDetails } = await bounded(installation.finally(() => deferred.delete(waitForInstall)));
+    const { exceptionDetails } = await bounded(installation.finally(() => {
+      installing = false;
+      deferred.delete(waitForInstall);
+      releaseListeners();
+    }));
     if (exceptionDetails || !objectId) throw new Error('Could not install video field masking.');
     await sample();
     if (failure) throw failure;
