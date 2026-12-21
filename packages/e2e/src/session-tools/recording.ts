@@ -3,8 +3,8 @@ import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import type { EngineCall, SessionVideoSegment } from '@e2e-dev/core/lib/engine/surface';
-import { isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
+import { videoWasDiscarded } from '@e2e-dev/core/lib/run/recordings';
 
 export interface SessionRecorderOptions {
   readonly beforeStart?: () => void;
@@ -74,7 +74,7 @@ export class SessionRecorder {
         try {
           active.stopped = { segments: await this.options.stopVideo(this.options.operation(this.options.timeoutMs)), at };
         } catch (cause) {
-          if (isE2EError(cause) && cause.code === 'POLICY_DENIED') this.active = undefined;
+          if (videoWasDiscarded(cause)) this.active = undefined;
           throw cause;
         }
       }

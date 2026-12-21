@@ -528,9 +528,10 @@ call {tool: "stop_recording"}
   `stop_recording`, as many times as needed. The configured
   [`video`](/reference/config#video) mode applies to runs, not sessions, and
   a session writes no [trace](/reference/config#trace).
-- If Chromium cannot verify [field masking](/reference/web#screencast),
-  `stop_recording` returns `POLICY_DENIED` and discards the recording.
-  You can start another recording immediately.
+- Chromium discards a [field-masked recording](/reference/web#screencast)
+  if a mask check fails (`POLICY_DENIED`), capture times out (`ACTION_FAILED`),
+  or the encoder fails (`ENGINE_FAILURE`). After `stop_recording` reports
+  the error, you can start another recording immediately.
 - Each recording is saved to `<output>/videos/<session>/<n>[-<name>].webm`
   (`.mp4` on mobile, and [`output`](/reference/config#output) is `.e2e` by
   default), where `n` counts the session's recordings.

@@ -7,6 +7,10 @@ import type { RecordedVideo } from '../types.ts';
 import { artifactFile } from './artifacts.ts';
 import type { ArtifactSink } from './client.ts';
 
+export function videoWasDiscarded(cause: unknown): boolean {
+  return cause instanceof Error && 'videoDiscarded' in cause && cause.videoDiscarded === true;
+}
+
 interface Span {
   readonly index: number;
   readonly stem: string;
@@ -35,7 +39,7 @@ class SessionRecordings {
     try {
       return await this.session.artifacts.stopVideo!(operation, options);
     } catch (cause) {
-      if (options?.discard && isE2EError(cause) && cause.code === 'POLICY_DENIED') return [];
+      if (options?.discard && videoWasDiscarded(cause) && isE2EError(cause) && cause.code === 'POLICY_DENIED') return [];
       throw cause;
     }
   }

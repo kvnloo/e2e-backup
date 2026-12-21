@@ -1,6 +1,6 @@
 import { ConfigurationError, EngineError, withTimeout } from '@e2e-dev/core/engine';
 import type { Session } from './cdp/connection.ts';
-import { isDisconnectedError, translateCdpError } from './errors.ts';
+import { isDisconnectedError, isNavigationRaceError, translateCdpError } from './errors.ts';
 import { newObjectGroup } from './page.ts';
 
 function installFieldMask() {
@@ -94,19 +94,26 @@ async function checkDetachedShadowHosts(session: Session, objectId: string): Pro
   if (exceptionDetails || result.find(property => property.name === 'length')?.value?.value !== nodes.length) {
     throw new Error('Could not inspect removed elements during video capture.');
   }
-  for (const { value } of nodes) {
-    if (!value?.objectId) throw new Error('Could not inspect a removed element during video capture.');
-    const { node } = await session.send('DOM.describeNode', { objectId: value.objectId, depth: 0 });
+  const checkHost = async (id: string | undefined) => {
+    if (!id) throw new Error('Could not inspect a removed element during video capture.');
+    const { node } = await session.send('DOM.describeNode', { objectId: id, depth: 0 });
     if (node.shadowRoots?.some(root => root.shadowRootType !== 'user-agent')) throw withheld('The page contains a shadow tree');
+  };
+  const batchSize = 64;
+  for (let start = 0; start < nodes.length; start += batchSize) {
+    await Promise.all(nodes.slice(start, start + batchSize).map(({ value }) => checkHost(value?.objectId)));
   }
 }
 
 export async function recordMaskedFields(session: Session, quality: number, fps: number, frame: (jpeg: Buffer) => Promise<void>) {
   let failure: Error | undefined;
   const fail = (cause: unknown) => { failure ??= translateCdpError(cause, 'Video field masking'); };
+  const invalidate = (reason: string) => {
+    if (!failure || isDisconnectedError(failure.cause) || isNavigationRaceError(failure.cause)) failure = withheld(reason);
+  };
   const detach = [
-    session.on('Page.frameAttached', () => fail(withheld('An embedded frame was attached'))),
-    session.on('Page.frameNavigated', () => fail(withheld('The document changed'))),
+    session.on('Page.frameAttached', () => invalidate('An embedded frame was attached')),
+    session.on('Page.frameNavigated', () => invalidate('The document changed')),
   ];
   let objectId: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -146,7 +153,7 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
   async function stop({ closed, discard }: { closed?: boolean; discard?: boolean }): Promise<Error | undefined> {
     stopping = true;
     clearTimeout(timer);
-    if (closed && (!failure || isDisconnectedError(failure.cause))) failure = withheld('The active tab closed');
+    if (closed) invalidate('The active tab closed');
     await pending;
     if (!discard && !failure) await sample().catch(fail);
     await removeMask();

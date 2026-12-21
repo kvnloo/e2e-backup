@@ -125,12 +125,17 @@ describe('screen recordings', () => {
   });
 
   it('ignores a withheld video only when the attempt would discard it', async () => {
-    const denied = new ConfigurationError('POLICY_DENIED', 'Recording withheld');
+    const denied = Object.assign(new ConfigurationError('POLICY_DENIED', 'Recording withheld'), { videoDiscarded: true });
     const recordings = sessionRecordings(session(true, denied), 'web');
     await recordings.startAttemptVideo(operation);
     await expect(recordings.stopAttemptVideo(operation, { discard: true })).resolves.toEqual([]);
     await recordings.startAttemptVideo(operation);
     await expect(recordings.stopAttemptVideo(operation, { discard: false })).rejects.toBe(denied);
+
+    const other = new ConfigurationError('POLICY_DENIED', 'Provider blocked the stop');
+    const refused = sessionRecordings(session(true, other), 'web');
+    await refused.startAttemptVideo(operation);
+    await expect(refused.stopAttemptVideo(operation, { discard: true })).rejects.toBe(other);
 
     const broken = sessionRecordings(session(true, new Error('disk full')), 'web');
     await broken.startAttemptVideo(operation);

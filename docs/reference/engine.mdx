@@ -2309,8 +2309,12 @@ returns before the next start.
 - When the video mode is set explicitly, a `startVideo` that fails fails the
   launch and a `stopVideo` that fails fails cleanup. With the default mode, a
   failure of either drops the video quietly.
+- If a failed `stopVideo` discarded the recording, set `videoDiscarded: true`
+  on the error. MCP then allows a new recording. Otherwise it keeps the
+  recording active so the user can retry the stop.
 - The runner decides which recordings are kept and deletes a file an attempt
-  does not keep.
+  does not keep. When discarding, it ignores `POLICY_DENIED` only if the
+  engine already discarded the recording.
 - A surface that has nothing to show yet, such as one with no page open, may
   defer the capture until it does. Each segment says when it began.
 - `stopVideo` returns every segment written, in order. One segment is the

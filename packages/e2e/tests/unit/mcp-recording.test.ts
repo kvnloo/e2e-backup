@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConfigurationError } from '@e2e-dev/core/engine';
+import { ConfigurationError, EngineError } from '@e2e-dev/core/engine';
 import type { EngineCall, SessionVideoSegment } from '@e2e-dev/core/lib/engine/surface';
 import { describeRecording, SessionRecorder } from '../../src/session-tools/recording.ts';
 
@@ -31,7 +31,8 @@ describe('SessionRecorder', () => {
       },
       stopVideo: async (): Promise<readonly SessionVideoSegment[]> => {
         calls.push('stop');
-        if (failing.has('withheld')) throw new ConfigurationError('POLICY_DENIED', 'Recording withheld');
+        if (failing.has('withheld')) throw Object.assign(new ConfigurationError('POLICY_DENIED', 'Recording withheld'), { videoDiscarded: true });
+        if (failing.has('timeout')) throw Object.assign(new EngineError('OPERATION_TIMEOUT', 'Capture timed out', { retryable: false }), { videoDiscarded: true });
         if (failing.has('stop')) throw new Error('device lost the recording');
         return written.map((relative, index) => {
           if (relative.startsWith('https://')) return { url: relative, mediaType: 'video/mp4', startedAt: new Date(Date.now() - 2_000).toISOString() };
@@ -138,11 +139,14 @@ describe('SessionRecorder', () => {
     expect(await recordings.start('demo')).toContain('Recording 1 "demo" started.');
   });
 
-  it('can start again immediately when policy discards the previous recording', async () => {
+  it.each([
+    ['withheld', 'POLICY_DENIED'],
+    ['timeout', 'OPERATION_TIMEOUT'],
+  ])('can start again immediately after a discarded recording (%s)', async (fault, code) => {
     const recordings = recorder();
     await recordings.start('one');
-    failing.add('withheld');
-    await expect(recordings.stop()).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+    failing.add(fault);
+    await expect(recordings.stop()).rejects.toMatchObject({ code });
     failing.clear();
     expect(await recordings.start('two')).toContain('Recording 2 "two" started.');
     expect((await recordings.stop())?.files).toEqual([path.join(outDir, '2-two.mp4')]);
