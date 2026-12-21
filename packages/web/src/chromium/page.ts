@@ -107,7 +107,7 @@ const CALL_FOLLOW_LABEL = `function (id) {
   return next;
 }`;
 
-const FRAME_BOX = `function (x, y, hitTest, scrollAlign) {
+const FRAME_BOX = `function (x, y, hitTest, scrollAlign, onlyOutside) {
   const mayAffectGeometry = ${mayAffectGeometry.toString()};
   const matrixOf = (style) => {
     if (typeof DOMMatrix !== 'function') return undefined;
@@ -184,9 +184,11 @@ const FRAME_BOX = `function (x, y, hitTest, scrollAlign) {
     return at === this;
   };
   let measured = measure();
-  if (scrollAlign !== undefined && scrollAlign !== null && !checkHit(measured.point)) {
-    this.scrollIntoView({ block: scrollAlign, inline: scrollAlign, behavior: 'instant' });
-    measured = measure();
+  if (scrollAlign !== undefined && scrollAlign !== null && (onlyOutside === true || !checkHit(measured.point))) {
+    if (onlyOutside !== true) {
+      this.scrollIntoView({ block: scrollAlign, inline: scrollAlign, behavior: 'instant' });
+      measured = measure();
+    }
     const aim = (size) => scrollAlign === 'start' ? Math.min(16, size / 2) : scrollAlign === 'end' ? Math.max(size - 16, size / 2) : size / 2;
     const scrolling = document.scrollingElement ?? document.documentElement;
     for (let box = above(this); box !== null; box = above(box)) {
@@ -196,14 +198,18 @@ const FRAME_BOX = `function (x, y, hitTest, scrollAlign) {
       const scrollsY = flow.overflowY !== 'visible' && flow.overflowY !== 'clip' && box.scrollHeight > box.clientHeight;
       if (!scrollsX && !scrollsY) continue;
       const rect = box.getBoundingClientRect();
-      const left = rect.left + box.clientLeft;
-      const top = rect.top + box.clientTop;
-      const outX = scrollsX && (measured.point.x < left || measured.point.x >= left + box.clientWidth);
-      const outY = scrollsY && (measured.point.y < top || measured.point.y >= top + box.clientHeight);
+      const drawnX = box.offsetWidth > 0 ? rect.width / box.offsetWidth : 1;
+      const drawnY = box.offsetHeight > 0 ? rect.height / box.offsetHeight : 1;
+      const left = rect.left + box.clientLeft * drawnX;
+      const top = rect.top + box.clientTop * drawnY;
+      const width = box.clientWidth * drawnX;
+      const height = box.clientHeight * drawnY;
+      const outX = scrollsX && (measured.point.x < left || measured.point.x >= left + width);
+      const outY = scrollsY && (measured.point.y < top || measured.point.y >= top + height);
       if (!outX && !outY) continue;
       box.scrollBy({
-        left: outX ? measured.point.x - left - aim(box.clientWidth) : 0,
-        top: outY ? measured.point.y - top - aim(box.clientHeight) : 0,
+        left: outX ? (measured.point.x - left - aim(width)) / drawnX : 0,
+        top: outY ? (measured.point.y - top - aim(height)) / drawnY : 0,
         behavior: 'instant',
       });
       measured = measure();
@@ -1081,6 +1087,7 @@ export class CdpPage {
     frameId: string,
     point?: { readonly x: number; readonly y: number },
     scrollAlign?: ScrollAlign,
+    onlyOutside = false,
   ): Promise<{
     readonly x: number;
     readonly y: number;
@@ -1111,7 +1118,7 @@ export class CdpPage {
           hit: boolean;
           box: { left: number; top: number; width: number; height: number };
           animated: boolean;
-        }>(parent.frameId, owner, FRAME_BOX, [at.x, at.y, point !== undefined, scrollAlign ?? null]);
+        }>(parent.frameId, owner, FRAME_BOX, [at.x, at.y, point !== undefined, scrollAlign ?? null, onlyOutside]);
         hit &&= box.hit;
         animated ||= box.animated;
         boxes.push(box.box);
@@ -1141,6 +1148,9 @@ export class CdpPage {
       if (laid.scale !== null || laid.box === null) return laid;
       if (!(await this.isDrawnUpright(parent, backendNodeId))) return laid;
       return { ...laid, scale: { x: drawnRatio(laid.box.width, laid.width), y: drawnRatio(laid.box.height, laid.height) } };
+    } catch (cause) {
+      if (this.frameStates.get(frameId) === undefined || isNavigationRaceError(cause)) throw stale('the frame the element is in went away', cause);
+      throw cause;
     } finally {
       void session.send('Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined);
     }
@@ -1187,7 +1197,7 @@ export class CdpPage {
     return near(y2 - y1) && near(x4 - x1) && near(x3 - x2 - x4 + x1) && near(y3 - y2 - y4 + y1) && x2 > x1 && y4 > y1;
   }
 
-  async checkFrameAncestors(frameId: string): Promise<Readiness> {
+  async checkFrameAncestors(frameId: string, inert = true): Promise<Readiness> {
     let frame = this.frameStates.get(frameId);
     if (frame === undefined) throw stale('the frame the element is in went away');
     while (frame.parentId !== undefined) {
@@ -1197,7 +1207,7 @@ export class CdpPage {
       try {
         const { backendNodeId } = await parent.session.send('DOM.getFrameOwner', { frameId: frame.frameId });
         const owner = await this.resolveBackendNode(parent.frameId, backendNodeId, objectGroup);
-        const state = await this.callNodeOp(parent.frameId, owner, 'checkFrameOwner', []);
+        const state = await this.callNodeOp(parent.frameId, owner, 'checkFrameOwner', [inert]);
         if (!state.ok) return state;
       } catch (cause) {
         if (this.frameStates.get(frameId) === undefined || isNavigationRaceError(cause)) throw stale('the frame the element is in went away', cause);

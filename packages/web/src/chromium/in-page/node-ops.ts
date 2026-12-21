@@ -12,6 +12,8 @@ export interface WantedOption {
   readonly index?: number;
 }
 
+type CornerProbe = { readonly ok: true; readonly node: Dom.RawNodeData } | { readonly ok: false; readonly reason: string };
+
 type TouchLanding = 'unseen' | 'touched' | 'missed' | 'clicked' | 'clickMissed';
 
 export type ScrollAlign = 'start' | 'center' | 'end';
@@ -100,10 +102,12 @@ export interface NodeOps {
   findScrollContainer(edge: 'top' | 'bottom' | 'left' | 'right', fromCenter?: boolean): Element | null;
   scrollToEdge(edge: 'top' | 'bottom' | 'left' | 'right'): Promise<{ readonly state: 'settled' | 'moved' | 'detached'; readonly from: number; readonly extent: number }>;
   probeActionable(enabled: boolean, scrolls: boolean, align?: ScrollAlign): Promise<ActionableProbe>;
+  probeCorner(): Promise<CornerProbe>;
+  readNode(): Dom.RawNodeData;
   swipeBox(vertical: boolean, align?: ScrollAlign): ActionableProbe;
   swipeArea(align?: ScrollAlign): Promise<SwipeArea>;
   aimWithin(left: number, top: number, right: number, bottom: number): ActionableProbe;
-  checkFrameOwner(): Readiness;
+  checkFrameOwner(inert: boolean): Readiness;
   fillValue(value: string): Promise<FillOutcome>;
   commitSetValue(value: string): Readiness;
   checkState(want: boolean): CheckState;
@@ -937,9 +941,9 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       live();
       return { ok: true };
     },
-    checkFrameOwner() {
+    checkFrameOwner(inert) {
       const element = live();
-      if (isInert(element)) return { ok: false, reason: 'the frame it is in is inert (a modal or the app blocks it)' };
+      if (inert && isInert(element)) return { ok: false, reason: 'the frame it is in is inert (a modal or the app blocks it)' };
       if (!visible(element)) return { ok: false, reason: 'the frame it is in is not visible' };
       const style = getComputedStyle(element);
       const padX = (Number.parseFloat(style.paddingLeft) || 0) + (Number.parseFloat(style.paddingRight) || 0);
@@ -1525,6 +1529,22 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
       const box = ops.box();
       if (box === null) return { ok: false, reason: 'it has no box on screen (hidden, or empty)' };
       return aim(box, { left, top, right, bottom });
+    },
+    async probeCorner() {
+      live().scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      const before = ops.readNode();
+      const { box, moving } = await ops.stableBox();
+      if (box === null) return { ok: false, reason: 'it has no box on screen (hidden, or empty)' };
+      if (moving) return { ok: false, reason: 'it is still moving' };
+      const after = ops.readNode();
+      if (after.states.hidden || after.rect === null) return { ok: false, reason: 'it is not visible' };
+      const corner = after.origin ?? after.rect;
+      const was = before.origin ?? before.rect;
+      if (was?.x !== corner.x || was.y !== corner.y) return { ok: false, reason: 'it is still moving' };
+      return { ok: true, node: after };
+    },
+    readNode() {
+      return readSemanticsFunction(live(), { testIdAttribute: '', secureFieldSelector: SECURE_FIELD_SELECTOR, mode: { kind: 'node' } });
     },
     swipeBox(vertical, align) {
       const ready = ops.checkEnabled(false);

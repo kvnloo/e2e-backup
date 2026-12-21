@@ -105,7 +105,7 @@ function startRuntime(options: ResolvedElectronOptions, app: ElectronAppOptions,
   };
 }
 
-const ACTIONS = { kinds: [...LOCATOR_ACTION_KINDS, 'blur', 'multiTap', 'setInputFilePayloads'], modifiers: true } as const;
+const ACTIONS = { kinds: [...LOCATOR_ACTION_KINDS, 'blur', 'multiTap', 'setInputFilePayloads'], modifiers: true, position: true } as const;
 
 export function electronHandle(surface: ElectronSurface): EngineSessionHandle<ElectronExtension> {
   return {
