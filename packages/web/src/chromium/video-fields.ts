@@ -18,22 +18,17 @@ function installFieldMask() {
     }
   };
 
-  const coveredTargets: { field: Element; next: Element; x: number; y: number }[] = [];
-  for (const field of document.querySelectorAll(selector)) {
-    const next = field.nextElementSibling;
-    if (!next || next.matches(selector)) continue;
-    const a = field.getBoundingClientRect();
-    const b = next.getBoundingClientRect();
-    const left = Math.max(a.left, b.left, 0);
-    const top = Math.max(a.top, b.top, 0);
-    const right = Math.min(a.right, b.right, innerWidth);
-    const bottom = Math.min(a.bottom, b.bottom, innerHeight);
-    if (left >= right || top >= bottom) continue;
-    const x = (left + right) / 2;
-    const y = (top + bottom) / 2;
-    if (next.contains(document.elementFromPoint(x, y))) coveredTargets.push({ field, next, x, y });
+  const buttons = document.querySelector(selector) ? document.querySelectorAll('button, a[href], [role="button"], [onclick]') : [];
+  const covered: { button: Element; x: number; y: number }[] = [];
+  for (const button of buttons) {
+    if (button.matches(selector)) continue;
+    const rect = button.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    if (button.contains(document.elementFromPoint(x, y))) covered.push({ button, x, y });
   }
-  const inlineLayers: Animation[] = [];
+  const layers: Animation[] = [];
 
   const inspect = () => {
     if (!document.adoptedStyleSheets.includes(sheet) || sheet.disabled || sheet.cssRules.length !== 1 || sheet.cssRules[0]?.cssText !== rule) return 'The mask stylesheet changed';
@@ -46,13 +41,19 @@ function installFieldMask() {
         if (getComputedStyle(field).opacity !== '0') return 'A form control overrides the mask';
       }
     }
-    for (const { field, next, x, y } of coveredTargets) {
-      if (document.elementFromPoint(x, y) !== field) continue;
-      const layer = next.animate({ isolation: ['isolate', 'isolate'] }, { fill: 'both' });
+    for (const { button, x, y } of covered) {
+      const hit = document.elementFromPoint(x, y);
+      if (!hit?.matches(selector) || button.contains(hit)) continue;
+      const style = getComputedStyle(button);
+      const lift = style.position === 'static'
+        ? { position: ['relative', 'relative'], inset: ['auto', 'auto'] }
+        : { zIndex: ['1', '1'] };
+      const layer = button.animate(lift, { fill: 'both' });
       layer.finish();
-      inlineLayers.push(layer);
+      if (button.contains(document.elementFromPoint(x, y))) layers.push(layer);
+      else layer.cancel();
     }
-    coveredTargets.length = 0;
+    covered.length = 0;
     return null;
   };
   const check = () => {
@@ -90,7 +91,7 @@ function installFieldMask() {
     if (stop) {
       cancelAnimationFrame(animation);
       observer.disconnect();
-      for (const layer of inlineLayers) layer.cancel();
+      for (const layer of layers) layer.cancel();
       document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet);
       for (const field of document.querySelectorAll(selector)) cancelFade(field);
     }

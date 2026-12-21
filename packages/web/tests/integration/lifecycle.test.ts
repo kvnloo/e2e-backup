@@ -1186,8 +1186,8 @@ describe('web engine lifecycle', () => {
       await openHome(engine, handle, app);
       const page = await testPage(handle);
       await page.setContent(`
-        <input type="password" value="synthetic" style="transition: all 1s"><i style="margin-left: -30px; color: white"
-          onclick="this.previousElementSibling.type = 'text'">show</i>
+        <label><input type="password" value="synthetic" style="transition: all 1s"></label><span hidden></span><i
+          style="margin-left: -30px; color: white" onclick="document.querySelector('input').type = 'text'">show</i>
       `);
       await waitForPaint(handle);
       await expect(handle.artifacts.startVideo!(operation())).resolves.toBeUndefined();
@@ -1209,27 +1209,34 @@ describe('web engine lifecycle', () => {
       const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
       expect(segments).toHaveLength(1);
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
-      expect(await page.evaluate(() => getComputedStyle(document.querySelector('i')!).isolation)).toBe('auto');
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('i')!).position)).toBe('static');
       const webm = Buffer.from(await segments[0]!.data.arrayBuffer());
       expect((await videoFrame(page, webm, 'withStripe')).inked).toBeCloseTo(0.25, 2);
       expect((await videoFrame(page, webm)).inked).toBe(0);
     });
   });
 
-  it('keeps the original click target when a field covers an inline sibling', async () => {
+  it('keeps the original click targets of visible controls that overlap fields', async () => {
     const engine = web({ screencast: { maskFields: true } });
     await withHandle(engine, app, async (handle) => {
       await openHome(engine, handle, app);
       const page = await testPage(handle);
-      await page.setContent('<div dir="rtl"><input><i style="margin-right:-30px">x</i></div>');
-      const target = () => page.evaluate(() => {
-        const { x, y, width, height } = document.querySelector('i')!.getBoundingClientRect();
+      await page.setContent(`
+        <div dir="rtl"><input><i role="button" style="margin-right:-30px">x</i></div>
+        <div style="position:relative; width:165px">
+          <button style="position:absolute; right:5px; top:4px">Show</button>
+          <input type="password" style="box-sizing:border-box; width:165px; height:30px">
+        </div>
+      `);
+      const targets = () => page.evaluate(() => [...document.querySelectorAll('i,button')].map(el => {
+        const { x, y, width, height } = el.getBoundingClientRect();
         return document.elementFromPoint(x + width / 2, y + height / 2)?.localName;
-      });
-      expect(await target()).toBe('input');
+      }));
+      expect(await targets()).toEqual(['input', 'button']);
       await handle.artifacts.startVideo!(operation());
-      expect(await target()).toBe('input');
+      expect(await targets()).toEqual(['input', 'button']);
       await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('button')!).zIndex)).toBe('auto');
     });
   });
 

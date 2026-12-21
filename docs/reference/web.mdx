@@ -231,9 +231,12 @@ web({ screencast: { size: { width: 800, height: 450 }, quality: 60 } });
   the controls on the live page and in screenshots, including those an agent
   sees. Use the same recording settings when you compare screenshots.
   With `on-first-retry`, a recorded retry can differ from a screenshot
-  baseline that shows the controls. If a reveal button overlaps the input,
-  open the form before recording. Making fields transparent can change which
-  element receives a click when the layout changes later.
+  baseline that shows the controls. Making fields transparent can change
+  which element receives a click when controls overlap. Bring reveal buttons
+  into view before you start recording. Chromium can check a reveal button's
+  original click target only if that button is visible at the start. Fields
+  that appear later or scroll into view stay hidden. Any button that
+  overlaps them may no longer receive clicks.
 - A [provider recording](#recording-on-the-provider) replaces the screencast
   and ignores `size` and `quality`. Providers reject `maskFields: true`.
 - Which attempts record is the config's [`video`](/reference/config#video)
