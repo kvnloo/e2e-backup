@@ -19,7 +19,7 @@ function installFieldMask() {
   const check = () => {
     try {
       if (!document.adoptedStyleSheets.includes(sheet) || sheet.disabled || sheet.cssRules.length !== 1 || sheet.cssRules[0]?.cssText !== rule) intact = false;
-      if (document.querySelector('iframe, frame, object, embed, fencedframe')) intact = false;
+      if (document.querySelector('iframe, frame, object, embed, fencedframe, :active-view-transition')) intact = false;
       for (const field of document.querySelectorAll(selector)) {
         if (picker && field instanceof HTMLSelectElement && getComputedStyle(field, '::picker(select)').opacity !== '0') intact = false;
         if (getComputedStyle(field).opacity === '0') continue;

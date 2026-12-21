@@ -28,13 +28,11 @@ export interface ArtifactRecord {
   /** The context that produced the artifact when it is not the test's own: one the test made with `launch()`. */
   actor?: string;
   /**
-   * Mirrors report-1: how much of the file the runner masked. A screenshot is
-   * `complete`; a video is `incomplete`, since a recording masks nothing
-   * (a secure field renders its own dots, but anything else the screen
-   * showed is in the frames), and is kept as it is; a download is
-   * `incomplete` too, bytes the app served and the runner did not rewrite,
-   * unless the file is text the session's ledger was run over, which makes
-   * it `complete`. report-1 also admits an
+   * How much of the file the runner masked, as in report-1. A screenshot is
+   * `complete`. A video is always `incomplete`, even with field masking,
+   * because other visible content can still contain secrets. A download is
+   * `incomplete` unless the runner checked its text against the session's
+   * secret values. report-1 also admits an
    * `incomplete` artifact without a `path`: a video a hosted service keeps,
    * recorded by `url`, or an artifact whose file never appeared or could not
    * be read, which stays `incomplete` without `path`, `size`, or `sha256`.

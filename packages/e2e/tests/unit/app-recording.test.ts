@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { defineEngine, type EngineEvent } from '@e2e-dev/core/lib/engine/index';
+import { ConfigurationError, defineEngine, type EngineEvent } from '@e2e-dev/core/lib/engine/index';
 import type { EngineCall, SessionVideoSegment, TargetSession } from '@e2e-dev/core/lib/engine/surface';
 import { sessionRecordings } from '@e2e-dev/core/lib/run/recordings';
 import type { ArtifactSink } from '@e2e-dev/core/lib/run/client';
@@ -18,7 +18,7 @@ describe('screen recordings', () => {
   let registered: { kind: string; path: string; startedAt: string | undefined }[];
   let linked: string[];
 
-  const session = (video = true) =>
+  const session = (video = true, stopFailure?: Error) =>
     ({
       artifacts: {
         screenshot: async () => 'screenshots/001.png',
@@ -30,6 +30,7 @@ describe('screen recordings', () => {
               },
               stopVideo: async (): Promise<readonly SessionVideoSegment[]> => {
                 calls.push('stop');
+                if (stopFailure) throw stopFailure;
                 return written.map((relative) => {
                   if (relative.startsWith('https://')) return { url: relative, mediaType: 'video/mp4', startedAt: '2026-10-27T10:00:00.000Z' };
                   mkdirSync(path.dirname(path.join(dir, relative)), { recursive: true });
@@ -121,6 +122,19 @@ describe('screen recordings', () => {
     expect(await recordings.stopAttemptVideo(operation)).toEqual([{ path: 'video/video.webm', startedAt: '2026-10-27T10:00:00.000Z' }]);
     await recordings.startSpan('after', operation);
     expect(calls).toEqual(['start', 'stop', 'start']);
+  });
+
+  it('ignores a withheld video only when the attempt would discard it', async () => {
+    const denied = new ConfigurationError('POLICY_DENIED', 'Recording withheld');
+    const recordings = sessionRecordings(session(true, denied), 'web');
+    await recordings.startAttemptVideo(operation);
+    await expect(recordings.stopAttemptVideo(operation, { discard: true })).resolves.toEqual([]);
+    await recordings.startAttemptVideo(operation);
+    await expect(recordings.stopAttemptVideo(operation, { discard: false })).rejects.toBe(denied);
+
+    const broken = sessionRecordings(session(true, new Error('disk full')), 'web');
+    await broken.startAttemptVideo(operation);
+    await expect(broken.stopAttemptVideo(operation, { discard: true })).rejects.toThrow('disk full');
   });
 
   it('refuses a second span, also while the first one stops, and a stop with nothing running', async () => {

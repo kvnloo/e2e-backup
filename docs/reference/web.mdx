@@ -244,10 +244,13 @@ For a masked recording, open the page before
 [`screen.startRecording()`](/reference/screen#screen-startrecording) and
 stop recording before navigating. Masked attempt videos start after the
 first navigation. Use a single document without embedded pages, objects,
-plugins or author shadow trees. The recorder checks each capture and
-withholds the whole recording if the active tab closes itself, the document
-changes, a style overrides the mask or a check fails. These checks can
-reduce the number of distinct frames.
+plugins or author shadow trees. Wait for view transitions to finish before
+recording. They can show a snapshot taken before masking.
+
+The recorder checks each capture and withholds the whole recording if the
+active tab closes, the document changes, a view transition is active, a style
+overrides the mask or a check fails. These checks can reduce the number of
+distinct frames.
 
 Field masking is off by default. It doesn't hide custom editors, text
 outside controls, canvas content or system popups. Use synthetic data

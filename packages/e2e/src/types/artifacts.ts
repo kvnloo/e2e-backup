@@ -78,7 +78,7 @@ export interface StoredArtifactLink {
   /** The `http(s)` URL the service serves the recording from. */
   readonly url: string;
   readonly mediaType: string;
-  /** A recording masks nothing, so a link is always `incomplete`. */
+  /** A provider-hosted video is always marked `incomplete`. */
   readonly redaction: 'incomplete';
   readonly runId: string;
   readonly testId: string;

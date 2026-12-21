@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import type { EngineCall, SessionVideoSegment } from '@e2e-dev/core/lib/engine/surface';
+import { isE2EError } from '@e2e-dev/core/lib/internal/errors';
 import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
 
 export interface SessionRecorderOptions {
@@ -70,7 +71,12 @@ export class SessionRecorder {
       if (active === undefined) return undefined;
       if (active.stopped === undefined) {
         const at = Date.now();
-        active.stopped = { segments: await this.options.stopVideo(this.options.operation(this.options.timeoutMs)), at };
+        try {
+          active.stopped = { segments: await this.options.stopVideo(this.options.operation(this.options.timeoutMs)), at };
+        } catch (cause) {
+          if (isE2EError(cause) && cause.code === 'POLICY_DENIED') this.active = undefined;
+          throw cause;
+        }
       }
       const { segments, at } = active.stopped;
       try {

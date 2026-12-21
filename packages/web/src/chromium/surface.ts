@@ -1425,24 +1425,27 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       watch.targetId = page.targetId;
       const before = page.generation;
       committed = () => page.generation !== before && !page.showsErrorPage();
-      if (options.openPage === true && tab.needsNavigation) uncommitted = tab;
+      const initial = options.openPage === true && tab.needsNavigation;
+      if (initial) uncommitted = tab;
       const off = options.settleScripts ? page.session.on('Page.domContentEventFired', () => {
         if (page.generation !== before) this.navigations.delete(watch);
       }) : undefined;
-      const startPage = async () => {
+      const commit = () => {
         tab.needsNavigation = false;
         uncommitted = undefined;
-        if (this.settings.screencast.maskFields && this.shown === tab) await this.video.pageOpened(page.session);
       };
       try {
         await work(page, () => watch.url);
       } finally {
         off?.();
-        if (uncommitted !== undefined && this.tabs.has(uncommitted) && committed()) await startPage();
+        if (uncommitted !== undefined && this.tabs.has(uncommitted) && committed()) commit();
       }
       if (uncommitted !== undefined) {
         operation.signal.throwIfAborted();
-        await startPage();
+        commit();
+      }
+      if (initial && this.settings.screencast.maskFields && this.shown === tab && !operation.signal.aborted) {
+        await this.video.pageOpened(page.session);
       }
     };
     this.navigations.add(watch);

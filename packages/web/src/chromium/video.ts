@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, openAsBlob, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { EngineError, withTimeout, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
+import { ConfigurationError, EngineError, withTimeout, type VideoSegment, type ViewportSize } from '@e2e-dev/core/engine';
 import type { WebScreencastOptions } from '../options.ts';
 import type { Session } from './cdp/connection.ts';
 import type { Ffmpeg } from './ffmpeg.ts';
@@ -31,7 +31,7 @@ export class VideoRecorder {
   private switching: Promise<void> = Promise.resolve();
   private readonly finished: { absolute: string; startedAt: string }[] = [];
   private count = 0;
-  private failure: EngineError | undefined;
+  private failure: Error | undefined;
 
   constructor(private readonly dir: string, private readonly binaries: Ffmpeg, private readonly options: WebScreencastOptions = {}) {}
 
@@ -49,7 +49,7 @@ export class VideoRecorder {
         signal.throwIfAborted();
         if (session !== null) await this.begin(session, true);
       } catch (cause) {
-        this.ffmpeg = undefined;
+        if (this.options.maskFields) this.ffmpeg = undefined;
         throw cause;
       }
     });
@@ -78,6 +78,16 @@ export class VideoRecorder {
   private async begin(session: Session, starting = false): Promise<void> {
     if (this.ffmpeg === undefined || this.current?.session === session) return;
     await this.end(false);
+    if (this.options.maskFields && this.failure) return;
+    try {
+      await this.startSegment(session, this.ffmpeg);
+    } catch (cause) {
+      if (starting || !this.options.maskFields) throw cause;
+      this.failure = cause instanceof Error ? cause : new Error('Video recording could not start.');
+    }
+  }
+
+  private async startSegment(session: Session, ffmpeg: string): Promise<void> {
     let size = this.options.size;
     if (size === undefined) {
       const { cssVisualViewport } = await bounded(session.send('Page.getLayoutMetrics'));
@@ -87,18 +97,16 @@ export class VideoRecorder {
     const height = Math.max(2, Math.floor(size.height / 2) * 2);
     mkdirSync(this.dir, { recursive: true });
     const absolute = path.join(this.dir, this.count === 0 ? 'video.webm' : `video-part${this.count + 1}.webm`);
-    const encoder = new FrameEncoder(this.ffmpeg, { width, height }, absolute);
+    const encoder = new FrameEncoder(ffmpeg, { width, height }, absolute);
     if (this.options.maskFields) {
       const startedAt = new Date().toISOString();
       try {
         const masked = await recordMaskedFields(session, this.options.quality ?? 90, FPS, jpeg => encoder.frame(jpeg));
         this.count += 1;
         this.current = { session, encoder, absolute, startedAt, capture: { stopMasked: masked } };
-      } catch {
+      } catch (cause) {
         await encoder.abort();
-        const failure = new EngineError('ENGINE_FAILURE', 'Cannot verify video field masking. Use one document without embedded content, shadow trees or opacity overrides.', { retryable: false });
-        if (starting) throw failure;
-        this.failure ??= failure;
+        throw new ConfigurationError('POLICY_DENIED', 'Cannot verify video field masking. Use one document without embedded content, shadow trees, view transitions or opacity overrides.', { cause });
       }
       return;
     }
@@ -128,7 +136,7 @@ export class VideoRecorder {
     const { session, encoder, absolute, startedAt } = segment;
     if ('stopMasked' in segment.capture) {
       if (!await segment.capture.stopMasked(!closed && !discard) || closed) {
-        this.failure ??= new EngineError('ENGINE_FAILURE', 'Recording withheld because video field masking could not be verified.', { retryable: false });
+        this.failure ??= new ConfigurationError('POLICY_DENIED', 'Recording withheld because video field masking could not be verified.');
         return encoder.abort();
       }
     } else {
@@ -153,8 +161,8 @@ export class VideoRecorder {
       await this.end(false);
     });
     const failure = this.failure;
-    this.failure = undefined;
-    if (failure || signal?.aborted) {
+    if (this.options.maskFields && (failure || signal?.aborted)) {
+      this.failure = undefined;
       for (const { absolute } of this.finished.splice(0)) rmSync(absolute, { force: true });
     }
     signal?.throwIfAborted();

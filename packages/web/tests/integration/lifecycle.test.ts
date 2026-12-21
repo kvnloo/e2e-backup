@@ -30,11 +30,12 @@ function* walk(node: SemanticNode): Generator<SemanticNode> {
   for (const child of node.children ?? []) yield* walk(child);
 }
 
-async function lastFrame(
+async function videoFrame(
   page: TestPage,
   webm: Buffer,
+  atSeconds?: number,
 ): Promise<{ width: number; height: number; padded: number; inked: number }> {
-  return page.evaluate(async (bytes) => {
+  return page.evaluate(async ({ bytes, timeSeconds }) => {
     const video = document.createElement('video');
     video.muted = true;
     video.src = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'video/webm' }));
@@ -42,11 +43,18 @@ async function lastFrame(
       video.addEventListener('loadedmetadata', () => resolve(), { once: true });
       video.addEventListener('error', () => reject(new Error('the recording did not decode')), { once: true });
     });
-    await video.play();
-    await new Promise<void>((resolve) => {
-      video.addEventListener('ended', () => resolve(), { once: true });
-      setTimeout(resolve, 5_000);
-    });
+    if (timeSeconds !== undefined) {
+      await new Promise<void>((resolve) => {
+        video.addEventListener('seeked', () => resolve(), { once: true });
+        video.currentTime = timeSeconds;
+      });
+    } else {
+      await video.play();
+      await new Promise<void>((resolve) => {
+        video.addEventListener('ended', () => resolve(), { once: true });
+        setTimeout(resolve, 5_000);
+      });
+    }
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
@@ -64,7 +72,7 @@ async function lastFrame(
     }
     const total = data.length / 4;
     return { width: canvas.width, height: canvas.height, padded: padded / total, inked: inked / total };
-  }, [...webm]);
+  }, { bytes: [...webm], timeSeconds: atSeconds });
 }
 
 async function waitForPaint(handle: AnySurface): Promise<void> {
@@ -1111,50 +1119,71 @@ describe('web engine lifecycle', () => {
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('0');
       await page.evaluate(() => { document.body.style.background = 'black'; });
       const [segment] = videoFiles(await handle.artifacts.stopVideo!(operation()));
-      expect((await lastFrame(page, Buffer.from(await segment!.data.arrayBuffer()))).inked).toBeGreaterThan(0.95);
+      expect((await videoFrame(page, Buffer.from(await segment!.data.arrayBuffer()))).inked).toBeGreaterThan(0.95);
     });
   });
 
   it('hides moving and newly inserted controls until recording stops, including a password reveal', async () => {
     const screencast = { maskFields: true };
-    const engine = web({ screencast });
+    const engine = web({ screencast, viewport: { width: 384, height: 256 } });
     screencast.maskFields = false;
     await withHandle(engine, app, async (handle) => {
       await openHome(engine, handle, app);
       const page = await testPage(handle);
       await page.setContent('<input type="password" value="synthetic" style="transition: all 1s">');
       await waitForPaint(handle);
-      await handle.artifacts.startVideo!(operation());
+      await expect(handle.artifacts.startVideo!(operation())).resolves.toBeUndefined();
       const hidden = await page.evaluate(async () => {
         const field = document.querySelector('input')!;
         field.type = 'text';
         document.body.append(document.createElement('textarea'), document.createElement('select'));
-        await field.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(150px)' }], 200).finished;
+        document.body.style.background = 'linear-gradient(white 75%, black 75%) fixed';
+        await field.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(150px)' }], 600).finished;
+        document.body.style.background = 'white';
         return [...document.querySelectorAll('input,textarea,select')].map(el => getComputedStyle(el).opacity);
       });
       expect(hidden).toEqual(['0', '0', '0']);
       const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
       expect(segments).toHaveLength(1);
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
-      const decoded = await lastFrame(page, Buffer.from(await segments[0]!.data.arrayBuffer()));
-      expect(decoded.inked).toBe(0);
+      const webm = Buffer.from(await segments[0]!.data.arrayBuffer());
+      expect((await videoFrame(page, webm, 0.3)).inked).toBeCloseTo(0.25, 2);
+      expect((await videoFrame(page, webm)).inked).toBe(0);
     });
   });
 
   it('hides the open select picker painted above the page', async () => {
-    const engine = web({ screencast: { maskFields: true } });
+    const engine = web({ viewport: { width: 384, height: 256 }, screencast: { maskFields: true } });
     await withHandle(engine, app, async (handle) => {
       await openHome(engine, handle, app);
       const page = await testPage(handle);
       await page.setContent(`
-        <style>select, ::picker(select) { appearance: base-select } option { background: lime }</style>
+        <style>
+          body { background: linear-gradient(white 75%, black 75%) fixed }
+          select, ::picker(select) { appearance: base-select }
+          option { background: lime }
+        </style>
         <select><option>Sample</option><option>Another</option></select>
       `);
       await handle.artifacts.startVideo!(operation());
       await handle.performAt({ x: 18, y: 18 }, { kind: 'tap' }, operation());
       expect(await page.evaluate(() => document.querySelector('select')!.matches(':open'))).toBe(true);
       const [video] = videoFiles(await handle.artifacts.stopVideo!(operation()));
-      expect((await lastFrame(page, Buffer.from(await video!.data.arrayBuffer()))).inked).toBe(0);
+      expect((await videoFrame(page, Buffer.from(await video!.data.arrayBuffer()))).inked).toBeCloseTo(0.25, 2);
+    });
+  });
+
+  it('refuses a view transition that still shows the page from before masking', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await openHome(engine, handle, app);
+      const page = await testPage(handle);
+      await page.setContent('<style>::view-transition-old(root) { animation-play-state: paused }</style><input value="sample">');
+      await page.evaluate(async () => {
+        await document.startViewTransition(() => document.querySelector('input')!.remove()).ready;
+      });
+      await expect(handle.artifacts.startVideo!(operation())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+      expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
     });
   });
 
@@ -1171,9 +1200,24 @@ describe('web engine lifecycle', () => {
         await new Promise(requestAnimationFrame);
         field.removeAttribute('style');
       });
-      await expect(handle.artifacts.stopVideo!(operation())).rejects.toThrow(/field masking/);
+      await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
       expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
+    });
+  });
+
+  it('discards all segments and stops masking when the active tab closes', async () => {
+    const engine = web({ screencast: { maskFields: true } });
+    await withHandle(engine, app, async (handle) => {
+      await handle.navigate({ url: `${app.url}/form` }, operation());
+      const first = await testPage(handle);
+      const tab = await handle.screens.open!(operation());
+      await handle.artifacts.startVideo!(operation());
+      await handle.screens.focus({ id: tab.id }, operation());
+      await handle.screens.close({ id: tab.id }, operation());
+      expect(await first.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
+      await expect(handle.artifacts.stopVideo!(operation())).rejects.toMatchObject({ code: 'POLICY_DENIED' });
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
     });
   });
 
@@ -1186,8 +1230,9 @@ describe('web engine lifecycle', () => {
       await expect(handle.artifacts.startVideo!(operation())).rejects.toThrow(/field masking/);
       await page.evaluate(() => document.querySelector('iframe')!.remove());
       await handle.artifacts.startVideo!(operation());
-      expect(await handle.artifacts.stopVideo!(operation())).toHaveLength(1);
+      await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
       await page.evaluate(() => {
+        document.body.replaceChildren();
         document.body.attachShadow({ mode: 'closed' }).append(document.createElement('input'));
       });
       await expect(handle.artifacts.startVideo!(operation())).rejects.toThrow(/field masking/);
@@ -1228,7 +1273,7 @@ describe('web engine lifecycle', () => {
         const webm = Buffer.from(await segment.data.arrayBuffer());
         expect(webm.subarray(0, 4).toString('hex')).toBe('1a45dfa3');
         expect(Number.isNaN(Date.parse(segment.startedAt))).toBe(false);
-        const frame = await lastFrame(viewer, webm);
+        const frame = await videoFrame(viewer, webm);
         expect({ width: frame.width, height: frame.height }, label).toEqual(viewport);
         expect(frame.padded, `${label} padded`).toBeLessThan(0.01);
         expect(frame.inked, `${label} inked`).toBeGreaterThan(0.0005);
@@ -1253,7 +1298,7 @@ describe('web engine lifecycle', () => {
       expect(segments).toHaveLength(2);
       for (const [index, segment] of segments.entries()) {
         const label = `segment ${String(index + 1)}`;
-        const frame = await lastFrame(viewer, Buffer.from(await segment.data.arrayBuffer()));
+        const frame = await videoFrame(viewer, Buffer.from(await segment.data.arrayBuffer()));
         expect({ width: frame.width, height: frame.height }, label).toEqual(viewport);
         expect(frame.padded, `${label} padded`).toBeLessThan(0.01);
         expect(frame.inked, `${label} inked`).toBeGreaterThan(0.0005);
