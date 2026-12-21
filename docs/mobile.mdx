@@ -972,9 +972,8 @@ export function cloudDevices(options: { provider: string; plugin: string; device
   off screen. The keyboard's keys, suggestion bar, and dock stay visible, and
   so does the focused field. A container stays visible while one of its
   children shows above the keyboard. `toBeVisible()` fails on other covered
-  nodes. Call `screen.keyboard.dismiss()` or scroll the node clear first. The
-  keyboard doesn't close on its own, so a tap on a node under it keeps trying
-  until the action's timeout and then fails with `ACTION_FAILED`. See
+  nodes, and a tap on one fails with `ACTION_FAILED` at the action's timeout.
+  Call `screen.keyboard.dismiss()` or scroll the node clear first. See
   [Visibility](/reference/mobile#visibility).
 - `doubleTap()` and `screen.doubleTapAt()` on iOS are two taps about 285 to
   335 ms apart. Give a double-tap detector a window of 350 ms or more.
