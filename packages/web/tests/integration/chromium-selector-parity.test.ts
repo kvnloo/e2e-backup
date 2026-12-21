@@ -77,6 +77,19 @@ describe('Chromium CDP selector and role-query parity', () => {
     }
   });
 
+  it('filters implicit text roles by their own disabled state', async () => {
+    await setBoth('<button disabled><strong>Save</strong></button>');
+    for (const disabled of [false, true]) {
+      const matches = await handle.locate({
+        kind: 'query',
+        query: { kind: 'role', value: { kind: 'string', value: 'strong', exact: true }, states: { disabled } },
+      }, op);
+      const count = await pwPage.getByRole('strong', { disabled }).count();
+      expect(count).toBe(disabled ? 0 : 1);
+      expect(matches).toHaveLength(count);
+    }
+  });
+
   it('matches the checked state of a menu item inside a checked control label', async () => {
     await setBoth(`
       <label for="gift"><span role="menuitemcheckbox" aria-checked="false">Wrap</span></label>

@@ -2201,7 +2201,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
     const level = levelOf(el, tag, role);
 
     let ariaRead: RawObservedNode['ariaRead'];
-    if (options.mode.kind === 'all' && target !== el && role !== null) {
+    if (options.mode.kind === 'all' && target !== el && (role !== null || ariaRoleOf(el) !== null)) {
       const ownDisabled = isDisabled(el);
       if (ownDisabled !== disabled || own.checked !== checked) {
         ariaRead = { role, name, level, states: { disabled: ownDisabled, checked: own.checked ?? false } };
