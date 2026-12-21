@@ -967,7 +967,7 @@ export const readSemanticsFunction = <Mode extends SemanticMode, Registry extend
   };
 
   const optionLabelOf = (el: Element): string | null => {
-    const label = el instanceof HTMLOptionElement ? getAttr(el, 'label') : null;
+    const label = el instanceof HTMLOptionElement || el instanceof HTMLOptGroupElement ? getAttr(el, 'label') : null;
     return label !== null && label.trim() !== '' ? label.trim() : null;
   };
 

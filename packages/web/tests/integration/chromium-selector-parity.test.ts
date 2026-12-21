@@ -87,6 +87,17 @@ describe('Chromium CDP selector and role-query parity', () => {
     await expectSameAsPlaywright('role=group[disabled=false][include-hidden]', ['fs', 'fs-shadow', 'og-enabled']);
   });
 
+  it('finds a native optgroup by the name its label attribute gives, as Playwright does', async () => {
+    await setBoth(`
+      <select multiple aria-label="Sessions">
+        <optgroup label="Thursday" data-testid="thursday"><option>Intro</option></optgroup>
+        <optgroup label="Friday" data-testid="friday"><option>Intro</option></optgroup>
+      </select>
+    `);
+    expect(await pwPage.getByRole('group', { name: 'Friday', exact: true }).getAttribute('data-testid')).toBe('friday');
+    expect((await handle.locate(byRole('group', 'Friday'), op)).map((node) => [node.testId, node.name])).toEqual([['friday', 'Friday']]);
+  });
+
   it('aligns raw role= names that hold a presentational icon, whose alt and title add nothing', async () => {
     await setBoth(`
       <button data-testid="pres-alt"><img role="presentation" alt="icon">Dismiss</button>
