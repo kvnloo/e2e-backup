@@ -93,7 +93,7 @@ describe('parseAppScreenshotCall', () => {
 });
 
 describe('captureAppScreenshot', () => {
-  it('cuts a clip of the viewport at the screenshot\'s own pixel density', async () => {
+  it('cuts a clip of the viewport at the screenshot\'s own pixel density, its size rounded down to whole pixels', async () => {
     const box = { x: 10, y: 20, width: 30, height: 15 };
     const { engine, asked } = await engineWith(screenImage(2, box));
     const relative = await captureAppScreenshot(engine, artifactsDir, { label: 'card', region: { fullPage: false, clip: box } });
@@ -103,6 +103,10 @@ describe('captureAppScreenshot', () => {
     expect({ width: image.width, height: image.height }).toEqual({ width: 60, height: 30 });
     expect([...image.data.subarray(0, 4)]).toEqual([...RED]);
     expect([...image.data.subarray(image.data.length - 4)]).toEqual([...RED]);
+
+    const fractional = await captureAppScreenshot(engine, artifactsDir, { label: 'fractional', region: { fullPage: false, clip: { x: 10.25, y: 20.75, width: 30.5, height: 15.5 } } });
+    const cut = await decodePng(readFileSync(path.join(artifactsDir, fractional)));
+    expect({ width: cut.width, height: cut.height }).toEqual({ width: 60, height: 30 });
   });
 
   it('keeps the part of a clip inside the viewport', async () => {

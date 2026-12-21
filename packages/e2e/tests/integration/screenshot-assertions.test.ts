@@ -69,17 +69,19 @@ interface ScreenEngineOptions {
   readonly tree?: SemanticNode;
   readonly observe?: () => void | Promise<void>;
   readonly fullPage?: boolean;
+  readonly domClasses?: boolean;
 }
 
 function screenEngine(
   current: () => ObservationPixels | undefined,
-  { tree = TREE, observe, fullPage = false }: ScreenEngineOptions = {},
+  { tree = TREE, observe, fullPage = false, domClasses = false }: ScreenEngineOptions = {},
 ): { fake: FakeEngineHandle; asked: EngineObserveOptions[] } {
   const asked: EngineObserveOptions[] = [];
   const fake = createFakeEngine({
     platform: 'web',
     tree,
     ...(fullPage ? { fullPage: true } : {}),
+    ...(domClasses ? { domClasses: true } : {}),
     ...(observe === undefined ? {} : { observe }),
     locate: (expression) => {
       if (expression.kind === 'query' && expression.query.kind === 'role') return [tree.children![0]!];
@@ -1071,7 +1073,8 @@ test('device masked button', async ({ screen }) => {
         p3x.cleanup();
       }
 
-      const { fake: fake2x } = screenEngine(() => screenPng(WHITE, BLUE, 2));
+      const fractionalClock: SemanticNode = { ...TREE.children![1]!, rect: { x: 300.25, y: 10.25, width: 50, height: 10 } };
+      const { fake: fake2x } = screenEngine(() => screenPng(WHITE, BLUE, 2), { tree: { ...TREE, children: [TREE.children![0]!, fractionalClock] }, domClasses: true });
       const clipAndConfigTest = `import { test, expect } from 'e2e';
 
 test('config device default', async ({ screen }) => {
@@ -1086,7 +1089,7 @@ test('per-call css override', async ({ screen }) => {
 
 test('device clip with mask', async ({ screen }) => {
   await screen.navigate('/');
-  await expect(screen).toHaveScreenshot('clipped-2x', { clip: { x: 90, y: 0, width: 300, height: 100 }, mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
+  await expect(screen).toHaveScreenshot('clipped-2x', { clip: { x: 90.25, y: 0, width: 300.5, height: 100.5 }, mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
 });
 
 test('device clip outside viewport', async ({ screen }) => {
@@ -1114,6 +1117,8 @@ test('device clip outside viewport', async ({ screen }) => {
         expect([clipped.width, clipped.height]).toEqual([600, 200]);
         expect(rgbAt(clipped, (BUTTON.x - 90) * 2, BUTTON.y * 2)).toEqual([...BLUE]);
         expect(rgbAt(clipped, (310 - 90) * 2, 15 * 2)).toEqual([0, 255, 0]);
+        expect(rgbAt(clipped, 300 * 2 - 181, 10 * 2)).toEqual([0, 255, 0]);
+        expect(rgbAt(clipped, 300 * 2 - 182, 10 * 2)).toEqual([...WHITE]);
         expect(rgbAt(clipped, 0, 0)).toEqual([...WHITE]);
 
         const outside = attemptOf(clipOutcome, 'device clip outside viewport');
@@ -1123,6 +1128,26 @@ test('device clip outside viewport', async ({ screen }) => {
         });
       } finally {
         p2x.cleanup();
+      }
+
+      const { fake: native2x } = screenEngine(() => screenPng(WHITE, BLUE, 2), { tree: { ...TREE, children: [TREE.children![0]!, fractionalClock] } });
+      const nativeMaskTest = `import { test, expect } from 'e2e';
+
+test('native device mask', async ({ screen }) => {
+  await screen.navigate('/');
+  await expect(screen).toHaveScreenshot('native-mask', { scale: 'device', mask: [screen.getByTestId('clock')], maskColor: '#00ff00' });
+});
+`;
+      const { project: pNative } = await runProject(
+        { 'tests/native-mask.e2e.ts': nativeMaskTest },
+        { appUrl: FAKE_APP_URL, config: fakeConfig(native2x), runOptions: { updateSnapshots: true } },
+      );
+      try {
+        const nativeMask = readPng(path.join(pNative.dir, 'tests', 'native-mask.e2e.ts-snapshots', `native-mask${SUFFIX}.png`));
+        expect(rgbAt(nativeMask, 601, 21)).toEqual([0, 255, 0]);
+        expect(rgbAt(nativeMask, 600, 21)).toEqual([...WHITE]);
+      } finally {
+        pNative.cleanup();
       }
 
       const { fake: fakePage2x } = screenEngine(() => pagePng(HEIGHT * 3, 600, 2), { fullPage: true });

@@ -537,7 +537,8 @@ const header = await screen.screenshot({ clip: { x: 0, y: 0, width: 1280, height
   the viewport's top-left corner, or from the page's with `fullPage`. The
   part outside the screenshot is left out. A clip of the viewport needs no
   flag: e2e cuts it from the engine's screenshot, on any engine that observes
-  and writes PNG screenshots.
+  and writes PNG screenshots. Its width and height are rounded down to whole
+  logical pixels, as in Playwright.
 - The file is an attempt artifact under `screenshots/`. The report records
   the path relative to the artifact root.
 - The `list` reporter's summary names up to 10 files in a `Screenshots` row,

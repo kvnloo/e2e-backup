@@ -7,6 +7,8 @@ import { readPngSize } from './png.ts';
 
 const CLIP_KEYS = ['x', 'y', 'width', 'height'] as const;
 
+const SIZE_EPSILON = 1e-3;
+
 export interface ScreenshotRegion {
   readonly fullPage: boolean;
   readonly clip: ImageBox | undefined;
@@ -40,6 +42,10 @@ function parseClip(api: string, value: unknown): ImageBox | undefined {
   }
   if (width <= 0 || height <= 0) throw new TestError('INVALID_ARGUMENT', `${shape}, got ${width}x${height}`);
   return { x, y, width, height };
+}
+
+export function wholeSizeClip(clip: ImageBox): ImageBox {
+  return { ...clip, width: Math.floor(clip.width + SIZE_EPSILON), height: Math.floor(clip.height + SIZE_EPSILON) };
 }
 
 export function describeClip(clip: ImageBox): string {

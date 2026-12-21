@@ -1,7 +1,7 @@
 import type { LocatorExpression } from '@e2e-dev/core/lib/engine/surface';
 import { ConfigurationError, isE2EError, translateEngineError } from '@e2e-dev/core/lib/internal/errors';
 import { clipBox, cropImage, cropPngToRgba, decodePng, decodePngResized, paintBoxes, type ImageBox, type ImageSize, type RgbaImage } from '@e2e-dev/core/lib/internal/image';
-import { clipOutsideViewport, describeClip, type ScreenshotRegion } from '@e2e-dev/core/lib/internal/screenshot-region';
+import { clipOutsideViewport, describeClip, wholeSizeClip, type ScreenshotRegion } from '@e2e-dev/core/lib/internal/screenshot-region';
 import type { ReadWindow } from '@e2e-dev/core/lib/internal/time';
 import { isNodeVisible } from '@e2e-dev/core/lib/locator/engine';
 import { describeExpression } from '@e2e-dev/core/lib/locator/expression';
@@ -121,17 +121,23 @@ async function captureOnce(context: ScreenContext, request: CaptureRequest, read
     }
   }
   if (request.masks.length === 0) return { image: decodedImage(image) };
-  const boxes = masked.map((rect) => ({
-    x: (rect.x + scroll.x) * boxScale - corner.x,
-    y: (rect.y + scroll.y) * boxScale - corner.y,
-    width: rect.width * boxScale,
-    height: rect.height * boxScale,
-  }));
+  const snapsToCssPixels = engine.session.domClasses;
+  const boxes = masked.map((rect) => {
+    const placed = { ...rect, x: rect.x + scroll.x, y: rect.y + scroll.y };
+    const { x, y, width, height } = scaleBox(snapsToCssPixels ? wholePixels(placed) : placed, boxScale);
+    return { x: x - corner.x, y: y - corner.y, width, height };
+  });
   return { image: decodedImage(paintBoxes(image, boxes, request.maskColor)) };
 }
 
 function keptBox({ box, scrolls }: Keep, scroll: { readonly x: number; readonly y: number }): ImageBox {
   return scrolls ? { ...box, x: box.x + scroll.x, y: box.y + scroll.y } : box;
+}
+
+function wholePixels(box: ImageBox): ImageBox {
+  const x = Math.round(box.x);
+  const y = Math.round(box.y);
+  return { x, y, width: Math.round(box.x + box.width) - x, height: Math.round(box.y + box.height) - y };
 }
 
 function scaleBox(box: ImageBox, factor: number): ImageBox {
@@ -149,7 +155,7 @@ function regionCut(api: string, { fullPage, clip }: ScreenshotRegion): Cut {
   return {
     fullPage,
     keep: {
-      box: clip,
+      box: fullPage ? clip : wholeSizeClip(clip),
       scrolls: false,
       outside: (image) => {
         if (!fullPage) throw clipOutsideViewport(api, clip, image);
