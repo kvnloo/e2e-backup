@@ -1361,8 +1361,10 @@ engine.
   browser keeps it.
 - Recordings always carry `redaction: 'incomplete'`, even with
   [Chromium field masking](/reference/web#screencast). With masking enabled,
-  capture starts after the first navigation. Replacing the document during
-  capture withholds the recording. If the run needs to keep the video,
+  capture starts after the first successful navigation. If navigation times
+  out after the document commits, stopping before a retry captures only the
+  final masked view. Replacing the document during capture withholds the
+  recording. If the run needs to keep the video,
   a masking refusal reports a `POLICY_DENIED` cleanup failure. A passing
   attempt with `retain-on-failure` discards the video without an error.
 

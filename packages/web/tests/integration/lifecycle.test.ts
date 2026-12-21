@@ -33,9 +33,9 @@ function* walk(node: SemanticNode): Generator<SemanticNode> {
 async function videoFrame(
   page: TestPage,
   webm: Buffer,
-  atSeconds?: number,
+  frame: 'last' | 'withStripe' = 'last',
 ): Promise<{ width: number; height: number; padded: number; inked: number }> {
-  return page.evaluate(async ({ bytes, timeSeconds }) => {
+  return page.evaluate(async ({ bytes, selection }) => {
     const video = document.createElement('video');
     video.muted = true;
     video.src = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'video/webm' }));
@@ -43,11 +43,19 @@ async function videoFrame(
       video.addEventListener('loadedmetadata', () => resolve(), { once: true });
       video.addEventListener('error', () => reject(new Error('the recording did not decode')), { once: true });
     });
-    if (timeSeconds !== undefined) {
-      await new Promise<void>((resolve) => {
-        video.addEventListener('seeked', () => resolve(), { once: true });
-        video.currentTime = timeSeconds;
-      });
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d')!;
+    if (selection === 'withStripe') {
+      for (let position = 0.1; position < video.duration; position += 0.1) {
+        await new Promise<void>((resolve) => {
+          video.addEventListener('seeked', () => resolve(), { once: true });
+          video.currentTime = position;
+        });
+        context.drawImage(video, 0, 0);
+        if (context.getImageData(0, canvas.height - 1, 1, 1).data[0]! < 100) break;
+      }
     } else {
       await video.play();
       await new Promise<void>((resolve) => {
@@ -55,10 +63,6 @@ async function videoFrame(
         setTimeout(resolve, 5_000);
       });
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    const context = canvas.getContext('2d')!;
     context.drawImage(video, 0, 0);
     const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
     let padded = 0;
@@ -72,7 +76,7 @@ async function videoFrame(
     }
     const total = data.length / 4;
     return { width: canvas.width, height: canvas.height, padded: padded / total, inked: inked / total };
-  }, { bytes: [...webm], timeSeconds: atSeconds });
+  }, { bytes: [...webm], selection: frame });
 }
 
 async function waitForPaint(handle: AnySurface): Promise<void> {
@@ -1123,6 +1127,29 @@ describe('web engine lifecycle', () => {
     });
   });
 
+  it.each(['retry', 'stop'])('keeps a masked attempt video on %s after the first document commits but load times out', async (action) => {
+    const engine = web({
+      screencast: { maskFields: true },
+      initScripts: [() => { if (location.pathname === '/') new Image().src = '/slow'; }],
+    });
+    await withHandle(engine, app, async (handle) => {
+      await handle.artifacts.startVideo!(operation());
+      await expect(handle.navigate({ url: app.url, options: { waitUntil: 'load' } }, call({ timeoutMs: 2_000 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      const page = await testPage(handle);
+      expect(await page.evaluate(() => document.title)).toBe('Fixture Home');
+      if (action === 'retry') await handle.navigate({ url: `${app.url}/form` }, operation());
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe(action === 'retry' ? '0' : '1');
+      await page.evaluate(() => {
+        document.body.innerHTML = '<input style="width:100%;height:100px;background:black">';
+        document.body.style.background = 'linear-gradient(white 75%, black 75%) fixed';
+      });
+      const segments = videoFiles(await handle.artifacts.stopVideo!(operation()));
+      expect(segments).toHaveLength(1);
+      expect((await videoFrame(page, Buffer.from(await segments[0]!.data.arrayBuffer()))).inked).toBeCloseTo(0.25, 2);
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
+    });
+  });
+
   it('hides moving and newly inserted controls until recording stops, including a password reveal', async () => {
     const screencast = { maskFields: true };
     const engine = web({ screencast, viewport: { width: 384, height: 256 } });
@@ -1147,7 +1174,7 @@ describe('web engine lifecycle', () => {
       expect(segments).toHaveLength(1);
       expect(await page.evaluate(() => getComputedStyle(document.querySelector('input')!).opacity)).toBe('1');
       const webm = Buffer.from(await segments[0]!.data.arrayBuffer());
-      expect((await videoFrame(page, webm, 0.3)).inked).toBeCloseTo(0.25, 2);
+      expect((await videoFrame(page, webm, 'withStripe')).inked).toBeCloseTo(0.25, 2);
       expect((await videoFrame(page, webm)).inked).toBe(0);
     });
   });

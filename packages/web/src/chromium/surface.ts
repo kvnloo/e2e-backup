@@ -1425,26 +1425,25 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       watch.targetId = page.targetId;
       const before = page.generation;
       committed = () => page.generation !== before && !page.showsErrorPage();
-      const initial = options.openPage === true && tab.needsNavigation;
-      if (initial) uncommitted = tab;
+      if (options.openPage === true && tab.needsNavigation) uncommitted = tab;
       const off = options.settleScripts ? page.session.on('Page.domContentEventFired', () => {
         if (page.generation !== before) this.navigations.delete(watch);
       }) : undefined;
-      const commit = () => {
-        tab.needsNavigation = false;
-        uncommitted = undefined;
-      };
       try {
         await work(page, () => watch.url);
       } finally {
         off?.();
-        if (uncommitted !== undefined && this.tabs.has(uncommitted) && committed()) commit();
+        if (uncommitted !== undefined && this.tabs.has(uncommitted) && committed()) {
+          uncommitted.needsNavigation = false;
+          uncommitted = undefined;
+        }
       }
       if (uncommitted !== undefined) {
         operation.signal.throwIfAborted();
-        commit();
+        uncommitted.needsNavigation = false;
+        uncommitted = undefined;
       }
-      if (initial && this.settings.screencast.maskFields && this.shown === tab && !operation.signal.aborted) {
+      if (options.openPage === true && this.settings.screencast.maskFields && this.shown === tab && !operation.signal.aborted) {
         await this.video.pageOpened(page.session);
       }
     };
@@ -1729,7 +1728,11 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     try {
       return await withConnectionBudget(operation, 'video', async (remaining) => {
         await this.tabWork;
-        return this.video.stop(remaining().signal);
+        const { signal } = remaining();
+        if (this.settings.screencast.maskFields && this.shown?.needsNavigation === false) {
+          await this.video.pageOpened(this.shown.page.session);
+        }
+        return this.video.stop(signal);
       });
     } catch (cause) {
       throw translateCdpError(cause, 'video');
