@@ -955,7 +955,9 @@ or the config's [`output`](/reference/config#output)):
   run and every rerun since as one report-1 document, with the same run id
   as `report.json`. It keeps the first run's passes, and each test's
   attempts across the runs, so a test that failed and then passed is
-  `flaky`. If a filter leaves out a test that `--max-failures` skipped,
+  `flaky`. A serial test with a unique title path keeps its group's attempts
+  when you add or remove a same-named group on another target.
+  If a filter leaves out a test that `--max-failures` skipped,
   the combined report shows `failed` even when the rerun exhausts its step
   budget. The history drops tests that collection confirms were removed and
   targets removed from the config. Filtering with `--target` keeps the other

@@ -332,6 +332,45 @@ test('x', async () => { if (!existsSync(new URL('../x-ready', import.meta.url)))
     expect(folded.run.results.map((row) => [row.titlePath.at(-1), row.status, row.attempts.length])).toEqual([['x', 'flaky', 3]]);
   });
 
+  it.each([false, true])('keeps serial attempts linked when a namesake disappears and returns (first member leaves the group: %s)', (split) => {
+    const first = "test('first', async () => {});";
+    const flow = (body: string, separate = false) => `import { describe, test } from 'e2e';
+${separate ? `describe('flow', { targets: ['a'] }, () => { ${first} });` : ''}
+describe('flow', { serial: true, targets: ['a'] }, () => {
+  ${separate ? '' : first}
+  test('second', async () => { ${body} });
+});
+`;
+    const other = "describe('flow', { serial: true, targets: ['b'] }, () => { test('other', async () => {}); });";
+    const file = 'tests/flow.e2e.ts';
+    const project = fixture({
+      'e2e.config.ts': `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
+export default { targets: ['a', 'b'].map(name => ({ name, engine: createFakeEngine().engine, app: FAKE_APP })) };`,
+      [file]: flow("throw new Error('initial');") + other,
+    });
+    expect(rerun(project, ['run', '--repeat-each', '2']).exitCode).toBe(1);
+    writeFileSync(path.join(project.dir, file), flow("throw new Error('again');", split));
+    expect(rerun(project, ['run', '--last-failed']).exitCode).toBe(1);
+    const history = historyOf(project).run;
+    const failed = history.results.find((row) => row.status === 'failed');
+    const linked = history.serialGroups.find((group) => group.id === failed?.serialGroupId);
+    expect(linked?.attempts.map((attempt) => attempt.members.at(-1)?.error?.message)).toEqual(['initial', 'initial', 'again']);
+    for (const group of history.serialGroups) {
+      expect(group.targetId).toBe('a');
+      expect(history.results.some((row) => row.serialGroupId === group.id)).toBe(true);
+    }
+
+    writeFileSync(path.join(project.dir, file), flow('', split) + other);
+    expect(rerun(project, ['run', '--last-failed']).exitCode).toBe(0);
+    const { run } = historyOf(project);
+    const second = run.results.find((row) => row.selected && row.titlePath.at(-1) === 'second');
+    expect(second?.status).toBe('flaky');
+    expect(run.serialGroups.find((group) => group.id === second?.serialGroupId)).toMatchObject({
+      targetId: 'a',
+      attempts: ['failed', 'failed', 'failed', 'passed'].map((status, index) => ({ status, index })),
+    });
+  });
+
   it('keeps a filtered target in rerun history until the config removes it', () => {
     const project = fixture({
       'e2e.config.ts': `import { createFakeEngine, FAKE_APP } from '../../helpers/fake-engine.ts';
