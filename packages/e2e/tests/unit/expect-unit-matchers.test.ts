@@ -115,6 +115,20 @@ describe('unordered collection equality', () => {
     e2eExpect(new Set([new IterableRow(1)])).toEqual(new Set([new IterableRow(1)]));
   });
 
+  it('replays iterators that expose next through a proxy getter', () => {
+    const iterator = (id: number) => {
+      const items = [id].values();
+      return new Proxy({}, {
+        get(target, key, receiver) {
+          if (key === Symbol.iterator) return () => receiver;
+          if (key === 'next') return () => items.next();
+          return Reflect.get(target, key, receiver);
+        },
+      });
+    };
+    e2eExpect(new Set([iterator(1), iterator(2)])).toEqual(new Set([iterator(2), iterator(1)]));
+  });
+
   it('preserves shared iterator entries and reads an iterator the same on every comparison', () => {
     const shared = [1, 2].values();
     e2eExpect(new Set([shared, {}])).toEqual(new Set([shared, {}]));
