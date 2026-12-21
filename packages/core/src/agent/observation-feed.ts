@@ -5,7 +5,7 @@ import { checkObservedLocation } from '../internal/urls.ts';
 import { takesText } from '../internal/roles.ts';
 import type { StepAgentDetails, VisionDegradation } from '../run/steps.ts';
 import type { TraceTargetDescriptor } from '../cache/trace.ts';
-import { describeTarget, withinKey, type Placement } from './actions.ts';
+import { containerKey, describeTarget, withinKey, type Placement } from './actions.ts';
 import type { StepEvidence } from './derived.ts';
 import { AgentError } from './error.ts';
 import type { ExecutorObservation, ExecutorObserveOptions, ExecutorTarget } from './executor.ts';
@@ -227,7 +227,8 @@ export class ObservationFeed {
       if (globalRank === 0) {
         const strictGlobal = relocateDescriptor(base, observation.nodes);
         if (strictGlobal.kind !== 'found') return undefined;
-        if (allowGlobalStrict) {
+        if (allowGlobalStrict || (rawWithin !== undefined && within === undefined)) {
+          if (!allowGlobalStrict && containerKey(strictGlobal.id, observation.nodes, observation.parents) !== rawWithin) return undefined;
           const node = observation.nodes.get(strictGlobal.id);
           return node === undefined ? undefined : { node, observation };
         }

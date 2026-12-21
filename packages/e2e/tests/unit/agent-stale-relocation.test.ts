@@ -182,6 +182,20 @@ describe('agent action on a stale node', () => {
     expect(result.performedIds).toEqual([result.tappedId, `btn-alpha-${result.counts.observe}`]);
   });
 
+  it('does not follow a shared testId to a replacement in another numbered row', async () => {
+    const result = await runStaleTap({
+      observe: (gen, performs) => performs === 0
+        ? [
+            listRow(gen, 'alpha', 'Row 1 of 2', { name: 'Save', testId: 'action' }),
+            listRow(gen, 'beta', 'Row 2 of 2', { name: 'Cancel', testId: 'action' }),
+          ]
+        : [listRow(gen, 'beta', 'Row 2 of 2', { name: 'Save', testId: 'action' })],
+      targetId: (gen) => `btn-alpha-${gen}`,
+    });
+    expect(result.failure).toMatchObject({ code: 'LOCATOR_NOT_FOUND' });
+    expect(result.performedIds).toEqual([result.tappedId]);
+  });
+
   it.each([['Row 1 of 2', 'Row 2 of 2'], ['1', '2']])('stops if the only visible button changes testId in row %s', async (before, after) => {
     const result = await runStaleTap({
       observe: (gen, performs) => performs === 0
