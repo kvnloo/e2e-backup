@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validateParams } from '@e2e-dev/core/lib/agent/act-validation';
-import { deltaMismatch, describeDelta } from '@e2e-dev/core/lib/cache/anchors';
+import { deltaEvidenced, deltaMismatch, describeDelta } from '@e2e-dev/core/lib/cache/anchors';
 import { paramsDigest } from '@e2e-dev/core/lib/cache/identity';
 import {
   expandText,
@@ -256,12 +256,16 @@ describe('templateTrace and expandTrace', () => {
     ['status', 'Client1234567', 'Client7654321'],
   ])('requires the new value in a %s receipt even when the form disappears', (role, original, current) => {
     const start = redactedNodes([{ ref: { id: 'submit', revision: 'r' }, role: 'button', name: 'Save' }]);
-    const receipt = (value: string) => redactedNodes([{ ref: { id: 'receipt', revision: 'r' }, role, testId: 'receipt', name: 'Saved ' + value }]);
-    const delta = describeDelta(start, receipt(original), false, name(original));
+    const receipt = (value: string, time: string) => redactedNodes([
+      { ref: { id: 'receipt', revision: 'r' }, role, testId: 'receipt', name: `Saved ${value} at ${time}` },
+    ]);
+    const delta = describeDelta(start, receipt(original, '12:04:31'), false, name(original));
     const recorded = templateTrace({ ...trace(original), endAnchors: delta.appeared, goneAnchors: delta.gone }, inputs(original), start)!;
     const replay = expandTrace(readTraceEntry(buildTraceEntry(recorded))!.payload, inputs(current))!;
-    expect(deltaMismatch(replay, receipt(current), start, name(current))).toBeUndefined();
-    expect(deltaMismatch(replay, receipt(original), start, name(current))?.missing).toMatchObject([{ name: 'Saved ' + current }]);
+    const live = receipt(current, '12:05:12');
+    expect(deltaMismatch(replay, live, start, name(current))).toBeUndefined();
+    expect(deltaMismatch(replay, receipt(original, '12:05:12'), start, name(current))?.missing).toEqual(replay.endAnchors);
+    expect(deltaEvidenced(replay, live, [], name(current))).toBe(false);
   });
 
   it('binds announcement text and collapsed field values without changing the input', () => {

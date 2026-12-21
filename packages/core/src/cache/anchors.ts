@@ -188,7 +188,16 @@ function maskVolatile(text: string): string {
   return VOLATILE_SPANS.reduce((masked, span) => masked.replace(span, '#'), text);
 }
 
-function alertShape(anchor: TraceTargetDescriptor, mask = maskVolatile): TraceTargetDescriptor {
+type TextMask = (text: string) => string;
+
+function receiptMask(templates: readonly ParamTemplate[]): (anchor: TraceTargetDescriptor) => TextMask | undefined {
+  if (templates.length === 0) return () => undefined;
+  const mentionsInput = inputMatcher(templates);
+  const mask = maskOutsideInputs(templates, maskVolatile);
+  return (anchor) => isAlert(anchor) || anchor.role === 'status' || mentionsInput(anchor.name) || mentionsInput(anchor.text) ? mask : undefined;
+}
+
+function textShape(anchor: TraceTargetDescriptor, mask: TextMask): TraceTargetDescriptor {
   return {
     ...anchor,
     ...(anchor.name === undefined ? {} : { name: mask(anchor.name) }),
@@ -214,19 +223,19 @@ export function deltaMismatch(
   templates: readonly ParamTemplate[] = [],
 ): DeltaMismatch | undefined {
   const fresh = templates.length > 0;
-  const mask = fresh ? maskOutsideInputs(templates, maskVolatile) : maskVolatile;
+  const maskFor = receiptMask(templates);
   const scopeInputs = hasScopedInputs(delta);
   const live = projectAnchors(nodes, scopeInputs);
   const appeared = delta.endAnchors ?? [];
-  const missing = appeared.filter((anchor) => !appearedIn(anchor, live, mask));
+  const missing = appeared.filter((anchor) => !appearedIn(anchor, live, maskFor(anchor)));
   const present = (delta.goneAnchors ?? []).filter((anchor) => anchorIn(anchor, live));
   const before = projectAnchors(beforeNodes, scopeInputs).filter((anchor) => isAlert(anchor.descriptor, fresh));
   const unrecordedAlerts = live
     .filter(
       (anchor) =>
         isAlert(anchor.descriptor, fresh) &&
-        !anchorIn(anchor.descriptor, before, mask) &&
-        !appeared.some((recorded) => appearedIn(recorded, [anchor], mask)),
+        !anchorIn(anchor.descriptor, before, maskFor(anchor.descriptor)) &&
+        !appeared.some((recorded) => appearedIn(recorded, [anchor], maskFor(recorded))),
     )
     .map((anchor) => anchor.descriptor);
   return missing.length === 0 && present.length === 0 && unrecordedAlerts.length === 0 ? undefined : { missing, present, unrecordedAlerts };
@@ -236,6 +245,7 @@ export function deltaEvidenced(
   delta: RecordedDelta,
   baselineNodes: ReadonlyMap<string, RedactedNode> | undefined,
   inputTargets: readonly TraceTargetDescriptor[],
+  templates: readonly ParamTemplate[] = [],
 ): boolean {
   if (baselineNodes === undefined) return true;
   const appeared = delta.endAnchors ?? [];
@@ -246,8 +256,9 @@ export function deltaEvidenced(
   const outcome = [...appeared, ...gone].some((anchor) => !echoes(anchor));
   const counted = (anchor: TraceTargetDescriptor) => !outcome || !echoes(anchor);
   const baseline = projectAnchors(baselineNodes, hasScopedInputs(delta));
+  const maskFor = receiptMask(templates);
   return (
-    appeared.some((anchor) => counted(anchor) && !appearedIn(anchor, baseline)) ||
+    appeared.some((anchor) => counted(anchor) && !appearedIn(anchor, baseline, maskFor(anchor))) ||
     gone.some((anchor) => counted(anchor) && anchorIn(anchor, baseline))
   );
 }
@@ -257,11 +268,11 @@ function identityKey(descriptor: TraceTargetDescriptor): string {
   return anchorKey(control);
 }
 
-function anchorIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], mask = maskVolatile): boolean {
+function anchorIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], mask?: TextMask): boolean {
   return anchorOnTiers(anchor, nodes, (tier) => tier.kind !== 'shape', mask);
 }
 
-function appearedIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], mask = maskVolatile): boolean {
+function appearedIn(anchor: TraceTargetDescriptor, nodes: readonly AnchorNode[], mask?: TextMask): boolean {
   return anchorOnTiers(anchor, nodes, () => true, mask);
 }
 
@@ -269,10 +280,10 @@ function anchorOnTiers(
   anchor: TraceTargetDescriptor,
   nodes: readonly AnchorNode[],
   tried: (tier: DescriptorTier) => boolean,
-  mask = maskVolatile,
+  mask = isAlert(anchor) ? maskVolatile : undefined,
 ): boolean {
   const states = statesKey(anchor.states);
-  const shape = (descriptor: TraceTargetDescriptor) => isAlert(anchor) ? alertShape(descriptor, mask) : descriptor;
+  const shape = (descriptor: TraceTargetDescriptor) => mask === undefined ? descriptor : textShape(descriptor, mask);
   return descriptorTiers(anchor).some(
     (tier) =>
       tried(tier) &&
@@ -304,7 +315,7 @@ function projectAnchors(nodes: ReadonlyMap<string, RedactedNode>, scopeInputs: b
       ? containerKey(node.ref.id, nodes, parents ??= parentsOf(nodes))
       : undefined;
     const descriptor = within === undefined ? anchor : { ...anchor, within };
-    const key = anchorKey(!scopeInputs && isAlert(descriptor) ? alertShape(descriptor) : descriptor);
+    const key = anchorKey(!scopeInputs && isAlert(descriptor) ? textShape(descriptor, maskVolatile) : descriptor);
     anchors.push({ descriptor, key, leaf: node.children === undefined || node.children.length === 0 });
   }
   cache.set(nodes, anchors);

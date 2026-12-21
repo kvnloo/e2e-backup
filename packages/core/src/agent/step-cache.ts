@@ -367,7 +367,7 @@ export class StepTraceSession {
     if (arrived === undefined) return { matches: false };
     const baseline = baselineScreen(screens, arrived.path);
     const baselineNodes = baseline === undefined ? undefined : redactNodesAgain(baseline.nodes, this.redaction);
-    if (!deltaEvidenced(trace, baselineNodes, inputTargets(trace))) {
+    if (!deltaEvidenced(trace, baselineNodes, inputTargets(trace), this.options.templates)) {
       const recorded = (trace.endAnchors?.length ?? 0) > 0 || (trace.goneAnchors?.length ?? 0) > 0;
       return recorded ? { matches: false, failure: 'already-showing' } : { matches: false };
     }
