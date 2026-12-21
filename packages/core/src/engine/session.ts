@@ -6,6 +6,7 @@ import {
   errorMessage,
   isE2EError,
   TestError,
+  videoWasDiscarded,
 } from '../internal/errors.ts';
 import { baseMediaType, writeBlob } from '../internal/blob.ts';
 import { requireKey } from '../internal/keys.ts';
@@ -110,10 +111,12 @@ function normalize(cause: unknown, label: string): never {
   if (isE2EError(cause) || asEngineError(cause) !== undefined) {
     throw cause;
   }
-  throw new EngineError('ENGINE_FAILURE', `${label} failed: ${errorMessage(cause)}`, {
+  const error = new EngineError('ENGINE_FAILURE', `${label} failed: ${errorMessage(cause)}`, {
     retryable: false,
     cause,
   });
+  if (videoWasDiscarded(cause)) Object.assign(error, { videoDiscarded: true });
+  throw error;
 }
 
 const KINDS_BY_VERB: readonly (readonly [GrammarVerb, readonly LocatorActionKind[]])[] = [

@@ -530,8 +530,9 @@ call {tool: "stop_recording"}
   a session writes no [trace](/reference/config#trace).
 - Chromium discards a [field-masked recording](/reference/web#screencast)
   if a mask check fails (`POLICY_DENIED`), capture times out (`ACTION_FAILED`),
-  or the encoder fails (`ENGINE_FAILURE`). After `stop_recording` reports
-  the error, you can start another recording immediately.
+  or the encoder fails (`ENGINE_FAILURE`). After Chromium confirms cleanup,
+  you can start another recording. If cleanup fails or `stop_recording`
+  times out during cleanup, retry `stop_recording`.
 - Each recording is saved to `<output>/videos/<session>/<n>[-<name>].webm`
   (`.mp4` on mobile, and [`output`](/reference/config#output) is `.e2e` by
   default), where `n` counts the session's recordings.

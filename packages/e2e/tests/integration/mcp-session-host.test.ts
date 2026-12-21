@@ -641,6 +641,33 @@ describe('SessionHost', { timeout: 60_000 }, () => {
     expect(kept.toSorted()).toEqual([path.join('videos', id, '1-demo.webm'), path.join('videos', id, '2.webm')]);
   });
 
+  it.each([true, false])('preserves a plain stop error through the session guard (discarded: %s)', async (discarded) => {
+    let fail = true;
+    const fake = createFakeEngine({
+      video: true,
+      onStopVideo() {
+        if (!fail) return;
+        fail = false;
+        const error = new Error('recording transport failed');
+        throw discarded ? Object.assign(error, { videoDiscarded: true }) : error;
+      },
+    });
+    const recording = host(() => fake, { video: 'on' });
+    const id = sessionId(await recording.open({}));
+    const call = async (name: 'start_recording' | 'stop_recording') => {
+      const { result } = await recording.call(id, name, {}, { signal: new AbortController().signal });
+      return result.content.map(part => part.type === 'text' ? part.text : '').join('\n');
+    };
+    try {
+      expect(await call('start_recording')).toContain('Recording 1 started');
+      expect(await call('stop_recording')).toContain('recording transport failed');
+      expect(await call('start_recording')).toContain(discarded ? 'Recording 2 started' : 'Recording 1 is already running');
+      expect(await call('stop_recording')).toContain(discarded ? 'Recording 2 stopped' : 'Recording 1 stopped');
+    } finally {
+      await recording.close('done');
+    }
+  });
+
   it('lists no recording tools when the engine records no video', async () => {
     const plain = host(engines().next);
     const opened = await plain.open({});

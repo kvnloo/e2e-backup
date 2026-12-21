@@ -2,14 +2,10 @@ import { mkdirSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { hostedVideoUrl } from '../internal/urls.ts';
 import { diagnosticCall, EngineError, type EngineCall, type SessionVideoSegment, type TargetSession } from '../engine/surface.ts';
-import { ConfigurationError, isE2EError, TestError } from '../internal/errors.ts';
+import { ConfigurationError, isE2EError, TestError, videoWasDiscarded } from '../internal/errors.ts';
 import type { RecordedVideo } from '../types.ts';
 import { artifactFile } from './artifacts.ts';
 import type { ArtifactSink } from './client.ts';
-
-export function videoWasDiscarded(cause: unknown): boolean {
-  return cause instanceof Error && 'videoDiscarded' in cause && cause.videoDiscarded === true;
-}
 
 interface Span {
   readonly index: number;

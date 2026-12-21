@@ -67,7 +67,10 @@ function installFieldMask() {
     if (document.querySelector('iframe, frame, object, embed, fencedframe')) return 'The page contains embedded content';
     if (document.querySelector(':active-view-transition')) return 'A view transition is active';
     for (const field of document.querySelectorAll(selector)) {
-      if (picker && field instanceof HTMLSelectElement && getComputedStyle(field, '::picker(select)').opacity !== '0') return 'A select picker is visible';
+      if (picker && field instanceof HTMLSelectElement) {
+        const dropdown = field.size === 1 || (field.size === 0 && !field.multiple);
+        if (dropdown && getComputedStyle(field, '::picker(select)').opacity !== '0') return 'A select picker is visible';
+      }
       if (getComputedStyle(field).opacity !== '0') {
         cancelFade(field);
         if (getComputedStyle(field).opacity !== '0') return 'A form control overrides the mask';
@@ -170,11 +173,24 @@ export function maskStartupError(session: Session, cause: unknown): Error {
   return session.isTargetDetached() ? invalidated('The active tab closed', error) : error;
 }
 
-export async function recordMaskedFields(session: Session, quality: number, fps: number, frame: (jpeg: Buffer) => Promise<void>) {
+export async function recordMaskedFields(
+  session: Session,
+  quality: number,
+  fps: number,
+  frame: (jpeg: Buffer) => Promise<void>,
+  deferred: Set<() => Promise<void>>,
+) {
   let failure: Error | undefined;
   const fail = (cause: unknown) => { failure ??= translateCdpError(cause, 'Video field masking'); };
   const invalidate = (reason: string) => { failure = invalidated(reason, failure); };
+  let context: number | undefined;
+  let retired = false;
   const detach = [
+    session.onDetach(() => { retired = true; }),
+    session.on('Runtime.executionContextDestroyed', ({ executionContextId }) => {
+      if (executionContextId === context) retired = true;
+    }),
+    session.on('Runtime.executionContextsCleared', () => { if (context !== undefined) retired = true; }),
     session.on('Page.frameAttached', () => invalidate('An embedded frame was attached')),
     session.on('Page.frameNavigated', () => invalidate('The document changed')),
   ];
@@ -191,6 +207,7 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
         arguments: [{ value: phase === 'remove' }, { value: phase === 'before' }],
       }));
       if (exceptionDetails) throw new Error(phase === 'remove' ? 'Could not remove the video field mask.' : 'Could not check the video field mask.');
+      if (phase === 'remove' && result.value === false) return fail(new Error('Could not inspect the masked controls.'));
       if (typeof result.value === 'string') throw withheld(result.value);
       if (result.subtype === 'array' && result.objectId) return await bounded(checkDetachedShadowHosts(session, result.objectId));
       if (result.value !== null) throw new Error('Could not inspect the masked controls.');
@@ -199,17 +216,27 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
     }
   }
 
-  async function removeMask(): Promise<void> {
+  async function restore(): Promise<void> {
     if (!objectId) return;
     const id = objectId;
-    objectId = undefined;
     try {
       await check(id, 'remove');
     } catch (cause) {
+      if (!(cause instanceof ConfigurationError) && !retired) throw cause;
       fail(cause);
-      if (!(cause instanceof ConfigurationError)) await check(id, 'remove').catch(fail);
-    } finally {
-      void session.send('Runtime.releaseObject', { objectId: id }).catch(() => undefined);
+    }
+    objectId = undefined;
+    if (stopping) for (const off of detach.splice(0)) off();
+    void session.send('Runtime.releaseObject', { objectId: id }).catch(() => undefined);
+  }
+
+  async function removeMask(): Promise<void> {
+    if (deferred.has(restore)) return;
+    try {
+      await restore();
+    } catch (cause) {
+      fail(cause);
+      await restore().catch(() => { if (stopping) deferred.add(restore); });
     }
   }
 
@@ -220,7 +247,7 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
     if (!closed && !discard && !failure) await sample().catch(fail);
     await removeMask();
     if (closed || session.isTargetDetached()) invalidate('The active tab closed');
-    for (const off of detach) off();
+    if (!objectId) for (const off of detach.splice(0)) off();
     return failure;
   }
 
@@ -246,13 +273,17 @@ export async function recordMaskedFields(session: Session, quality: number, fps:
     const { frameTree } = await bounded(session.send('Page.getFrameTree'));
     if (frameTree.childFrames?.length) throw withheld('The page contains an embedded frame');
     const { executionContextId } = await bounded(session.send('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: '__e2e_video_fields__' }));
-    const { exceptionDetails } = await bounded(session.send('Runtime.evaluate', {
+    context = executionContextId;
+    const installation = session.send('Runtime.evaluate', {
       contextId: executionContextId, expression: `(${installFieldMask.toString()})()`,
-    }).then(reply => {
+    }).then(async reply => {
       objectId = reply.result.objectId;
-      if (stopping) void removeMask();
+      if (stopping) await removeMask();
       return reply;
-    }));
+    });
+    const waitForInstall = async () => { await bounded(installation); };
+    deferred.add(waitForInstall);
+    const { exceptionDetails } = await bounded(installation.finally(() => deferred.delete(waitForInstall)));
     if (exceptionDetails || !objectId) throw new Error('Could not install video field masking.');
     await sample();
     if (failure) throw failure;

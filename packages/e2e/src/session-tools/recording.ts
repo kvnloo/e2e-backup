@@ -3,8 +3,8 @@ import path from 'node:path';
 import type { ToolSet } from 'ai';
 import { z } from 'zod';
 import type { EngineCall, SessionVideoSegment } from '@e2e-dev/core/lib/engine/surface';
+import { videoWasDiscarded } from '@e2e-dev/core/lib/internal/errors';
 import { artifactFile } from '@e2e-dev/core/lib/run/artifacts';
-import { videoWasDiscarded } from '@e2e-dev/core/lib/run/recordings';
 
 export interface SessionRecorderOptions {
   readonly beforeStart?: () => void;

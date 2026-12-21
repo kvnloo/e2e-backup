@@ -29,27 +29,40 @@ export class VideoRecorder {
   private ffmpeg: string | undefined;
   private current: Segment | undefined;
   private switching: Promise<void> = Promise.resolve();
+  private readonly deferred = new Set<() => Promise<void>>();
   private readonly finished: { absolute: string; startedAt: string }[] = [];
   private count = 0;
   private failure: Error | undefined;
 
   constructor(private readonly dir: string, private readonly binaries: Ffmpeg, private readonly options: WebScreencastOptions = {}) {}
 
-  private enqueue(work: () => Promise<void>): Promise<void> {
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
     const pending = this.switching.then(work);
-    this.switching = pending.catch(() => undefined);
+    this.switching = pending.then(() => undefined, () => undefined);
     return pending;
+  }
+
+  private async retryCleanup(): Promise<void> {
+    for (const retry of this.deferred) {
+      await retry();
+      this.deferred.delete(retry);
+    }
   }
 
   arm(session: Session | null, signal: AbortSignal = new AbortController().signal): Promise<void> {
     return this.enqueue(async () => {
       signal.throwIfAborted();
+      if (this.options.maskFields) {
+        await this.retryCleanup();
+        if (this.ffmpeg === undefined && this.failure) await this.discard();
+      }
       try {
         this.ffmpeg ??= await this.binaries.ensure(process.env, signal);
         signal.throwIfAborted();
         if (session !== null) await this.begin(session, true);
+        if (this.options.maskFields) signal.throwIfAborted();
       } catch (cause) {
-        if (this.options.maskFields) this.ffmpeg = undefined;
+        if (this.options.maskFields) await this.discard();
         throw cause;
       }
     });
@@ -103,11 +116,11 @@ export class VideoRecorder {
     if (this.options.maskFields) {
       const startedAt = new Date().toISOString();
       try {
-        const masked = await recordMaskedFields(session, this.options.quality ?? 90, FPS, jpeg => encoder.frame(jpeg));
+        const masked = await recordMaskedFields(session, this.options.quality ?? 90, FPS, jpeg => encoder.frame(jpeg), this.deferred);
         this.count += 1;
         this.current = { session, encoder, absolute, startedAt, capture: { stopMasked: masked } };
       } catch (cause) {
-        await encoder.abort();
+        await this.abortEncoder(encoder);
         throw cause;
       }
       return;
@@ -131,6 +144,15 @@ export class VideoRecorder {
     await this.snap(segment);
   }
 
+  private async abortEncoder(encoder: FrameEncoder): Promise<void> {
+    try {
+      await encoder.abort();
+    } catch (cause) {
+      this.deferred.add(() => encoder.abort());
+      throw cause;
+    }
+  }
+
   private async end(closed: boolean, discard = false): Promise<void> {
     const segment = this.current;
     this.current = undefined;
@@ -138,10 +160,8 @@ export class VideoRecorder {
     const { session, encoder, absolute, startedAt } = segment;
     if ('stopMasked' in segment.capture) {
       const failure = await segment.capture.stopMasked({ closed, discard });
-      if (failure) {
-        this.failure ??= failure;
-        return encoder.abort();
-      }
+      if (failure) this.failure ??= failure;
+      if (failure || discard) return this.abortEncoder(encoder);
     } else {
       if (!closed && !discard) await this.snap(segment);
       segment.capture.off();
@@ -150,36 +170,61 @@ export class VideoRecorder {
     if (discard) return encoder.abort();
     try {
       await encoder.close();
+      if ((statSync(absolute, { throwIfNoEntry: false })?.size ?? 0) > 0) this.finished.push({ absolute, startedAt });
     } catch (cause) {
       this.failure ??= new EngineError('ENGINE_FAILURE', `video segment ${path.basename(absolute)} could not be finalized: ${cause instanceof Error ? cause.message : String(cause)}`, { retryable: false, cause });
+      if (this.options.maskFields) return this.abortEncoder(encoder);
       rmSync(absolute, { force: true });
-      return;
     }
-    if ((statSync(absolute, { throwIfNoEntry: false })?.size ?? 0) > 0) this.finished.push({ absolute, startedAt });
   }
 
-  async stop(signal?: AbortSignal, finalSession?: Session): Promise<VideoSegment[]> {
-    await this.enqueue(async () => {
+  stop(signal?: AbortSignal, finalSession?: Session): Promise<VideoSegment[]> {
+    return this.enqueue(async () => {
+      if (this.options.maskFields && !this.current) await this.retryCleanup();
       if (finalSession && !signal?.aborted) await this.begin(finalSession);
       this.ffmpeg = undefined;
-      await this.end(false);
+      try {
+        await this.end(false, this.options.maskFields && signal?.aborted);
+        if (this.options.maskFields && (this.failure || signal?.aborted)) this.discardFinished();
+      } catch (cause) {
+        if (this.options.maskFields) this.failure ??= new EngineError('ENGINE_FAILURE', 'Video cleanup failed.', { retryable: false, cause });
+        throw cause;
+      }
+      signal?.throwIfAborted();
+      const failure = this.failure;
+      if (failure) {
+        if (!this.options.maskFields) throw failure;
+        if (this.deferred.size) {
+          throw new EngineError('ENGINE_FAILURE', `Video cleanup is incomplete. Retry stopping the recording. ${failure.message}`, { retryable: false, cause: failure });
+        }
+        this.failure = undefined;
+        throw Object.assign(failure, { videoDiscarded: true });
+      }
+      const files = await Promise.all(this.finished.map(async ({ absolute, startedAt }) => ({ data: await openAsBlob(absolute, { type: 'video/webm' }), startedAt })));
+      signal?.throwIfAborted();
+      this.finished.length = 0;
+      return files;
     });
-    const failure = this.failure;
-    if (this.options.maskFields && (failure || signal?.aborted)) {
-      this.failure = undefined;
-      for (const { absolute } of this.finished.splice(0)) rmSync(absolute, { force: true });
+  }
+
+  private discardFinished(): void {
+    while (this.finished.length) {
+      rmSync(this.finished.at(-1)!.absolute, { force: true });
+      this.finished.pop();
     }
-    signal?.throwIfAborted();
-    if (failure) throw failure;
-    return Promise.all(this.finished.splice(0).map(async ({ absolute, startedAt }) => ({ data: await openAsBlob(absolute, { type: 'video/webm' }), startedAt })));
+  }
+
+  private async discard(): Promise<void> {
+    this.ffmpeg = undefined;
+    await this.end(false, true);
+    this.discardFinished();
+    this.failure = undefined;
   }
 
   abandon(_signal?: AbortSignal): Promise<void> {
     return this.enqueue(async () => {
-      this.ffmpeg = undefined;
-      await this.end(false, true);
-      this.failure = undefined;
-      for (const { absolute } of this.finished.splice(0)) rmSync(absolute, { force: true });
+      await this.discard();
+      await this.retryCleanup();
     });
   }
 }

@@ -1732,18 +1732,14 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
   }
 
   private async collectVideo(operation: EngineCall): Promise<readonly VideoSegment[]> {
-    let stoppingMasked = false;
     try {
       return await withConnectionBudget(operation, 'video', async (remaining) => {
         await this.tabWork;
         const { signal } = remaining();
-        stoppingMasked = this.settings.screencast.maskFields === true;
-        return this.video.stop(signal, stoppingMasked ? this.videoSession() : undefined);
+        return this.video.stop(signal, this.settings.screencast.maskFields ? this.videoSession() : undefined);
       });
     } catch (cause) {
-      const error = translateCdpError(cause, 'video');
-      if (stoppingMasked) Object.assign(error, { videoDiscarded: true });
-      throw error;
+      throw translateCdpError(cause, 'video');
     }
   }
 }
