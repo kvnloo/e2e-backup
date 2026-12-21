@@ -1151,6 +1151,33 @@ describe('web engine lifecycle', () => {
     });
   });
 
+  it('discards a cancelled final capture after a navigation timeout and lets the next recording start', async () => {
+    const engine = web({
+      screencast: { maskFields: true },
+      initScripts: [() => { if (location.pathname === '/') new Image().src = '/slow'; }],
+    });
+    await withHandle(engine, app, async (handle) => {
+      await handle.artifacts.startVideo!(operation());
+      await expect(handle.navigate({ url: app.url, options: { waitUntil: 'load' } }, call({ timeoutMs: 2_000 }))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+      const page = await testPage(handle);
+      const cancel = new AbortController();
+      const { connection } = chromiumOf(handle).target(undefined).page;
+      const send = connection.send.bind(connection);
+      using spy = vi.spyOn(connection, 'send');
+      spy.mockImplementation((method, params, session) => {
+        const result = send(method, params, session);
+        if (method === 'Page.captureScreenshot') cancel.abort();
+        return result;
+      });
+      await expect(handle.artifacts.stopVideo!(operation(cancel.signal))).rejects.toMatchObject({ code: 'CANCELLED', videoDiscarded: true });
+      await handle.artifacts.startVideo!(operation());
+      expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(1);
+      await expect(handle.artifacts.stopVideo!(operation())).resolves.toHaveLength(1);
+      expect(existsSync(path.join(handle.dir, 'video.webm'))).toBe(false);
+      expect(await page.evaluate(() => document.adoptedStyleSheets.length)).toBe(0);
+    });
+  });
+
   it('hides moving and newly inserted controls until recording stops, including a password reveal', async () => {
     const screencast = { maskFields: true };
     const engine = web({ screencast, viewport: { width: 384, height: 256 } });

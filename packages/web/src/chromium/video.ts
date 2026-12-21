@@ -156,8 +156,9 @@ export class VideoRecorder {
     if ((statSync(absolute, { throwIfNoEntry: false })?.size ?? 0) > 0) this.finished.push({ absolute, startedAt });
   }
 
-  async stop(signal?: AbortSignal): Promise<VideoSegment[]> {
+  async stop(signal?: AbortSignal, finalSession?: Session): Promise<VideoSegment[]> {
     await this.enqueue(async () => {
+      if (finalSession && !signal?.aborted) await this.begin(finalSession);
       this.ffmpeg = undefined;
       await this.end(false);
     });

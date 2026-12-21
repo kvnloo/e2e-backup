@@ -173,7 +173,7 @@ interface AttemptRecording {
   pageOpened(session: Session): Promise<void>;
   pageClosing(): Promise<void>;
   pageClosed(next?: Session): Promise<void>;
-  stop(signal: AbortSignal): Promise<readonly VideoSegment[]>;
+  stop(signal: AbortSignal, finalSession?: Session): Promise<readonly VideoSegment[]>;
   abandon(signal: AbortSignal): Promise<void>;
 }
 
@@ -1737,13 +1737,8 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
       return await withConnectionBudget(operation, 'video', async (remaining) => {
         await this.tabWork;
         const { signal } = remaining();
-        const session = this.videoSession();
-        if (this.settings.screencast.maskFields && session) {
-          await this.video.pageOpened(session);
-          signal.throwIfAborted();
-        }
         stoppingMasked = this.settings.screencast.maskFields === true;
-        return this.video.stop(signal);
+        return this.video.stop(signal, stoppingMasked ? this.videoSession() : undefined);
       });
     } catch (cause) {
       const error = translateCdpError(cause, 'video');
