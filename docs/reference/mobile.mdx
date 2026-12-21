@@ -349,9 +349,8 @@ moved. Raise it for slower transitions.
 - The wait counts against the action's timeout. A timeout too short for the
   rest of the budget, or for a swipe's `duration` after it, fails with
   `ACTION_FAILED` and sends nothing.
-- On Android, when a screen or drawer slides away over controls underneath,
-  test locator actions wait for it to clear within the action's timeout
-  instead of using `transition`. See [Visibility](#visibility).
+- A control that a sliding screen or drawer briefly covers does not need a
+  higher `transition`. See [Visibility](#visibility).
 
 If the control changes during the wait, the action finds it again within its timeout before acting.
 
@@ -1755,13 +1754,13 @@ so does the focused field.
 
 - A container whose centre is under the keyboard stays visible while one of
   its children shows above it.
-- A node under another view, such as a footer the keyboard lifts, isn't
-  hidden. When another view or the soft keyboard covers the target, test
-  locator actions like `tap()` and `fill()` wait for the cover to clear
-  within the action's timeout, so a sliding screen or closing drawer doesn't
-  fail the step. If the target stays covered, the action fails with
-  `ACTION_FAILED` and names what covers it. Live and cached agent actions
-  fail right away instead. Dismiss the cover, or scroll the target clear.
+- A node under another view, such as a footer the keyboard lifts, is not
+  hidden. When another view or the soft keyboard covers a control, a test's
+  action such as `tap()` or `fill()` keeps trying until the cover clears within
+  the action's timeout, so a sliding screen or closing drawer does not fail the
+  step. If the node stays covered, the action fails with `ACTION_FAILED` only
+  after its timeout runs out. The message names the cover when agent-device
+  finds it. Dismiss the cover, or scroll the target clear of it.
 
 ## Scrolling
 
