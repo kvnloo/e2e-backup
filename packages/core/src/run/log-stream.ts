@@ -2,7 +2,7 @@ import { FIRST_SCREEN } from '../engine/contract.ts';
 import type { AppLogEntry, AppLogField, TargetSession } from '../engine/surface.ts';
 import { CUT_MARKER, cutField, redactErrorParts } from '../engine/session-routes.ts';
 import { ConfigurationError, TestError } from '../internal/errors.ts';
-import { rejectUnknownOptions } from '../internal/options.ts';
+import { isAbortSignal, rejectUnknownOptions } from '../internal/options.ts';
 import type { AppError, LogEntry, LogStream } from '../types.ts';
 import { registerProviderKeys } from './secrecy.ts';
 import type { StepRecorder } from './steps.ts';
@@ -120,6 +120,10 @@ export class AppLogStore {
 
   close(): void {
     this.ended.abort();
+  }
+
+  get attemptEnded(): AbortSignal {
+    return this.ended.signal;
   }
 
   lines(): readonly AppLogLine[] {
@@ -266,19 +270,6 @@ export class AppLogStore {
 
 export function isLogStream(value: unknown): boolean {
   return typeof value === 'object' && value !== null && logStreams.has(value);
-}
-
-function isAbortSignal(value: unknown): value is AbortSignal {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'aborted' in value &&
-    typeof value.aborted === 'boolean' &&
-    'addEventListener' in value &&
-    typeof value.addEventListener === 'function' &&
-    'removeEventListener' in value &&
-    typeof value.removeEventListener === 'function'
-  );
 }
 
 function redactLogEntry(entry: LogEntry, redact: (text: string, part: 'text' | 'url') => string): LogEntry {

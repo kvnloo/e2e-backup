@@ -3579,3 +3579,28 @@ appFixture.logs.subscribe(() => undefined, { once: true });
 // @ts-expect-error a system line has no screen: only console lines and errors name one
 ({ type: 'system', level: 'info', text: 'x', screenId: 'tab-1' }) satisfies EngineEvent;
 ({ logs: true, errors: true, dispose: async () => undefined }) satisfies EngineSessionHandle;
+void (async () => {
+  const frames = screen.stream.frames({ maxFps: 10, maxLongSide: 720, signal: AbortSignal.timeout(1_000) });
+  frames satisfies ReadableStream<import('../../src/index.ts').ScreenFrame>;
+  for await (const frame of frames) {
+    frame.data satisfies Uint8Array;
+    frame.scale satisfies number;
+    frame.redaction satisfies 'incomplete';
+    // @ts-expect-error a frame is read-only
+    frame.timestamp = 0;
+  }
+})();
+({ maxFps: 5 }) satisfies import('../../src/index.ts').ScreenFramesOptions;
+screen.stream satisfies import('../../src/index.ts').ScreenStream;
+// @ts-expect-error a locator has no stream: it drives the whole screen
+screen.getByRole('button').stream satisfies never;
+({
+  startFrames: async (framesOptions: import('../../src/engine/index.ts').EngineFramesOptions, call: EngineCall) => {
+    framesOptions.onFrame({ data: new Uint8Array(1), mediaType: 'image/jpeg', width: 1, height: 1, timestamp: Date.now() } satisfies import('../../src/engine/index.ts').EngineFrame);
+    framesOptions.onClear?.();
+    framesOptions.onError?.(new Error('device gone'));
+    call satisfies EngineCall;
+  },
+  stopFrames: async () => undefined,
+  dispose: async () => undefined,
+}) satisfies EngineSessionHandle;

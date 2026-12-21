@@ -236,6 +236,24 @@ interface HandleOperations<Extension extends EngineExtension> extends EngineDisp
   readonly artifacts?: EngineArtifacts;
 
   /**
+   * Starts pushing live unmasked frames of the active screen to
+   * `options.onFrame` until `stopFrames`. Declared together with
+   * `stopFrames`. Resolve once the capture runs; `call` bounds the start
+   * alone, never the capture after it. Core starts one capture at a time per
+   * handle, fans it out to every reader, and restarts it (`stopFrames`, then
+   * `startFrames`) when a new reader asks for wider bounds. After a start that
+   * failed or timed out, core calls `stopFrames`, so a capture that started
+   * late still stops.
+   */
+  startFrames?(options: EngineFramesOptions, call: EngineCall): Promise<void>;
+  /**
+   * Stops a live frame stream started by `startFrames`; no frame is pushed
+   * once it resolves. Resolves when no capture runs. Core calls it again after
+   * one that failed. Declared together with `startFrames`.
+   */
+  stopFrames?(call: EngineCall): Promise<void>;
+
+  /**
    * The handle reports what the app writes to its console as `console`
    * events, each with its `screenId` (and `firstScreen`) where the handle
    * has screens, for `app.logs` and `screen.logs`. Without it those fail
@@ -820,6 +838,39 @@ export interface EngineArtifacts {
   startVideo?(call: EngineCall): Promise<void>;
   /** Stops recording and returns every segment written, in order. */
   stopVideo?(call: EngineCall): Promise<readonly VideoSegment[]>;
+}
+
+/** One live frame `startFrames` pushes. */
+export interface EngineFrame {
+  /** The encoded image. Core keeps it by reference: never mutate or reuse it after pushing. */
+  readonly data: Uint8Array;
+  readonly mediaType: 'image/jpeg';
+  /** Image width in pixels. */
+  readonly width: number;
+  /** Image height in pixels. */
+  readonly height: number;
+  /** Image pixels per logical unit; 1 when undefined. */
+  readonly scale?: number | undefined;
+  /** Milliseconds since the Unix epoch when the surface presented the frame. */
+  readonly timestamp: number;
+}
+
+/** What `startFrames` captures and where it pushes each frame. */
+export interface EngineFramesOptions {
+  /** Called synchronously for each frame; never awaited, never throws. Do not mutate or reuse `data` after calling. */
+  readonly onFrame: (frame: EngineFrame) => void;
+  /** A ceiling on frames per second; undefined leaves the rate to the surface. Core paces each reader to its own `maxFps` on top. */
+  readonly maxFps?: number | undefined;
+  /**
+   * A requested ceiling on the longer image side in pixels; never upscale.
+   * A hint: a capture an active video recording shares may keep the
+   * recording's size. Undefined keeps the surface's size.
+   */
+  readonly maxLongSide?: number | undefined;
+  /** Call when the active screen closes or detaches on its own, so readers wait for a fresh frame instead of getting the gone screen's last one. */
+  readonly onClear?: (() => void) | undefined;
+  /** Call when the capture fails after `startFrames` resolved and cannot recover; readers get `cause` and the runner calls `stopFrames`. */
+  readonly onError?: ((cause: unknown) => void) | undefined;
 }
 
 /** What `artifacts.screenshot` captures when it is not the viewport. */

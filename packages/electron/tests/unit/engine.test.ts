@@ -64,6 +64,8 @@ describe('electron()', () => {
       'pointerActions',
       'reset',
       'screens',
+      'startFrames',
+      'stopFrames',
     ]);
     expect(handle.actions?.kinds).toContain('setInputFiles');
     expect(handle.actions?.kinds).toContain('setInputFilePayloads');

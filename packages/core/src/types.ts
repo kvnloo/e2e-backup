@@ -587,7 +587,7 @@ export interface ScreenQueries {
 export type ScreenScope = Omit<Screen, ScreenLifecycleMember>;
 
 /** The members of a screen that drive the whole screen, which `ScreenScope` leaves out. */
-export type ScreenLifecycleMember = 'screenshot' | 'startRecording' | 'stopRecording' | 'navigate' | 'back';
+export type ScreenLifecycleMember = 'screenshot' | 'startRecording' | 'stopRecording' | 'stream' | 'navigate' | 'back';
 
 export interface Screen extends ScreenQueries {
   /** Opens a URL or path on this screen, or a deep link on mobile. Rejects with UNSUPPORTED_CAPABILITY on engines without navigation. */
@@ -646,6 +646,50 @@ export interface Screen extends ScreenQueries {
   startRecording(options?: RecordingOptions): Promise<void>;
   /** Returns the videos in play order. On the web, switching tabs or replacing the page starts another video. */
   stopRecording(): Promise<readonly [RecordedVideo, ...RecordedVideo[]]>;
+  /** Live frames of the active screen, for a viewer beside the test. Never a step: reading it changes no trace or replay. */
+  readonly stream: ScreenStream;
+}
+
+/** Live frames of the active screen. */
+export interface ScreenStream {
+  /**
+   * Streams live unmasked frames of the active screen as a Web `ReadableStream`.
+   * Pull-based latest-wins: slow readers get the newest frame rather than a stale queue.
+   * Call `frames()` per consumer instead of `tee()`. Throws `UNSUPPORTED_CAPABILITY`
+   * synchronously when the engine does not declare live frame streaming.
+   * The stream closes when the attempt ends.
+   */
+  frames(options?: ScreenFramesOptions): ReadableStream<ScreenFrame>;
+}
+
+/** Options of `screen.stream.frames()`. */
+export interface ScreenFramesOptions {
+  /** Cap frames delivered to this reader per second, enforced for each reader. */
+  readonly maxFps?: number | undefined;
+  /**
+   * Requested ceiling on the longer image side in pixels; never upscales. A
+   * hint: an active video recording's size may take precedence, and readers
+   * share the largest size any of them asks for.
+   */
+  readonly maxLongSide?: number | undefined;
+  /** Stops the stream from outside a locked `for await` loop. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/** One live frame of the active screen. */
+export interface ScreenFrame {
+  readonly data: Uint8Array;
+  readonly mediaType: 'image/jpeg';
+  /** Image width in pixels. */
+  readonly width: number;
+  /** Image height in pixels. */
+  readonly height: number;
+  /** Image pixels per logical pixel, the unit `screen.tapAt` points are in. */
+  readonly scale: number;
+  /** Milliseconds since the Unix epoch when the surface presented the frame. */
+  readonly timestamp: number;
+  /** Live streams are unmasked, matching video recording. */
+  readonly redaction: 'incomplete';
 }
 
 /** Keyboard input to one screen. */

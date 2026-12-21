@@ -42,6 +42,9 @@ describe('HandleSession.open refuses a half-declared handle', () => {
       [{ performAt: noop, pointerActions: { kinds: ['tap', 'pinch'] } }, 'declares pointerActions.kinds with an unknown kind "pinch"'],
       [{ artifacts: { screenshot: async () => new Blob([]), startVideo: true, stopVideo: async () => [] } }, 'must give artifacts.startVideo and stopVideo as functions'],
       [{ measureViewportIntersection: async () => ({ intersects: true }) }, 'declares measureViewportIntersection without locate'],
+      [{ startFrames: noop }, 'must declare startFrames and stopFrames together'],
+      [{ stopFrames: noop }, 'must declare startFrames and stopFrames together'],
+      [{ startFrames: noop, stopFrames: true }, 'must give startFrames and stopFrames as functions'],
     ] as const;
     for (const [members, problem] of cases) {
       const disposed: string[] = [];

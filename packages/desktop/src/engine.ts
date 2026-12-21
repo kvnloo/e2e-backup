@@ -106,6 +106,8 @@ function openHandle(surface: DesktopSurface, physical: boolean): DesktopHandle {
     artifacts: {
       screenshot: async (options, call) => new Blob([await held.value.screenshot(options, call)], { type: 'image/png' }),
     },
+    startFrames: async (options, call) => held.value.startFrames(options, call),
+    stopFrames: async (call) => held.current?.stopFrames(call),
     screens: {
       list: async (call) => held.value.screens(call),
       focus: async ({ id }, call) => held.value.activateScreen(id, call),

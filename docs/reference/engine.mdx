@@ -187,6 +187,7 @@ camera. Every operation takes an [`EngineCall`](#enginecall) last.
 | [`screens`](#screens) | `EngineScreens` |
 | [`storage`](#storage) | `EngineStorage` |
 | [`artifacts`](#artifacts) | `EngineArtifacts` |
+| [`startFrames`, `stopFrames`](#live-frames) | methods |
 | [`logs`, `errors`](#events) | `boolean` |
 | [`extend`](#extensions) | method |
 | [`dispose`](#dispose) | method |
@@ -212,6 +213,8 @@ export interface EngineSessionHandle<Extension extends EngineExtension = EngineE
   readonly screens?: EngineScreens;
   readonly storage?: EngineStorage;
   readonly artifacts?: EngineArtifacts;
+  startFrames?(options: EngineFramesOptions, call: EngineCall): Promise<void>;
+  stopFrames?(call: EngineCall): Promise<void>;
   readonly domClasses?: boolean;
   readonly logs?: boolean;
   readonly errors?: boolean;
@@ -230,7 +233,8 @@ without `actions` with at least one kind, `performAt` without
 `pointerActions` with at least one kind (or either group without its
 method), `keyboard` without `type` and `press`, `screens` without `list`,
 `focus`, and `close`, `storage` without `get` and `set`, `artifacts` without
-`screenshot`, `startVideo` without `stopVideo`, or a `logs` or `errors`
+`screenshot`, `startVideo` without `stopVideo`, `startFrames` without
+`stopFrames` (or the reverse), or a `logs` or `errors`
 that is not a boolean.
 
 #### `EngineCall`
@@ -288,6 +292,7 @@ which member. Two gaps are found as the handle opens:
 | `screens.{list,focus,close,open?}` | `observe` | `context.screens()`, `context.waitForScreen()`, the window members of each screen, and with `open`, `context.newScreen()`. See [Screens](#screens). |
 | `storage.{get,set}` | - | `test.setup` sessions and the `session:` option. |
 | `artifacts` | - | Screenshots and videos. |
+| `startFrames` + `stopFrames` | - | `screen.stream.frames()`. See [Live frames](#live-frames). |
 | `navigate`, `back`, `resize`, `openApp`, `closeApp`, `reset` | - | `screen.navigate()`, `screen.back()`, `app.open()`, `app.close()`, `context.storage.clear()`, and the agent's `navigate`, `back`, and `resize_viewport` verbs. See [Navigation](#navigation). |
 | `flush` | - | Waiting for background handlers before the verdict. See [`flush`](#flush). |
 | `info` | - | Facts about the handle on the trace page. |
@@ -395,6 +400,7 @@ reaches the engine.
 | `screen.screenshot({ clip })` | `artifacts`, with `observe` |
 | `screen.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `artifacts` that can capture the whole page; an engine that cannot throws `UNSUPPORTED_CAPABILITY` |
 | every [`video` mode](/reference/config#recording) but `off`, from the config, a target, a test, or `--video` | `artifacts` |
+| `screen.stream.frames()` | `startFrames` and `stopFrames` |
 | `screen.navigate(url)`, `screen.back()` | the handle's [`navigate` and `back` hooks](#navigation) |
 | `app.open(options)` | `openApp(options, call)` |
 | `app.close()` | `closeApp` |
@@ -2333,6 +2339,72 @@ returns before the next start.
   `.json`, `.html`) and labels it `complete`.
 - Every other download keeps its bytes and carries
   `redaction: 'incomplete'`.
+
+### Live frames
+
+`startFrames` and `stopFrames` stream live, unmasked JPEG frames of the
+active screen to [`screen.stream.frames()`](/reference/screen#screen-stream-frames).
+Declare both or neither. Without them, `frames()` throws
+`UNSUPPORTED_CAPABILITY`.
+
+```ts
+export interface EngineFramesOptions {
+  readonly onFrame: (frame: EngineFrame) => void;
+  readonly maxFps?: number | undefined;
+  readonly maxLongSide?: number | undefined;
+  readonly onClear?: (() => void) | undefined;
+  readonly onError?: ((cause: unknown) => void) | undefined;
+}
+
+export interface EngineFrame {
+  readonly data: Uint8Array;
+  readonly mediaType: 'image/jpeg';
+  readonly width: number;
+  readonly height: number;
+  readonly scale?: number | undefined;
+  readonly timestamp: number;
+}
+```
+
+```ts
+async startFrames({ onFrame, maxLongSide }, call) {
+  await session.startScreencast({ maxLongSide, signal: call.signal }, (jpeg, info) =>
+    onFrame({ data: jpeg, mediaType: 'image/jpeg', width: info.width, height: info.height, scale: info.scale, timestamp: Date.now() }),
+  );
+},
+async stopFrames(call) {
+  await session.stopScreencast({ signal: call.signal });
+},
+```
+
+- The runner starts one capture per handle when the first reader reads,
+  shares it with every reader, and calls `stopFrames` once the last one
+  leaves or the session closes. It restarts the capture (`stopFrames`, then
+  `startFrames`) when a new reader asks for a higher rate or a larger size,
+  never narrower when one leaves.
+- `startFrames` resolves once the capture runs; `call` bounds the start only.
+  After a start that fails or times out, the runner calls `stopFrames`, so
+  stop a capture that started late too.
+- Call `onFrame` synchronously for each frame. It never throws and is never
+  awaited. Don't mutate or reuse `data` after pushing it. A frame of the
+  wrong shape is dropped.
+- `maxFps` is a ceiling; the runner paces each reader to its own rate on top.
+  Leave it unset to let the surface pick.
+- `maxLongSide` caps the longer image side in pixels; never upscale. A
+  capture shared with a running video may keep the video's size. Unset
+  keeps the surface's size.
+- Call `onClear` when the active screen closes or detaches on its own, so a
+  reader waits for a fresh frame instead of the gone screen's last one.
+- Call `onError` when a running capture fails for good after `startFrames`
+  resolved. The runner ends every reader with that error, then calls
+  `stopFrames`.
+- `scale` is image pixels per logical unit, `1` when omitted. `timestamp` is
+  when the surface showed the frame, in milliseconds since the Unix epoch.
+- Follow the active screen as tabs or windows change, and share one capture
+  with a running video when you can.
+- `stopFrames` resolves once no capture runs and no frame is pushed after
+  it. The runner calls it while the session closes, before `dispose`, and
+  retries one that failed.
 
 ### Extensions
 

@@ -20,6 +20,7 @@ import {
   type EngineCall,
   type EngineDisposeOptions,
   type EngineEvent,
+  type EngineFramesOptions,
   type EngineKeyboard,
   type EngineLaunchOptions,
   type EngineNavigateOptions,
@@ -81,6 +82,7 @@ import { chromiumScreensOf } from './screens.ts';
 import { exportStorageState, importStorageState } from './storage.ts';
 import { releaseTarget, TargetRouter } from './targets.ts';
 import { VideoRecorder } from './video.ts';
+import { chromiumLiveFrames, type ChromiumLiveFrames } from './screencast.ts';
 import { ChromiumConnection } from './shared-browser.ts';
 import type { ChromiumPersistentBinding, ChromiumWorker } from './worker.ts';
 
@@ -188,6 +190,17 @@ function providerRecording(video: ProviderVideo): AttemptRecording {
   };
 }
 
+function withLiveFrames(recording: AttemptRecording, frames: ChromiumLiveFrames): AttemptRecording {
+  return {
+    arm: (session, signal) => recording.arm(session, signal),
+    pageOpened: (session) => frames.follow(session, () => recording.pageOpened(session)),
+    pageClosing: () => frames.follow(undefined, () => recording.pageClosing()),
+    pageClosed: (next) => frames.follow(next, () => recording.pageClosed(next), true),
+    stop: (signal) => recording.stop(signal),
+    abandon: (signal) => recording.abandon(signal),
+  };
+}
+
 function unboundCall(): EngineCall {
   return { signal: AbortSignal.timeout(30_000), timeoutMs: 30_000, origin: 'test' };
 }
@@ -289,6 +302,10 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     startVideo: (call) => this.guard(call, 'video', (current) => this.video.arm(this.shown?.page.session ?? null, current.signal)),
     stopVideo: (call) => this.collectVideo(call),
   };
+  private readonly frames = chromiumLiveFrames();
+  readonly startFrames = (options: EngineFramesOptions, call: EngineCall): Promise<void> =>
+    this.guard(call, 'live frames', (current) => this.frames.start(options, current.signal));
+  readonly stopFrames = (call: EngineCall): Promise<void> => raceAbort(this.frames.stop(), call.signal, 'stopping live frames');
   readonly handlers: BackgroundHandlers;
   readonly dialogs: DialogRouter;
   readonly requestTrackers: RequestTrackerHub;
@@ -362,7 +379,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     };
     this.leaseLog = onEvent === undefined ? undefined : (line) => this.emit({ type: 'notice', message: line });
     if (!this.persistent) this.storage = this.storageMembers();
-    this.video = new VideoRecorder(dir, this.worker.ffmpeg, this.settings.screencast);
+    this.video = withLiveFrames(new VideoRecorder(dir, this.worker.ffmpeg, this.settings.screencast), this.frames);
   }
 
   static async open(worker: ChromiumWorker, options: EngineLaunchOptions<WebLaunchOptions>): Promise<ChromiumSurface> {
@@ -390,7 +407,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
     this.persistentBinding = await worker.persistentBinding(this.attemptId, signal, this.leaseLog);
     this.lease = this.persistentBinding?.lease;
     const recorder = this.lease !== undefined || !worker.shares(this) ? worker.leases?.recorder(this.attemptId, () => this.leaseInUse()) : undefined;
-    if (recorder !== undefined) this.video = providerRecording(new ProviderVideo(recorder, this.dir));
+    if (recorder !== undefined) this.video = withLiveFrames(providerRecording(new ProviderVideo(recorder, this.dir)), this.frames);
     const budget = { signal: AbortSignal.any([signal, this.lifetime.signal]), timeoutMs: CONNECTION_TIMEOUT_MS };
     await withConnectionBudget(budget, 'connection', async (remaining) => {
       const persistent = this.persistentBinding;
@@ -1176,6 +1193,7 @@ export class ChromiumSurface implements EngineSessionHandle<WebExtension> {
   private async closeHandle(options: EngineDisposeOptions): Promise<void> {
     this.lifetime.abort();
     this.requestTrackers.dispose();
+    this.frames.close();
     this.generation = {};
     this.tabs.dropAll();
     this.shown = undefined;

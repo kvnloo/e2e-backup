@@ -20,6 +20,7 @@ import {
   type EngineCall,
   type EngineDisposeOptions,
   type EngineEvent,
+  type EngineFramesOptions,
   type EngineKeyboard,
   type EngineNavigateOptions,
   type EngineObserveOptions,
@@ -164,6 +165,12 @@ export class PlaywrightSurface implements EngineSessionHandle<WebExtension> {
     screenshot: (options, call) => this.screenshot(options, call),
     startVideo: (call) => this.guard(call, 'video', (current) => this.requireSession().startVideo(current.signal)),
     stopVideo: (call) => this.requireSession().collectVideo(call),
+  };
+  readonly startFrames = (options: EngineFramesOptions, call: EngineCall): Promise<void> =>
+    this.guard(call, 'live frames', (current) => this.requireSession().startFrames(options, current.signal));
+  readonly stopFrames = async (call: EngineCall): Promise<void> => {
+    const session = this.session;
+    if (session !== undefined) await raceAbort(session.stopFrames(), call.signal, 'stopping live frames');
   };
   readonly handlers: BackgroundHandlers;
   readonly dialogs: DialogRouter;

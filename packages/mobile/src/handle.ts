@@ -61,6 +61,8 @@ export function sessionHandle(held: RevocableHandle<AgentDeviceSurface>): Mobile
         operate(held, 'press', call, (surface, budget) => surface.pressFocusedKey(modifiers === undefined || modifiers.length === 0 ? key : `${modifiers.join('+')}+${key}`, call, budget)),
       dismiss: (call) => operate(held, 'keyboard dismiss', call, (surface, budget) => surface.dismissKeyboard(call.signal, budget)),
     },
+    startFrames: async (options, call) => held.value.startFrames(options, call),
+    stopFrames: async (call) => held.current?.stopFrames(call),
     artifacts: {
       screenshot: (options, call) => operate(held, 'screenshot', call, (surface, budget) => surface.screenshot(options, call, budget)),
       startVideo: (call) => operate(held, 'start video', call, (surface) => surface.startVideo(call)),

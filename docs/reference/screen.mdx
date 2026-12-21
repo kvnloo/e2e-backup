@@ -466,6 +466,7 @@ screen read or action before that, and after `app.close()`, fails with
 | [`screen.screenshot`](#screen-screenshot) | `Promise<string>` |
 | [`screen.startRecording`](#screen-startrecording) | `Promise<void>` |
 | [`screen.stopRecording`](#screen-stoprecording) | `Promise<readonly [RecordedVideo, ...RecordedVideo[]]>` |
+| [`screen.stream.frames`](#screen-stream-frames) | `ReadableStream<ScreenFrame>` |
 
 #### `screen.navigate`
 
@@ -612,6 +613,57 @@ if ('path' in video) console.log(video.path);
 | --- | --- |
 | `INVALID_ARGUMENT` | No recording is running. |
 | `ACTION_FAILED` | Nothing was shown while recording. |
+
+#### `screen.stream.frames`
+
+Streams live JPEG frames of the active screen as a Web `ReadableStream`, for
+a live viewer beside the test. Like a recording, it
+follows the active tab or window.
+
+```ts
+const frames = screen.stream.frames({ maxFps: 15, maxLongSide: 960 }); // default: the engine's rate and size
+for await (const frame of frames) {
+  viewer.send(frame.data);
+  if (viewer.closed) break; // stops this stream
+}
+```
+
+| Option | Type | Default |
+| --- | --- | --- |
+| `maxFps` | `number` | - |
+| `maxLongSide` | `number` | - |
+| `signal` | `AbortSignal` | - |
+
+- `maxFps` caps the frames this stream gets per second.
+- `maxLongSide` caps the longer image side in pixels and never upscales.
+  It's a request: a running video recording may keep its own size, and
+  streams read at once share the largest size any of them asks for.
+- `signal` stops the stream from outside the loop. Aborting it errors the
+  stream with the signal's reason; `break` ends it quietly.
+- The stream is pull-based. A slow reader gets the newest frame and skips
+  the ones it missed instead of reading a stale backlog.
+- Capture starts on the first read, and every stream closes when the test
+  attempt ends. Call `frames()` once per reader instead of `tee()`.
+- Reading frames is never a step: it changes no trace or replay,
+  and it runs beside `screen.startRecording()` and the test's video.
+- Frames are unmasked, like video. See
+  [where redaction stops](/reference/security#where-redaction-stops).
+
+Each `ScreenFrame` has:
+
+| Field | Description |
+| --- | --- |
+| `data` | The JPEG bytes, a `Uint8Array` of the stream's own. |
+| `mediaType` | `'image/jpeg'`. |
+| `width`, `height` | The image size in pixels. |
+| `scale` | Image pixels per logical pixel, the unit [`screen.tapAt`](#screen-tapat) takes. |
+| `timestamp` | When the screen showed the frame, in milliseconds since the Unix epoch. |
+| `redaction` | Always `'incomplete'`. |
+
+| Throws | When |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | The engine doesn't stream live frames. Thrown synchronously by `frames()`. |
+| `INVALID_ARGUMENT` | An unknown option, a `maxFps` that isn't a number above 0, a `maxLongSide` that isn't a whole number above 0, or a `signal` that isn't an `AbortSignal`. |
 
 </Fold>
 

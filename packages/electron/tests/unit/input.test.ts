@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Session } from '../../src/cdp/connection.ts';
 import { hasKey, HeldInput, Keyboard, Mouse, type InputTarget } from '../../src/cdp/input.ts';
 import { PageTarget } from '../../src/page.ts';
+import { answeringSession } from './helpers/session.ts';
 
 const IS_MAC = process.platform === 'darwin';
 
@@ -78,16 +79,19 @@ describe('Keyboard', () => {
 });
 
 describe('drawing hidden windows', () => {
-  it('shares a screencast across a gesture and screenshot, yielding to video until it stops', async () => {
-    const { target, events } = recorder();
-    const page = new PageTarget('1', target.session, 'file:///1.html');
-    const release = page.keepDrawing();
+  it('keeps drawing for a screenshot after the gesture releases its hold', async () => {
+    let drawing = false;
+    const page = new PageTarget('1', answeringSession((method) => {
+      if (method === 'Page.startScreencast') drawing = true;
+      if (method === 'Page.stopScreencast') drawing = false;
+      return {};
+    }), 'file:///1.html');
+    const release = await page.keepDrawing();
     await page.captured(async () => {
-      page.setRecording(true);
       release();
-      page.setRecording(false);
+      expect(drawing).toBe(true);
     });
-    expect(events.map((event) => event['method'])).toEqual(['Page.startScreencast', 'Page.stopScreencast', 'Page.startScreencast', 'Page.stopScreencast']);
+    await vi.waitFor(() => expect(drawing).toBe(false));
   });
 });
 

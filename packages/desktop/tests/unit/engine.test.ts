@@ -217,7 +217,7 @@ describe('desktop(): runtime and handles', () => {
   it('opens a handle whose own keys are contract members only', async () => {
     const { runtime } = await started(undefined, { physicalInput: true });
     const handle = await runtime.launch({ signal });
-    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'screens']);
+    expect(Object.keys(handle).toSorted()).toEqual(['actions', 'artifacts', 'closeApp', 'dispose', 'extend', 'info', 'keyboard', 'locate', 'observe', 'openApp', 'perform', 'performAt', 'pointerActions', 'screens', 'startFrames', 'stopFrames']);
     await handle.dispose({ signal });
   });
 

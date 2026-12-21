@@ -76,7 +76,9 @@ its own observation (an unresolved handle, a secure sink, an editable node
 with a compatible purpose, no control transfer since); the
 model never sees or picks the value. Screenshots mask secure fields only, so
 a value the app shows anywhere else, a secret filled into a plain input
-included, is in the pixels the model gets. A text download (`.txt`,
+included, is in the pixels the model gets. Video and the live frames of
+`screen.stream.frames()` mask nothing and are marked `incomplete`; both are
+opt-in, and e2e sends neither to a model. A text download (`.txt`,
 `.csv`, `.json`, `.html`) is rewritten before it is registered or stored, every secret value becoming
 `<secret:name>`; any other download is kept as served and marked
 `incomplete`. Sessions are per-run, target-bound, encrypted

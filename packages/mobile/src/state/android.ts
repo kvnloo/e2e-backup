@@ -24,7 +24,7 @@ const ANDROID_CAPTURE_BODY =
 const ANDROID_CLEAR_BODY =
   'for e in * .[!.]* ..?*; do [ -e "$e" ] || [ -L "$e" ] || continue; case "$e" in lib) continue;; esac; [ -L "./$e" ] || find "./$e" -type d -exec chmod u+rwx {} \\; 2>/dev/null || true; rm -rf -- "./$e" || exit $?; done';
 
-function resolveAdbBinary(env: Readonly<Record<string, string | undefined>>, hostPlatform: NodeJS.Platform): string {
+export function resolveAdbBinary(env: Readonly<Record<string, string | undefined>>, hostPlatform: NodeJS.Platform): string {
   const name = hostPlatform === 'win32' ? 'adb.exe' : 'adb';
   const candidates: string[] = [];
   for (const key of ['ANDROID_SDK_ROOT', 'ANDROID_HOME'] as const) {

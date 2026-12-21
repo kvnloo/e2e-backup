@@ -12,7 +12,7 @@ import type {
   ViewportPoint,
   ViewportSize,
 } from './contract.ts';
-import type { EngineExtension, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
+import type { EngineExtension, EngineFrame, EngineObserveOptions, EngineScreen, EngineScreenList, EngineScreenshotOptions, EngineSnapshot, EngineStepFactory, EngineStorageData } from './index.ts';
 import type { LogLevel, LogLocation, ScreenScope } from '../types.ts';
 
 export type * from './contract.ts';
@@ -219,6 +219,19 @@ export interface ScreenRoute {
   route(sink: ((observation: Observation) => void) | undefined): void;
 }
 
+export interface FrameSubscriber {
+  readonly maxFps?: number | undefined;
+  readonly maxLongSide?: number | undefined;
+  frame(frame: EngineFrame): void;
+  clear?(): void;
+  end(ended?: { readonly failure: unknown }): void;
+}
+
+export interface FrameStreamRoute {
+  readonly supported: boolean;
+  attach(subscriber: FrameSubscriber): () => void;
+}
+
 export interface EnvironmentFacts {
   push(facts: Readonly<Record<string, string>>): void;
   read(redact: (text: string) => string): Readonly<Record<string, string>> | undefined;
@@ -252,6 +265,7 @@ export interface TargetSession {
   readonly screens: ScreenRoute;
   readonly environment: EnvironmentFacts;
   readonly downloads: DownloadRoute;
+  readonly frameStream: FrameStreamRoute;
   readonly captureState?: ((operation: EngineCall) => Promise<EngineStorageData>) | undefined;
   readonly restoreState?: ((state: EngineStorageData, operation: SessionCall) => Promise<void>) | undefined;
   throwPending(): void;

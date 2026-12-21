@@ -15,6 +15,7 @@ import {
   type EngineCall,
   type EngineDisposeOptions,
   type EngineEvent,
+  type EngineFramesOptions,
   type EngineObserveOptions,
   type EngineScreenshotOptions,
   type EngineLaunchOptions,
@@ -66,6 +67,7 @@ import { deviceKey, deviceLabel, deviceSelection, pinnedApp, type DeviceSelectio
 import { assertAppId, linkLabel } from './links.ts';
 import { previousLocale, requireLocale } from './locale.ts';
 import { ambientDaemonIsLocal, type DevicePool } from './pool.ts';
+import { FrameStream, type FrameShot, type LocalDevice } from './frame-stream.ts';
 import { bootRequest, untilAborted } from './warm.ts';
 import { recordLease, travelledLease, type DeviceLease, type RecordingDeviceProvider } from './provider.ts';
 import { createLeaseStorageBackend, isValidAppId, MobileStateLifecycle, receiptDirectory } from './state/lifecycle.ts';
@@ -508,6 +510,9 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   private knownViewportReported = false;
 
+  private localDevice: LocalDevice | undefined;
+  private frames: FrameStream | undefined;
+
   constructor(
     readonly options: MobileOptions<Platform>,
     private readonly createClient: ClientFactory,
@@ -705,8 +710,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const storageProvider = this.pool.storageProvider;
     const lease = travelledLease(binding);
     this.leaseRecorder = provider === undefined || lease === undefined ? undefined : { provider, lease, runId: resource.runId, targetName: resource.targetName };
+    const localDaemon = binding.daemon === undefined && binding.leaseId === undefined && (binding.client?.stateDir !== undefined || ambientDaemonIsLocal());
     if (binding.attached === true) {
       this.bound = { session, deviceId: binding.deviceId ?? '', deviceName: binding.device ?? binding.deviceId ?? '' };
+      this.localDevice = localDaemon ? localDevice(this.options.platform, binding.deviceId, undefined) : undefined;
       return;
     }
     let boot: Promise<unknown> | undefined;
@@ -760,6 +767,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     await this.stateLifecycle.drainAndScrub({ signal });
     this.bound = { session, deviceId: booted.id, deviceName: booted.device };
+    this.localDevice = localDaemon ? localDevice(this.options.platform, booted.id, deviceKind) : undefined;
     if (typeof booted.id === 'string' && booted.id !== '') this.driving.devices.push(booted.id);
     this.installedApp = binding.installedApp;
   }
@@ -812,6 +820,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
 
   async close(options: Pick<EngineDisposeOptions, 'signal' | 'timeoutMs'>): Promise<void> {
     const { signal } = options;
+    if (this.frames !== undefined) await untilAborted(this.frames.stop(), signal);
     const dangling = this.recording;
     const videoDir = this.handle?.videoDir;
     const recordings = this.handle?.recordings ?? [];
@@ -876,6 +885,41 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   info(): Readonly<Record<string, string>> {
     const device = this.bound?.deviceName ?? deviceLabel(this.device);
     return { platform: this.options.platform, ...(device === undefined ? {} : { device }) };
+  }
+
+  async startFrames(options: EngineFramesOptions, call: EngineCall): Promise<void> {
+    this.openHandle('startFrames');
+    this.requireClient();
+    this.frames ??= new FrameStream({
+      platform: this.options.platform,
+      pixelUnits: this.options.platform === 'android' && this.options.coordinates === 'px',
+      local: () => this.localDevice,
+      logicalLongSide: () => (this.knownViewport === undefined ? undefined : Math.max(this.knownViewport.width, this.knownViewport.height)),
+      screenshot: (signal) => this.frameShot(signal),
+    });
+    await this.frames.start(options, call.signal);
+  }
+
+  async stopFrames(call: EngineCall): Promise<void> {
+    if (this.frames !== undefined) await raceAbort(this.frames.stop(), call.signal, 'stopping live frames');
+  }
+
+  private frameShot(signal: AbortSignal): Promise<FrameShot> {
+    return this.command('live frame', async (client) => {
+      const directory = mkdtempSync(path.join(tmpdir(), 'e2e-agent-device-'));
+      const file = path.join(directory, 'frame.png');
+      try {
+        const shot = await client.capture.screenshot({ path: file });
+        const logical = logicalScreenSize(shot);
+        return {
+          data: new Uint8Array(readFileSync(shot.path ?? file)),
+          logicalLongSide: logical === undefined ? undefined : Math.max(logical.width, logical.height),
+          density: shot.coordinates?.unit === 'dp' ? shot.coordinates.pixelDensity : undefined,
+        };
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }, signal);
   }
 
   private requireApp(): void {
@@ -1016,6 +1060,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async dispose({ signal, timeoutMs, reuseSignal }: EngineDisposeOptions): Promise<void> {
     const handle = this.handle;
     this.handle = undefined;
+    const frames = this.frames;
+    this.frames = undefined;
+    if (frames !== undefined) await untilAborted(frames.stop(), signal);
+    this.localDevice = undefined;
     const halfBudget = (): AbortSignal => (timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, Math.floor(timeoutMs / 2)))]));
     let restoreFailure: { readonly cause: unknown } | undefined;
     if (this.localeToRestore !== undefined || this.localeChanges.size > 0) {
@@ -2510,6 +2558,14 @@ function secureBounds(projected: ProjectedSnapshot): readonly Rect[] | undefined
     bounds.push(entry.node.rect);
   }
   return bounds;
+}
+
+const SIMULATOR_UDID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+
+function localDevice(platform: MobilePlatform, id: string | undefined, kind: string | undefined): LocalDevice | undefined {
+  if (id === undefined || id === '') return undefined;
+  if (platform === 'android') return { id, simulator: false };
+  return { id, simulator: kind !== 'device' && SIMULATOR_UDID.test(id) };
 }
 
 function densityChanged(projected: ProjectedScreen, density: number | undefined): boolean {
