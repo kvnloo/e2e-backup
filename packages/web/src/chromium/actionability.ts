@@ -156,7 +156,7 @@ export async function actionableTarget(target: NodeTarget, enabled: boolean | { 
       return checked.reason;
     }
     if (target.frameId === target.page.mainFrame) {
-      return { point: whole(checked.point), local: checked.point, ownBox: checked.ownBox };
+      return { point: checked.point, local: checked.point, ownBox: checked.ownBox };
     }
     const scrollUncoveredFrame = async (): Promise<string> => {
       if (!scroll) return 'the frame it is in is hidden, or something covers the frame there';

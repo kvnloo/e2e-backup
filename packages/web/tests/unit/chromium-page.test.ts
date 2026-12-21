@@ -1412,6 +1412,17 @@ describe('CdpPage regressions on real Chromium', () => {
     }
   });
 
+  it('taps an svg bar narrower than a pixel that holds no whole-pixel x', async () => {
+    const own = await tab('/plain');
+    try {
+      await own.evaluateMainWorld(own.mainFrame, `document.body.innerHTML = '<svg width="600" height="180"><rect id="bar" x="40.2" y="10" width="0.6" height="120" onclick="this.dataset.clicked = \\'yes\\'"/></svg>'`);
+      await performOnNode(own, registry, (await onlyNode(own, '#bar')).ref, { kind: 'tap' }, call(2_000));
+      expect(await own.evaluateMainWorld<string>(own.mainFrame, `document.querySelector('#bar').dataset.clicked`)).toBe('yes');
+    } finally {
+      await own.close();
+    }
+  });
+
   it('carries the files of a browser on another machine in the call, never as paths', async () => {
     const own = await tab('/upload');
     const directory = mkdtempSync(path.join(os.tmpdir(), 'e2e-upload-'));

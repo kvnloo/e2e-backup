@@ -639,7 +639,7 @@ export function nodeOp<K extends keyof NodeOps>(node: Node, name: K, args: Param
     const rounded = Math.round(middle);
     if (rounded >= low && rounded < high) return rounded;
     const floored = Math.floor(middle);
-    return floored >= low ? floored : rounded;
+    return floored >= low ? floored : middle;
   };
   const ownPointReachable = (element: HTMLInputElement, own: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }): boolean => {
     if (typeof element.ownerDocument.elementFromPoint !== 'function') return false;
