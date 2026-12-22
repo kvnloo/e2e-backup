@@ -21,7 +21,7 @@ export const VEGA_REFUSALS: Readonly<Record<Refusable, string>> = {
   delete: 'agent-device cannot press Backspace on Vega OS; clear the field with locator.clear() or fill()',
 };
 
-export async function openVegaDevice(client: AgentDeviceClient, selection: DeviceSelection): Promise<ReadyDevice> {
+export async function findVegaDevice(client: AgentDeviceClient, selection: DeviceSelection): Promise<ReadyDevice> {
   const { serial, device } = selection;
   const name = device?.toLowerCase();
   const listed = await client.devices.list({ platform: 'vega' });
@@ -36,12 +36,17 @@ export async function openVegaDevice(client: AgentDeviceClient, selection: Devic
       { retryable: false },
     );
   }
+  return { id: found.id, device: found.name, kind: found.kind };
+}
+
+export async function openVegaDevice(client: AgentDeviceClient, selection: DeviceSelection): Promise<ReadyDevice> {
+  const found = await findVegaDevice(client, selection);
   try {
     await client.apps.open({ platform: 'vega', serial: found.id, snapshot: false });
   } catch (cause) {
     if (!isSessionAlreadyActive(cause)) throw cause;
   }
-  return { id: found.id, device: found.name, kind: found.kind, deviceOnlySession: true };
+  return { ...found, deviceOnlySession: true };
 }
 
 export function readVegaCapture<Capture extends RawCapture>(raw: Capture, interactiveOnly: boolean): Capture {

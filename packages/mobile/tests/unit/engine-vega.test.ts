@@ -73,6 +73,13 @@ describe('platform: vega', () => {
     expect(h.fake.methods()).not.toContain('apps.open');
   });
 
+  it('opens no session on a device reserved in this run while learning its id', async () => {
+    const h = vega('Living room');
+    h.fake.respond('devices.list', () => ['tv-1', 'tv-2'].map((id) => ({ ...DEVICE, id, name: 'Living room' })));
+    await expect(h.prepare({ reservedResources: ['tv-1', 'tv-2'] })).rejects.toThrow(/reserved for a worker in this run/);
+    expect(h.fake.methods()).not.toContain('apps.open');
+  });
+
   it('names the command that starts a device when none is running', async () => {
     const h = vega('VirtualDevice');
     h.fake.respond('devices.list', () => []);

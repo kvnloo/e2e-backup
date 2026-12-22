@@ -4,7 +4,7 @@ import { DEVICE_ACTIONS, DEVICE_POINTER_ACTIONS } from './actions.ts';
 import type { DeviceSelection } from './bindings.ts';
 import type { AgentDeviceClient, LeasedPlatform, MobilePlatform } from './options.ts';
 import type { RawCapture } from './surface.ts';
-import { openVegaDevice, readVegaCapture, VEGA_ACTIONS, VEGA_POINTER_ACTIONS, VEGA_REFUSALS } from './vega.ts';
+import { findVegaDevice, openVegaDevice, readVegaCapture, VEGA_ACTIONS, VEGA_POINTER_ACTIONS, VEGA_REFUSALS } from './vega.ts';
 
 export interface ReadyDevice {
   readonly id: string;
@@ -22,6 +22,7 @@ export interface PlatformTraits {
   readonly savesState: boolean;
   readonly noneBooted: string;
   readonly refusals: Readonly<Partial<Record<Refusable, string>>>;
+  readonly identify: (client: AgentDeviceClient, selection: DeviceSelection) => Promise<ReadyDevice>;
   readonly ready: (client: AgentDeviceClient, selection: DeviceSelection) => Promise<ReadyDevice>;
   readonly readCapture: <Capture extends RawCapture>(raw: Capture, interactiveOnly: boolean) => Capture;
 }
@@ -39,6 +40,7 @@ const BOOTABLE: PlatformTraits = {
   savesState: true,
   noneBooted: 'agent-device boots a shut-down one (iPhone over iPad over Apple TV on iOS, phone or tablet over TV on Android, then newest OS, then name)',
   refusals: {},
+  identify: bootDevice,
   ready: bootDevice,
   readCapture: (raw) => raw,
 };
@@ -53,6 +55,7 @@ export const PLATFORMS: Readonly<Record<MobilePlatform, PlatformTraits>> = {
     savesState: false,
     noneBooted: 'agent-device cannot start one',
     refusals: VEGA_REFUSALS,
+    identify: findVegaDevice,
     ready: openVegaDevice,
     readCapture: readVegaCapture,
   },

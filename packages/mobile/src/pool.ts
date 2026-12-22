@@ -442,7 +442,7 @@ export class DevicePool {
       await client.sessions.close().catch(() => undefined);
     };
     try {
-      const booted = await runCommand('boot', () => (boot = PLATFORMS[this.options.platform].ready(client, deviceSelection(this.options.platform, binding))), signal);
+      const booted = await runCommand('boot', () => (boot = PLATFORMS[this.options.platform].identify(client, deviceSelection(this.options.platform, binding))), signal);
       return typeof booted.id === 'string' && booted.id !== '' ? byId(binding, booted.id) : binding;
     } finally {
       if (signal.aborted && boot !== undefined && sessions !== undefined) {
