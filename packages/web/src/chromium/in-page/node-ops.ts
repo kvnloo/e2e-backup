@@ -3009,7 +3009,6 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
     };
     const rawAccTextOf = (el: Element, visited: Set<Element>, inReference = false, hiddenAllowed = false, embedded = false, fromContent = false): string => {
       if (skipForText(el) || visited.has(el)) return '';
-      visited.add(el);
       if (!inReference) {
         const refTargets = labelledByTargetsOf(el);
         if (refTargets.length > 0) {
@@ -3019,6 +3018,7 @@ export function querySelectorAllDeep(roots: QueryRoot | readonly QueryRoot[], se
           if (refParts.length > 0) return refParts.join(' ');
         }
       }
+      visited.add(el);
       if (embedded) {
         const embeddedVal = embeddedControlValueOf(el, visited, inReference, hiddenAllowed);
         if (embeddedVal !== null) return embeddedVal;
