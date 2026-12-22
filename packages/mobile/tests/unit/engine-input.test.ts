@@ -1783,7 +1783,7 @@ describe('a covered target', () => {
     h.fake.respond('interactions.press', () => {
       presses += 1;
       if (presses === 1) throw covered();
-      if (presses === 2) throw new AppError('COMMAND_FAILED', 'ref @e4 not found in the current snapshot', { reason: 'ref_not_found' });
+      if (presses === 2) throw new AppError('COMMAND_FAILED', 'Ref @e4 belongs to an expired ref frame — a device action since the snapshot invalidated it', { reason: 'ref_frame_expired', dispatched: 'unknown' });
       return {};
     });
     await using context = await launch(h.engine, { app: { bundleId: 'Settings' } });
