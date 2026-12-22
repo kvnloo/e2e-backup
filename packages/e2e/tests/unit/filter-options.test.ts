@@ -39,7 +39,7 @@ describe('locator.filter options', () => {
     expect(await rows.filter({ hasText: 'invoice', hasNotText: /paid$/i }).allTextContents()).toEqual(['Invoice 42 Due']);
     expect(await rows.filter({ hasNotText: /Invoice/ }).count()).toBe(0);
     expect(await rows.filter({ hasNotText: 'unrelated' }).count()).toBe(2);
-    expect(await rows.filter({ hasNotText: '' }).count()).toBe(0);
+    expect(await rows.filter({ hasNotText: '' }).count()).toBe(2);
   });
 
   it('drops rows whose subtree resolves hasNot, alone and beside hasText', async () => {

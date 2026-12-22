@@ -93,11 +93,16 @@ export function filterExpression(
   ) {
     throw new TestError('INVALID_LOCATOR', 'filter() requires hasText, hasNotText, has, and/or hasNot');
   }
+  const hasText = options.hasText === '' ? undefined : options.hasText;
+  const hasNotText = options.hasNotText === '' ? undefined : options.hasNotText;
+  if (hasText === undefined && hasNotText === undefined && options.has === undefined && options.hasNot === undefined) {
+    return source;
+  }
   return {
     kind: 'filter',
     source,
-    ...(options.hasText !== undefined ? { hasText: toTextPattern(options.hasText, { exact: false }) } : {}),
-    ...(options.hasNotText !== undefined ? { hasNotText: toTextPattern(options.hasNotText, { exact: false }) } : {}),
+    ...(hasText !== undefined ? { hasText: toTextPattern(hasText, { exact: false }) } : {}),
+    ...(hasNotText !== undefined ? { hasNotText: toTextPattern(hasNotText, { exact: false }) } : {}),
     ...(options.has !== undefined ? { has: options.has } : {}),
     ...(options.hasNot !== undefined ? { hasNot: options.hasNot } : {}),
   };

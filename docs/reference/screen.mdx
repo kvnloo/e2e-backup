@@ -376,6 +376,7 @@ await row.getByRole('button', 'Void').tap();
   `getByText` does not find by that string.
 - `hasNotText` excludes matches with that subtree text, using the same
   substring or `RegExp` rules.
+- An empty string `hasText` or `hasNotText` is ignored, as in Playwright.
 - `has` keeps a match whose subtree resolves the inner locator.
 - `hasNot` drops a match whose subtree resolves the inner locator. It follows
   the same scoping rules as `has`.
