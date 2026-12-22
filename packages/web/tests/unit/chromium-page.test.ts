@@ -1083,6 +1083,8 @@ describe('CdpPage regressions on real Chromium', () => {
     ['an inline display', 'span', '', ''],
     ['a fractional height the button fills', 'div', 'height:33.33px', 'height:100%'],
     ['a CSS zoom and a fractional height the button fills', 'div', 'zoom:1.3;height:33.33px', 'height:100%'],
+    ['a translation and a CSS zoom', 'div', 'transform:translate3d(4px,6px,0);zoom:1.5', ''],
+    ['a translation and a fractional height the button fills', 'div', 'transform:translate(4px,6px);height:33.33px', 'height:100%'],
   ])('taps a fully visible button inside an overflow-hidden menu with %s without scrolling the page', async (_, tag, style, button) => {
     const own = await tab('/plain');
     try {
